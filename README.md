@@ -827,7 +827,12 @@ runs stay off the board); if it later joins a task of its own, the one Deskbar m
 goes away again unless you have changed it (renamed, moved, flagged, linked to a goal, set its status,
 assigned it, described it or commented on it). When the session of an open task is no longer running, after a reboot, a crash or a
 closed VS Code window, Deskbar resumes it in the background with `claude --bg --resume`, one session every
-five seconds, and says so in the task's thread; a session whose last turn was cut off is told to continue,
+five seconds and never more than ten working at once (the rest wait their turn, tasks waiting on you and
+important ones first; **Run at most ... task sessions at once** on Manage, or
+`deskbar.cmd claude-max-sessions 10`, changes the number), and says so in the task's thread. The same limit holds
+back a session Deskbar starts by itself (a recurring run, a subtask), whose status line says it waits to start,
+and the messages Deskbar itself sends a session; what you click or write goes at once. A session Claude Code
+brings back under a new id stays on its task. A session whose last turn was cut off is told to continue,
 and one you stopped with Esc is not. Deskbar waits two minutes first: nothing is resumed in the first two
 minutes after it starts, and a session must have been gone for two minutes, because VS Code brings its own
 sessions back by itself after a restart or a window reload. After a reboot that means the sessions come back
@@ -844,10 +849,13 @@ session Claude Code still lists after its process has ended: a comment stops and
 instead of leaving it in an inbox nothing reads.
 The reset time is only the latest the limit can last. If you lift it sooner (usage credits, for example), Deskbar
 notices within five minutes: while a session is stopped on the limit, it asks Claude every five minutes with the
-smallest request there is (a one-word Haiku reply that saves no session), and resumes the stopped sessions on the
-first answer, a few seconds apart. A refused request costs no usage, so the asking costs only that one answer, and
+smallest request there is (a one-word Haiku reply that saves no session). On the first answer it resumes ONE
+stopped session, and the others only once that one has had a real reply, so a wrong answer costs one refused
+request and not a hundred. A refused request costs no usage, so the asking costs only that one answer, and
 it stops as soon as no session is stopped on the limit. When another session of yours gets past the limit first,
-Claude Code's own note in its transcript tells Deskbar sooner. A session that Claude Code warned about the limit and
+Claude Code's own note in its transcript tells Deskbar sooner, once a reply follows the note; and any session
+hitting the limit afterwards cancels the news. While a session is stopped on the limit Deskbar does not ask it
+why its task has gone quiet, and keeps its own messages for it until it is resumed. A session that Claude Code warned about the limit and
 that finished its turn and stopped by itself is woken too, with a message telling it to carry on, once the limit is
 lifted or resets. One whose task waits on your answer is left for your answer. A resumed session is told that the
 limit is over, and one that keeps waiting for the reset time although its own requests go through again is told to
