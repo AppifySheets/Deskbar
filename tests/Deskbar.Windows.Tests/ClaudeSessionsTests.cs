@@ -1561,7 +1561,7 @@ public class ClaudeSessionsTests
     public void With_101_stopped_sessions_and_a_cap_of_10_only_10_run_and_the_11th_waits_for_one_to_go_idle()
     {
         using var rig = new Rig();
-        var stopped = Enumerable.Range(1, 101).Select(i => rig.Dead($"Stopped {i}")).ToList();
+        Enumerable.Range(1, 101).ToList().ForEach(i => rig.Dead($"Stopped {i}"));
         // A woken session works on its turn: listed busy until the test says it went idle.
         rig.Cli.Resume = id =>
         {
@@ -1574,15 +1574,23 @@ public class ClaudeSessionsTests
 
         rig.RunTo(Settle + TimeSpan.FromMinutes(3));
         Assert.Equal(10, rig.Cli.Resumes.Count);
-        Assert.Single(rig.Traces, t => t.Contains("queued resumes wait, 10 task sessions are running (the cap)"));
+        Assert.Equal(10, rig.Cli.Resumes.Select(r => r.Arguments[2]).Distinct().Count());
+        Assert.Single(rig.Traces, t => t.Contains("91 queued resumes wait, 10 task sessions are running (the cap)"));
 
-        // One finishes its turn: the next poll lets one more go, and only one.
+        // One finishes its turn: the next poll lets one more go, and only one; the other ninety stay queued.
         rig.Cli.Busy.Remove(rig.Cli.Resumes[0].Arguments[2]);
         rig.Run(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
         Assert.Equal(11, rig.Cli.Resumes.Count);
         rig.Run(TimeSpan.FromMinutes(2));
         Assert.Equal(11, rig.Cli.Resumes.Count);
-        Assert.Equal(101, stopped.Select(s => s.SessionId).Distinct().Count());
+
+        // The other ninety are still queued: once every running session has gone idle, the next ten go, and no more.
+        rig.Cli.Busy.Clear();
+        rig.Run(TimeSpan.FromMinutes(2));
+        Assert.Equal(21, rig.Cli.Resumes.Count);
+        Assert.Equal(21, rig.Cli.Resumes.Select(r => r.Arguments[2]).Distinct().Count());
+        rig.Run(TimeSpan.FromMinutes(2));
+        Assert.Equal(21, rig.Cli.Resumes.Count);
     }
 
     // C3: a start nobody clicked for (a subtask's own session, a recurring run, `task start` through the pipe) waits for a
@@ -1622,6 +1630,149 @@ public class ClaudeSessionsTests
         Assert.True((await waiting).IsSuccess);
         Assert.Equal(2, starts);
         Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
+    // Review of the fix: one task with a start already waiting gets that same start back, not a second one.
+    [Fact]
+    public void A_second_capped_start_of_one_task_gets_the_waiting_one_back()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"6{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var first = sessions.Start(note, @"E:\repos\Work");
+        var second = sessions.Start(note, @"E:\repos\Work");
+        Assert.Same(first, second);
+
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+        Assert.True(first.IsCompleted);
+        Assert.Equal(1, starts);
+    }
+
+    // Review of the fix: a "Waits to start" line no waiting start stands behind (one held before a Deskbar restart) is
+    // taken back at the first good poll.
+    [Fact]
+    public void A_waits_to_start_line_left_from_before_a_restart_is_taken_back()
+    {
+        using var rig = new Rig();
+        var note = rig.Tasks.AddNote("Held before the restart", Maybe<Guid>.None).Value;
+        Assert.True(rig.Tasks.SetStatusLine(note.Id, ClaudeSessions.StartQueuedLine + "10 task sessions are running").IsSuccess);
+        rig.Begin();
+
+        rig.RunTo(Seconds(1));
+
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
+    // Review of the fix (A3 with a fork): the canary's resume came up as a copy under a new id, and the reply is in the
+    // copy's transcript. The copy joins the task, the canary is answered through it, and the other wake goes.
+    [Fact]
+    public void A_canary_whose_resume_forked_is_answered_through_the_copy()
+    {
+        using var rig = new Rig();
+        var (firstTask, first) = rig.Dead("one");
+        var (_, second) = rig.Dead("two");
+        LimitedTranscript(rig, first, Origin + TimeSpan.FromMinutes(50));
+        LimitedTranscript(rig, second, Origin + TimeSpan.FromMinutes(50));
+        rig.Cli.Probe = () => Result.Success("""{"type":"result","subtype":"success","is_error":false,"result":"OK"}""");
+        var forks = new Dictionary<string, string>();
+        rig.Cli.Resume = id =>
+        {
+            var fork = $"f{forks.Count:D7}-0000-4000-8000-000000000000";
+            forks[id] = fork;
+            rig.Cli.Listed.Add(new Row(fork, @"E:\repos\Work", "copy"));
+            return Result.Success($"backgrounded · {fork[..8]} · copy");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + TimeSpan.FromMinutes(3));
+        var canary = Assert.Single(rig.Cli.Resumes);
+        var canaryId = canary.Arguments[2];
+        var canaryTask = canaryId == first ? firstTask : rig.Tasks.Board.Tasks.Single(t => t.Sessions.Any(s => s.Id == second)).Id;
+        Assert.Contains(rig.Task(canaryTask).Sessions, s => s.Id == forks[canaryId]);
+
+        // The copy's transcript, not the original's, shows the answer.
+        var copyPath = ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", forks[canaryId]);
+        Directory.CreateDirectory(Path.GetDirectoryName(copyPath)!);
+        File.WriteAllLines(copyPath, ["""{"type":"user","message":{"role":"user","content":"go"}}""", Reply(canary.At + TimeSpan.FromSeconds(30))]);
+        rig.Run(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
+
+        Assert.Equal(2, rig.Cli.Resumes.Count);
+        Assert.Contains(rig.Traces, t => t.Contains($"the canary on task {canaryTask} was answered"));
+    }
+
+    // Review of the fix: a comment resumed a Done task's session and the resume forked. The copy rejoins the task and the
+    // task stays Done, as the prompt hook leaves it.
+    [Fact]
+    public async Task A_resume_copy_of_a_done_tasks_session_keeps_the_task_done()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, _) = rig.Dead("Finished");
+        Assert.True(rig.Tasks.MarkDone(taskId).IsSuccess);
+        var copy = "d0d0d0d0-0000-4000-8000-000000000001";
+        rig.Cli.Resume = _ =>
+        {
+            rig.Cli.Listed.Add(new Row(copy, @"E:\repos\Work", "copy"));
+            return Result.Success("backgrounded · d0d0d0d0 · copy");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "Deskbar: the user commented on your task");
+        rig.RunTo(Seconds(40));
+
+        Assert.True((await woken).IsSuccess);
+        Assert.Contains(rig.Task(taskId).Sessions, s => s.Id == copy && s.IsLive);
+        Assert.Equal(TaskStatus.Done, rig.Task(taskId).Status);
+    }
+
+    // C3, the wrap_up wakes: only as many as there are free slots under the cap; the rest wait, unmarked, and go once a
+    // slot is free.
+    [Fact]
+    public void Wrap_up_wakes_go_only_as_many_as_there_are_free_slots()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var nudges = new List<WatchNudge>();
+        using var watching = rig.Tasks.WatchNudges.Subscribe(nudges.Add);
+        var stoppedAt = Origin - TimeSpan.FromMinutes(10);
+        new[] { rig.Running("one").SessionId, rig.Running("two").SessionId }.ToList().ForEach(sessionId =>
+        {
+            var path = ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", sessionId);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllLines(path,
+            [
+                """{"type":"user","message":{"role":"user","content":"start"}}""",
+                "{\"type\":\"user\",\"isMeta\":true,\"usageLimitNote\":\"wrap_up\",\"timestamp\":\"" + stoppedAt.ToString("O") + "\",\"message\":{\"role\":\"user\",\"content\":\"[Usage limit reached]\"}}",
+                Reply(stoppedAt + Seconds(16)),
+            ]);
+        });
+        // The limit error that names this limit's reset, already passed: the wakes are due by the reset, not on a proof.
+        OtherTranscript(rig,
+            "{\"type\":\"assistant\",\"timestamp\":\"" + (stoppedAt - TimeSpan.FromMinutes(1)).ToString("O") + "\",\"isApiErrorMessage\":true,\"apiErrorParams\":{\"rate_limit_info\":{\"resetsAt\":"
+                + (Origin - TimeSpan.FromMinutes(5)).ToUnixTimeSeconds() + "}},\"message\":{\"model\":\"<synthetic>\",\"role\":\"assistant\",\"stop_reason\":\"stop_sequence\"}}");
+        rig.Begin();
+
+        rig.RunTo(Seconds(20));
+        Assert.Single(nudges);
+        Assert.Contains(rig.Traces, t => t.Contains("wait for a free slot to be told to carry on"));
+
+        rig.RunTo(Seconds(60));
+        Assert.Equal(2, nudges.Count);
+        Assert.Equal(2, nudges.Select(n => n.TaskId).Distinct().Count());
     }
 
     // A real reply, as a session answered after a wake writes it.

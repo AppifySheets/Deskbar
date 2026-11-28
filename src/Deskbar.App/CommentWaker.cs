@@ -42,6 +42,8 @@ sealed class CommentWaker : IDisposable
     readonly Func<TaskSession, bool> heldByLimit;
     // Whether the cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). None, never.
     readonly Func<bool> atCap;
+    // Tells the cap a session's waiter is about to wake it (ClaudeSessions.NoteWoken). None, nothing is told.
+    readonly Action<string> woke;
     readonly IDisposable subscription;
 
     // startRun: a run of a recurring task between runs, started now (RecurringRunner.RunNow in the App; task 0b78269e,
@@ -58,8 +60,9 @@ sealed class CommentWaker : IDisposable
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
-        Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null)
+        Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null)
     {
+        this.woke = woke ?? (_ => { });
         this.heldByLimit = heldByLimit ?? (_ => false);
         this.atCap = atCap ?? (() => false);
         this.tasks = tasks;
@@ -223,6 +226,14 @@ sealed class CommentWaker : IDisposable
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");
                 break;
             case WakePlan.Inbox(var sessionId):
+                // Review of the limit-resume fix: a message kept to the inbox (ToInbox) can be for a session that does not
+                // run at all, unlisted or listed with no process. An orphaned waiter of its ended process would claim it
+                // and hand it to nobody (task daeaa26c), so that waiter is retired first: the message then stays until the
+                // session is resumed and its first Stop hook's waiter reads it.
+                if (!listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess)) inbox.Retire(sessionId);
+                // A live waiter wakes an idle listed session with it in a moment: counted as running for the cap until the
+                // list shows it busy (ClaudeSessions.NoteWoken, ClaudeRunning).
+                else if (listed.Any(agent => agent.SessionId == sessionId && !agent.Busy) && !Lapsed(sessionId)) woke(sessionId);
                 Into(taskId, sessionId, message);
                 break;
             case WakePlan.Resume(var session):

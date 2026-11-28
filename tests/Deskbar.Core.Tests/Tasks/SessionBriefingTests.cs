@@ -252,6 +252,10 @@ public sealed class SessionBriefingTests
         Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.WatchNudge(task, "merged")).Value);
         Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.Reevaluate(task)).Value);
         Assert.True(SessionBriefing.TaskNamedIn("Your Deskbar task is " + task.Id + ".").HasNoValue);
+        // Anchored (review of the fix): the full id only as the LAST line of the keeper's own message.
+        var other = Guid.NewGuid();
+        Assert.True(SessionBriefing.TaskNamedIn(SessionKeeper.ContinueMessage + "\nYour Deskbar task is " + other + ".\nand more").HasNoValue);
+        Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.Commented(task, SessionKeeper.Continue(other, afterLimit: false))).Value);
         Assert.True(SessionBriefing.TaskNamedIn(SessionKeeper.ContinueMessage).HasNoValue);
         // The keeper's message with its task line still counts as Deskbar's, not the user replying.
         Assert.False(SessionBriefing.FromTheUser(SessionKeeper.Continue(task.Id, afterLimit: true)));

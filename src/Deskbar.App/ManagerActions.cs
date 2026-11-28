@@ -430,6 +430,10 @@ public sealed class ManagerActions : IDisposable
         trace?.Invoke($"manager: waking {record.SessionId} by {road.GetType().Name}");
         wakingUp.Disposable = (road switch
             {
+                // Kept to the inbox while the manager is not running (held by the usage limit): its orphaned waiter is
+                // retired first, so the wake waits for the manager's next turn instead of being claimed by nobody.
+                WakePlan.Inbox when !listed.Any(agent => agent.SessionId == record.SessionId && agent.HasProcess) =>
+                    Observable.Return(Result.Success().Tap(() => inbox.Retire(record.SessionId)).Bind(() => inbox.Deliver(record.SessionId, message))),
                 WakePlan.Inbox => Observable.Return(inbox.Deliver(record.SessionId, message)),
                 WakePlan.Resume => ResumedWith(record.SessionId, message),
                 WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == record.SessionId))

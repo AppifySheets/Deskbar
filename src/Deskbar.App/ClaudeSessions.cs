@@ -246,7 +246,14 @@ public sealed class ClaudeSessions : IDisposable
     // neither within SessionKeeper.LoopWindow is let go, and another canary may go. Wakes at or after the reset moment plus
     // its margin are not on a proof and need no canary. In memory: after a Deskbar restart the first proof-based wake is a
     // canary again, which costs one session's wait.
-    Maybe<(TaskSession Session, DateTimeOffset At)> canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+    //
+    // TRACKED BY TASK, NOT BY SESSION (review of the fix). A resume often comes up as a FORK under a new session id, and
+    // the reply, or the new limit error, is then written to the copy's transcript, which joins the task through the prompt
+    // hook (RemoteControl.Prompted) or the resume's claim (NoteCopy). So the canary is answered when ANY session of its task
+    // shows a real reply after the wake, and refuted when the task's LATEST session ends on a limit error newer than it.
+    // Its clock starts when its resume is ISSUED (IssuedAt), not when it was queued: a canary waiting in the queue behind
+    // the cap never times out, so a second canary cannot go while the first has not even been woken.
+    Maybe<(Guid TaskId, string SessionId, Maybe<DateTimeOffset> IssuedAt)> canary = Maybe<(Guid, string, Maybe<DateTimeOffset>)>.None;
     Maybe<DateTimeOffset> canaryProved = Maybe<DateTimeOffset>.None;
 
     // HOLD-BACKS ARE TRACED ONCE PER CHANGE (C3 of the limit-resume fix), not every poll: the keys traced at the last poll,
@@ -280,7 +287,9 @@ public sealed class ClaudeSessions : IDisposable
     // list that shows one (Start's own search or a poll) joins it to its task.
     ImmutableDictionary<string, StartClaim> claims = ImmutableDictionary<string, StartClaim>.Empty;
 
-    sealed record StartClaim(Guid TaskId, string Folder);
+    // Copy: the session is a copy a RESUME started (NoteCopy), which rejoins its task keeping the task's status, as the
+    // prompt hook joins one (RemoteControl.Prompted): a comment that resumed a Done task's session must not reopen it.
+    sealed record StartClaim(Guid TaskId, string Folder, bool Copy = false);
 
     // Sessions a click is resuming right now (ResumeNow), apart from the queue's one in flight so neither ends the
     // other's turn: both count as queued, so no poll queues them meanwhile.
@@ -428,8 +437,22 @@ public sealed class ClaudeSessions : IDisposable
     // (StartQueuedLine), and the returned task completes once it has gone and been found (ReleaseStarts, every poll). The
     // user's own click (ClaudeTaskActions' menus and add boxes, through ClaudeTaskSeams.StartUncapped) passes false and
     // goes at once: it is his act.
+    //
+    // ONE HELD START PER TASK (review of the fix): a recurring run held longer than RecurringRunner.StartingFor and then a
+    // comment, or `task start` sent twice, would otherwise queue two starts and put two sessions on one task. A task with a
+    // start already waiting gets that same start back.
+    //
+    // HELD STARTS LIVE IN MEMORY ONLY. Closing Deskbar ends them quietly (Dispose), never as a failure: a failure would
+    // reach RecurringRunner.Failed and ask StartFailedQuestion for a start nothing refused. Their "Waits to start" line is
+    // taken back at the next run's first good poll (Heard). A recurring occurrence held across a restart is therefore
+    // skipped until its next run: RunStarted had already moved NextRun on when the start was asked for.
+    //
+    // NOT CAPPED: a click's resume (ResumeNow, also `task go` and `task open-session` through the pipe). A resume with no
+    // message brings the session back idle without a model call, so it spends nothing until the user types in it.
     public Task<Result<string>> Start(TaskItem task, string folder, Maybe<string> model = default, bool capped = true)
     {
+        if (capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } already)
+            return already.Value.Done.Task;
         if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model).ToTask();
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done));
@@ -482,6 +505,12 @@ public sealed class ClaudeSessions : IDisposable
     /// to its session's inbox instead of resuming it (CommentWaker). The user's own comment is not held.
     /// </summary>
     public bool AtCap() => FreeSlots() == 0;
+
+    /// <summary>
+    /// A message went into the inbox of a listed, idle session with a live waiter (CommentWaker): its waiter wakes it in a
+    /// moment, so it counts as running for the cap until the list shows it busy (ClaudeRunning).
+    /// </summary>
+    public void NoteWoken(string sessionId) => Woke(sessionId);
 
     // Every poll: the waiting starts go, in the keeper's order (SessionKeeper.QueueOrder), while slots are free. A task
     // closed or gone meanwhile is answered with the refusal and leaves the queue; the status line Start wrote is taken
@@ -682,8 +711,9 @@ public sealed class ClaudeSessions : IDisposable
 
     public void Dispose()
     {
-        // Starts still waiting for a slot are answered, so no caller waits on them for ever.
-        pendingStarts.ToList().ForEach(pending => pending.Done.TrySetResult(Result.Failure<string>("Deskbar closed before the session was started.")));
+        // Starts still waiting for a slot end QUIETLY (see Start): their tasks are never completed, so no caller hears a
+        // failure (a recurring run would ask StartFailedQuestion for a start nothing refused). Deskbar is closing, and the
+        // callers' subscriptions go with it.
         pendingStarts = ImmutableQueue<PendingStart>.Empty;
         stopping.OnNext(System.Reactive.Unit.Default);
         subscriptions.Dispose();
@@ -779,7 +809,15 @@ public sealed class ClaudeSessions : IDisposable
             busy.Select(agent => agent.SessionId).ToHashSet(),
             busy.Where(agent => now - firstSeen[agent.SessionId] >= StalledTasks.BusyGrace).Select(agent => agent.SessionId).ToHashSet(),
             // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
-            LimitHeldSessions());
+            LimitHeldSessions(),
+            // C3: at the cap no stalled ask is sent and nothing is handed back; an ask now would only wait unread.
+            holdAsks: AtCap());
+        // Held starts live in memory only: a "Waits to start" line no waiting start stands behind (left by a run before a
+        // Deskbar restart) is taken back, so the task does not claim a start that will never come.
+        tasks.Board.Tasks
+            .Where(task => task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && !pendingStarts.Any(p => p.TaskId == task.Id))
+            .ToList()
+            .ForEach(ClearStartLine);
         ForgetAnswered();
         // A6: a resume the usage limit answered within two minutes is the limit holding, not a crash, so it leaves the
         // loop guard's count (ResumeLedger.ExcuseLimitHit). Asked of every session the ledger holds; LastTurnError is cached.
@@ -905,52 +943,62 @@ public sealed class ClaudeSessions : IDisposable
     // THE CANARY'S GATE (A3, see the field `canary`). True when a wake on a proof may go now: the canary has answered and no
     // session has hit the limit since, or no canary is out, in which case this session BECOMES the canary. False while
     // another session is the canary; the hold is traced once per change.
-    bool MayWakeOnProof(TaskSession session, Guid taskId)
+    // `sentNow`: the wake goes at once (a wrap_up wake), so its clock starts now; a queued resume's starts when it is
+    // issued (Wake).
+    bool MayWakeOnProof(TaskSession session, Guid taskId, bool sentNow = false)
     {
         if (limitSigns.Proof(canaryProved).HasValue) return true;
         if (canary.HasValue)
         {
-            if (canary.Value.Session.Id == session.Id) return true;
-            Hold($"canary:{session.Id}", $"claude sessions: wake of {session.Id} on a proof waits for the canary {canary.Value.Session.Id} to be answered");
+            if (canary.Value.SessionId == session.Id) return true;
+            Hold($"canary:{session.Id}", $"claude sessions: wake of {session.Id} on a proof waits for the canary on task {canary.Value.TaskId} to be answered");
             return false;
         }
-        canary = (session, scheduler.Now);
+        canary = Maybe.From<(Guid, string, Maybe<DateTimeOffset>)>((taskId, session.Id, sentNow ? Maybe.From(scheduler.Now) : Maybe<DateTimeOffset>.None));
         trace?.Invoke($"claude sessions: {session.Id} (task {taskId}) is the canary for the proof that the usage limit is gone; other wakes on the proof wait for its answer");
         return true;
     }
 
-    // Before each poll's steps: the canary answered (the limit is gone), hit the limit again, or showed neither within the
-    // loop window. Each ends it; only the first lets the other wakes on a proof go.
+    // Before each poll's steps: the canary's task answered (the limit is gone), hit the limit again, or showed neither
+    // within the loop window of its wake. Each ends it; only the first lets the other wakes on a proof go. A canary not
+    // issued yet (held in the queue) is left alone.
     void CheckCanary(DateTimeOffset now)
     {
-        if (canary.HasNoValue) return;
-        var (session, at) = canary.Value;
-        var lines = TranscriptOf(session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>());
-        if (UsageLimitSigns.AnsweredSince(lines, at))
+        if (canary.HasNoValue || canary.Value.IssuedAt.HasNoValue) return;
+        var (taskId, sessionId, issued) = canary.Value;
+        var at = issued.Value;
+        var task = Current(taskId);
+        // Every session of the task, the fork the resume may have started among them (see the field).
+        var answered = task.Map(t => t.Sessions.Any(session =>
+                UsageLimitSigns.AnsweredSince(TranscriptOf(session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>()), at)))
+            .GetValueOrDefault(false);
+        var refused = task.Bind(LatestSession).Bind(LastTurnError)
+            .Where(error => error.ResetsAt.HasValue).Bind(error => error.At).Map(errorAt => errorAt > at).GetValueOrDefault(false);
+        if (answered)
         {
-            trace?.Invoke($"claude sessions: the canary {session.Id} was answered after its wake, the usage limit is gone; other wakes on the proof may go");
+            trace?.Invoke($"claude sessions: the canary on task {taskId} was answered after its wake, the usage limit is gone; other wakes on the proof may go");
             canaryProved = now;
-            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+            canary = Maybe<(Guid, string, Maybe<DateTimeOffset>)>.None;
         }
-        else if (LastTurnError(session).Where(error => error.ResetsAt.HasValue).Bind(error => error.At).Map(errorAt => errorAt > at).GetValueOrDefault(false))
+        else if (refused)
         {
-            trace?.Invoke($"claude sessions: the canary {session.Id} hit the usage limit again, the proof was wrong");
-            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+            trace?.Invoke($"claude sessions: the canary on task {taskId} hit the usage limit again, the proof was wrong");
+            canary = Maybe<(Guid, string, Maybe<DateTimeOffset>)>.None;
         }
         else if (now - at >= SessionKeeper.LoopWindow)
         {
-            trace?.Invoke($"claude sessions: the canary {session.Id} showed no answer within {SessionKeeper.LoopWindow.TotalMinutes:0} minutes, another may go");
-            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+            trace?.Invoke($"claude sessions: the canary on task {taskId} ({sessionId}) showed no answer within {SessionKeeper.LoopWindow.TotalMinutes:0} minutes, another may go");
+            canary = Maybe<(Guid, string, Maybe<DateTimeOffset>)>.None;
         }
     }
 
-    // The canary left the queue without being woken (dropped, or the queue emptied): it is no canary, and the next wake
+    // The canary left the queue without being issued (dropped, or the queue emptied): it is no canary, and the next wake
     // on a proof may be one.
     void ForgetCanaryIfQueuedOnly(IEnumerable<string> sessionIds)
     {
         var ids = sessionIds.ToHashSet();
-        if (canary.Map(c => ids.Contains(c.Session.Id) && ledger.Within(c.Session.Id, scheduler.Now, scheduler.Now - c.At + TimeSpan.FromTicks(1)) == 0).GetValueOrDefault(false))
-            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+        if (canary.Map(c => c.IssuedAt.HasNoValue && ids.Contains(c.SessionId)).GetValueOrDefault(false))
+            canary = Maybe<(Guid, string, Maybe<DateTimeOffset>)>.None;
     }
 
     // A hold-back, traced once per change (see `holdsTraced`).
@@ -1092,7 +1140,7 @@ public sealed class ClaudeSessions : IDisposable
         // the cap then holds back.
         var free = FreeSlots();
         var sent = due
-            .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId)).GetValueOrDefault(false))
+            .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId, sentNow: true)).GetValueOrDefault(false))
             .Take(free)
             .ToList();
         if (sent.Count == free && due.Count > sent.Count)
@@ -1454,8 +1502,9 @@ public sealed class ClaudeSessions : IDisposable
         lastIssued = at;
         inFlight = session.Id;
         Woke(session.Id);
-        // The canary's answer is looked for after its WAKE, not after the poll that chose it (A3).
-        if (canary.Map(c => c.Session.Id == session.Id).GetValueOrDefault(false)) canary = (session, at);
+        // The canary's clock starts at its ISSUE, not at the poll that chose it (A3, the field `canary`).
+        if (canary.Map(c => c.SessionId == session.Id).GetValueOrDefault(false))
+            canary = Maybe.From<(Guid, string, Maybe<DateTimeOffset>)>((resume.TaskId, session.Id, Maybe.From(at)));
         // Task 2eeb5589: a restart closes the window of Deskbar's on the session, so whether one was open is asked now,
         // on the UI thread before the stop, and a restart that worked opens it again (Reopen).
         var hadWindow = resume.StopFirst.HasValue && WindowOpenOn(resume.TaskId);
@@ -1595,7 +1644,7 @@ public sealed class ClaudeSessions : IDisposable
         if (resumed.IsFailure) return;
         var printed = ClaudeAgents.ShortIdFromStart(resumed.Value);
         if (printed.HasNoValue || session.Id.StartsWith(printed.Value, StringComparison.OrdinalIgnoreCase)) return;
-        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder));
+        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder, Copy: true));
         trace?.Invoke($"claude sessions: the resume of {session.Id} started a copy, {printed.Value}; it is claimed for task {taskId}");
     }
 
@@ -1806,7 +1855,10 @@ public sealed class ClaudeSessions : IDisposable
     {
         if (!claims.TryGetValue(shortId, out var claim)) return agent.SessionId;
         claims = claims.Remove(shortId);
-        return tasks.Join(claim.TaskId, tasks.NewSession(agent.SessionId, claim.Folder))
+        // A fresh start's session takes the task up (Join: In progress, Claude's); a resume's copy only comes back to it
+        // (Rejoin keeps the status; StartClaim.Copy).
+        var session = tasks.NewSession(agent.SessionId, claim.Folder);
+        return (claim.Copy ? tasks.Rejoin(claim.TaskId, session) : tasks.Join(claim.TaskId, session))
             .Map(() => agent.SessionId)
             .TapError(e => trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: {e}"));
     }

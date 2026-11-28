@@ -1817,17 +1817,56 @@ public class RemoteControlClaudeHookTests
         Assert.Contains(tasks.Board.Tasks.Single().Sessions, s => s.Id == "fork2" && s.IsLive);
     }
 
-    // B3: a fork or resume with no task is told it continues an earlier session and not to create a task.
-    [Theory]
-    [InlineData("fork")]
-    [InlineData("resume")]
-    public void A_continued_session_with_no_task_is_told_not_to_create_one(string source)
+    // B3: a fork with no task is told it continues an earlier session and not to create a task.
+    [Fact]
+    public void A_fork_with_no_task_is_told_not_to_create_one()
     {
-        var briefing = Hooked(Started(), "SessionStart", session: "copy1", source: source);
+        var briefing = Hooked(Started(), "SessionStart", session: "copy1", source: "fork");
 
         Assert.Contains("This session continues an earlier one and has no task yet. Do not create a task", briefing);
         Assert.Contains("task join <id> --session copy1", briefing);
         Assert.DoesNotContain("Or create one", briefing);
+    }
+
+    // Review of the fix: a plain resume of a conversation that never had a task (the user's own `claude --resume`) gets
+    // the usual choice, creating a task included.
+    [Fact]
+    public void A_plain_resume_with_no_task_gets_the_usual_briefing()
+    {
+        var briefing = Hooked(Started(), "SessionStart", session: "mine", source: "resume");
+
+        Assert.Contains("create its task", briefing);
+        Assert.DoesNotContain("continues an earlier one", briefing);
+    }
+
+    // Review of the fix: a session whose task is Done may go on to new work with a task of its own.
+    [Fact]
+    public void Task_new_is_allowed_for_a_session_whose_task_is_done()
+    {
+        var manager = Started();
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", Repo, "new", "First work").ExitCode);
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", Repo, "done").ExitCode);
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", Repo, "new", "Next work").ExitCode);
+        Assert.Contains(tasks.Board.Tasks, t => t.Title == "Next work");
+    }
+
+    // Review of the fix: a comment quoting another task's resume message names the comment's own task, not the quoted one,
+    // so a copy whose first prompt is that comment joins the commented task.
+    [Fact]
+    public void A_quoted_resume_message_does_not_move_a_copy_to_the_quoted_task()
+    {
+        var manager = Started();
+        var commented = tasks.Create("Commented", Maybe<Guid>.None, tasks.NewSession("old1", Repo)).Value;
+        var quoted = tasks.Create("Quoted", Maybe<Guid>.None, tasks.NewSession("old2", Repo)).Value;
+        tasks.SessionEnded("old1");
+        tasks.SessionEnded("old2");
+
+        var comment = SessionBriefing.Commented(commented, "why did this say:\n" + SessionKeeper.Continue(quoted.Id, afterLimit: true));
+        Hooked(manager, "UserPromptSubmit", session: "fork3", extra: PromptField(comment));
+
+        Assert.Contains(tasks.Board.Tasks.Single(t => t.Id == commented.Id).Sessions, s => s.Id == "fork3");
+        Assert.DoesNotContain(tasks.Board.Tasks.Single(t => t.Id == quoted.Id).Sessions, s => s.Id == "fork3");
     }
 
     [Fact]

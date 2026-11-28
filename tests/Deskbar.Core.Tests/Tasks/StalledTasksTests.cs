@@ -111,6 +111,25 @@ public sealed class StalledTasksTests
         Assert.Equal([id1], StalledTasks.Step(later.Board, Nobody, Nobody, later.LastBusy, At(20) + StalledTasks.Answer + StalledTasks.After, later.Nudged).Nudge);
     }
 
+    // Review of the limit-resume fix: at the cap on running task sessions no ask is sent (it could only wait unread in a
+    // dead session's inbox) and nothing is handed back; the next poll under the cap asks as usual.
+    [Fact]
+    public void At_the_cap_a_quiet_task_is_neither_asked_nor_handed_back()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+
+        var held = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(30), holdAsks: true);
+        Assert.Empty(held.Nudge);
+        Assert.Same(board, held.Board);
+
+        var asked = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(15));
+        var later = StalledTasks.Step(asked.Board, Nobody, Nobody, asked.LastBusy, At(15) + StalledTasks.Answer, asked.Nudged, holdAsks: true);
+        Assert.Empty(later.HandedBack);
+        Assert.Equal(Assignee.Claude, Get(later.Board, id1).Assignee);
+
+        Assert.Equal([id1], StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(31)).Nudge);
+    }
+
     [Fact]
     public void Quiet_for_14_minutes_keeps_it_with_Claude()
     {

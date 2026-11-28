@@ -70,7 +70,51 @@ public sealed class CommentWakerTests : IDisposable
             return Result.Success();
         },
         knowsSkill: (task, skill) => Task.FromResult(task.Sessions.Any(session => knownSkills.Contains((session.Folder, skill)))),
-        heldByLimit: session => heldByLimit.Contains(session.Id));
+        heldByLimit: session => heldByLimit.Contains(session.Id),
+        atCap: () => atCap,
+        woke: wokenAt.Add);
+
+    // The cap on running task sessions reached (ClaudeSessions.AtCap), and the sessions told to the cap as woken.
+    bool atCap;
+    readonly List<string> wokenAt = [];
+
+    // C3 and the review of the fix: at the cap a message Deskbar wrote for a session that does not run goes to its inbox,
+    // and the session's orphaned waiter is retired first, so the message stays for its next run instead of being claimed
+    // by a waiter nobody listens to. The user's own comment still resumes it.
+    [Fact]
+    public void At_the_cap_deskbars_message_for_a_dead_session_waits_in_its_inbox_with_its_waiter_retired()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        Assert.False(inbox.Lapsed("aaaaaaaa-1"));
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+
+        Assert.Empty(resumed);
+        Assert.True(inbox.Lapsed("aaaaaaaa-1"));
+        Assert.Contains("your merge's runs finished", InboxText("aaaaaaaa-1"));
+
+        tasks.Comment(id, Maybe<string>.None, "my own words");
+        Assert.Contains("my own words", Assert.Single(resumed).Message);
+    }
+
+    // Review of the fix: a message into a live waiter's inbox wakes an idle listed session, so the cap counts it.
+    [Fact]
+    public void A_message_into_an_idle_running_sessions_inbox_counts_as_a_wake()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        Assert.Equal(["aaaaaaaa-1"], wokenAt);
+        Assert.False(inbox.Lapsed("aaaaaaaa-1"));
+    }
 
     // Sessions stopped on a usage limit that has not reset (A5 of the limit-resume fix).
     readonly HashSet<string> heldByLimit = [];

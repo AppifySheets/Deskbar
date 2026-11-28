@@ -2252,7 +2252,8 @@ public partial class App : Application
             // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit waits in its inbox.
             heldByLimit: claudeSessions.HeldByLimit,
             // C3: at the cap on running task sessions, a message Deskbar wrote waits in its session's inbox too.
-            atCap: claudeSessions.AtCap);
+            atCap: claudeSessions.AtCap,
+            woke: claudeSessions.NoteWoken);
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect

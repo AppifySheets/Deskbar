@@ -763,7 +763,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Sessions stopped on a usage limit that has not reset yet (StalledTasks.Step's parameter of the same name): their
     /// tasks wait for the limit and are neither asked nor handed back. Left out, none is.
     /// </param>
-    public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null)
+    /// <param name="holdAsks">The cap on running task sessions is reached: no stalled ask and no hand-back this poll (StalledTasks.Step).</param>
+    public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false)
     {
         // A session just handed a Stop nudge through its inbox (task 8710ac09, RemoteControl.Nudge) is idle for a second or
         // two until its waiter wakes it. Counted busy for NudgeGrace, so a poll in that gap does not take it for a session
@@ -800,7 +801,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         });
         // A task whose merge Deskbar follows is quiet on purpose and is neither asked nor handed back (Deskbar task c8e6967d).
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks);
         lastBusy = step.LastBusy;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long

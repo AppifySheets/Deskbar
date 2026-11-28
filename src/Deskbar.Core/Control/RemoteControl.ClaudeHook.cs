@@ -428,10 +428,11 @@ public sealed partial class RemoteControl
         // A session coming back to a subtask (or a parent) reads its family again: siblings moved on while it was away.
         // Its linked tasks too (task links spec): what it duplicates and what is related, with their sessions.
         var family = own.Bind(t => AroundOf(service, t)).GetValueOrDefault("");
-        // B3 of the limit-resume fix: a session with no task that starts as a fork or resume of an earlier one is a copy of
-        // a conversation that was on a task. It is told not to create a task; its first message, when it is Deskbar's,
-        // names the task, and Prompted joins it there (SessionBriefing.Continued). A fresh start keeps the usual choice.
-        var continued = own.HasNoValue && hook.Source.Map(s => s is "fork" or "resume").GetValueOrDefault(false);
+        // B3 of the limit-resume fix: a session with no task that starts as a FORK of an earlier one is a copy of a
+        // conversation that was on a task. It is told not to create a task; its first message, when it is Deskbar's,
+        // names the task, and Prompted joins it there (SessionBriefing.Continued). Only "fork": a plain "resume" of a
+        // conversation that never had a task (the user's own `claude --resume`) gets the usual choice, as a fresh start does.
+        var continued = own.HasNoValue && hook.Source.Map(s => s == "fork").GetValueOrDefault(false);
         // The own task's description images are listed with absolute paths (images in tasks, TaskService.ExpandImages).
         return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued);
     }
@@ -592,7 +593,10 @@ public sealed partial class RemoteControl
                 "That title is one of Deskbar's own messages, not the name of your work. Do not create a task for it: "
                 + SessionBriefing.TaskNamedIn(title).Map(id => $"join the task it names with task join {id} --session {session}.")
                     .GetValueOrDefault($"join the task you continue with task join <id> --session {session}, an id from task list.")),
-            ["new", _] when service.Board.TaskOf(session) is { HasValue: true } current => ControlReply.Fail(
+            // Only while that task is still under way (Backlog, In progress, Waiting on you): a session whose task is Done
+            // may go on to new work, and its new task is how it says so.
+            ["new", _] when service.Board.TaskOf(session) is { HasValue: true } current
+                && current.Value.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou => ControlReply.Fail(
                 $"Session {session} already works on task {current.Value.Id.ToString()[..8]} \"{current.Value.Title}\". "
                 + $"Do not create a second task: for a follow-up run task later - --session {session}, and to split off part of the work run task subtask - --session {session} (each with the title on stdin)."),
             ["new", var title] => Changed(service.Create(title, Here(), service.NewSession(session, folder ?? ""))),

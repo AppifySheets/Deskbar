@@ -137,18 +137,23 @@ public static class SessionBriefing
     static readonly IReadOnlyList<string> NamingOpenings =
         [ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, DeployOpening, StalledOpening, DeployCheckOpening, WatchNudgeOpening, RegenerateOpening];
 
+    // The closing line SessionKeeper.Continue writes, anchored to the END of the prompt (trailing blanks aside).
     static readonly System.Text.RegularExpressions.Regex FullTaskLine = new(
-        @"Your Deskbar task is ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\.",
+        @"\nYour Deskbar task is ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\.\s*\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// The task a message of Deskbar's names (B1 of the limit-resume fix), as TaskBoard.Find takes it: the full id from
-    /// SessionKeeper.TaskLine, else the 8-character short form that follows the opening of every other Deskbar message.
-    /// None for a prompt Deskbar did not write (the user's own words never join anything) or one that names no task.
+    /// The task a message of Deskbar's names (B1 of the limit-resume fix), as TaskBoard.Find takes it. Anchored, so text
+    /// quoted inside a message never counts: the full id only from the closing line of the keeper's own resume message
+    /// (a prompt that OPENS with SessionKeeper.ResumeOpening and ENDS with SessionKeeper.TaskLine), else the 8-character
+    /// short form right after the opening of every other Deskbar message. A user's comment that quotes another task's
+    /// resume message is delivered as a comment, whose opening names its own task, so the quoted id moves nothing. None
+    /// for a prompt Deskbar did not write (the user's own words never join anything) or one that names no task.
     /// </summary>
     public static Maybe<string> TaskNamedIn(string prompt) =>
         !DeliveredByDeskbar(prompt) ? Maybe<string>.None
-        : FullTaskLine.Match(prompt) is { Success: true } full ? full.Groups[1].Value
+        : prompt.TrimStart().StartsWith(SessionKeeper.ResumeOpening, StringComparison.Ordinal)
+            ? FullTaskLine.Match(prompt) is { Success: true } full ? full.Groups[1].Value : Maybe<string>.None
         : NamingOpenings.TryFirst(opening => prompt.TrimStart().StartsWith(opening, StringComparison.Ordinal))
             .Map(opening => prompt.TrimStart()[opening.Length..])
             .Bind(rest => System.Text.RegularExpressions.Regex.Match(rest, @"\A([0-9a-fA-F]{8})\b") is { Success: true } shortForm
