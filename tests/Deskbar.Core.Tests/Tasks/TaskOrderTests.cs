@@ -116,6 +116,80 @@ public class TaskOrderTests
         Assert.Empty(Group(board, Quadrant.II));
     }
 
+    // Task e7c8fe57: three questions, each asked a minute after the last, so the newest (id3) is on top.
+    TaskBoard ThreeQuestions()
+    {
+        var board = Notes(id1, id2, id3);
+        new[] { id1, id2, id3 }.ToList().ForEach(id =>
+        {
+            Later();
+            var name = $"s{id.ToString()[^1]}";
+            board = board.Join(id, Session(name), clock).Value.Ask(id, $"question {name}?", clock).Value;
+        });
+        return board;
+    }
+
+    // Task e7c8fe57 (Petre: "when i answer a session and come back to the list, that session should not be the top of
+    // the list anymore"): his comment on a waiting task is his reply, and the question drops below the ones he has not
+    // answered yet. It is still a question; only its place moves.
+    [Fact]
+    public void His_comment_on_a_waiting_task_drops_it_below_the_unanswered_questions()
+    {
+        var board = ThreeQuestions();
+        Assert.Equal([id3, id2, id1], Pile(board));
+
+        Later();
+        board = board.Comment(id3, Maybe<string>.None, "A", clock, Guid.NewGuid()).Value;
+
+        Assert.Equal([id2, id1, id3], Pile(board));
+        Assert.Equal(TaskStatus.WaitingOnYou, Get(board, id3).Status);
+    }
+
+    // A session's comment (or Deskbar's line) is not his reply: the question keeps its place.
+    [Fact]
+    public void A_session_comment_on_a_waiting_task_leaves_its_place()
+    {
+        var board = ThreeQuestions();
+
+        Later();
+        board = board.Comment(id3, "s3", "still here", clock, Guid.NewGuid()).Value;
+
+        Assert.Equal([id3, id2, id1], Pile(board));
+    }
+
+    // A second reply goes under the first; a new ask afterwards is news to him and goes back on top.
+    [Fact]
+    public void Replies_stack_up_at_the_bottom_and_a_new_ask_goes_back_on_top()
+    {
+        var board = ThreeQuestions();
+
+        Later();
+        board = board.Comment(id3, Maybe<string>.None, "A", clock, Guid.NewGuid()).Value;
+        Later();
+        board = board.Comment(id2, Maybe<string>.None, "B", clock, Guid.NewGuid()).Value;
+        Assert.Equal([id1, id3, id2], Pile(board));
+
+        Later();
+        board = board.Ask(id3, "and now?", clock).Value;
+        Assert.Equal([id3, id1, id2], Pile(board));
+    }
+
+    // His prompt in the session's terminal is a reply too (TaskService.Prompted). A prompt in a session whose task
+    // does not wait, or that is not on any task, moves nothing and hands back the same board, so nothing is saved.
+    [Fact]
+    public void A_prompt_in_the_asking_session_drops_its_question_below_the_others()
+    {
+        var board = ThreeQuestions();
+
+        Later();
+        var moved = board.RepliedInSession("s3", clock);
+
+        Assert.Equal([id2, id1, id3], Pile(moved));
+        Assert.Equal(clock, Get(moved, id3).UpdatedAt);
+        Assert.Same(moved, moved.RepliedInSession("s3", clock));
+        Assert.Same(board, board.RepliedInSession("nobody", clock));
+    }
+
     [Fact]
     public void An_answered_task_lands_in_its_quadrant_at_its_rank()
     {
