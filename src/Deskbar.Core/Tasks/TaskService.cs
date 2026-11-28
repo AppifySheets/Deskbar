@@ -435,7 +435,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result Comment(Guid id, Maybe<string> sessionId, string markdown, bool wakes = true)
     {
         var commentId = makeId();
-        return Apply(Board.Comment(id, sessionId, markdown, now(), commentId))
+        // `wakes` false is the --from-claude form: a session wrote it, so it is not his reply (TaskBoard.RepliedDown).
+        return Apply(Board.Comment(id, sessionId, markdown, now(), commentId, reply: wakes))
             .Tap(() =>
             {
                 if ((sessionId.HasValue && sessionId.Value != TaskComment.ManagerAuthor) || !wakes) return;

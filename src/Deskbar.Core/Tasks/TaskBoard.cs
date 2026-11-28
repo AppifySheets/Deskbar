@@ -1056,7 +1056,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// whitespace and leading blank lines are dropped; leading spaces on the first line are kept, since markdown
     /// reads them (an indented code block).
     /// </summary>
-    public Result<TaskBoard> Comment(Guid id, Maybe<string> sessionId, string markdown, DateTimeOffset now, Guid newId) =>
+    public Result<TaskBoard> Comment(Guid id, Maybe<string> sessionId, string markdown, DateTimeOffset now, Guid newId,
+        bool reply = true) =>
         CleanText(markdown, "A comment needs text").Bind(_ => Change(id, t => t with
         {
             Comments = t.Comments.Append(new TaskComment(newId, sessionId, now, markdown.TrimEnd().TrimStart('\r', '\n'))).ToArray(),
@@ -1064,8 +1065,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // Petre's comment is his edit (Ruling 11b, see WithoutSessionElsewhere); a session's leaves the mark.
             Adopted = t.Adopted && sessionId.HasValue,
             // Petre's comment on a task waiting on him is his reply: the question drops below the ones he has not
-            // answered yet (RepliedDown). A session's comment, Deskbar's line or the manager's leaves the place alone.
-            Pin = sessionId.HasNoValue ? RepliedDown(t).Pin : t.Pin,
+            // answered yet (RepliedDown). A session's comment, Deskbar's line or the manager's leaves the place alone,
+            // and so does `task comment --from-claude` (reply false): stored as his, but a session wrote it.
+            Pin = sessionId.HasNoValue && reply ? RepliedDown(t).Pin : t.Pin,
         }));
 
     // HIS REPLY TAKES A QUESTION OFF THE TOP (task e7c8fe57, 2026-11-28, Petre: "when i answer a session and come back to
@@ -1085,11 +1087,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// live on it goes to the bottom of the questions (see RepliedDown). Returns this same board when no pin moves, so
     /// the caller saves nothing for a prompt in a session whose task does not wait.
     /// </summary>
+    // Already below every other question means nothing to move (review of the change: a session live on two waiting
+    // tasks would otherwise swap them on every prompt and save each time). Otherwise they go down in their own order.
     public TaskBoard RepliedInSession(string sessionId, DateTimeOffset now) =>
-        Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.WaitingOnYou } && LiveOn(t, sessionId))
-            .Select(t => (Was: t, Now: RepliedDown(t)))
-            .Where(pair => pair.Now.Pin != pair.Was.Pin)
-            .Aggregate(this, (board, pair) => board.Replaced(board.RepliedDown(pair.Was) with { UpdatedAt = now }));
+        PinnedPart(TaskStatus.WaitingOnYou) is var waiting
+        && waiting.Where(t => LiveOn(t, sessionId)).ToArray() is var replied
+        && waiting.Where(t => !LiveOn(t, sessionId)).Select(t => t.Pin).DefaultIfEmpty(double.MinValue).Max() is var others
+        && replied.All(t => t.Pin > others)
+            ? this
+            : replied.Aggregate(this, (board, t) => board.Replaced(board.RepliedDown(t) with { UpdatedAt = now }));
 
     // --- Petre's own words on a task (Ruling 58) ---------------------------------------------------------
 

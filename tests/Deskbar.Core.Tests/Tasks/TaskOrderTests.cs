@@ -157,6 +157,18 @@ public class TaskOrderTests
         Assert.Equal([id3, id2, id1], Pile(board));
     }
 
+    // `task comment --from-claude` is stored as his but written by a session (reply false): not a reply.
+    [Fact]
+    public void A_from_claude_comment_on_a_waiting_task_leaves_its_place()
+    {
+        var board = ThreeQuestions();
+
+        Later();
+        board = board.Comment(id3, Maybe<string>.None, "fyi", clock, Guid.NewGuid(), reply: false).Value;
+
+        Assert.Equal([id3, id2, id1], Pile(board));
+    }
+
     // A second reply goes under the first; a new ask afterwards is news to him and goes back on top.
     [Fact]
     public void Replies_stack_up_at_the_bottom_and_a_new_ask_goes_back_on_top()
