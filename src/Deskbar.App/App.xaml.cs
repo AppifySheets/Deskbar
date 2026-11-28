@@ -979,7 +979,9 @@ public partial class App : Application
         // border on an Edge window as it handed over to 2.5.399, and the new copy, which knew nothing of it, drew its
         // own ring on the terminal beside it. ExitApp is the one list of what a leaving copy puts back, so the update
         // cannot fall behind it again. Releasing the mutexes a second time there is harmless (ReleaseInstanceMutexes
-        // nulls what it released).
+        // nulls what it released). The new version takes over the permission cards (task 760a75f5, HandOverPermissions);
+        // one older than that sweeps them, as every update did before.
+        restarting = true;
         ExitApp();
         EndIfShutdownHangs();
     }
@@ -2088,9 +2090,10 @@ public partial class App : Application
             bookmarks: bookmarkOpener,
             // `report` (task c28ed674): Report a problem… filled in by the caller and sent at once (SendReport).
             fileReport: SendReport);
-        // A Deskbar that just started holds no permission question, so no slot left from before can be answered: each is
-        // deleted before the pipe serves, and its hook script, if still waiting, ends printing nothing (PermissionDesk).
-        PermissionDesk.Sweep();
+        // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
+        // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
+        // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
+        ResumePermissions();
         // Every five seconds, a question a session's dialog put on its task (a permission, a plan, an MCP request) is
         // settled once the session's transcript shows the dialog was answered in the session (task b310a649,
         // RemoteControl.SettlePrompts), and a dialog question that named the task's page gets the terminal's lead back once
@@ -3778,7 +3781,9 @@ public partial class App : Application
         managerActions?.Dispose();
         claudeActions?.Dispose();
         commentWaker?.Dispose();
-        // Every permission question released: its hook script ends printing nothing, and the terminal asks.
+        // A restarting copy hands its permission questions to the next one first (task 760a75f5, HandOverPermissions);
+        // then every question left is released: its hook script ends printing nothing, and the terminal asks.
+        HandOverPermissions();
         permissionKeeper?.Dispose();
         promptSettle?.Dispose();
         pullRequestWatch?.Dispose();
@@ -3844,6 +3849,8 @@ public partial class App : Application
             return;
         }
         ClickTrace.Write("restart: the next copy is started; this one is exiting");
+        // The next copy takes over the permission cards (task 760a75f5, HandOverPermissions).
+        restarting = true;
         ExitApp();
         EndIfShutdownHangs();
     }

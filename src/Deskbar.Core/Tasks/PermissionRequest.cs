@@ -38,6 +38,13 @@ public sealed record PermissionRequest(string SessionId, string Tool, string Fol
     /// <summary>permission_suggestions, in Claude Code's order; empty when it sent none (see the header).</summary>
     public IReadOnlyList<PermissionSuggestion> Suggestions { get; init; } = [];
 
+    /// <summary>
+    /// The hook's whole JSON as Claude Code sent it, "" for a request not read by <see cref="Parse"/>. Kept, in memory like
+    /// the rest, so a restarting Deskbar can hand the question to the copy that follows it and that copy can read it again
+    /// exactly as this one did (PermissionHandover, task 760a75f5).
+    /// </summary>
+    public string Hook { get; private init; } = "";
+
     public const string Event = "PermissionRequest";
 
     // AskUserQuestion and ExitPlanMode are dialogs, not permissions: their "allow" needs an updatedInput carrying the
@@ -94,6 +101,7 @@ public sealed record PermissionRequest(string SessionId, string Tool, string Fol
                 Suggestions = root.TryGetProperty("permission_suggestions", out var suggested) && suggested.ValueKind == JsonValueKind.Array
                     ? suggested.EnumerateArray().Select(PermissionSuggestion.Of).Where(s => s.HasValue).Select(s => s.Value).ToList()
                     : [],
+                Hook = json,
             };
         }
         catch (JsonException e)
