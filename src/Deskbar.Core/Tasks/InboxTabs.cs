@@ -266,10 +266,12 @@ public static class InboxTabs
     /// <summary>
     /// How many filters are on in the Filter sheet, for its button ("Filter · 2"): a status other than Open, the Claude
     /// switch, a workspace picked by name (All and "this workspace" are the header's own switch), an assignee, a goal, and
-    /// the Subtasks checkbox unticked.
+    /// the Subtasks checkbox unticked, and the "By workspace" checkbox unticked while it has something to undo: only under
+    /// Everywhere does the Inbox group by workspace (task 522f234d), so under "This workspace" or a picked workspace the
+    /// unticked box changes no line and is not counted.
     /// </summary>
     public static int FiltersOn(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where, TaskAssigneeFilter who,
-        TaskGoalFilter goal, bool subtasksFolded) =>
+        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped) =>
         new[]
         {
             status != TaskFilter.Open,
@@ -278,5 +280,6 @@ public static class InboxTabs
             who.Kind.HasValue,
             !goal.Any,
             subtasksFolded,
+            workspacesUngrouped && where.Any,
         }.Count(on => on);
 }

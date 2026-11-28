@@ -900,6 +900,13 @@ public sealed record TasksPanelState(bool Open, double Width)
     // older file, or a property the serializer leaves out) means today's behaviour, subtasks shown.
     public bool HideSubtasks { get; init; }
 
+    // Whether the Inbox's "By workspace" checkbox is UNticked (task 522f234d, "make grouping by workspace in the tasks
+    // optional", after task 5fbb78ea grouped each section by workspace under "Everywhere"): the lines then keep the List's
+    // order inside each section, with no workspace captions. Kept across opens and restarts for the same reason as
+    // HideSubtasks, and stored as the turning off for the same reason too: false, which an older file loads as, is the
+    // grouping 5fbb78ea shipped.
+    public bool UngroupWorkspaces { get; init; }
+
     // Whether the "Claude working" chip is on (task 93fa0b9b, 2026-11-25, Petre: "just like with current workspace"):
     // kept across opens and restarts for the same reason. An init property, so an older file loads as false. Only READ
     // since the three-way switch replaced the chip (task 10b49554): a file written before it, with the chip on, opens on

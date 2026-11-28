@@ -86,8 +86,11 @@ public sealed partial class TasksBoard
             tabbed: InboxTabs.TabsApply(filter, search.IsBlank, foundById), asksPermission: AsksPermission,
             @unchecked: t => tasks.DeliveryOf(t).Unchecked);
         // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
-        // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them.
-        if (inbox.Tabbed && where.Any)
+        // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them. And only
+        // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
+        // optional"): unticked, the lines keep the List's order inside each section and no workspace caption is drawn,
+        // since CaptionAt draws one only over a line whose Group is set, and only Arrange sets it.
+        if (inbox.Tabbed && where.Any && !PanelState.UngroupWorkspaces)
         {
             var workspaces = tasks.Board.Tasks.ToDictionary(t => t.Id, t => t.WorkspaceId);
             inbox = inbox with
@@ -102,7 +105,10 @@ public sealed partial class TasksBoard
         return view with
         {
             Inbox = inbox,
-            FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks),
+            FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks,
+                PanelState.UngroupWorkspaces),
+            // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
+            GroupsByWorkspace = !PanelState.UngroupWorkspaces,
         };
     }
 

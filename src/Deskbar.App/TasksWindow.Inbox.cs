@@ -281,7 +281,7 @@ public partial class TasksWindow
         var filter = InboxButton(Row(InboxMarks.Icon("filter", 14, inboxFilterOpen || view.FiltersOn > 0 ? InboxLook.Ink : InboxLook.Ink2),
                 Text(filterText, 12, inboxFilterOpen || view.FiltersOn > 0 ? InboxLook.Ink : InboxLook.Ink2)),
             "Filter", ToggleInboxFilters, new Thickness(8, 4, 8, 4), inboxFilterOpen ? InboxLook.Raised : Brushes.Transparent, 7);
-        filter.ToolTip = "Status, Claude, subtasks, workspace, assignee and goal filters";
+        filter.ToolTip = "Status, Claude, subtasks, grouping by workspace, workspace, assignee and goal filters";
         AutomationProperties.SetItemStatus(filter, inboxFilterOpen ? "expanded" : "collapsed");
         DockPanel.SetDock(filter, Dock.Right);
         scope.Children.Add(filter);

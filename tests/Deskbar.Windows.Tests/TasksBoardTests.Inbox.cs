@@ -549,6 +549,54 @@ public partial class TasksBoardTests
         Assert.False(t.Window.CurrentWorkspaceOn);
     });
 
+    // "By workspace" in the Filter sheet (task 522f234d, "make grouping by workspace in the tasks optional"). Ticked by
+    // default, the grouping task 5fbb78ea shipped: under Everywhere a section's lines are in runs by workspace. Unticked,
+    // they keep the List's order with no group set, so no workspace caption is drawn; the Filter button counts it, and the
+    // choice is saved, so a fresh open keeps it. Three notes, Sparrow, GEPHA, Sparrow, added in that order: whichever way
+    // the List orders new notes, ungrouped the two Sparrow ones have the GEPHA one between them, and grouped they do not.
+    [Fact]
+    public void The_by_workspace_checkbox_turns_the_inbox_grouping_off_and_on() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var first = t.Tasks.AddNote("Sparrow one", t.Sparrow).Value.Id;
+        var middle = t.Tasks.AddNote("GEPHA one", t.Gepha).Value.Id;
+        var last = t.Tasks.AddNote("Sparrow two", t.Sparrow).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        Guid[] Notes() => t.Window.InboxShown!.Lines.Select(l => l.Id).Where(id => id == first || id == middle || id == last).ToArray();
+        bool SparrowsApart() => Notes() is var notes && notes[1] == middle;
+
+        Assert.True(t.Window.ByWorkspaceOn);
+        Assert.False(SparrowsApart());
+        Assert.All(t.Window.InboxShown!.Lines, l => Assert.NotNull(l.Group));
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "By workspace"));
+        Assert.False(t.Window.ByWorkspaceOn);
+        Assert.Equal("unchecked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "By workspace")));
+        Assert.True(SparrowsApart());
+        Assert.All(t.Window.InboxShown!.Lines, l => Assert.Null(l.Group));
+        Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter · 1");
+        Assert.True(t.Harness.Manager.State.TasksPanel?.UngroupWorkspaces);
+
+        // Under "This workspace" the box still shows, but it changes nothing there, so the Filter button does not count it.
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "This workspace"));
+        Assert.True(HasButtonNamed(t.Window.InboxHeaderShown!, "By workspace"));
+        Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter");
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Everywhere"));
+
+        t.Controller.Hide();
+        t.Controller.Show();
+        Assert.False(t.Window.ByWorkspaceOn);
+        Assert.True(SparrowsApart());
+
+        if (!t.Window.InboxFilterSheetOpen) Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "By workspace"));
+        Assert.True(t.Window.ByWorkspaceOn);
+        Assert.False(SparrowsApart());
+    });
+
     // Criterion 12: Snooze from a line hides the task; Snoozed in Filter lists it, and it can be woken.
     [Fact]
     public void Snooze_from_a_line_hides_it_and_snoozed_lists_and_wakes_it() => StaThread.Run(() =>

@@ -269,6 +269,9 @@ public partial class TasksWindow : Window
     internal bool CurrentWorkspaceOn { get; private set; }
     // Whether the "Subtasks" checkbox is ticked, as last drawn (task 173ef268), for the tests.
     internal bool SubtasksOn { get; private set; } = true;
+
+    // Whether the Inbox's "By workspace" checkbox is ticked, as last drawn (task 522f234d), for the tests.
+    internal bool ByWorkspaceOn { get; private set; } = true;
     internal bool AddBoxShown => AddRow.Visibility == Visibility.Visible;
     internal string? Problem => ProblemText.Visibility == Visibility.Visible ? ProblemText.Text : null;
     internal bool ThreadShown(Guid id) => authors.ContainsKey(id);
@@ -683,6 +686,8 @@ public partial class TasksWindow : Window
             // The "Subtasks" checkbox (task 173ef268): a tick on a list with no subtasks changes no line, and the box must
             // still redraw ticked.
             $"{view.ShowsSubtasks}",
+            // The Inbox's "By workspace" checkbox (task 522f234d), redrawn ticked or not even when no line moves.
+            $"{view.GroupsByWorkspace}",
             // The manager's question (task 61e4d143): asked, replaced or cleared redraws its line. Its time too, so the same
             // text asked again counts its age from the new ask; the age itself is rewritten once a minute (RefreshAges).
             // An answer in place of a question (task 2c5de076) redraws it too, even with the same text.
@@ -813,6 +818,27 @@ public partial class TasksWindow : Window
             Filters.Children.Add(subtasks);
         }
         SubtasksOn = view.ShowsSubtasks;
+        // "By workspace", the same kind of checkbox, right after "Subtasks" (task 522f234d; Petre: "make grouping by
+        // workspace in the tasks optional", after task 5fbb78ea grouped each Inbox section by workspace under Everywhere).
+        // Ticked, the grouping 5fbb78ea shipped; unticked, each section keeps the List's order with no workspace captions.
+        // Drawn only while the Inbox shows, since only the Inbox groups, and so only inside its Filter sheet, where these
+        // chip rows live then (FiltersInSheet). Shown under "This workspace" too, so the box does not come and go with the
+        // header's switch; its tooltip says it only acts under Everywhere, and only there does the Filter button count it.
+        // Not on the header's own row beside "This workspace | Everywhere": at the panel's narrowest width (360 DIP) that
+        // row already holds the switch and Filter, and a third control there would push Filter off the end.
+        if (view.Inbox is not null && Actions?.GroupByWorkspace is { } groupByWorkspace)
+        {
+            var on = view.GroupsByWorkspace;
+            var byWorkspace = Flat(CheckContent(on, "By workspace"), "By workspace", () => groupByWorkspace(!on), new Thickness(6, 2, 8, 2));
+            Picked(byWorkspace, on);
+            byWorkspace.Margin = new Thickness(0, 0, 6, ChipRowGap);
+            byWorkspace.ToolTip = on
+                ? "Under Everywhere, each caption's tasks are grouped by workspace. Untick to list them without workspace groups"
+                : "Under Everywhere, each caption's tasks are in one run, whatever their workspace. Tick to group them by workspace";
+            AutomationProperties.SetItemStatus(byWorkspace, on ? "checked" : "unchecked");
+            Filters.Children.Add(byWorkspace);
+        }
+        ByWorkspaceOn = view.GroupsByWorkspace;
         var following = view.Where.FollowsCurrent;
         var current = Flat(CheckContent(following, "Current workspace"), "Current workspace",
             () => Actions?.FilterWorkspace(following ? TaskWorkspaceFilter.All : TaskWorkspaceFilter.Current), new Thickness(6, 2, 8, 2));
