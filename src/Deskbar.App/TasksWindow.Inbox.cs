@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -168,7 +169,7 @@ public partial class TasksWindow
     string InboxSignature(TasksView view) =>
         view.Inbox is not { } inbox ? ""
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
-          + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}"))
+          + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}"))
           + InboxPageSignature(view) + ManagerPageSignature();
 
@@ -190,7 +191,7 @@ public partial class TasksWindow
         var lines = (inbox.Tabbed ? inbox.In(inboxTab) : inbox.Lines).Where(l => rows.ContainsKey(l.Id)).ToArray();
         var captions = new List<string>();
         InboxSection? above = null;
-        foreach (var line in lines)
+        foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
             if (inbox.Tabbed && line.Section != above)
             {
@@ -198,6 +199,10 @@ public partial class TasksWindow
                 Rows.Children.Add(SectionCaption(line.Section, lines.Count(l => l.Section == line.Section && !l.Nested), above is not null));
                 above = line.Section;
             }
+            // Under "Everywhere", a workspace's run inside a section that holds more than one (task 5fbb78ea,
+            // InboxWorkspaceGroups.CaptionAt says where): its own small caption over the run.
+            if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index) is { HasValue: true, Value: var run })
+                Rows.Children.Add(WorkspaceCaption(view, run.Workspace, run.Count));
             var row = rows[line.Id];
             closing[row.Id] = row.Closing;
             Rows.Children.Add(InboxLineOf(row, line));
@@ -469,6 +474,24 @@ public partial class TasksWindow
         line.Margin = new Thickness(10, 6, 10, 5);
         dashed.Children.Add(line);
         return dashed;
+    }
+
+    // A workspace's caption inside a section (task 5fbb78ea): the workspace's dot in its colour, its name and how many of
+    // the section's lines are its, as the line's chip names it, so the caption and the chips below read as one thing. It
+    // is indented under the section's caption and quieter than it (no capitals), since it divides a section rather than
+    // the tab. Tagged as a caption, so the keys and clicks that skip captions skip it too.
+    static UIElement WorkspaceCaption(TasksView view, Maybe<Guid> workspace, int count)
+    {
+        var place = workspace.Bind(id => view.Places.TryFirst(p => !p.IsGroup && p.Workspace == id));
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 6, 10, 2), Tag = "task-group" };
+        if (place.HasValue)
+            line.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 7, Height = 7, Fill = place.Value.Colour ?? InboxLook.Ink3, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+            });
+        line.Children.Add(Text(place.Map(p => p.Name).GetValueOrDefault("No workspace"), 12, InboxLook.Ink2, FontWeights.SemiBold));
+        line.Children.Add(Text($"{count}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(6, 0, 0, 0)));
+        return line;
     }
 
     static TextBlock Text(string text, double size, Brush ink, FontWeight? weight = null, Thickness? margin = null) => new()
