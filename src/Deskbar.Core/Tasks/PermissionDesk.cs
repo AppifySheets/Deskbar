@@ -400,8 +400,12 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         var handed = held.Select(h => PermissionHandover.Entry.Of(h.Pending, h.Code)).Where(e => e.HasValue).Select(e => e.Value).ToList();
         // What cannot be handed over goes as ReleaseAll would take it, slot and all; the rest leave the desk only.
         Drop(h => handed.All(e => e.Slot != h.Slot));
-        held.Clear();
-        Changed?.Invoke();
+        // Raised only when something left, as Drop does: on an exit, the handlers repaint windows that are going.
+        if (held.Count > 0)
+        {
+            held.Clear();
+            Changed?.Invoke();
+        }
         return handed;
     }
 
