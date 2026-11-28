@@ -276,6 +276,87 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("keep this", InboxText("aaaaaaaa-1"));
     }
 
+    // Task 777a8519 (measured 2026-11-29, 00:10 to 00:12): a click brought the session back with no message, the user's
+    // comment a moment later was refused ("Deskbar is waking this session already") and went to the inbox, and the session
+    // came up idle with no turn, so no waiter ever read it. Once a list shows that session idle with no live waiter, the
+    // inbox is taken out and the session is stopped and resumed with it.
+    [Fact]
+    public void A_comment_parked_while_its_session_was_being_woken_goes_once_the_session_is_idle()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already.");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "test");
+        Assert.Contains("test", InboxText("aaaaaaaa-1"));
+        Assert.True(inbox.Lapsed("aaaaaaaa-1"));
+
+        // The click's resume brought it up idle: the next list shows it, nothing has read the inbox, so it goes now.
+        resumeAnswer = _ => Result.Success();
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        Assert.Equal(2, resumed.Count);
+        Assert.Contains("test", resumed.Last().Message);
+        Assert.False(inbox.Waiting("aaaaaaaa-1"));
+
+        // Delivered once: the next list sends nothing more.
+        live.OnNext([Running("aaaaaaaa-1")]);
+        Assert.Single(stopped);
+    }
+
+    // A retry refused again (still inside the wake's grace) puts the words back and is tried on the next list; after
+    // twenty refusals it stops trying and leaves them to the session's next waiter.
+    [Fact]
+    public void A_refused_retry_keeps_the_words_and_gives_up_after_twenty_tries()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already.");
+        using var waker = Waker();
+        tasks.Comment(id, Maybe<string>.None, "test");
+
+        Enumerable.Range(0, 25).ToList().ForEach(_ => live.OnNext([Running("aaaaaaaa-1")]));
+
+        Assert.Equal(20, stopped.Count);
+        Assert.Contains("test", InboxText("aaaaaaaa-1"));
+    }
+
+    // Deskbar's own message refused the same way is not retried: it carries no StillDue a retry could keep.
+    [Fact]
+    public void Deskbars_own_refused_message_is_not_retried()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already.");
+        using var waker = Waker();
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Empty(stopped);
+        Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
+    }
+
+    // A stranded comment whose session took a turn after all (its Stop started a waiter, so it is not lapsed) is left to
+    // that waiter: nothing is stopped.
+    [Fact]
+    public void A_parked_comment_is_left_to_a_waiter_that_came_back()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already.");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "test");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Empty(stopped);
+        Assert.Contains("test", InboxText("aaaaaaaa-1"));
+    }
+
     // Final review, I5: one delivery that throws (a resume whose call faulted) does not stop the waker; the next comment
     // still goes, and the one that faulted waits in the inbox.
     [Fact]

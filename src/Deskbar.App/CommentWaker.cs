@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
@@ -154,7 +155,11 @@ sealed class CommentWaker : IDisposable
             // instead; the next slot tries again, and the user sees the question meanwhile.
             NotIntoLapsedInbox = true,
         });
+        // A STRANDED COMMENT'S RETRY (task 777a8519, Strand below) rides them too, once its session can take it: every list
+        // ClaudeSessions reads is looked at, and the retries join the same one-at-a-time queue.
+        var retries = live.SelectMany(Retry);
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
+            .Merge(retries)
             .Where(_ => enabled())
             .Select(delivery => live.Take(1).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
                 // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is traced,
@@ -188,6 +193,9 @@ sealed class CommentWaker : IDisposable
         // ByUser: the user's own act (his comment, his Reevaluate press). Everything else is a message Deskbar wrote, which
         // never resumes a session held by the usage limit (A5 of the limit-resume fix): it goes to the inbox instead.
         public bool ByUser { get; init; }
+        // Retrying: set on a stranded comment's retry (Unstranded, task 777a8519), what Strand remembered, so a retry that
+        // fails again keeps its first moment and counts one more attempt instead of starting over.
+        public Stranded? Retrying { get; init; }
     }
 
     async Task<System.Reactive.Unit> Deliver(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
@@ -205,6 +213,8 @@ sealed class CommentWaker : IDisposable
             return System.Reactive.Unit.Default;
         }
         var message = delivery.Compose is { } compose ? await compose(task) : delivery.Message(task);
+        // A stranded comment's retry whose inbox another reader emptied first has nothing left to carry (Unstranded).
+        if (message.Trim().Length == 0) return System.Reactive.Unit.Default;
         // A WAITER CAN BE GONE WHILE ITS GEN FILE SAYS IT IS ALIVE (task daeaa26c). A turn that ends on an API error, the
         // usage limit above all, runs no Stop hook, so no waiter is started after it, and the one before it may be the
         // very waiter whose comment woke the session for that turn. The gen file still names that waiter, good for a
@@ -234,14 +244,22 @@ sealed class CommentWaker : IDisposable
                 // A live waiter wakes an idle listed session with it in a moment: counted as running for the cap until the
                 // list shows it busy (ClaudeSessions.NoteWoken, ClaudeRunning).
                 else if (listed.Any(agent => agent.SessionId == sessionId && !agent.Busy) && !Lapsed(sessionId)) woke(sessionId);
-                Into(taskId, sessionId, message);
+                // A stranded comment's retry that lands back in a lapsed inbox stays remembered (task 777a8519), or it would
+                // sit there unread again, which is the very thing the retry is for.
+                if (delivery.Retrying is not null && Lapsed(sessionId)) Strand(taskId, sessionId, message, delivery);
+                else Into(taskId, sessionId, message);
                 break;
             case WakePlan.Resume(var session):
-                await Resumed(taskId, session, message);
+                await Resumed(taskId, session, message, delivery);
                 break;
             case WakePlan.StopThenResume(var session, var shortId):
-                (await stop(shortId)).TapError(e => trace?.Invoke($"comment waker: stop of {shortId} failed: {e}"));
-                await Resumed(taskId, session, message);
+                // A stop that throws is a stop that failed (review of task 777a8519's branch): the resume is still asked,
+                // and refuses, so the words go back to the inbox rather than out of the waker with the fault.
+                Result stopped;
+                try { stopped = await stop(shortId); }
+                catch (Exception e) { stopped = Result.Failure(e.Message); }
+                stopped.TapError(e => trace?.Invoke($"comment waker: stop of {shortId} failed: {e}"));
+                await Resumed(taskId, session, message, delivery);
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();
@@ -250,6 +268,8 @@ sealed class CommentWaker : IDisposable
             // A recurring task between runs (see startRun at the constructor): the comment is already in the thread, which
             // the new run reads, so nothing is carried. A run that cannot start says why in the thread, as Nothing does.
             case WakePlan.FreshRun:
+                // A stranded comment's retry carries words taken out of an inbox: they go back there (Unstranded).
+                if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
                 (startRun?.Invoke(taskId) ?? Result.Failure("Deskbar cannot start runs yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a run of the recurring task"))
                     .TapError(e => tasks.Note(taskId, $"No run was started for {delivery.What} between runs: {e}"));
@@ -260,14 +280,100 @@ sealed class CommentWaker : IDisposable
 
     // A resume that did not happen (the session runs after all, or Claude refused) leaves the comment in its inbox,
     // where the session's next waiter finds it.
-    async Task Resumed(Guid taskId, TaskSession session, string message)
+    async Task Resumed(Guid taskId, TaskSession session, string message, Delivery delivery)
     {
         // A resume whose call threw is a resume that did not happen: the comment goes to the inbox like any other refusal.
         Result result;
         try { result = await resumeWith(taskId, session, message); }
         catch (Exception e) { result = Result.Failure(e.Message); }
         trace?.Invoke($"comment waker: {session.Id} {(result.IsSuccess ? "resumed with the comment" : $"not resumed ({result.Error}), the comment waits in its inbox")}");
-        if (result.IsFailure) Into(taskId, session.Id, message);
+        if (result.IsFailure) Strand(taskId, session.Id, message, delivery);
+    }
+
+    // A STRANDED COMMENT (task 777a8519). A comment whose resume was refused goes to the inbox, on the promise that the
+    // session's next Stop starts a waiter that reads it. Measured 2026-11-29, 00:10 to 00:12: two sessions were brought
+    // back by a click (Reevaluate) with NO message, and the user's comments seconds later were refused ("Deskbar is waking
+    // this session already") and put in the inbox. A resume with no message brings the session up idle, so no turn ran,
+    // no Stop came, no waiter started, and the comments sat unread until the user typed into the window by hand. So a
+    // comment parked this way is remembered (`stranded`), and every list after it (Retry) looks at its session: once it
+    // is listed with a process, idle, with no live waiter (CommentInbox.Lapsed) and something in its inbox, that inbox
+    // is taken out and delivered again through the usual roads, which for such a session is a stop and a resume with it.
+    // A session whose waiter came back (a turn ended) reads the inbox itself, so it is forgotten then, and so is one whose
+    // inbox emptied, whose task closed, that waited a day, or whose retries failed MaxAttempts times.
+    // ONLY THE USER'S OWN (his comment, his Reevaluate press) is remembered, or a retry of it. Deskbar's own messages carry
+    // a StillDue a retry cannot keep (a nudge for a task gone Done, a question since answered), so a moot one would stop
+    // and resume a session for nothing; they keep the old promise of the next waiter. A user's retry takes the whole
+    // inbox, so any of Deskbar's waiting beside his words goes with them.
+    void Strand(Guid taskId, string sessionId, string message, Delivery delivery)
+    {
+        Into(taskId, sessionId, message);
+        if (!delivery.ByUser && delivery.Retrying is null) return;
+        var parked = delivery.Retrying is { } retried
+            ? retried with { Attempts = retried.Attempts + 1 }
+            : new Stranded(taskId, delivery.ByUser, DateTimeOffset.UtcNow, 0);
+        stranded = stranded.SetItem(sessionId, stranded.TryGetValue(sessionId, out var known)
+            ? known with { ByUser = known.ByUser || parked.ByUser, Since = Min(known.Since, parked.Since), Attempts = Math.Max(known.Attempts, parked.Attempts) }
+            : parked);
+    }
+
+    static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
+
+    // What Strand remembers per session: the task, whether any parked message was the user's own (his comment is not
+    // held back by the cap or the limit, so neither is its retry), when the first was parked, and how many retries have
+    // failed since. UI thread only (`live` emits on the scheduler, and Deliver's awaits come back to the dispatcher).
+    internal sealed record Stranded(Guid TaskId, bool ByUser, DateTimeOffset Since, int Attempts);
+
+    ImmutableDictionary<string, Stranded> stranded = ImmutableDictionary<string, Stranded>.Empty;
+
+    /// <summary>How long a stranded comment is retried before it is left to the session's next waiter.</summary>
+    static readonly TimeSpan StrandedFor = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// How many failed retries a stranded comment gets (review of task 777a8519's branch): a session that stays idle
+    /// while every stop or resume is refused would otherwise be stopped and listed again on every poll for a day.
+    /// Twenty polls is about five minutes, well past the 30 s grace that refuses a stop right after a wake.
+    /// </summary>
+    const int MaxAttempts = 20;
+
+    // Every list (ClaudeSessions.Live): the stranded comments whose session can take them now become deliveries in the one
+    // queue, so they never race a comment posted meanwhile. Entries that no longer need it are dropped first.
+    IEnumerable<Delivery> Retry(IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        var now = DateTimeOffset.UtcNow;
+        stranded = stranded
+            .Where(pair => now - pair.Value.Since < StrandedFor && pair.Value.Attempts < MaxAttempts && inbox.Lapsed(pair.Key) && inbox.Waiting(pair.Key)
+                && tasks.Board.Tasks.Any(t => t.Id == pair.Value.TaskId && t.IsOpen))
+            .ToImmutableDictionary();
+        var due = stranded
+            .Where(pair => listed.Any(agent => agent.SessionId == pair.Key && agent is { HasProcess: true, Busy: false }))
+            .Where(pair => pair.Value.ByUser || (!atCap() && !HeldByLimit(pair.Value.TaskId, pair.Key)))
+            .ToList();
+        stranded = stranded.RemoveRange(due.Select(pair => pair.Key));
+        return due.Select(pair => Unstranded(pair.Key, pair.Value));
+    }
+
+    bool HeldByLimit(Guid taskId, string sessionId) =>
+        tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Sessions.FirstOrDefault(s => s.Id == sessionId) is { } session && heldByLimit(session);
+
+    // The retry of one stranded inbox: its words are taken out of the inbox as the delivery goes (Compose), so a waiter
+    // that started meanwhile and this can never both deliver them, and are put back if no session can take them now.
+    Delivery Unstranded(string sessionId, Stranded parked)
+    {
+        var taken = Maybe<string>.None;
+        return new Delivery(parked.TaskId, "a stranded comment", _ => "")
+        {
+            ByUser = parked.ByUser,
+            Retrying = parked,
+            Quiet = true,
+            // Still lapsed and still waiting when its turn in the queue comes; otherwise the waiter has it or will.
+            StillDue = () => inbox.Lapsed(sessionId) && inbox.Waiting(sessionId),
+            Compose = _ =>
+            {
+                taken = inbox.Take(sessionId);
+                return Task.FromResult(taken.GetValueOrDefault(""));
+            },
+            Undelivered = () => taken.Tap(text => inbox.Deliver(sessionId, text)),
+        };
     }
 
     // The skill a comment opens with, when knowsSkill says the task's sessions have it (task 29bdd158). An ask that throws
