@@ -215,17 +215,18 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : this;
 
     /// <summary>
-    /// Freshly computed costs for these tasks (task b0fd7957, ClaudeSessions' transcript scan). A cost replaces the recorded
-    /// one only when it counts at least as many calls and differs from it: a cost never shrinks, because a smaller count
-    /// means a transcript went missing (Claude Code deletes them after 30 days), not that the task got cheaper. Tasks gone
-    /// from the board are skipped; the board is returned unchanged when nothing moved, so nothing is saved. UpdatedAt does
-    /// not move: this is Deskbar's bookkeeping, and it must not keep a closed task looking freshly changed.
+    /// Freshly counted costs for these tasks (task b0fd7957, ClaudeSessions' transcript scan), laid over the recorded ones
+    /// part by part (TaskCost.MergedWith): a session's part never shrinks, because a smaller count means a transcript went
+    /// missing (Claude Code deletes them after 30 days), not that the task got cheaper. Tasks gone from the board are
+    /// skipped; the board is returned unchanged when nothing moved, so nothing is saved. UpdatedAt does not move: this is
+    /// Deskbar's bookkeeping, and it must not keep a closed task looking freshly changed.
     /// </summary>
     public TaskBoard RecordCosts(IReadOnlyList<(Guid Id, TaskCost Cost)> costs) =>
         costs.Aggregate(this, (board, entry) =>
             board.Lookup(entry.Id) is { IsSuccess: true } found
-            && found.Value.Cost.Map(had => entry.Cost.Calls >= had.Calls && !entry.Cost.SameAs(had)).GetValueOrDefault(true)
-                ? board.Replaced(found.Value with { Cost = entry.Cost })
+            && found.Value.Cost.Map(had => had.MergedWith(entry.Cost)).GetValueOrDefault(entry.Cost) is var merged
+            && found.Value.Cost.Map(had => !had.SameAs(merged)).GetValueOrDefault(merged.Sessions.Count > 0)
+                ? board.Replaced(found.Value with { Cost = merged })
                 : board);
 
     /// <summary>Why `task deployed` and "Mark deployed" refuse a task with no recorded pull request.</summary>
@@ -1597,11 +1598,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     static TaskItem NewTask(Guid id, string title, Maybe<Guid> workspace, TaskStatus status, IReadOnlyList<TaskSession> sessions, DateTimeOffset now) =>
         new(id, title, workspace, status, "", Maybe<string>.None, now, now, now, sessions, Array.Empty<TaskComment>());
 
-    /// <summary>The session in place of one with the same id, or added at the end.</summary>
+    /// <summary>
+    /// The session in place of one with the same id, or added at the end. In place of one, it keeps when the session first
+    /// joined (TaskSession.FirstJoined, task b0fd7957) whenever the new entry joins later than that.
+    /// </summary>
     static IReadOnlyList<TaskSession> WithSession(IReadOnlyList<TaskSession> sessions, TaskSession session) =>
         sessions.Any(s => s.Id == session.Id)
-            ? sessions.Select(s => s.Id == session.Id ? session : s).ToArray()
+            ? sessions.Select(s => s.Id == session.Id ? Rejoined(s, session) : s).ToArray()
             : sessions.Append(session).ToArray();
+
+    static TaskSession Rejoined(TaskSession had, TaskSession session) =>
+        had.FirstJoined.GetValueOrDefault(had.Joined) is var first && first < session.Joined
+            ? session with { FirstJoined = first }
+            : session;
 
     /// <summary>
     /// Done, with Raised stamped and on top of the pinned block's Done tasks (task f41d7857) when it was not Done before;

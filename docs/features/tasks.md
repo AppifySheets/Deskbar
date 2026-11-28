@@ -154,6 +154,17 @@ The Inbox's first version leaves out the full-width table the List draws from 85
 
 From this version on, Deskbar records when each task's status changes, so finish times are exact. For tasks finished before that, the finish time is estimated: when a done task became done, and when a closed task was last changed (closing changes it). While any counted task leans on an estimate, a line under the charts says so. A task reopened and finished again counts once, on its last finish.
 
+## What a task cost
+
+Deskbar counts what each task cost in Claude tokens and keeps the totals on the task. Every five minutes it reads the transcripts of the task's sessions: every API call Claude Code made, with its tokens and its model. A call counts for the task its session joined last; the calls a session makes before it joins anything count for the first task it joins, and its subagents' calls count with it. A call is counted once even when two of the task's sessions share it (a fork repeats its parent's lines).
+
+- The task window shows the total as a chip after the task's age, for example **$14.20 · 3.1M tokens**. Point at it for the split: context loaded into the prompt cache, context read back from it, what Claude wrote, plain input, the largest context any call sent, the dollars per model and the time of the last call counted.
+- Dollars are what the tokens would cost at Anthropic's API list prices, per model, with cache writes, cache reads and fast mode priced as the API prices them. A subscription is not billed per token; the figure is the one measure that adds up across models, and the closest to what uses up the plan's limits.
+- Claude Code deletes transcripts after 30 days. The totals stay on the task after that, one part per session, and a session's part never goes down: a smaller count means its transcript is gone, not that the task got cheaper. A fork or a resumed copy starts with its parent's calls, and those count once, for the session that joined first.
+- An open task is counted every five minutes, a closed one for a day after its last change. A task closed before this version is counted once, while its transcripts are still there.
+
+For your own analysis: `deskbar.cmd task cost <id>` prints one task's cost as JSON, with the split by model and by local day, and `deskbar.cmd task costs` prints every costed task, open and closed, costliest first; `--csv` gives one line per task for a spreadsheet.
+
 ## Subtasks
 
 A task can have subtasks, one level deep: a subtask cannot have subtasks of its own.

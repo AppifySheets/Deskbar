@@ -74,9 +74,15 @@ public sealed class TaskCostTests : IDisposable
 
         // Fable 5.2's cache read is 2.5% of its input, not the usual 10%.
         Assert.Equal(0.20m, ClaudePrices.RateOf("claude-fable-5-2").Read);
-        // An id the table does not know is priced as its family's current model.
-        Assert.Equal(ClaudePrices.RateOf("claude-sonnet-5-5"), ClaudePrices.RateOf("claude-sonnet-5-5-preview"));
+        // An id the table does not know is priced as its family's current model, a newer minor version included; a date
+        // suffix or a platform prefix does not hide a known one.
         Assert.Equal(ClaudePrices.RateOf("claude-opus-5-5"), ClaudePrices.RateOf("claude-opus-9"));
+        Assert.Equal(ClaudePrices.RateOf("claude-opus-5-5"), ClaudePrices.RateOf("claude-opus-5-6"));
+        Assert.Equal(ClaudePrices.RateOf("claude-fable-5-2"), ClaudePrices.RateOf("claude-fable-5-3"));
+        Assert.Equal(ClaudePrices.RateOf("claude-sonnet-5-5"), ClaudePrices.RateOf("claude-sonnet-6"));
+        Assert.Equal(3m, ClaudePrices.RateOf("claude-sonnet-4-5-20250929").Input);
+        Assert.Equal(15m, ClaudePrices.RateOf("us.anthropic.claude-opus-4-1").Input);
+        Assert.Equal(3m, ClaudePrices.RateOf("claude-3-5-sonnet-20241022").Input);
     }
 
     [Fact]
@@ -108,19 +114,56 @@ public sealed class TaskCostTests : IDisposable
             Line("during", Now.AddHours(-3).ToString("O")),     // on the first task
             Line("after", Now.AddHours(-1).ToString("O")),      // after joining the second
         ]);
-        var stints = TaskCosts.StintsOf(board.Tasks);
-        Maybe<TaskCost> CostOf(Guid id) =>
-            TaskCosts.CostOf(board.Tasks.Single(t => t.Id == id), stints, _ => calls, TimeZoneInfo.Utc);
+        var costs = TaskCosts.CostsOf(board.Tasks, board.Tasks, _ => calls, TimeZoneInfo.Utc);
+        TaskCost CostOf(Guid id) => costs.Single(c => c.Id == id).Cost;
 
-        Assert.Equal(2, CostOf(first).Value.Calls);
-        Assert.Equal(1, CostOf(second).Value.Calls);
-        Assert.Equal(Now.AddHours(-1), CostOf(second).Value.Through);
+        Assert.Equal(2, CostOf(first).Calls);
+        Assert.Equal(1, CostOf(second).Calls);
+        Assert.Equal(Now.AddHours(-1), CostOf(second).Through);
+    }
+
+    [Fact]
+    public void A_session_that_rejoins_a_task_keeps_its_early_calls_there()
+    {
+        var (board, first, second) = TwoTasks();
+        // The session goes back to the first task an hour ago: the join restamps its entry there.
+        var rejoined = board.Join(first, new TaskSession("s1", @"C:\repos\x", Now.AddHours(-1), Maybe<DateTimeOffset>.None), Now.AddHours(-1));
+        Assert.True(rejoined.IsSuccess, rejoined.IsFailure ? rejoined.Error : "");
+        var calls = ClaudeUsage.CallsOf([
+            Line("early", Now.AddHours(-4).ToString("O")),      // on the first task, before the second existed
+            Line("middle", Now.AddHours(-1.5).ToString("O")),   // on the second task
+            Line("late", Now.AddHours(-0.5).ToString("O")),     // back on the first
+        ]);
+
+        var costs = TaskCosts.CostsOf(rejoined.Value.Tasks, rejoined.Value.Tasks, _ => calls, TimeZoneInfo.Utc);
+
+        Assert.Equal(2, costs.Single(c => c.Id == first).Cost.Calls);
+        Assert.Equal(1, costs.Single(c => c.Id == second).Cost.Calls);
+    }
+
+    [Fact]
+    public void A_fork_on_another_task_does_not_count_its_parents_calls_again()
+    {
+        var parent = TaskBoard.Empty.Create("Parent", Maybe<Guid>.None,
+            new TaskSession("parent", @"C:\repos\x", Now.AddHours(-5), Maybe<DateTimeOffset>.None), Now.AddHours(-5), Guid.NewGuid()).Value;
+        var fork = parent.Board.Create("Fork", Maybe<Guid>.None,
+            new TaskSession("fork", @"C:\repos\x", Now.AddHours(-1), Maybe<DateTimeOffset>.None), Now.AddHours(-1), Guid.NewGuid()).Value;
+        var board = fork.Board.Tasks;
+        var parentCalls = ClaudeUsage.CallsOf([Line("p1", Now.AddHours(-4).ToString("O")), Line("p2", Now.AddHours(-3).ToString("O"))]);
+        // The fork's transcript starts with its parent's lines, under the same keys and times.
+        var forkCalls = ClaudeUsage.CallsOf([Line("p1", Now.AddHours(-4).ToString("O")), Line("p2", Now.AddHours(-3).ToString("O")),
+            Line("f1", Now.AddMinutes(-30).ToString("O"))]);
+
+        var costs = TaskCosts.CostsOf(board, board, id => id == "parent" ? parentCalls : forkCalls, TimeZoneInfo.Utc);
+
+        Assert.Equal(2, costs.Single(c => c.Id == parent.Task.Id).Cost.Calls);
+        Assert.Equal(1, costs.Single(c => c.Id == fork.Task.Id).Cost.Calls);
     }
 
     [Fact]
     public void The_cost_splits_by_model_and_by_local_day()
     {
-        var cost = TaskCost.Of(ClaudeUsage.CallsOf([
+        var cost = SessionCost.Of("s1", ClaudeUsage.CallsOf([
             Line("a", "2026-11-27T23:30:00Z", model: "claude-opus-5-5"),
             Line("b", "2026-11-28T00:30:00Z", model: "claude-sonnet-5-5"),
         ]), TimeZoneInfo.CreateCustomTimeZone("plus4", TimeSpan.FromHours(4), "plus4", "plus4")).Value;
@@ -130,8 +173,10 @@ public sealed class TaskCostTests : IDisposable
         Assert.Equal(cost.Dollars, cost.Models.Sum(m => m.Dollars));
     }
 
-    static TaskCost Cost(int calls, decimal dollars) =>
-        new(1, 2, 3, 4, dollars, calls, 10, Now, [new ModelCost("claude-opus-5-5", 10, dollars)], [new DayCost(new DateOnly(2026, 11, 28), 10, dollars)]);
+    static SessionCost Part(string session, int calls, decimal dollars) =>
+        new(session, 1, 2, 3, 4, dollars, calls, 10, Now, [new ModelCost("claude-opus-5-5", 10, dollars)], [new DayCost(new DateOnly(2026, 11, 28), 10, dollars)]);
+
+    static TaskCost Cost(int calls, decimal dollars) => new([Part("s1", calls, dollars)]);
 
     [Fact]
     public void A_recorded_cost_never_shrinks_and_an_unchanged_one_is_not_saved_again()
@@ -148,6 +193,20 @@ public sealed class TaskCostTests : IDisposable
         Assert.Equal(7m, CostOn(recorded.RecordCosts([(first, Cost(12, 7m))])).Dollars);
         // Recording does not make the task look freshly changed.
         Assert.Equal(board.Tasks.Single(t => t.Id == first).UpdatedAt, recorded.Tasks.Single(t => t.Id == first).UpdatedAt);
+    }
+
+    [Fact]
+    public void A_session_whose_transcript_is_gone_keeps_its_part_while_the_others_grow()
+    {
+        var (board, first, _) = TwoTasks();
+        var recorded = board.RecordCosts([(first, new TaskCost([Part("old", 100, 50m), Part("new", 5, 2m)]))]);
+
+        // The old session's transcript is gone: the recount has only the new one, which has grown.
+        var later = recorded.RecordCosts([(first, new TaskCost([Part("new", 7, 3m)]))]);
+
+        var cost = later.Tasks.Single(t => t.Id == first).Cost.Value;
+        Assert.Equal(53m, cost.Dollars);
+        Assert.Equal(107, cost.Calls);
     }
 
     [Fact]
@@ -185,7 +244,7 @@ public sealed class TaskCostTests : IDisposable
     [Fact]
     public void The_chip_says_dollars_and_tokens_the_way_people_say_them()
     {
-        Assert.Equal("$14.20 · 3.1M tokens", TaskCostText.Chip(Cost(1, 14.2m) with { Input = 3_100_000, Written = 0, Read = 0, Output = 0 }));
+        Assert.Equal("$14.20 · 3.1M tokens", TaskCostText.Chip(new([Part("s1", 1, 14.2m) with { Input = 3_100_000, Written = 0, Read = 0, Output = 0 }])));
         Assert.Equal("96k", TaskCostText.Tokens(96_400));
         Assert.Equal("812", TaskCostText.Tokens(812));
         Assert.Equal("<$0.01", TaskCostText.Dollars(0.004m));

@@ -31,12 +31,25 @@ public sealed class UsageReader
         files.Where(entry => !transcripts.Contains(entry.Value.Transcript)).ToList()
             .ForEach(entry => files.TryRemove(entry.Key, out _));
 
-    static IEnumerable<string> FilesOf(string transcript)
+    // The session's files: its transcript, its subagents' files on disk, and those read before that are gone since (Read
+    // keeps what was read from a gone file). A folder that vanishes while it is listed lists as empty.
+    IEnumerable<string> FilesOf(string transcript)
     {
         var subagents = Path.Combine(Path.GetDirectoryName(transcript) ?? "", Path.GetFileNameWithoutExtension(transcript), "subagents");
-        return Directory.Exists(subagents)
-            ? [transcript, .. Directory.EnumerateFiles(subagents, "*.jsonl")]
-            : [transcript];
+        IReadOnlyList<string> OnDisk()
+        {
+            try
+            {
+                return Directory.Exists(subagents) ? Directory.EnumerateFiles(subagents, "*.jsonl").ToArray() : [];
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return [];
+            }
+        }
+        return new[] { transcript }.Concat(OnDisk())
+            .Concat(files.Where(entry => string.Equals(entry.Value.Transcript, transcript, StringComparison.OrdinalIgnoreCase)).Select(entry => entry.Key))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     // The file's calls: the ones read before plus those in the whole lines appended since. A file that is gone keeps what
