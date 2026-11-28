@@ -46,6 +46,14 @@ public sealed record TaskSession(string Id, string Folder, DateTimeOffset Joined
     public bool IsLive => Ended.HasNoValue;
 
     /// <summary>
+    /// When the session first joined this task, kept when it rejoins (task b0fd7957): a rejoin replaces the entry and
+    /// restamps <see cref="Joined"/>, and the task's cost needs both moments, or the calls it made on the task before
+    /// joining another task in between would count for that other task (TaskCost.cs, "which calls are the task's"). None
+    /// while the session has joined the task only once, so Joined says it. Set only by TaskBoard.WithSession.
+    /// </summary>
+    public Maybe<DateTimeOffset> FirstJoined { get; init; }
+
+    /// <summary>
     /// When Petre ran /clear in this session (its SessionEnd hook said reason "clear"; Ruling 19 of the
     /// tasks-open-claude-sessions build). /clear starts a fresh conversation in the same window, so this one is over
     /// for good: SessionKeeper never resumes it, and a session that starts with source "clear" in the same folder

@@ -1507,7 +1507,7 @@ public class RemoteControlTaskTests
         var dear = Guid.Parse(Add("Dear"));
         var none = Add("Never costed");
         TaskCost Cost(decimal dollars) =>
-            new(1, 2, 3, 4, dollars, 5, 6, clock, [new ModelCost("claude-opus-5-5", 10, dollars)], [new DayCost(new DateOnly(2026, 11, 22), 10, dollars)]);
+            new([new SessionCost("s1", 1, 2, 3, 4, dollars, 5, 6, clock, [new ModelCost("claude-opus-5-5", 10, dollars)], [new DayCost(new DateOnly(2026, 11, 22), 10, dollars)])]);
         tasks.RecordCosts([(cheap, Cost(1.5m)), (dear, Cost(9.25m))]);
 
         var one = Json(Run(manager, "task", "cost", dear.ToString()));

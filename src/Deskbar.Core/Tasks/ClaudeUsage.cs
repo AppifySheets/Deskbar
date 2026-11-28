@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -133,8 +134,9 @@ public static class ClaudePrices
     /// <summary>One model's rates per million tokens: input, output and cache read.</summary>
     public sealed record Rate(decimal Input, decimal Output, decimal Read);
 
-    // Most specific first: "opus-5" would otherwise match "opus-5-5". Matched as a substring of the model id, so a
-    // platform prefix ("anthropic.", "us.anthropic.") or a date suffix does not stop the match.
+    // Matched as a substring of the model id, so a platform prefix ("anthropic.", "us.anthropic.") or a date suffix
+    // ("-20251101") does not stop the match, but NOT where a further version number follows (VersionContinues): "opus-5"
+    // must not price "opus-5-5" or an unknown "opus-5-6", which goes to its family's current model instead.
     static readonly IReadOnlyList<(string Id, Rate Rate)> Rates =
     [
         ("fable-5-2", new(8m, 40m, 0.20m)), ("mythos-5-2", new(8m, 40m, 0.20m)),
@@ -142,17 +144,22 @@ public static class ClaudePrices
         ("fable-5", new(10m, 50m, 1m)), ("mythos-5", new(10m, 50m, 1m)),
         ("opus-5-5", new(4m, 20m, 0.20m)), ("opus-5", new(5m, 25m, 0.5m)),
         ("opus-4-8", new(5m, 25m, 0.5m)), ("opus-4-7", new(5m, 25m, 0.5m)), ("opus-4-6", new(5m, 25m, 0.5m)),
-        ("opus-4-5", new(5m, 25m, 0.5m)), ("opus-4", new(15m, 75m, 1.5m)), ("3-opus", new(15m, 75m, 1.5m)),
+        ("opus-4-5", new(5m, 25m, 0.5m)), ("opus-4-1", new(15m, 75m, 1.5m)), ("opus-4", new(15m, 75m, 1.5m)),
+        ("3-opus", new(15m, 75m, 1.5m)),
         ("sonnet-5-5", new(2m, 10m, 0.10m)), ("sonnet-5", new(2m, 10m, 0.2m)),
-        ("sonnet-4", new(3m, 15m, 0.3m)), ("sonnet", new(3m, 15m, 0.3m)),
+        ("sonnet-4-6", new(3m, 15m, 0.3m)), ("sonnet-4-5", new(3m, 15m, 0.3m)), ("sonnet-4", new(3m, 15m, 0.3m)),
+        ("3-7-sonnet", new(3m, 15m, 0.3m)), ("3-5-sonnet", new(3m, 15m, 0.3m)),
         ("haiku-5-5", new(0.10m, 0.50m, 0.01m)), ("haiku-4-5", new(1m, 5m, 0.1m)),
         ("3-5-haiku", new(0.80m, 4m, 0.08m)), ("3-haiku", new(0.25m, 1.25m, 0.03m)),
     ];
 
-    // The current model of each family, for an id the table does not know (checked after Rates, so "sonnet" above only
-    // catches the 3.x Sonnets, which put the family name after the version).
+    // The current model of each family, for an id the table does not know.
     static readonly IReadOnlyList<(string Family, string Id)> Families =
-        [("fable", "fable-5-2"), ("mythos", "mythos-5-2"), ("opus", "opus-5-5"), ("haiku", "haiku-5-5")];
+        [("fable", "fable-5-2"), ("mythos", "mythos-5-2"), ("opus", "opus-5-5"), ("sonnet", "sonnet-5-5"), ("haiku", "haiku-5-5")];
+
+    // A row's id matches only where no "-<one or two digits>" follows it: that would be a minor version the row is not.
+    // An eight-digit date suffix is not a version.
+    const string VersionContinues = @"(?!-\d{1,2}(?!\d))";
 
     // Haiku 5.5's long-prompt rate, past HaikuLongPrompt tokens of prompt.
     static readonly Rate HaikuLong = new(0.50m, 2.50m, 0.05m);
@@ -162,7 +169,7 @@ public static class ClaudePrices
     public static Rate RateOf(string model)
     {
         var id = model.ToLowerInvariant();
-        return Rates.Where(r => id.Contains(r.Id, StringComparison.Ordinal)).Select(r => r.Rate).FirstOrDefault()
+        return Rates.Where(r => Regex.IsMatch(id, Regex.Escape(r.Id) + VersionContinues)).Select(r => r.Rate).FirstOrDefault()
             ?? Families.Where(f => id.Contains(f.Family, StringComparison.Ordinal))
                 .Select(f => Rates.First(r => r.Id == f.Id).Rate).FirstOrDefault()
             ?? Rates.First(r => r.Id == "opus-5-5").Rate;

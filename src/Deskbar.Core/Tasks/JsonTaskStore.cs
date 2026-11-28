@@ -106,7 +106,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // written before it existed and one written now read the same way, and every ordinary session stays as short as it
     // was. Still version 2.
     sealed record SessionDto(string? Id, string? Folder, DateTimeOffset Joined, DateTimeOffset? Ended,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ReplacedAt = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ReplacedAt = null,
+        // FirstJoined: TaskSession.FirstJoined (task b0fd7957), when a session that rejoined the task first joined it. Left
+        // out unless set, like ReplacedAt; an older build drops it, which only blurs whose calls some of them were.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FirstJoined = null);
 
     // Asks: TaskComment.Asks (task 968c2216), the question an ask wrote into the thread. Left out of the file unless set,
     // so every other comment is written as before and an older build simply drops it (the comment stays, as a plain one).
@@ -205,17 +208,20 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         string? DeployUnknown = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
         DateTimeOffset? DeployUnknownAt = null,
-        // TaskItem.Cost (task b0fd7957): what the task's sessions spent, as `cost` with its totals, its split by model
-        // (`models`) and by local day (`days`). Left out while none and read tolerantly: anything that does not read as a
-        // cost with at least one call reads as none, which the next transcript scan fills again while the transcripts
-        // last. Still version 2: an older build drops it on its next save, and the scan writes it back while the
+        // TaskItem.Cost (task b0fd7957): what the task's sessions spent, as `cost` holding one part per session
+        // (`sessions`), each with its totals and its split by model (`models`) and by local day (`days`). Left out while
+        // none and read tolerantly: a cost that does not read at all reads as none, and a part without a session id or a
+        // call is dropped; the next transcript scan fills them again while the transcripts last. Still version 2: an older build drops it on its next save, and the scan writes it back while the
         // transcripts last, so what a downgrade costs is the cost of tasks whose transcripts are already gone.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantCostConverter))]
         CostDto? Cost = null);
 
-    // TaskItem.Cost as stored: the totals, the split by model and by day. Read through TolerantCostConverter.
-    sealed record CostDto(long Input, long Written, long Read, long Output, decimal Dollars, int Calls, long LargestContext,
-        DateTimeOffset Through, IReadOnlyList<ModelCostDto>? Models, IReadOnlyList<DayCostDto>? Days);
+    // TaskItem.Cost as stored: one part per session. Read through TolerantCostConverter.
+    sealed record CostDto(IReadOnlyList<SessionCostDto?>? Sessions);
+
+    // One session's part: its totals and its split by model and by day.
+    sealed record SessionCostDto(string? Session, long Input, long Written, long Read, long Output, decimal Dollars, int Calls,
+        long LargestContext, DateTimeOffset Through, IReadOnlyList<ModelCostDto?>? Models, IReadOnlyList<DayCostDto?>? Days);
 
     sealed record ModelCostDto(string Model, long Tokens, decimal Dollars);
 
@@ -315,7 +321,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Created.ToUniversalTime(), t.UpdatedAt.ToUniversalTime(), t.Raised.ToUniversalTime(),
             t.Sessions.Select(s => new SessionDto(s.Id, s.Folder, s.Joined.ToUniversalTime(),
                 s.Ended.HasValue ? s.Ended.Value.ToUniversalTime() : null,
-                s.ReplacedAt.HasValue ? s.ReplacedAt.Value.ToUniversalTime() : null)).ToArray(),
+                s.ReplacedAt.HasValue ? s.ReplacedAt.Value.ToUniversalTime() : null,
+                s.FirstJoined.HasValue ? s.FirstJoined.Value.ToUniversalTime() : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
                 c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null)).ToArray(),
             t.Important, t.Urgent, t.Rank,
@@ -346,17 +353,22 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null);
 
     static CostDto CostDtoOf(TaskCost c) =>
-        new(c.Input, c.Written, c.Read, c.Output, c.Dollars, c.Calls, c.LargestContext, c.Through.ToUniversalTime(),
-            c.Models.Select(m => new ModelCostDto(m.Model, m.Tokens, m.Dollars)).ToArray(),
-            c.Days.Select(d => new DayCostDto(d.Day, d.Tokens, d.Dollars)).ToArray());
+        new(c.Sessions.Select(s => new SessionCostDto(s.Session, s.Input, s.Written, s.Read, s.Output, s.Dollars, s.Calls,
+                s.LargestContext, s.Through.ToUniversalTime(),
+                s.Models.Select(m => new ModelCostDto(m.Model, m.Tokens, m.Dollars)).ToArray(),
+                s.Days.Select(d => new DayCostDto(d.Day, d.Tokens, d.Dollars)).ToArray()))
+            .ToArray());
 
-    // A stored cost as a TaskCost, or none when it records no call (a hand edit, or a damaged entry). Lists that are
-    // missing read as empty, and model entries without a name are dropped.
+    // A stored cost as a TaskCost, or none when no part of it reads (a hand edit, or a damaged entry). A part without a
+    // session id or a call is dropped, missing lists read as empty, and model entries without a name are dropped.
     static Maybe<TaskCost> CostOf(CostDto? stored) =>
-        stored is { Calls: > 0 } c
-            ? new TaskCost(c.Input, c.Written, c.Read, c.Output, c.Dollars, c.Calls, c.LargestContext, c.Through.ToUniversalTime(),
-                (c.Models ?? []).Where(m => !string.IsNullOrWhiteSpace(m?.Model)).Select(m => new ModelCost(m.Model, m.Tokens, m.Dollars)).ToArray(),
-                (c.Days ?? []).Where(d => d is not null).Select(d => new DayCost(d.Day, d.Tokens, d.Dollars)).ToArray())
+        (stored?.Sessions ?? []).OfType<SessionCostDto>().Where(s => !string.IsNullOrWhiteSpace(s.Session) && s.Calls > 0)
+            .Select(s => new SessionCost(s.Session!, s.Input, s.Written, s.Read, s.Output, s.Dollars, s.Calls, s.LargestContext,
+                s.Through.ToUniversalTime(),
+                (s.Models ?? []).OfType<ModelCostDto>().Where(m => !string.IsNullOrWhiteSpace(m.Model)).Select(m => new ModelCost(m.Model, m.Tokens, m.Dollars)).ToArray(),
+                (s.Days ?? []).OfType<DayCostDto>().Select(d => new DayCost(d.Day, d.Tokens, d.Dollars)).ToArray()))
+            .ToArray() is { Length: > 0 } parts
+            ? new TaskCost(parts)
             : Maybe<TaskCost>.None;
 
     static TaskItem FromDto(TaskDto d) =>
@@ -368,6 +380,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.Ended is { } ended ? ended.ToUniversalTime() : Maybe<DateTimeOffset>.None)
             {
                 ReplacedAt = s.ReplacedAt is { } replaced ? replaced.ToUniversalTime() : Maybe<DateTimeOffset>.None,
+                FirstJoined = s.FirstJoined is { } first ? first.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
             { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false }

@@ -295,6 +295,9 @@ public sealed partial class RemoteControl
         through = cost.Through,
         models = withSplit ? cost.Models.Select(m => new { model = m.Model, tokens = m.Tokens, dollars = m.Dollars }).ToArray() : null,
         days = withSplit ? cost.Days.Select(d => new { day = d.Day.ToString("yyyy-MM-dd"), tokens = d.Tokens, dollars = d.Dollars }).ToArray() : null,
+        bySession = withSplit
+            ? cost.Sessions.Select(s => new { session = s.Session, dollars = s.Dollars, tokens = s.Input + s.Written + s.Read + s.Output, calls = s.Calls, through = s.Through }).ToArray()
+            : null,
     };
 
     // `task costs --csv` (task b0fd7957): one line per task for a spreadsheet, invariant culture so a decimal point is a

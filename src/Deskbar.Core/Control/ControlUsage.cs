@@ -78,8 +78,8 @@ public static class ControlUsage
             new("task", "cost <id>",
                 "what one task's Claude sessions spent on it, as JSON: tokens (input, written to the cache, read from\n"
                 + "      it, output), dollars at API list prices, calls, the largest context, the last call counted, and\n"
-                + "      the split by model and by local day; counted from the transcripts every minute and kept on the\n"
-                + "      task, so it outlives them"),
+                + "      the split by model, by local day and by session; counted from the transcripts every five minutes\n"
+                + "      and kept on the task, so it outlives them"),
             new("task", "costs [--csv]",
                 "every task with a cost recorded, open and closed, costliest first, for analysis: the totals of cost\n"
                 + "      per task as JSON, or with --csv one line per task (no thread, no split by model or day)"),

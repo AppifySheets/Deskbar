@@ -652,6 +652,17 @@ panel, closed tasks included. "Finished" means Done or closed. Stats counts ever
 filters say. A script gets the same numbers as JSON with `deskbar.cmd task stats` (`--days 30` for a
 longer stretch), and `deskbar.cmd tasks-window stats` opens the panel on Stats.
 
+Deskbar also counts what each task cost in Claude tokens. Every five minutes it reads the transcripts of the task's sessions
+and keeps the totals on the task. A session's calls count for the task it joined last, its subagents' calls included.
+The task window shows the total as a chip, like "$14.20 · 3.1M tokens". Hover it for the split: context loaded into
+the cache, context read back from it, what Claude wrote, the largest context and the dollars per model. Dollars are
+what the tokens would cost at Anthropic's API list prices. A subscription is not billed that way, but the figure is the
+best measure of what uses up the plan's limits. Claude Code deletes transcripts after 30 days, and the totals kept on
+the task stay after that, so a recorded cost never goes down. A task closed before this existed is counted once, as
+long as its transcripts are still there. For your own analysis, `deskbar.cmd task cost <id>` prints one task's cost
+with the split by model and by day, and `deskbar.cmd task costs --csv` prints one line per costed task, costliest first,
+for a spreadsheet (without `--csv` the same rows come as JSON).
+
 The Manager button on the bar opens one background Claude session a day, on the Fable model, that looks after the
 whole board. It reads `deskbar.cmd task overview`, which prints one line per open task, and acts only through
 `deskbar.cmd task` commands: it can comment on a task, which wakes an idle session, and it can pass your words to a
