@@ -48,7 +48,11 @@ namespace Deskbar.Core.Tasks;
 //   * Quiet: the hook script stopped touching its heartbeat file, killed on its timeout or gone with its session's
 //     console (task ca73633d);
 //   * ReleaseAll: Deskbar exits, or the setting is turned off;
-//   * Sweep: Deskbar starts, with nothing in memory.
+//   * Sweep: Deskbar starts, with nothing in memory, and deletes every slot it was not handed (below).
+//
+// A RESTART IS NOT AN END (task 760a75f5, PermissionHandover). A copy that is restarting takes its questions off WITHOUT
+// deleting their slots (HandOver), and the copy after it puts back every one whose slot is still there (Resume) before it
+// sweeps the rest, so a card survives an update instead of leaving the question to the terminal.
 public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
 {
     /// <summary>The folder's name under the state folder.</summary>
@@ -372,16 +376,61 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     }
 
     /// <summary>
-    /// On start: every slot folder left in the box deleted (a Deskbar that just started holds no question, so no slot can
-    /// be answered). Only folders named as slots are touched.
+    /// On start: every slot folder left in the box deleted, except those of questions handed over and put back
+    /// (<see cref="Resume"/>): no other slot can be answered by a Deskbar that just started. Only folders named as slots
+    /// are touched.
     /// </summary>
     public void Sweep()
     {
         if (!Directory.Exists(folder)) return;
         foreach (var slot in Result.Try(() => Directory.GetDirectories(folder)).GetValueOrDefault([])
-                     .Select(Path.GetFileName).Where(n => n is not null && SlotName.IsMatch(n)))
+                     .Select(Path.GetFileName).Where(n => n is not null && SlotName.IsMatch(n) && held.All(h => h.Pending.Slot != n)))
             Delete(slot!);
     }
+
+    /// <summary>
+    /// A restarting Deskbar's exit (task 760a75f5, PermissionHandover): every question taken off the desk as it is, its
+    /// slot LEFT in place so its script keeps reading it, and handed back for the copy that follows. A question not read
+    /// from a hook has nothing to read again and is released instead. Answer lines not yet fetched are dropped: their
+    /// scripts fetch over the pipe, which is down while Deskbar restarts, and then print nothing, so the terminal asks.
+    /// </summary>
+    public IReadOnlyList<PermissionHandover.Entry> HandOver()
+    {
+        handedLines.Clear();
+        var handed = held.Select(h => PermissionHandover.Entry.Of(h.Pending, h.Code)).Where(e => e.HasValue).Select(e => e.Value).ToList();
+        // What cannot be handed over goes as ReleaseAll would take it, slot and all; the rest leave the desk only.
+        Drop(h => handed.All(e => e.Slot != h.Slot));
+        held.Clear();
+        Changed?.Invoke();
+        return handed;
+    }
+
+    /// <summary>
+    /// A starting Deskbar putting back the questions the copy before it handed over (<see cref="HandOver"/>), then sweeping
+    /// every other slot (<see cref="Sweep"/>). An entry is put back only while it is still offered, its slot is a folder
+    /// of the box with no answer written in it, its code is well formed, its hook's JSON reads again, and no question
+    /// already holds the slot; one per session, the newest (one card per session, the header's L5). The count put back.
+    /// </summary>
+    public int Resume(IEnumerable<PermissionHandover.Entry> entries)
+    {
+        var at = now();
+        var back = entries
+            .Where(e => SlotName.IsMatch(e.Slot) && PermissionAnswer.Code.IsMatch(e.Code) && at < e.Until && Waiting(e.Slot))
+            .Select(e => e.ToPending().Map(p => (Pending: p, e.Code)))
+            .Where(h => h.HasValue && held.All(k => k.Pending.Slot != h.Value.Pending.Slot))
+            .Select(h => h.Value)
+            .GroupBy(h => h.Pending.Request.SessionId, StringComparer.Ordinal)
+            .Select(g => g.MaxBy(h => h.Pending.Arrived))
+            .ToList();
+        held.AddRange(back);
+        Sweep();
+        if (back.Count > 0) Changed?.Invoke();
+        return back.Count;
+    }
+
+    // A handed-over slot its script may still be reading: the folder is there and holds no answer yet.
+    bool Waiting(string slot) =>
+        Result.Try(() => Directory.Exists(SlotPath(slot)) && !File.Exists(Path.Combine(SlotPath(slot), AnswerFile))).GetValueOrDefault(false);
 
     bool Drop(Func<Pending, bool> which)
     {

@@ -717,4 +717,109 @@ public sealed class PermissionDeskTests : IDisposable
         Assert.Empty(desk.All);
         Assert.False(Directory.Exists(Path.Combine(box, "req-1-1")));
     }
+
+    // --- the handover to the next copy (task 760a75f5, PermissionHandover) -------------------------------------------
+
+    // A dialog as Claude Code's hook sends it, so the next copy can read it again.
+    static PermissionRequest HookedDialog(string session = "s1") =>
+        PermissionRequest.Parse($$"""{"hook_event_name":"PermissionRequest","session_id":"{{session}}","cwd":"C:\\repos\\x","tool_name":"AskUserQuestion","tool_input":{{ColourInput}}}""").Value;
+
+    // What a restart does: the old copy hands over, the text goes through the file's format, the new copy resumes.
+    IReadOnlyList<PermissionHandover.Entry> ThroughTheFile(IReadOnlyList<PermissionHandover.Entry> entries) =>
+        PermissionHandover.Read(PermissionHandover.Write(entries, clock), clock);
+
+    [Fact]
+    public void A_handed_over_dialog_keeps_its_slot_and_is_answered_from_the_next_copy_with_the_same_code()
+    {
+        var old = Desk();
+        var code = old.Register(Slot(), HookedDialog(), listed: false, mark: new TranscriptMark(@"C:\t.jsonl", 42, Maybe.From("AskUserQuestion"))).Value;
+
+        var entries = old.HandOver();
+
+        Assert.Empty(old.All);
+        Assert.True(Directory.Exists(Path.Combine(box, "req-1-2")));
+        var next = Desk();
+        Assert.Equal(1, next.Resume(ThroughTheFile(entries)));
+        var back = Assert.Single(next.All);
+        Assert.Equal(("req-1-2", "s1", false), (back.Slot, back.Request.SessionId, back.Listed));
+        Assert.Equal(new TranscriptMark(@"C:\t.jsonl", 42, Maybe.From("AskUserQuestion")), back.Mark);
+        Assert.Equal(clock + PermissionDesk.HeldFor, back.Until);
+        Assert.True(next.AnswerDialog("req-1-2", Blue).IsSuccess);
+        Assert.Equal($"{code} dialog\n", AnswerText("req-1-2"));
+        Assert.True(next.Fetch("req-1-2", code).IsSuccess);
+    }
+
+    [Fact]
+    public void A_question_not_read_from_a_hook_is_released_at_the_handover()
+    {
+        var old = Desk();
+        old.Register(Slot(), Request());
+
+        Assert.Empty(old.HandOver());
+        Assert.False(Directory.Exists(Path.Combine(box, "req-1-2")));
+    }
+
+    [Fact]
+    public void Resume_puts_back_only_entries_still_waiting_and_sweeps_every_other_slot()
+    {
+        var old = Desk();
+        old.Register(Slot("req-1-1"), HookedDialog("gone"));
+        old.Register(Slot("req-2-2"), HookedDialog("answered"));
+        old.Register(Slot("req-3-3"), HookedDialog("expired"));
+        old.Register(Slot("req-4-4"), HookedDialog("kept"));
+        var entries = old.HandOver().Select(e => e.Slot == "req-3-3" ? e with { Until = clock } : e).ToList();
+        Directory.Delete(Path.Combine(box, "req-1-1"));
+        File.WriteAllText(Path.Combine(box, "req-2-2", PermissionDesk.AnswerFile), "x");
+        Slot("req-5-5");
+
+        var next = Desk();
+        Assert.Equal(1, next.Resume(entries));
+
+        Assert.Equal(["req-4-4"], next.All.Select(p => p.Slot));
+        Assert.Equal(["req-4-4"], Directory.GetDirectories(box).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("..\\outside", "0123456789abcdef0123456789abcdef")]
+    [InlineData("req-1-2", "not-a-code")]
+    [InlineData("req-1-2", "0123456789ABCDEF0123456789ABCDEF")]
+    public void Resume_refuses_a_slot_or_code_the_desk_would_not_make(string slot, string code)
+    {
+        Slot();
+        var entry = new PermissionHandover.Entry(slot, code, HookedDialog().Hook, clock, clock + PermissionDesk.HeldFor, true);
+
+        var next = Desk();
+        Assert.Equal(0, next.Resume([entry]));
+        Assert.Empty(next.All);
+    }
+
+    [Fact]
+    public void Resume_refuses_a_hook_that_does_not_read_and_keeps_one_question_per_session()
+    {
+        Slot("req-1-1");
+        Slot("req-2-2");
+        Slot("req-3-3");
+        var hook = HookedDialog().Hook;
+        PermissionHandover.Entry Entry(string slot, string h, int minutes) =>
+            new(slot, "0123456789abcdef0123456789abcdef", h, clock.AddMinutes(minutes), clock + PermissionDesk.HeldFor, true);
+
+        var next = Desk();
+        Assert.Equal(1, next.Resume([Entry("req-1-1", hook, -5), Entry("req-2-2", hook, -1), Entry("req-3-3", "{not json", 0)]));
+
+        Assert.Equal(["req-2-2"], next.All.Select(p => p.Slot));
+        Assert.Equal(["req-2-2"], Directory.GetDirectories(box).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public void A_handover_older_than_MaxAge_from_the_future_or_unreadable_gives_nothing()
+    {
+        var entry = new PermissionHandover.Entry("req-1-2", "0123456789abcdef0123456789abcdef", "{}", clock, clock, true);
+        var text = PermissionHandover.Write([entry], clock);
+
+        Assert.Single(PermissionHandover.Read(text, clock + PermissionHandover.MaxAge));
+        Assert.Empty(PermissionHandover.Read(text, clock + PermissionHandover.MaxAge + TimeSpan.FromSeconds(1)));
+        Assert.Empty(PermissionHandover.Read(text, clock - TimeSpan.FromSeconds(1)));
+        Assert.Empty(PermissionHandover.Read("garbage", clock));
+        Assert.Empty(PermissionHandover.Read("null", clock));
+    }
 }
