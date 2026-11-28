@@ -204,7 +204,22 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringConverter))]
         string? DeployUnknown = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
-        DateTimeOffset? DeployUnknownAt = null);
+        DateTimeOffset? DeployUnknownAt = null,
+        // TaskItem.Cost (task b0fd7957): what the task's sessions spent, as `cost` with its totals, its split by model
+        // (`models`) and by local day (`days`). Left out while none and read tolerantly: anything that does not read as a
+        // cost with at least one call reads as none, which the next transcript scan fills again while the transcripts
+        // last. Still version 2: an older build drops it on its next save, and the scan writes it back while the
+        // transcripts last, so what a downgrade costs is the cost of tasks whose transcripts are already gone.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantCostConverter))]
+        CostDto? Cost = null);
+
+    // TaskItem.Cost as stored: the totals, the split by model and by day. Read through TolerantCostConverter.
+    sealed record CostDto(long Input, long Written, long Read, long Output, decimal Dollars, int Calls, long LargestContext,
+        DateTimeOffset Through, IReadOnlyList<ModelCostDto>? Models, IReadOnlyList<DayCostDto>? Days);
+
+    sealed record ModelCostDto(string Model, long Tokens, decimal Dollars);
+
+    sealed record DayCostDto(DateOnly Day, long Tokens, decimal Dollars);
 
     // TaskItem.Repeat as stored: the schedule's canonical text (RepeatSchedule.Text), the model and the folder. Every part
     // is nullable because the reader fills what it finds and FromDto decides whether that is a repeat.
@@ -327,7 +342,22 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.DeployPullRequestsEnded.Count > 0 ? t.DeployPullRequestsEnded : null,
             t.QuestionIsDeploy ? true : null,
             t.DeployUnknown.HasValue ? t.DeployUnknown.Value.Reason : null,
-            t.DeployUnknown.HasValue ? t.DeployUnknown.Value.At.ToUniversalTime() : null);
+            t.DeployUnknown.HasValue ? t.DeployUnknown.Value.At.ToUniversalTime() : null,
+            t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null);
+
+    static CostDto CostDtoOf(TaskCost c) =>
+        new(c.Input, c.Written, c.Read, c.Output, c.Dollars, c.Calls, c.LargestContext, c.Through.ToUniversalTime(),
+            c.Models.Select(m => new ModelCostDto(m.Model, m.Tokens, m.Dollars)).ToArray(),
+            c.Days.Select(d => new DayCostDto(d.Day, d.Tokens, d.Dollars)).ToArray());
+
+    // A stored cost as a TaskCost, or none when it records no call (a hand edit, or a damaged entry). Lists that are
+    // missing read as empty, and model entries without a name are dropped.
+    static Maybe<TaskCost> CostOf(CostDto? stored) =>
+        stored is { Calls: > 0 } c
+            ? new TaskCost(c.Input, c.Written, c.Read, c.Output, c.Dollars, c.Calls, c.LargestContext, c.Through.ToUniversalTime(),
+                (c.Models ?? []).Where(m => !string.IsNullOrWhiteSpace(m?.Model)).Select(m => new ModelCost(m.Model, m.Tokens, m.Dollars)).ToArray(),
+                (c.Days ?? []).Where(d => d is not null).Select(d => new DayCost(d.Day, d.Tokens, d.Dollars)).ToArray())
+            : Maybe<TaskCost>.None;
 
     static TaskItem FromDto(TaskDto d) =>
         new(d.Id, d.Title ?? "",
@@ -386,6 +416,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             DeployUnknown = string.IsNullOrWhiteSpace(d.DeployUnknown)
                 ? Maybe<DeployUnknownReport>.None
                 : new DeployUnknownReport((d.DeployUnknownAt ?? d.UpdatedAt).ToUniversalTime(), d.DeployUnknown.Trim()),
+            Cost = CostOf(d.Cost),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit
@@ -550,6 +581,29 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // The `repeat` object (task 0b78269e, TaskItem.Repeat): anything that is not an object reads as absent, and a part that
     // is not a string reads as missing (property names in any case, as the Web defaults read), so FromDto, which judges
     // the parts, sees null for it. One wrong-typed value never fails the whole file.
+    // TaskItem.Cost as stored (task b0fd7957). Read with the plain web defaults inside a guard: a cost that does not read
+    // (a hand edit, a number out of range, a missing field) reads as none and never fails the load of the whole file.
+    sealed class TolerantCostConverter : JsonConverter<CostDto?>
+    {
+        static readonly JsonSerializerOptions Plain = new(JsonSerializerDefaults.Web);
+
+        public override CostDto? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var document = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Deserialize<CostDto>(Plain) : null;
+            }
+            catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, CostDto? value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, Plain);
+    }
+
     sealed class TolerantRepeatConverter : JsonConverter<RepeatDto?>
     {
         public override RepeatDto? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

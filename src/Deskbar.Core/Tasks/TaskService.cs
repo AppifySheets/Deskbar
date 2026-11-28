@@ -477,6 +477,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     public void SessionEnded(string sessionId) => CommitIfChanged(Board.SessionEnded(sessionId, now()));
 
+    /// <summary>Records freshly computed task costs (task b0fd7957); saves only when one moved (TaskBoard.RecordCosts).</summary>
+    public void RecordCosts(IReadOnlyList<(Guid Id, TaskCost Cost)> costs) => CommitIfChanged(Board.RecordCosts(costs));
+
     /// <summary>
     /// Deskbar settles a question whose pull requests are merged or closed (PullRequestWatch, task b7f987b4). Saves and
     /// pulses only when the task still waited on that very question (TaskBoard.SettleQuestion).

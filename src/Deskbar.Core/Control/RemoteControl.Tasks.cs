@@ -1,3 +1,4 @@
+using System.Globalization;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 // System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
@@ -144,6 +145,12 @@ public sealed partial class RemoteControl
             ["stats", "--days", var days] => int.TryParse(days, out var count) && count is >= 1 and <= 366
                 ? TaskStatsReply(service, count)
                 : ControlReply.Fail("task stats --days takes a whole number of days from 1 to 366"),
+            // What a task's sessions spent (task b0fd7957, TaskCost): one task in full, or every task's totals for analysis.
+            ["cost", var id] => service.Board.Find(id).Bind(t => t.Cost.Map(c => (Task: t, Cost: c))
+                    .ToResult($"task {t.Id.ToString()[..8]} has no Claude cost recorded: no session's calls were counted for it yet"))
+                .Match(found => Success(CostOf(found.Task, found.Cost, withSplit: true)), ControlReply.Fail),
+            ["costs"] => Success(Costed(service).Select(found => CostOf(found.Task, found.Cost, withSplit: false)).ToArray()),
+            ["costs", "--csv"] => Said(CostsCsv(Costed(service))),
             // The manager session's cheap look at the board (TaskOverview): one line per open task, where `list` is JSON
             // with every thread. `show` is the other half: one task as `list` prints it, thread text included.
             ["overview"] => Said(TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping)),
@@ -261,6 +268,55 @@ public sealed partial class RemoteControl
 
     // `task stats [--days <n>]` (TaskStats): what the panel's Stats view draws, as JSON. Each task is its id, title and
     // status, so a caller can `task show` or `task go` any of them; the median is in hours, rounded to a tenth.
+    // Every task with a cost recorded (task b0fd7957), open and closed, costliest first: the rows of `task costs`.
+    static IReadOnlyList<(TaskItem Task, TaskCost Cost)> Costed(TaskService service) =>
+        service.Board.Tasks.Where(t => t.Cost.HasValue).Select(t => (Task: t, Cost: t.Cost.Value))
+            .OrderByDescending(found => found.Cost.Dollars).ToArray();
+
+    // One task's cost as JSON (task b0fd7957): enough of the task to analyse it by (id, title, status, workspace, when it
+    // was made and last changed), the totals, and with withSplit the split by model and by local day.
+    object CostOf(TaskItem task, TaskCost cost, bool withSplit) => new
+    {
+        id = task.Id,
+        title = task.Title,
+        status = StatusName(task.Status),
+        workspace = WorkspaceNameOf(task.WorkspaceId),
+        created = task.Created,
+        updatedAt = task.UpdatedAt,
+        sessions = task.Sessions.Select(s => s.Id).Distinct().Count(),
+        dollars = cost.Dollars,
+        tokens = cost.Tokens,
+        input = cost.Input,
+        written = cost.Written,
+        read = cost.Read,
+        output = cost.Output,
+        calls = cost.Calls,
+        largestContext = cost.LargestContext,
+        through = cost.Through,
+        models = withSplit ? cost.Models.Select(m => new { model = m.Model, tokens = m.Tokens, dollars = m.Dollars }).ToArray() : null,
+        days = withSplit ? cost.Days.Select(d => new { day = d.Day.ToString("yyyy-MM-dd"), tokens = d.Tokens, dollars = d.Dollars }).ToArray() : null,
+    };
+
+    // `task costs --csv` (task b0fd7957): one line per task for a spreadsheet, invariant culture so a decimal point is a
+    // point on every machine, and every text field quoted with its quotes doubled (RFC 4180), since titles carry commas.
+    string CostsCsv(IReadOnlyList<(TaskItem Task, TaskCost Cost)> rows) =>
+        string.Join("\r\n",
+            new[] { "id,title,status,workspace,created,updated,sessions,dollars,tokens,input,written,read,output,calls,largest_context,through,top_model" }
+                .Concat(rows.Select(r => string.Join(",",
+                    r.Task.Id.ToString(), Quoted(r.Task.Title), StatusName(r.Task.Status), Quoted(WorkspaceNameOf(r.Task.WorkspaceId) ?? ""),
+                    Stamp(r.Task.Created), Stamp(r.Task.UpdatedAt),
+                    r.Task.Sessions.Select(s => s.Id).Distinct().Count().ToString(CultureInfo.InvariantCulture),
+                    r.Cost.Dollars.ToString("0.0000", CultureInfo.InvariantCulture),
+                    Invariant(r.Cost.Tokens), Invariant(r.Cost.Input), Invariant(r.Cost.Written), Invariant(r.Cost.Read),
+                    Invariant(r.Cost.Output), Invariant(r.Cost.Calls), Invariant(r.Cost.LargestContext), Stamp(r.Cost.Through),
+                    Quoted(r.Cost.Models.Select(m => m.Model).FirstOrDefault() ?? "")))));
+
+    static string Quoted(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
+
+    static string Stamp(DateTimeOffset at) => at.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+
+    static string Invariant(long n) => n.ToString(CultureInfo.InvariantCulture);
+
     static ControlReply TaskStatsReply(TaskService service, int days)
     {
         var stats = TaskStats.Of(service.Board, service.Now, TimeZoneInfo.Local, days);

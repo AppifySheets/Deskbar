@@ -1,0 +1,181 @@
+using System.Globalization;
+using System.Text.Json;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// WHAT A CLAUDE SESSION SPENT, READ FROM ITS TRANSCRIPT (task b0fd7957, Petre: "measure how much each chat window consumes,
+// how many tokens", then "i want to calculate tokens and prices per task ... so i do an analysis later").
+//
+// Every API call Claude Code makes is written to the session's transcript (~/.claude/projects/<folder>/<session>.jsonl, and
+// a subagent's calls to <session>/subagents/agent-*.jsonl) as one or more `assistant` lines carrying the response's `usage`:
+//
+//   {"type":"assistant","timestamp":"...","requestId":"req_...","message":{"id":"msg_...","model":"claude-opus-5-5",
+//    "usage":{"input_tokens":2,"cache_creation_input_tokens":24420,"cache_read_input_tokens":35564,"output_tokens":364,
+//             "cache_creation":{"ephemeral_1h_input_tokens":24420,"ephemeral_5m_input_tokens":0},"speed":"standard"}}}
+//
+// MEASURED on 2026-11-28 (Claude Code 2.1.332), and why the parser looks the way it does:
+//   * One response is written as several lines, one per content block (thinking, text, each tool call), and every one of
+//     them repeats the SAME usage. Summing lines counts a call two to five times, so a call is keyed by message id plus
+//     request id (UsageCall.Key) and the caller keeps the first of each key.
+//   * A forked or resumed session's transcript can repeat lines of the session it came from, under the same keys, which
+//     the same dedup absorbs when both belong to one task.
+//   * A refused call (the usage limit, an API error) is written as an assistant line with model "<synthetic>" or
+//     isApiErrorMessage; it cost nothing and is skipped.
+//   * cache_creation splits the written tokens by cache lifetime, and the two are priced differently (ClaudePrices). An
+//     older line without the split counts all of cache_creation_input_tokens as the 5-minute kind.
+//
+// Pure: lines in, calls out. ClaudeSessions does the file reading (incrementally, from the last whole line it read).
+
+/// <summary>
+/// One API call a session made, as its transcript recorded it: when, on which model, and the four kinds of tokens. Written
+/// is split by cache lifetime because a 1-hour write costs more than a 5-minute one (<see cref="ClaudePrices"/>).
+/// </summary>
+public sealed record UsageCall(
+    string Key, DateTimeOffset At, string Model, long Input, long Written5m, long Written1h, long Read, long Output, bool Fast)
+{
+    /// <summary>The tokens written to the prompt cache, of both lifetimes.</summary>
+    public long Written => Written5m + Written1h;
+
+    /// <summary>The whole prompt the call sent: what the context held at that moment.</summary>
+    public long Prompt => Input + Written + Read;
+
+    /// <summary>Every token of the call, prompt and output.</summary>
+    public long Tokens => Prompt + Output;
+
+    /// <summary>What the call would cost at Anthropic's API list prices, in US dollars.</summary>
+    public decimal Dollars => ClaudePrices.DollarsOf(this);
+}
+
+public static class ClaudeUsage
+{
+    /// <summary>
+    /// The calls in these transcript lines, each once, in the order first seen. Lines that are not an assistant response
+    /// with usage (user turns, tool results, hook notes, refused calls, broken lines) are skipped.
+    /// </summary>
+    public static IReadOnlyList<UsageCall> CallsOf(IEnumerable<string> lines) =>
+        lines.Select(CallOf).Where(call => call.HasValue).Select(call => call.Value)
+            .DistinctBy(call => call.Key).ToArray();
+
+    /// <summary>
+    /// The call one transcript line records, or none when the line is not a billed assistant response. The cheap string
+    /// test first: most lines (tool results, user turns) are skipped without parsing them as JSON.
+    /// </summary>
+    public static Maybe<UsageCall> CallOf(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line) || !line.Contains("\"usage\"", StringComparison.Ordinal)
+            || !line.Contains("\"assistant\"", StringComparison.Ordinal))
+            return Maybe<UsageCall>.None;
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            return CallOf(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            // A line cut off mid-write (the session is still writing it) or damaged: skipped like ClaudeTranscript does.
+            return Maybe<UsageCall>.None;
+        }
+    }
+
+    static Maybe<UsageCall> CallOf(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object
+        && Text(root, "type") == "assistant"
+        && !Flag(root, "isApiErrorMessage")
+        && root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
+        && Text(message, "id") is { Length: > 0 } id
+        && Text(message, "model") is { Length: > 0 } model && model != "<synthetic>"
+        && message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
+        && Text(root, "timestamp") is { } stamp
+        && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+            ? Built(id + "|" + Text(root, "requestId"), at.ToUniversalTime(), model, usage)
+            : Maybe<UsageCall>.None;
+
+    // The usage object as a call. Without the cache_creation split, every written token counts as the cheaper 5-minute kind.
+    static UsageCall Built(string key, DateTimeOffset at, string model, JsonElement usage)
+    {
+        var written = Number(usage, "cache_creation_input_tokens");
+        var split = usage.TryGetProperty("cache_creation", out var lifetimes) && lifetimes.ValueKind == JsonValueKind.Object;
+        var hour = split ? Number(lifetimes, "ephemeral_1h_input_tokens") : 0;
+        var minutes = split ? Number(lifetimes, "ephemeral_5m_input_tokens") : written;
+        return new UsageCall(key, at, model, Number(usage, "input_tokens"), minutes, hour,
+            Number(usage, "cache_read_input_tokens"), Number(usage, "output_tokens"), Text(usage, "speed") == "fast");
+    }
+
+    static string? Text(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    static bool Flag(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
+    static long Number(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var n)
+            ? Math.Max(0, n)
+            : 0;
+}
+
+/// <summary>
+/// Anthropic's API list prices per model, in US dollars per million tokens (task b0fd7957). A subscription is not billed per
+/// token, so this is what the tokens WOULD cost on the API: the one common measure across models, and the closest proxy
+/// for what uses up the plan's limits.
+/// </summary>
+/// <remarks>
+/// Taken from the Claude API reference bundled with Claude Code 2.1.332 (models table cached 2026-11-03), not from memory:
+/// input and output per model; cache reads at 0.1x input except where the reference names a price (Fable 5.2 and Opus 5.5
+/// $0.20, Fable 5.1 $0.25, Fable 5 $1, Sonnet 5.5 $0.10); cache writes at 1.25x input for the 5-minute lifetime and 2x for
+/// the 1-hour one; fast mode at 2x (Opus 5.5 $8/$40, Fable 5.2 $16/$80). Haiku 5.5 costs five times as much past a
+/// 100K prompt ($0.50/$2.50). Its cache read is not listed and is taken as 0.1x. A model this table does not know is priced as the
+/// current model of its family, and one of no known family as Opus 5.5, so a new model still counts, roughly. When
+/// Anthropic changes a price, change the row: stored task costs keep the dollars they were computed with.
+/// </remarks>
+public static class ClaudePrices
+{
+    /// <summary>One model's rates per million tokens: input, output and cache read.</summary>
+    public sealed record Rate(decimal Input, decimal Output, decimal Read);
+
+    // Most specific first: "opus-5" would otherwise match "opus-5-5". Matched as a substring of the model id, so a
+    // platform prefix ("anthropic.", "us.anthropic.") or a date suffix does not stop the match.
+    static readonly IReadOnlyList<(string Id, Rate Rate)> Rates =
+    [
+        ("fable-5-2", new(8m, 40m, 0.20m)), ("mythos-5-2", new(8m, 40m, 0.20m)),
+        ("fable-5-1", new(10m, 50m, 0.25m)), ("mythos-5-1", new(10m, 50m, 0.25m)),
+        ("fable-5", new(10m, 50m, 1m)), ("mythos-5", new(10m, 50m, 1m)),
+        ("opus-5-5", new(4m, 20m, 0.20m)), ("opus-5", new(5m, 25m, 0.5m)),
+        ("opus-4-8", new(5m, 25m, 0.5m)), ("opus-4-7", new(5m, 25m, 0.5m)), ("opus-4-6", new(5m, 25m, 0.5m)),
+        ("opus-4-5", new(5m, 25m, 0.5m)), ("opus-4", new(15m, 75m, 1.5m)), ("3-opus", new(15m, 75m, 1.5m)),
+        ("sonnet-5-5", new(2m, 10m, 0.10m)), ("sonnet-5", new(2m, 10m, 0.2m)),
+        ("sonnet-4", new(3m, 15m, 0.3m)), ("sonnet", new(3m, 15m, 0.3m)),
+        ("haiku-5-5", new(0.10m, 0.50m, 0.01m)), ("haiku-4-5", new(1m, 5m, 0.1m)),
+        ("3-5-haiku", new(0.80m, 4m, 0.08m)), ("3-haiku", new(0.25m, 1.25m, 0.03m)),
+    ];
+
+    // The current model of each family, for an id the table does not know (checked after Rates, so "sonnet" above only
+    // catches the 3.x Sonnets, which put the family name after the version).
+    static readonly IReadOnlyList<(string Family, string Id)> Families =
+        [("fable", "fable-5-2"), ("mythos", "mythos-5-2"), ("opus", "opus-5-5"), ("haiku", "haiku-5-5")];
+
+    // Haiku 5.5's long-prompt rate, past HaikuLongPrompt tokens of prompt.
+    static readonly Rate HaikuLong = new(0.50m, 2.50m, 0.05m);
+    const long HaikuLongPrompt = 100_000;
+
+    /// <summary>The rates a model id is priced at (see the remarks for an id the table does not know).</summary>
+    public static Rate RateOf(string model)
+    {
+        var id = model.ToLowerInvariant();
+        return Rates.Where(r => id.Contains(r.Id, StringComparison.Ordinal)).Select(r => r.Rate).FirstOrDefault()
+            ?? Families.Where(f => id.Contains(f.Family, StringComparison.Ordinal))
+                .Select(f => Rates.First(r => r.Id == f.Id).Rate).FirstOrDefault()
+            ?? Rates.First(r => r.Id == "opus-5-5").Rate;
+    }
+
+    /// <summary>What one call would cost on the API, in US dollars.</summary>
+    public static decimal DollarsOf(UsageCall call)
+    {
+        var rate = call.Model.Contains("haiku-5-5", StringComparison.OrdinalIgnoreCase) && call.Prompt > HaikuLongPrompt
+            ? HaikuLong
+            : RateOf(call.Model);
+        var perMillion = call.Input * rate.Input + call.Written5m * rate.Input * 1.25m + call.Written1h * rate.Input * 2m
+            + call.Read * rate.Read + call.Output * rate.Output;
+        return perMillion / 1_000_000m * (call.Fast ? 2m : 1m);
+    }
+}

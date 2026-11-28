@@ -374,6 +374,15 @@ public sealed record TaskItem(
     public IReadOnlyList<StatusChange> StatusLog { get; init; } = [];
 
     /// <summary>
+    /// What the task's Claude sessions spent on it, in tokens and in dollars at API list prices (task b0fd7957, Petre: "i want
+    /// to calculate tokens and prices per task ... so i do an analysis later"; see TaskCost.cs for what is counted). Written
+    /// only by TaskBoard.RecordCosts from ClaudeSessions' transcript scan, never by the user, and it never shrinks: Claude
+    /// Code deletes transcripts after 30 days, and then this is the only record left. None for a task no session worked on.
+    /// Stored as an optional `cost`.
+    /// </summary>
+    public Maybe<TaskCost> Cost { get; init; }
+
+    /// <summary>
     /// The GitHub pull requests a session working on this task opened, oldest first, each once (task e7aa49b1, Petre:
     /// "when a session creates a pr, add it to the task so that i can search by pr id in tasks"). Added by the session's
     /// PostToolUse hook when a `gh pr create` prints the new pull request's link (TaskPullRequests.Created), or by the

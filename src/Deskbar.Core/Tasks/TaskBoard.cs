@@ -214,6 +214,20 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? Replaced(found.Value with { DeployPullRequestsEnded = [.. found.Value.DeployPullRequestsEnded, .. fresh] })
             : this;
 
+    /// <summary>
+    /// Freshly computed costs for these tasks (task b0fd7957, ClaudeSessions' transcript scan). A cost replaces the recorded
+    /// one only when it counts at least as many calls and differs from it: a cost never shrinks, because a smaller count
+    /// means a transcript went missing (Claude Code deletes them after 30 days), not that the task got cheaper. Tasks gone
+    /// from the board are skipped; the board is returned unchanged when nothing moved, so nothing is saved. UpdatedAt does
+    /// not move: this is Deskbar's bookkeeping, and it must not keep a closed task looking freshly changed.
+    /// </summary>
+    public TaskBoard RecordCosts(IReadOnlyList<(Guid Id, TaskCost Cost)> costs) =>
+        costs.Aggregate(this, (board, entry) =>
+            board.Lookup(entry.Id) is { IsSuccess: true } found
+            && found.Value.Cost.Map(had => entry.Cost.Calls >= had.Calls && !entry.Cost.SameAs(had)).GetValueOrDefault(true)
+                ? board.Replaced(found.Value with { Cost = entry.Cost })
+                : board);
+
     /// <summary>Why `task deployed` and "Mark deployed" refuse a task with no recorded pull request.</summary>
     public const string NoPullRequestToDeploy = "task has no pull request recorded; add one with task pr";
 
