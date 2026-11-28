@@ -86,8 +86,8 @@ back with `task unfold`, which starts a session on the folded task so it is buil
   backlog unassigned, as they were before a session took them.
 - Closing the host: folded tasks that are Done keep their link and stay Done (Petre closes tasks one at a time after
   trying them, and may close the host first). Folded tasks not Done yet are unfolded (link cleared, the pull requests
-  and deployed reports copied from the host removed, back to backlog), since nothing will build them now. No session is
-  started for them by a close.
+  and deployed reports copied from the host removed, back to backlog), since nothing will build them now. They take the unfold road below: the
+  session that folded each one gets it back (the keeper would resume that session anyway).
 
 ## Commands
 
