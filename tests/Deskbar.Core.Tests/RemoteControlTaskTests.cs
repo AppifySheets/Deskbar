@@ -714,11 +714,12 @@ public class RemoteControlTaskTests
         var entries = Json(Run(manager, "task", "list")).EnumerateArray().ToList();
 
         // Task eefb986a: Done is pinned under the questions, above the quadrants, and has no order of its own there.
-        Assert.Equal(["Claude's one", "Waiting one", "Done one", "Backlog one"], entries.Select(e => e.GetProperty("title").GetString()));
+        // Task e7c8fe57: his "Go ahead" is his reply, so the question it answers drops below the one he has not answered.
+        Assert.Equal(["Waiting one", "Claude's one", "Done one", "Backlog one"], entries.Select(e => e.GetProperty("title").GetString()));
         Assert.Equal(["waiting", "waiting", "done", "backlog"], entries.Select(e => e.GetProperty("status").GetString()));
         Assert.Equal(JsonValueKind.Null, entries[2].GetProperty("order").ValueKind);
         Assert.Equal(1, entries[3].GetProperty("order").GetInt32());
-        var first = entries[0];
+        var first = entries[1];
         Assert.Equal(claudes.Id.ToString(), first.GetProperty("id").GetString());
         Assert.Equal("Deskbar", first.GetProperty("workspace").GetString());
         Assert.Equal("waiting for CI", first.GetProperty("statusLine").GetString());
@@ -729,9 +730,9 @@ public class RemoteControlTaskTests
         Assert.True(session.GetProperty("live").GetBoolean());
         Assert.Equal(2, first.GetProperty("comments").GetInt32());
         Assert.Equal(clock, first.GetProperty("updatedAt").GetDateTimeOffset());
-        Assert.Equal(JsonValueKind.Null, entries[1].GetProperty("question").ValueKind);
-        Assert.False(entries[1].GetProperty("claudes").GetBoolean());
-        Assert.Empty(entries[1].GetProperty("sessions").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, entries[0].GetProperty("question").ValueKind);
+        Assert.False(entries[0].GetProperty("claudes").GetBoolean());
+        Assert.Empty(entries[0].GetProperty("sessions").EnumerateArray());
     }
 
     [Fact]
