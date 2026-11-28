@@ -84,6 +84,8 @@ public partial class ManageWindow : Window
         ShowQuietTaskbarNote();
         // Tiling's one setting, the gap: the box shows the stored number, and nothing is written until Apply.
         TileGapBox.Text = manager.State.TileGap.ToString();
+        // The cap on running task sessions, the same way: the box shows the cap in force, nothing is written until Apply.
+        ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -405,6 +407,19 @@ public partial class ManageWindow : Window
             {
                 Complain(err);
                 TileGapBox.Text = manager.State.TileGap.ToString();
+            });
+
+    // The cap on running task sessions (AppState.ClaudeMaxSessions; C1 of the limit-resume fix), applied with its button
+    // like the tile gap, so a half-typed number is never stored. A word that is not a whole number is refused here, one
+    // below 1 by SetClaudeMaxSessions; either way the box goes back to the cap in force.
+    void OnApplyClaudeMaxSessions(object s, RoutedEventArgs e) =>
+        (int.TryParse(ClaudeMaxSessionsBox.Text.Trim(), out var max)
+                ? manager.SetClaudeMaxSessions(max)
+                : Result.Failure("The cap on running sessions must be a whole number, at least 1."))
+            .TapError(err =>
+            {
+                Complain(err);
+                ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
             });
 
     // --- the Settings tab (#151) -----------------------------------------------------------------

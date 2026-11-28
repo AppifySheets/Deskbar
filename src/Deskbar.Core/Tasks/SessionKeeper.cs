@@ -69,9 +69,10 @@ namespace Deskbar.Core.Tasks;
 // A session id on two tasks is resumed once, for the task that comes first in the ordering. Listed sessions that no
 // task knows (open or closed, any entry) are adopted: one step each.
 //
-// THE ORDER. Resume and give-up steps first, Waiting on you tasks before In progress before Backlog, the most recently
-// updated first within a status, so the session a person is waiting on to answer comes back first. Adopts follow, in
-// the list's order.
+// THE ORDER. Resume and give-up steps first, Waiting on you tasks before In progress before Backlog, within a status the
+// tasks marked important first (C3 of the limit-resume fix: with the cap on running sessions only so many go at once, so
+// the order decides which wait), then the most recently updated, so the session a person is waiting on to answer comes
+// back first. Adopts follow, in the list's order. QueueOrder is the same order, for the app's queue.
 public static class SessionKeeper
 {
     /// <summary>
@@ -209,6 +210,7 @@ public static class SessionKeeper
             // listed while the latest has ended, and waking the ended one would put two sessions on one task.
             .Where(task => !task.Sessions.Any(session => listed.Contains(session.Id)))
             .OrderBy(task => StatusRank(task.Status))
+            .ThenByDescending(task => task.Important)
             .ThenByDescending(task => task.UpdatedAt)
             .Select(task => (Task: task, Session: task.Sessions.MaxBy(session => session.Joined)!))
             // A session on two tasks belongs to the first in the ordering; the later task is not looked at.
@@ -231,6 +233,7 @@ public static class SessionKeeper
             .Where(task => !LeftAlone(task))
             .Where(task => task.Sessions.Count > 0)
             .OrderBy(task => StatusRank(task.Status))
+            .ThenByDescending(task => task.Important)
             .ThenByDescending(task => task.UpdatedAt)
             .Select(task => (Task: task, Session: task.Sessions.MaxBy(session => session.Joined)!))
             .Where(pair => !pair.Session.Replaced)
@@ -351,6 +354,18 @@ public static class SessionKeeper
     /// whose task has become one of these since it was queued.
     /// </summary>
     public static bool LeftAlone(TaskItem task) => task.IsBetweenRuns || RepeatAsked(task);
+
+    /// <summary>
+    /// Items in the keeper's order (see the header) by the task each belongs to: Waiting on you, In progress, Backlog;
+    /// important first within a status; the most recently updated first. Stable, so items of one task keep their order. An
+    /// item whose task is gone sorts last. ClaudeSessions orders its resume queue and its waiting starts with it.
+    /// </summary>
+    public static IEnumerable<T> QueueOrder<T>(IEnumerable<T> items, Func<T, Maybe<TaskItem>> taskOf) =>
+        items.Select(item => (Item: item, Task: taskOf(item)))
+            .OrderBy(pair => pair.Task.Map(task => StatusRank(task.Status)).GetValueOrDefault(int.MaxValue))
+            .ThenByDescending(pair => pair.Task.Map(task => task.Important).GetValueOrDefault(false))
+            .ThenByDescending(pair => pair.Task.Map(task => task.UpdatedAt).GetValueOrDefault(DateTimeOffset.MinValue))
+            .Select(pair => pair.Item);
 
     static int StatusRank(TaskStatus status) => status switch
     {

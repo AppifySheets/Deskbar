@@ -40,6 +40,8 @@ sealed class CommentWaker : IDisposable
     // Whether a session is stopped on a usage limit that has not reset (ClaudeSessions.HeldByLimit; A5 of the limit-resume
     // fix). None, no session is.
     readonly Func<TaskSession, bool> heldByLimit;
+    // Whether the cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). None, never.
+    readonly Func<bool> atCap;
     readonly IDisposable subscription;
 
     // startRun: a run of a recurring task between runs, started now (RecurringRunner.RunNow in the App; task 0b78269e,
@@ -56,9 +58,10 @@ sealed class CommentWaker : IDisposable
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
-        Func<TaskSession, bool>? heldByLimit = null)
+        Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null)
     {
         this.heldByLimit = heldByLimit ?? (_ => false);
+        this.atCap = atCap ?? (() => false);
         this.tasks = tasks;
         this.live = live;
         this.hasTranscript = hasTranscript;
@@ -212,7 +215,8 @@ sealed class CommentWaker : IDisposable
         // A5 of the limit-resume fix (2026-11-28): a message of Deskbar's for a session stopped on a usage limit that has not
         // reset goes to its inbox, never through a stop and resume, which only hit the limit again and wrote "Resumed..." and
         // "Stopped on the usage limit" on the task every time. The keeper's resume after the reset reads it at its first Stop.
-        bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
+        // C3: the same while the cap on running task sessions is reached; the session reads it once it next runs.
+        bool ToInbox(TaskSession session) => !delivery.ByUser && (heldByLimit(session) || atCap());
         switch (CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox))
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):

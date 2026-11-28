@@ -804,4 +804,15 @@ public sealed partial class RemoteControl
         model.Match(name => Reply(manager.SetClaudeTaskModel(name), DescribeClaudeModel), () => Success(DescribeClaudeModel()));
 
     object DescribeClaudeModel() => new { claudeModel = manager.State.ClaudeTaskModelInEffect };
+
+    // The cap on running task sessions (AppState.ClaudeMaxSessions; C1 of the limit-resume fix), the remote twin of
+    // Manage's box. With no number it only says what is set; a word that is no whole number is refused with the usage line.
+    ControlReply ClaudeMaxSessions(Maybe<string> max) =>
+        max.Match(
+            text => int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+                ? Reply(manager.SetClaudeMaxSessions(n), DescribeClaudeMaxSessions)
+                : ControlReply.Fail(ControlUsage.LineFor("claude-max-sessions")),
+            () => Success(DescribeClaudeMaxSessions()));
+
+    object DescribeClaudeMaxSessions() => new { claudeMaxSessions = manager.State.ClaudeMaxSessionsInEffect };
 }

@@ -530,7 +530,8 @@ public sealed class ClaudeTaskActions : IDisposable
             return null;
         }
         if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
-        return PickFolder(task, folder => Told(Start(task, folder, background: background)));
+        // The user's own click: not held by the cap (C3 of the limit-resume fix).
+        return PickFolder(task, folder => Told(Start(task, folder, background: background, clicked: true)));
     }
 
     /// <summary>
@@ -589,8 +590,13 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <see cref="ClaudeTaskSeams.StartedInBackground"/>, since he asked and is owed an answer that does not take him
     /// anywhere.
     /// </summary>
+    //
+    // `clicked` is the user's own click in Deskbar (a menu's "Start Claude on this", an add box's Enter or play button;
+    // Offer): it starts at once whatever the cap on running task sessions. Every other start (a recurring run, a
+    // subtask's own session, `task start` through the pipe) leaves it false and waits for a free slot (ClaudeSessions.Start,
+    // C3 of the limit-resume fix).
     public Result Start(TaskItem task, string folder, Maybe<string> model = default, bool quiet = false, Action<string>? failed = null,
-        bool background = false)
+        bool background = false, bool clicked = false)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
         // A closed task takes no session (TaskBoard refuses the join), so `claude --bg` would run for nothing (final
@@ -602,7 +608,7 @@ public sealed class ClaudeTaskActions : IDisposable
             else if (quiet) Say(task.Id, $"Could not start a Claude session in {folder}:\n\n{error}");
             else StartFailed(task.Id, folder, error);
         }
-        Observable.FromAsync(() => seams.Start(task, folder, model))
+        Observable.FromAsync(() => (clicked ? seams.StartUncapped ?? seams.Start : seams.Start)(task, folder, model))
             .ObserveOn(scheduler)
             .Subscribe(
                 started => started.Match(
@@ -783,6 +789,13 @@ public sealed record ClaudeTaskSeams(
     /// in an immediate scheduler.
     /// </summary>
     public IScheduler Background { get; init; } = TaskPoolScheduler.Default;
+
+    /// <summary>
+    /// The start for the user's own click (C3 of the limit-resume fix): not held by the cap on running task sessions,
+    /// since the click is his act (ClaudeSessions.Start with capped false). None, a click starts through Start like any
+    /// other, which is what the tests that do not care see.
+    /// </summary>
+    public Func<TaskItem, string, Maybe<string>, Task<Result<string>>>? StartUncapped { get; init; }
 
     /// <summary>A Yes/No question (the second session's); no means no.</summary>
     public Func<string, bool> Confirm { get; init; } = _ => false;

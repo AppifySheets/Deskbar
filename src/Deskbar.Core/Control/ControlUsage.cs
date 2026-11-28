@@ -373,6 +373,10 @@ public static class ControlUsage
             new("claude-model", "[<model>]",
                 "the model every Claude session started on a task runs on, an alias (opus, sonnet, fable) or a model's\n"
                 + "      full name; opus until set. Without a name it says what is set. A running session keeps its own"),
+            new("claude-max-sessions", "[<n>]",
+                "Manage's \"Run at most ... task sessions at once\" setting: how many Claude task sessions Deskbar lets run\n"
+                + "      before its own resumes and starts wait their turn (your own clicks and comments are not held); 10\n"
+                + "      until set, at least 1. Without a number it says what is set"),
             new("focus-ring", "on|off",
                 "Outline the focused window in its workspace's colour, and the window in front on each other screen in dim white"),
             new("see-through", "on|off",

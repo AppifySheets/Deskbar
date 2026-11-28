@@ -209,6 +209,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("claude-permissions", [var onOff]) => ClaudePermissions(onOff),
         ("claude-model", []) => ClaudeModel(Maybe<string>.None),
         ("claude-model", [var model]) => ClaudeModel(model),
+        ("claude-max-sessions", []) => ClaudeMaxSessions(Maybe<string>.None),
+        ("claude-max-sessions", [var max]) => ClaudeMaxSessions(max),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),

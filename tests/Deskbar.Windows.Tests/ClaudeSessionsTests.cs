@@ -1554,6 +1554,76 @@ public class ClaudeSessionsTests
         Assert.DoesNotContain(rig.Traces, t => t.Contains("started a copy"));
     }
 
+    // C3 and C4 of the limit-resume fix (2026-11-28: 132 resumes in nine minutes used up the five-hour limit in six). With
+    // 101 stopped sessions on the board and the cap at 10, the first poll that may resume issues ten and holds the rest;
+    // the eleventh goes only once a running session has finished its turn. The hold is traced once, not every poll.
+    [Fact]
+    public void With_101_stopped_sessions_and_a_cap_of_10_only_10_run_and_the_11th_waits_for_one_to_go_idle()
+    {
+        using var rig = new Rig();
+        var stopped = Enumerable.Range(1, 101).Select(i => rig.Dead($"Stopped {i}")).ToList();
+        // A woken session works on its turn: listed busy until the test says it went idle.
+        rig.Cli.Resume = id =>
+        {
+            rig.Cli.Listed.Add(new Row(id, @"E:\repos\Work", "resumed"));
+            rig.Cli.Busy.Add(id);
+            return Result.Success($"backgrounded · {id[..8]} · resumed");
+        };
+        rig.Begin();
+        Assert.Equal(10, rig.Manager.State.ClaudeMaxSessionsInEffect);
+
+        rig.RunTo(Settle + TimeSpan.FromMinutes(3));
+        Assert.Equal(10, rig.Cli.Resumes.Count);
+        Assert.Single(rig.Traces, t => t.Contains("queued resumes wait, 10 task sessions are running (the cap)"));
+
+        // One finishes its turn: the next poll lets one more go, and only one.
+        rig.Cli.Busy.Remove(rig.Cli.Resumes[0].Arguments[2]);
+        rig.Run(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
+        Assert.Equal(11, rig.Cli.Resumes.Count);
+        rig.Run(TimeSpan.FromMinutes(2));
+        Assert.Equal(11, rig.Cli.Resumes.Count);
+        Assert.Equal(101, stopped.Select(s => s.SessionId).Distinct().Count());
+    }
+
+    // C3: a start nobody clicked for (a subtask's own session, a recurring run, `task start` through the pipe) waits for a
+    // free slot, its task's status line says so, and it goes once a slot frees. The user's own click goes at once.
+    [Fact]
+    public async Task A_capped_start_waits_for_a_free_slot_and_a_click_does_not()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var clicked = rig.Tasks.AddNote("Clicked", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"5{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var waiting = sessions.Start(note, @"E:\repos\Work");
+        var now = sessions.Start(clicked, @"E:\repos\Work", capped: false);
+        rig.RunTo(Seconds(40));
+
+        Assert.True(now.IsCompleted);
+        Assert.False(waiting.IsCompleted);
+        Assert.StartsWith(ClaudeSessions.StartQueuedLine, rig.Task(note.Id).StatusLine);
+        Assert.Equal(1, starts);
+
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+
+        Assert.True(waiting.IsCompleted);
+        Assert.True((await waiting).IsSuccess);
+        Assert.Equal(2, starts);
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
     // A real reply, as a session answered after a wake writes it.
     static string Reply(DateTimeOffset at) =>
         "{\"type\":\"assistant\",\"timestamp\":\"" + at.ToString("O") + "\",\"message\":{\"model\":\"claude-opus-5-5\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Carrying on.\"}]}}";

@@ -351,6 +351,21 @@ public sealed record AppState(
     // folder's parent here, so the next dialog starts where the last one ended.
     public string? ReposFolder { get; init; }
 
+    // THE CAP ON RUNNING SESSIONS (C1 of the limit-resume fix, 2026-11-28). When the five-hour limit reset that day, the
+    // keeper resumed 132 limit-stopped sessions in about nine minutes, each with a cold prompt cache rewriting its whole
+    // conversation, and the limit was used up again in six minutes. Nothing capped how many ran at once. So every start and
+    // wake Deskbar makes on its own goes only while fewer than this many task sessions are running (ClaudeRunning in Core;
+    // ClaudeSessions applies it), and the rest wait their turn. The user's own click and his own comment are not capped.
+    // Stored as the number; 0 in every state.json that predates it, which reads as the default. What
+    // `claude-max-sessions <n>` and Manage's box set.
+    public int ClaudeMaxSessions { get; init; }
+
+    /// <summary>The default cap on running task sessions (see ClaudeMaxSessions).</summary>
+    public const int DefaultClaudeMaxSessions = 10;
+
+    // The cap in force: the stored number, or the default for 0 (never set). At least 1 always. Not stored.
+    [JsonIgnore] public int ClaudeMaxSessionsInEffect => ClaudeMaxSessions <= 0 ? DefaultClaudeMaxSessions : ClaudeMaxSessions;
+
     // What a start passes to `--model`. Not stored.
     [JsonIgnore] public string ClaudeTaskModelInEffect =>
         string.IsNullOrWhiteSpace(ClaudeTaskModel) ? Tasks.ClaudeStart.DefaultModel : ClaudeTaskModel;

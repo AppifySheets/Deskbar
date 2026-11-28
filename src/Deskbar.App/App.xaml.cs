@@ -2250,7 +2250,9 @@ public partial class App : Application
             // the comment box's own list (repo skills only, not the user's or the plugins') and probes a folder not asked yet.
             knowsSkill: async (task, skill) => (await skillCatalog.For(SessionRepos(task))).Any(choice => choice.Name == skill),
             // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit waits in its inbox.
-            heldByLimit: claudeSessions.HeldByLimit);
+            heldByLimit: claudeSessions.HeldByLimit,
+            // C3: at the cap on running task sessions, a message Deskbar wrote waits in its session's inbox too.
+            atCap: claudeSessions.AtCap);
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect
@@ -2268,7 +2270,9 @@ public partial class App : Application
         claudeSessions.KnowsSkill = (folder, skill) =>
             skillCatalog.Kept(Deskbar.Core.Tasks.ClaudeStart.RepoOf(folder)).Map(skills => skills.Contains(skill)).GetValueOrDefault(false);
         claudeActions = new ClaudeTaskActions(tasks!, manager, claudeSessions.Live, new ClaudeTaskSeams(
-                Start: claudeSessions.Start,
+                // Every start waits for a free slot under the cap on running task sessions (C3 of the limit-resume
+                // fix), except the user's own click below.
+                Start: (task, folder, model) => claudeSessions.Start(task, folder, model),
                 Resume: claudeSessions.ResumeNow,
                 Launch: ProgramStarter.Start,
                 EditorWindow: SessionWindowOf,
@@ -2282,6 +2286,8 @@ public partial class App : Application
                 // their titles carry them (EditorFolder.Of); ClaudeStart.EditorRepos makes them full paths.
                 EditorFolderNames: workspace => EditorFolderNamesOn(workspace.Or(manager.CurrentWorkspaceId)))
             {
+                // The user's own click starts at once, whatever the cap (C3 of the limit-resume fix).
+                StartUncapped = (task, folder, model) => claudeSessions.Start(task, folder, model, capped: false),
                 Confirm = question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 PickFolder = PickClaudeFolder,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).

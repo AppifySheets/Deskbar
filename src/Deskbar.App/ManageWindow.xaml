@@ -103,6 +103,15 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="Claude Code keeps sessions for 30 days; raise cleanupPeriodDays in ~/.claude/settings.json to keep them longer"/>
+                        <!-- The cap on running task sessions (AppState.ClaudeMaxSessions; C1 of the limit-resume fix,
+                             2026-11-28: 132 sessions resumed in nine minutes used up the five-hour limit in six). Applied
+                             with its button, like the tile gap, so a half-typed number is never stored. -->
+                        <StackPanel Orientation="Horizontal" Margin="40,6,0,0">
+                            <TextBlock Text="Run at most" VerticalAlignment="Center"/>
+                            <TextBox x:Name="ClaudeMaxSessionsBox" Width="48" Margin="8,0,0,0"/>
+                            <TextBlock Text="task sessions at once; the rest wait their turn" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyClaudeMaxSessions"/>
+                        </StackPanel>
                         <!-- Why Claude Code's list of sessions cannot be read (Ruling 20; ClaudeSessions.ListProblem):
                              `claude` missing from the PATH, or a read that failed or could not be parsed. Then nothing is
                              resumed or adopted, and without this line nothing in Deskbar would say so. Hidden while the

@@ -40,6 +40,12 @@ namespace Deskbar.App;
 //      (Review Focus 5: Petre closed the task meanwhile), and a fresh read that fails drops the whole queue.
 //      With the automatic resume off (AppState.ClaudeResume) only the adoption runs, and the reconcile, as the spec asks.
 //
+//      THE CAP (limit-resume fix, 2026-11-28: 132 resumes in nine minutes used up the five-hour limit in six). Every
+//      resume, wrap_up wake and start Deskbar makes on its own goes only while fewer task sessions run than
+//      AppState.ClaudeMaxSessions allows (ClaudeRunning counts them); the rest wait in order and go as slots free. The
+//      user's own click (ResumeNow, a clicked Start) and his own comment are not held. A wake made on a proof that the
+//      usage limit is gone goes to one canary session first (see the field `canary`).
+//
 //      THE WAITS (Rulings 17 and 18). Nothing is resumed in the first SessionKeeper.Settle (2 minutes) after this class
 //      starts watching (built at Deskbar's start, or the feature turned on), and a session must have been missing from
 //      the good reads for that long before it is: VS Code brings sessions back by itself after a restart or a reload.
@@ -414,14 +420,101 @@ public sealed class ClaudeSessions : IDisposable
     /// </summary>
     public Func<string, string, bool> KnowsSkill { get; set; } = (_, _) => false;
 
-    public Task<Result<string>> Start(TaskItem task, string folder, Maybe<string> model = default) =>
-        Observable.Return(ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
-                ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)))
+    //
+    // THE CAP (C3 of the limit-resume fix). <paramref name="capped"/> is every start the user did not click for: a
+    // recurring run, a subtask's own session, a start through the pipe (`task start`, which sessions and the manager run).
+    // Such a start goes at once only while fewer than AppState.ClaudeMaxSessions task sessions run (ClaudeRunning) and no
+    // other capped start waits; otherwise it WAITS its turn in `pendingStarts`, its task's status line says so
+    // (StartQueuedLine), and the returned task completes once it has gone and been found (ReleaseStarts, every poll). The
+    // user's own click (ClaudeTaskActions' menus and add boxes, through ClaudeTaskSeams.StartUncapped) passes false and
+    // goes at once: it is his act.
+    public Task<Result<string>> Start(TaskItem task, string folder, Maybe<string> model = default, bool capped = true)
+    {
+        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model).ToTask();
+        var done = new TaskCompletionSource<Result<string>>();
+        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done));
+        tasks.SetStatusLine(task.Id, StartQueuedLine + $"{Cap} task sessions are running, the most Deskbar starts at once")
+            .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}"));
+        trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Cap} task sessions are running (the cap)");
+        return done.Task;
+    }
+
+    // The start itself: `claude --bg` in the folder, then the session found and joined (Launched). Counted as running from
+    // the moment it goes (ClaudeRunning's "woken within the grace"), keyed by its task since its session id is not known yet.
+    IObservable<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model) =>
+        Observable.Defer(() =>
+            {
+                Woke($"start:{task.Id}");
+                return Observable.Return(ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
+                    ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)));
+            })
             .SelectMany(arguments => OffThread(() => cli.Run(arguments, folder, LaunchTimeout)))
             .SelectMany(launched => Launched(task, folder, launched))
             .TakeUntil(stopping)
-            .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."))
-            .ToTask();
+            .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."));
+
+    /// <summary>The status line a start waiting for a free slot puts on its task (see Start), before the reason.</summary>
+    internal const string StartQueuedLine = "Waits to start: ";
+
+    // A capped start waiting for a free slot, with what Start was given and the task its caller awaits.
+    sealed record PendingStart(Guid TaskId, string Folder, Maybe<string> Model, TaskCompletionSource<Result<string>> Done);
+
+    ImmutableQueue<PendingStart> pendingStarts = ImmutableQueue<PendingStart>.Empty;
+
+    // THE CAP'S BOOKKEEPING (C2 and C3). When Deskbar last woke or started each session (or "start:<task id>" for a start
+    // whose session is not known yet), for ClaudeRunning: a session woken within the grace counts as running until the
+    // list shows it. Entries older than the grace go on the next wake.
+    ImmutableDictionary<string, DateTimeOffset> wokenAt = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    void Woke(string key)
+    {
+        var now = scheduler.Now;
+        wokenAt = wokenAt.Where(pair => now - pair.Value < SessionKeeper.Grace).ToImmutableDictionary().SetItem(key, now);
+    }
+
+    int Cap => manager.State.ClaudeMaxSessionsInEffect;
+
+    // How many more may start or wake now: the cap less the task sessions running (the manager left out, KeeperView).
+    int FreeSlots() => ClaudeRunning.FreeSlots(Cap, ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now));
+
+    /// <summary>
+    /// Whether the cap on running task sessions is reached (C3 of the limit-resume fix): a message Deskbar wrote then goes
+    /// to its session's inbox instead of resuming it (CommentWaker). The user's own comment is not held.
+    /// </summary>
+    public bool AtCap() => FreeSlots() == 0;
+
+    // Every poll: the waiting starts go, in the keeper's order (SessionKeeper.QueueOrder), while slots are free. A task
+    // closed or gone meanwhile is answered with the refusal and leaves the queue; the status line Start wrote is taken
+    // back as the start goes.
+    void ReleaseStarts()
+    {
+        if (pendingStarts.IsEmpty) return;
+        pendingStarts = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(pendingStarts, pending => Current(pending.TaskId)));
+        while (!pendingStarts.IsEmpty && FreeSlots() > 0)
+        {
+            pendingStarts = pendingStarts.Dequeue(out var next);
+            var task = Current(next.TaskId);
+            task.Tap(ClearStartLine);
+            if (task.HasNoValue || !task.Value.IsOpen)
+            {
+                next.Done.TrySetResult(Result.Failure<string>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal));
+                continue;
+            }
+            trace?.Invoke($"claude sessions: the waiting start of task {next.TaskId} goes, a slot is free");
+            Launch(task.Value, next.Folder, next.Model).Subscribe(result => next.Done.TrySetResult(result), error => next.Done.TrySetResult(Result.Failure<string>(error.Message)));
+        }
+        if (!pendingStarts.IsEmpty)
+            Hold("cap:starts", $"claude sessions: {pendingStarts.Count()} starts wait their turn, {Cap} task sessions are running (the cap)");
+    }
+
+    void ClearStartLine(TaskItem task)
+    {
+        if (!task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal)) return;
+        tasks.SetStatusLine(task.Id, "")
+            .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}"));
+    }
+
+    Maybe<TaskItem> Current(Guid taskId) => tasks.Board.Tasks.TryFirst(t => t.Id == taskId);
 
     /// <summary>
     /// Resumes one session now, for a click on its task (Task 9; see the header, job 4), and answers it as the list
@@ -505,6 +598,8 @@ public sealed class ClaudeSessions : IDisposable
         var at = scheduler.Now;
         ledger = ledger.Record(session.Id, at);
         wakingNow = wakingNow.Add(session.Id);
+        // Counted as running for the cap until the list shows it (ClaudeRunning). The click itself is not capped.
+        Woke(session.Id);
         var wake = OffThread(async () =>
             {
                 // Read here, on `background`, for the reason given in Heard.
@@ -587,6 +682,9 @@ public sealed class ClaudeSessions : IDisposable
 
     public void Dispose()
     {
+        // Starts still waiting for a slot are answered, so no caller waits on them for ever.
+        pendingStarts.ToList().ForEach(pending => pending.Done.TrySetResult(Result.Failure<string>("Deskbar closed before the session was started.")));
+        pendingStarts = ImmutableQueue<PendingStart>.Empty;
         stopping.OnNext(System.Reactive.Unit.Default);
         subscriptions.Dispose();
         live.OnCompleted();
@@ -712,6 +810,11 @@ public sealed class ClaudeSessions : IDisposable
                 resuming ? LimitLifted : Maybe<DateTimeOffset>.None)
             .ToList()
             .ForEach(step => Take(step, resuming));
+        // The queue keeps the keeper's order across polls (C3): a resume queued now for a task waiting on the user goes
+        // ahead of one queued earlier for a Backlog task, since only so many go at once under the cap.
+        queue = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(queue, resume => Current(resume.TaskId)));
+        // Starts waiting for a slot go before the queued resumes: each was asked for (C3).
+        ReleaseStarts();
         NoteLimits(listed, now, resuming);
         // Task e948b383: sessions that stopped on a wrap_up note are told to carry on, and the signs read for the next poll.
         WakeNoteStops(keeperView, now, resuming);
@@ -976,18 +1079,30 @@ public sealed class ClaudeSessions : IDisposable
     void WakeNoteStops(IReadOnlyCollection<ClaudeAgent> keeperView, DateTimeOffset now, bool resuming)
     {
         if (!resuming) return;
-        SessionKeeper.NoteStopWakes(tasks.Board, keeperView,
+        var due = SessionKeeper.NoteStopWakes(tasks.Board, keeperView,
                 limitScanLanded ? StoppedOnLimitNote : _ => Maybe<DateTimeOffset>.None,
                 limitSigns with { Lifted = LimitLifted }, now,
                 session => HeldAfterLift(session, now))
             .Where(wake => !noteStopWoken.Contains((wake.SessionId, wake.StoppedAt)))
             .Where(wake => !wake.Held || ledger.Within(wake.SessionId, now, SessionKeeper.LoopWindow) == 0)
-            // A3: a wake due only on a proof goes as the canary, or once the canary was answered.
+            .ToList();
+        // C3: only as many as there are free slots under the cap; the rest are NOT marked woken, so a later poll sends
+        // them. Take stops pulling once it has enough, so the canary rule below (A3: a wake due only on a proof goes as the
+        // canary, or once the canary was answered) is asked only of wakes that will be sent, and never names a canary that
+        // the cap then holds back.
+        var free = FreeSlots();
+        var sent = due
             .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId)).GetValueOrDefault(false))
-            .ToList()
+            .Take(free)
+            .ToList();
+        if (sent.Count == free && due.Count > sent.Count)
+            Hold("cap:notes", $"claude sessions: {due.Count - sent.Count} sessions stopped on the usage limit wait for a free slot to be told to carry on, {Cap} task sessions are running (the cap)");
+        sent
             .ForEach(wake =>
             {
                 noteStopWoken = noteStopWoken.Add((wake.SessionId, wake.StoppedAt));
+                // Counted as running for the cap until the list shows it working (ClaudeRunning).
+                Woke(wake.SessionId);
                 trace?.Invoke(wake.Held
                     ? $"claude sessions: {wake.SessionId} holds itself on the usage limit of {wake.StoppedAt:O} although its requests go through, told to carry on"
                     : $"claude sessions: {wake.SessionId} stopped on the usage limit's wrap_up note at {wake.StoppedAt:O}, told to carry on");
@@ -1284,6 +1399,16 @@ public sealed class ClaudeSessions : IDisposable
     // the queue are dropped, as a failed poll drops them; the next good poll queues them again.
     void Issue()
     {
+        // THE CAP (C3 and C4 of the limit-resume fix): the next resume goes only while fewer task sessions run than
+        // AppState.ClaudeMaxSessions allows. Otherwise it stays queued, in order, and the next poll's Drain tries again, so
+        // with a hundred stopped sessions on the board the first poll after a start resumes at most the cap, then one
+        // more each time a running session finishes its turn. Traced once per change (Hold).
+        if (FreeSlots() == 0)
+        {
+            draining = false;
+            Hold("cap:resumes", $"claude sessions: {queue.Count()} queued resumes wait, {Cap} task sessions are running (the cap)");
+            return;
+        }
         var next = NextWanted();
         if (next.HasNoValue)
         {
@@ -1328,6 +1453,7 @@ public sealed class ClaudeSessions : IDisposable
         ledger = ledger.Record(session.Id, at);
         lastIssued = at;
         inFlight = session.Id;
+        Woke(session.Id);
         // The canary's answer is looked for after its WAKE, not after the poll that chose it (A3).
         if (canary.Map(c => c.Session.Id == session.Id).GetValueOrDefault(false)) canary = (session, at);
         // Task 2eeb5589: a restart closes the window of Deskbar's on the session, so whether one was open is asked now,

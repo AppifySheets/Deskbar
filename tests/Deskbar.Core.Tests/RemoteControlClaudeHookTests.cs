@@ -415,6 +415,30 @@ public class RemoteControlClaudeHookTests
         Assert.Contains(ControlUsage.All, c => c.Verb == "claude-model");
     }
 
+    // C1 of the limit-resume fix: the cap on running task sessions. 10 until set, at least 1, and it survives a save and
+    // a load of state.json (a state.json from before it reads as the default).
+    [Fact]
+    public void Claude_max_sessions_reads_sets_and_keeps_the_cap()
+    {
+        var manager = Started();
+        Assert.Equal(10, manager.State.ClaudeMaxSessionsInEffect);
+        Assert.Contains("10", Run(manager, "claude-max-sessions").Output);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "claude-max-sessions", "4").ExitCode);
+        Assert.Equal(4, manager.State.ClaudeMaxSessionsInEffect);
+        Assert.Contains("4", Run(manager, "claude-max-sessions").Output);
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "claude-max-sessions", "0").ExitCode);
+        Assert.Equal(ControlReply.Failed, Run(manager, "claude-max-sessions", "lots").ExitCode);
+        Assert.Equal(4, manager.State.ClaudeMaxSessionsInEffect);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(manager.State);
+        Assert.Equal(4, System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>(json)!.ClaudeMaxSessionsInEffect);
+        Assert.Equal(10, (manager.State with { ClaudeMaxSessions = 0 }).ClaudeMaxSessionsInEffect);
+
+        Assert.Contains(ControlUsage.All, c => c.Verb == "claude-max-sessions");
+    }
+
     // --- sessions join or create a task (plan Task 8) --------------------------------------------
     //
     // The hooks with a real TaskService behind them, and the session-facing `task` forms the briefing tells a session

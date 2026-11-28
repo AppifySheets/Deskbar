@@ -4780,6 +4780,14 @@ public sealed class WorkspaceManager(
         Tasks.ClaudeStart.Model(model)
             .Tap(name => { if (State.ClaudeTaskModelInEffect != name) Persist(State with { ClaudeTaskModel = name }); });
 
+    // The cap on running task sessions (AppState.ClaudeMaxSessions; C1 of the limit-resume fix): Manage's box and
+    // `claude-max-sessions <n>`. Below 1 is refused (a cap of none would hold every start for ever); an unchanged value
+    // writes nothing. ClaudeSessions reads it on each poll and each start, so it holds from the next one on.
+    public Result SetClaudeMaxSessions(int max) =>
+        max < 1
+            ? Result.Failure($"The cap on running sessions must be at least 1, not {max}")
+            : Result.Success().Tap(() => { if (State.ClaudeMaxSessionsInEffect != max) Persist(State with { ClaudeMaxSessions = max }); });
+
     // The focus ring (AppState.FocusRing): Manage's checkbox and `focus-ring on|off`. A no-op when unchanged, like
     // SetClaudeSkill, so Manage can set its box on open without writing state.json. The bar draws or clears the
     // outlines on the state pulse Persist sends.
