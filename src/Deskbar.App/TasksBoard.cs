@@ -390,6 +390,8 @@ public sealed partial class TasksBoard : IDisposable
             // The "Repeat" submenu of both "⋯" menus (task 0b78269e; Repeat).
             Repeat = (id, words) => Repeat(id, words),
             ShowSubtasks = ShowSubtasks,
+            // The Inbox's "By workspace" checkbox (task 522f234d; GroupByWorkspace).
+            GroupByWorkspace = GroupByWorkspace,
             // "Open in window" (task dca4ebeb): the task in a window of its own (OpenWindow).
             OpenWindow = id => OpenWindow(id),
             ShowStats = ShowStats,
@@ -840,6 +842,19 @@ public sealed partial class TasksBoard : IDisposable
     {
         // A no-op write when it is already so (SaveTasksPanel compares); the redraw below then still runs, harmlessly.
         _ = manager.SaveTasksPanel(PanelState with { HideSubtasks = !on });
+        Refresh();
+    }
+
+    /// <summary>
+    /// The Inbox's "By workspace" checkbox in the Filter sheet (task 522f234d): ticked, each section's lines are grouped
+    /// by workspace under "Everywhere" (InboxWorkspaceGroups, task 5fbb78ea); unticked, they keep the List's order with no
+    /// workspace captions. Saved at once and kept across opens and restarts (AppState.TasksPanel.UngroupWorkspaces), as
+    /// "Subtasks" is, so the redraw reads it back from the state.
+    /// </summary>
+    public void GroupByWorkspace(bool on)
+    {
+        // A no-op write when it is already so (SaveTasksPanel compares); the redraw below then still runs, harmlessly.
+        _ = manager.SaveTasksPanel(PanelState with { UngroupWorkspaces = !on });
         Refresh();
     }
 
@@ -2279,6 +2294,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     /// <summary>Whether the "Subtasks" checkbox is ticked (task 173ef268): subtasks drawn under their parent, not folded.</summary>
     public bool ShowsSubtasks { get; init; } = true;
 
+    /// <summary>
+    /// Whether the Inbox's "By workspace" checkbox is ticked (task 522f234d): each section grouped by workspace under
+    /// "Everywhere". Set by the Inbox's half of the board (TasksBoard.WithInbox); the List, Matrix and Stats never draw it.
+    /// </summary>
+    public bool GroupsByWorkspace { get; init; } = true;
+
     /// <summary>The manager's open question (task 61e4d143), drawn as the violet line above the list; null for none.</summary>
     public ManagerAsk? ManagerAsks { get; init; }
     /// <summary>
@@ -2441,6 +2462,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The "Subtasks" checkbox (task 173ef268): true draws subtasks under their parent, false folds them. None, no checkbox.</summary>
     public Action<bool>? ShowSubtasks { get; init; }
+
+    /// <summary>The Inbox's "By workspace" checkbox (task 522f234d): true groups each section by workspace under "Everywhere", false keeps the List's order. None, no checkbox.</summary>
+    public Action<bool>? GroupByWorkspace { get; init; }
 
     /// <summary>
     /// "Open in window" (task dca4ebeb): the task in a window of its own (TasksBoard.OpenWindow). None, the item and the

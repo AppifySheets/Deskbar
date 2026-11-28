@@ -366,12 +366,15 @@ public class InboxTabsTests
     [Fact]
     public void Filters_on_counts_each_filter_once()
     {
-        Assert.Equal(0, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, false));
+        Assert.Equal(0, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, false, false));
         // "This workspace" is the header's own switch, not a filter in the sheet.
-        Assert.Equal(0, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.Current, TaskAssigneeFilter.All, TaskGoalFilter.All, false));
+        Assert.Equal(0, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.Current, TaskAssigneeFilter.All, TaskGoalFilter.All, false, false));
         Assert.Equal(6, InboxTabs.FiltersOn(TaskFilter.Done, ClaudeSessionFilter.Idle, TaskWorkspaceFilter.On(Guid.NewGuid()), TaskAssigneeFilter.Me,
-            TaskGoalFilter.NoGoal, true));
-        Assert.Equal(1, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.On(Free), TaskAssigneeFilter.All, TaskGoalFilter.All, false));
+            TaskGoalFilter.NoGoal, true, true));
+        Assert.Equal(1, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.On(Free), TaskAssigneeFilter.All, TaskGoalFilter.All, false, false));
+        // "By workspace" unticked (task 522f234d) counts only under Everywhere, the one place the Inbox groups by workspace.
+        Assert.Equal(1, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, false, true));
+        Assert.Equal(0, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.Current, TaskAssigneeFilter.All, TaskGoalFilter.All, false, true));
     }
 
     [Fact]
