@@ -1704,6 +1704,7 @@ public sealed partial class TasksBoard : IDisposable
         NextRun = task.NextRun.Map(next => (DateTimeOffset?)next).GetValueOrDefault(),
         RepeatModel = task.Repeat.Map(r => r.Model).GetValueOrDefault(),
         PullRequests = task.PullRequests,
+        Cost = task.Cost.GetValueOrDefault(),
         DeployPullRequests = task.DeployPullRequests,
         DeployBuilt = DeployWait.Built(task).Map(built => (bool?)built).GetValueOrDefault(),
         // Whether a Done task's change runs in this Deskbar yet: the ring and the outlined chip until it does (task 8470d176).
@@ -2063,6 +2064,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// "Pull requests" section, one link each.
     /// </summary>
     public IReadOnlyList<PullRequestLink> PullRequests { get; init; } = [];
+
+    /// <summary>
+    /// What the task's Claude sessions spent on it (task b0fd7957, TaskItem.Cost): the task window's cost chip. Null until
+    /// the transcript scan has counted a call for it.
+    /// </summary>
+    public TaskCost? Cost { get; init; }
 
     /// <summary>
     /// The task's deploy pull requests (task 1565789d, TaskItem.DeployPullRequests), oldest first: the task window lists

@@ -181,4 +181,34 @@ public sealed class TaskCostTests : IDisposable
         Assert.False(TaskCosts.Due(task with { Cost = Cost(1, 1m) }, Now));
         Assert.True(TaskCosts.Due(task with { Cost = Cost(1, 1m), UpdatedAt = Now.AddHours(-3) }, Now));
     }
+
+    [Fact]
+    public void The_chip_says_dollars_and_tokens_the_way_people_say_them()
+    {
+        Assert.Equal("$14.20 · 3.1M tokens", TaskCostText.Chip(Cost(1, 14.2m) with { Input = 3_100_000, Written = 0, Read = 0, Output = 0 }));
+        Assert.Equal("96k", TaskCostText.Tokens(96_400));
+        Assert.Equal("812", TaskCostText.Tokens(812));
+        Assert.Equal("<$0.01", TaskCostText.Dollars(0.004m));
+        Assert.Contains("By model: opus-5-5 $14.20", TaskCostText.Breakdown(Cost(1, 14.2m)));
+    }
+
+    [Fact]
+    public void The_reader_reads_only_whole_lines_appended_since_and_counts_subagents()
+    {
+        Directory.CreateDirectory(Path.Combine(dir, "s1", "subagents"));
+        var transcript = Path.Combine(dir, "s1.jsonl");
+        File.WriteAllText(transcript, Line("a", "2026-11-28T10:00:00Z") + "\n" + Line("b", "2026-11-28T10:01:00Z")[..40]);
+        File.WriteAllText(Path.Combine(dir, "s1", "subagents", "agent-x.jsonl"), Line("sub", "2026-11-28T10:00:30Z") + "\n");
+        var reader = new UsageReader();
+
+        // The second line is still being written: it waits.
+        Assert.Equal(["a|req_1", "sub|req_1"], reader.CallsOf(transcript).Select(c => c.Key).Order());
+
+        File.WriteAllText(transcript, Line("a", "2026-11-28T10:00:00Z") + "\n" + Line("b", "2026-11-28T10:01:00Z") + "\n");
+        Assert.Equal(["a|req_1", "b|req_1", "sub|req_1"], reader.CallsOf(transcript).Select(c => c.Key).Order());
+
+        // A file that got shorter was replaced: read again from the start.
+        File.WriteAllText(transcript, Line("c", "2026-11-28T10:02:00Z") + "\n");
+        Assert.Equal(["c|req_1", "sub|req_1"], reader.CallsOf(transcript).Select(c => c.Key).Order());
+    }
 }

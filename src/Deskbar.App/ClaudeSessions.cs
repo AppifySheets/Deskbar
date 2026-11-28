@@ -225,6 +225,15 @@ public sealed class ClaudeSessions : IDisposable
     bool limitScanRunning;
     DateTimeOffset lastLimitScan = DateTimeOffset.MinValue;
 
+    // WHAT EACH TASK COST (task b0fd7957, TaskCost.cs). Every CostScanEvery the transcripts of the tasks whose cost is due
+    // (TaskCosts.Due: open, closed within a day, or never counted) are read off the UI thread, incrementally (UsageReader),
+    // and the costs recorded on the tasks (TaskService.RecordCosts, which saves only when one moved). costless holds closed
+    // tasks whose sessions left no transcript to count, so the scan stops looking for them until Deskbar restarts.
+    readonly UsageReader usage = new();
+    bool costScanRunning;
+    DateTimeOffset lastCostScan = DateTimeOffset.MinValue;
+    readonly HashSet<Guid> costless = [];
+
     // THE PROBE (task e948b383, UsageLimitProbe; Petre: "deskbar should basically poll if there's still a limit and resume
     // if not"). While a session is stopped on the limit and no proof of a lift since is known, Claude is asked every
     // UsageLimitProbe.ProbeEvery with the smallest request; an answer is a proof as good as a transcript's, kept here as
@@ -857,6 +866,8 @@ public sealed class ClaudeSessions : IDisposable
         // Task e948b383: sessions that stopped on a wrap_up note are told to carry on, and the signs read for the next poll.
         WakeNoteStops(keeperView, now, resuming);
         ScanLimitSignsIfDue(now, resuming);
+        // Task b0fd7957: what each task's sessions spent, kept on the task.
+        ScanCostsIfDue(now);
         // Task 2eeb5589: windows a limit restart closed come back once their woken session is listed.
         Reopen(listed, now);
 
@@ -1236,6 +1247,53 @@ public sealed class ClaudeSessions : IDisposable
                     limitScanRunning = false;
                     trace?.Invoke($"claude sessions: usage limit signs not read: {error.Message}");
                 });
+    }
+
+    /// <summary>How often the transcripts are read for what each task cost (task b0fd7957).</summary>
+    public static readonly TimeSpan CostScanEvery = TimeSpan.FromMinutes(1);
+
+    // Counts what each due task's sessions spent (see the fields above). The board is taken here, on the UI thread; the
+    // transcript lookups and reads run off it, since the first scan after a start reads every due transcript whole (tens
+    // of megabytes for a long session) and looks for the transcripts of old closed tasks across every project folder.
+    void ScanCostsIfDue(DateTimeOffset now)
+    {
+        if (costScanRunning || now - lastCostScan < CostScanEvery) return;
+        var board = tasks.Board.Tasks;
+        var due = board.Where(t => TaskCosts.Due(t, now) && !costless.Contains(t.Id)).ToArray();
+        if (due.Length == 0) return;
+        costScanRunning = true;
+        lastCostScan = now;
+        var stints = TaskCosts.StintsOf(board);
+        OffThread(() => Task.FromResult(CostsOf(due, stints, now, TimeZoneInfo.Local)))
+            .Subscribe(
+                found =>
+                {
+                    costScanRunning = false;
+                    costless.UnionWith(found.Costless);
+                    tasks.RecordCosts(found.Costs);
+                },
+                error =>
+                {
+                    costScanRunning = false;
+                    trace?.Invoke($"claude sessions: task costs not read: {error.Message}");
+                });
+    }
+
+    // Off the UI thread: each due task's cost from its sessions' transcripts. A closed task none of whose sessions left a
+    // transcript comes back in Costless. Afterwards the reader keeps only the files of tasks the next scan will read again.
+    (IReadOnlyList<(Guid Id, TaskCost Cost)> Costs, IReadOnlyList<Guid> Costless) CostsOf(
+        IReadOnlyList<TaskItem> due, IReadOnlyDictionary<string, IReadOnlyList<TaskCosts.Stint>> stints, DateTimeOffset now,
+        TimeZoneInfo zone)
+    {
+        var transcripts = due.SelectMany(t => t.Sessions).DistinctBy(s => s.Id).ToDictionary(s => s.Id, TranscriptOf);
+        IReadOnlyList<UsageCall> CallsOf(string sessionId) =>
+            transcripts.TryGetValue(sessionId, out var path) && path.HasValue ? usage.CallsOf(path.Value) : [];
+        var counted = due.Select(t => (Task: t, Cost: TaskCosts.CostOf(t, stints, CallsOf, zone))).ToArray();
+        usage.Retain(counted.Where(c => c.Task.IsOpen || c.Task.UpdatedAt > now - TaskCosts.SettleAfterClose)
+            .SelectMany(c => c.Task.Sessions).Select(s => transcripts.GetValueOrDefault(s.Id))
+            .Where(path => path.HasValue).Select(path => path.Value).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return (counted.Where(c => c.Cost.HasValue).Select(c => (c.Task.Id, c.Cost.Value)).ToArray(),
+            counted.Where(c => c.Cost.HasNoValue && !c.Task.IsOpen).Select(c => c.Task.Id).ToArray());
     }
 
     // Sends the probe when one is due: no proof of a lift since the earliest stop is known yet, none is running, and the
