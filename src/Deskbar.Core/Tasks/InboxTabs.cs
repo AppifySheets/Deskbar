@@ -68,7 +68,14 @@ public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, 
 /// One line of the Inbox: the task, its tab and section, its mark, when its state began (the time the line shows), whether
 /// it is drawn under its parent, and whether it has a related or duplicate link (a small mark).
 /// </summary>
-public sealed record InboxLine(Guid Id, InboxTab Tab, InboxSection Section, InboxMark Mark, DateTimeOffset Since, bool Nested, bool Linked);
+public sealed record InboxLine(Guid Id, InboxTab Tab, InboxSection Section, InboxMark Mark, DateTimeOffset Since, bool Nested, bool Linked)
+{
+    /// <summary>
+    /// The workspace run the line is drawn in while the Inbox groups by workspace (InboxWorkspaceGroups, task 5fbb78ea):
+    /// its block's workspace, none for a free task. Null while the lines are not grouped (one workspace on show, a search).
+    /// </summary>
+    public Maybe<Guid>? Group { get; init; }
+}
 
 /// <summary>
 /// The Inbox as drawn: whether the tabs apply, and every line in the order it is drawn (by tab, then section, then the

@@ -85,6 +85,17 @@ public sealed partial class TasksBoard
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: InboxTabs.TabsApply(filter, search.IsBlank, foundById), asksPermission: AsksPermission,
             @unchecked: t => tasks.DeliveryOf(t).Unchecked);
+        // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
+        // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them.
+        if (inbox.Tabbed && where.Any)
+        {
+            var workspaces = tasks.Board.Tasks.ToDictionary(t => t.Id, t => t.WorkspaceId);
+            inbox = inbox with
+            {
+                Lines = InboxWorkspaceGroups.Arrange(inbox.Lines, id => workspaces.GetValueOrDefault(id),
+                    manager.State.Workspaces.Select(w => w.Id).ToArray()),
+            };
+        }
         return view with
         {
             Inbox = inbox,
