@@ -11,8 +11,8 @@ namespace Deskbar.Core.Tasks;
 // no card on its task's page by 14:52, and could only be answered in the session's terminal. A restart is not the end
 // of a question; the script is still there, still reading its slot.
 //
-// So a copy that is RESTARTING (Restart Deskbar, an update it installs, a test build's restart into a release; App sets
-// that before its exit) takes its questions off the desk without deleting their slots (PermissionDesk.HandOver) and
+// So a copy that is RESTARTING into the same state folder (Restart Deskbar, an update it installs; App sets that before
+// its exit, and not for a test build's restart into a release, which reads another folder) takes its questions off the desk without deleting their slots (PermissionDesk.HandOver) and
 // writes them to a file for the next copy; the next copy reads and deletes the file at its start, before the pipe
 // serves, and puts back every question whose slot is still there (PermissionDesk.Resume), then sweeps the rest as before.
 // A user's Exit, a sign-out and the setting turned off still release every question: nothing comes after them to read

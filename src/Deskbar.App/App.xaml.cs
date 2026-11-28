@@ -3745,6 +3745,11 @@ public partial class App : Application
 
     void ExitApp()
     {
+        // A restarting copy hands its permission questions to the next one FIRST (task 760a75f5, HandOverPermissions): an
+        // update starts its successor before this exit and only that copy's 15 s wait for this process orders the two, so
+        // the file must be written before the slower steps below (titles, rings, COM), or the successor may sweep the
+        // slots before the file exists (the branch's review).
+        HandOverPermissions();
         // Unsubscribed first: closing this raises RestoreRequested, and showing the bar again while
         // the app is shutting down would leave a window on screen with nothing behind it.
         if (standIn is { } window)
@@ -3781,9 +3786,8 @@ public partial class App : Application
         managerActions?.Dispose();
         claudeActions?.Dispose();
         commentWaker?.Dispose();
-        // A restarting copy hands its permission questions to the next one first (task 760a75f5, HandOverPermissions);
-        // then every question left is released: its hook script ends printing nothing, and the terminal asks.
-        HandOverPermissions();
+        // Every permission question left (none after a restart's handover, at the top) released: its hook script ends
+        // printing nothing, and the terminal asks.
         permissionKeeper?.Dispose();
         promptSettle?.Dispose();
         pullRequestWatch?.Dispose();
@@ -3849,8 +3853,11 @@ public partial class App : Application
             return;
         }
         ClickTrace.Write("restart: the next copy is started; this one is exiting");
-        // The next copy takes over the permission cards (task 760a75f5, HandOverPermissions).
-        restarting = true;
+        // The next copy takes over the permission cards (task 760a75f5, HandOverPermissions), but only when it is this
+        // same exe: another exe (a test build handing over to a release) starts without DESKBAR_APPDATA (SuccessorStart),
+        // so it reads another state folder and would never see the handover or the slots, whose scripts would then
+        // wait a day with no card anywhere. Those are released as before (the branch's review).
+        restarting = string.Equals(exe, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
         ExitApp();
         EndIfShutdownHangs();
     }
