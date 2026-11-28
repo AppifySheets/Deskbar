@@ -92,8 +92,11 @@ public sealed partial class TasksBoard
             var workspaces = tasks.Board.Tasks.ToDictionary(t => t.Id, t => t.WorkspaceId);
             inbox = inbox with
             {
+                // The bar's drawn order, which is the move menu's (view.Places, WorkspaceChipMenu.Entries): pinned rows
+                // first and a group's members together. State.Workspaces is only the stored order (review finding). The
+                // menu's Recent row comes first and repeats workspaces, so it is left out.
                 Lines = InboxWorkspaceGroups.Arrange(inbox.Lines, id => workspaces.GetValueOrDefault(id),
-                    manager.State.Workspaces.Select(w => w.Id).ToArray()),
+                    view.Places.Where(p => !p.IsGroup && !p.Recent && p.Workspace.HasValue).Select(p => p.Workspace.Value).Distinct().ToArray()),
             };
         }
         return view with
