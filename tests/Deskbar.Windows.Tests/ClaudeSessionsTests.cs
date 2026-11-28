@@ -1593,6 +1593,49 @@ public class ClaudeSessionsTests
         Assert.Equal(21, rig.Cli.Resumes.Count);
     }
 
+    // Task 777a8519 (2026-11-28, 23:10 to 00:10: 34 resumes held behind a cap of 5, nothing on their tasks said why, and
+    // one slot was held by a session only waiting on a background job of its own). A resume the cap holds puts "Waits to
+    // resume" on its task; a Stop hook frees the slot of a session the list still calls busy/working; and the line goes
+    // once the task's resume is no longer queued. A session's own status line is never overwritten.
+    [Fact]
+    public void A_held_resume_says_so_and_a_stop_frees_the_slot_of_a_session_still_listed_working()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var first = rig.Dead("First");
+        var second = rig.Dead("Second");
+        var own = rig.Dead("Own line");
+        Assert.True(rig.Tasks.SetStatusLine(own.TaskId, "watching CI").IsSuccess);
+        // "First" is important, so the keeper's order resumes it first and the other two are the held ones.
+        Assert.True(rig.Tasks.SetFlag(first.TaskId, TaskFlag.Important, true).IsSuccess);
+        // A woken session is listed busy/working and stays so, as the waiting session was on 2026-11-28.
+        rig.Cli.Resume = id =>
+        {
+            rig.Cli.Listed.Add(new Row(id, @"E:\repos\Work", "resumed"));
+            rig.Cli.Busy.Add(id);
+            return Result.Success($"backgrounded · {id[..8]} · resumed");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + TimeSpan.FromMinutes(3));
+        Assert.Single(rig.Cli.Resumes);
+        var woken = rig.Cli.Resumes[0].Arguments[2];
+        Assert.Equal(first.SessionId, woken);
+        Assert.StartsWith(ClaudeSessions.ResumeQueuedLine, rig.Task(second.TaskId).StatusLine);
+        Assert.Equal("watching CI", rig.Task(own.TaskId).StatusLine);
+
+        // Its Stop hook ran: the list still says busy/working, but the turn is over, so the next resume goes.
+        rig.Tasks.TurnEnded(woken);
+        rig.Run(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
+        Assert.Equal(2, rig.Cli.Resumes.Count);
+
+        // The task whose resume went loses Deskbar's line on the next poll; one still held keeps it.
+        var went = new[] { second, own }.Single(dead => dead.SessionId == rig.Cli.Resumes[1].Arguments[2]);
+        rig.Run(ClaudeSessions.Poll + Seconds(1));
+        Assert.False(rig.Task(went.TaskId).StatusLine.StartsWith(ClaudeSessions.ResumeQueuedLine, StringComparison.Ordinal));
+        if (went == own) Assert.StartsWith(ClaudeSessions.ResumeQueuedLine, rig.Task(second.TaskId).StatusLine);
+    }
+
     // C3: a start nobody clicked for (a subtask's own session, a recurring run, `task start` through the pipe) waits for a
     // free slot, its task's status line says so, and it goes once a slot frees. The user's own click goes at once.
     [Fact]

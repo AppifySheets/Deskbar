@@ -20,19 +20,50 @@ namespace Deskbar.Core.Tasks;
 // The manager is not counted: the caller passes the list without it (ClaudeSessions.KeeperView), and never records the
 // manager's own wakes here.
 //
-// A PURE FUNCTION: the list, the wakes and "now" come in, a number goes out.
+// THE HOOKS OVERRULE A "WORKING" ROW (task 777a8519, 2026-11-29). After the 23:10 reset on 2026-11-28, 34 resumes waited
+// behind a cap of 5 for an hour. One of the five slots was held by a session whose turn had ended at 23:24:30 (its Stop
+// hook, then Claude Code's idle notification a minute later) while a background build watch of its own ran on; it made
+// no model call until that job finished at 00:13, yet `claude agents` listed it busy/WORKING the whole time, not the
+// busy/done ClaudeAgent.TurnOver was measured to show on 2026-11-26 (same CLI, 2.1.332). So the list's state alone cannot
+// be trusted to say a turn is over. Deskbar's own hooks can: every turn ends with a Stop hook (TaskService.TurnEnded,
+// left out when Deskbar's reply blocked the stop, since the turn then goes on) and every new turn starts with a prompt
+// (TaskService.TurnStarted: the user's, Deskbar's, a background job's notice, the comment waiter's wake). A session
+// whose last Stop is later than its last prompt is idle whatever the list says. A session the hooks have not been heard
+// from since Deskbar started (no entry in either) falls back to the list, as before. A Stop while a background subagent
+// runs is not marked (it still calls the model), and a tie counts as working, the safe side.
+// KNOWN UNDERCOUNT: a Stop hook of the user's own or a plugin's that blocks the stop continues the turn with no new prompt.
+// Deskbar has already let its own Stop through and marked the turn over, so that session holds no slot until its next
+// Stop or prompt. Deskbar cannot see another hook's answer.
+//
+// A PURE FUNCTION: the list, the wakes, the turns and "now" come in, a number goes out.
 public static class ClaudeRunning
 {
+    static readonly IReadOnlyDictionary<string, DateTimeOffset> NoTurns = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
     /// <summary>How many sessions run now (see the header).</summary>
-    public static int Count(IReadOnlyCollection<ClaudeAgent> listed, IReadOnlyDictionary<string, DateTimeOffset> woken, DateTimeOffset now)
+    /// <param name="turnsStarted">When each session last had a prompt (TaskService.TurnsStarted); none, the list decides.</param>
+    /// <param name="turnsEnded">When each session's turn last ended by its Stop hook (TaskService.TurnsEnded).</param>
+    public static int Count(IReadOnlyCollection<ClaudeAgent> listed, IReadOnlyDictionary<string, DateTimeOffset> woken, DateTimeOffset now,
+        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null)
     {
-        var working = listed.Where(Working).Select(agent => agent.SessionId).ToImmutableHashSet();
+        var (started, ended) = (turnsStarted ?? NoTurns, turnsEnded ?? NoTurns);
+        var working = listed.Where(agent => Working(agent) && !TurnEndedByHook(agent.SessionId, started, ended))
+            .Select(agent => agent.SessionId).ToImmutableHashSet();
         var justWoken = woken.Where(pair => now - pair.Value < SessionKeeper.Grace && !working.Contains(pair.Key)).Count();
         return working.Count + justWoken;
     }
 
     /// <summary>A listed session whose turn is in flight in a running process.</summary>
     public static bool Working(ClaudeAgent agent) => agent is { HasProcess: true, Busy: true, TurnOver: false };
+
+    /// <summary>
+    /// Whether the session's Stop hook came after its last prompt, so its turn is over whatever the list says (see the
+    /// header). A Stop with no prompt heard since Deskbar started is over too; no Stop heard at all says nothing.
+    /// </summary>
+    public static bool TurnEndedByHook(string sessionId, IReadOnlyDictionary<string, DateTimeOffset> turnsStarted,
+        IReadOnlyDictionary<string, DateTimeOffset> turnsEnded) =>
+        turnsEnded.TryGetValue(sessionId, out var endedAt)
+        && (!turnsStarted.TryGetValue(sessionId, out var startedAt) || endedAt > startedAt);
 
     /// <summary>How many more may start or wake now under <paramref name="cap"/>; never below zero.</summary>
     public static int FreeSlots(int cap, int running) => Math.Max(0, cap - running);

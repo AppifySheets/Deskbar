@@ -624,6 +624,26 @@ public class RemoteControlClaudeHookTests
     public void Stop_with_background_work_lets_the_session_stop() =>
         Assert.Equal("", Hooked(WithTask(), "Stop", extra: ",\"background_tasks\":[{\"type\":\"monitor\"}]"));
 
+    // Task 777a8519: a Stop let through ends the turn for the cap on running sessions (TaskService.TurnsEnded), even with
+    // a background job still running, which is exactly the session `claude agents` goes on calling busy/working.
+    [Fact]
+    public void A_stop_let_through_marks_the_turn_over()
+    {
+        Hooked(WithTask(), "Stop", extra: ",\"background_tasks\":[{\"type\":\"monitor\"}]");
+
+        Assert.True(tasks.TurnsEnded.ContainsKey("s1"));
+    }
+
+    // A Stop Deskbar blocks goes on as the same turn, with no prompt to mark it started again, so it is not marked over.
+    [Fact]
+    public void A_stop_Deskbar_blocks_does_not_mark_the_turn_over()
+    {
+        var output = Hooked(WithTask(), "Stop");
+
+        Assert.Equal("block", Json(output).GetProperty("decision").GetString());
+        Assert.False(tasks.TurnsEnded.ContainsKey("s1"));
+    }
+
     [Fact]
     public void Stop_on_a_task_waiting_on_Petre_lets_the_session_stop()
     {

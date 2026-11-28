@@ -63,6 +63,41 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             File.AppendAllText(path, (File.Exists(path) && new FileInfo(path).Length > 0 ? "\n" : "") + message.Trim() + "\n");
         }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
 
+    /// <summary>Whether a message waits in the session's inbox (task 777a8519, CommentWaker's stranded comments).</summary>
+    public bool Waiting(string sessionId) =>
+        Named(sessionId).Map(name => Result.Try(() => new FileInfo(InboxPath(name)) is { Exists: true, Length: > 0 }).GetValueOrDefault(false))
+            .GetValueOrDefault(false);
+
+    /// <summary>
+    /// The session's waiting message, taken out of its inbox the way the waiter takes it (task 777a8519): renamed away
+    /// first, so a waiter that starts meanwhile and Deskbar can never both have it, then read and deleted. None when the
+    /// inbox is empty or another reader won the rename. The claimed name is unique (a Guid), so a leftover never blocks
+    /// the next take, and a read that fails moves the file back, so the words are never stranded under the claimed name.
+    /// </summary>
+    public Maybe<string> Take(string sessionId) =>
+        Named(sessionId).Map(name => Result.Try(() =>
+            {
+                var path = InboxPath(name);
+                var claimed = path + ".deskbar-" + Guid.NewGuid().ToString("N");
+                File.Move(path, claimed);
+                try
+                {
+                    var text = File.ReadAllText(claimed);
+                    File.Delete(claimed);
+                    return text;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Put back, after anything delivered meanwhile; the message itself is not lost either way.
+                    if (!File.Exists(path)) File.Move(claimed, path);
+                    throw;
+                }
+            })
+            .Map(Maybe.From)
+            .GetValueOrDefault(Maybe<string>.None)
+            .Where(text => text.Trim().Length > 0))
+        .GetValueOrDefault(Maybe<string>.None);
+
     /// <summary>
     /// The session's waiter is retired, its inbox kept: only the gen file goes, so every waiter still running for it exits
     /// at its next look (task daeaa26c). Deskbar calls this right before it resumes a session. A waiter outlives the Claude

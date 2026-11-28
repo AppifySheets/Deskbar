@@ -607,8 +607,24 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         ImmutableInterlocked.Update(ref turnsStarted, map => map.SetItem(sessionId, at));
     }
 
-    /// <summary>When each session last had a prompt of any kind (TurnStarted), for ClaudeActivity.</summary>
+    /// <summary>When each session last had a prompt of any kind (TurnStarted), for ClaudeActivity and ClaudeRunning.</summary>
     public IReadOnlyDictionary<string, DateTimeOffset> TurnsStarted => turnsStarted;
+
+    // When each session's turn last ended, by its Stop hook (task 777a8519): with turnsStarted it tells the cap on running
+    // sessions that a session `claude agents` still lists busy/working is only waiting on a background job of its own
+    // (ClaudeRunning's header has the measurement). In memory only, kept per session until Deskbar restarts, like
+    // turnsStarted; after a restart neither map knows the session and the list decides alone, as before.
+    ImmutableDictionary<string, DateTimeOffset> turnsEnded = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    /// <summary>A session's turn ended: its Stop hook ran and Deskbar's reply let the stop through (RemoteControl.Answer).</summary>
+    public void TurnEnded(string sessionId)
+    {
+        var at = now();
+        ImmutableInterlocked.Update(ref turnsEnded, map => map.SetItem(sessionId, at));
+    }
+
+    /// <summary>When each session's turn last ended (TurnEnded), for ClaudeRunning.</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> TurnsEnded => turnsEnded;
 
     // The quiet clock of StalledTasks: when each watched Claude task last had a session working on it. In memory only;
     // after a restart StalledTasks measures from the task's UpdatedAt instead (see its header).

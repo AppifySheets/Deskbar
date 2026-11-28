@@ -63,6 +63,7 @@ public sealed partial class RemoteControl
     ControlReply ClaudeHook(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
             .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
+            .Tap(found => TurnBegan(found.hook))
             .Tap(found => QuestionsSettledBy(found.hook))
             // A dialog that opened is noted (its tool and command, or its MCP server's request), and a session that went
             // on settles the dialog question it left on its task (RemoteControl.SessionPrompts.cs, task b310a649).
@@ -105,10 +106,11 @@ public sealed partial class RemoteControl
         // Stop blinks exactly as before, then may ask a parked session to say so (Parked, below).
         // A question Deskbar set aside while the session worked (SetAside, below) is asked about first, since it names the
         // question; otherwise a parked session is asked to say so (Parked).
-        "Stop" => Quietly(Attention(Folder(from), SessionTitle.Read(hook.Transcript.GetValueOrDefault()))) is var blinked
+        // Whatever the reply, the turn's end is noted for the cap on running sessions unless the reply blocks it (TurnOver).
+        "Stop" => TurnOver(hook, Quietly(Attention(Folder(from), SessionTitle.Read(hook.Transcript.GetValueOrDefault()))) is var blinked
             && SetAside(hook) is { HasValue: true } setAside ? Nudge(hook, SessionBriefing.SetAsideNudge(setAside.Value,
                 tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked)
-            : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked) : blinked,
+            : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked) : blinked),
         _ => tasks is { } service && !hook.Headless && manager.State.ClaudeTasksInEffect
             ? TaskEvent(service, hook, Folder(from) ?? Folder(hook.Folder))
             : Quiet,
@@ -331,6 +333,31 @@ public sealed partial class RemoteControl
         inbox is { } box && !box.Lapsed(hook.SessionId) && box.Deliver(hook.SessionId, nudge).IsSuccess
             ? Delivered(hook.SessionId, blinked)
             : Said(System.Text.Json.JsonSerializer.Serialize(new { decision = "block", reason = nudge }));
+
+    // A STOP ENDS THE TURN (task 777a8519), and the task service hears so (TaskService.TurnEnded), which lets the cap on
+    // running sessions see through a `claude agents` row that still says busy/working while the session only waits on a
+    // background job of its own (ClaudeRunning's header). Not when Deskbar's own reply blocks the stop (Nudge's BLOCK
+    // road): the turn then goes on with no new prompt, so no TurnStarted would ever undo the mark. A nudge put in the
+    // inbox lets the stop through; the waiter's wake is a new prompt, which TurnStarted records as usual.
+    // Nor while a subagent of its own runs on in the background (ClaudeHookEvent.BackgroundAgent): that one goes on calling
+    // the model, so the session still spends and still holds its slot.
+    ControlReply TurnOver(ClaudeHookEvent hook, ControlReply reply)
+    {
+        if (!hook.BackgroundAgent && !reply.Output.StartsWith(BlockedStop, StringComparison.Ordinal)) tasks?.TurnEnded(hook.SessionId);
+        return reply;
+    }
+
+    // EVERY PROMPT STARTS A TURN for the cap (task 777a8519, review of the branch). Prompted marks it too, but only for the
+    // prompts that reach TaskEvent: a headless run, a throwaway session and the manager are answered before it, while
+    // TurnOver marks every Stop. Without this mark such a session, once its first Stop was heard, would read as idle on
+    // every later turn. Marked again by Prompted for the others, which only moves the time by the length of the call.
+    void TurnBegan(ClaudeHookEvent hook)
+    {
+        if (hook.Event == "UserPromptSubmit") tasks?.TurnStarted(hook.SessionId);
+    }
+
+    // How Nudge's BLOCK road begins: System.Text.Json writes the anonymous object's properties in declaration order.
+    const string BlockedStop = "{\"decision\":\"block\"";
 
     ControlReply Delivered(string sessionId, ControlReply blinked)
     {

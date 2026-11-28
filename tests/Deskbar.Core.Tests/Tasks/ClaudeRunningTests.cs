@@ -48,6 +48,46 @@ public class ClaudeRunningTests
         Assert.Equal(3, ClaudeRunning.Count([Agent("w1", busy: true)], woken, Now));
     }
 
+    // Task 777a8519: a session whose Stop hook came after its last prompt waits on a background job of its own, even when
+    // `claude agents` still lists it busy/working (measured 2026-11-28, 23:24 to 00:13). It holds no slot. A prompt after
+    // the Stop starts a turn again, and a session the hooks have said nothing about is read from the list, as before.
+    [Fact]
+    public void A_session_whose_stop_came_after_its_last_prompt_does_not_count()
+    {
+        var listed = new[]
+        {
+            Agent("waits", busy: true),
+            Agent("again", busy: true),
+            Agent("stopOnly", busy: true),
+            Agent("unheard", busy: true),
+        };
+        var started = new Dictionary<string, DateTimeOffset>
+        {
+            ["waits"] = Now.AddMinutes(-50),
+            ["again"] = Now.AddMinutes(-1),
+        };
+        var ended = new Dictionary<string, DateTimeOffset>
+        {
+            ["waits"] = Now.AddMinutes(-49),
+            ["again"] = Now.AddMinutes(-2),
+            ["stopOnly"] = Now.AddMinutes(-10),
+        };
+
+        Assert.Equal(2, ClaudeRunning.Count(listed, NoneWoken, Now, started, ended));
+        Assert.Equal(4, ClaudeRunning.Count(listed, NoneWoken, Now));
+    }
+
+    // A session Deskbar just woke still counts for the grace even if its old Stop is the latest mark: its new prompt is
+    // seconds away, and without this a burst of wakes inside one poll would all see free slots.
+    [Fact]
+    public void A_session_just_woken_counts_for_the_grace_whatever_its_old_stop_says()
+    {
+        var ended = new Dictionary<string, DateTimeOffset> { ["w1"] = Now.AddMinutes(-30) };
+        var woken = new Dictionary<string, DateTimeOffset> { ["w1"] = Now.AddSeconds(-5) };
+
+        Assert.Equal(1, ClaudeRunning.Count([Agent("w1", busy: true)], woken, Now, new Dictionary<string, DateTimeOffset>(), ended));
+    }
+
     [Fact]
     public void Free_slots_never_go_below_zero()
     {

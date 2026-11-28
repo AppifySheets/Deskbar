@@ -507,8 +507,11 @@ public sealed class ClaudeSessions : IDisposable
 
     int Cap => manager.State.ClaudeMaxSessionsInEffect;
 
-    // How many more may start or wake now: the cap less the task sessions running (the manager left out, KeeperView).
-    int FreeSlots() => ClaudeRunning.FreeSlots(Cap, ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now));
+    // How many more may start or wake now: the cap less the task sessions running (the manager left out, KeeperView). The
+    // hooks' turn marks go along (task 777a8519): a session whose Stop came after its last prompt is idle even when the
+    // list still calls it busy/working, so it no longer holds a slot for as long as a background job of its own runs.
+    int FreeSlots() => ClaudeRunning.FreeSlots(Cap,
+        ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded));
 
     /// <summary>
     /// Whether the cap on running task sessions is reached (C3 of the limit-resume fix): a message Deskbar wrote then goes
@@ -544,6 +547,36 @@ public sealed class ClaudeSessions : IDisposable
         }
         if (!pendingStarts.IsEmpty)
             Hold("cap:starts", $"claude sessions: {pendingStarts.Count()} starts wait their turn, {Cap} task sessions are running (the cap)");
+    }
+
+    /// <summary>The status line a resume the cap holds puts on its task (NoteQueuedResumes), before the reason.</summary>
+    internal const string ResumeQueuedLine = "Waits to resume: ";
+
+    // A RESUME THE CAP HOLDS SAYS SO (task 777a8519). After the 23:10 reset on 2026-11-28 a session waited an hour behind
+    // the cap with nothing on its task to say why: Deskbar takes its "Stopped on the usage limit until ..." line back at the
+    // reset (ClearLimitLines), so the task only looked asleep, and Petre asked "why sleeping?". Now every poll, while the
+    // cap is reached, each task with a resume in the queue gets ResumeQueuedLine and the reason; the line is taken back
+    // from any task whose resume is no longer queued (it went, was dropped, or the queue emptied on an unreadable list).
+    // A queued task keeps its line while a freed slot lets the queue move, rather than losing it and getting it back each
+    // time the cap is reached again. Only an empty line or one already Deskbar's is written, never the session's own, and
+    // only when the text changes, so a long wait costs one save per task rather than one per poll. The resume in flight
+    // has left the queue already, so its line goes on the next poll, unless its session has written its own by then.
+    void NoteQueuedResumes()
+    {
+        var queued = queue.Select(resume => resume.TaskId).ToHashSet();
+        var line = ResumeQueuedLine + $"{Cap} task sessions are running, the most Deskbar runs at once";
+        tasks.Board.Tasks
+            .Where(task => task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal) && !queued.Contains(task.Id))
+            .ToList()
+            .ForEach(task => tasks.SetStatusLine(task.Id, "")
+                .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
+        if (queue.IsEmpty || !AtCap()) return;
+        tasks.Board.Tasks
+            .Where(task => queued.Contains(task.Id) && task.IsOpen && task.StatusLine != line
+                && (task.StatusLine.Length == 0 || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
+            .ToList()
+            .ForEach(task => tasks.SetStatusLine(task.Id, line)
+                .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}")));
     }
 
     void ClearStartLine(TaskItem task)
@@ -864,6 +897,10 @@ public sealed class ClaudeSessions : IDisposable
         // Starts waiting for a slot go before the queued resumes: each was asked for (C3).
         ReleaseStarts();
         NoteLimits(listed, now, resuming);
+        // Task 777a8519: a resume the cap holds says so on its task, and the line goes once it is no longer queued. After
+        // NoteLimits, which takes back a "Stopped on the usage limit" line at the reset, so the poll that clears that line
+        // writes this one at once instead of one poll later.
+        NoteQueuedResumes();
         // Task e948b383: sessions that stopped on a wrap_up note are told to carry on, and the signs read for the next poll.
         WakeNoteStops(keeperView, now, resuming);
         ScanLimitSignsIfDue(now, resuming);
