@@ -1161,6 +1161,8 @@ public class RemoteControlTaskTests
             ["list [--closed]",
              // Task 521d2b07: the Stats view's numbers.
              "stats [--days <n>]",
+             // Task b0fd7957: tokens and dollars per task.
+             "cost <id>", "costs [--csv]",
              "overview", "show <id>",
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]", "reopen <id>",
              "status <id> <backlog|in-progress|waiting|done>", "rename <id> <title>|-", "move <id> <workspace>|none",
@@ -1492,6 +1494,37 @@ public class RemoteControlTaskTests
         Assert.Equal(14, Json(Run(manager, "task", "stats")).GetProperty("days").GetArrayLength());
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "stats", "--days", "0").ExitCode);
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "stats", "--days", "many").ExitCode);
+    }
+
+    // `task cost` and `task costs` (task b0fd7957): one task's cost with its split, every costed task for analysis (JSON or
+    // CSV, costliest first), and a task nothing was counted for is refused by name rather than printed as zero.
+    [Fact]
+    public void Task_cost_prints_one_task_and_costs_prints_every_costed_task()
+    {
+        var manager = Started();
+        string Add(string title) => Json(Run(manager, "task", "add", title, "--workspace", "Deskbar")).GetProperty("id").GetString()!;
+        var cheap = Guid.Parse(Add("Cheap, but \"quoted\""));
+        var dear = Guid.Parse(Add("Dear"));
+        var none = Add("Never costed");
+        TaskCost Cost(decimal dollars) =>
+            new(1, 2, 3, 4, dollars, 5, 6, clock, [new ModelCost("claude-opus-5-5", 10, dollars)], [new DayCost(new DateOnly(2026, 11, 22), 10, dollars)]);
+        tasks.RecordCosts([(cheap, Cost(1.5m)), (dear, Cost(9.25m))]);
+
+        var one = Json(Run(manager, "task", "cost", dear.ToString()));
+        Assert.Equal(9.25m, one.GetProperty("dollars").GetDecimal());
+        Assert.Equal(10, one.GetProperty("tokens").GetInt64());
+        Assert.Equal("claude-opus-5-5", one.GetProperty("models")[0].GetProperty("model").GetString());
+        Assert.Equal("2026-11-22", one.GetProperty("days")[0].GetProperty("day").GetString());
+        Assert.Equal(ControlReply.Failed, Run(manager, "task", "cost", none).ExitCode);
+
+        var all = Json(Run(manager, "task", "costs"));
+        Assert.Equal([dear.ToString(), cheap.ToString()], all.EnumerateArray().Select(t => t.GetProperty("id").GetString()));
+
+        var csv = Run(manager, "task", "costs", "--csv").Output.Split("\r\n");
+        Assert.StartsWith("id,title,status,workspace,", csv[0]);
+        Assert.Equal(3, csv.Length);
+        Assert.Contains("\"Cheap, but \"\"quoted\"\"\"", csv[2]);
+        Assert.Contains(",1.5000,", csv[2]);
     }
 
     // --- task repeat (recurring tasks, docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e) ---

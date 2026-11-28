@@ -75,6 +75,14 @@ public static class ControlUsage
                 + "      to finish, and per local day (14 by default, today last) the open count at its end and the\n"
                 + "      tasks added and finished (id, title, status); estimated is true while any finish time counted\n"
                 + "      comes from before status changes were logged"),
+            new("task", "cost <id>",
+                "what one task's Claude sessions spent on it, as JSON: tokens (input, written to the cache, read from\n"
+                + "      it, output), dollars at API list prices, calls, the largest context, the last call counted, and\n"
+                + "      the split by model and by local day; counted from the transcripts every minute and kept on the\n"
+                + "      task, so it outlives them"),
+            new("task", "costs [--csv]",
+                "every task with a cost recorded, open and closed, costliest first, for analysis: the totals of cost\n"
+                + "      per task as JSON, or with --csv one line per task (no thread, no split by model or day)"),
             new("task", "overview", "one line per open task, for a quick look: id, status, flags, workspace, title, status line,\n"
                 + "      question and whether a Claude is working, idle or done; subtasks indented, snoozed ones counted"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
