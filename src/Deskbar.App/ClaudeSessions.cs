@@ -510,7 +510,7 @@ public sealed class ClaudeSessions : IDisposable
                 // Read here, on `background`, for the reason given in Heard.
                 var cutOff = CutOff(session);
                 retireWaiter(session.Id);
-                return (CutOff: cutOff, Result: await cli.Run(message is null ? ResumeArguments(session.Id, cutOff) : ["--bg", "--resume", session.Id, message], session.Folder, LaunchTimeout));
+                return (CutOff: cutOff, Result: await cli.Run(message is null ? ResumeArguments(taskId, session.Id, cutOff) : ["--bg", "--resume", session.Id, message], session.Folder, LaunchTimeout));
             })
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
             .Catch((Exception e) => Observable.Return((CutOff: false, Result: Result.Failure<string>(e.Message))))
@@ -521,6 +521,7 @@ public sealed class ClaudeSessions : IDisposable
                 var now = scheduler.Now;
                 answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
                 Answered(taskId, session.Id, answer.CutOff, answer.Result, withMessage: message is not null);
+                NoteCopy(taskId, session, answer.Result);
                 return answer.Result.IsSuccess
                     // A comment's resume (ResumeWith) is done once the command ran: the comment went with it, and waiting for
                     // the list would call a late listing a failure (final review, I4).
@@ -1342,7 +1343,7 @@ public sealed class ClaudeSessions : IDisposable
                 if (resume.StopFirst.HasValue && await cli.Run(["stop", resume.StopFirst.Value], null, LaunchTimeout) is { IsFailure: true } stop)
                     return (CutOff: cutOff, Result: Result.Failure<string>(stop.Error), Stopped: false);
                 retireWaiter(session.Id);
-                return (CutOff: cutOff, Result: await cli.Run(ResumeArguments(session.Id, cutOff, resume.AfterLimit), session.Folder, LaunchTimeout), Stopped: true);
+                return (CutOff: cutOff, Result: await cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit), session.Folder, LaunchTimeout), Stopped: true);
             })
             .Subscribe(
                 answer =>
@@ -1351,6 +1352,7 @@ public sealed class ClaudeSessions : IDisposable
                     Settled(session.Id);
                     if (answer.Stopped && answer.Result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
                     if (answer.Stopped) Answered(resume.TaskId, session.Id, answer.CutOff, answer.Result, resume.AfterLimit);
+                    if (answer.Stopped) NoteCopy(resume.TaskId, session, answer.Result);
                     else trace?.Invoke($"claude sessions: restart of {session.Id} not made, its stop failed: {answer.Result.Error}");
                     Drain();
                 },
@@ -1451,9 +1453,25 @@ public sealed class ClaudeSessions : IDisposable
 
 
     // A session stopped on the usage limit is told the limit is over (SessionKeeper.LimitContinueMessage, task e948b383).
-    static IReadOnlyList<string> ResumeArguments(string sessionId, bool cutOff, bool afterLimit = false) =>
-        afterLimit ? ["--bg", "--resume", sessionId, SessionKeeper.LimitContinueMessage]
-        : cutOff ? ["--bg", "--resume", sessionId, ContinueMessage] : ["--bg", "--resume", sessionId];
+    // Either message ends naming the task (SessionKeeper.Continue, B1 of the limit-resume fix), so a copy the resume starts
+    // under a new id joins the task at its first prompt (RemoteControl.Prompted).
+    static IReadOnlyList<string> ResumeArguments(Guid taskId, string sessionId, bool cutOff, bool afterLimit = false) =>
+        afterLimit || cutOff ? ["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit)] : ["--bg", "--resume", sessionId];
+
+    // A COPY STARTED BY A RESUME (B5 of the limit-resume fix). `claude --bg --resume <id>` often brings the conversation up
+    // under a NEW session id and job (SessionStart source "fork", measured 2026-11-28: 81 of 158 conversations that day
+    // lived under two or more ids). When what the resume printed has the start's "backgrounded · <short id>" line and that
+    // short id is not the resumed session's own first eight characters, the copy is claimed for the task, as Start claims a
+    // session it started, so the next poll joins it even if its hooks come late. What a resume prints was never measured
+    // (only a start's line was), so output without that line changes nothing.
+    void NoteCopy(Guid taskId, TaskSession session, Result<string> resumed)
+    {
+        if (resumed.IsFailure) return;
+        var printed = ClaudeAgents.ShortIdFromStart(resumed.Value);
+        if (printed.HasNoValue || session.Id.StartsWith(printed.Value, StringComparison.OrdinalIgnoreCase)) return;
+        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder));
+        trace?.Invoke($"claude sessions: the resume of {session.Id} started a copy, {printed.Value}; it is claimed for task {taskId}");
+    }
 
     // Waiting in the queue, or being resumed right now.
     bool Queued(string sessionId) =>

@@ -129,8 +129,39 @@ public static class SessionBriefing
             // So is the request to write a set-aside question afresh (task 0cac3082). Counted as a reply, it would only
             // matter to a task waiting on the user, which a set-aside task is not, but it is not the user either way.
             || (text.StartsWith(RegenerateOpening, StringComparison.Ordinal) && text.Contains("Deskbar will not put your old question back", StringComparison.Ordinal))
-            || text.TrimEnd() == SessionKeeper.ContinueMessage
-            || text.TrimEnd() == SessionKeeper.LimitContinueMessage);
+            // The keeper's resume messages, plain or naming their task (SessionKeeper.Continue): one opening for both.
+            || text.StartsWith(SessionKeeper.ResumeOpening, StringComparison.Ordinal));
+
+    // Every opening of a Deskbar message that names its task by the 8-character short form right after it (Commented,
+    // Reevaluate, DeployNotice, StalledNudge, DeployCheck, WatchNudge, Regenerate). TaskNamedIn reads the id there.
+    static readonly IReadOnlyList<string> NamingOpenings =
+        [ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, DeployOpening, StalledOpening, DeployCheckOpening, WatchNudgeOpening, RegenerateOpening];
+
+    static readonly System.Text.RegularExpressions.Regex FullTaskLine = new(
+        @"Your Deskbar task is ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\.",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The task a message of Deskbar's names (B1 of the limit-resume fix), as TaskBoard.Find takes it: the full id from
+    /// SessionKeeper.TaskLine, else the 8-character short form that follows the opening of every other Deskbar message.
+    /// None for a prompt Deskbar did not write (the user's own words never join anything) or one that names no task.
+    /// </summary>
+    public static Maybe<string> TaskNamedIn(string prompt) =>
+        !DeliveredByDeskbar(prompt) ? Maybe<string>.None
+        : FullTaskLine.Match(prompt) is { Success: true } full ? full.Groups[1].Value
+        : NamingOpenings.TryFirst(opening => prompt.TrimStart().StartsWith(opening, StringComparison.Ordinal))
+            .Map(opening => prompt.TrimStart()[opening.Length..])
+            .Bind(rest => System.Text.RegularExpressions.Regex.Match(rest, @"\A([0-9a-fA-F]{8})\b") is { Success: true } shortForm
+                ? shortForm.Groups[1].Value : Maybe<string>.None);
+
+    /// <summary>
+    /// Whether a text is one of the prompts Deskbar or Claude Code put in a session, not words a person chose (B4 of the
+    /// limit-resume fix): refused as a task's title (`task new`) and never used as an adopted session's title. A session's
+    /// name in `claude agents` is cut from its first prompt, so a text that is a cut-off start of the resume opening counts.
+    /// </summary>
+    public static bool IsDeskbarPrompt(string text) =>
+        !FromTheUser(text)
+        || (text.Trim().TrimEnd('.', '…', ' ') is { Length: >= 24 } start && SessionKeeper.ResumeOpening.StartsWith(start, StringComparison.Ordinal));
 
     // How Claude Code opens the prompts it delivers itself (task b846f5ad). Each one fires UserPromptSubmit like a message
     // the user typed, with the text below as the hook's `prompt` (measured on 2026-11-26 in this machine's transcripts: a
@@ -373,14 +404,16 @@ public static class SessionBriefing
     /// and no subtasks; it follows the line naming the task (subtasks spec).
     /// <paramref name="reopened"/> says the resume itself reopened the session's closed task (task 327e3cd0,
     /// RemoteControl.SessionStarted), so the session hears that the user had closed it and that it is open again.
+    /// <paramref name="continued"/> says the session with no task started as a "fork" or "resume" of an earlier one (B3 of
+    /// the limit-resume fix): it is told it continues that session's work and must not create a task (Continued).
     /// </remarks>
     public static string Start(ClaudeHookEvent e, Maybe<TaskItem> own, IReadOnlyList<TaskItem> offered, Func<string, string>? expand = null,
-        string family = "", bool reopened = false) =>
+        string family = "", bool reopened = false, bool continued = false) =>
         string.Join("\n", Intro(e.SessionId)
             .Concat(own.HasValue
                 ? [$"{(reopened ? "The user had closed your task; resuming this session reopened it. " : "")}Your task is {Describe(own.Value, expand ?? Same)}. Keep working on it.",
                    LinkLine(own.Value)]
-                : Choice(e.SessionId, offered))
+                : continued ? Continued(e.SessionId, offered) : Choice(e.SessionId, offered))
             .Concat(family.Length > 0 ? [family] : Array.Empty<string>())
             .Append("")
             .Concat(Commands(e.SessionId))) + "\n";
@@ -584,6 +617,23 @@ public static class SessionBriefing
                 $"Join one: {Shim} task join <id> --session {sessionId}",
                 $"Or create one: {Shim} task new - --session {sessionId}   (the title on stdin, as below)",
               ];
+
+    // A SESSION THAT CONTINUES AN EARLIER ONE (B3 of the limit-resume fix, 2026-11-28). A resume of a background session
+    // often comes up under a NEW session id (SessionStart source "fork"), and a resume of one whose task entry was lost
+    // has no task either. Told "create one if none fits", such a copy made a second task for its original's work, and the
+    // old task stayed in progress with a dead session that the keeper resumed again, so copies multiplied (81 of 158
+    // conversations that day lived under two or more ids). So it is told it continues an earlier session, that Deskbar
+    // joins it to that session's task as soon as its first message names one (RemoteControl.Prompted), and not to create a
+    // task; it may join one by id when nothing names one. The offered list stays, for that join.
+    static IEnumerable<string> Continued(string sessionId, IReadOnlyList<TaskItem> offered) =>
+    [
+        // Kept no longer than Choice's lines: the worst case of the start briefing is within a few characters of Claude
+        // Code's 10,000 for a hook's context (SessionBriefingTests).
+        "This session continues an earlier one and has no task yet. Do not create a task: Deskbar joins you to the task your first message names.",
+        $"If none is named, join the earlier session's task: {Shim} task join <id> --session {sessionId}{(offered.Count > 0 ? ". Open tasks:" : $", an id from {Shim} task list.")}",
+        .. offered.Take(ListLength).Select(t => $"  {Describe(t)}"),
+        .. offered.Count > ListLength ? [$"  and {offered.Count - ListLength} more: {Shim} task list"] : Array.Empty<string>(),
+    ];
 
     // FREE TEXT GOES ON STDIN (review of PR B, I-1): deskbar.cmd hands its command line to cmd, which runs whatever
     // follows a quote it misreads, so a title, status line, question or comment with quotes or & | < > in it is not safe

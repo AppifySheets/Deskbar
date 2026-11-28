@@ -236,6 +236,27 @@ public sealed class SessionBriefingTests
         Assert.Contains("markdown link", SessionBriefing.ParkedNudge);
     }
 
+    // B1 of the limit-resume fix: the task a Deskbar message names, read back by the prompt hook. The keeper's resume names
+    // it by its full id; every other Deskbar message by the short form after its opening. Nobody else's words name one.
+    [Fact]
+    public void A_deskbar_message_names_its_task()
+    {
+        var task = Task("Limit resume stampede");
+        var shortForm = task.Id.ToString()[..8];
+
+        Assert.Equal(task.Id.ToString(), SessionBriefing.TaskNamedIn(SessionKeeper.Continue(task.Id, afterLimit: true)).Value);
+        Assert.Equal(task.Id.ToString(), SessionBriefing.TaskNamedIn(SessionKeeper.Continue(task.Id, afterLimit: false)).Value);
+        Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.StalledNudge(task)).Value);
+        Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.Commented(task, "look")).Value);
+        Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.DeployCheck(task)).Value);
+        Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.WatchNudge(task, "merged")).Value);
+        Assert.Equal(shortForm, SessionBriefing.TaskNamedIn(SessionBriefing.Reevaluate(task)).Value);
+        Assert.True(SessionBriefing.TaskNamedIn("Your Deskbar task is " + task.Id + ".").HasNoValue);
+        Assert.True(SessionBriefing.TaskNamedIn(SessionKeeper.ContinueMessage).HasNoValue);
+        // The keeper's message with its task line still counts as Deskbar's, not the user replying.
+        Assert.False(SessionBriefing.FromTheUser(SessionKeeper.Continue(task.Id, afterLimit: true)));
+    }
+
     // Fifty offered tasks with long titles, long status lines and long questions (review of PR B, M-7): each is cut at
     // 80 characters, the list cut at 20 with a pointer at the rest, and the whole well under Claude Code's 10,000
     // characters for a hook's context.
@@ -247,8 +268,12 @@ public sealed class SessionBriefingTests
             : Task($"Task {i} " + new string('x', 300), TaskStatus.WaitingOnYou) with { Question = new string('q', 300) }).ToArray();
 
         var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, offered);
+        // B3 of the limit-resume fix: the briefing of a fork or resume with no task, with the same fifty tasks.
+        var continued = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, offered, continued: true);
 
         Assert.True(text.Length < 10_000, $"{text.Length} characters");
+        Assert.True(continued.Length <= text.Length, $"{continued.Length} characters continued, {text.Length} fresh");
+        Assert.Contains("and 30 more: deskbar.cmd task list", continued);
         Assert.Contains("and 30 more: deskbar.cmd task list", text);
         Assert.DoesNotContain(new string('x', 81), text);
         Assert.DoesNotContain(new string('s', 81), text);

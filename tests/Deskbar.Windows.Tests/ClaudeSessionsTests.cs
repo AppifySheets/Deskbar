@@ -410,7 +410,8 @@ public class ClaudeSessionsTests
         rig.RunTo(Settle + Seconds(10));
 
         var byId = rig.Cli.Resumes.ToDictionary(c => c.Arguments[2]);
-        Assert.Equal(["--bg", "--resume", cut.SessionId, ContinueText], byId[cut.SessionId].Arguments);
+        // B1 of the limit-resume fix: the message ends naming its task by the full id.
+        Assert.Equal(["--bg", "--resume", cut.SessionId, ContinueText + "\nYour Deskbar task is " + cut.TaskId + "."], byId[cut.SessionId].Arguments);
         Assert.Equal(@"E:\repos\Cut", byId[cut.SessionId].Folder);
         Assert.Equal(["--bg", "--resume", done.SessionId], byId[done.SessionId].Arguments);
         Assert.Equal(@"E:\repos\Done", byId[done.SessionId].Folder);
@@ -436,7 +437,7 @@ public class ClaudeSessionsTests
         rig.RunTo(Settle + Seconds(10));
 
         var resume = Assert.Single(rig.Cli.Resumes);
-        Assert.Equal(["--bg", "--resume", moved.SessionId, ContinueText], resume.Arguments);
+        Assert.Equal(["--bg", "--resume", moved.SessionId, SessionKeeper.Continue(moved.TaskId, afterLimit: false)], resume.Arguments);
         Assert.Equal(@"E:\repos\Work", resume.Folder);
         Assert.True(rig.Sessions!.TranscriptExists(rig.Task(moved.TaskId).Sessions.Single()));
     }
@@ -1209,7 +1210,7 @@ public class ClaudeSessionsTests
         rig.RunTo(TimeSpan.FromHours(1) + SessionKeeper.LimitMargin + TimeSpan.FromMinutes(1));
         Assert.Equal(["stop", sessionId[..8]], Assert.Single(rig.Cli.Stops).Arguments);
         var resume = Assert.Single(rig.Cli.Resumes);
-        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.LimitContinueMessage], resume.Arguments);
+        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit: true)], resume.Arguments);
         Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown.StartsWith("Resumed, since the usage limit", StringComparison.Ordinal));
     }
 
@@ -1278,7 +1279,7 @@ public class ClaudeSessionsTests
 
         rig.RunTo(TimeSpan.FromMinutes(30) + SessionKeeper.LimitMargin + TimeSpan.FromMinutes(1));
         Assert.Single(rig.Cli.Stops);
-        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.LimitContinueMessage], Assert.Single(rig.Cli.Resumes).Arguments);
+        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit: true)], Assert.Single(rig.Cli.Resumes).Arguments);
         var reopened = Assert.Single(rig.Reopened);
         Assert.Equal((taskId, sessionId), (reopened.TaskId, reopened.SessionId));
         // Not while the old window was still closing: it would only have been brought forward, and then closed.
@@ -1320,7 +1321,7 @@ public class ClaudeSessionsTests
         rig.RunTo(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
 
         Assert.Equal(["stop", sessionId[..8]], Assert.Single(rig.Cli.Stops).Arguments);
-        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.LimitContinueMessage], Assert.Single(rig.Cli.Resumes).Arguments);
+        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit: true)], Assert.Single(rig.Cli.Resumes).Arguments);
         Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown.StartsWith("Resumed, since the usage limit", StringComparison.Ordinal));
     }
 
@@ -1377,7 +1378,7 @@ public class ClaudeSessionsTests
     public void The_probe_runs_while_a_session_is_stopped_and_its_answer_wakes_it()
     {
         using var rig = new Rig();
-        var (_, sessionId) = rig.Running("limits");
+        var (taskId, sessionId) = rig.Running("limits");
         LimitedTranscript(rig, sessionId, Origin + TimeSpan.FromMinutes(50));
         rig.Begin();
 
@@ -1391,7 +1392,7 @@ public class ClaudeSessionsTests
 
         Assert.Equal(3, rig.Cli.Probes.Count);
         Assert.Equal(["stop", sessionId[..8]], Assert.Single(rig.Cli.Stops).Arguments);
-        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.LimitContinueMessage], Assert.Single(rig.Cli.Resumes).Arguments);
+        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit: true)], Assert.Single(rig.Cli.Resumes).Arguments);
     }
 
     // Second review, finding A: should the probe be wrong about the stopped session's limit (one Haiku does not share), it
@@ -1513,6 +1514,44 @@ public class ClaudeSessionsTests
         rig.Run(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
 
         Assert.Equal([canaryId, other], rig.Cli.Resumes.Select(r => r.Arguments[2]));
+    }
+
+    // B5 of the limit-resume fix: a resume that printed a start's line naming ANOTHER short id started a copy under a new
+    // session id. It is claimed for the task, so the poll that lists it joins it there although its hooks never said so.
+    [Fact]
+    public void A_copy_started_by_a_resume_joins_the_task()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Dead("Copied", cutOff: true);
+        var copy = "c0ffee00-0000-4000-8000-000000000001";
+        rig.Cli.Resume = _ =>
+        {
+            rig.Cli.Listed.Add(new Row(copy, @"E:\repos\Work", "Continue from where you left off."));
+            return Result.Success("backgrounded · c0ffee00 · copied");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + ClaudeSessions.Poll + Seconds(10));
+
+        Assert.Single(rig.Cli.Resumes);
+        Assert.Contains(rig.Task(taskId).Sessions, s => s.Id == copy && s.IsLive);
+        Assert.Contains(rig.Traces, t => t.Contains($"the resume of {sessionId} started a copy, c0ffee00"));
+        // One task, not a second one adopted for the copy.
+        Assert.Single(rig.Tasks.Board.Tasks);
+    }
+
+    // A resume that printed the session's own short id, or nothing of the kind, claims nothing.
+    [Fact]
+    public void A_resume_under_the_same_id_claims_nothing()
+    {
+        using var rig = new Rig();
+        var (_, sessionId) = rig.Dead("Same", cutOff: true);
+        rig.Begin();
+
+        rig.RunTo(Settle + ClaudeSessions.Poll + Seconds(10));
+
+        Assert.Single(rig.Cli.Resumes);
+        Assert.DoesNotContain(rig.Traces, t => t.Contains("started a copy"));
     }
 
     // A real reply, as a session answered after a wake writes it.

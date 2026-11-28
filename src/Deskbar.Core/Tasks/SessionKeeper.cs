@@ -91,6 +91,30 @@ public static class SessionKeeper
         + "The limit is over now, so do " + UsageLimitSigns.ToldMarker + ": carry on with your task.";
 
     /// <summary>
+    /// The words both resume messages open with (<see cref="ContinueMessage"/> and <see cref="LimitContinueMessage"/>), so
+    /// the prompt hook knows them for Deskbar's (SessionBriefing.DeliveredByDeskbar) and `task new` refuses them as a title.
+    /// </summary>
+    public const string ResumeOpening = "Continue from where you left off. Note: this session was resumed by Deskbar";
+
+    // THE RESUME NAMES ITS TASK (B1 of the limit-resume fix, 2026-11-28). `claude --bg --resume <id> <message>` often
+    // brings the conversation up under a NEW session id (Claude Code's SessionStart source "fork"; the new transcript is a
+    // copy re-stamped with the new id). Deskbar's hook then found no task for the new id, the briefing told the copy to
+    // create one, and it did, with the same title or with the resume message itself as its title (seven tasks that day were
+    // titled "Continue from where you left off..."). Measured: 81 of the 158 conversations written that day existed under
+    // two or more session ids, up to 17. So the message the keeper sends ends with a line naming the task by its full id,
+    // which the prompt hook reads back (SessionBriefing.TaskNamedIn) to join a copy to its original's task before its turn.
+
+    /// <summary>The line every message of Deskbar's to a resumed session ends with: the task it works on, by its full id.</summary>
+    public static string TaskLine(Guid taskId) => $"Your Deskbar task is {taskId}.";
+
+    /// <summary>
+    /// The message the keeper resumes a session of <paramref name="taskId"/> with: <see cref="LimitContinueMessage"/> after
+    /// a usage limit, else <see cref="ContinueMessage"/>, then <see cref="TaskLine"/> (see the comment above).
+    /// </summary>
+    public static string Continue(Guid taskId, bool afterLimit) =>
+        (afterLimit ? LimitContinueMessage : ContinueMessage) + "\n" + TaskLine(taskId);
+
+    /// <summary>
     /// What a session holding itself on a limit its own replies prove gone is told (UsageLimitSigns.HeldAfterLift). It
     /// carries UsageLimitSigns.ToldMarker, so once it is in the transcript the session counts as told.
     /// </summary>

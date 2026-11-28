@@ -126,7 +126,7 @@ public sealed partial class RemoteControl
         "SessionStart" when IsManagerFolder(folder) => Said(SessionBriefing.Manager(hook.SessionId)),
         "UserPromptSubmit" when IsManagerFolder(folder) => ManagerPrompted(hook),
         "SessionStart" => Said(SessionStarted(Attended(service, hook), hook, folder)),
-        "UserPromptSubmit" => Said(Prompted(Attended(service, hook), hook)),
+        "UserPromptSubmit" => Said(Prompted(Attended(service, hook), hook, folder)),
         "SessionEnd" => Ended(service, hook),
         "PreToolUse" => DialogAsked(service, hook, folder),
         "PostToolUse" when hook.ToolName == DialogQuestion.Tool => DialogAnswered(service, hook),
@@ -428,8 +428,12 @@ public sealed partial class RemoteControl
         // A session coming back to a subtask (or a parent) reads its family again: siblings moved on while it was away.
         // Its linked tasks too (task links spec): what it duplicates and what is related, with their sessions.
         var family = own.Bind(t => AroundOf(service, t)).GetValueOrDefault("");
+        // B3 of the limit-resume fix: a session with no task that starts as a fork or resume of an earlier one is a copy of
+        // a conversation that was on a task. It is told not to create a task; its first message, when it is Deskbar's,
+        // names the task, and Prompted joins it there (SessionBriefing.Continued). A fresh start keeps the usual choice.
+        var continued = own.HasNoValue && hook.Source.Map(s => s is "fork" or "resume").GetValueOrDefault(false);
         // The own task's description images are listed with absolute paths (images in tasks, TaskService.ExpandImages).
-        return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened);
+        return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued);
     }
 
     // UserPromptSubmit (Ruling 49): a prompt NO LONGER settles a question. A task Waiting on the user stays waiting, and
@@ -451,9 +455,20 @@ public sealed partial class RemoteControl
     // stands). A prompt Deskbar itself put there (a delivered comment, the keeper's resume message) is not a reply, and
     // neither is one Claude Code put there (a subagent's hand-back, another session's message, a background job's notice,
     // task b846f5ad), so both are left out (SessionBriefing.FromTheUser). A hook with no prompt field still counts, as before.
-    string Prompted(TaskService service, ClaudeHookEvent hook)
+    //
+    // A COPY JOINS ITS ORIGINAL'S TASK (B2 of the limit-resume fix, 2026-11-28). `claude --bg --resume <id> <message>` often
+    // brings a conversation up under a new session id, which no task knows. When a session with no task at all (neither
+    // live on one, TaskOf, nor ever on an open one, LastTaskOf) gets a prompt Deskbar wrote that names a task (the keeper's
+    // resume message, a comment, the stalled ask; SessionBriefing.TaskNamedIn), it joins that task here, before its first
+    // turn, and the line below briefs it as that task's session. Rejoin, not Join: the task keeps its status (Ruling 34),
+    // as for a resumed session coming back to its own task. A closed task, or a short id that is not unique, joins nothing.
+    string Prompted(TaskService service, ClaudeHookEvent hook, string? folder = null)
     {
         var sessionId = hook.SessionId;
+        if (service.Board.TaskOf(sessionId).HasNoValue && service.Board.LastTaskOf(sessionId).HasNoValue)
+            hook.Prompt.Bind(SessionBriefing.TaskNamedIn)
+                .Bind(id => service.Board.Find(id).Match(found => Maybe.From(found), _ => Maybe<TaskItem>.None))
+                .Tap(task => service.Rejoin(task.Id, service.NewSession(sessionId, folder ?? task.Sessions.MaxBy(s => s.Joined)?.Folder ?? "")));
         // EVERY prompt, whoever put it there, starts a turn: the tasks panel's working part takes it as proof the session
         // is working, past the resume grace (ClaudeActivity, task 10b49554).
         service.TurnStarted(sessionId);
@@ -569,6 +584,17 @@ public sealed partial class RemoteControl
             ["repeat", .. var rest] => TaskRepeatReply(service, Own(), rest,
                 t => CallerFolder(service, session, folder) is { } here ? Result.Success(here) : Result.Failure<string>("No folder is known for this session; pass --folder <path>"),
                 taskSessions?.FolderExists ?? (_ => true)),
+            // B4 of the limit-resume fix (2026-11-28): seven tasks that day were titled with Deskbar's own resume message, made
+            // by copies of resumed sessions that had no task, and other copies made a second task for their original's work.
+            // So a title that is one of Deskbar's prompts is refused, pointing at the task it names, and so is a new task
+            // for a session already live on an open one: more work there is a follow-up note or a subtask, not a new task.
+            ["new", var title] when SessionBriefing.IsDeskbarPrompt(title) => ControlReply.Fail(
+                "That title is one of Deskbar's own messages, not the name of your work. Do not create a task for it: "
+                + SessionBriefing.TaskNamedIn(title).Map(id => $"join the task it names with task join {id} --session {session}.")
+                    .GetValueOrDefault($"join the task you continue with task join <id> --session {session}, an id from task list.")),
+            ["new", _] when service.Board.TaskOf(session) is { HasValue: true } current => ControlReply.Fail(
+                $"Session {session} already works on task {current.Value.Id.ToString()[..8]} \"{current.Value.Title}\". "
+                + $"Do not create a second task: for a follow-up run task later - --session {session}, and to split off part of the work run task subtask - --session {session} (each with the title on stdin)."),
             ["new", var title] => Changed(service.Create(title, Here(), service.NewSession(session, folder ?? ""))),
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
             // The text may end in a `--options` line and the options, one per line (AnswerOptions): split here, checked before

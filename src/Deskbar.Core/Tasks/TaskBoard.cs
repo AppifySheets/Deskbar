@@ -573,8 +573,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // Marked, so it can go again if the session joins its own task after all (WithoutSessionElsewhere).
                 .Map(made => (made.Board.Replaced(made.Task with { Adopted = true }), made.Task with { Adopted = true }));
 
+    // A name Claude Code cut from one of Deskbar's own prompts (a copy of a resumed session is named after the resume
+    // message) is no title (B4 of the limit-resume fix): the folder's name stands in.
     static string AdoptedTitle(ClaudeAgent agent) =>
-        !string.IsNullOrWhiteSpace(agent.Name) ? agent.Name
+        !string.IsNullOrWhiteSpace(agent.Name) && !SessionBriefing.IsDeskbarPrompt(agent.Name) ? agent.Name
         : agent.Folder.TrimEnd('\\', '/').Split('\\', '/').Last() is { Length: > 0 } folder ? folder
         : "Claude session";
 

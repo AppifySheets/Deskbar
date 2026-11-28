@@ -128,7 +128,9 @@ public static class ControlUsage
             new("task", "join <id> --session <session>",
                 "a Claude session takes up a task (one of your notes becomes its work, in progress)"),
             new("task", "new <title>|- --session <session>",
-                "a Claude session creates its task, on the workspace of the VS Code window showing its folder, or on none"),
+                "a Claude session creates its task, on the workspace of the VS Code window showing its folder, or on none.\n"
+                + "      Refused for a session already on an open task (task later or task subtask for more work) and for a\n"
+                + "      title that is one of Deskbar's own messages (join the task it names instead)"),
             new("task", "status-line <text>|- --session <session>", "the short line a session keeps current on its task"),
             new("task", "ask <question>|- --session <session>",
                 "the session's task waits on you with the question, and its workspace blinks as attention does. With -,\n"

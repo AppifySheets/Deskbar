@@ -1755,4 +1755,106 @@ public class RemoteControlClaudeHookTests
         Assert.Equal("Delete the branch?", task.Question.Value);
         Assert.Empty(task.QuestionOptions);
     }
+
+    // --- copies of resumed sessions (B of the limit-resume fix, 2026-11-28) ------------------------------------------
+
+    // B2: `claude --bg --resume` brought the conversation up as a fork under a new id. Its first prompt is the keeper's
+    // limit resume, which names the task: the copy joins that task before its turn, is briefed as its session, and no
+    // second task is made.
+    [Fact]
+    public void A_fork_whose_first_prompt_is_the_limit_resume_joins_the_task_it_names()
+    {
+        var manager = Started();
+        var original = tasks.Create("Limit resume stampede", Maybe<Guid>.None, tasks.NewSession("old", Repo)).Value;
+        tasks.SessionEnded("old");
+
+        Hooked(manager, "SessionStart", session: "fork1", source: "fork");
+        var line = Hooked(manager, "UserPromptSubmit", session: "fork1", extra: PromptField(SessionKeeper.Continue(original.Id, afterLimit: true)));
+
+        Assert.Single(tasks.Board.Tasks);
+        var task = tasks.Board.Tasks.Single();
+        Assert.Contains(task.Sessions, s => s.Id == "fork1" && s.IsLive);
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.Contains("your task is " + original.Id.ToString()[..8], line);
+    }
+
+    // The stalled ask names the task by its short form; that joins as well. The user's own words never do.
+    [Fact]
+    public void A_copy_joins_the_task_a_deskbar_message_names_by_its_short_id_and_never_by_the_users_words()
+    {
+        var manager = Started();
+        var original = tasks.Create("Stalled one", Maybe<Guid>.None, tasks.NewSession("old", Repo)).Value;
+        tasks.SessionEnded("old");
+
+        Hooked(manager, "UserPromptSubmit", session: "typed", extra: PromptField("look at task " + original.Id + " please"));
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Sessions, s => s.Id == "typed");
+
+        Hooked(manager, "UserPromptSubmit", session: "fork2", extra: PromptField(SessionBriefing.StalledNudge(original)));
+        Assert.Contains(tasks.Board.Tasks.Single().Sessions, s => s.Id == "fork2" && s.IsLive);
+    }
+
+    // B3: a fork or resume with no task is told it continues an earlier session and not to create a task.
+    [Theory]
+    [InlineData("fork")]
+    [InlineData("resume")]
+    public void A_continued_session_with_no_task_is_told_not_to_create_one(string source)
+    {
+        var briefing = Hooked(Started(), "SessionStart", session: "copy1", source: source);
+
+        Assert.Contains("This session continues an earlier one and has no task yet. Do not create a task", briefing);
+        Assert.Contains("task join <id> --session copy1", briefing);
+        Assert.DoesNotContain("Or create one", briefing);
+    }
+
+    [Fact]
+    public void A_fresh_session_is_still_offered_to_create_its_task()
+    {
+        var briefing = Hooked(Started(), "SessionStart", session: "fresh", source: "startup");
+
+        Assert.Contains("create its task", briefing);
+        Assert.DoesNotContain("continues an earlier one", briefing);
+    }
+
+    // B4: a title that is one of Deskbar's own prompts is refused, pointing at the task it names.
+    [Fact]
+    public void Task_new_refuses_a_title_that_is_deskbars_own_prompt()
+    {
+        var manager = Started();
+        var original = tasks.Create("The real work", Maybe<Guid>.None, tasks.NewSession("old", Repo)).Value;
+        var before = tasks.Board;
+
+        var resumeTitle = Said(manager, "copy", Repo, "new", SessionKeeper.Continue(original.Id, afterLimit: false));
+        var bareTitle = Said(manager, "copy", Repo, "new", "Continue from where you left off. Note: this session was resumed by Deskbar after it stopped.");
+
+        Assert.Equal(ControlReply.Failed, resumeTitle.ExitCode);
+        Assert.Contains($"task join {original.Id} --session copy", resumeTitle.Output);
+        Assert.Equal(ControlReply.Failed, bareTitle.ExitCode);
+        Assert.Contains("join the task you continue", bareTitle.Output);
+        Assert.Same(before, tasks.Board);
+    }
+
+    // B4: a session already live on an open task is refused a second one, and pointed at a note or a subtask.
+    [Fact]
+    public void Task_new_refuses_a_session_that_already_has_an_open_task()
+    {
+        var manager = Started();
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", Repo, "new", "First work").ExitCode);
+        var before = tasks.Board;
+
+        var reply = Said(manager, "s1", Repo, "new", "Same work again");
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("task later", reply.Output);
+        Assert.Contains("task subtask", reply.Output);
+        Assert.Same(before, tasks.Board);
+    }
+
+    // B4: an adopted stranger named after Deskbar's resume message gets its folder's name instead.
+    [Fact]
+    public void An_adopted_session_named_after_deskbars_prompt_takes_its_folders_name()
+    {
+        var agent = new ClaudeAgent("stranger", "strange0", Repo, true, false, "Continue from where you left off. Note: this session was resumed by De…");
+
+        Assert.Equal("TaskSpaces", tasks.Adopt(agent, Maybe<Guid>.None).Value.Title);
+    }
 }
