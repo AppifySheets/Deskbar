@@ -338,6 +338,8 @@ public partial class TaskDetailWindow : Window
             r.Delivery.Stage, r.Delivery.Note,
             // The pull requests section (task e7aa49b1): a new one redraws.
             string.Join('\u001e', r.PullRequests.Select(p => p.Key)),
+            // The cost chip (task b0fd7957): a newly counted call redraws it.
+            r.Cost is { } cost ? TaskCostText.Chip(cost) : "",
             // The deploy pull requests section (task 1565789d).
             string.Join('\u001e', r.DeployPullRequests.Select(p => p.Key)), r.DeployBuilt,
             r.ClaudeWorking, r.WorkingCount,
@@ -396,6 +398,13 @@ public partial class TaskDetailWindow : Window
         if (row.SnoozedUntil is { } until)
             Meta.Children.Add(Chip($"Snoozed {TaskSnooze.UntilText(until.ToLocalTime(), view.Now.ToLocalTime())}", ButtonFill, DimInk));
         Meta.Children.Add(Chip(TaskAge.Words(view.Now - row.Created), ButtonFill, HeaderInk));
+        // What the task's Claude sessions spent on it (task b0fd7957), with the split on hover; none until a call is counted.
+        if (row.Cost is { } cost)
+        {
+            var spent = Chip(TaskCostText.Chip(cost), ButtonFill, HeaderInk);
+            spent.ToolTip = TaskCostText.Breakdown(cost);
+            Meta.Children.Add(spent);
+        }
     }
 
     /// <summary>The automation name of the workspace chip while it moves the task, for the tests.</summary>

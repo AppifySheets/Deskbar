@@ -1,3 +1,4 @@
+using System.Globalization;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -113,4 +114,41 @@ public static class TaskCosts
                 ? callsOf(id).Where(call => OwnerOf(own, call.At).Map(owner => owner == task.Id).GetValueOrDefault())
                 : [])
             .DistinctBy(call => call.Key), zone);
+}
+
+/// <summary>
+/// A task's cost in words, for the task window's chip and its tooltip (task b0fd7957). Invariant culture, so a dollar
+/// amount reads the same on every machine.
+/// </summary>
+public static class TaskCostText
+{
+    /// <summary>The chip: dollars and tokens, "$14.20 · 3.1M tokens".</summary>
+    public static string Chip(TaskCost cost) => $"{Dollars(cost.Dollars)} · {Tokens(cost.Tokens)} tokens";
+
+    /// <summary>The tooltip: the four kinds of tokens in plain words, the largest context, the split by model, the last call.</summary>
+    public static string Breakdown(TaskCost cost) =>
+        string.Join("\n",
+            $"{Dollars(cost.Dollars)} at API list prices, over {cost.Calls.ToString(CultureInfo.InvariantCulture)} calls",
+            $"Context loaded (cache writes): {Tokens(cost.Written)} tokens",
+            $"Context re-read (cache reads): {Tokens(cost.Read)} tokens",
+            $"Written by Claude (output): {Tokens(cost.Output)} tokens",
+            $"Plain input: {Tokens(cost.Input)} tokens",
+            $"Largest context: {Tokens(cost.LargestContext)} tokens",
+            "By model: " + string.Join(", ", cost.Models.Select(m => $"{ModelName(m.Model)} {Dollars(m.Dollars)}")),
+            $"Last call counted: {cost.Through.ToLocalTime().ToString("d MMM HH:mm", CultureInfo.InvariantCulture)}");
+
+    /// <summary>Dollars to the cent, "&lt;$0.01" for less than a cent that is not nothing.</summary>
+    public static string Dollars(decimal dollars) =>
+        dollars is > 0m and < 0.01m ? "<$0.01" : "$" + dollars.ToString("0.00", CultureInfo.InvariantCulture);
+
+    /// <summary>A token count the way people say it: 812, 96k, 3.1M.</summary>
+    public static string Tokens(long tokens) => tokens switch
+    {
+        >= 1_000_000 => (tokens / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M",
+        >= 1_000 => (tokens / 1_000d).ToString("0", CultureInfo.InvariantCulture) + "k",
+        _ => tokens.ToString(CultureInfo.InvariantCulture),
+    };
+
+    // "claude-opus-5-5" as "opus-5-5": the prefix every id shares says nothing.
+    static string ModelName(string model) => model.StartsWith("claude-", StringComparison.Ordinal) ? model["claude-".Length..] : model;
 }
