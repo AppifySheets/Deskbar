@@ -37,6 +37,9 @@ sealed class CommentWaker : IDisposable
     readonly Func<Guid, Result>? startRun;
     // Whether a comment's opening skill is one the task's sessions have (task 29bdd158); none, no comment asks for a skill.
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
+    // Whether a session is stopped on a usage limit that has not reset (ClaudeSessions.HeldByLimit; A5 of the limit-resume
+    // fix). None, no session is.
+    readonly Func<TaskSession, bool> heldByLimit;
     readonly IDisposable subscription;
 
     // startRun: a run of a recurring task between runs, started now (RecurringRunner.RunNow in the App; task 0b78269e,
@@ -52,8 +55,10 @@ sealed class CommentWaker : IDisposable
     // skill). Without one, for any other skill, or when the ask fails, the comment goes as plain words, as it always did.
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
-        Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null)
+        Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
+        Func<TaskSession, bool>? heldByLimit = null)
     {
+        this.heldByLimit = heldByLimit ?? (_ => false);
         this.tasks = tasks;
         this.live = live;
         this.hasTranscript = hasTranscript;
@@ -71,14 +76,19 @@ sealed class CommentWaker : IDisposable
         // queue, so a press and a comment never race each other into one session.
         // The skill a comment opens with counts only when Claude Code lists it as the repo's own where the task's sessions
         // run (knowsSkill, awaited in Deliver through Compose). Only a comment that opens with "/name" asks at all.
+        // The user's own comment is his act (ByUser): it resumes its session whatever the limit says. The manager's comment
+        // is not his: it waits in the inbox of a session held by the limit, like Deskbar's own messages (A5).
         var comments = tasks.Commented.Select(commented => new Delivery(commented.TaskId, "a comment",
             task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager))
         {
+            ByUser = !commented.Comment.ByManager,
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
                 await KnownSkill(task, commented.Comment.Markdown)),
         });
         var reevaluations = tasks.Reevaluations.Select(taskId => new Delivery(taskId, "a reevaluate request", SessionBriefing.Reevaluate)
         {
+            // A press of Reevaluate is the user's click, so it is his act like his comment.
+            ByUser = true,
             // CommentWake's own words name a comment, which a press of Reevaluate is not.
             Unsent = "No session of this task can be resumed, so Claude was not asked to reevaluate it.",
         });
@@ -169,6 +179,9 @@ sealed class CommentWaker : IDisposable
         // NotIntoLapsedInbox: dropped, not appended, when the plan is the inbox of a session whose waiter has lapsed (the
         // deploy check, task 6a4104c0, which comes back on a schedule and would pile up there).
         public bool NotIntoLapsedInbox { get; init; }
+        // ByUser: the user's own act (his comment, his Reevaluate press). Everything else is a message Deskbar wrote, which
+        // never resumes a session held by the usage limit (A5 of the limit-resume fix): it goes to the inbox instead.
+        public bool ByUser { get; init; }
     }
 
     async Task<System.Reactive.Unit> Deliver(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
@@ -196,7 +209,11 @@ sealed class CommentWaker : IDisposable
         // in the conversation, and the keeper resumes the session once the limit resets (SessionKeeper's header).
         bool Lapsed(string sessionId) =>
             inbox.Lapsed(sessionId) || task.Sessions.Any(session => session.Id == sessionId && endedOnApiError(session));
-        switch (CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed))
+        // A5 of the limit-resume fix (2026-11-28): a message of Deskbar's for a session stopped on a usage limit that has not
+        // reset goes to its inbox, never through a stop and resume, which only hit the limit again and wrote "Resumed..." and
+        // "Stopped on the usage limit" on the task every time. The keeper's resume after the reset reads it at its first Stop.
+        bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
+        switch (CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox))
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");

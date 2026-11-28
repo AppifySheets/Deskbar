@@ -33,8 +33,56 @@ public class UsageLimitSignsTests
     static Maybe<DateTimeOffset> Lifted(params string[] lines) => UsageLimitSigns.Read(lines).Lifted;
 
     [Fact]
-    public void A_release_note_is_proof_the_limit_is_gone() =>
-        Assert.Equal(T.AddMinutes(3), Lifted(Prompt(T), Note(T.AddMinutes(1), "release"), Note(T.AddMinutes(3), "release")));
+    public void A_release_note_followed_by_a_reply_is_proof_the_limit_is_gone() =>
+        Assert.Equal(T.AddMinutes(3), Lifted(Prompt(T), Note(T.AddMinutes(1), "release"), Note(T.AddMinutes(3), "release"), Reply(T.AddMinutes(3).AddSeconds(4))));
+
+    // 2026-11-28, 14:12:03 UTC: the note was written, and the request it went before was refused a second later. 95 notes
+    // that day were followed so; none proves anything.
+    [Fact]
+    public void A_release_note_followed_by_a_refusal_is_no_proof() =>
+        Assert.Equal(Maybe<DateTimeOffset>.None, Lifted(Prompt(T), Note(T.AddMinutes(1), "release"), LimitError(T.AddMinutes(1).AddSeconds(1))));
+
+    // The note's request is still going out: nothing confirms it yet.
+    [Fact]
+    public void A_release_note_with_nothing_after_it_is_no_proof() =>
+        Assert.Equal(Maybe<DateTimeOffset>.None, Lifted(Prompt(T), Note(T.AddMinutes(1), "release")));
+
+    // A reply and later a refusal: the release did not last, and the error after it voids it.
+    [Fact]
+    public void A_release_with_a_limit_error_anywhere_after_it_is_no_proof() =>
+        Assert.Equal(Maybe<DateTimeOffset>.None,
+            Lifted(Note(T.AddMinutes(1), "release"), Reply(T.AddMinutes(2)), Prompt(T.AddMinutes(3)), LimitError(T.AddMinutes(3).AddSeconds(1))));
+
+    [Fact]
+    public void A_made_up_reply_does_not_confirm_a_release() =>
+        Assert.Equal(Maybe<DateTimeOffset>.None, Lifted(Note(T.AddMinutes(1), "release"), Reply(T.AddMinutes(2)).Replace("claude-opus-5-5", "<synthetic>")));
+
+    // --- A2: a proof is void once any session hit the limit after it ----------------------------------------------------
+
+    [Fact]
+    public void A_proof_counts_only_when_later_than_the_latest_limit_error()
+    {
+        var signs = new LimitSigns(Maybe<DateTimeOffset>.None, new LimitErrorSign(T.AddMinutes(10), ResetsAt));
+        Assert.Equal(Maybe<DateTimeOffset>.None, signs.Proof(T.AddMinutes(5)));
+        Assert.Equal(Maybe<DateTimeOffset>.None, signs.Proof(T.AddMinutes(10)));
+        Assert.Equal(T.AddMinutes(11), signs.Proof(T.AddMinutes(11)));
+        Assert.Equal(Maybe<DateTimeOffset>.None, signs.Proof(Maybe<DateTimeOffset>.None));
+        Assert.Equal(T, LimitSigns.None.Proof(T));
+    }
+
+    // --- A3: the canary's answer -----------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_reply_after_the_wake_is_an_answer() =>
+        Assert.True(UsageLimitSigns.AnsweredSince([LimitError(T), Prompt(T.AddMinutes(30)), Reply(T.AddMinutes(30).AddSeconds(5), "tool_use")], T.AddMinutes(29)));
+
+    [Fact]
+    public void Replies_before_the_wake_or_a_refusal_after_it_are_no_answer()
+    {
+        Assert.False(UsageLimitSigns.AnsweredSince([Reply(T), LimitError(T.AddMinutes(1))], T.AddMinutes(2)));
+        Assert.False(UsageLimitSigns.AnsweredSince([Reply(T), Prompt(T.AddMinutes(3)), LimitError(T.AddMinutes(3).AddSeconds(1))], T.AddMinutes(2)));
+        Assert.False(UsageLimitSigns.AnsweredSince([Prompt(T.AddMinutes(3)), Reply(T.AddMinutes(3).AddSeconds(1)), LimitError(T.AddMinutes(4))], T.AddMinutes(2)));
+    }
 
     // Replies inside the grace allowance are answered while the limit holds, and the note that marks them can lie
     // outside the tail that is read (review finding 1), so no reply is proof; the probe covers what they would.
@@ -56,8 +104,8 @@ public class UsageLimitSignsTests
     [Fact]
     public void All_transcripts_together_take_the_latest_proof_and_the_latest_error()
     {
-        var one = UsageLimitSigns.Read([LimitError(T), Note(T.AddMinutes(3), "release")]);
-        var two = UsageLimitSigns.Read([Note(T.AddMinutes(4), "release"), LimitError(T.AddMinutes(1))]);
+        var one = UsageLimitSigns.Read([LimitError(T), Note(T.AddMinutes(3), "release"), Reply(T.AddMinutes(3).AddSeconds(5))]);
+        var two = UsageLimitSigns.Read([LimitError(T.AddMinutes(1)), Note(T.AddMinutes(4), "release"), Reply(T.AddMinutes(4).AddSeconds(5))]);
         var all = LimitSigns.Of([one, two]);
         Assert.Equal(T.AddMinutes(4), all.Lifted);
         Assert.Equal(T.AddMinutes(1), all.LatestError.Value.At);

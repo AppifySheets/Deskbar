@@ -30,7 +30,9 @@ namespace Deskbar.Core.Tasks;
 //   * no folder: a give-up, since `claude --bg --resume` runs in a folder and there is none to run it in.
 //   * transcript gone: a give-up; Claude Code keeps sessions 30 days.
 //   * already resumed <see cref="MaxResumesInWindow"/> times within <see cref="LoopWindow"/>: a give-up. A session that
-//     ends again straight after waking is crashing, and waking it forever helps nobody.
+//     ends again straight after waking is crashing, and waking it forever helps nobody. A resume the usage limit answered
+//     within ResumeLedger.LimitHitWithin is not a crash and does not count (ResumeLedger.Counted): the session waits for
+//     the new error's reset instead.
 //   * last turn died on a usage limit that has not reset yet (task daeaa26c): nothing yet, see LimitMargin.
 //   * otherwise a resume, with a continue message when the last turn was cut off.
 //
@@ -346,9 +348,10 @@ public static class SessionKeeper
         // Woken before its usage limit resets, it only hits the limit again (and three of those in ten minutes would end
         // in a loop give-up). It waits, and the first poll after the reset wakes it.
         if (limit.Map(error => !MayWake(error, session, ledger, lifted, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
+        // The loop guard counts only resumes the usage limit did not answer (ResumeLedger.Counted, A6).
         return string.IsNullOrEmpty(session.Folder) ? GiveUp(task, NoFolder)
             : !transcriptExists(session) ? GiveUp(task, TranscriptGone)
-            : ledger.Within(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
+            : ledger.Counted(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
             : new KeeperStep.Resume(task.Id, session, cutOff(session)) { AfterLimit = limit.HasValue };
     }
 
@@ -361,7 +364,7 @@ public static class SessionKeeper
         if (GivenUp(task) || ledger.Within(session.Id, now, Grace) > 0) return Maybe<KeeperStep>.None;
         if (!limited(session).Map(error => MayWake(error, session, ledger, lifted, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
         return string.IsNullOrEmpty(session.Folder) ? GiveUp(task, NoFolder)
-            : ledger.Within(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
+            : ledger.Counted(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
             : new KeeperStep.Resume(task.Id, session, SendContinue: true) { StopFirst = agent.ShortId, AfterLimit = true };
     }
 
@@ -421,7 +424,11 @@ public static class SessionKeeper
         Wakeable(board, live)
             .Select(pair => (pair.Task, pair.Session, StoppedAt: stoppedOnNote(pair.Session)))
             .Where(item => item.StoppedAt.HasValue && NoteStopDue(item.StoppedAt.Value, limitSigns, now))
-            .Select(item => new NoteStopWake(item.Task.Id, item.Session.Id, item.StoppedAt.Value))
+            // Due only because of the proof (not by a reset or the fallback): the app's canary rule applies to it (A3).
+            .Select(item => new NoteStopWake(item.Task.Id, item.Session.Id, item.StoppedAt.Value)
+            {
+                OnProof = !NoteStopDue(item.StoppedAt.Value, limitSigns with { Lifted = Maybe<DateTimeOffset>.None }, now),
+            })
             .Concat(Wakeable(board, live)
                 .Select(pair => (pair.Task, pair.Session, ErrorAt: (heldAfterLift ?? (_ => Maybe<DateTimeOffset>.None))(pair.Session)))
                 .Where(item => item.ErrorAt.HasValue)
@@ -502,6 +509,21 @@ public sealed record ResumeLedger(IReadOnlyDictionary<string, IReadOnlyList<Date
 {
     public static readonly ResumeLedger Empty = new(new Dictionary<string, IReadOnlyList<DateTimeOffset>>());
 
+    /// <summary>
+    /// Resumes the usage limit answered (<see cref="ExcuseLimitHit"/>), per session. They still count for the grace and for
+    /// "woken since the error", since they did happen, but not for the loop guard (<see cref="Counted"/>).
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlySet<DateTimeOffset>> Excused { get; init; } =
+        new Dictionary<string, IReadOnlySet<DateTimeOffset>>();
+
+    /// <summary>
+    /// How soon after a resume a new usage-limit error must be written for the resume to count as the limit holding rather
+    /// than the session crashing (A6 of the limit-resume fix). A refused request comes back within a second or two
+    /// (measured 2026-11-28: session 8258f03b's prompt was refused within a second); two minutes leaves room for a slow
+    /// start of `claude --bg --resume` and the first request after it.
+    /// </summary>
+    public static readonly TimeSpan LimitHitWithin = TimeSpan.FromMinutes(2);
+
     public ResumeLedger Record(string sessionId, DateTimeOffset at)
     {
         var kept = Resumes.GetValueOrDefault(sessionId, Array.Empty<DateTimeOffset>())
@@ -510,17 +532,53 @@ public sealed record ResumeLedger(IReadOnlyDictionary<string, IReadOnlyList<Date
             .ToList();
         var next = Resumes.ToDictionary(pair => pair.Key, pair => pair.Value);
         next[sessionId] = kept;
-        return new ResumeLedger(next);
+        // An excused resume that has left the window goes with it, so the map does not grow.
+        var excused = Excused.ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (excused.TryGetValue(sessionId, out var old)) excused[sessionId] = old.Where(kept.Contains).ToHashSet();
+        return this with { Resumes = next, Excused = excused };
     }
 
     /// <summary>A new ledger without the session: its resumes no longer count, so it can be resumed afresh.</summary>
     public ResumeLedger Forget(string sessionId) =>
-        new(Resumes.Where(pair => pair.Key != sessionId).ToDictionary(pair => pair.Key, pair => pair.Value));
+        new(Resumes.Where(pair => pair.Key != sessionId).ToDictionary(pair => pair.Key, pair => pair.Value))
+        {
+            Excused = Excused.Where(pair => pair.Key != sessionId).ToDictionary(pair => pair.Key, pair => pair.Value),
+        };
 
     /// <summary>How many resumes of the session happened in the span ending at <paramref name="now"/>.</summary>
     public int Within(string sessionId, DateTimeOffset now, TimeSpan span) =>
         Resumes.GetValueOrDefault(sessionId, Array.Empty<DateTimeOffset>())
             .Count(at => at > now - span && at <= now);
+
+    /// <summary>
+    /// The resumes the loop guard counts: those in the span, less the ones the usage limit answered. A session woken into a
+    /// limit that still holds stops again within seconds, and three of those in ten minutes used to end in the sticky
+    /// LoopGaveUp, which only Petre could lift, although nothing was wrong with the session (A6 of the limit-resume fix).
+    /// </summary>
+    public int Counted(string sessionId, DateTimeOffset now, TimeSpan span) =>
+        Resumes.GetValueOrDefault(sessionId, Array.Empty<DateTimeOffset>())
+            .Count(at => at > now - span && at <= now
+                && !(Excused.TryGetValue(sessionId, out var excused) && excused.Contains(at)));
+
+    /// <summary>
+    /// The session's last turn died on <paramref name="lastError"/>: every resume of it made at most
+    /// <see cref="LimitHitWithin"/> before a usage-limit error (one that names a reset) is excused from the loop guard. An
+    /// error that is not a usage limit, or names no moment, excuses nothing: that is a crash, and the guard is for crashes.
+    /// The same ledger comes back when nothing changes, so the caller can call this on every poll.
+    /// </summary>
+    public ResumeLedger ExcuseLimitHit(string sessionId, Maybe<TurnError> lastError)
+    {
+        if (lastError.HasNoValue || lastError.Value.ResetsAt.HasNoValue || lastError.Value.At.HasNoValue) return this;
+        var errorAt = lastError.Value.At.Value;
+        var hit = Resumes.GetValueOrDefault(sessionId, Array.Empty<DateTimeOffset>())
+            .Where(at => at <= errorAt && errorAt - at <= LimitHitWithin)
+            .ToHashSet();
+        var already = Excused.GetValueOrDefault(sessionId, new HashSet<DateTimeOffset>());
+        if (hit.All(already.Contains)) return this;
+        var excused = Excused.ToDictionary(pair => pair.Key, pair => pair.Value);
+        excused[sessionId] = already.Union(hit).ToHashSet();
+        return this with { Excused = excused };
+    }
 }
 
 /// <summary>
@@ -534,4 +592,10 @@ public sealed record NoteStopWake(Guid TaskId, string SessionId, DateTimeOffset 
     /// <see cref="StoppedAt"/> is then its limit error's moment.
     /// </summary>
     public bool Held { get; init; }
+
+    /// <summary>
+    /// Due only on a proof that the limit is gone (LimitSigns.Lifted), its limit's reset and the fallback still ahead. The
+    /// app sends such a wake only as, or after, a canary that the API answered (ClaudeSessions, A3 of the limit-resume fix).
+    /// </summary>
+    public bool OnProof { get; init; }
 }

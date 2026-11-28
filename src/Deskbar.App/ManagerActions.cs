@@ -424,7 +424,9 @@ public sealed class ManagerActions : IDisposable
     {
         pending = waking = true;
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
-        var road = CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed);
+        // A5 of the limit-resume fix: a manager stopped on a usage limit that has not reset gets the wake in its inbox, not
+        // a resume that only hits the limit again; its first turn after the reset reads it there.
+        var road = CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit);
         trace?.Invoke($"manager: waking {record.SessionId} by {road.GetType().Name}");
         wakingUp.Disposable = (road switch
             {

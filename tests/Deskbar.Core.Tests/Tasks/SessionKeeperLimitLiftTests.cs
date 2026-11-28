@@ -54,6 +54,54 @@ public class SessionKeeperLimitLiftTests
     public void An_error_with_no_timestamp_waits_for_its_reset() =>
         Assert.False(SessionKeeper.LiftedSince(new TurnError(Now.AddHours(1)), Now));
 
+    // --- A6: a resume the limit answered is not a crash -----------------------------------------------------------------
+
+    // Three wakes in ten minutes, each refused by the limit within seconds: the limit holding, not a crash. The loop guard
+    // does not count them, so once the new error's reset has passed the session is resumed, not given up on.
+    [Fact]
+    public void Resumes_the_limit_answered_within_two_minutes_do_not_count_toward_the_loop_guard()
+    {
+        var task = Task(TaskStatus.InProgress, Session("s1"));
+        var wakes = new[] { Now.AddMinutes(-9), Now.AddMinutes(-6), Now.AddMinutes(-3) };
+        var ledger = wakes.Aggregate(ResumeLedger.Empty, (l, at) => l.Record("s1", at));
+        // The last turn: refused 20 seconds after the third wake; its reset is already behind (a short limit).
+        var refused = new TurnError(Now.AddMinutes(-5)) { At = wakes[2].AddSeconds(20) };
+        IReadOnlyList<KeeperStep> PlanWith(ResumeLedger l) =>
+            SessionKeeper.Plan(new TaskBoard([task]), [], l, _ => true, _ => true, Now, limitedUntil: _ => refused);
+
+        Assert.IsType<KeeperStep.GiveUp>(Assert.Single(PlanWith(ledger)));
+        // Each earlier wake was answered by its own error, seen on its own poll; the last error excuses only the last wake.
+        var excused = wakes.Aggregate(ledger, (l, at) => l.ExcuseLimitHit("s1", new TurnError(Now.AddMinutes(-5)) { At = at.AddSeconds(5) }));
+        Assert.Equal(0, excused.Counted("s1", Now, SessionKeeper.LoopWindow));
+        Assert.Equal(3, excused.Within("s1", Now, SessionKeeper.LoopWindow));
+        Assert.IsType<KeeperStep.Resume>(Assert.Single(PlanWith(excused)));
+    }
+
+    // A crash (an error that is no usage limit) or a limit error long after the wake excuses nothing.
+    [Fact]
+    public void Only_a_limit_error_soon_after_a_wake_excuses_it()
+    {
+        var ledger = ResumeLedger.Empty.Record("s1", Now.AddMinutes(-5));
+        Assert.Same(ledger, ledger.ExcuseLimitHit("s1", new TurnError(Maybe<DateTimeOffset>.None) { At = Now.AddMinutes(-5).AddSeconds(3) }));
+        Assert.Same(ledger, ledger.ExcuseLimitHit("s1", new TurnError(Now.AddHours(1)) { At = Now.AddMinutes(-1) }));
+        Assert.Same(ledger, ledger.ExcuseLimitHit("s1", Maybe<TurnError>.None));
+        var excused = ledger.ExcuseLimitHit("s1", new TurnError(Now.AddHours(1)) { At = Now.AddMinutes(-5).AddSeconds(3) });
+        Assert.Equal(0, excused.Counted("s1", Now, SessionKeeper.LoopWindow));
+        Assert.Same(excused, excused.ExcuseLimitHit("s1", new TurnError(Now.AddHours(1)) { At = Now.AddMinutes(-5).AddSeconds(3) }));
+    }
+
+    // A6: waits for the NEW error's reset, then wakes; not before, although the old error's reset has passed.
+    [Fact]
+    public void A_session_refused_again_waits_for_the_new_errors_reset()
+    {
+        var task = Task(TaskStatus.InProgress, Session("s1"));
+        var ledger = ResumeLedger.Empty.Record("s1", Now.AddMinutes(-3));
+        var refused = new TurnError(Now.AddHours(2)) { At = Now.AddMinutes(-3).AddSeconds(4) };
+        Assert.Empty(SessionKeeper.Plan(new TaskBoard([task]), [], ledger, _ => true, _ => true, Now, limitedUntil: _ => refused));
+        Assert.IsType<KeeperStep.Resume>(Assert.Single(SessionKeeper.Plan(new TaskBoard([task]), [], ledger, _ => true, _ => true,
+            Now.AddHours(2) + SessionKeeper.LimitMargin, limitedUntil: _ => refused)));
+    }
+
     // --- wrap_up stops ---------------------------------------------------------------------------------------------------
 
     static readonly DateTimeOffset StoppedAt = Now.AddMinutes(-35);
@@ -69,6 +117,8 @@ public class SessionKeeperLimitLiftTests
         var task = Task(TaskStatus.InProgress, Session("s1"));
         var wake = Assert.Single(Wakes(task, [Background("s1")], LiftedAt(Now.AddMinutes(-30))));
         Assert.Equal((task.Id, "s1", StoppedAt), (wake.TaskId, wake.SessionId, wake.StoppedAt));
+        // Due only on the proof: the app's canary rule applies to it (A3).
+        Assert.True(wake.OnProof);
         Assert.Empty(Wakes(task, [Background("s1")], LiftedAt(Now.AddMinutes(-40))));
     }
 
@@ -78,7 +128,7 @@ public class SessionKeeperLimitLiftTests
         var task = Task(TaskStatus.InProgress, Session("s1"));
         var signs = new LimitSigns(Maybe<DateTimeOffset>.None, new LimitErrorSign(StoppedAt, Now.AddHours(6)));
         Assert.Empty(Wakes(task, [Background("s1")], signs));
-        Assert.Single(Wakes(task, [Background("s1")], signs, Now.AddHours(6) + SessionKeeper.LimitMargin));
+        Assert.False(Assert.Single(Wakes(task, [Background("s1")], signs, Now.AddHours(6) + SessionKeeper.LimitMargin)).OnProof);
     }
 
     // An error whose reset was already behind the stop belongs to an earlier limit.

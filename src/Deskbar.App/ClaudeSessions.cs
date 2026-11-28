@@ -227,8 +227,26 @@ public sealed class ClaudeSessions : IDisposable
     DateTimeOffset lastProbe = DateTimeOffset.MinValue;
     Maybe<DateTimeOffset> probeLifted = Maybe<DateTimeOffset>.None;
 
-    // The latest proof the limit is gone, from the transcripts or the probe, whichever is later.
-    Maybe<DateTimeOffset> LimitLifted => LimitSigns.Later(limitSigns.Lifted, probeLifted);
+    // The latest proof the limit is gone, from the transcripts or the probe, whichever is later, and only while no session
+    // has hit the limit since (LimitSigns.Proof, A2 of the limit-resume fix): stateless, so it holds across restarts.
+    Maybe<DateTimeOffset> LimitLifted => limitSigns.Proof(LimitSigns.Later(limitSigns.Lifted, probeLifted));
+
+    // THE CANARY (A3 of the limit-resume fix, 2026-11-28). A proof can be wrong, and a wrong one used to wake every stopped
+    // session at once: 132 resumes into a limit that still held. So a wake made on a proof (its limit's reset is still
+    // ahead) goes to ONE session first, the canary, and no other proof-based wake is queued until the canary's transcript
+    // shows a real reply written after its wake (UsageLimitSigns.AnsweredSince). Then canaryProved holds the moment that was
+    // seen, and wakes on a proof go freely while no session has hit the limit since (LimitSigns.Proof). A canary that hits
+    // the limit again is refuted the existing way (RefuteLiftWakes), and its new error voids the proof (A2); one that shows
+    // neither within SessionKeeper.LoopWindow is let go, and another canary may go. Wakes at or after the reset moment plus
+    // its margin are not on a proof and need no canary. In memory: after a Deskbar restart the first proof-based wake is a
+    // canary again, which costs one session's wait.
+    Maybe<(TaskSession Session, DateTimeOffset At)> canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+    Maybe<DateTimeOffset> canaryProved = Maybe<DateTimeOffset>.None;
+
+    // HOLD-BACKS ARE TRACED ONCE PER CHANGE (C3 of the limit-resume fix), not every poll: the keys traced at the last poll,
+    // and those held at this one. A key that is no longer held is dropped, so the same hold coming back is traced again.
+    ImmutableHashSet<string> holdsTraced = ImmutableHashSet<string>.Empty;
+    ImmutableHashSet<string> holdsNow = ImmutableHashSet<string>.Empty;
 
     // WRONG PROOFS (second review, finding A; UsageLimitProbe's header). liftWakes: per session, the reset its error named
     // and when it was queued for a wake BEFORE that reset, so on a proof. refutedResets: resets a session hit again after
@@ -502,7 +520,7 @@ public sealed class ClaudeSessions : IDisposable
                 // From this answer on, the session is left alone for Grace, as after the queue's own resume (Settled).
                 var now = scheduler.Now;
                 answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
-                Answered(taskId, session.Id, answer.CutOff, answer.Result);
+                Answered(taskId, session.Id, answer.CutOff, answer.Result, withMessage: message is not null);
                 return answer.Result.IsSuccess
                     // A comment's resume (ResumeWith) is done once the command ran: the comment went with it, and waiting for
                     // the list would call a late listing a failure (final review, I4).
@@ -622,6 +640,7 @@ public sealed class ClaudeSessions : IDisposable
         {
             // Cannot tell. Not even the queue is trusted: it was decided on a list that is now unconfirmed. Said once
             // per run of failures (Ruling 12): `claude` missing fails every 15 s, and one line says all there is to say.
+            ForgetCanaryIfQueuedOnly(queue.Select(r => r.Session.Id));
             queue = ImmutableQueue<KeeperStep.Resume>.Empty;
             if (!unreadable) trace?.Invoke($"claude sessions: list not read, tasks keep what the hooks said: {parsed.Error}");
             unreadable = true;
@@ -659,8 +678,17 @@ public sealed class ClaudeSessions : IDisposable
         var busy = listed.Where(agent => agent.Busy).ToArray();
         tasks.Stalled(
             busy.Select(agent => agent.SessionId).ToHashSet(),
-            busy.Where(agent => now - firstSeen[agent.SessionId] >= StalledTasks.BusyGrace).Select(agent => agent.SessionId).ToHashSet());
+            busy.Where(agent => now - firstSeen[agent.SessionId] >= StalledTasks.BusyGrace).Select(agent => agent.SessionId).ToHashSet(),
+            // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
+            LimitHeldSessions());
         ForgetAnswered();
+        // A6: a resume the usage limit answered within two minutes is the limit holding, not a crash, so it leaves the
+        // loop guard's count (ResumeLedger.ExcuseLimitHit). Asked of every session the ledger holds; LastTurnError is cached.
+        ledger = ledger.Resumes.Keys.ToList().Aggregate(ledger, (kept, id) =>
+            SessionById(id).Map(session => kept.ExcuseLimitHit(id, LastTurnError(session))).GetValueOrDefault(kept));
+        holdsTraced = holdsNow;
+        holdsNow = ImmutableHashSet<string>.Empty;
+        CheckCanary(now);
 
         // With the resume off, the keeper is still asked (for its adoptions), but told every transcript exists, so it
         // reads no files for steps nobody will take.
@@ -756,10 +784,107 @@ public sealed class ClaudeSessions : IDisposable
             // (measured 2026-11-25), and in front Petre may be typing in it. A window open behind others no longer holds the
             // restart back (task 2eeb5589): the session was woken 17 minutes late waiting for Petre to notice. Wake notes
             // the window and Reopen opens it again on the woken session.
-            case KeeperStep.Resume resume when resuming && !Queued(resume.Session.Id) && !(resume.StopFirst.HasValue && WindowInFrontOn(resume.TaskId)):
+            // A wake on a proof goes only as the canary, or after the canary answered (A3; MayWakeOnProof).
+            case KeeperStep.Resume resume when resuming && !Queued(resume.Session.Id) && !(resume.StopFirst.HasValue && WindowInFrontOn(resume.TaskId))
+                && (!OnProof(resume) || MayWakeOnProof(resume.Session, resume.TaskId)):
                 queue = queue.Enqueue(resume);
                 NoteLiftWake(resume);
                 break;
+        }
+    }
+
+    // A resume after a usage limit whose reset (plus its margin) is still ahead: made on a proof that the limit is gone.
+    bool OnProof(KeeperStep.Resume resume) =>
+        resume.AfterLimit
+        && LimitError(resume.Session).Bind(error => error.ResetsAt).Map(resetsAt => scheduler.Now < SessionKeeper.WakeAfterLimit(resetsAt)).GetValueOrDefault(false);
+
+    // THE CANARY'S GATE (A3, see the field `canary`). True when a wake on a proof may go now: the canary has answered and no
+    // session has hit the limit since, or no canary is out, in which case this session BECOMES the canary. False while
+    // another session is the canary; the hold is traced once per change.
+    bool MayWakeOnProof(TaskSession session, Guid taskId)
+    {
+        if (limitSigns.Proof(canaryProved).HasValue) return true;
+        if (canary.HasValue)
+        {
+            if (canary.Value.Session.Id == session.Id) return true;
+            Hold($"canary:{session.Id}", $"claude sessions: wake of {session.Id} on a proof waits for the canary {canary.Value.Session.Id} to be answered");
+            return false;
+        }
+        canary = (session, scheduler.Now);
+        trace?.Invoke($"claude sessions: {session.Id} (task {taskId}) is the canary for the proof that the usage limit is gone; other wakes on the proof wait for its answer");
+        return true;
+    }
+
+    // Before each poll's steps: the canary answered (the limit is gone), hit the limit again, or showed neither within the
+    // loop window. Each ends it; only the first lets the other wakes on a proof go.
+    void CheckCanary(DateTimeOffset now)
+    {
+        if (canary.HasNoValue) return;
+        var (session, at) = canary.Value;
+        var lines = TranscriptOf(session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>());
+        if (UsageLimitSigns.AnsweredSince(lines, at))
+        {
+            trace?.Invoke($"claude sessions: the canary {session.Id} was answered after its wake, the usage limit is gone; other wakes on the proof may go");
+            canaryProved = now;
+            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+        }
+        else if (LastTurnError(session).Where(error => error.ResetsAt.HasValue).Bind(error => error.At).Map(errorAt => errorAt > at).GetValueOrDefault(false))
+        {
+            trace?.Invoke($"claude sessions: the canary {session.Id} hit the usage limit again, the proof was wrong");
+            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+        }
+        else if (now - at >= SessionKeeper.LoopWindow)
+        {
+            trace?.Invoke($"claude sessions: the canary {session.Id} showed no answer within {SessionKeeper.LoopWindow.TotalMinutes:0} minutes, another may go");
+            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+        }
+    }
+
+    // The canary left the queue without being woken (dropped, or the queue emptied): it is no canary, and the next wake
+    // on a proof may be one.
+    void ForgetCanaryIfQueuedOnly(IEnumerable<string> sessionIds)
+    {
+        var ids = sessionIds.ToHashSet();
+        if (canary.Map(c => ids.Contains(c.Session.Id) && ledger.Within(c.Session.Id, scheduler.Now, scheduler.Now - c.At + TimeSpan.FromTicks(1)) == 0).GetValueOrDefault(false))
+            canary = Maybe<(TaskSession, DateTimeOffset)>.None;
+    }
+
+    // A hold-back, traced once per change (see `holdsTraced`).
+    void Hold(string key, string line)
+    {
+        if (!holdsTraced.Contains(key) && !holdsNow.Contains(key)) trace?.Invoke(line);
+        holdsNow = holdsNow.Add(key);
+    }
+
+    /// <summary>
+    /// Whether the session is stopped on a usage limit whose reset, plus SessionKeeper.LimitMargin, is still ahead (A4 and
+    /// A5 of the limit-resume fix). A wake Deskbar authors for such a session goes to its inbox, and its task is not stalled.
+    /// </summary>
+    public bool HeldByLimit(TaskSession session) =>
+        LimitedUntil(session).Map(resetsAt => scheduler.Now < SessionKeeper.WakeAfterLimit(resetsAt)).GetValueOrDefault(false);
+
+    // The latest sessions of open Claude tasks that are held by the usage limit (A4).
+    IReadOnlySet<string> LimitHeldSessions() =>
+        tasks.Board.Tasks
+            .Where(task => task.IsClaudes && task.IsOpen)
+            .Select(LatestSession)
+            .Where(session => session.HasValue && HeldByLimit(session.Value))
+            .Select(session => session.Value.Id)
+            .ToHashSet();
+
+    Maybe<TaskSession> SessionById(string sessionId) =>
+        tasks.Board.Tasks.SelectMany(t => t.Sessions).TryFirst(s => s.Id == sessionId);
+
+    // A transcript's tail, or nothing when it cannot be read.
+    static IReadOnlyList<string> ReadTail(string path)
+    {
+        try
+        {
+            return Tail(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
         }
     }
 
@@ -856,6 +981,8 @@ public sealed class ClaudeSessions : IDisposable
                 session => HeldAfterLift(session, now))
             .Where(wake => !noteStopWoken.Contains((wake.SessionId, wake.StoppedAt)))
             .Where(wake => !wake.Held || ledger.Within(wake.SessionId, now, SessionKeeper.LoopWindow) == 0)
+            // A3: a wake due only on a proof goes as the canary, or once the canary was answered.
+            .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId)).GetValueOrDefault(false))
             .ToList()
             .ForEach(wake =>
             {
@@ -1187,6 +1314,7 @@ public sealed class ClaudeSessions : IDisposable
     {
         inFlight = Maybe<string>.None;
         draining = false;
+        ForgetCanaryIfQueuedOnly(wholeQueue ? queue.Select(r => r.Session.Id).Append(resume.Session.Id) : [resume.Session.Id]);
         if (wholeQueue) queue = ImmutableQueue<KeeperStep.Resume>.Empty;
         trace?.Invoke($"claude sessions: queued resume of {resume.Session.Id} dropped, {why}");
         Drain();
@@ -1199,6 +1327,8 @@ public sealed class ClaudeSessions : IDisposable
         ledger = ledger.Record(session.Id, at);
         lastIssued = at;
         inFlight = session.Id;
+        // The canary's answer is looked for after its WAKE, not after the poll that chose it (A3).
+        if (canary.Map(c => c.Session.Id == session.Id).GetValueOrDefault(false)) canary = (session, at);
         // Task 2eeb5589: a restart closes the window of Deskbar's on the session, so whether one was open is asked now,
         // on the UI thread before the stop, and a restart that worked opens it again (Reopen).
         var hadWindow = resume.StopFirst.HasValue && WindowOpenOn(resume.TaskId);
@@ -1255,6 +1385,7 @@ public sealed class ClaudeSessions : IDisposable
         {
             queue = queue.Dequeue(out var head);
             if (StillWanted(head)) return head;
+            ForgetCanaryIfQueuedOnly([head.Session.Id]);
             trace?.Invoke($"claude sessions: queued resume of {head.Session.Id} dropped");
         }
         return Maybe<KeeperStep.Resume>.None;
@@ -1282,15 +1413,18 @@ public sealed class ClaudeSessions : IDisposable
             ? lastLive.All(agent => agent.SessionId != resume.Session.Id || !agent.Busy)
             : lastLive.All(agent => agent.SessionId != resume.Session.Id));
 
-    void Answered(Guid taskId, string sessionId, bool cutOff, Result<string> result, bool afterLimit = false)
+    void Answered(Guid taskId, string sessionId, bool cutOff, Result<string> result, bool afterLimit = false, bool withMessage = false)
     {
         // Kept for a click within the grace (WakeNow), so it hands this back instead of looking for a session that never started.
         failedWith = result.IsSuccess ? failedWith.Remove(sessionId) : failedWith.SetItem(sessionId, result.Error);
         if (result.IsSuccess)
         {
             // The thread's header already names Deskbar and the time (task aa42794f, "too much bla bla"), so the line
-            // says only what happened.
-            Say(taskId, afterLimit ? "Resumed, since the usage limit it stopped on is over. It was told to continue."
+            // says only what happened. A resume that carried a message (a comment, a stalled ask; ResumeWith) was not told
+            // to continue: it woke to that message, whatever its last turn was (2026-11-28: every stalled ask's resume
+            // said "Its last turn was cut off, so it was told to continue", which was untrue).
+            Say(taskId, withMessage ? "Resumed with the message sent to it."
+                : afterLimit ? "Resumed, since the usage limit it stopped on is over. It was told to continue."
                 : cutOff ? "Resumed. Its last turn was cut off, so it was told to continue." : "Resumed.");
             if (afterLimit)
             {

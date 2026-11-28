@@ -75,18 +75,32 @@ public static class StalledTasks
     /// on Petre, or handing it back after the ask, would be noise; it is excluded from both. Only in memory: after a restart
     /// the follow is gone and so is this exception, and the ask reaches the session within 15 minutes.
     /// </param>
+    /// <param name="limitHeld">
+    /// The sessions stopped on a usage limit whose reset (plus SessionKeeper.LimitMargin) is still ahead (ClaudeSessions,
+    /// A4 of the limit-resume fix). A task whose LATEST session is one of them is waiting for the limit, which its status
+    /// line already says (ClaudeSessions.NoteLimits): it is neither asked nor handed back, an ask already standing for it
+    /// is dropped, and its quiet clock is held at now, so it gets a fresh StalledTasks.After once the limit lifts and the
+    /// keeper has woken it. Measured on 2026-11-28: the ask went to limit-stopped sessions every 15 minutes all through
+    /// the limit, each refused resume wrote two lines on the task, and those lines restarted the clock for the next ask.
+    /// </param>
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
         ImmutableDictionary<Guid, DateTimeOffset>? nudged = null, IReadOnlyDictionary<Guid, DateTimeOffset>? heard = null,
-        IReadOnlySet<Guid>? following = null)
+        IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null)
     {
-        var asked = nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+        var held = limitHeld ?? new HashSet<string>();
         var followed = following ?? new HashSet<Guid>();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
         var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();
+        // The tasks waiting for the usage limit (see limitHeld): their latest session is held by it.
+        var waitingForLimit = watched
+            .Where(t => t.Sessions.Count > 0 && held.Contains(t.Sessions.MaxBy(s => s.Joined)!.Id))
+            .Select(t => t.Id).ToHashSet();
+        var asked = (nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty).RemoveRange(waitingForLimit);
         // Only LIVE entries count: a session that moved to another task (Join, Create) leaves an ended entry with the same
-        // id on the old one, and its work there is not work on the old task (final review, Important 2).
-        var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id))).Select(t => t.Id).ToHashSet();
+        // id on the old one, and its work there is not work on the old task (final review, Important 2). A task waiting for
+        // the limit counts as worked for the clock: nothing is late while the limit holds.
+        var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)) || waitingForLimit.Contains(t.Id)).Select(t => t.Id).ToHashSet();
         var settled = watched.Where(t => t.Sessions.Any(s => s.IsLive && working.Contains(s.Id))).Select(t => t.Id).ToHashSet();
         // The clock after this poll: now for a task being worked on, what it had for the rest, and nothing for a task no
         // longer watched (closed, done, waiting on Petre or gone).

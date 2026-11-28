@@ -2248,7 +2248,9 @@ public partial class App : Application
             // A comment that opens with one of the repo's own skills, as Claude Code lists them where one of the task's
             // sessions works, is delivered with the request to run it (task 29bdd158). Asked through the catalog, so it is
             // the comment box's own list (repo skills only, not the user's or the plugins') and probes a folder not asked yet.
-            knowsSkill: async (task, skill) => (await skillCatalog.For(SessionRepos(task))).Any(choice => choice.Name == skill));
+            knowsSkill: async (task, skill) => (await skillCatalog.For(SessionRepos(task))).Any(choice => choice.Name == skill),
+            // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit waits in its inbox.
+            heldByLimit: claudeSessions.HeldByLimit);
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect

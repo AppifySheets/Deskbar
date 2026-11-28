@@ -58,6 +58,19 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), plan);
     }
 
+    // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit (the caller's toInbox) goes
+    // to its inbox on every road, a stop and resume included, since a resume only hits the limit again.
+    [Fact]
+    public void A_wake_kept_to_the_inbox_never_resumes_or_stops()
+    {
+        var session = Session("aaaaaaaa-1", 0);
+        var task = Task(TaskStatus.InProgress, session);
+
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.Plan(task, [], Everyone, NeverLapsed, _ => true));
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.Plan(task, [Listed("aaaaaaaa-1")], Everyone, _ => true, _ => true));
+        Assert.Equal(new WakePlan.Resume(session), CommentWake.Plan(task, [], Everyone, NeverLapsed, _ => false));
+    }
+
     // A terminal or VS Code session cannot be restarted from outside, so the comment waits in its inbox for its next turn.
     [Fact]
     public void A_lapsed_interactive_session_gets_the_comment_in_its_inbox()

@@ -780,7 +780,8 @@ public class ClaudeSessionsTests
     {
         using var rig = new Rig();
         Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
-        var (taskId, sessionId) = rig.Dead("Dead one");
+        // Cut off, as the stalled asks' sessions were on 2026-11-28: the thread must still not say it was told to continue.
+        var (taskId, sessionId) = rig.Dead("Dead one", cutOff: true);
         rig.Begin();
         rig.RunTo(Seconds(1));
         var session = rig.Task(taskId).Sessions.Single();
@@ -792,6 +793,9 @@ public class ClaudeSessionsTests
         var resume = Assert.Single(rig.Cli.Resumes);
         Assert.Equal(["--bg", "--resume", sessionId, "Deskbar: the user commented"], resume.Arguments);
         Assert.Equal(@"E:\repos\Work", resume.Folder);
+        // A5 of the limit-resume fix: it woke to the message, so the thread says that, not "cut off ... told to continue".
+        Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown == "Resumed with the message sent to it.");
+        Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.Contains("told to continue", StringComparison.Ordinal));
     }
 
     // Final review, I4: the comment went with the resume once `claude --bg --resume` succeeded. The daemon listing it late
@@ -1309,7 +1313,8 @@ public class ClaudeSessionsTests
         var (taskId, sessionId) = rig.Running("limits");
         // Stopped ten minutes ago (LimitedTranscript puts the error an hour before the reset), reset in fifty.
         LimitedTranscript(rig, sessionId, Origin + TimeSpan.FromMinutes(50));
-        OtherTranscript(rig, Release(Origin - TimeSpan.FromMinutes(5)));
+        // A release confirmed by the reply after it (A1 of the limit-resume fix).
+        OtherTranscript(rig, Release(Origin - TimeSpan.FromMinutes(5)), Reply(Origin - TimeSpan.FromMinutes(5) + Seconds(4)));
         rig.Begin();
 
         rig.RunTo(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
@@ -1326,7 +1331,7 @@ public class ClaudeSessionsTests
         using var rig = new Rig();
         var (_, sessionId) = rig.Running("limits");
         LimitedTranscript(rig, sessionId, Origin + TimeSpan.FromMinutes(50));
-        OtherTranscript(rig, Release(Origin - TimeSpan.FromMinutes(20)));
+        OtherTranscript(rig, Release(Origin - TimeSpan.FromMinutes(20)), Reply(Origin - TimeSpan.FromMinutes(20) + Seconds(4)));
         rig.Begin();
 
         rig.RunTo(TimeSpan.FromMinutes(5));
@@ -1354,7 +1359,7 @@ public class ClaudeSessionsTests
             "{\"type\":\"user\",\"isMeta\":true,\"usageLimitNote\":\"wrap_up\",\"timestamp\":\"" + stoppedAt.ToString("O") + "\",\"message\":{\"role\":\"user\",\"content\":\"[Usage limit reached]\"}}",
             "{\"type\":\"assistant\",\"timestamp\":\"" + (stoppedAt + Seconds(16)).ToString("O") + "\",\"message\":{\"model\":\"claude-opus-5-5\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Stopped on the usage limit.\"}]}}",
         ]);
-        OtherTranscript(rig, Release(Origin - TimeSpan.FromMinutes(5)));
+        OtherTranscript(rig, Release(Origin - TimeSpan.FromMinutes(5)), Reply(Origin - TimeSpan.FromMinutes(5) + Seconds(4)));
         rig.Begin();
 
         rig.RunTo(TimeSpan.FromMinutes(5));
@@ -1480,6 +1485,39 @@ public class ClaudeSessionsTests
 
         Assert.Empty(nudges);
     }
+
+    // A3 of the limit-resume fix, 2026-11-28: a wrong proof woke 132 stopped sessions into a limit that still held. Now a
+    // wake on a proof goes to ONE session, the canary; the others wait until its transcript shows a real reply written
+    // after its wake, and then go.
+    [Fact]
+    public void A_wake_on_a_proof_goes_to_one_canary_first_and_the_rest_follow_once_it_is_answered()
+    {
+        using var rig = new Rig();
+        var (_, first) = rig.Dead("one");
+        var (_, second) = rig.Dead("two");
+        LimitedTranscript(rig, first, Origin + TimeSpan.FromMinutes(50));
+        LimitedTranscript(rig, second, Origin + TimeSpan.FromMinutes(50));
+        rig.Cli.Probe = () => Result.Success("""{"type":"result","subtype":"success","is_error":false,"result":"OK"}""");
+        rig.Begin();
+
+        rig.RunTo(Settle + TimeSpan.FromMinutes(3));
+        var canary = Assert.Single(rig.Cli.Resumes);
+        var canaryId = canary.Arguments[2];
+        var other = canaryId == first ? second : first;
+        Assert.Contains(rig.Traces, t => t.Contains($"{canaryId} (task") && t.Contains("is the canary"));
+        Assert.Single(rig.Traces, t => t.Contains($"wake of {other} on a proof waits for the canary"));
+
+        // The canary's request is answered after its wake: the limit is gone, and the other session goes.
+        File.AppendAllLines(ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", canaryId),
+            [Reply(canary.At + TimeSpan.FromSeconds(30))]);
+        rig.Run(ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
+
+        Assert.Equal([canaryId, other], rig.Cli.Resumes.Select(r => r.Arguments[2]));
+    }
+
+    // A real reply, as a session answered after a wake writes it.
+    static string Reply(DateTimeOffset at) =>
+        "{\"type\":\"assistant\",\"timestamp\":\"" + at.ToString("O") + "\",\"message\":{\"model\":\"claude-opus-5-5\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Carrying on.\"}]}}";
 
     // The probe is only for a stopped session: with none, Claude is never asked, and it costs nothing.
     [Fact]

@@ -58,22 +58,32 @@ public abstract record WakePlan
 // (not yet idle for the keeper's StopAfter, or with Petre's window on it), and then it reads the comment by the usual
 // road, since a fresh run beside it would put two sessions on one task. A run in progress or waiting on Petre is not
 // between runs and takes the usual road too.
+//
+// A WAKE THAT MUST NOT START A PROCESS goes to the inbox whatever the road would be (`toInbox`, A5 and C3 of the
+// limit-resume fix, 2026-11-28). The caller says which: a message Deskbar itself wrote (the stalled ask, a deploy check, a
+// watch nudge, the manager's wake) for a session stopped on a usage limit that has not reset, where a resume only hits
+// the limit again and writes two more lines on the task; or, for such a message, every session while the cap on running
+// sessions is reached. The woken session reads its inbox at its first Stop, once the keeper resumes it. The user's own
+// comment never gets this: his comment is his act, and it resumes as before.
 public static class CommentWake
 {
-    public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed) =>
+    public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
+        Func<TaskSession, bool>? toInbox = null) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
-            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed);
+            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox);
 
     /// <summary>
     /// The same roads for sessions that belong to no task: the manager's one session, which Deskbar's event wakes reach
     /// this way (ManagerActions.Tick; docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md).
     /// </summary>
     public static WakePlan PlanFor(IReadOnlyList<TaskSession> sessions, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
-        Func<string, bool> waiterLapsed) =>
+        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null) =>
         sessions.Where(s => !s.Replaced && hasTranscript(s))
                 .OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).TryFirst() is not { HasValue: true } chosen
             ? new WakePlan.Nothing("No session of this task can be resumed, so the comment was not sent to Claude.")
+            : toInbox?.Invoke(chosen.Value) == true
+                ? new WakePlan.Inbox(chosen.Value.Id)
             : listed.TryFirst(agent => agent.SessionId == chosen.Value.Id) is not { HasValue: true } running
                 ? new WakePlan.Resume(chosen.Value)
                 : !running.Value.HasProcess

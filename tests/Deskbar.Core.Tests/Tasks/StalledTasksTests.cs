@@ -85,6 +85,32 @@ public sealed class StalledTasksTests
         Assert.Equal([id1], step.Nudge);
     }
 
+    // A4 of the limit-resume fix (2026-11-28): the ask went to limit-stopped sessions every 15 minutes all through the
+    // limit. A task whose latest session waits for the usage limit is neither asked nor handed back, and its clock restarts
+    // so it gets a fresh 15 minutes once the limit lifts.
+    [Fact]
+    public void A_task_waiting_for_the_usage_limit_is_neither_asked_nor_handed_back()
+    {
+        var held = new HashSet<string> { "s1" };
+        var board = Claudes(TaskBoard.Empty, id1);
+
+        var quiet = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(30), limitHeld: held);
+        Assert.Empty(quiet.Nudge);
+        Assert.Same(board, quiet.Board);
+        Assert.Equal(At(30), quiet.LastBusy[id1]);
+
+        // An ask made before the limit stopped it is dropped, not turned into a hand-back.
+        var asked = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(15));
+        var later = StalledTasks.Step(asked.Board, Nobody, Nobody, asked.LastBusy, At(15) + StalledTasks.Answer, asked.Nudged, limitHeld: held);
+        Assert.Empty(later.HandedBack);
+        Assert.Empty(later.Nudged);
+        Assert.Equal(Assignee.Claude, Get(later.Board, id1).Assignee);
+
+        // After the limit: quiet is counted from the last poll that saw it held.
+        Assert.Empty(StalledTasks.Step(later.Board, Nobody, Nobody, later.LastBusy, At(30), later.Nudged).Nudge);
+        Assert.Equal([id1], StalledTasks.Step(later.Board, Nobody, Nobody, later.LastBusy, At(20) + StalledTasks.Answer + StalledTasks.After, later.Nudged).Nudge);
+    }
+
     [Fact]
     public void Quiet_for_14_minutes_keeps_it_with_Claude()
     {

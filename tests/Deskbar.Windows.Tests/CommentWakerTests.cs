@@ -69,7 +69,31 @@ public sealed class CommentWakerTests : IDisposable
             runs.Add(id);
             return Result.Success();
         },
-        knowsSkill: (task, skill) => Task.FromResult(task.Sessions.Any(session => knownSkills.Contains((session.Folder, skill)))));
+        knowsSkill: (task, skill) => Task.FromResult(task.Sessions.Any(session => knownSkills.Contains((session.Folder, skill)))),
+        heldByLimit: session => heldByLimit.Contains(session.Id));
+
+    // Sessions stopped on a usage limit that has not reset (A5 of the limit-resume fix).
+    readonly HashSet<string> heldByLimit = [];
+
+    // A5: a message Deskbar wrote (here a watch nudge) for a session held by the usage limit waits in its inbox; it is not
+    // resumed into the limit. The user's own comment on the same session still resumes it.
+    [Fact]
+    public void Deskbars_message_for_a_limit_held_session_waits_in_its_inbox_and_the_users_comment_resumes_it()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        heldByLimit.Add("aaaaaaaa-1");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base of your pull request moved"));
+
+        Assert.Empty(resumed);
+        Assert.Contains("the base of your pull request moved", InboxText("aaaaaaaa-1"));
+
+        tasks.Comment(id, Maybe<string>.None, "go on anyway");
+
+        Assert.Contains("go on anyway", Assert.Single(resumed).Message);
+    }
 
     // The skills Claude Code listed, by folder (CommentWaker's knowsSkill, task 29bdd158).
     readonly List<(string Folder, string Skill)> knownSkills = [];

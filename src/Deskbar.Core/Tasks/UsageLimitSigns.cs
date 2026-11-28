@@ -21,7 +21,18 @@ namespace Deskbar.Core.Tasks;
 // the limit sends its next request and the limit is gone, Claude Code writes a meta user entry
 // {"isMeta": true, "usageLimitNote": "release"} ("[Earlier usage-limit notes no longer apply. Continue working
 // normally...]") before the reply. Session 2c94ab8f wrote one at 07:39:59, and others at 07:28:39 and 07:30:40, minutes
-// after the 07:25 limit. It is Claude Code's own judgment, so it is trusted as is.
+// after the 07:25 limit.
+//
+// A RELEASE NOTE ALONE IS NOT PROOF (measured later the same day, 2026-11-28, over every transcript written that day). The
+// note is written BEFORE the request goes out, on Claude Code's guess that the limit is over, and the API can still refuse
+// that very request: 95 release notes were followed directly by a refused request ("You've hit your 5-hour limit"). Two of
+// them, at 10:56:20 and 14:12:03 UTC, were read as proof while the limit held (resets 13:50 and 18:50), and each time the
+// keeper queued every stopped session; the second time 132 sessions were resumed in nine minutes, each rewriting its whole
+// conversation into a cold prompt cache, and the five-hour limit was used up again in six minutes. So a release counts
+// only once it is CONFIRMED in the same transcript: a real reply follows it (an assistant entry that is not an API error,
+// not a subagent's and not made up by Claude Code, ReplyText) and no usage-limit error follows it anywhere after. A note
+// whose request was refused is followed by the error and never by a reply, so it proves nothing. LimitSigns.Proof adds the
+// second guard across transcripts: a proof older than the latest limit error anywhere is void.
 //
 // WHY AN ORDINARY REPLY IS NOT PROOF. When the limit is reached in the middle of a turn, Claude Code lets the turn run
 // on as a GRACE ALLOWANCE and writes a "wrap_up" note ({"usageLimitNote": "wrap_up"}, "[Usage limit reached; a short
@@ -46,12 +57,61 @@ public static class UsageLimitSigns
     /// </summary>
     public static TranscriptLimitSigns Read(IEnumerable<string> jsonLines)
     {
-        var signs = Signs(jsonLines).ToList();
-        var releases = signs.Where(s => s.Kind == SignKind.Release).Select(s => s.At).OrderBy(at => at).ToList();
-        var latestError = signs.Where(s => s.Kind == SignKind.LimitError).MaxBy(s => s.At);
+        var lines = jsonLines as IReadOnlyList<string> ?? jsonLines.ToList();
+        // Each sign with the line it stands on, so what follows a release can be found (see the header).
+        var signs = Placed(lines).ToList();
+        var lastErrorLine = signs.Where(s => s.Sign.Kind == SignKind.LimitError).Select(s => s.Index).DefaultIfEmpty(-1).Max();
+        // Only a CONFIRMED release counts: no limit error anywhere after it, and a real reply after it. The reply is looked
+        // for only past the cheap test, and Any stops at the first one, which normally sits right after the note.
+        var releases = signs
+            .Where(s => s.Sign.Kind == SignKind.Release && s.Index > lastErrorLine)
+            .Where(s => lines.Skip(s.Index + 1).Any(line => ReplyText(line) is not null))
+            .Select(s => s.Sign.At)
+            .OrderBy(at => at)
+            .ToList();
+        var latestError = signs.Select(s => s.Sign).Where(s => s.Kind == SignKind.LimitError).MaxBy(s => s.At);
         return new TranscriptLimitSigns(releases,
             latestError is null ? Maybe<LimitErrorSign>.None : new LimitErrorSign(latestError.At, latestError.ResetsAt!.Value));
     }
+
+    /// <summary>
+    /// Whether the transcript shows a real reply (ReplyText: not an API error, not a subagent's, not made up) written after
+    /// <paramref name="at"/>, with no usage-limit error after that reply. The canary's test (ClaudeSessions, A3 of the
+    /// limit-resume fix): a session woken on a proof that the limit is gone has proved it only once the API answered it.
+    /// </summary>
+    public static bool AnsweredSince(IReadOnlyList<string> jsonLines, DateTimeOffset at)
+    {
+        var lastReply = jsonLines
+            .Select((line, index) => (Line: line, Index: index))
+            .Where(item => ReplyText(item.Line) is not null && TimestampOfLine(item.Line).Map(stamp => stamp > at).GetValueOrDefault(false))
+            .Select(item => item.Index)
+            .DefaultIfEmpty(-1)
+            .Max();
+        return lastReply >= 0 && !Placed(jsonLines.Skip(lastReply + 1).ToList()).Any(s => s.Sign.Kind == SignKind.LimitError);
+    }
+
+    // A line's timestamp, parsed only for a line already known to be a reply.
+    static Maybe<DateTimeOffset> TimestampOfLine(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            return document.RootElement.ValueKind == JsonValueKind.Object ? ClaudeTranscript.TimestampOf(document.RootElement) : Maybe<DateTimeOffset>.None;
+        }
+        catch (JsonException)
+        {
+            return Maybe<DateTimeOffset>.None;
+        }
+    }
+
+    // The signs with the index of the line each stands on.
+    static IEnumerable<(SignLine Sign, int Index)> Placed(IReadOnlyList<string> lines) =>
+        lines
+            .Select((line, index) => (Line: line, Index: index))
+            .Where(item => item.Line.Contains("usageLimitNote", StringComparison.Ordinal) || item.Line.Contains("isApiErrorMessage", StringComparison.Ordinal))
+            .Select(item => (Sign: Sign(item.Line), item.Index))
+            .Where(item => item.Sign is not null)
+            .Select(item => (item.Sign!, item.Index));
 
     /// <summary>
     /// When the session's last turn FINISHED after a wrap_up note with no release after it (see the header), the
@@ -211,4 +271,14 @@ public sealed record LimitSigns(Maybe<DateTimeOffset> Lifted, Maybe<LimitErrorSi
     /// be woken now, whatever reset moment its error named.
     /// </summary>
     public bool LiftedSince(DateTimeOffset stoppedAt) => Lifted.HasValue && Lifted.Value > stoppedAt;
+
+    /// <summary>
+    /// A proof that the limit is gone (a confirmed release here, or the probe's answer in the app) counts only when it is
+    /// LATER than the latest usage-limit error in any recent transcript (<see cref="LatestError"/>): a session that hit the
+    /// limit after the proof shows the limit held after all (2026-11-28: a release at 14:12:03 UTC was followed within a
+    /// second by a refusal, and every stopped session was woken into it). Stateless on purpose: the in-memory refutation
+    /// (TurnError.IgnoreLift) was lost on each of the day's 25 Deskbar restarts, and this one is read again from the files.
+    /// </summary>
+    public Maybe<DateTimeOffset> Proof(Maybe<DateTimeOffset> proof) =>
+        proof.Where(at => LatestError.Map(error => at > error.At).GetValueOrDefault(true));
 }
