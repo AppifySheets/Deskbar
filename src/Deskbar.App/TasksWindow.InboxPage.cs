@@ -21,7 +21,8 @@ namespace Deskbar.App;
 //               (Thread): its row of buttons (every one: no List line stands above it here to take some away), sessions,
 //               subtasks, links, the comments as a chat (ChatThread) and the comment box. It opens scrolled to its end,
 //               where the newest comments and the box are, and keeps its place through every redraw;
-//   the bottom  for a finished task, "Close task" and "Not done yet…" (the keyboard to the comment box).
+//   the bottom  for a finished task, "Close task" and "Not done yet…" (the keyboard to the comment box); none while a
+//               subtask is open, since that close is refused (task d73038e1).
 //
 // THE PAGE STAYS UNTIL IT IS LEFT (the PM's ruling on 2026-11-26): the arrow or Esc, opening another task, closing or
 // deleting its task (the close folds its thread, TasksBoard.Close), or another view. A terminal window coming to the front
@@ -313,7 +314,9 @@ public partial class TasksWindow
         var top = PageTop(row, mark);
         DockPanel.SetDock(top, Dock.Top);
         dock.Children.Add(top);
-        if (mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked && !row.Closing)
+        // No "Close task" row while a subtask is open (task d73038e1): the board refuses that close, so the page does not
+        // offer it. The subtasks it waits on are in the header's shelf, and the comment box still takes a "not done yet".
+        if (mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked && !row.Closing && row.SubtaskCount == 0)
         {
             var bottom = FinishedRow(row);
             DockPanel.SetDock(bottom, Dock.Bottom);
@@ -422,7 +425,9 @@ public partial class TasksWindow
         InboxMark.Asks => "Waits for your answer",
         InboxMark.ReadyToMerge => "Waits for your merge",
         InboxMark.WentQuiet => row.Status == TaskStatus.WaitingOnYou ? "Could not be restarted" : "Went quiet: no update for a while",
-        InboxMark.Finished => "Finished. Check it and close",
+        // A finished parent with open subtasks cannot be closed yet (task d73038e1, TaskViews.FinishedWaitsForSubtasks), so
+        // the page does not ask for the close: it says what the close waits for.
+        InboxMark.Finished => row.SubtaskCount > 0 ? TaskViews.FinishedWaitsForSubtasks(row.SubtaskCount) : "Finished. Check it and close",
         InboxMark.FinishedNotRunning => "Finished. Not running yet",
         InboxMark.DeployUnchecked => "Finished. " + RunningChanges.UncheckedWords,
         InboxMark.Working => "Claude is working",

@@ -595,6 +595,22 @@ public static class TaskViews
     public static string CloseSubtasksFirst(int open) =>
         open == 1 ? "Close its open subtask first" : $"Close its {open} open subtasks first";
 
+    // A PARENT HELD BY ITS SUBTASKS OFFERS NO CLOSE (task d73038e1; Petre, with a screenshot of a finished parent's page
+    // reading "Finished. Check it and close" above eight open subtasks, some in progress and some waiting on him: "task
+    // whose subtasks are waiting on me or are in progress shouldn't be closeable"). TaskBoard.Close already refused such
+    // a parent (task 842e1ba4), but the panel still drew every way to try: the Inbox line's tick, the "Close task" hover
+    // button, the page's "Close task" row, the List's tick box and the menu's Close, and the page said to close it. The
+    // refusal came only after the click. Now none of them is offered while a subtask is open (any open one, the same
+    // rule as the refusal, so the two can never disagree), each says why instead, and a finished parent's page says
+    // what it waits for rather than asking for the close. The board's refusal stays, for the bar and `task close`.
+
+    /// <summary>
+    /// The page's state words for a finished task whose close waits on its open subtasks (task d73038e1), in place of
+    /// "Finished. Check it and close": the work of the task itself is done, the close is not his to make yet.
+    /// </summary>
+    public static string FinishedWaitsForSubtasks(int open) =>
+        open == 1 ? "Finished. Waits for its open subtask" : $"Finished. Waits for its {open} open subtasks";
+
     // How much of a subtask's title the refusal quotes, so the line under the parent's title stays one or two lines.
     const int RefusalTitle = 40;
 

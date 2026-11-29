@@ -1372,6 +1372,41 @@ public partial class TasksBoardTests
         Assert.Null(t.Window.Problem);
     });
 
+    // Task d73038e1 (Petre: "task whose subtasks are waiting on me or are in progress shouldn't be closeable"): the board
+    // already refused the close, but the List still drew a tick box to click. While a subtask is open the parent's box is
+    // held, faint and not a button, with the refusal's words on hover, and the menu's Close is greyed out the same way.
+    // Once the last subtask closes the tick is back.
+    [Fact]
+    public void A_parent_with_an_open_subtask_offers_no_tick_and_no_menu_close() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.AddNote("Ship the release", t.Gepha).Value.Id;
+        var child = t.Tasks.AddNote("Write the notes", t.Gepha, parent: parent).Value.Id;
+        t.Controller.Show();
+
+        Assert.False(HasButtonNamed(LineOf(t.Window, parent), "Close"));
+        var held = Assert.Single(Inside(LineOf(t.Window, parent)).OfType<Border>(), b => AutomationProperties.GetName(b) == TasksWindow.HeldBoxName);
+        Assert.Equal(TaskViews.CloseSubtasksFirst(1), held.ToolTip);
+        MenuItem CloseItem()
+        {
+            var menu = t.Window.OpenMenuFor(parent);
+            var item = menu.Items.OfType<MenuItem>().Single(i => i.Header is TextBlock { Text: "Close" });
+            menu.IsOpen = false;
+            return item;
+        }
+        var close = CloseItem();
+        Assert.False(close.IsEnabled);
+        Assert.Equal(TaskViews.CloseSubtasksFirst(1), close.ToolTip);
+        // The child's own line keeps its tick: it has no subtask of its own.
+        Assert.True(HasButtonNamed(LineOf(t.Window, child), "Close"));
+
+        Assert.True(t.Tasks.Close(child).IsSuccess);
+
+        Assert.True(HasButtonNamed(LineOf(t.Window, parent), "Close"));
+        Assert.DoesNotContain(Inside(LineOf(t.Window, parent)).OfType<Border>(), b => AutomationProperties.GetName(b) == TasksWindow.HeldBoxName);
+        Assert.True(CloseItem().IsEnabled);
+    });
+
     // A refusal on a task the panel shows no line for (filtered out here) still shows somewhere: on the problem line at
     // the top, as every refusal did before task 41f08dba.
     [Fact]
@@ -7336,8 +7371,9 @@ public partial class TasksBoardTests
         Click(ButtonNamed(t.Window, "Undo closing Write the notes"));
         Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == child).IsOpen);
         Assert.True(HasButtonNamed(t.Window, "Close Write the notes"));
-        // The parent line's own tick is still the plain "Close", and still refused while the subtask is open.
-        Assert.True(HasButtonNamed(t.Window, "Close"));
+        // The parent line's own tick is held while the subtask is open (task d73038e1): no button, just the faint box.
+        Assert.False(HasButtonNamed(LineOf(t.Window, parent), "Close"));
+        Assert.Contains(Inside(LineOf(t.Window, parent)).OfType<Border>(), b => AutomationProperties.GetName(b) == TasksWindow.HeldBoxName);
     });
 
     // A closed subtask is listed in its parent's thread too, and the Open filter hides it (task b0526e18: the link did

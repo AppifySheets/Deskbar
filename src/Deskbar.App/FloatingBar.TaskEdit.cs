@@ -169,7 +169,16 @@ public partial class FloatingBar
         menu.Items.Add(TaskMenuItem("Move to workspace…", () => Dispatcher.BeginInvoke(() => OpenTaskMoveMenu(id, LineButtonOf(id)),
             System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.MoveTo));
         menu.Items.Add(new Separator());
-        menu.Items.Add(TaskMenuItem("Close", () => CloseWithUndo(line)).WithIcon(TaskMenuIcons.Close));
+        // Greyed out on a parent with open subtasks (task d73038e1), as on the panel's menu: the board refuses that close
+        // (TaskBoard.Close, task 842e1ba4), so the item says why on hover instead of offering the click.
+        var close = TaskMenuItem("Close", () => CloseWithUndo(line)).WithIcon(TaskMenuIcons.Close);
+        if (taskService.Board.OpenSubtaskCount(id) is > 0 and var open)
+        {
+            close.IsEnabled = false;
+            close.ToolTip = TaskViews.CloseSubtasksFirst(open);
+            ToolTipService.SetShowOnDisabled(close, true);
+        }
+        menu.Items.Add(close);
         // MARK DEPLOYED (task 8470d176, phase 2), as on the tasks panel's line menu (TasksWindow.OpenMenuFor): a Done task
         // whose pull request in another repository is merged but not reported running gets its ring filled by hand, with
         // TaskService.MarkedByHand as the evidence. Only while it would change something (TaskService.CanMarkDeployed).

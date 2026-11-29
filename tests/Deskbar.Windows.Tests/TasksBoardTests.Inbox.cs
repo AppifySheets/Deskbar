@@ -949,8 +949,11 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(Ancestors(Shelf()), a => a is ScrollViewer);
         Assert.Contains(Inside(Shelf()).OfType<Button>(), b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag) && AutomationProperties.GetName(b) == "Subtask Privacy page");
         Assert.DoesNotContain(Inside(t.Window.InboxPageContent!).OfType<StackPanel>(), p => Equals(p.Tag, TasksWindow.CloseBlockersTag));
+        // No "Close task" to click while the subtask is open (task d73038e1); a close from elsewhere is still refused,
+        // and the refusal still lands in the header.
+        Assert.False(HasButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
 
-        Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
+        Assert.True(t.Controller.Close(parent).IsFailure);
 
         Assert.Equal(TaskStatus.Done, t.Tasks.Board.Tasks.Single(x => x.Id == parent).Status);
         Assert.Equal(parent, t.Window.InboxPageShown);
@@ -964,6 +967,32 @@ public partial class TasksBoardTests
 
         Click(Inside(Shelf()).OfType<Button>().Single(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)));
         Assert.Equal(child, t.Window.InboxPageShown);
+    });
+
+    // Task d73038e1 (Petre, with a screenshot of a finished parent's page saying "Finished. Check it and close" above its
+    // open subtasks: "task whose subtasks are waiting on me or are in progress shouldn't be closeable"). While a subtask
+    // is open, the parent's Inbox line has no tick to click and no Close button, and its page says what it waits for and
+    // has no "Close task" row. Once the subtask closes, all of it is back.
+    [Fact]
+    public void A_finished_parent_with_an_open_subtask_offers_no_close_in_the_inbox() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Headplane logo", t.Gepha, Session("s1")).Value.Id;
+        var child = t.Tasks.AddNote("Privacy page", t.Gepha, parent: parent).Value.Id;
+        t.Tasks.MarkDone(parent);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        Assert.False(HasButtonNamed(LineOf(t.Window, parent), "Close"));
+        Assert.False(HasButtonNamed(LineOf(t.Window, parent), TasksWindow.CloseTaskText));
+        t.Controller.ShowTask(parent);
+        Assert.False(HasButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
+        Assert.Contains(Inside(t.Window.InboxPageContent!).OfType<TextBlock>(), b => b.Text == "Finished. Waits for its open subtask");
+
+        Assert.True(t.Tasks.Close(child).IsSuccess);
+
+        Assert.True(HasButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
+        Assert.Contains(Inside(t.Window.InboxPageContent!).OfType<TextBlock>(), b => b.Text == "Finished. Check it and close");
     });
 
     // Task f44b6ce4 (Petre, on the page of a working parent with five subtasks and a long chat: "this task seems to have

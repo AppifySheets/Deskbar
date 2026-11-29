@@ -308,6 +308,14 @@ public class TaskSubtaskTests
         Assert.Equal("Close its open subtask first: \"Partners.Api: add ImediL as a client_id…\"",
             TaskViews.CloseSubtasksFirst(["Partners.Api: add ImediL as a client_id and its docs\nsecond line"]));
 
+    // Task d73038e1: a finished parent's page says what its close waits for instead of "Check it and close".
+    [Fact]
+    public void A_finished_parent_says_it_waits_for_its_open_subtasks()
+    {
+        Assert.Equal("Finished. Waits for its open subtask", TaskViews.FinishedWaitsForSubtasks(1));
+        Assert.Equal("Finished. Waits for its 8 open subtasks", TaskViews.FinishedWaitsForSubtasks(8));
+    }
+
     [Fact]
     public void A_parent_closes_once_every_subtask_is_closed()
     {

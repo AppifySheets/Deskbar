@@ -1717,9 +1717,10 @@ public partial class TasksWindow : Window
     // just closed. A Claude line has no badge here (Ruling 42, Petre: "don't say
     // claude"): the orange edge at the line's start is its mark.
     UIElement LeftOf(TaskRowView row, string? title = null) =>
-        // A parent with open subtasks is refused by the board (task 842e1ba4); the tip says so before the click, and the
-        // click's refusal shows on the problem line (TasksBoard.Close reports it).
-        TickOf(row.Id, row.Status, row.Closing, TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking, row.Unfinished), title, inThread: row.Nested);
+        // A parent with open subtasks is refused by the board (task 842e1ba4), so its box is held (task d73038e1): drawn
+        // faint and not clickable, with the tip saying why.
+        TickOf(row.Id, row.Status, row.Closing, TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking, row.Unfinished), title,
+            inThread: row.Nested, held: row.SubtaskCount > 0);
 
     // A CLOSED SUBTASK MUST LOOK CLOSED IN ITS PARENT'S THREAD (task a78ce57a: "i can't really tell the
     // subtask is closed"). Inside a thread a closed subtask lost only its tick box and read almost like an open sibling.
@@ -1734,12 +1735,15 @@ public partial class TasksWindow : Window
     // `title`, on a subtask entry's tick, tells it from its parent line's for screen readers and the tests.
     // `inThread`: the tick is a subtask's inside its parent's thread, where a closed one shows the ticked box
     // (ClosedBox, task a78ce57a) instead of nothing.
-    UIElement TickOf(Guid id, TaskStatus status, bool closing, string tip, string? title = null, bool inThread = false) =>
+    // `held` (task d73038e1): the task has an open subtask, so the board refuses its close; the box is then not a button
+    // at all (HeldBox), so nothing invites the click the board would refuse.
+    UIElement TickOf(Guid id, TaskStatus status, bool closing, string tip, string? title = null, bool inThread = false, bool held = false) =>
         closing
             // A sign, not a word (Petre: "undo sign instead of text"), the bar's own (FloatingBar.UndoSign).
             ? Small(FloatingBar.UndoSign(12, Ink), title is null ? "Undo" : $"Undo closing {title}", () => Actions?.Undo(id), "Undo", DoubleClickIgnored)
             : status == TaskStatus.Closed
                     ? inThread ? ClosedBox(title) : new TextBlock()
+                    : held ? HeldBox(tip, title)
                     : Small(new Border
                     {
                         Width = 11,
@@ -1748,6 +1752,31 @@ public partial class TasksWindow : Window
                         BorderThickness = new Thickness(1),
                         CornerRadius = new CornerRadius(3),
                     }, title is null ? "Close" : $"Close {title}", () => Actions?.Close(id), tip);
+
+    // THE HELD BOX of a parent with an open subtask (task d73038e1): the open tick box's size, edge and corners, faint,
+    // and not a button, since the board refuses that close (TaskBoard.Close, task 842e1ba4). Its tooltip is the tick's
+    // own tip, which for such a parent is the refusal's words ("Close its 2 open subtasks first"), so the reason still
+    // shows on hover. The transparent fill makes the whole square hit-testable for the tooltip. Named for screen readers
+    // and the tests.
+    static UIElement HeldBox(string tip, string? title)
+    {
+        var box = new Border
+        {
+            Width = 11,
+            Height = 11,
+            BorderBrush = TickEdge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(3),
+            Background = Brushes.Transparent,
+            Opacity = 0.35,
+            ToolTip = tip,
+        };
+        AutomationProperties.SetName(box, title is null ? HeldBoxName : $"{HeldBoxName} {title}");
+        return box;
+    }
+
+    // What a held box is called (HeldBox), for screen readers and the tests.
+    internal const string HeldBoxName = "Not closeable yet";
 
     // THE TICKED BOX of a closed subtask in its parent's thread (task a78ce57a): the open tick box's own size, edge and
     // corners (TickOf) with a check mark drawn inside, so the shape alone says "closed" (no colour
@@ -3369,6 +3398,7 @@ public partial class TasksWindow : Window
         menu.Items.Add(status);
         menu.Items.Add(row.Status == TaskStatus.Closed && !row.Closing
             ? Item("Reopen", () => Actions?.Reopen(id)).WithIcon(TaskMenuIcons.Reopen)
+            : row.SubtaskCount > 0 && !row.Closing ? HeldCloseItem(row.SubtaskCount)
             : Item("Close", () => Actions?.Close(id)).WithIcon(TaskMenuIcons.Close));
         // MARK DEPLOYED (task 8470d176, phase 2; RunningChanges' header). A Done task whose pull request in another
         // repository is merged keeps its hollow ring until a deploy is reported, and Deskbar cannot see that app's
@@ -3624,6 +3654,17 @@ public partial class TasksWindow : Window
     {
         var item = new MenuItem { Header = new TextBlock { Text = text } };
         if (click is not null) item.Click += (_, _) => click();
+        return item;
+    }
+
+    // The menu's Close on a parent with open subtasks (task d73038e1): greyed out, since the board refuses that close
+    // (TaskBoard.Close, task 842e1ba4), with the refusal's words on hover, which a disabled item shows only when asked to.
+    static MenuItem HeldCloseItem(int openSubtasks)
+    {
+        var item = Item("Close").WithIcon(TaskMenuIcons.Close);
+        item.IsEnabled = false;
+        item.ToolTip = TaskViews.CloseSubtasksFirst(openSubtasks);
+        ToolTipService.SetShowOnDisabled(item, true);
         return item;
     }
 
