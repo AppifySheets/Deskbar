@@ -25,8 +25,8 @@ at all. The two sessions agreed this seam:
 - A task with a live recipe is left out of `DeployWaits.WaitsOnDeploy`, so no round ever sees it.
 - A recipe that breaks (no answer for an hour, no commit in the body, no match after 24 hours) is dropped and leaves a
   persisted reason on the task (`TaskItem.DeployRecipe`, State `Dropped(At, Reason)`). A dropped recipe makes the task
-  wait in DeployWaits even with no deploy question, its slots counted from the drop. The task then falls back into DeployWaits, and so into the next round. It never goes
-  straight to its own session.
+  wait in DeployWaits even with no deploy question, its slots counted from the drop, and so it goes into the next round.
+  It never goes straight to its own session.
 - Only a round wakes a task's own session, and only when the round reports a problem.
 
 Deskbar's own repository stays as it is: Deskbar checks its running build itself (`selfChecked`), and no round is
@@ -77,7 +77,7 @@ in that round. Deskbar then does the bookkeeping itself:
 
 | Result | What Deskbar does |
 | --- | --- |
-| `deployed` | `MarkDeployed` with the evidence. On a deploy hand-over (`QuestionIsDeploy`), that settles the question, and Deskbar then marks the task done and stops its idle session, the order the briefing asks of a session today. On a plain question that only mentions a deploy, only the deploy is recorded and the question stays with the user. |
+| `deployed` | `MarkDeployed` with the evidence. On a deploy hand-over (`QuestionIsDeploy`), that settles the question. On a hand-over, or on a task with no open question (a dropped recipe on an auto-deploy), Deskbar then marks the task done and stops its idle session, the order the briefing asks of a session today. On a plain question that only mentions a deploy, only the deploy is recorded and the question stays with the user. |
 | `nothing` | As `deployed`, with "nothing to deploy" and the reason as the note. |
 | `unknown` | `MarkDeployUnknown` with the reason. The task shows "Can't check the deploy" and is done on a hand-over, as above. |
 | `not-yet` | Nothing on the task. The next slot comes as today. |
