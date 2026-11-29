@@ -13,8 +13,12 @@ namespace Deskbar.App;
 //     reckoning (Estimate) and the settings, with the decision before it for the guards. Asking twice in one moment gives
 //     the same answer: the rise guard counts from when the pace last changed. A change is traced once.
 //   * PaceHold is the usage watch's seam (task ec5efb52, docs/superpowers/specs/2026-11-29-usage-watch-design.md, section
-//     3): a reason while its hold is tripped, which sets the pace to 0 for every road but Petre's own. PaceSetAside is the
-//     keep-warm design's (task c7626c04): points kept out of `left` for keep-warm calls. Both default to nothing.
+//     3): a reason while its hold is tripped, which sets the pace to 0 for every road but Petre's own. None by default.
+//   * KEEP-WARM'S SET-ASIDE (task c7626c04, docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md, "The
+//     budget"): while keep-warm is on, what is left of its budget this window (KeepWarm.Budget less the rounds' spend,
+//     ClaudeSessions.KeepWarm.cs) comes out of the pace's `left`, so the hold comes that much sooner and the rounds have
+//     room, while Petre's reserve stays whole. Only what is LEFT of the budget: what the rounds already spent is in the
+//     meter's `used`, and counting it again would hold Deskbar's work back twice.
 //   * The manager (ManagerActions) asks Stops before an event wake: none while Deskbar's own work is stopped (the reserve
 //     or a hold). Petre's own message to it goes another road and is never held.
 //   * `task go` and `task open-session` through the pipe resume only while a slot is free (WakeNow, PipeHeld).
@@ -26,8 +30,11 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public Func<Maybe<string>> PaceHold { get; set; } = () => Maybe<string>.None;
 
-    /// <summary>Points of the five-hour window kept out of the pace's `left` for keep-warm calls (task c7626c04). 0 by default.</summary>
-    public Func<double> PaceSetAside { get; set; } = () => 0;
+    // Points of the five-hour window kept out of the pace's `left` for keep-warm rounds (see the header).
+    double KeepWarmSetAside() =>
+        manager.State.ClaudeKeepWarmInEffect
+            ? Math.Max(0, KeepWarm.Budget - KeepWarm.Spent(keptRounds, KeepWarm.WindowStart(manager.State.Usage, scheduler.Now)))
+            : 0;
 
     /// <summary>How many of Deskbar's own deliveries wait in CommentWaker for a slot (its HeldCount), for the bar's count.</summary>
     public Func<int> HeldDeliveries { get; set; } = () => 0;
@@ -38,7 +45,7 @@ public sealed partial class ClaudeSessions
     public PaceDecision CurrentPace()
     {
         var next = UsagePace.Next(pace, new PaceInput(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings,
-            PaceSetAside(), PaceHold()));
+            KeepWarmSetAside(), PaceHold()));
         if (pace.HasNoValue || pace.Value.Pace != next.Pace || pace.Value.Mode != next.Mode)
             trace?.Invoke(UsagePace.TraceLine(next));
         pace = next;
