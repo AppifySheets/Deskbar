@@ -3000,7 +3000,7 @@ public partial class TasksWindow : Window
         // Ctrl+V and drops of pictures (TasksWindow.Images.cs). After the handler above, which sets Handled for every key.
         // The manager's box too (task d6317e51, the owner: "i can't paste images in manager's chat"): its pictures are
         // saved under ManagerSession.PageId, go to the manager as image lines with full paths (ManagerActions.Send), and
-        // the manager may Read that folder and nothing else (ManagerSession.PicturesRule).
+        // the manager's one Read rule is that folder (ManagerSession.PicturesRule).
         TakePictures(box, id);
         // The keyboard leaving the box frees a redraw that waited for it.
         box.LostKeyboardFocus += (_, _) => Flush();
