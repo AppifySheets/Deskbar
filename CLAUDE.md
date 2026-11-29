@@ -61,6 +61,8 @@ Add new detail there, and keep a rule here to a line or two.
   geometry from PowerShell (or every rect is virtualised), and declare P/Invokes
   `CharSet.Unicode` (a `FindWindowW` without it silently returns 0, and the probe "proves"
   whatever you hoped).
+- **C# symbol work goes through Serena** (from `.mcp.json`): references, implementations, renames
+  follow overloads and interfaces that Grep misses. Grep for text, or when Serena is not connected.
 - He asks to be pushed back on. Do it with reasons, then do what he decides.
 - **Every reference is a link he can click**, every time it comes up: a pull request is
   [Deskbar #306](https://github.com/AppifySheets/Deskbar/pull/306), not "#306", and the same goes
