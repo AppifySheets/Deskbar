@@ -341,21 +341,36 @@ public static class SessionBriefing
         // question (DeployWaits), so the session is told what it handed over and why Deskbar gave up, and may hand the
         // check over again once the page works.
         + DroppedRecipe(task)
-        + "The user may have deployed since you asked, and nothing tells you when. Check now where your change runs (the app's logs, health page or deploy output), not from memory, then:\n"
-        + $"- if it runs: {Shim} task answered --session <your session id>, then {Shim} task deployed - --session <your session id> with the evidence, then finish as your briefing says\n"
+        + (Dropped(task) ? "It may have been deployed since, and nothing tells you when." : "The user may have deployed since you asked, and nothing tells you when.")
+        + " Check now where your change runs (the app's logs, health page or deploy output), not from memory, then:\n"
+        + $"- if it runs: {Answered(task)}{Shim} task deployed - --session <your session id> with the evidence, then finish as your briefing says\n"
         // Answered first here too (review finding): a "nothing to deploy" report alone leaves the question standing, and
         // with no merged change left unreported nothing would ever check it again.
-        + $"- if your change needs no deploy after all: {Shim} task answered --session <your session id>, then {Shim} task deployed - --session <your session id> with \"nothing to deploy\" and why, then finish as your briefing says\n"
+        + $"- if your change needs no deploy after all: {Answered(task)}{Shim} task deployed - --session <your session id> with \"nothing to deploy\" and why, then finish as your briefing says\n"
         // Task 485ba96b (review finding): a session that cannot look at all had no way out here and was woken for ever.
-        + $"- if you cannot see where it runs (no access to its logs, health page or deploy output): {Shim} task answered --session <your session id>, then {Shim} task deployed - --unknown --session <your session id> with what you lack, then finish as your briefing says\n"
+        + $"- if you cannot see where it runs (no access to its logs, health page or deploy output): {Answered(task)}{Shim} task deployed - --unknown --session <your session id> with what you lack, then finish as your briefing says\n"
         + "- if it does not run yet: change nothing on the task, do not comment or ask again, and end your turn. Deskbar checks back later, less often each time.\n"
         + "This is Deskbar, not the user: it settles no question by itself.\n";
 
-    // The deploy check's line about a recipe Deskbar dropped (DeployRecipes.DroppedUnreported), "" for any other task.
+    // Whether this check comes from a recipe Deskbar dropped (DeployRecipes.DroppedUnreported) rather than a deploy question.
+    static bool Dropped(TaskItem task) => DeployRecipes.DroppedUnreported(task).HasValue;
+
+    // The `task answered` step before a deploy report, or nothing. A deploy question is what this check settles, so its
+    // session answers it first. A task here because its recipe was dropped (review finding on task 30a1e404) may wait on
+    // the user for something else entirely, or for nothing: `task answered` would settle that unrelated question, so the
+    // step is left out unless the open question is a deploy hand-over.
+    static string Answered(TaskItem task) =>
+        !Dropped(task) || (task.QuestionIsDeploy && (task.Question.HasValue || task.QuestionSetAside.HasValue))
+            ? $"{Shim} task answered --session <your session id>, then "
+            : "";
+
+    // The deploy check's line about a recipe Deskbar dropped, "" for any other task. A plain question the task waits on
+    // is named as not this check's, so the session leaves it for the user.
     static string DroppedRecipe(TaskItem task) =>
-        DeployRecipes.DroppedUnreported(task).HasValue && task.DeployRecipe.Value.State is DeployRecipeState.Dropped dropped
-            ? $"You handed this check to Deskbar ({Shim} task deploy-check {string.Join(" ", task.DeployRecipe.Value.Urls)} --session <your session id>, for {task.DeployRecipe.Value.Repository}); "
+        Dropped(task) && task.DeployRecipe.Value.State is DeployRecipeState.Dropped dropped
+            ? $"You handed this check to Deskbar ({Shim} task deploy-check - --session <your session id>, the pages on stdin: {string.Join(" ", task.DeployRecipe.Value.Urls)}; for {task.DeployRecipe.Value.Repository}); "
               + $"it stopped checking: {dropped.Reason.TrimEnd('.')}. If the page answers with the running commit again, hand it over again the same way and end your turn; otherwise check as below.\n"
+              + (task.Question.HasValue && !task.QuestionIsDeploy ? "Your question is not about this deploy: leave it to the user and do not settle it.\n" : "")
             : "";
 
     /// <summary>
@@ -773,12 +788,13 @@ public static class SessionBriefing
         //
         // A PAGE THAT SHOWS THE COMMIT IS DESKBAR'S TO CHECK (Deskbar task 30a1e404, DeployRecipes). A session waking to
         // check a deploy resends its whole conversation, $2 to $4 a check; Deskbar reads such a page and asks GitHub's
-        // compare for nothing. So the line says: hand it over with `task deploy-check <url>` and stop, after the ask when
+        // compare for nothing. So the line says: hand it over with `task deploy-check -`, the URL on stdin (a URL with `&`
+        // breaks on cmd's command line), and stop, after the ask when
         // a person deploys (a recipe on a deploy hand-over has no 24-hour limit). Paid for with "(docs, a library)" here,
         // "; only the user closes a task" on the done line (the "Never close or delete a task" line says it), the reason in
         // brackets on the "Keep your conversation short" line and words on the "Keep the task lean" line; every rule they
         // stated is still stated.
-        $"After the merge, finish in this order: released (if the repository has a release step), deployed, done. Deployed: the running app's evidence shows the new version; report it with {Shim} task deployed - --session {sessionId}, or \"nothing to deploy\" for a change nothing runs. In Deskbar's own repository done follows the release. When Deskbar watches, it nudges you when your merge commit's runs finish. Never mark done before deployed. If the app shows its commit at a URL, Deskbar checks it: task deploy-check <url> (after any ask), then stop. When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done. Do not ask the user to test it: put what to try in the status line; they close the task once it works.",
+        $"After the merge, finish in this order: released (if the repository has a release step), deployed, done. Deployed: the running app's evidence shows the new version; report it with {Shim} task deployed - --session {sessionId}, or \"nothing to deploy\" for a change nothing runs. In Deskbar's own repository done follows the release. When Deskbar watches, it nudges you when your merge commit's runs finish. Never mark done before deployed. If the app shows its commit at a URL, Deskbar checks it: task deploy-check - (the URL on stdin; after any ask), then stop. When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done. Do not ask the user to test it: put what to try in the status line; they close the task once it works.",
         // AN OPEN PULL REQUEST STAYS ON TOP OF ITS BASE (task 6e4dc116, Petre: "still conflicting; you should keep rebasing
         // open prs", then "make that a deskbar level change"). Other sessions merge all day, so a pull request waiting on
         // the user falls behind its base or starts to conflict while it waits, and the merge he comes to do is blocked or

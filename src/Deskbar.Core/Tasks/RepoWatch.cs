@@ -258,7 +258,7 @@ public static class RepoWatch
     /// <param name="usedBefore">
     /// The pages deploy recipes have named for the merge's repository, on any task open or closed (DeployRecipes.UsedBefore;
     /// Deskbar task 30a1e404): the green nudge offers them, so the session can hand the deploy check to Deskbar
-    /// (`task deploy-check`) without hunting for the page. None or empty adds nothing.
+    /// (`task deploy-check -`, the URL on stdin) without hunting for the page. None or empty adds nothing.
     /// </param>
     public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
         IReadOnlyList<string>? usedBefore = null)
@@ -276,7 +276,9 @@ public static class RepoWatch
             return Ends($"The runs on the merge commit of {label} finished: "
                 + string.Join(", ", runs.Select(r => $"{r.Name} ({Describe(r.Conclusion)})"))
                 + ". Carry on in the briefing's order: released, deployed, done."
-                + (usedBefore is { Count: > 0 } pages ? $" Used before in this repository: {string.Join(", ", pages)}." : ""));
+                + (usedBefore is { Count: > 0 } pages
+                    ? $" Used before in this repository: {string.Join(", ", pages)} (hand one to Deskbar with task deploy-check -, the URL on stdin)."
+                    : ""));
         // No runs after ten minutes: a repository without workflows on its main branch is normal, so this is information.
         if (runs.Count == 0 && now - merge.Since >= NoRunsAfter)
             return Ends($"{label} merged and no workflow runs started on its merge commit; carry on as the briefing says.");

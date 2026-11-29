@@ -316,6 +316,27 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public TaskBoard RecipeDropped(Guid id, DateTimeOffset setAt, string reason, string line, DateTimeOffset now, Guid lineId) =>
         RecipeEnded(id, setAt, new DeployRecipeState.Dropped(now, reason), line, now, lineId);
 
+    /// <summary>
+    /// The pull requests a recipe's match confirmed (<paramref name="keys"/>, PullRequestLink.Key) are reported deployed with
+    /// <paramref name="note"/>, the evidence, and NOTHING ELSE is (review finding on the first build: MarkDeployed stamps
+    /// every unreported pull request of the task, other repositories', open ones and deploy pull requests included, which a
+    /// page of one repository says nothing about). Keys the task does not record, or already reported, are skipped. A
+    /// "cannot tell" report goes, as a deploy seen ends it. With <paramref name="settle"/> a deploy hand-over is settled
+    /// too, as a report settles it (HandOverSettled): TaskService asks for that only when nothing else waits on a deploy.
+    /// The same board when nothing changes.
+    /// </summary>
+    public TaskBoard RecipeDeployed(Guid id, IReadOnlyList<string> keys, string note, bool settle, DateTimeOffset now) =>
+        Tasks.FirstOrDefault(t => t.Id == id) is { } task
+        && task.PullRequests.Where(p => keys.Contains(p.Key) && task.Deployed.All(d => d.Key != p.Key)).DistinctBy(p => p.Key).ToArray() is var fresh
+        && (fresh.Length > 0 || (settle && (task.AwaitsDeploy || HandOverAside(task))))
+            ? Replaced((settle ? HandOverSettled(task, now) : task) with
+            {
+                Deployed = [.. task.Deployed, .. fresh.Select(p => new DeployedPullRequest(p.Key, now, note.Trim()))],
+                DeployUnknown = fresh.Length > 0 ? Maybe<DeployUnknownReport>.None : task.DeployUnknown,
+                UpdatedAt = now,
+            })
+            : this;
+
     TaskBoard RecipeEnded(Guid id, DateTimeOffset setAt, DeployRecipeState state, string line, DateTimeOffset now, Guid lineId) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, HasLiveRecipe: true } task && task.DeployRecipe.Value.SetAt == setAt
             ? Replaced(task with

@@ -10,7 +10,7 @@ using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 namespace Deskbar.Core.Tests.Tasks;
 
 // DEPLOY RECIPES (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md). A session
-// hands Deskbar the page its app reports its commit on (`task deploy-check <url>`), and Deskbar checks the deploy itself
+// hands Deskbar the page its app reports its commit on (`task deploy-check -`, the URL on stdin), and Deskbar checks the deploy itself
 // every 5 minutes, with no session woken: DeployPages reads the page, DeployRecipes holds the rules, DeployRecipeWatch
 // the timer, TaskService the board's half. Pages and GitHub are fakes here: dictionaries the tests fill.
 public sealed class DeployRecipesTests : IDisposable
@@ -63,6 +63,21 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.True(DeployPages.CommitIn(new string('a', 41)).HasNoValue);
         Assert.True(DeployPages.CommitIn("").HasNoValue);
         Assert.True(DeployPages.CommitIn("deployment ready").HasNoValue);
+    }
+
+    // A value the page labels as the commit wins over the guess (review finding): a build id after it, or a hex-looking
+    // version, would otherwise be taken.
+    [Fact]
+    public void CommitIn_prefers_a_value_labelled_as_the_commit()
+    {
+        Assert.Equal("0a1b2c3", DeployPages.CommitIn("""{"commit":"0a1b2c3","build":"deadbeef1"}""").Value);
+        Assert.Equal("0a1b2c3d", DeployPages.CommitIn("""{"gitCommit": "0A1B2C3D", "image": "cafe12345"}""").Value);
+        Assert.Equal("1234567", DeployPages.CommitIn("version=2.6.1\nrev=1234567\nbuild=abcdef9").Value);
+        Assert.Equal("abc1234", DeployPages.CommitIn("SHA: abc1234 built from beef5678").Value);
+        Assert.Equal("feed123", DeployPages.CommitIn("revision: feed123").Value);
+        // Not a label: "commitDate", "prev" and "sha256" are other keys, so the guess decides.
+        Assert.Equal("c0ffee1", DeployPages.CommitIn("""{"commitDate":"20261129","id":"c0ffee1"}""").Value);
+        Assert.Equal("c0ffee1", DeployPages.CommitIn("prev: 1234567, now c0ffee1").Value);
     }
 
     [Fact]
@@ -120,15 +135,74 @@ public sealed class DeployRecipesTests : IDisposable
             return System.Threading.Tasks.Task.FromResult(pages[url]);
         }
 
-        var refused = await DeployPages.Precheck(["task", "deploy-check", Page, Page2, "--session", "s1", "--from", @"C:\x"], Read);
-        Assert.Equal(ControlReply.Failed, refused.Value.ExitCode);
-        Assert.Contains($"- {Page}: answered 404 Not Found", refused.Value.Output);
-        Assert.Contains($"- {Page2}: holds no commit", refused.Value.Output);
+        var sent = 0;
+        Task<ControlReply> Send()
+        {
+            sent++;
+            return System.Threading.Tasks.Task.FromResult(new ControlReply(ControlReply.Ok, """{"id":"abcd1234","title":"Portal"}"""));
+        }
 
-        Assert.True((await DeployPages.Precheck(["task", "deploy-check", "abcd1234", "https://good.example/v"], Read)).HasNoValue);
+        var refused = await DeployPages.Checked(["task", "deploy-check", Page, Page2, "--session", "s1", "--from", @"C:\x"], Read, Send);
+        Assert.Equal(ControlReply.Failed, refused.ExitCode);
+        Assert.Contains($"- {Page}: answered 404 Not Found", refused.Output);
+        Assert.Contains($"- {Page2}: holds no commit", refused.Output);
+        Assert.Equal(0, sent);
+
+        // Every page read: the command is sent, and the reply says what was read from each page.
+        var reply = await DeployPages.Checked(["task", "deploy-check", "abcd1234", "https://good.example/v"], Read, Send);
+        Assert.Equal(1, sent);
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("\"title\": \"Portal\"", reply.Output);
+        Assert.Matches("\"deployCheckRead\":\\s*\\[\\s*\\{\\s*\"url\":\\s*\"https://good.example/v\",\\s*\"commit\":\\s*\"f1dab20\",\\s*\"shown\":\\s*\"2026.11.29.14-f1dab20\"", reply.Output);
+
+        // Another command is just sent, and no page is read.
         read.Clear();
-        Assert.True((await DeployPages.Precheck(["task", "list"], Read)).HasNoValue);
+        Assert.Equal(ControlReply.Ok, (await DeployPages.Checked(["task", "list"], Read, Send)).ExitCode);
         Assert.Empty(read);
+        Assert.Equal(2, sent);
+        // A refusal from Deskbar comes back as it is.
+        var failed = DeployPages.WithReads(ControlReply.Fail("no"), [new PageCommit(Page, "f1dab20", Body)]);
+        Assert.Equal("no", failed.Output);
+    }
+
+    // A server that sends its headers and then never the body (review finding): the read stops at its deadline instead of
+    // hanging the watch, and one that breaks off mid-body is a failure, never an exception.
+    sealed class Stalling(Func<CancellationToken, Task<int>> body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            System.Threading.Tasks.Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new Stalled(body)) });
+    }
+
+    sealed class Stalled(Func<CancellationToken, Task<int>> read) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => read(CancellationToken.None).GetAwaiter().GetResult();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => new(read(cancellationToken));
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task A_body_that_stalls_or_breaks_is_a_failure_within_the_deadline()
+    {
+        var stalled = new HttpClient(new Stalling(async cancel =>
+        {
+            await System.Threading.Tasks.Task.Delay(System.Threading.Timeout.Infinite, cancel);
+            return 0;
+        }));
+        var started = DateTime.UtcNow;
+        var slow = await DeployPages.ReadAsync(stalled, Page, timeout: TimeSpan.FromMilliseconds(200));
+        Assert.Equal("no answer within 0.2 seconds", slow.Error);
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5));
+
+        var broken = await DeployPages.ReadAsync(new HttpClient(new Stalling(_ => throw new IOException("connection reset"))), Page);
+        Assert.Equal("could not be read: connection reset", broken.Error);
     }
 
     [Fact]
@@ -140,6 +214,16 @@ public sealed class DeployRecipesTests : IDisposable
         // A value of an option is never a page, even when it looks like one.
         Assert.Equal([Page2], ControlArguments.DeployCheckUrls(["task", "deploy-check", "--repo", Page, Page2]).Value);
         Assert.True(ControlArguments.DeployCheckUrls(["task", "deployed", Page, "--session", "s1"]).HasNoValue);
+        // The `-` form (review finding: a URL with & broke on cmd's command line): stdin takes the dash's place as one
+        // word, which may hold several pages, line or space separated; --repo stays on the command line.
+        var piped = ControlArguments.WithInput(["task", "deploy-check", "-", "--repo", "o/r", "--session", "s1"], () => $"{Page}?a=1&b=2\r\n{Page2}\n");
+        Assert.Equal(["task", "deploy-check", $"{Page}?a=1&b=2\r\n{Page2}", "--repo", "o/r", "--session", "s1"], piped);
+        Assert.Equal([$"{Page}?a=1&b=2", Page2], ControlArguments.DeployCheckUrls(piped).Value);
+        Assert.Equal([$"{Page}?a=1&b=2", Page2], DeployRecipes.Words([$"{Page}?a=1&b=2\r\n{Page2}", "--repo", "o/r"]).Value.Urls);
+        var byId = ControlArguments.WithInput(["task", "deploy-check", "abcd1234", "-"], () => Page);
+        Assert.Equal(["task", "deploy-check", "abcd1234", Page], byId);
+        // The trace shows the pages as a length, like every other text form, and keeps the id.
+        Assert.Equal($"task deploy-check abcd1234 ({Page.Length} characters)", ControlArguments.ForTrace(byId));
         Assert.True(ControlArguments.DeployCheckUrls(["windows"]).HasNoValue);
         Assert.False(ControlArguments.IsWebAddress("ftp://app.iam.ge/version"));
         Assert.False(ControlArguments.IsWebAddress("/version"));
@@ -170,8 +254,12 @@ public sealed class DeployRecipesTests : IDisposable
     public void Deskbars_own_repository_and_a_bad_url_are_refused()
     {
         Assert.Equal(DeployRecipes.OwnRepositoryRefusal, DeployRecipes.Make(Work(Ours), [Page], Maybe<string>.None, Build, Now).Error);
-        // Before the running build is known nothing can be refused as Deskbar's own.
-        Assert.True(DeployRecipes.Make(Work(Ours), [Page], Maybe<string>.None, Maybe<RunningBuild>.None, Now).IsSuccess);
+        // Refused by name too, before the running build is known (review finding: a Debug build, or the first minute).
+        Assert.Equal(DeployRecipes.OwnRepositoryRefusal, DeployRecipes.Make(Work(Ours), [Page], Maybe<string>.None, Maybe<RunningBuild>.None, Now).Error);
+        // A running build of another repository (a fork) is its own as well.
+        var fork = Work(new PullRequestLink("Someone", "DeskbarFork", 3));
+        Assert.Equal(DeployRecipes.OwnRepositoryRefusal,
+            DeployRecipes.Make(fork, [Page], Maybe<string>.None, Build with { Owner = "Someone", Repo = "DeskbarFork" }, Now).Error);
         Assert.Contains("not an absolute http(s) URL", DeployRecipes.Make(Work(Portal), ["app.iam.ge/version"], Maybe<string>.None, Build, Now).Error);
         Assert.Contains("at least one page", DeployRecipes.Make(Work(Portal), [], Maybe<string>.None, Build, Now).Error);
     }
@@ -293,7 +381,7 @@ public sealed class DeployRecipesTests : IDisposable
         var state = RepoWatchState.Empty with { Following = [merge] };
         RunFacts[] runs = [new("Build", "https://x/Build", true, "success")];
 
-        Assert.EndsWith($"released, deployed, done. Used before in this repository: {Page}, {Page2}.",
+        Assert.EndsWith($"released, deployed, done. Used before in this repository: {Page}, {Page2} (hand one to Deskbar with task deploy-check -, the URL on stdin).",
             RepoWatch.Follow(state, merge, runs, Now.AddMinutes(5), [Page, Page2]).Nudges.Single().Text);
         Assert.EndsWith("released, deployed, done.", RepoWatch.Follow(state, merge, runs, Now.AddMinutes(5)).Nudges.Single().Text);
     }
@@ -331,9 +419,36 @@ public sealed class DeployRecipesTests : IDisposable
 
         // The check tells the session what it handed over and why Deskbar gave up.
         var check = SessionBriefing.DeployCheck(dropped);
-        Assert.Contains($"task deploy-check {Page} --session <your session id>, for appifysheets/iam.ge", check);
+        Assert.Contains($"task deploy-check - --session <your session id>, the pages on stdin: {Page}; for appifysheets/iam.ge", check);
         Assert.Contains("it stopped checking: no answer.", check);
+        // No question to settle, so no `task answered`.
+        Assert.DoesNotContain("task answered", check);
         Assert.DoesNotContain("You handed this check", SessionBriefing.DeployCheck(Work(Portal)));
+    }
+
+    // Review finding: a dropped recipe brings the check to a task whose open question may be the user's on something else;
+    // the check must not tell the session to settle it. A deploy hand-over is still answered, and an ordinary deploy
+    // question (no recipe) keeps its wording.
+    [Fact]
+    public void The_dropped_recipes_check_answers_only_a_deploy_hand_over()
+    {
+        var dropped = Work(Portal) with
+        {
+            Status = TaskStatus.WaitingOnYou, Question = "Which colour for the column?", WaitingSince = Now,
+            DeployRecipe = Recipe(new DeployRecipeState.Dropped(Now.AddHours(1), "no answer")),
+        };
+        Assert.True(DeployWaits.WaitsOnDeploy(dropped, MergedFacts, _ => false));
+        var plain = SessionBriefing.DeployCheck(dropped);
+        Assert.DoesNotContain("task answered", plain);
+        Assert.Contains("Your question is not about this deploy: leave it to the user and do not settle it.", plain);
+
+        var handOver = SessionBriefing.DeployCheck(dropped with { Question = "Redeploy the portal", QuestionIsDeploy = true });
+        Assert.Contains("task answered --session <your session id>, then deskbar.cmd task deployed", handOver);
+        Assert.DoesNotContain("Your question is not about this deploy", handOver);
+
+        var asked = SessionBriefing.DeployCheck(Work(Portal) with { Status = TaskStatus.WaitingOnYou, Question = "Redeploy the portal" });
+        Assert.Contains("The user may have deployed since you asked", asked);
+        Assert.Contains("task answered --session <your session id>, then deskbar.cmd task deployed", asked);
     }
 
     [Fact]
@@ -436,6 +551,9 @@ public sealed class DeployRecipesTests : IDisposable
         public List<(string Key, Maybe<string> Commit)> Compared { get; } = [];
         public List<string> Wakes { get; } = [];
         public List<string> Traced { get; } = [];
+        // Pull requests whose compare throws instead of answering, and what runs inside a page's read (a look is out then).
+        public HashSet<string> Throws { get; } = [];
+        public Action<string>? OnRead { get; set; }
         public TaskService Tasks { get; }
         public Guid Id { get; }
         DeployRecipeWatch? watcher;
@@ -463,11 +581,13 @@ public sealed class DeployRecipesTests : IDisposable
                 url =>
                 {
                     Read.Add(url);
+                    OnRead?.Invoke(url);
                     return System.Threading.Tasks.Task.FromResult(Pages.TryGetValue(url, out var body) ? body : Result.Failure<string>("answered 404 Not Found"));
                 },
                 (link, commit) =>
                 {
                     Compared.Add((link.Key, commit));
+                    if (Throws.Contains(link.Key)) throw new InvalidOperationException("gh crashed");
                     return System.Threading.Tasks.Task.FromResult(GitHub.TryGetValue(link.Key, out var answer) ? answer : Result.Failure<PullRequestArrival>("unknown"));
                 },
                 Clock, System.Reactive.Concurrency.Scheduler.Immediate, Traced.Add);
@@ -640,6 +760,155 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Empty(watch.Wakes);
     }
 
+    // Review finding: a pull request closed without a merge is news the recipe cannot act on, so its session still hears it.
+    [Fact]
+    public void A_settled_question_still_tells_a_close_while_a_recipe_is_live()
+    {
+        using var watch = new Watch();
+        Assert.True(watch.Tasks.Ask(watch.Id, $"Merge [iam.ge #618]({Portal.Url})", "s1").IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).IsSuccess);
+
+        watch.Tasks.SettleQuestion(new Settlement(watch.Id, watch.Task.Question.Value, "Closed.", [(Portal, PullRequestState.Closed)]));
+
+        Assert.Equal([$"watch nudge {watch.Id}"], watch.Wakes);
+    }
+
+    // Review finding: a match used to report EVERY unreported pull request of the task deployed (MarkDeployed), other
+    // repositories' and deploy pull requests included, notice their repositories' waiting tasks, and finish the task. Now
+    // only what the page confirmed is reported, only its repository is noticed, and the task is finished only when no
+    // merged pull request of it is left without a deploy report.
+    [Fact]
+    public void A_match_reports_only_what_the_page_confirmed_and_finishes_only_when_nothing_else_waits()
+    {
+        using var watch = new Watch(Portal, Stacks);
+        Assert.True(watch.Tasks.AddDeployPullRequest(watch.Id, new PullRequestLink("AppifySheets", "stacks", 14)).IsSuccess);
+        // Another task waits on a deploy of the stacks repository: a page of iam.ge says nothing about it.
+        var stacksWaiter = watch.Tasks.Create("Stacks: image tags", Maybe<Guid>.None, watch.Tasks.NewSession("s3", @"C:\repos\stacks")).Value;
+        var stacks13 = new PullRequestLink("AppifySheets", "stacks", 13);
+        Assert.True(watch.Tasks.AddPullRequest(stacksWaiter.Id, stacks13).IsSuccess);
+        var facts = new Dictionary<string, PullRequestArrival>
+        {
+            [Stacks.Key] = new(PullRequestState.Merged, false),
+            [stacks13.Key] = new(PullRequestState.Merged, false),
+        };
+        watch.Tasks.Arrived(Build, facts);
+        Assert.True(watch.Tasks.Ask(watch.Id, "Redeploy the portal stack", "s1", deploy: true).IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], "AppifySheets/iam.ge").IsSuccess);
+        watch.Pages[Page] = Body;
+        watch.GitHub[Portal.Key] = Holds;
+
+        watch.Start();
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var task = watch.Task;
+        Assert.Equal([Portal.Key], task.Deployed.Select(d => d.Key));
+        Assert.True(task.AwaitsDeploy);
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Not done yet: no deploy is reported for stacks #12.", StringComparison.Ordinal));
+        Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
+        // Nobody was woken: not this task, not the stacks task.
+        Assert.Empty(watch.Wakes);
+
+        // With the stacks pull request open instead (nothing of it can run), the same match finishes the task.
+        using var second = new Watch(Portal, Stacks);
+        second.Tasks.Arrived(Build, new Dictionary<string, PullRequestArrival> { [Stacks.Key] = new(PullRequestState.Open, false) });
+        Assert.True(second.Tasks.Ask(second.Id, "Redeploy the portal stack", "s1", deploy: true).IsSuccess);
+        Assert.True(second.Tasks.SetDeployRecipe(second.Id, [Page], "AppifySheets/iam.ge").IsSuccess);
+        second.Pages[Page] = Body;
+        second.GitHub[Portal.Key] = Holds;
+        second.Start();
+        second.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Equal(TaskStatus.Done, second.Task.Status);
+        Assert.Equal([Portal.Key], second.Task.Deployed.Select(d => d.Key));
+        Assert.Empty(second.Wakes);
+    }
+
+    [Fact]
+    public void Unreported_counts_merged_and_unknown_pull_requests_of_every_repository_but_deskbars()
+    {
+        var task = Work(Portal, Stacks, Ours) with { Deployed = [new DeployedPullRequest(Portal.Key, Now, "seen")] };
+        bool Own(PullRequestLink l) => l.Repo == "Deskbar";
+
+        Assert.Equal([Stacks], DeployRecipes.Unreported(task, new Dictionary<string, PullRequestArrival>(), Own));
+        Assert.Equal([Stacks], DeployRecipes.Unreported(task, new Dictionary<string, PullRequestArrival> { [Stacks.Key] = Holds }, Own));
+        Assert.Empty(DeployRecipes.Unreported(task, new Dictionary<string, PullRequestArrival> { [Stacks.Key] = StillOpen }, Own));
+        Assert.Empty(DeployRecipes.Unreported(task, new Dictionary<string, PullRequestArrival> { [Stacks.Key] = ClosedUnmerged }, Own));
+    }
+
+    // Review finding: a look that throws used to end the whole tick's Concat, so the recipes after it were skipped and its
+    // own failure never counted toward the hour. Each recipe's look now catches its own.
+    [Fact]
+    public void A_look_that_throws_is_that_recipes_failure_and_the_next_recipe_is_still_looked_at()
+    {
+        using var watch = new Watch();
+        var pr619 = new PullRequestLink("AppifySheets", "iam.ge", 619);
+        var other = watch.Tasks.Create("Portal: export", Maybe<Guid>.None, watch.Tasks.NewSession("s2", @"C:\repos\iam.ge")).Value;
+        Assert.True(watch.Tasks.AddPullRequest(other.Id, pr619).IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(other.Id, [Page2], Maybe<string>.None).IsSuccess);
+        watch.Pages[Page] = Body;
+        watch.Pages[Page2] = Body;
+        watch.Throws.Add(Portal.Key);
+        watch.GitHub[pr619.Key] = Holds;
+
+        watch.Start();
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        Assert.Equal(TaskStatus.Done, watch.Tasks.Board.Tasks.Single(t => t.Id == other.Id).Status);
+        Assert.True(watch.Task.HasLiveRecipe);
+        Assert.Contains(watch.Traced, line => line.Contains("the look threw: gh crashed", StringComparison.Ordinal));
+
+        // And its failures run toward the hour that drops it. The other task's match reported a deploy of iam.ge, which
+        // hinted this recipe into a look at minute 1, so its looks fall at 6, 11, ... 61: the drop comes at 61.
+        watch.Clock.AdvanceBy(TimeSpan.FromMinutes(61).Ticks);
+        Assert.Equal("the look threw: gh crashed", Assert.IsType<DeployRecipeState.Dropped>(watch.Task.DeployRecipe.Value.State).Reason);
+    }
+
+    // Review finding: a deploy hint that arrived while its recipe was being looked at was lost, since the look wrote its
+    // own start time over it. Hints are kept apart now and cleared only by a look that started after them.
+    [Fact]
+    public void A_deploy_hint_during_a_look_brings_another_look_on_the_next_tick()
+    {
+        using var watch = new Watch();
+        var pr619 = new PullRequestLink("AppifySheets", "iam.ge", 619);
+        var other = watch.Tasks.Create("Portal: export", Maybe<Guid>.None, watch.Tasks.NewSession("s2", @"C:\repos\iam.ge")).Value;
+        Assert.True(watch.Tasks.AddPullRequest(other.Id, pr619).IsSuccess);
+        watch.Tasks.Arrived(Build, new Dictionary<string, PullRequestArrival>
+        {
+            [Portal.Key] = new(PullRequestState.Merged, false),
+            [pr619.Key] = new(PullRequestState.Merged, false),
+        });
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).IsSuccess);
+        watch.GitHub[Portal.Key] = NotYetThere;
+        watch.Pages[Page] = Body;
+        // The other task reports its deploy while the look is out: from inside the page's read, which is after the look
+        // started and before its answer is heard. The look then ends with "not yet".
+        watch.OnRead = _ =>
+        {
+            watch.OnRead = null;
+            Assert.True(watch.Tasks.MarkDeployed(other.Id, "2026.11.29.15-0a1b2c3 in the logs").IsSuccess);
+        };
+
+        watch.Start();
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Single(watch.Read);
+        Assert.True(watch.Task.HasLiveRecipe);
+
+        // The hint still stands: the next tick looks again, well before five minutes.
+        watch.Pages[Page] = "2026.11.29.15-0a1b2c3";
+        watch.GitHub[Portal.Key] = Holds;
+        watch.Clock.AdvanceBy(TimeSpan.FromMinutes(1).Ticks);
+        Assert.Equal(2, watch.Read.Count);
+        Assert.Equal(TaskStatus.Done, watch.Task.Status);
+
+        // A hint answered by a look that started after it is cleared.
+        var hints = DeployRecipes.Hinted(ImmutableDictionary<RecipeKey, long>.Empty, watch.Tasks.Board, Guid.NewGuid(), ["appifysheets/iam.ge"], 5);
+        Assert.Empty(hints);
+        var key = new RecipeKey(Guid.NewGuid(), Now);
+        var one = ImmutableDictionary<RecipeKey, long>.Empty.Add(key, 5);
+        Assert.Single(DeployRecipes.Cleared(one, key, 4));
+        Assert.Empty(DeployRecipes.Cleared(one, key, 6));
+    }
+
     [Fact]
     public void Deskbars_own_repository_is_refused_once_the_running_build_is_known()
     {
@@ -685,9 +954,14 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Equal(ControlReply.Ok, pipe.Ran("task", "deploy-check", id.ToString()[..8], Page2, "--repo", "AppifySheets/iam.ge").ExitCode);
         Assert.Equal([Page2], pipe.Tasks.Board.Tasks.Single().DeployRecipe.Value.Urls);
         Assert.Contains("needs --session", pipe.Ran("task", "deploy-check", Page).Output);
+        Assert.Contains("needs --session", pipe.Ran("task", "deploy-check", $"{Page}\n{Page2}").Output);
         Assert.NotEqual(ControlReply.Ok, pipe.Ran("task", "deploy-check", "app.iam.ge/version", "--session", "s1").ExitCode);
 
-        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments.StartsWith("deploy-check <url>", StringComparison.Ordinal));
-        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments.StartsWith("deploy-check <id>", StringComparison.Ordinal));
+        // The `-` form's stdin arrives as one word with the pages on lines of their own.
+        Assert.Equal(ControlReply.Ok, pipe.Ran("task", "deploy-check", $"{Page}?a=1&b=2\n{Page2}\n", "--session", "s1").ExitCode);
+        Assert.Equal([$"{Page}?a=1&b=2", Page2], pipe.Tasks.Board.Tasks.Single().DeployRecipe.Value.Urls);
+
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments.StartsWith("deploy-check -|<url>...", StringComparison.Ordinal));
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments.StartsWith("deploy-check <id> -|<url>...", StringComparison.Ordinal));
     }
 }
