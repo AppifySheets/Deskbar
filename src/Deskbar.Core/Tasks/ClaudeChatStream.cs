@@ -27,6 +27,9 @@ namespace Deskbar.Core.Tasks;
 //   * Claude's `task comment` is a shell step whose text sits in the command's input, which a step never shows; the board's
 //     comment is the bubble. The step itself is housekeeping and is dropped (next).
 //
+// A KEEP-WARM ROUND IS ONE SMALL LINE (task 86b48f4a): ClaudeChat turns its prompt into a KeptWarm marker and swallows
+// Claude's "OK", and Build folds rounds in a row into one line (FoldRounds), drawn dim and centred like the other markers.
+//
 // DESKBAR'S OWN HOUSEKEEPING STEPS ARE LEFT OUT (the owner's ruling, 2026-11-26): a call of the `deskbar.cmd task ...` shim
 // (ChatStep.Housekeeping). A run that holds only such steps is not drawn at all; a run with other steps keeps them and its
 // Id, so the page matches it with the one it drew before.
@@ -89,8 +92,28 @@ public static class ClaudeChatStream
         }
         for (; next < ordered.Count; next++) entries.Add(new StreamEntry(ordered[next].Key, ordered[next].At, null));
 
-        return new StreamView(entries, earlier);
+        return new StreamView(FoldRounds(entries), earlier);
     }
+
+    /// <summary>
+    /// KEEP-WARM ROUNDS IN A ROW ARE ONE LINE (task 86b48f4a, "let's hide them from deskbar chat; say ping received in small
+    /// text"). A task that waits a night gets a round about every fifty minutes, so six single lines would still crowd the
+    /// chat. Neighbouring KeptWarm markers on one local day fold into the LAST of them: its key and time (so the line sits
+    /// where the newest round came, and a new round simply replaces the line), the rounds counted, and the first one's time
+    /// kept in Since. Anything between two rounds (a comment, a message, a step) keeps them apart, and so does midnight, as
+    /// the page draws a day line there.
+    /// </summary>
+    internal static IReadOnlyList<StreamEntry> FoldRounds(IReadOnlyList<StreamEntry> entries) =>
+        entries.Aggregate(System.Collections.Immutable.ImmutableList<StreamEntry>.Empty, (kept, entry) =>
+            kept.Count > 0
+            && kept[^1].Item is ChatMarker { Kind: ChatMarkerKind.KeptWarm } before
+            && entry.Item is ChatMarker { Kind: ChatMarkerKind.KeptWarm } now
+            && kept[^1].At.ToLocalTime().Date == entry.At.ToLocalTime().Date
+                ? kept.SetItem(kept.Count - 1, entry with
+                {
+                    Item = now with { Rounds = before.Rounds + now.Rounds, Since = before.Since.HasValue ? before.Since : before.At },
+                })
+                : kept.Add(entry));
 
     // Each item with the moment it sorts by: its own time, else the previous item's, else the very start.
     static List<(DateTimeOffset Key, ChatItem Item)> KeyedByTime(IEnumerable<ChatItem> items)

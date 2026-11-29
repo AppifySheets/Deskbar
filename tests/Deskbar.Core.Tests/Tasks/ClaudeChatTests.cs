@@ -549,4 +549,75 @@ public class ClaudeChatTests
         var step = Assert.Single(OnlySteps(Assert.Single(ClaudeChat.Parse([Tool("h", "Bash", JsonSerializer.Serialize(new { command }))]))).Steps);
 
         Assert.False(step.Housekeeping);
-    }}
+    }
+
+    // ---- keep-warm rounds (task 86b48f4a) -----------------------------------------------------------------------------
+
+    static readonly string RoundMessage = SessionBriefing.KeepWarm(Guid.Parse("2c3b4c5c-0000-0000-0000-000000000000"));
+
+    // A round handed over by a waiter: a task-notification line wrapping the Stop hook's text (the measured shape).
+    static string NotifiedRound(string uuid) =>
+        $$$"""{"type":"user","uuid":{{{J(uuid)}}},"timestamp":"2026-01-02T04:00:00Z","origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":{{{J("<task-notification>\n<summary>Deskbar</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": " + RoundMessage + "\n\n</system-reminder>")}}}}}""";
+
+    [Fact]
+    public void A_round_handed_over_by_a_waiter_is_one_marker_and_its_OK_is_not_shown()
+    {
+        var chat = ClaudeChat.Parse([Human("Fix it"), Said("Done, waiting on you", "m1"), NotifiedRound("k1"), Said("OK", "m2", "a-ok1")]);
+
+        Assert.Equal(["Fix it", "Done, waiting on you"], chat.Take(2).Select(i => Message(i).Text));
+        var marker = Assert.IsType<ChatMarker>(chat[2]);
+        Assert.Equal(ChatMarkerKind.KeptWarm, marker.Kind);
+        Assert.Equal("k1", marker.Id);
+        Assert.Equal(3, chat.Count);
+    }
+
+    [Fact]
+    public void A_round_delivered_by_a_resume_is_a_marker_too()
+    {
+        var chat = ClaudeChat.Parse([Human(RoundMessage, "k2"), Said("OK", "m2", "a-ok2")]);
+
+        Assert.Equal(ChatMarkerKind.KeptWarm, Assert.IsType<ChatMarker>(Assert.Single(chat)).Kind);
+    }
+
+    // The next prompt ends the round, and a step result or a meta note inside it does not.
+    [Fact]
+    public void The_reply_to_the_next_prompt_is_shown_again()
+    {
+        const string meta = """{"type":"user","uuid":"meta1","isMeta":true,"message":{"role":"user","content":"a note of Claude Code's own"}}""";
+        var chat = ClaudeChat.Parse([NotifiedRound("k1"), meta, Said("OK", "m2", "a-ok"), Human("Next please"), Said("On it", "m3")]);
+
+        Assert.IsType<ChatMarker>(chat[0]);
+        Assert.Equal(["Next please", "On it"], chat.Skip(1).Select(i => Message(i).Text));
+    }
+
+    // A round's OK written again further down (see Lane.Seen) is still not shown.
+    [Fact]
+    public void A_swallowed_OK_written_again_later_stays_hidden()
+    {
+        var chat = ClaudeChat.Parse([NotifiedRound("k1"), Said("OK", "m2", "a-ok"), Human("Next"), Said("OK", "m2", "a-ok")]);
+
+        Assert.Equal(["Next"], chat.OfType<ChatMessage>().Select(m => m.Text));
+    }
+
+    // A prompt that carries a comment as well as the round is work, so Claude's answer to it is shown.
+    [Fact]
+    public void A_round_joined_by_other_work_is_not_a_round()
+    {
+        // The opening SessionBriefing.Commented writes (UserCommentOpening, private there), as the inbox joins the two.
+        var both = RoundMessage + "\n\nDeskbar: the user commented on your task 2c3b4c5c: please look again";
+        var chat = ClaudeChat.Parse([Human(both, "k3"), Said("Looking again", "m4")]);
+
+        Assert.DoesNotContain(chat, item => item is ChatMarker);
+        Assert.Equal("Looking again", Message(chat[^1]).Text);
+    }
+
+    // An API error during a round still says why the session stopped.
+    [Fact]
+    public void An_api_error_in_a_round_is_still_shown()
+    {
+        const string error = """{"type":"assistant","uuid":"e1","isApiErrorMessage":true,"message":{"id":"m5","model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}]}}""";
+        var chat = ClaudeChat.Parse([NotifiedRound("k1"), error]);
+
+        Assert.True(Message(chat[^1]).IsError);
+    }
+}

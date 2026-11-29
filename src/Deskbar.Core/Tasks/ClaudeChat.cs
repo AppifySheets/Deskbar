@@ -300,6 +300,7 @@ public static class ClaudeChat
                     case "user": AddUser(lane, root); break;
                     case "attachment": AddQueued(lane, root); break;
                     case "system" when Str(root, "subtype") == "compact_boundary":
+                        lane.EndRound();
                         lane.AddItem(new ChatMarker(IdOf(root, lane), ChatMarkerKind.Compacted, ClaudeTranscript.TimestampOf(root)));
                         break;
                 }
@@ -361,7 +362,23 @@ public static class ClaudeChat
                     if (block.ValueKind == JsonValueKind.Object && Str(block, "type") == "tool_result" && Str(block, "tool_use_id") is { } toolId)
                         lane.Finish(toolId, failed: ClaudeTranscript.IsTrue(block, "is_error"));
 
+            // A KEEP-WARM ROUND (task 86b48f4a, the round itself task c7626c04): Deskbar's prompt asking for the single
+            // word OK, delivered by a waiter (a task-notification line wrapping the Stop hook's text) or by a resume (a
+            // human prompt). It becomes one small KeptWarm marker, and Claude's "OK" after it is swallowed (Lane.InRound),
+            // so the chat no longer fills with OK bubbles every fifty minutes. Taken before every origin rule, because the
+            // two shapes have different origins. A prompt that carries other work too is not a round (OnlyKeepWarm).
+            // A compaction's summary or a note of Claude Code's own may quote the message; those are never a round.
+            if (!ClaudeTranscript.IsTrue(root, "isMeta") && !ClaudeTranscript.IsTrue(root, "isCompactSummary")
+                && PromptText(content) is { } prompt && SessionBriefing.OnlyKeepWarm(prompt))
+            {
+                lane.AddRound(IdOf(root, lane), ClaudeTranscript.TimestampOf(root));
+                return;
+            }
+
             var origin = root.TryGetProperty("origin", out var o) ? o : default;
+            // Any other prompt (the owner, another session, a task-notification) ends a round; a tool's result and
+            // Claude Code's own isMeta notes do not, as they are part of the turn and not a new one.
+            if (!ClaudeTranscript.IsTrue(root, "isMeta") && !OnlyToolResults(content)) lane.EndRound();
             // Another session's message is written isMeta (see the file's comment), so it is taken before that rule.
             if (IsPeer(origin))
             {
@@ -373,6 +390,25 @@ public static class ClaudeChat
             AddHumanText(lane, IdOf(root, lane), content, ClaudeTranscript.TimestampOf(root));
         }
 
+        // A user line's words: the string, or its text blocks joined. Null when it has none (only tool results, images).
+        static string? PromptText(JsonElement content) =>
+            content.ValueKind switch
+            {
+                JsonValueKind.String => content.GetString(),
+                JsonValueKind.Array => content.EnumerateArray()
+                    .Where(block => block.ValueKind == JsonValueKind.Object && Str(block, "type") == "text")
+                    .Select(block => Str(block, "text"))
+                    .Where(text => text is not null)
+                    .ToList() is { Count: > 0 } texts ? string.Join("\n", texts) : null,
+                _ => null,
+            };
+
+        // A user line that only carries tool results: the outcome of a step, not a new prompt.
+        static bool OnlyToolResults(JsonElement content) =>
+            content.ValueKind == JsonValueKind.Array
+            && content.EnumerateArray().Any()
+            && content.EnumerateArray().All(block => block.ValueKind == JsonValueKind.Object && Str(block, "type") == "tool_result");
+
         // A prompt typed while Claude was busy, or another session's message that arrived mid-turn (see the file's
         // comment): the only trace of either is the queued_command.
         static void AddQueued(Lane lane, JsonElement root)
@@ -381,6 +417,8 @@ public static class ClaudeChat
             if (Str(attachment, "type") != "queued_command" || Str(attachment, "commandMode") != "prompt") return;
             if (!attachment.TryGetProperty("prompt", out var prompt)) return;
             var origin = attachment.TryGetProperty("origin", out var o) ? o : default;
+            // A queued prompt is a new turn's words, so a keep-warm round (were one ever under way) is over.
+            if (IsPeer(origin) || IsHuman(origin)) lane.EndRound();
             if (IsPeer(origin)) AddPeerText(lane, IdOf(root, lane), prompt, ClaudeTranscript.TimestampOf(root));
             else if (IsHuman(origin)) AddHumanText(lane, IdOf(root, lane), prompt, ClaudeTranscript.TimestampOf(root));
         }
@@ -524,9 +562,34 @@ public static class ClaudeChat
             Append(new Node { Item = new ChatMessage(id, ChatRole.Peer, Cut(text), 0, false, at) { From = from } });
         }
 
+        // A KEEP-WARM ROUND UNDER WAY (task 86b48f4a): set by AddRound, cleared by the next prompt that is not the round's.
+        // While it is set, Claude's text is its "OK" and is not drawn; an API error still is, since it says why a session
+        // stopped, and so is any step (a round uses no tools, so a step would be real work worth seeing).
+        bool inRound;
+
+        // The ids of the replies a round swallowed, so the same line written again later (see Seen) is not drawn then.
+        // One or two per round, and a round comes at most hourly, so the set stays tiny.
+        readonly HashSet<string> swallowed = new(StringComparer.Ordinal);
+
+        /// <summary>A keep-warm round's prompt: one KeptWarm marker, and the replies until the next prompt are swallowed.
+        /// A copy of a line already kept marks nothing again and starts no round.</summary>
+        public void AddRound(string id, Maybe<DateTimeOffset> at)
+        {
+            if (Seen(id)) return;
+            Append(new Node { Item = new ChatMarker(id, ChatMarkerKind.KeptWarm, at) });
+            inRound = true;
+        }
+
+        public void EndRound() => inRound = false;
+
         public void AddClaudeText(string id, string? messageId, string? text, bool isError, Maybe<DateTimeOffset> at)
         {
-            if (string.IsNullOrWhiteSpace(text) || Seen(id)) return;
+            if (string.IsNullOrWhiteSpace(text) || Seen(id) || swallowed.Contains(id)) return;
+            if (inRound && !isError)
+            {
+                swallowed.Add(id);
+                return;
+            }
             // Two adjacent text lines of one API message are one message (Claude's text in two blocks); text before and
             // after a tool use are two, because a run of steps sits between them.
             if (messageId is not null && nodes.Count > 0 && nodes[^1] is { MessageId: { } previous, Item: ChatMessage { Role: ChatRole.Claude } message } node && previous == messageId)
@@ -621,10 +684,19 @@ public sealed record ChatMessage(string Id, ChatRole Role, string Text, int Imag
 /// <summary>The steps Claude took between two messages, oldest first. The item's At is its first step's.</summary>
 public sealed record ChatSteps(string Id, IReadOnlyList<ChatStep> Steps, Maybe<DateTimeOffset> At) : ChatItem(Id, At);
 
-public enum ChatMarkerKind { Compacted, Interrupted }
+public enum ChatMarkerKind { Compacted, Interrupted, KeptWarm }
 
-/// <summary>A break in the chat: Claude Code compacted the conversation here, or the owner pressed Esc.</summary>
-public sealed record ChatMarker(string Id, ChatMarkerKind Kind, Maybe<DateTimeOffset> At) : ChatItem(Id, At);
+/// <summary>A break in the chat: Claude Code compacted the conversation here, the owner pressed Esc, or Deskbar kept the
+/// session's prompt cache warm (a keep-warm round, task 86b48f4a, whose prompt and "OK" are not drawn).</summary>
+public sealed record ChatMarker(string Id, ChatMarkerKind Kind, Maybe<DateTimeOffset> At) : ChatItem(Id, At)
+{
+    /// <summary>For KeptWarm: how many rounds in a row this one line stands for (ClaudeChatStream.Build folds a run of
+    /// them into its last). 1 for a single round and for every other kind.</summary>
+    public int Rounds { get; init; } = 1;
+
+    /// <summary>For KeptWarm folded from several rounds: when the first of them came. None for a single round.</summary>
+    public Maybe<DateTimeOffset> Since { get; init; }
+}
 
 public enum StepKind { Read, Edit, Write, Run, Search, Web, Subagent, Plan, Other }
 

@@ -44,6 +44,35 @@ public class ClaudeChatStreamTests
         Assert.Equal(0, view.Earlier);
     }
 
+    // ---- keep-warm rounds fold into one line (task 86b48f4a) ---------------------------------------------------------
+
+    static string Round(int at) => Human(SessionBriefing.KeepWarm(Guid.Parse("2c3b4c5c-0000-0000-0000-000000000000")), at);
+
+    [Fact]
+    public void Rounds_in_a_row_are_one_line_keyed_by_the_last_and_counting_them_all()
+    {
+        var view = ClaudeChatStream.Build(Chat(Said("waiting on you", 0), Round(3000), Said("OK", 3001), Round(6000), Said("OK", 6001), Round(9000), Said("OK", 9001)),
+            [], earlierCommentsFolded: false);
+
+        Assert.Equal(["waiting on you", "marker"], Texts(view));
+        var line = view.Entries[^1];
+        var marker = Assert.IsType<ChatMarker>(line.Item);
+        Assert.Equal("u-9000", line.Key);
+        Assert.Equal(3, marker.Rounds);
+        Assert.Equal(T0.AddSeconds(3000), marker.Since.Value);
+        Assert.Equal(T0.AddSeconds(9000), line.At);
+    }
+
+    [Fact]
+    public void A_comment_between_rounds_keeps_them_apart()
+    {
+        var view = ClaudeChatStream.Build(Chat(Round(3000), Said("OK", 3001), Round(6000), Said("OK", 6001)),
+            [new("c1", T0.AddSeconds(4000))], earlierCommentsFolded: false);
+
+        Assert.Equal(["marker", "comment:c1", "marker"], Texts(view));
+        Assert.All(view.Entries.Select(e => e.Item).OfType<ChatMarker>(), m => Assert.Equal(1, m.Rounds));
+    }
+
     [Fact]
     public void A_comment_wins_a_tie_and_one_after_the_last_item_goes_last()
     {
