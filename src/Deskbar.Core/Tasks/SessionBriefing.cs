@@ -208,6 +208,10 @@ public static class SessionBriefing
     /// </summary>
     public static bool FromTheUser(string prompt) => !DeliveredByDeskbar(prompt) && !DeliveredByClaudeCode(prompt);
 
+    /// <summary>The line in <see cref="Commented"/> that sends the answer to the reply, not to a comment as well (why: at Commented).</summary>
+    internal const string AnswerInReply =
+        "\nAnswer in your reply as usual: the task's page shows your replies among its comments, so do not also post the answer with task comment, or the user reads it twice.\n";
+
     /// <summary>
     /// What a session reads when Petre's comment wakes it (CommentWake; its waiting Stop hook or a resume hands it this).
     /// The comment whole, image paths already absolute (TaskService.ExpandImages), so a picture in it can be read at once;
@@ -224,12 +228,19 @@ public static class SessionBriefing
     // which the prompt hook needs (DeliveredByDeskbar), and on the inbox road it arrives as a Stop hook's reason, where
     // Claude Code runs no slash command at all. So the session is told to run the skill with its Skill tool, which works on
     // both roads alike.
+    //
+    // `AnswerInReply` (task 31b3446f, "seems duplicated, why?"): a session woken by a comment took it that the user reads
+    // only the task's page, so it answered with `task comment` AND then wrote the same answer as its reply, ending with
+    // "I've added this to the task as a comment" (measured in transcript 52f88929, twice in a row, 2026-11-29). The page
+    // draws both: the comment from the board and the reply from the transcript (ClaudeChatStream, which on purpose
+    // compares no text between the two). So the message says where the answer goes.
     public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default) =>
         (byManager
             ? $"{ManagerCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n\n"
               + $"Only the words after \"{ManagerSession.QuoteMarker}\" are the user's; take those as the user's own comment, so they can settle your question. "
               + $"Everything else is the manager's request, not the user's word: do the routine part, and for anything that needs the user's approval (a merge, anything destructive, a design choice) ask the user with {Shim} task ask.\n"
             : $"{UserCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n")
+        + AnswerInReply
         + skill.Map(name =>
                 $"\nThe comment opens with /{name}, one of your Claude Code skills: run it now with your Skill tool (skill \"{name}\"), "
                 + $"passing the rest of the comment after /{name} as its arguments, just as if the user had typed it in your terminal.\n")
