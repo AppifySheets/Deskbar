@@ -160,7 +160,7 @@ public class ManagerSessionTests
 
         Assert.Equal("--bg", args[0]);
         Assert.Equal("fable", args[args.IndexOf("--model") + 1]);
-        // Task 1dd62279: the manager compacts at 100K, the least claude takes, half a task session's 200K.
+        // Task 1dd62279: the manager compacts at 100K, the least claude takes; task sessions run to 400K (task bb2edec8).
         Assert.Equal("100000", args[args.IndexOf("--autocompact") + 1]);
         Assert.Contains("--strict-mcp-config", args);
         Assert.Equal("dontAsk", args[args.IndexOf("--permission-mode") + 1]);
