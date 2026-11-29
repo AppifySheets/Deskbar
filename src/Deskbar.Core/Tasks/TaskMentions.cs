@@ -22,8 +22,9 @@ namespace Deskbar.Core.Tasks;
 //     task's id, and with a few thousand tasks among four billion prefixes that is as good as never. An id matching
 //     two tasks, or none, stays the text it was.
 //
-// This only finds; the caller decides what a mention looks like and what a click does. Code spans, links and bare
-// addresses never reach here: MarkdownBlocks hands in only the plain text between its constructs.
+// This only finds; the caller decides what a mention looks like and what a click does. Links and bare addresses never
+// reach here: MarkdownBlocks hands in the plain text between its constructs, and a code span's text only to ask whether
+// the whole span is one task's id (task 82a48eb6: `30a1e404` in backticks is a link too, a longer span stays code).
 public static class TaskMentions
 {
     // A whole GUID first, so its first eight characters are not taken as a short id with the rest left over; then

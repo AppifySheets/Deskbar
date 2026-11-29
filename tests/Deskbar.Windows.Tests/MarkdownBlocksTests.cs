@@ -432,7 +432,8 @@ public class MarkdownBlocksTests
     });
 
     // Task 1789d0e3: a task named by its id in plain text is a link to it, its title on hover, its click the task's web
-    // link (which the opener reads as "open this task in its window"). In code, or with no lookup handed in, it stays text.
+    // link (which the opener reads as "open this task in its window"). In a longer code span, or with no lookup handed in,
+    // it stays text (a span holding only the id is the next test's).
     [Fact]
     public void A_task_id_the_board_knows_is_a_link_to_that_task() => StaThread.Run(() =>
     {
@@ -442,16 +443,47 @@ public class MarkdownBlocksTests
         var taskOf = Deskbar.Core.Tasks.TaskMentions.On(board);
         var opened = new List<Uri>();
 
-        var document = MarkdownBlocks.Render("Recipes (30a1e404), and in code `30a1e404`.", opened.Add, taskOf: taskOf);
+        var document = MarkdownBlocks.Render("Recipes (30a1e404), and in code `show 30a1e404`.", opened.Add, taskOf: taskOf);
         var link = Assert.Single(InlinesOf(document).OfType<Hyperlink>());
         Assert.Equal(MarkdownBlocks.TaskLinkTag, link.Tag);
         Assert.Equal("30a1e404", TextOf(link));
         Assert.Equal("Deploy recipes", link.ToolTip);
-        Assert.Equal("Recipes (30a1e404), and in code 30a1e404.", TextOf(document).Trim());
+        Assert.Equal("Recipes (30a1e404), and in code show 30a1e404.", TextOf(document).Trim());
         link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent, link));
         Assert.Equal(Deskbar.Core.Tasks.TaskLink.Web(id), Assert.Single(opened).OriginalString);
 
         Assert.Empty(InlinesOf(MarkdownBlocks.Render("Recipes (30a1e404)")).OfType<Hyperlink>());
         Assert.Single(MarkdownBlocks.InlinesOf("asks about 30a1e404", taskOf: taskOf).SelectMany(Deep).OfType<Hyperlink>());
+    });
+
+    // Task 82a48eb6: a manager reply listed tasks as `2fc63639` in backticks and none could be clicked. A code span that
+    // is only a known task's id is its link, drawn as a bare id is (no code font, no copy). A span with more in it, a
+    // command naming the id, stays code; so does an id the board does not know, and any span inside a link's text.
+    [Fact]
+    public void A_code_span_holding_only_a_task_id_is_a_link_to_that_task() => StaThread.Run(() =>
+    {
+        var id = Guid.Parse("30a1e404-aaaa-4bbb-8ccc-ddddeeeeffff");
+        var board = Deskbar.Core.Tasks.TaskBoard.Empty
+            .AddNote("Deploy recipes", CSharpFunctionalExtensions.Maybe<Guid>.None, DateTimeOffset.UnixEpoch, id).Value.Board;
+        var taskOf = Deskbar.Core.Tasks.TaskMentions.On(board);
+        var opened = new List<Uri>();
+
+        var document = MarkdownBlocks.Render("- `30a1e404` recipes: done as `30A1E404`.", opened.Add, taskOf: taskOf);
+        var links = InlinesOf(document).OfType<Hyperlink>().ToArray();
+        Assert.Equal(2, links.Length);
+        Assert.All(links, link => Assert.Equal(MarkdownBlocks.TaskLinkTag, link.Tag));
+        // The link's own runs, not a TextRange: at the start of a list item a TextRange takes the bullet marker too.
+        Assert.Equal(new[] { "30a1e404", "30A1E404" }, links.Select(link => string.Concat(link.Inlines.OfType<Run>().Select(run => run.Text))).ToArray());
+        Assert.Equal("Deploy recipes", links[0].ToolTip);
+        Assert.DoesNotContain(InlinesOf(document).OfType<Run>(), run => Equals(run.Tag, MarkdownBlocks.CodeTag));
+        links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent, links[0]));
+        Assert.Equal(Deskbar.Core.Tasks.TaskLink.Web(id), Assert.Single(opened).OriginalString);
+
+        // A command naming the id, an id no task has, and a span inside a link's text: code (or link text), no task link.
+        Assert.Empty(InlinesOf(MarkdownBlocks.Render("Run `deskbar task show 30a1e404` or `deadbeef`.", taskOf: taskOf)).OfType<Hyperlink>());
+        var inLink = InlinesOf(MarkdownBlocks.Render("[see `30a1e404`](https://example.com)", taskOf: taskOf)).ToArray();
+        var outer = Assert.Single(inLink.OfType<Hyperlink>());
+        Assert.NotEqual(MarkdownBlocks.TaskLinkTag, outer.Tag);
+        Assert.Contains(outer.Inlines.OfType<Run>(), run => Equals(run.Tag, MarkdownBlocks.CodeTag) && run.Text == "30a1e404");
     });
 }
