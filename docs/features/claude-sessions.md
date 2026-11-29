@@ -219,7 +219,7 @@ $ts = "$env:APPDATA\Deskbar\deskbar.cmd"
 & $ts task add "Wait for CI"
 ```
 
-The double-click, "Start Claude on this" and a thread's Open have script forms too. `task start` without `--folder` starts only where exactly one folder is known; with several it names them and starts nothing:
+The double-click, "Start Claude on this" and a thread's Open have script forms too. `task start` without `--folder` starts only where exactly one folder is known; with several it names them and starts nothing. Unlike the menu item, `task start` opens no window: it is mostly other sessions and the manager that run it, while you are busy with something else, so the session runs in the background, a failure lands in the task's thread, and **Open Claude** on the task's line (or `task open-session`) shows it when you want to watch:
 
 ```powershell
 & $ts task go <id>

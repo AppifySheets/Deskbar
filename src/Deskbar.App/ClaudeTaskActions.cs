@@ -44,20 +44,22 @@ namespace Deskbar.App;
 // (suppressApplicationTitle), so the same title finds the window again. A window launched a moment ago and not yet
 // shown counts as open for AttachPending, so a second click during wt's start does not launch a second attach.
 //
-// STARTING CLAUDE ON A TASK (Offer for the menus and the thread's button, Start for the pipe). A task with a running
-// session asks first ("rarely meant"). The folder is ClaudeStart.Folders: exactly one, it starts there; several or
-// none, a pick list at the pointer ends with "Choose a folder…". `claude --bg` runs off the UI thread; once the session
-// is found, its window opens as above. A failure goes into the task's thread in Claude's words, and an untrusted
-// folder offers a plain terminal running `claude` there, so Petre answers the trust prompt himself: Deskbar never
-// accepts trust for him.
+// STARTING CLAUDE ON A TASK (Offer for the menus and the thread's button, Start for them and, quiet, for the pipe). A
+// task with a running session asks first ("rarely meant"). The folder is ClaudeStart.Folders: exactly one, it starts
+// there; several or none, a pick list at the pointer ends with "Choose a folder…". `claude --bg` runs off the UI thread;
+// once the session is found, its window opens as above. A failure goes into the task's thread in Claude's words, and an
+// untrusted folder offers a plain terminal running `claude` there, so Petre answers the trust prompt himself: Deskbar
+// never accepts trust for him. The pipe's `task start` gets neither the window nor the offer (task 43833985): other
+// sessions and the manager run it while Petre works on something else, so it is a quiet start, failure in the thread.
 //
 // A START WITHOUT CLAUDE CODE (task 3641561d). When the start failed because no claude.exe can be found (the seam
 // ClaudeInstalled, asked once the failure is in), Petre is asked whether to install it, with the folder he chose named.
 // "Yes" opens a terminal there running Claude Code's official installer and then claude itself (ClaudeStart.InstallWindow,
 // InstallConsole), where he signs in and trusts the folder; after that, "Start Claude on this" works. Nothing is retried on
 // its own: a session cannot start before he has signed in, and a retry would only fail again with a second message. "No"
-// leaves the reason, with the way to install by hand, in the task's thread. The question is asked whichever way the start
-// came (a menu, the thread's button, the pipe's `task start`), as the trust question is.
+// leaves the reason, with the way to install by hand, in the task's thread. The question is asked whichever way a clicked
+// start came (a menu, the thread's button), as the trust question is. A quiet start, which is also what the pipe's
+// `task start` is since task 43833985, asks neither: nobody clicked, so its failure goes to the task's thread only.
 //
 // STOP CLAUDE AND CLOSE (task 37cd7081, StopAndClose). A task Claude is still working on (open, neither Done nor
 // waiting on Petre, a live session; task 3cdd0a52) refuses a plain close (TaskBoard.Close): closing ends no session, and a session left running on a closed task
@@ -146,7 +148,8 @@ public sealed class ClaudeTaskActions : IDisposable
     public TaskSessionCommands Commands => new(Go, Folders, (task, folder, model) => Start(task, folder, model), OpenSession)
     {
         StopAndClose = StopAndClose,
-        // A session's `task subtask` (task fa056b2f): the start nobody clicked for, with no window and no message.
+        // A session's `task subtask` (task fa056b2f) and the pipe's `task start` (task 43833985): the start nobody
+        // clicked for, with no window and no message.
         StartQuietly = (task, folder, model) => Start(task, folder, model, quiet: true),
     };
 
@@ -704,7 +707,8 @@ public sealed class ClaudeTaskActions : IDisposable
     /// found. Answers at once; what `claude` says comes later, into the task's thread when it fails.
     ///
     /// <paramref name="quiet"/> is the start nobody clicked for (task fa056b2f: a session's `task subtask` starts the
-    /// subtask's own session at once, RemoteControl.SessionSubtask). Petre is busy with something else, so it opens no
+    /// subtask's own session at once, RemoteControl.SessionSubtask; task 43833985: `task start` through the pipe, run by
+    /// other sessions and the manager, RemoteControl.TaskStart). Petre is busy with something else, so it opens no
     /// window on the session and shows no message: the session runs in the background, shows in the tasks panel's
     /// Claude block, and Open Claude on its line attaches to it. A failure goes to the task's thread only.
     ///

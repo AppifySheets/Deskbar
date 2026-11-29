@@ -121,8 +121,9 @@ public static class ControlUsage
                 "a markdown link to the task for a pull request, an issue or a comment; clicked, it opens the task in\n"
                 +"      Deskbar on a PC where Deskbar runs (https://deskbar.app/task#<id>, handed on to deskbar://)"),
             new("task", "start <id> [--folder <path>] [--model <model>]",
-                "start a background Claude session on the task, with the task as its first message, and open a window\n"
-                + "      on it; without --folder it starts where exactly one folder is known and otherwise names them;\n"
+                "start a background Claude session on the task, with the task as its first message; no window opens\n"
+                + "      (task open-session or Open Claude shows it), and a failure goes to the task's thread; without\n"
+                + "      --folder it starts where exactly one folder is known and otherwise names them;\n"
                 + "      --model names the model for this one session, otherwise it is the one claude-model holds"),
             new("task", "open-session <id> <session>",
                 "open one of the task's sessions (its full id or short id) as its thread's Open button does"),
