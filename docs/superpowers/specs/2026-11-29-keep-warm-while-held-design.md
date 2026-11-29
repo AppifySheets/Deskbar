@@ -68,13 +68,15 @@ A session is kept warm while all of these hold:
    round$  = context * read price + new * write price      (one keep-warm call)
    rounds  = ceil(expected wait / 50 minutes)
    reload$ = context * write price
-   keep warm while rounds * round$ < reload$
+   keep warm while rounds * round$ + growth$ < reload$
    ```
 
    The expected wait is the time to the window's reset while the pace is 0, and otherwise the queue position times the
    pace's average turn length. `new` is what the call writes: 15K for a session's first keep-warm (resume 1 of the
    probe) and 2K after (resume 2, with room to spare), until the trace lines below measure it. At Opus prices a 300K
-   session pays for itself up to about 13 rounds (11 hours); a 50K one for 3; under about 16K, never.
+   session pays for itself up to about 13 rounds (11 hours); a 50K one for 3; under about 16K, never. `growth$` is
+   what the rounds leave behind: each adds a prompt and an "OK" (about 150 tokens) that every later turn of the
+   session rereads. Small, but counted, as the pacing session pointed out.
 4. The model has not changed since its last call. A resume never passes `--model` (any flag forks it, and a different
    model misses the cache entirely).
 
@@ -89,21 +91,38 @@ Deskbar keep-warm: your prompt cache is being kept alive while Deskbar holds you
 OK. Do not use tools and do not continue your work; Deskbar resumes you when there is room.
 ```
 
-While a keep-warm call is in flight for a session id, the SessionStart and UserPromptSubmit hooks add no context for it,
-so each round adds a few hundred tokens to the conversation and not the task briefing again. When the Stop hook reports
-the reply, Deskbar runs `claude stop` on it, so the keep-warm never holds a process. If the resume came back under a new
+A keep-warm resume is a real turn and Deskbar's hooks run on it, so they must recognise it and stay out of its way.
+While a keep-warm call is in flight for a session id (and on any prompt carrying the marker):
+
+- SessionStart and UserPromptSubmit add no context, so a round adds a prompt and an "OK", not the task briefing again;
+- nothing is delivered: no inbox, no held delivery, no keeper continue message, and the Stop hook's waiter hands the
+  session nothing. Otherwise "reply OK" would turn into real work that never went through the pace, the same leak the
+  pacing design closes for the inbox;
+- the session is left out of `ClaudeRunning` and of `perBusy`'s busy count, by session id, so it takes no slot and does
+  not make one session's burn look cheaper.
+
+When the Stop hook reports the reply, Deskbar runs `claude stop` on it, so the keep-warm never holds a process. If the resume came back under a new
 id, the copy is claimed as `NoteCopy` already does, and the next round resumes the copy.
 
 Keep-warm calls are not turns: they take no slot, run one at a time through their own small queue, and do not change
-the task's status line, its "waiting" state, the stalled-ask clock or the keeper's grace. They are counted in the pace's
-`left` like an admitted reload, so the meter stays honest.
+the task's status line, its "waiting" state, the stalled-ask clock or the keeper's grace. Their cost comes off the
+pace's `left` like an admitted reload, so the meter stays honest.
 
 ### The budget
 
-A keep-warm call refused at the limit is wasted and the cache goes cold anyway, so they need room. They spend from the
-pacing design's 15% reserve, which is otherwise kept for Petre, with two limits:
+A keep-warm call refused at the limit is wasted and the cache goes cold anyway, so they need room. The pacing design's
+15% reserve is the one thing Deskbar's automatic work never touches, and it stays that way: Petre keeps all of it.
+Instead the keep-warm budget is set aside from `left` before the pace spends it,
 
-- at most 8% of the window on keep-warm calls per window. Thirty 300K sessions kept for five rounds cost about $14.50
+```
+left = 100 - reserve - warm set-aside - used - reloads admitted but not yet read
+```
+
+so the pace reaches 0 (the hold) that much earlier, and the set-aside is then spent on keep-warm calls during the hold.
+The set-aside is the projected cost of keeping today's candidates warm to the reset, recomputed with the pace, with two
+limits:
+
+- at most 8% of the window per window. Thirty 300K sessions kept for five rounds cost about $14.50
   (about 8%, at the $1.84 a percent measured this morning) and save about $72 (39%) at the reset. When the budget
   cannot cover every candidate, Deskbar drops the one with the worst `reload$ / (rounds * round$)` first;
 - none once the five-hour window is at 97% or more, so Petre's own last turns are never refused because of them.
@@ -128,15 +147,18 @@ for sessions that went cold anyway (the PC off over a reset, a wait too long to 
 ## What it cannot do
 
 - Nothing for a PC that is off or asleep over the reset: no calls can be made.
-- Nothing once the limit is already hit (every call is refused), which is why it rides on the pace's reserve rather than
-  reacting to a limit error.
+- Nothing once the limit is already hit (every call is refused), which is why it rides on a set-aside planned ahead
+  rather than reacting to a limit error.
 - Nothing for the weekly limit; it spends a little of it.
 
 ## What is my call
 
 1. It is a step of the pacing work, after its step 4, not a second switch: the pause is the pace's hold.
 2. Only sessions with work held for them are kept warm, never ones waiting on Petre.
-3. The budget comes out of the reserve, capped at 8% and stopped at 97%.
+3. The budget is set aside from `left`, not taken from Petre's reserve, capped at 8% and stopped at 97%. The cost: on
+   a busy window Deskbar's own work stops up to 8 points sooner, to save up to about 39% of the next window. The other
+   way, spending from the reserve, keeps working time but leaves Petre as little as 7% of his own room; that is his
+   choice to make, not a side effect, so the default is the set-aside.
 4. Deskbar stops the session after each keep-warm reply, so nothing stays resident.
 
 ## The plan
