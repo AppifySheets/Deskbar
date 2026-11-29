@@ -685,7 +685,7 @@ public partial class TasksWindow
     // a parent with a dozen subtasks must not push the chat off the page.
     const int ShelfLines = 6;
 
-    // About one subtask link's height (12.5 DIP text, 1 DIP padding above and below), for the shelf's cap.
+    // One subtask link's height (its 20 DIP mark tile, task 35bdee23, and 1 DIP padding above and below), for the shelf's cap.
     const double ShelfLineHeight = 22;
 
     // THE REFUSAL, AT THE TOP (task 2106492b; Petre, on a finished parent's page after "Close task": "can't close because
@@ -728,7 +728,7 @@ public partial class TasksWindow
     // trade: a parent's subtasks are part of what the task is, so the header now lists every one, always, and the body
     // no longer draws them (PageBody, and Thread on its page), so each shows once.
     //   * a caption, "N SUBTASKS", with how many are still open when some are closed;
-    //   * each subtask a "↳ title · status" link (OpenSubtaskLink) that opens its page, or in a task window its own
+    //   * each subtask a "[mark] title" link (OpenSubtaskLink, its Inbox mark's tile since task 35bdee23) that opens its page, or in a task window its own
     //     window; open ones first, closed ones after them, dimmed and struck through;
     //   * past ShelfLines of them the links scroll in a shelf of their own, so the docked header stays short.
     // Not under the description, as he put it: the description is the body's first part, which scrolls away with the
@@ -763,25 +763,73 @@ public partial class TasksWindow
     // status as two runs so the status sits right after the title, cut with an ellipsis (the full title in the tooltip,
     // with the subtask's status line under it when it has one). A closed subtask is dimmed and struck through, as a
     // closing line is: history, still a click away.
+    //
+    // THE MARK'S TILE IN FRONT (task 35bdee23; Petre, on a parent's page whose five subtasks read "↳ title · Waiting on
+    // you": "show chips for subtasks, as in the main inbox"). Each subtask leads with a small copy of the tile its own
+    // Inbox line wears (SubtaskTile: the "?" while it asks, the merge glyph, the spinner while Claude works, the tick when
+    // finished), from the mark the board works out the way the Inbox does (TasksBoard.InboxMarkOf). The tile says the
+    // state, so the "· Waiting on you" words after the title went: they cost the title its room and said less than the
+    // mark (a status of "In progress" cannot tell working from idle from gone quiet). The mark's words are the tile's tip,
+    // and the link's tip as well. A view with no mark (a SubtaskView built without one) keeps the "↳" and the words.
+    //
+    // ACROSS THE SHELF, NOT CENTRED (the same screenshot: every line started at a different x). InboxButton's FlatButton
+    // template centres its content and ignores HorizontalContentAlignment, so each link sat in the middle of the shelf by
+    // its own width, a short one far to the right. LinkButton is that template with the content stretched, as ParentBand
+    // uses; its hover fills the button's background, transparent here, so the inner face needs no hover of its own.
     Button OpenSubtaskLink(SubtaskView sub)
     {
         var closed = sub.Status == TaskStatus.Closed;
-        var arrow = Text("↳", 12.5, InboxLook.Ink3, margin: new Thickness(0, 0, 6, 0));
+        FrameworkElement lead = sub.Mark is { } mark
+            ? SubtaskTile(mark, closed)
+            : Text("↳", 12.5, InboxLook.Ink3, margin: new Thickness(0, 0, 6, 0));
         var title = Text("", 12.5, closed ? InboxLook.Ink3 : InboxLook.Ink, FontWeights.SemiBold);
         title.Inlines.Add(new Run(sub.Title) { TextDecorations = closed ? TextDecorations.Strikethrough : null });
-        title.Inlines.Add(new Run("  · " + TaskViews.StatusName(sub.Status)) { FontSize = 12, FontWeight = FontWeights.Normal, Foreground = InboxLook.Ink3 });
+        if (sub.Mark is null)
+            title.Inlines.Add(new Run("  · " + TaskViews.StatusName(sub.Status)) { FontSize = 12, FontWeight = FontWeights.Normal, Foreground = InboxLook.Ink3 });
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        DockPanel.SetDock(arrow, Dock.Left);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(lead, Dock.Left);
         var parts = new DockPanel { LastChildFill = true };
-        parts.Children.Add(arrow);
+        parts.Children.Add(lead);
         parts.Children.Add(title);
         // Named "Subtask <title>", as the thread's subtask entries and lines are, so it reads the same to a screen reader.
         var link = InboxButton(parts, $"Subtask {sub.Title}", () => OpenSubtaskPage(sub.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+        link.Template = (ControlTemplate)FindResource("LinkButton");
         link.Tag = OpenSubtaskLinkTag;
         link.HorizontalAlignment = HorizontalAlignment.Stretch;
         link.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        link.ToolTip = $"Open the subtask: {sub.Title}" + (sub.StatusLine is { Length: > 0 } status ? $"\n{status}" : "");
+        if (sub.Mark is { } state) AutomationProperties.SetItemStatus(link, InboxMarks.WordsOf(state));
+        link.ToolTip = $"Open the subtask: {sub.Title}"
+            + (sub.Mark is { } words ? $"\n{InboxMarks.WordsOf(words)}" : "")
+            + (sub.StatusLine is { Length: > 0 } status ? $"\n{status}" : "");
         return link;
+    }
+
+    internal const string SubtaskTileTag = "page-subtask-tile";
+
+    // A subtask's mark as a small tile (task 35bdee23): the Inbox line's MarkTile at a little over half its size, 20 DIP
+    // with a 12 DIP icon, the same raised fill, glyph and ink, and the spinner turning while Claude works, as the line's does.
+    // Only a picture: the link around it opens the subtask's page, so the tile has none of MarkTile's close or recheck
+    // clicks (a click that closed a subtask from its parent's header would be too easy to make by mistake). 20 DIP and
+    // the link's 1 DIP padding above and below keep a line at the shelf's ShelfLineHeight. A closed subtask's tile is dimmed with its struck-through title.
+    static Border SubtaskTile(InboxMark mark, bool closed)
+    {
+        var icon = InboxMarks.Icon(InboxMarks.IconOf(mark), 12, InboxMarks.InkOf(mark), InboxLook.Raised, turning: mark == InboxMark.Working);
+        var tile = new Border
+        {
+            Tag = SubtaskTileTag,
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(6),
+            Background = InboxLook.Raised,
+            Margin = new Thickness(0, 0, 7, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = closed ? 0.6 : 1,
+            ToolTip = InboxMarks.WordsOf(mark),
+            Child = Centred(icon),
+        };
+        AutomationProperties.SetName(tile, InboxMarks.WordsOf(mark));
+        return tile;
     }
 
     // A pull request's link, opened the way a link in the task's text is (TasksBoard.OpenLink: the task's workspace first).

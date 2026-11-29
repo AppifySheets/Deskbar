@@ -1112,6 +1112,36 @@ public partial class TasksBoardTests
         Assert.Equal(second, t.Window.InboxPageShown);
     });
 
+    // Task 35bdee23 (Petre, on a parent's page whose subtasks read "↳ title · Waiting on you": "show chips for subtasks,
+    // as in the main inbox"). Each subtask in the page's header leads with the tile of the mark its own Inbox line wears,
+    // worked out the way the Inbox works it out: the "?" for one that asks, the note's box for a note, closed for a closed
+    // one. The tile replaces the status words after the title, and the link names the mark for a screen reader.
+    [Fact]
+    public void A_parents_page_shows_each_subtasks_inbox_mark_in_front_of_it() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Check the lab data", t.Gepha, Session("s1")).Value.Id;
+        var asking = t.Tasks.Create("Parse the new layouts", t.Gepha, Session("s2")).Value.Id;
+        var note = t.Tasks.AddNote("File papers with no lab", t.Gepha).Value.Id;
+        var gone = t.Tasks.AddNote("Old probe", t.Gepha).Value.Id;
+        new[] { asking, note, gone }.ToList().ForEach(c => Assert.True(t.Tasks.SetParent(c, Maybe.From(parent)).IsSuccess));
+        t.Tasks.Ask(asking, "Which reference range wins?");
+        Assert.True(t.Tasks.Close(gone).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.ShowTask(parent);
+        Assert.Equal(parent, t.Window.InboxPageShown);
+
+        var links = Inside(t.Window.InboxPageContent!).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)).ToList();
+        string TileOf(Button link) => AutomationProperties.GetName(Inside(link).OfType<Border>().Single(b => Equals(b.Tag, TasksWindow.SubtaskTileTag)));
+        Assert.Equal(["Asks you", "A note", "Closed"],
+            new[] { "Subtask Parse the new layouts", "Subtask File papers with no lab", "Subtask Old probe" }
+                .Select(name => TileOf(links.Single(l => AutomationProperties.GetName(l) == name))));
+        Assert.Equal("Asks you", AutomationProperties.GetItemStatus(links.Single(l => AutomationProperties.GetName(l) == "Subtask Parse the new layouts")));
+        // No status words after a title any more: the tile says the state.
+        Assert.DoesNotContain(links.SelectMany(l => Inside(l).OfType<TextBlock>()), b => b.Text.Contains("· Waiting on you") || b.Text.Contains("· Backlog"));
+    });
+
     // Past six subtasks the shelf scrolls them in a box of its own, so the docked header cannot push the chat off the page.
     [Fact]
     public void A_parent_with_many_subtasks_scrolls_them_in_the_header() => StaThread.Run(() =>

@@ -741,7 +741,8 @@ public partial class TasksWindow : Window
     // The subtasks a page lists at its top (task f44b6ce4, PageSubtasks) come first, so a subtask renamed, moved on or
     // closed redraws it.
     static string SubtasksSignature(TaskRowView r) =>
-        string.Join('\u0004', r.PageSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}")) + "\u0005" +
+        // The mark too (task 35bdee23): a subtask that starts working or asks redraws its tile on the parent's page.
+        string.Join('\u0004', r.PageSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}{c.Mark}")) + "\u0005" +
         string.Join('\u0004', r.Subtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}{c.HasLine}{c.Closing}{c.TickTip}{c.Quadrant}" + (c.Row is { } open ? "{" + ListRowSignature(open) + "}" : "")));
 
     static string PlaceSignature(TaskPlaceChoice place) => $"{place.Workspace}{place.Name}{(place.Colour as SolidColorBrush)?.Color}";
