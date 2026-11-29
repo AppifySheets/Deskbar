@@ -646,11 +646,12 @@ public sealed class ManagerActions : IDisposable
             .SelectMany(_ => olds.Select(agent => Gone(agent.SessionId, RestoreChecks)).Concat().All(gone => gone))
             .SelectMany(allGone => !allGone
                 ? Observable.Return(Result.Failure("The old manager is still running after its stop, so no new one was started. Try again in a moment."))
-                : Observable.Defer(() =>
+                // The new manager runs the overview as its first turn: recorded in the wake ledger as the click's start is.
+                : Issued(WakeReason.UserStart, () => Observable.Defer(() =>
                     {
                         if (old is not null) inbox?.Retire(old);
                         return Started(day, keepMessages: false);
-                    })
+                    }))
                     .Select(found => found.IsSuccess ? Result.Success() : Result.Failure(found.Error)));
 
     /// <summary>The refusal of Compact and Clear while a click, a wake, a message or a compaction holds the manager.</summary>
