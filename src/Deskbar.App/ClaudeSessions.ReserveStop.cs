@@ -36,7 +36,11 @@ public sealed partial class ClaudeSessions
     void ReserveStopTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
     {
         var decision = CurrentPace();
-        var inReserve = decision.Mode is PaceMode.Reserve or PaceMode.WeekReserve;
+        // The reserve is asked with the usage watch's hold left out (UsagePace.Reserve): a hold makes the pace's own mode
+        // Held, and the stop must still fire when the window passes the line during a burst. A stop's note quotes the
+        // reserve's reason, not the hold's.
+        var reserve = UsagePace.Reserve(PaceInputNow());
+        var inReserve = reserve.HasValue;
         var usage = manager.State.Usage;
         // The current five-hour window began five hours before its reset; past the reset the next window's reset is not
         // known yet, so it began at most five hours ago.
@@ -62,7 +66,7 @@ public sealed partial class ClaudeSessions
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
         ReserveStop.Plan(inReserve, ReserveStop.MayCarryOn(decision.Pace, decision.Left), windowStart, candidates, reserveStopping.Union(reserveStopped.Keys))
             .ToList()
-            .ForEach(step => TakeReserveStep(step, listed, decision, usage, now));
+            .ForEach(step => TakeReserveStep(step, listed, reserve.GetValueOrDefault(decision), usage, now));
         // A session whose task no longer carries the carry-on line is forgotten.
         carriedOn = carriedOn
             .Where(pair => tasks.Board.Tasks.Any(task => task.IsOpen && task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)

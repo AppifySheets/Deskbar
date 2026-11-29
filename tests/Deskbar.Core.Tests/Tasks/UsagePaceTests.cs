@@ -181,6 +181,30 @@ public class UsagePaceTests
         Assert.Equal("fast burn", pace.Why);
     }
 
+    // The reserve stop (task 543e147b) asks the reserve's question with the hold left out: a burst trips the alarm first,
+    // then passes 85%, and the stop must still fire (found by the usage watch's session).
+    [Fact]
+    public void The_reserve_is_seen_while_a_hold_is_on()
+    {
+        var input = Input(Read(90), hold: "fast burn");
+
+        Assert.Equal(PaceMode.Held, UsagePace.Target(input).Mode);
+        Assert.Equal(PaceMode.Reserve, UsagePace.Reserve(input).Value.Mode);
+    }
+
+    // "i want 85 to hold either way": pacing off does not turn the reserve off.
+    [Fact]
+    public void The_reserve_is_seen_with_pacing_off() =>
+        Assert.Equal(PaceMode.Reserve, UsagePace.Reserve(Input(Read(90), settings: Five with { On = false })).Value.Mode);
+
+    [Fact]
+    public void Below_the_line_there_is_no_reserve_hold_or_not() =>
+        Assert.True(UsagePace.Reserve(Input(Read(60), hold: "fast burn")).HasNoValue);
+
+    [Fact]
+    public void The_weekly_reserve_counts_too() =>
+        Assert.Equal(PaceMode.WeekReserve, UsagePace.Reserve(Input(Read(20, weekPercent: 95))).Value.Mode);
+
     // --- the guards --------------------------------------------------------------------------------------------------
 
     // Down at once, up by one a minute.

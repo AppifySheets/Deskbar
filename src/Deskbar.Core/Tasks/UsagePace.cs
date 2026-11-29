@@ -168,6 +168,19 @@ public static class UsagePace
     static PaceDecision Changed(Maybe<PaceDecision> before, PaceDecision next) =>
         before.HasValue && before.Value.Pace == next.Pace ? next with { ChangedAt = before.Value.ChangedAt } : next;
 
+    /// <summary>
+    /// The decision when the window is inside a reserve (Reserve or WeekReserve), none otherwise, WHATEVER THE USAGE WATCH'S
+    /// HOLD SAYS. Target checks the hold first, so while the hold is on the pace's own mode is Held even past 85%, and the
+    /// reserve stop (ReserveStop, task 543e147b) would miss the very burst it exists for (found by the usage watch's
+    /// session). The bar still says "held" with the alarm's reason; this only asks the reserve's question. Pacing turned
+    /// off does not turn the reserve off either: Petre, "i want 85 to hold either way".
+    /// </summary>
+    public static Maybe<PaceDecision> Reserve(PaceInput input) =>
+        Target(input with { Hold = Maybe<string>.None, Settings = input.Settings with { On = true } })
+            is { Mode: PaceMode.Reserve or PaceMode.WeekReserve } inside
+            ? Maybe.From(inside)
+            : Maybe<PaceDecision>.None;
+
     /// <summary>What the sum says, before the guards (see the header). ChangedAt is <c>At</c>.</summary>
     public static PaceDecision Target(PaceInput input)
     {

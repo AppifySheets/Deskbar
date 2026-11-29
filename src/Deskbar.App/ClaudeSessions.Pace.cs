@@ -42,10 +42,13 @@ public sealed partial class ClaudeSessions
     Maybe<PaceDecision> pace = Maybe<PaceDecision>.None;
 
     /// <summary>The pace now (UsagePace.Next over the decision before). Called on the UI thread.</summary>
+    // What the pace is worked out from now; the reserve stop (ClaudeSessions.ReserveStop.cs) reads the same input.
+    PaceInput PaceInputNow() =>
+        new(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings, KeepWarmSetAside(), PaceHold());
+
     public PaceDecision CurrentPace()
     {
-        var next = UsagePace.Next(pace, new PaceInput(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings,
-            KeepWarmSetAside(), PaceHold()));
+        var next = UsagePace.Next(pace, PaceInputNow());
         if (pace.HasNoValue || pace.Value.Pace != next.Pace || pace.Value.Mode != next.Mode)
             trace?.Invoke(UsagePace.TraceLine(next));
         pace = next;
