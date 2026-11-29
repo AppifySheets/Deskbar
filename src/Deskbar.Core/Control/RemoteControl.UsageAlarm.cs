@@ -9,9 +9,13 @@ namespace Deskbar.Core.Control;
 //
 //   usage-alarm                                  every signal now: its value, what it trips at, whether it is tripped
 //   usage-alarm <signal> <value>|off|default     one signal's threshold (AppState.UsageAlarm)
-//   usage-alarm test <signal>                    a trip by hand, handed to the usage investigator like a real one
+//   usage-alarm test <signal>                    a trip by hand, handed to the usage investigator like a real one, and
+//                                                held on like a real one when it is a hold signal
 //
-// The hold (section 3, `usage-hold off`) comes with the usage pacing design's step 3.
+// AND THE HOLD'S (section 3; Core's UsageHold, ClaudeSessions.Alarm.cs runs it):
+//
+//   usage-hold                                   whether Deskbar's own work is held, and why
+//   usage-hold off                               let go of it now
 public sealed partial class RemoteControl
 {
     // The latest check, or, before the first sum after a start, the thresholds alone.
@@ -39,4 +43,12 @@ public sealed partial class RemoteControl
             .Match(
                 found => WithSessions(c => c.UsageAlarmTest(found).Match(said => Success(new { usageAlarm = said }), ControlReply.Fail)),
                 ControlReply.Fail);
+
+    // `usage-hold`: the hold's reason, or that nothing is held. Both are a success: "not held" is an answer, not a refusal.
+    ControlReply UsageHoldShow() =>
+        WithSessions(c => Success(new { usageHold = c.UsageHoldReason().GetValueOrDefault("not held: Deskbar's own work goes by the usage pace") }));
+
+    // `usage-hold off`: refused when nothing is held, so a caller learns its release did nothing.
+    ControlReply UsageHoldOff() =>
+        WithSessions(c => c.UsageHoldOff().Match(said => Success(new { usageHold = said }), ControlReply.Fail));
 }

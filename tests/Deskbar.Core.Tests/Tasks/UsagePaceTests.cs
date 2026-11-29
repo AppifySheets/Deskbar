@@ -232,5 +232,20 @@ public class UsagePaceTests
         Assert.Equal(line, UsagePace.WithPace(line, UsagePace.Target(Input(null)), 4, Zone));
     }
 
+    // The usage watch's hold reads "held", not "pace 0 of 5", and its reason is the tooltip's (usage watch section 3).
+    [Fact]
+    public void A_held_pace_says_held_with_the_reason_in_the_tooltip()
+    {
+        var line = new UsageLine("5h 44%", " · resets 18:00", "week 7%", "Claude usage.", UsageLevel.Calm);
+        var held = UsagePace.Target(Input(Read(20), Reckoned(null, 5), hold: Maybe.From("the usage alarm holds Deskbar's own work (fast-burn)")));
+
+        var shown = UsagePace.WithPace(line, held, 2, Zone);
+
+        Assert.Equal("5h 44% · resets 18:00 · held · 2 wait", shown.Left);
+        Assert.Contains("Held: the usage alarm holds Deskbar's own work (fast-burn).", shown.Tip);
+        Assert.Contains("2 starts and resumes wait for a slot.", shown.Tip);
+        Assert.DoesNotContain("pace 0", shown.Left);
+    }
+
     static (int, PaceMode) Shape(PaceDecision decision) => (decision.Pace, decision.Mode);
 }

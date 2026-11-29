@@ -967,4 +967,18 @@ public sealed record TaskSessionCommands(
     /// burst. An init property for the same reason as Transcript; the default refuses.
     /// </summary>
     public Func<UsageSignal, Result<string>> UsageAlarmTest { get; init; } = _ => Result.Failure<string>("The usage alarm is not available in this copy of Deskbar");
+
+    /// <summary>
+    /// The usage watch's hold (section 3 of the same design; Core's UsageHold, ClaudeSessions.HoldReason in the app): its
+    /// reason while fast burn, reload storm or early limit holds Deskbar's own work, none otherwise. Read when `usage-hold`
+    /// arrives. An init property for the same reason as Transcript; the default holds nothing.
+    /// </summary>
+    public Func<Maybe<string>> UsageHoldReason { get; init; } = () => Maybe<string>.None;
+
+    /// <summary>
+    /// `usage-hold off`: the hold ends now (ClaudeSessions.ReleaseHold in the app), refused when nothing is held. The
+    /// investigator runs it when Petre picks that option. An init property for the same reason as Transcript; the default
+    /// refuses.
+    /// </summary>
+    public Func<Result<string>> UsageHoldOff { get; init; } = () => Result.Failure<string>("The usage alarm is not available in this copy of Deskbar");
 }

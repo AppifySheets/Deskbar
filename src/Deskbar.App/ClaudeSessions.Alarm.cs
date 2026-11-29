@@ -22,8 +22,14 @@ namespace Deskbar.App;
 //   * The trace (when trace.on) gets a line with every signal's value whenever the tripped set changes, and every
 //     AlarmTraceEvery while sessions run, so the first weeks' numbers can be read back to move the thresholds.
 //
-// The hold (section 3) comes after the usage pacing design's step 3; it will read AlarmChecks for its signals
-// (UsageAlarm.HoldSignals).
+//
+// THE HOLD (section 3; when it starts and ends is Core's UsageHold). Each check hands its trips and checks to UsageHold.Next
+// right after Step: a trip of fast burn, reload storm or early limit starts or widens the hold, a hold signal still
+// tripped keeps it going. The pace reads it through PaceHold (the App sets PaceHold = HoldReason), so while it is in force
+// the pace is 0 and only Petre's own roads start work. It ends 30 minutes after no hold signal is tripped, checked
+// whenever anything asks (the pace asks on every gate, the bar on every redraw), so it needs no timer of its own, or at
+// once with `usage-hold off` (ReleaseHold). A trip made by hand with `usage-alarm test` holds too (HoldFor), so the hold
+// can be tried without a real burst. The trace gets a line when it starts, widens and ends.
 public sealed partial class ClaudeSessions
 {
     /// <summary>How often the alarm's values go to the trace while nothing changes.</summary>
@@ -32,6 +38,7 @@ public sealed partial class ClaudeSessions
     readonly Subject<UsageTrip> alarmTrips = new();
     IReadOnlySet<UsageSignal> alarmTripped = ImmutableHashSet<UsageSignal>.Empty;
     Maybe<DateTimeOffset> alarmTraced = Maybe<DateTimeOffset>.None;
+    Maybe<UsageHold> hold = Maybe<UsageHold>.None;
 
     /// <summary>
     /// The wake ledger's entries (WakeLog.Entries in the app), read on each check to tie calls to wakes. Set once by the
@@ -64,7 +71,57 @@ public sealed partial class ClaudeSessions
             trace?.Invoke(UsageAlarm.TraceLine(checks, trips));
             alarmTraced = now;
         }
+        Hold(trips, checks, now);
         trips.ToList().ForEach(alarmTrips.OnNext);
+    }
+
+    /// <summary>
+    /// The hold's reason while it is in force (UsageHold.Reason), none otherwise: what PaceHold hands the pace. Read on the
+    /// UI thread.
+    /// </summary>
+    public Maybe<string> HoldReason() => LiveHold(scheduler.Now).Map(h => h.Reason(TimeZoneInfo.Local));
+
+    /// <summary>
+    /// A trip made by hand (`usage-alarm test <signal>`) holds as a real one does when its signal is a hold signal, so
+    /// the hold can be tried without a real burst; any other signal leaves the hold as it is. Says what it did.
+    /// </summary>
+    public string HoldFor(UsageTrip trip)
+    {
+        Hold([trip], [], scheduler.Now);
+        return UsageHold.Holds(trip) ? $"Deskbar's own work is held until {hold.Value.EndsAt.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)}, or until usage-hold off" : "";
+    }
+
+    /// <summary>
+    /// `usage-hold off`: the hold ends now, whatever is still tripped. A signal that stays tripped does not hold again;
+    /// only a fresh trip does. Refused when nothing is held.
+    /// </summary>
+    public Result<string> ReleaseHold() =>
+        LiveHold(scheduler.Now)
+            .ToResult("Nothing is held: Deskbar's own work goes by the usage pace.")
+            .Tap(was =>
+            {
+                hold = Maybe<UsageHold>.None;
+                trace?.Invoke(UsageHold.TraceEnded(was, "let go with usage-hold off"));
+            })
+            .Map(was => $"Let go: Deskbar's own work goes by the usage pace again (it held for {string.Join(", ", was.Trips.Select(trip => trip.Signal))}).");
+
+    // The hold after this check, with a trace line when it starts or takes another signal.
+    void Hold(IReadOnlyList<UsageTrip> trips, IReadOnlyList<AlarmCheck> checks, DateTimeOffset now)
+    {
+        var before = LiveHold(now);
+        hold = UsageHold.Next(before, trips, checks, now);
+        if (hold.HasValue && before.Map(was => !was.Trips.SequenceEqual(hold.Value.Trips)).GetValueOrDefault(true))
+            trace?.Invoke(UsageHold.TraceStarted(hold.Value));
+    }
+
+    // The hold if it is still in force; one that has run out is dropped here, with its trace line.
+    Maybe<UsageHold> LiveHold(DateTimeOffset now)
+    {
+        var live = UsageHold.Live(hold, now);
+        if (hold.HasValue && live.HasNoValue)
+            trace?.Invoke(UsageHold.TraceEnded(hold.Value, $"no hold signal tripped for {UsageHold.QuietFor.TotalMinutes:0} minutes"));
+        hold = live;
+        return live;
     }
 
     // A session's calls since the alarm's look-back, each with the wake that started its turn, as the digest ties them

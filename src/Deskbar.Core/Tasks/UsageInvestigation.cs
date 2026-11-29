@@ -229,7 +229,7 @@ public static class UsageInvestigator
             "--allowedTools",
             ManagerSession.PicturesRule(projectsDir), ManagerSession.PicturesRule(ownFolder),
             .. new[] { "task show", "task cost", "task costs", "task family", "task comment", "task ask", "task status-line",
-                "task done", "task close", "task add", "usage alert" }.Select(verb => $"Bash({shim} {verb}:*)"),
+                "task done", "task close", "task add", "usage alert", "usage-hold" }.Select(verb => $"Bash({shim} {verb}:*)"),
             $"Bash({shim} usage)",
             "Bash(claude agents --json)",
             "--disallowedTools", .. ManagerSession.DisallowedTools,
@@ -266,19 +266,21 @@ public static class UsageInvestigator
             + "lines), never a whole file. For each, decide: did real work, reloaded and found nothing, looped, or was woken by a road that "
             + "should not have fired (a stall nudge to a session that was waiting on the usage limit, say). Timestamps tell more than sums.",
             $"   Also there: `{shim} usage` (the meter now), `{shim} task cost <id>`, `{shim} task costs`, `{shim} task family <id>`, "
-            + "`claude agents --json` (what runs now).",
+            + $"`claude agents --json` (what runs now), `{shim} usage-hold` (whether the alarm holds Deskbar's own work, and why).",
             "3. Then one of two endings:",
             $"   - Nothing abnormal (real work the user started, say): `{shim} task status-line \"<one-line finding>\" --session <id>`, "
             + $"then `{shim} task done --session <id>`. No alert.",
             $"   - Something abnormal (waste, a loop, a Deskbar road that fired when it should not, spend from elsewhere): `{shim} task ask - --session <id>` "
             + "with, on stdin, what you found in a few lines and at most three numbered options for the user, for example \"stop the session of "
-            + $"task X\" or \"add a task to fix the stall nudge\". Then `{shim} usage alert - --session <id>` with one short line on stdin: what "
+            + $"task X\" or \"add a task to fix the stall nudge\". While `usage-hold` says Deskbar's own work is held, one option is letting go "
+            + $"of the hold now (it lets go by itself 30 minutes after the burst ends). Then `{shim} usage alert - --session <id>` with one short line on stdin: what "
             + "you found and the points it spent. Deskbar wakes the manager with it so the user hears; it is accepted once.",
             "4. Then stop.",
             "",
             "Never stop, resume or message another session, change a setting, edit a file, touch git, or change any task but your own. When the "
             + $"user answers, do exactly what they chose if it is one of: stop the named session (`{shim} task close <id> --stop-claude`) or "
-            + $"add a backlog task with your findings (`{shim} task add - --session <id>`, the title on stdin). Anything else, hand back to them with task ask.",
+            + $"add a backlog task with your findings (`{shim} task add - --session <id>`, the title on stdin), or let go of the hold "
+            + $"(`{shim} usage-hold off`). Anything else, hand back to them with task ask.",
         });
     }
 }

@@ -241,6 +241,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("usage-alarm", []) => UsageAlarmShow(),
         ("usage-alarm", ["test", var signal]) => UsageAlarmTest(signal),
         ("usage-alarm", [var signal, var value]) => UsageAlarmSet(signal, value),
+        // The usage watch's hold (section 3, RemoteControl.UsageAlarm.cs): whether Deskbar's own work is held and why,
+        // and letting go of it.
+        ("usage-hold", []) => UsageHoldShow(),
+        ("usage-hold", ["off"]) => UsageHoldOff(),
 
         ("usage-pace", [var onOff]) => UsagePaceSetting(onOff),
         ("usage-reserve", []) => Success(DescribeUsagePace()),

@@ -133,6 +133,12 @@ Every 30 seconds while a Claude session works, when Deskbar works out your usage
 
 `deskbar.cmd usage-alarm` prints each sign's value now, its threshold and whether it is tripped. `deskbar.cmd usage-alarm fast-burn 20` changes a threshold, `off` turns a sign off, and `default` puts the threshold above back. `deskbar.cmd usage-alarm test runaway` trips a sign by hand, to see what the investigator does with it. The thresholds are first guesses; with tracing on, the trace log has every sign's value every five minutes and whenever one trips or clears, to move them by.
 
+#### The hold
+
+When `fast-burn`, `reload-storm` or `early-limit` trips, Deskbar holds its own work as well: the usage pace drops to 0, so nothing of Deskbar's own starts or resumes (queued starts, keep-going resumes, comment deliveries, the manager's event wakes). Your own starts, comments and clicks are not held, and a session that is already working is not stopped. The bar's usage line says "held", and its tooltip lists each sign that holds it, when it tripped and what it measured. The other three signs do not hold: `runaway` and `empty-wakes` are about one session, and `spent-elsewhere` is not this computer's doing.
+
+The hold ends by itself 30 minutes after no holding sign is tripped any more. `deskbar.cmd usage-hold` says whether it holds and why; `deskbar.cmd usage-hold off` lets go at once, and a sign that is still over its threshold then does not hold again until it drops back and trips anew. The investigator can offer letting go as one of its choices. Work that waited is not lost: it starts as soon as the pace allows. A restart forgets the hold, and a burst still going trips it again on the first sum. `usage-alarm test fast-burn` holds like a real trip, to try it.
+
 ## Recurring tasks
 
 A [recurring task](tasks.md#recurring-tasks) starts a fresh Claude session at each time it is due. Deskbar starts it in the background, in the task's folder, on Sonnet unless the repeat names another model, and it opens no window and takes no focus. The session reads the task, does the work, comments and marks the task done. About a minute after it goes idle Deskbar stops it, unless you have it open in a window, so finished runs do not pile up in `claude agents`.

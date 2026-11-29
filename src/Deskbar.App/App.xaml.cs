@@ -2100,8 +2100,19 @@ public partial class App : Application
                 // The usage alarm (usage watch step 1, ClaudeSessions.Alarm.cs): `usage-alarm` shows its latest check, and
                 // `usage-alarm test <signal>` hands a trip made now to the investigator, as a real trip goes.
                 UsageAlarmChecks = () => claudeSessions?.AlarmChecks ?? [],
-                UsageAlarmTest = signal => usageInvestigations?.Trip(Core.Tasks.UsageAlarm.Test(signal, DateTimeOffset.UtcNow))
-                    ?? Result.Failure<string>(ClaudeActionsNotReady),
+                // The trip holds Deskbar's own work first when its signal is a hold signal (usage watch section 3), so
+                // the hold can be tried without a real burst; the reply says both what the investigator did and the hold.
+                UsageAlarmTest = signal =>
+                {
+                    var trip = Core.Tasks.UsageAlarm.Test(signal, DateTimeOffset.UtcNow);
+                    var held = claudeSessions?.HoldFor(trip) ?? "";
+                    return (usageInvestigations?.Trip(trip) ?? Result.Failure<string>(ClaudeActionsNotReady))
+                        .Map(said => held.Length > 0 ? $"{said}; {held}" : said);
+                },
+                // The hold (ClaudeSessions.Alarm.cs): `usage-hold` says whether it is in force and why, `usage-hold off`
+                // lets go of it.
+                UsageHoldReason = () => claudeSessions?.HoldReason() ?? Maybe<string>.None,
+                UsageHoldOff = () => claudeSessions?.ReleaseHold() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // A session in the temp folder or a Claude job's tmp folder is a throwaway probe, offered no task and
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
@@ -2490,6 +2501,9 @@ public partial class App : Application
         // the cooldown and the day's cap and says what it decided. ObserveOn posts the hand-off to the dispatcher, so the
         // investigator never starts a session from inside the reckoning's own callback. Both live as long as the app.
         claudeSessions.WakeEntries = () => wakes!.Entries;
+        // The hold (section 3): while fast burn, reload storm or early limit holds, the pace is 0 for Deskbar's own work
+        // and its reason is the pace's "why", on the bar's tooltip and in `deskbar.cmd usage`.
+        claudeSessions.PaceHold = claudeSessions.HoldReason;
         claudeSessions.AlarmTrips
             .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
             .Subscribe(trip => usageInvestigations?.Trip(trip).Match(

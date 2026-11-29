@@ -237,14 +237,19 @@ public static class UsagePace
     {
         if (decision.Mode is PaceMode.Off or PaceMode.NoReading) return line;
         var wait = decision.Binds && waiting > 0 ? $" · {waiting} wait" : "";
+        var waits = waiting > 0 ? $"\n{waiting} {(waiting == 1 ? "start or resume waits" : "starts and resumes wait")} for a slot." : "";
+        // The usage watch's hold (section 3 of docs/superpowers/specs/2026-11-29-usage-watch-design.md): the line says
+        // "held" rather than "pace 0 of 5", which would read as a sum that came out at nothing, and the tooltip carries the
+        // hold's reason, every tripped signal with its summary and when it lets go (UsageHold.Reason).
+        if (decision.Mode == PaceMode.Held)
+            return line with { Rest = $"{line.Rest} · held{wait}", Tip = $"{line.Tip}\nHeld: {decision.Why}.{waits}" };
         var outAt = decision.RunsOutAt is { } at
             ? $" At this rate the window runs out at {TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}, before its reset."
             : "";
         return line with
         {
             Rest = $"{line.Rest} · pace {decision.Pace} of {decision.Max}{wait}",
-            Tip = $"{line.Tip}\nPace: {decision.Pace} of {decision.Max} sessions for Deskbar's own work, because {decision.Why}.{outAt}"
-                + (waiting > 0 ? $"\n{waiting} {(waiting == 1 ? "start or resume waits" : "starts and resumes wait")} for a slot." : ""),
+            Tip = $"{line.Tip}\nPace: {decision.Pace} of {decision.Max} sessions for Deskbar's own work, because {decision.Why}.{outAt}{waits}",
         };
     }
 
