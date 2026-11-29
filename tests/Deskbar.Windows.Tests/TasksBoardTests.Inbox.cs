@@ -1139,7 +1139,7 @@ public partial class TasksBoardTests
                 .Select(name => TileOf(links.Single(l => AutomationProperties.GetName(l) == name))));
         Assert.Equal("Asks you", AutomationProperties.GetItemStatus(links.Single(l => AutomationProperties.GetName(l) == "Subtask Parse the new layouts")));
         // No status words after a title any more: the tile says the state.
-        Assert.DoesNotContain(links.SelectMany(l => Inside(l).OfType<TextBlock>()), b => b.Text.Contains("· Waiting on you") || b.Text.Contains("· Backlog"));
+        Assert.DoesNotContain(links.SelectMany(l => Inside(l).OfType<TextBlock>()), b => b.Text.Contains("  · "));
     });
 
     // Past six subtasks the shelf scrolls them in a box of its own, so the docked header cannot push the chat off the page.
