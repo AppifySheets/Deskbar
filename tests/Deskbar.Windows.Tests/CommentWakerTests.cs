@@ -214,6 +214,62 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("your merge's runs finished", resumed[1].Message);
     }
 
+    // Task de3fbdb6 (2026-11-29 21:26): at the cap, the manager's own comment waits for a slot and the thread says so once,
+    // while one that opens with "The user says:" relays the user's words and resumes the session at once, as his would.
+    [Fact]
+    public void At_the_cap_the_managers_comment_is_held_with_a_line_and_a_relay_of_the_user_goes_at_once()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "PR 653 conflicts with main; rebase it.");
+
+        Assert.Empty(resumed);
+        Assert.Equal(1, waker.HeldCount);
+        Assert.Equal(CommentWaker.HeldLine("the manager's comment"),
+            Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "The user says: rebase your prs\n\nFrom the manager: PR 653 conflicts.");
+
+        Assert.Contains("rebase your prs", Assert.Single(resumed).Message);
+        Assert.Equal(WakeReason.ManagerRelay, Assert.Single(resumeReasons));
+        Assert.Equal(1, waker.HeldCount);
+        Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
+    }
+
+    // Review of task de3fbdb6: a relay skips the pace but not the usage limit's inbox rule (A5). A session stopped on a
+    // limit that has not reset gets it in its inbox, where the keeper's resume after the reset reads it.
+    [Fact]
+    public void A_relay_of_the_user_for_a_limit_held_session_waits_in_its_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        heldByLimit.Add("aaaaaaaa-1");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "The user says: rebase your prs");
+
+        Assert.Empty(resumed);
+        Assert.Contains("rebase your prs", InboxText("aaaaaaaa-1"));
+    }
+
+    // A quiet delivery (a watch nudge) held at the cap leaves no line, as it leaves none delivered or not.
+    [Fact]
+    public void A_held_watch_nudge_leaves_no_line_in_the_thread()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        Assert.Equal(1, waker.HeldCount);
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
+    }
+
     // THE LEAK THIS CLOSES (usage pacing step 3): an idle session with a live waiter reads its inbox at once and starts a
     // turn, so at the cap Deskbar's message waits in the waker instead, and the same news is held once. Once a slot frees
     // it goes into the inbox as before and counts as a wake.

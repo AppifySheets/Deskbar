@@ -231,6 +231,16 @@ public class ManagerSessionTests
     public void ClickResumeArguments_are_the_bare_resume_with_a_prompt() =>
         Assert.Equal(["--bg", "--resume", Id, "--", ManagerSession.ResumedMessage], ManagerSession.ClickResumeArguments(Id));
 
+    // Task de3fbdb6: only a comment that OPENS with the marker relays the user; a summary quoting him further down is the
+    // manager's own.
+    [Theory]
+    [InlineData("The user says: rebase your prs\n\nFrom the manager: PR 653 conflicts.", true)]
+    [InlineData("  \nThe user says: go", true)]
+    [InlineData("PR 653 conflicts. The user says: rebase it", false)]
+    [InlineData("the user says: lower case is not the marker", false)]
+    public void RelaysUser_is_true_only_for_a_comment_opening_with_the_marker(string markdown, bool relays) =>
+        Assert.Equal(relays, ManagerSession.RelaysUser(markdown));
+
     [Fact]
     public void Briefing_names_the_refused_verbs_and_the_quote_marker()
     {

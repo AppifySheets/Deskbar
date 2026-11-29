@@ -119,6 +119,16 @@ public static class ManagerSession
     // words from the manager's summary. The spec's "Petre says:" written for every user, since the text ships to them.
     public const string QuoteMarker = "The user says:";
 
+    // A MANAGER COMMENT THAT RELAYS THE USER (task de3fbdb6, the user: "manager couldn't wake this up, why not?", then
+    // "both?" to the fix offered). Measured 2026-11-29 21:26: the user told the manager "tell personalized health agents
+    // to rebase their prs", the manager wrote that to a task opening with QuoteMarker, and the usage pace held it as one
+    // of Deskbar's own messages (CommentWaker's HELD FOR A SLOT) until the user typed on the task himself eleven minutes
+    // later. A comment that opens with the marker carries the user's own words, verbatim (the briefing forbids a
+    // paraphrased quote), so CommentWaker delivers it as the user's own act: past the pace and the usage limit's hold,
+    // as his comment on that task would go. Only the opening counts, so a summary that quotes him further down stays the
+    // manager's and waits for a slot.
+    public static bool RelaysUser(string markdown) => markdown.TrimStart().StartsWith(QuoteMarker, StringComparison.Ordinal);
+
     // What the task verbs answer when the caller is the manager and the verb would end a task.
     public const string Refusal = "The manager coordinates; it does not close, delete or finish tasks. Ask the user.";
 

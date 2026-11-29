@@ -32,6 +32,8 @@ namespace Deskbar.App;
 // still goes into its inbox (its turn is already counted, and it reads it at its Stop), and so does one for a session
 // held by the usage limit (A5: the keeper's resume after the reset reads it). The stalled ask is not held: its task goes
 // straight back to Petre instead (Delivery.HandBackAtCap). Held messages live in memory only; closing Deskbar drops them.
+// A held manager's comment says so in the thread once (SaysHeld, HeldLine, task de3fbdb6), so it never looks delivered. The
+// manager's comment that relays the user's own words ("The user says:", ManagerSession.RelaysUser) is not held at all.
 //
 // A plain note (no session ever) is skipped without a word: Petre commenting on his own note is not asking Claude.
 // The message is SessionBriefing.Commented, with pasted pictures' paths made absolute (TaskService.ExpandImages).
@@ -122,12 +124,22 @@ sealed class CommentWaker : IDisposable
         // The skill a comment opens with counts only when Claude Code lists it as the repo's own where the task's sessions
         // run (knowsSkill, awaited in Deliver through Compose). Only a comment that opens with "/name" asks at all.
         // The user's own comment is his act (ByUser): it resumes its session whatever the limit says. The manager's comment
-        // is not his: it waits in the inbox of a session held by the limit, like Deskbar's own messages (A5).
-        var comments = tasks.Commented.Select(commented => new Delivery(commented.TaskId, "a comment",
+        // is not his: it waits in the inbox of a session held by the limit, like Deskbar's own messages (A5), and for a
+        // slot under the pace, and the thread says so (SaysHeld). One that opens with "The user says:" relays his own words
+        // (ManagerSession.RelaysUser, task de3fbdb6), so it skips the pace as his comment would (PastPace) and is recorded
+        // as manager-relay, which the reserve stop leaves running. It is still not his act: a session stopped on a usage
+        // limit gets it in its inbox (A5), where the keeper's resume after the reset reads it, and a refused resume is not
+        // retried past the cap (Strand remembers only ByUser). The manager can fan one instruction out to many tasks.
+        var comments = tasks.Commented.Select(commented => new Delivery(commented.TaskId,
+            commented.Comment.ByManager ? "the manager's comment" : "a comment",
             task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager))
         {
             ByUser = !commented.Comment.ByManager,
-            Reason = commented.Comment.ByManager ? WakeReason.ManagerComment : WakeReason.UserComment,
+            PastPace = commented.Comment.ByManager && ManagerSession.RelaysUser(commented.Comment.Markdown),
+            SaysHeld = commented.Comment.ByManager,
+            Reason = !commented.Comment.ByManager ? WakeReason.UserComment
+                : ManagerSession.RelaysUser(commented.Comment.Markdown) ? WakeReason.ManagerRelay
+                : WakeReason.ManagerComment,
             // A comment that mentions @browser wakes its session with --chrome (task 3c321bab, ClaudeMentions).
             Chrome = ClaudeMentions.WantsBrowser(commented.Comment.Markdown),
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
@@ -251,6 +263,13 @@ sealed class CommentWaker : IDisposable
         // ByUser: the user's own act (his comment, his Reevaluate press). Everything else is a message Deskbar wrote, which
         // never resumes a session held by the usage limit (A5 of the limit-resume fix): it goes to the inbox instead.
         public bool ByUser { get; init; }
+        // PastPace: not the user's act, yet never held for a slot under the pace: the manager's comment relaying his own
+        // words (task de3fbdb6, ManagerSession.RelaysUser). The usage limit's inbox rule (A5) still applies to it.
+        public bool PastPace { get; init; }
+        // SaysHeld: when held for a slot, one line in the thread says so (HeldLine). Only the manager's comment: the other
+        // held messages are Quiet, or are often dropped unsent later (a regenerate request after its grace, a deploy notice
+        // no longer due), and a line there would promise a delivery that never comes.
+        public bool SaysHeld { get; init; }
         // Chrome: the comment mentions @browser (task 3c321bab, ClaudeMentions), so an idle background session is restarted
         // for it, and the resume that delivers it (a retry's too, Stranded.Chrome) carries --chrome, which gives the session
         // Claude in Chrome's tools. Later resumes by the keeper do not; a later @browser comment restarts it again.
@@ -306,7 +325,7 @@ sealed class CommentWaker : IDisposable
         // instead (HELD FOR A SLOT in the header), below, once the plan says whether the message would start a turn.
         bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
         var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed);
-        if (!delivery.ByUser && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
+        if (!delivery.ByUser && !delivery.PastPace && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
             if (delivery.HandBackAtCap)
             {
@@ -518,9 +537,18 @@ sealed class CommentWaker : IDisposable
             trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} not held again, the same one waits for a slot");
             return;
         }
+        // Said in the thread the first time it is held (task de3fbdb6): the manager's comment held at 21:26 on 2026-11-29
+        // showed in the thread like any delivered comment, so the user took it as sent and asked why it woke nothing.
+        // Only for SaysHeld (the manager's comment), and not when a released message is held again in its old place
+        // (HeldAs already set). The words promise nothing: held messages live in memory, and a restart drops them.
+        if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
         held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
     }
+
+    // The thread's line for a message held for a slot, from its What ("the manager's comment").
+    internal static string HeldLine(string what) =>
+        $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: it waits for a free slot under the usage pace.";
 
     // Every list: held messages whose task is closed or gone are dropped, and as many as there are free slots go back into
     // the one queue, in the keeper's order (SessionKeeper.QueueOrder: waiting on you, in progress, backlog; important
