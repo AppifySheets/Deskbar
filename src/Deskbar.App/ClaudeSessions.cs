@@ -1454,8 +1454,9 @@ public sealed partial class ClaudeSessions : IDisposable
             // that only follows resumes.
             .Where(step => step switch
             {
-                KeeperStep.Resume resume => !leaveAlone(resume.TaskId),
-                KeeperStep.GiveUp giveUp => !leaveAlone(giveUp.TaskId),
+                // Task 543e147b: nor does a session stopped at the usage reserve; its carry-on brings it back (LeftForReserve).
+                KeeperStep.Resume resume => !leaveAlone(resume.TaskId) && !LeftForReserve(resume.TaskId),
+                KeeperStep.GiveUp giveUp => !leaveAlone(giveUp.TaskId) && !LeftForReserve(giveUp.TaskId),
                 _ => true,
             })
             .ToList()

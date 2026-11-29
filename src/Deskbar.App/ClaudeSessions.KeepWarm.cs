@@ -126,8 +126,10 @@ public sealed partial class ClaudeSessions
         // Held now: a queued resume, a wake the cap held back, or a message in the inbox of a session that does not run.
         // Each keeps the moment it was first seen held, so its rounds count from the start of the hold.
         var latest = tasks.Board.Tasks.Where(t => t.IsOpen && t.IsClaudes).Select(LatestSession).Where(s => s.HasValue).Select(s => s.Value.Id);
+        // Task 543e147b: a session stopped at the usage reserve waits for its carry-on, so it is held work too.
         var held = queue.Select(r => r.Session.Id).Concat(wakesHeld)
             .Concat(latest.Where(id => !listedIds.Contains(id) && (inbox?.Waiting(id) ?? false)))
+            .Concat(ReserveStoppedSessions())
             .ToHashSet();
         heldSince = held.ToImmutableDictionary(id => id, id => heldSince.TryGetValue(id, out var since) ? since : now);
         var candidates = KeepWarm.Candidates(tasks.Board, heldSince);

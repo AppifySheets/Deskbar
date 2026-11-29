@@ -161,6 +161,14 @@ Guards against a nervous number:
 
 - The pace only decides who may start next. It never stops a running turn, never interrupts a session and never resumes
   one to make it stop; a turn cut short wastes the context it already paid for.
+  **Overridden inside the reserve (task 543e147b, 2026-11-29).** After the five-hour window ran from 75% to 99% between
+  two readings, and later reached 56% within 33 minutes of a reset with 8 sessions busy, Petre asked for a hard stop at
+  85% ("we need to stop at 85, one way or another") and picked option a: once the pace is inside a reserve (five-hour or
+  weekly), Deskbar stops the running turn of every background task session with `claude stop`, unless the session's
+  latest wake in the current window was his own (a comment, a click, Reevaluate). The session is left ended, keep-warm
+  counts it as held work so its cache can stay warm, the keeper leaves it alone, and once the reserve is over it is told
+  to carry on, paced like Deskbar's other deliveries. Interactive sessions and the manager are never stopped. Above the
+  reserve the guard stands as written. Code: `ReserveStop` in Core, `ClaudeSessions.ReserveStop.cs` in the app.
 - It moves down at once but up by at most one per minute, so a reading that jumps back does not release a crowd.
 - A stale reading (older than 15 minutes while work waits) does not raise the pace: Deskbar holds the last pace and
   reads first. This matters after a restart, where the last reading may be from the night before.

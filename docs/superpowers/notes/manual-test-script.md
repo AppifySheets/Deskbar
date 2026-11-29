@@ -2291,6 +2291,20 @@ UH4. Run `deskbar.cmd usage-alarm test early-limit`: the tooltip now lists both 
 UH5. With tracing on, the trace log has `usage hold: on for fast-burn, until HH:MM:SSZ unless renewed`, then `on for fast-burn, early-limit`, then `usage hold: off (let go with usage-hold off)`, and the pace's own `usage pace: 0 of ... (Held, ...)` line. Run `usage-alarm test reload-storm` and leave it: 30 minutes later (the bar asks every poll) the log has `usage hold: off (no hold signal tripped for 30 minutes)` and the line shows the pace again.
 UH6. Run `deskbar.cmd usage-alarm test runaway`: the investigator gets it, but nothing is held (`usage-hold` says not held).
 
+## The usage reserve stops running turns
+
+(Task 543e147b; the override is recorded under "Guards" in `docs/superpowers/specs/2026-11-29-usage-pacing-design.md`.)
+Needs Claude sessions on, pacing on and a usage reading, so the bar's line shows "pace N of M". To put the window inside
+the reserve without spending, raise the reserve over what is used: with the line at 30%, `deskbar.cmd usage-reserve 75`.
+Put it back with `deskbar.cmd usage-reserve 15` after. `trace.on` for RS6.
+
+RS1. Start a throwaway task's session in the background and give it something long (a build). Raise the reserve as above: within a poll or two the bar says pace 0, the session's process ends (`claude agents` no longer shows it working), its status line reads "Stopped at the usage reserve until <day> HH:MM" and its thread has "Stopped at the usage reserve: the five-hour window is past 25%, and the rest is kept for you ...".
+RS2. While the reserve stands, the stopped session is not resumed by Deskbar: wait two minutes, it stays ended, and no "Waits to resume" line replaces the reserve line. `deskbar.cmd keep-warm status` lists it among the held sessions it judges.
+RS3. Comment on a second working task yourself before raising the reserve (your comment wakes it), then raise it: that session keeps working, since its latest wake was yours. A session in a VS Code panel or a terminal keeps working too, and so does the manager.
+RS4. Comment on the stopped task from RS1 while the reserve stands: it resumes for you, works, and its status line is taken back.
+RS5. Put the reserve back to 15: within a poll the stopped task's line reads "Told to carry on after the usage reserve", its thread has "The usage reserve is over, so it is told to carry on ...", and once the pace has a slot the session resumes with the carry-on message and its line clears.
+RS6. With tracing on, the log has `claude sessions: <id> (task <id>) works inside the usage reserve (...), stopping its turn` for RS1, nothing of the kind for RS3, and `... was stopped at the usage reserve, which is over; told to carry on (paced)` for RS5. Restart Deskbar between RS1 and RS5 once: the carry-on still goes.
+
 ## A Done task shows Claude working while its session is at work
 
 (Task 9b7ac449.) Needs Claude sessions on, with a session list (the Claude card shows "N / M"), and the panel in the Inbox look.
