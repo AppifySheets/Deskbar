@@ -407,6 +407,19 @@ public static class TaskViews
     /// <para>
     /// A subtask that blocks a Done parent's close never folds either (task 29d4a541, <see cref="BlocksFinishedParent"/>).
     /// </para>
+    /// <para>
+    /// Nor does a subtask Claude is at work on (task 4a5143ba, <see cref="AtWork"/>): it stays drawn under its parent.
+    /// </para>
+    //
+    // CLAUDE'S SUBTASKS NEVER FOLD (task 4a5143ba, Petre with a screenshot of a working parent alone under "Working now":
+    // "task with subtasks hides the subtasks if the parent is working"). NestsUnder keeps a subtask Claude is at work on
+    // in the Claude block, and nests it only under a parent in the same part of the block. So a working subtask kept its
+    // own line under an idle parent or a plain note, and folded away under a working parent: the Claude tab showed one
+    // working line where several sessions were at work. The Claude block is where Petre sees what Claude is doing, the
+    // reason FamilyFolds already spares these, so here too such a subtask keeps its line, drawn under its parent when
+    // both are in the same part. AtWork is any live session, working or idle, so an idle subtask under an idle parent
+    // keeps its line as well; a subtask with no live session (a backlog note) folds as before. The Matrix keeps its own
+    // rule: it has no Claude block, so a parent's state never decided there whether a subtask showed.
     public static IReadOnlyList<TaskGroup> FoldSubtasks(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> nested, Maybe<Guid> keep = default,
         IReadOnlySet<Guid>? snoozedFamily = null)
     {
@@ -414,7 +427,7 @@ public static class TaskViews
         return groups.Select(g => g with
             {
                 Tasks = g.Tasks.Where(t => !(nested.Contains(t.Id) || FamilyFolds(snoozedFamily, t))
-                    || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || BlocksFinishedParent(finished, t)).ToArray(),
+                    || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || BlocksFinishedParent(finished, t) || AtWork(t)).ToArray(),
             })
             .Where(g => g.Tasks.Count > 0)
             .ToArray();
@@ -422,7 +435,8 @@ public static class TaskViews
 
     /// <summary>
     /// The Matrix's cells with every open subtask left out whose parent is in some cell, unless it waits on Petre or is
-    /// <paramref name="keep"/> (the List's exception above). The Matrix draws no subtask under its parent (each stays in
+    /// <paramref name="keep"/> (two of the List's exceptions above; the List's AtWork one stays out, since the Matrix has
+    /// no Claude block to keep a working subtask beside its parent). The Matrix draws no subtask under its parent (each stays in
     /// its own quadrant), so the rule is the List's in its own terms: folded where the parent is on screen to count it.
     /// Every cell stays, empty or not (the Matrix is always four).
     /// </summary>

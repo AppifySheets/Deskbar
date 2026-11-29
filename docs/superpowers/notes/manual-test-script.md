@@ -845,6 +845,12 @@ S16c. A Done parent's open subtask (task 29d4a541). With the Subtasks box untick
     subtask closed from its line, then tick the parent: it closes, with no "Close its open subtask first". A plain
     subtask of a parent that is not Done still folds as in S16.
 
+S16d. A working parent's working subtasks (task 4a5143ba). With the Subtasks box unticked, have a parent task whose
+    session is working and give it a subtask with its own Claude session, also working, plus one plain backlog subtask.
+    In the Inbox's Claude tab, under Working now, the working subtask has its own line right under the parent; the
+    backlog subtask is still folded (the parent's subtask count says it is there). When the subtask's session finishes
+    its turn its line moves to Idle; when the parent's does too, the subtask is under it again, in Idle.
+
 S17. A subtask's way to its parent (task 54b39c4c). Give a note three subtasks. In the tasks panel open the last
     subtask's thread: it starts with "↑ Subtask of <the note>". Click it: the note is picked, its thread opens and the
     list scrolls to it. Right-click a subtask's line in the panel: **Open parent** follows **Add subtask…** and does the
