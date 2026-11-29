@@ -51,8 +51,11 @@ public sealed record OpenRequest(string Url, string? From);
 // or a literal %NAME% when unset; ClaudeHookEvent decides what they mean), the session's folder, and the hook's JSON.
 // Fetch: claude-permission only, `--fetch`: the dialog hook script asking for its answer line, its code as the --json
 // text (RemoteControl.Permission, PermissionDesk.Fetch; task c047d0a0).
+// Asked: claude-wait only, `--asked <ms since 1970>`: when the waiter's client first asked, which the client adds itself
+// (ControlClient.RegisterWaiterAsync, task 40820b17), so an ask that arrives late cannot take over from a waiter that
+// registered after it (CommentInbox.Register).
 public sealed record ClaudeHookRequest(string? Entrypoint, string? Attended, string? From, string? Json, string? Job = null, string? Slot = null,
-    bool Fetch = false);
+    bool Fetch = false, long? Asked = null);
 
 // The command line after `ctl`, with the parsing kept apart from the doing so both halves can be tested
 // without a pipe or a running app.
@@ -203,6 +206,11 @@ public static class ControlArguments
     public static bool IsPermissionCall(IReadOnlyList<string> args) =>
         args.Count > 0 && args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase);
 
+    // The comment waiter's registering call, the one hook call nobody waits for (an asyncRewake entry), so the client
+    // gives it the ordinary waits and asks a silent Deskbar again (ControlClient.WaiterPatience, task 40820b17).
+    public static bool IsClaudeWait(IReadOnlyList<string> args) =>
+        args.Count > 0 && args[0].Equals(ClaudeWaitVerb, StringComparison.OrdinalIgnoreCase);
+
     public static bool IsClaudeHook(IReadOnlyList<string> args) =>
         args.Count > 0 && (args[0].Equals(ClaudeHookVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeWaitVerb, StringComparison.OrdinalIgnoreCase)
             || args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase));
@@ -328,6 +336,9 @@ public static class ControlArguments
         ["--slot", var value, .. var tail] => HookOptions(so with { Slot = value }, tail),
         // claude-permission only, and valueless: the dialog script fetching its answer line (task c047d0a0).
         ["--fetch", .. var tail] => HookOptions(so with { Fetch = true }, tail),
+        // claude-wait only: when its client first asked, in milliseconds since 1970 (ClaudeHookRequest.Asked). A value that
+        // is not a number is dropped, so the registration goes ahead as it did before the option existed.
+        ["--asked", var value, .. var tail] => HookOptions(so with { Asked = long.TryParse(value, out var ms) ? ms : null }, tail),
         // AN OPTION THIS COPY DOES NOT KNOW IS SKIPPED, with its value (final review, item 14). The hook scripts are
         // rewritten by whichever Deskbar starts last, so a newer script that passes one more variable can reach an
         // older Deskbar still running, and refusing it would silence every hook of every session until a restart.
@@ -338,7 +349,7 @@ public static class ControlArguments
         [var unknown, ..] => Result.Failure<ClaudeHookRequest>($"'{unknown}' is not an option of claude-hook, or it is missing its value."),
     };
 
-    static readonly IReadOnlyList<string> HookOptionNames = ["--entry", "--attended", "--job", "--from", "--json", "--slot", "--fetch"];
+    static readonly IReadOnlyList<string> HookOptionNames = ["--entry", "--attended", "--job", "--from", "--json", "--slot", "--fetch", "--asked"];
 
     // `create <name> [--group <g> | --position <n> | --before <ws> | --after <ws>] [--folder <path>]`
     //

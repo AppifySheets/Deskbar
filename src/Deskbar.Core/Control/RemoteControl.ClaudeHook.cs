@@ -88,7 +88,7 @@ public sealed partial class RemoteControl
             // Deskbar's event wakes reach a running, idle manager through its inbox (ManagerWaker; design
             // docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md). Step 1 left it out; step 2 needs it.
             .Match(found => inbox is { } box && !found.hook.Headless && manager.State.ClaudeTasksInEffect
-                    ? box.Register(found.hook.SessionId).Match(
+                    ? box.Register(found.hook.SessionId, found.request.Asked).Match(
                         waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),
                         _ => Quiet)
                     : Quiet,

@@ -30,6 +30,39 @@ public sealed class CommentInboxTests : IDisposable
         Assert.False(File.Exists(second.InboxPath));
     }
 
+    // Task 40820b17: the waiter's client asks a silent Deskbar again for up to a minute, so its ask can arrive after a
+    // later Stop's waiter registered. Carrying when it first asked, it is refused then, and the newer waiter keeps the inbox.
+    [Fact]
+    public void A_late_ask_does_not_take_over_from_a_waiter_registered_after_it()
+    {
+        var inbox = Inbox();
+        var askedAt = clock.ToUnixTimeMilliseconds();
+        clock = clock.AddSeconds(20);
+        var newer = inbox.Register("s1").Value;
+        clock = clock.AddSeconds(20);
+
+        var late = inbox.Register("s1", askedAt);
+
+        Assert.True(late.IsFailure);
+        Assert.Equal(newer.Generation.ToString(), File.ReadAllText(newer.GenPath).Trim());
+    }
+
+    // ...while an ask made after the last waiter registered (the usual case: the previous turn's waiter) goes ahead.
+    [Fact]
+    public void An_ask_made_after_the_last_waiter_registered_goes_ahead()
+    {
+        var inbox = Inbox();
+        var previous = inbox.Register("s1").Value;
+        clock = clock.AddSeconds(30);
+        var askedAt = clock.ToUnixTimeMilliseconds();
+        clock = clock.AddSeconds(5);
+
+        var waiter = inbox.Register("s1", askedAt);
+
+        Assert.True(waiter.IsSuccess);
+        Assert.True(waiter.Value.Generation > previous.Generation);
+    }
+
     [Fact]
     public void Two_deliveries_arrive_together()
     {

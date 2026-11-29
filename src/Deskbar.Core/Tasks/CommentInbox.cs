@@ -36,8 +36,17 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
     /// A new waiter for the session: its generation written to the gen file (newer than any before), and the paths the
     /// waiter script watches.
     /// </summary>
-    public Result<(string InboxPath, string GenPath, long Generation)> Register(string sessionId) =>
-        Named(sessionId).Bind(name => Result.Try(() =>
+    // `asked`, when the waiter's client first asked (ms since 1970, ClaudeHookRequest.Asked), refuses a registration that
+    // arrives after a NEWER waiter registered (task 40820b17, review of the branch). The client asks a silent Deskbar again
+    // for up to a minute, so a late ask could otherwise outrank a waiter registered since, and that waiter may belong to a
+    // resumed process while the late one is an orphan of the process that ended (Retire's case below): the orphan would
+    // claim the next comment and type it to nobody. A gen file written at or after `asked` means a later Stop's waiter
+    // registered (or Retire cleared it and one did since), so this ask is stale. A refusal makes the script exit 0.
+    public Result<(string InboxPath, string GenPath, long Generation)> Register(string sessionId, long? asked = null) =>
+        Named(sessionId)
+            .Ensure(name => asked is not { } since || GenerationOf(GenPath(name)).GetValueOrDefault(0) < since,
+                "A newer waiter registered after this one asked.")
+            .Bind(name => Result.Try(() =>
         {
             Directory.CreateDirectory(folder);
             var gen = GenPath(name);
