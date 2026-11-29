@@ -123,6 +123,14 @@ public sealed class ClaudeTaskActions : IDisposable
     // Sessions whose window was launched, and when (see AttachPending).
     ImmutableDictionary<string, DateTimeOffset> attaching = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
+    // Sessions the Stop button stopped, and when (task e58a63c4, review finding). After a stop the session still reads as
+    // working for a while: ClaudeActivity holds Working for its HoldPolls (about 30 s) and the resumed session can list as
+    // busy for up to 30 s more while it is idle. Without this the button stayed that long and a second click ran another
+    // stop and resume on an idle session, closing its window again for nothing. The price: a comment that wakes it inside
+    // StopHold shows no Stop until the hold is over. UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> stoppedAt = ImmutableDictionary<string, DateTimeOffset>.Empty;
+    static readonly TimeSpan StopHold = TimeSpan.FromSeconds(90);
+
     /// <param name="live">ClaudeSessions.Live: every list `claude agents --json` gave that could be read.</param>
     /// <param name="scheduler">Where answers land: the UI thread in the app.</param>
     public ClaudeTaskActions(TaskService tasks, WorkspaceManager manager, IObservable<IReadOnlyCollection<ClaudeAgent>> live,
@@ -148,6 +156,8 @@ public sealed class ClaudeTaskActions : IDisposable
     public TaskSessionCommands Commands => new(Go, Folders, (task, folder, model) => Start(task, folder, model), OpenSession)
     {
         StopAndClose = StopAndClose,
+        // `task stop-claude` (task e58a63c4), the Stop button's twin.
+        StopTurn = StopTurn,
         // A session's `task subtask` (task fa056b2f) and the pipe's `task start` (task 43833985): the start nobody
         // clicked for, with no window and no message.
         StartQuietly = (task, folder, model) => Start(task, folder, model, quiet: true),
@@ -556,6 +566,65 @@ public sealed class ClaudeTaskActions : IDisposable
                     ? $"Claude stopped by Deskbar at {at.ToLocalTime():HH:mm}, when the task was closed. Double-click the task to resume it."
                     : $"Claude could not be stopped: {stopped.Error}"),
                 error => Note(taskId, $"Claude could not be stopped: {error.Message}"));
+    }
+
+    /// <summary>
+    /// THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what
+    /// esc does in terminal"). Ends the turn each of the task's working background sessions is on, leaving the session
+    /// idle with its conversation, as Esc does (ClaudeSessions.StopTurn has how, and what it costs). The answer is whether
+    /// the stop was started; how each one went lands in the task's thread once `claude` has answered, a few seconds on.
+    /// Refused, with the reason, when nothing of the task is working, or when only a VS Code or terminal session is: Deskbar
+    /// does not know which process that is, and its own window's Esc does it.
+    /// </summary>
+    public Result StopTurn(TaskItem task)
+    {
+        if (Latest.GetValueOrDefault() is not { } list)
+            return Result.Failure("Deskbar cannot read Claude Code's list of sessions right now, so it cannot tell what to stop.");
+        var working = Stoppable(task, list).ToList();
+        if (working.Count == 0)
+            return Result.Failure(list.Any(agent => !agent.Background && IsWorkingOn(task, agent))
+                ? "Claude runs in a VS Code or terminal window on this task: press Esc there to stop it."
+                : task.Sessions.Any(s => JustStopped(s.Id))
+                    ? "Claude's turn on this task was stopped a moment ago."
+                    : "Claude is not working on this task right now.");
+        working.ForEach(pair => StopTurnOf(task.Id, pair.Session, pair.Agent));
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Whether the Stop button has something to stop on this task (<see cref="StopTurn"/>): a live background session of it
+    /// that the list says is working. Asked by the lines and the thread to show the button only then.
+    /// </summary>
+    public bool CanStopTurn(TaskItem task) => Latest.GetValueOrDefault() is { } list && Stoppable(task, list).Any();
+
+    // The task's live sessions that are listed, running in the background (the only kind `claude stop` reaches) and
+    // working by ClaudeActivity's rule, the same one the line's halo uses, so the button shows while the halo spins, except
+    // for StopHold after the button stopped it (stoppedAt).
+    IEnumerable<(TaskSession Session, ClaudeAgent Agent)> Stoppable(TaskItem task, IReadOnlyCollection<ClaudeAgent> list) =>
+        task.Sessions.Where(s => s.IsLive && activity.Working.Contains(s.Id) && !JustStopped(s.Id))
+            .SelectMany(s => list.Where(agent => agent.SessionId == s.Id && agent.Background).Take(1).Select(agent => (Session: s, Agent: agent)));
+
+    bool IsWorkingOn(TaskItem task, ClaudeAgent agent) =>
+        task.Sessions.Any(s => s.IsLive && s.Id == agent.SessionId) && activity.Working.Contains(agent.SessionId);
+
+    bool JustStopped(string sessionId) =>
+        stoppedAt.TryGetValue(sessionId, out var at) && scheduler.Now - at < StopHold;
+
+    // One session's stop and bare resume (ClaudeSessions.StopTurn), its answer back on the UI thread and said in the thread.
+    void StopTurnOf(Guid taskId, TaskSession session, ClaudeAgent agent)
+    {
+        // Held from the click (see stoppedAt), old entries dropped as they go by so the map stays small.
+        var now = scheduler.Now;
+        stoppedAt = stoppedAt.Where(pair => now - pair.Value < StopHold).ToImmutableDictionary().SetItem(session.Id, now);
+        var shortId = agent.ShortId.GetValueOrDefault(agent.SessionId[..Math.Min(8, agent.SessionId.Length)]);
+        trace?.Invoke($"claude actions: the Stop button on task {taskId}, session {agent.SessionId}");
+        Observable.FromAsync(() => seams.StopTurn(taskId, session, shortId))
+            .ObserveOn(scheduler)
+            .Subscribe(
+                stopped => Note(taskId, stopped.IsSuccess
+                    ? "Stopped Claude's turn. The session is idle and waits for your next comment."
+                    : stopped.Error),
+                error => Note(taskId, $"Claude's turn could not be stopped: {error.Message}"));
     }
 
     void Note(Guid taskId, string markdown) =>
@@ -968,6 +1037,13 @@ public sealed record ClaudeTaskSeams(
     /// so a test that does not hand one in stops nothing.
     /// </summary>
     public Func<string, Task<Result>> Stop { get; init; } = _ => Task.FromResult(Result.Failure("No way to stop a session"));
+
+    /// <summary>
+    /// The Stop button (task e58a63c4, ClaudeSessions.StopTurn): ends a background session's turn and resumes it idle, given
+    /// the task, the session and its short id. Refused by default, so a test that does not hand one in stops nothing.
+    /// </summary>
+    public Func<Guid, TaskSession, string, Task<Result>> StopTurn { get; init; } =
+        (_, _, _) => Task.FromResult(Result.Failure("No way to stop a turn"));
 
     /// <summary>A refusal or a failure said to Petre at once (the feature is off, `claude` or `wt` missing).</summary>
     public Action<string> Tell { get; init; } = _ => { };

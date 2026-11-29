@@ -688,6 +688,110 @@ public sealed class ClaudeSessions : IDisposable
             .DefaultIfEmpty(Result.Failure("Deskbar closed before the session was stopped."))
             .ToTask();
 
+    /// <summary>
+    /// THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what
+    /// esc does in terminal"). Ends the turn a background session is working on and leaves the session idle, its
+    /// conversation kept, waiting for the next comment, which is what Esc does in a terminal. Called on the UI thread; the
+    /// returned task completes there, with the reason when it did not work.
+    ///
+    /// Why not a real Esc: a background session's console belongs to Claude Code's daemon, and a key written into it
+    /// never reached the session (measured 2026-11-29 with WriteConsoleInputW, Esc and a plain letter alike). The daemon's
+    /// own interrupt goes over authenticated pipes in a protocol nobody documents. So it is done with two commands that
+    /// are documented: `claude stop` ends the process (the conversation stays), and `claude --bg --resume <id>` with no
+    /// message brings it back idle (measured: "idle, send a prompt to start"), no model call made.
+    ///
+    /// Two things make that equal to Esc rather than a restart:
+    ///   * THE RESUME CARRIES NO "CONTINUE". A stop mid-reply leaves the transcript ending on the prompt (measured), which
+    ///     the cut-off rule reads as "no reply yet". The resume here is always the bare one, and the stopped turn's id is
+    ///     saved on the task (TaskService.TurnStopped), so CutOff counts it as finished for every later resume too: the
+    ///     keeper's after a reboot, or a restart at a limit's reset.
+    ///   * NOTHING ELSE RESUMES IT IN BETWEEN. From the click until the resume has answered, the session is "being woken"
+    ///     (wakingNow, the ledger): the keeper, a comment's wake and a click all leave it alone, as they do for WakeNow.
+    ///
+    /// What it costs, and Esc does not: the session's own background jobs (a Monitor, a build it started with
+    /// run_in_background) end with the process, and `claude stop` closes a Deskbar window attached to it, which is
+    /// opened again once the woken session is listed (the reopen bookkeeping, as after a limit restart).
+    /// Refused while a resume of the session is in flight, since the stop would kill what that resume is starting.
+    /// </summary>
+    public Task<Result> StopTurn(Guid taskId, TaskSession session, string shortId)
+    {
+        if (Waking(session.Id))
+            return Task.FromResult(Result.Failure("Deskbar is resuming this session right now. Try again in a moment."));
+        // Held from here until the resume answers (see above). Out of the queue too, so the queue does not wake it after.
+        queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
+        ledger = ledger.Record(session.Id, scheduler.Now);
+        wakingNow = wakingNow.Add(session.Id);
+        // Counted as running for the cap until the list shows it again (ClaudeRunning), as every wake is.
+        Woke(session.Id);
+        // Asked now, on the UI thread before the stop closes it (task 2eeb5589 does the same for a restart).
+        var hadWindow = WindowOpenOn(taskId);
+        trace?.Invoke($"claude sessions: stopping the turn of {session.Id} ({shortId}) for task {taskId}, the Stop button");
+        return OffThread(async () =>
+            {
+                var stopped = await cli.Run(["stop", shortId], null, LaunchTimeout);
+                if (stopped.IsFailure)
+                    return (Stop: Result.Failure(stopped.Error), Turn: Maybe<string>.None, Resume: Result.Failure<string>(stopped.Error));
+                // Read once the process is gone (`claude stop` returns then, measured 2026-11-23), so the transcript holds
+                // everything it will: its last turn is the one that was stopped.
+                var turn = LastTurnIdOf(session);
+                retireWaiter(session.Id);
+                return (Stop: Result.Success(), Turn: turn, Resume: await cli.Run(["--bg", "--resume", session.Id], session.Folder, LaunchTimeout));
+            })
+            // A fault the CLI did not turn into a Result is a failure like any other, never a dispatcher crash.
+            .Catch((Exception e) => Observable.Return((Stop: Result.Failure(e.Message), Turn: Maybe<string>.None, Resume: Result.Failure<string>(e.Message))))
+            .Select(answer =>
+            {
+                wakingNow = wakingNow.Remove(session.Id);
+                if (answer.Stop.IsFailure) return Result.Failure($"Claude's turn could not be stopped: {answer.Stop.Error}");
+                answer.Turn.Tap(turn => tasks.TurnStopped(session.Id, turn));
+                // From here the session is left alone for the grace, as after any resume Deskbar makes (WakeNow).
+                var now = scheduler.Now;
+                answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
+                if (answer.Resume.IsFailure)
+                {
+                    // Stopped but not back. Said once, by the Stop button's note on the failure returned here (not also by
+                    // Answered, which would put a second comment saying the same in the thread). Kept for a click within
+                    // the grace, as Answered keeps it (WakeNow). The keeper resumes it after the grace, bare, since the
+                    // stopped turn is saved; if that resume fails too, it goes through Answered and the task asks.
+                    failedWith = failedWith.SetItem(session.Id, answer.Resume.Error);
+                    return Result.Failure($"Claude's turn was stopped, but the session could not be resumed: {answer.Resume.Error}");
+                }
+                failedWith = failedWith.Remove(session.Id);
+                Chromed(session.Id, false);
+                NoteCopy(taskId, session, answer.Resume);
+                if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, now));
+                return Result.Success();
+            })
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure("Deskbar closed before Claude's turn was stopped."))
+            .ToTask();
+    }
+
+    // The turns the Stop button ended (TaskSession.StoppedTurn), from every session on the board, not only the one being
+    // resumed: a resume can bring a conversation back under a NEW session id (NoteCopy), and that copy's transcript ends
+    // on the same entry. Read on `scheduler`.
+    IReadOnlyCollection<string> StoppedTurns() =>
+        tasks.Board.Tasks.SelectMany(t => t.Sessions).Where(s => s.StoppedTurn.HasValue).Select(s => s.StoppedTurn.Value).ToHashSet();
+
+    // The id of the transcript's last turn (ClaudeTranscript.LastTurnId), read in full rather than from the tail: after a
+    // stop mid-reply the last entries are the request's own records, which can be bigger than TailBytes. None when there
+    // is no transcript or it cannot be read; the stop is then not remembered, and a later resume may tell the session to
+    // continue, as before the button existed. Off the UI thread.
+    Maybe<string> LastTurnIdOf(TaskSession session)
+    {
+        try
+        {
+            if (TranscriptOf(session).GetValueOrDefault() is not { } path) return Maybe<string>.None;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return ClaudeTranscript.LastTurnId(reader.ReadToEnd().Split('\n'));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Maybe<string>.None;
+        }
+    }
+
     // Runs on `scheduler` (inside ResumeNow's SelectMany), so it may touch the state. A click's wake; a message's (a
     // comment, ResumeWith, with --chrome for an @browser mention) is WakeWith's since task 9368d342, which compacts a
     // big, cold session first.
@@ -723,10 +827,12 @@ public sealed class ClaudeSessions : IDisposable
         // and would hide how the last turn ended), the thread told why the window is slow (ClickAnnouncement), the list
         // read again after it. A session brought back meanwhile (opened by hand, say) is not resumed, which would start a
         // copy: it is looked for instead, so the click still gets its window. A compaction that fails still resumes.
+        // The turns the Stop button ended (task e58a63c4), read here on `scheduler` where the board is (CutOff).
+        var stoppedTurns = StoppedTurns();
         var wake = OffThread(() =>
             {
                 // Read here, on `background`, for the reason given in Heard.
-                var cutOff = CutOff(session);
+                var cutOff = CutOff(session, stoppedTurns);
                 retireWaiter(session.Id);
                 return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
             })
@@ -796,11 +902,13 @@ public sealed class ClaudeSessions : IDisposable
         ledger = ledger.Record(session.Id, at);
         wakingNow = wakingNow.Add(session.Id);
         Woke(session.Id);
+        // The turns the Stop button ended (task e58a63c4), read here on `scheduler` where the board is (CutOff).
+        var stoppedTurns = StoppedTurns();
         return OffThread(() =>
             {
                 // Read here, on `background`, for the reason given in Heard; before the compaction, which appends to the
                 // transcript and would hide how the last turn ended.
-                var cutOff = CutOff(session);
+                var cutOff = CutOff(session, stoppedTurns);
                 retireWaiter(session.Id);
                 return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
             })
@@ -1876,11 +1984,13 @@ public sealed class ClaudeSessions : IDisposable
         // and in that time VS Code may bring the session back, Petre may close the task, and the woken-session stamp the
         // cap counts by (Woke, good for SessionKeeper.Grace) runs out; so after one that ran, PrepareDone reads the list
         // again and re-checks the resume before the second step, the resume itself (Resumed).
+        // The turns the Stop button ended, read here on `scheduler` where the board is (CutOff).
+        var stoppedTurns = StoppedTurns();
         resumeCall.Disposable = OffThread(async () =>
             {
                 // Read here, on `background`, for the reason given in Heard. Before the compaction, which appends to the
                 // transcript and would hide how the last turn ended.
-                var cutOff = CutOff(session);
+                var cutOff = CutOff(session, stoppedTurns);
                 // A restart (task daeaa26c): the listed session is stopped first, since resuming one that runs starts a
                 // copy. A stop that fails is no resume either, for the same reason; the ledger already counts it, so the
                 // grace and the loop guard space out the next try.
@@ -2325,7 +2435,9 @@ public sealed class ClaudeSessions : IDisposable
 
     // Shared for reading and writing, since nothing promises Claude Code has let go of the file. An unreadable file is
     // "not cut off": the session is resumed without the continue message rather than not at all.
-    bool CutOff(TaskSession session)
+    // `stoppedTurns` (StoppedTurns): a turn the Stop button ended counts as finished (ClaudeTranscript.WasCutOff), so a
+    // resume does not tell the session to carry on with what Petre stopped (task e58a63c4).
+    bool CutOff(TaskSession session, IReadOnlyCollection<string> stoppedTurns)
     {
         try
         {
@@ -2333,7 +2445,7 @@ public sealed class ClaudeSessions : IDisposable
             using var stream = new FileStream(path,
                 FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
-            return ClaudeTranscript.WasCutOff(reader.ReadToEnd().Split('\n'));
+            return ClaudeTranscript.WasCutOff(reader.ReadToEnd().Split('\n'), stoppedTurns);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

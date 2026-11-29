@@ -570,6 +570,20 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : this;
 
     /// <summary>
+    /// Petre stopped the session's turn with the Stop button (task e58a63c4): every entry of the session, on any task,
+    /// remembers <paramref name="turnId"/> as its <see cref="TaskSession.StoppedTurn"/>, the id of the transcript's last
+    /// turn once `claude stop` had ended it. No change to UpdatedAt: nothing about the task changed, only how a later
+    /// resume reads the session's transcript. No entry of that id, or one that already holds that turn, returns this
+    /// same board, so nothing is saved for nothing.
+    /// </summary>
+    public TaskBoard TurnStopped(string sessionId, string turnId) =>
+        Tasks.Any(t => t.Sessions.Any(s => s.Id == sessionId && s.StoppedTurn != turnId))
+            ? new TaskBoard(Tasks.Select(t => t.Sessions.Any(s => s.Id == sessionId && s.StoppedTurn != turnId)
+                ? t with { Sessions = t.Sessions.Select(s => s.Id == sessionId ? s with { StoppedTurn = turnId } : s).ToArray() }
+                : t).ToArray())
+            : this;
+
+    /// <summary>
     /// How long after a /clear a session starting with source "clear" in the same folder is taken for its successor
     /// (Ruling 19, <see cref="ClearedTaskIn"/>). The two hooks come from one keypress, so a minute is generous.
     /// </summary>
@@ -1690,10 +1704,14 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? sessions.Select(s => s.Id == session.Id ? Rejoined(s, session) : s).ToArray()
             : sessions.Append(session).ToArray();
 
+    /// It keeps the turn the Stop button ended too (TaskSession.StoppedTurn, task e58a63c4), unless the new entry names one:
+    /// every resume rejoins through the SessionStart hook with a fresh entry, and the transcript still ends on that stopped
+    /// prompt, so dropping it here would have the NEXT resume (a reboot's) read the turn as cut off and say "continue".
+    /// Keeping it is safe once the session moves on, because the cut-off rule compares it with the last turn only.
     static TaskSession Rejoined(TaskSession had, TaskSession session) =>
-        had.FirstJoined.GetValueOrDefault(had.Joined) is var first && first < session.Joined
+        (had.FirstJoined.GetValueOrDefault(had.Joined) is var first && first < session.Joined
             ? session with { FirstJoined = first }
-            : session;
+            : session) with { StoppedTurn = session.StoppedTurn.Or(had.StoppedTurn) };
 
     /// <summary>
     /// Done, with Raised stamped and on top of the pinned block's Done tasks (task f41d7857) when it was not Done before;

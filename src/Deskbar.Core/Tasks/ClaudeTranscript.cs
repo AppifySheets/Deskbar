@@ -76,6 +76,23 @@ public static class ClaudeTranscript
     public static bool WasCutOff(IEnumerable<string> jsonLines) =>
         LastEntry(jsonLines) is { } last && !last.Finished;
 
+    // WasCutOff, except that a turn Petre stopped from Deskbar is finished too (task e58a63c4, the Stop button).
+    // `stoppedTurns` holds the ids (the entries' "uuid") of the turns Deskbar stopped, TaskSession.StoppedTurn.
+    //
+    // Why it is needed: Esc in a terminal writes "[Request interrupted by user]" (above), but Deskbar stops a background
+    // session with `claude stop`, which kills the process and writes no such entry. Measured on 2026-11-29 (a probe
+    // stopped six seconds into a long reply): the transcript then ends on the user's own prompt, no assistant entry at
+    // all, which WasCutOff reads as "no reply yet". Without this, the next resume (the one right after the stop, or the
+    // keeper's after a reboot) would tell the session to continue, and it would redo the very work Petre stopped.
+    // Only the LAST entry is compared: once the session has a new turn, the stop is history and the usual rule decides.
+    public static bool WasCutOff(IEnumerable<string> jsonLines, IReadOnlyCollection<string> stoppedTurns) =>
+        LastEntry(jsonLines) is { } last && !last.Finished && !(last.Id is { } id && stoppedTurns.Contains(id));
+
+    // The id ("uuid") of the last user or assistant entry, the one WasCutOff reads; None when there is none or it has no
+    // id. Read right after a stop, it names the turn that was stopped (TaskSession.StoppedTurn).
+    public static Maybe<string> LastTurnId(IEnumerable<string> jsonLines) =>
+        LastEntry(jsonLines)?.Id is { } id ? id : Maybe<string>.None;
+
     // WHETHER THE LAST TURN DIED ON AN API ERROR, and if it was a usage limit, when that limit resets (task daeaa26c).
     //
     // Claude Code writes an API error as an assistant entry of its own with "isApiErrorMessage": true, a made-up model
@@ -104,7 +121,11 @@ public static class ClaudeTranscript
 
     // What matters about one line: whether it is a user or assistant entry and, if so, whether it ends a turn, and whether
     // it is Claude Code's own report of an API error (Error, see LastTurnError).
-    sealed record Turn(bool Finished, TurnError? Error = null);
+    // Id: the entry's "uuid", for LastTurnId and the stopped turns (null when the entry has none).
+    sealed record Turn(bool Finished, TurnError? Error = null)
+    {
+        public string? Id { get; init; }
+    }
 
     static Turn? Entry(string line)
     {
@@ -115,7 +136,8 @@ public static class ClaudeTranscript
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)) return null;
             if (IsTrue(root, "isSidechain")) return null;
-            return type.GetString() switch
+            var id = root.TryGetProperty("uuid", out var uuid) && uuid.ValueKind == JsonValueKind.String ? uuid.GetString() : null;
+            var turn = type.GetString() switch
             {
                 "user" when IsTrue(root, "isMeta") || IsTrue(root, "isCompactSummary") => null,
                 "user" => TextOf(root) switch
@@ -132,6 +154,7 @@ public static class ClaudeTranscript
                     && reason.GetString() == "end_turn"),
                 _ => null,
             };
+            return turn is null ? null : turn with { Id = id };
         }
         catch (JsonException)
         {
