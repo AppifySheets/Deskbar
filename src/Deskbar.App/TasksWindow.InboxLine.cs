@@ -336,6 +336,8 @@ public partial class TasksWindow
         if (OpensClaude(row)) Add("terminal", OpenClaudeText, _ => Actions?.Go(row.Id), "Go to this task's Claude session, resuming it first if it has ended");
         else if (open && StartsClaude(row) && Actions?.StartClaude is { } start)
             Add("play", StartClaudeText, _ => start(row.Id), "Start a background Claude session on this task");
+        // The Stop button (task e58a63c4) right after the Claude button, while Claude is working on the task in the background.
+        if (StopsClaude(row)) Add("stop", StopClaudeText, _ => Actions?.StopClaude?.Invoke(row.Id), StopClaudeTip);
         if (ReevaluatesOnLine(row)) Add("refresh", ReevaluateText, _ => Actions?.Reevaluate?.Invoke(row.Id), ReevaluateTip);
         if (open && Actions?.OpenWindow is { } openWindow)
             Add("open", OpenInWindowText, _ => openWindow(row.Id), "Read and edit the whole task in a window of its own");

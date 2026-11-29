@@ -65,6 +65,16 @@ public sealed record TaskSession(string Id, string Folder, DateTimeOffset Joined
 
     /// <summary>Whether /clear replaced this session (<see cref="ReplacedAt"/>).</summary>
     public bool Replaced => ReplacedAt.HasValue;
+
+    /// <summary>
+    /// The turn Petre last stopped with Deskbar's Stop button (task e58a63c4): the transcript id ("uuid") of the
+    /// session's last user or assistant entry right after `claude stop` ended it (ClaudeTranscript.LastTurnId). While that
+    /// entry is still the transcript's last, the turn counts as finished rather than cut off
+    /// (ClaudeTranscript.WasCutOff with stopped turns), so no resume tells the session to carry on with the work he
+    /// stopped: not the one right after the stop, and not the keeper's after a reboot, which is why it is kept in the
+    /// file rather than in memory. Absent in a file means none. Set only by TaskBoard.TurnStopped.
+    /// </summary>
+    public Maybe<string> StoppedTurn { get; init; }
 }
 
 /// <summary>

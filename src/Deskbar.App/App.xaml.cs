@@ -2059,6 +2059,8 @@ public partial class App : Application
             {
                 // `task close --stop-claude` (task 37cd7081), the twin of the ticks' "Stop Claude and close".
                 StopAndClose = task => claudeActions?.StopAndClose(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // `task stop-claude` (task e58a63c4), the twin of the Stop button: ends the turn, keeps the session.
+                StopTurn = task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,
                 // no message box.
@@ -2355,6 +2357,8 @@ public partial class App : Application
                 Forget = claudeSessions.Forget,
                 // "Stop Claude and close" (task 37cd7081): the same `claude stop` the comment wake uses.
                 Stop = claudeSessions.StopNow,
+                // The Stop button (task e58a63c4): `claude stop`, then the bare resume that brings the session back idle.
+                StopTurn = claudeSessions.StopTurn,
                 // claude.exe's full path for the terminal windows, looked up at each launch like ClaudeCli's own calls
                 // (task dbe25323); the bare name when it is nowhere, and wt then says so in its own window.
                 Claude = () => Deskbar.Windows.Claude.ClaudeLocator.Find().GetValueOrDefault("claude"),
@@ -3105,6 +3109,9 @@ public partial class App : Application
                 // Whether Open Claude on a task can open anything (task 6a57f59b): the line's Claude icon, its menu and its
                 // thread offer Start Claude on this instead when its session cannot come back (a removed worktree).
                 opensSession: task => claudeActions?.CanOpen(task) ?? true,
+                // The Stop button (task e58a63c4): shown while a background session of the task is in a turn, and what it does.
+                stopsClaude: task => claudeActions?.CanStopTurn(task) ?? false,
+                stopClaude: task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it).
                 transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,

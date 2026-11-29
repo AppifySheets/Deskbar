@@ -141,6 +141,10 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<Guid, Result>? runNow;
     // "Stop Claude and close" (task 37cd7081): the App's ClaudeTaskActions.StopAndClose. None (the tests): the close alone.
     readonly Func<TaskItem, Result>? stopClaudeAndClose;
+    // The Stop button (task e58a63c4): whether a task has a turn to stop, and the stop (the App's ClaudeTaskActions
+    // .CanStopTurn and .StopTurn). None (the tests): no Stop button anywhere.
+    readonly Func<TaskItem, bool> stopsClaude;
+    readonly Func<TaskItem, Result>? stopClaude;
     readonly IDisposable subscriptions;
 
     // The lines closed in this window and still in their undo window: the status each had, and its timer.
@@ -286,9 +290,12 @@ public sealed partial class TasksBoard : IDisposable
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskMentions = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
-        Func<Maybe<ClaudeSlots>>? claudeSlots = null)
+        Func<Maybe<ClaudeSlots>>? claudeSlots = null,
+        Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null)
     {
         this.claudeSlots = claudeSlots ?? (() => Maybe<ClaudeSlots>.None);
+        this.stopClaude = stopClaude;
+        this.stopsClaude = stopClaude is null ? _ => false : stopsClaude ?? (_ => true);
         this.pickFolder = pickFolder;
         this.runNow = runNow;
         this.transcriptOf = transcriptOf;
@@ -424,6 +431,10 @@ public sealed partial class TasksBoard : IDisposable
             MarkDeployed = id => Report(tasks.MarkDeployed(id, TaskService.MarkedByHand), id),
             // "Reevaluate" (task 3dd07539): the task's session looks at the task again; a refusal shows on the task's line.
             Reevaluate = id => Report(tasks.Reevaluate(id), id),
+            // The Stop button (task e58a63c4): ClaudeTaskActions.StopTurn; a refusal (nothing working any more, only a
+            // terminal session) shows on the task's line, how the stop went lands in its thread.
+            StopClaude = stopClaude is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(stopClaude), id),
             ShowInbox = ShowInbox,
             OpenPage = OpenPage,
             Select = Select,
@@ -1776,6 +1787,9 @@ public sealed partial class TasksBoard : IDisposable
         // since the line's Claude icon and its menu need it. Its cost is one session's folder and transcript on disk.
         // A closed task has neither Claude button, so it is not asked (its folder and transcript would be looked up for nothing).
         OpensSession = task.IsClaudes && task.Status != TaskStatus.Closed && opensSession(task),
+        // Whether the Stop button shows (task e58a63c4): a working background session. Not asked of a closed task, nor of
+        // one with nothing working, so the common line costs one count.
+        StopsClaude = task.Status != TaskStatus.Closed && workingOf(task) > 0 && stopsClaude(task),
         // Subtasks (Petre's pick A): the parent's title in front of a subtask's, and a parent's open subtasks' count.
         ParentTitle = tasks.Board.ParentOf(task).Map(p => (string?)FloatingBar.FirstLine(p.Title)).GetValueOrDefault(),
         // ...and the parent's id, for the subtask's way back to it (task 54b39c4c: "Subtask of" in the thread, "Open
@@ -2208,6 +2222,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public bool OpensSession { get; init; }
 
     /// <summary>
+    /// Whether the Stop button has something to stop (task e58a63c4, ClaudeTaskActions.CanStopTurn in the app): a background
+    /// session of the task that Claude is working in. Set on every open line, since the Inbox line's hover strip shows it.
+    /// </summary>
+    public bool StopsClaude { get; init; }
+
+    /// <summary>
     /// How many of the task's live sessions Claude is working in right now (tasks panel plan, Task 8): the first that many
     /// live squares on the line wear a halo. From the board's `workingOf`, 0 with none or before the first agents list.
     /// </summary>
@@ -2590,6 +2610,12 @@ internal sealed partial record TasksWindowActions(
     /// phase 2; TaskRowView.CanMarkDeployed): TaskService.MarkDeployed with TaskService.MarkedByHand. None, no item.
     /// </summary>
     public Action<Guid>? MarkDeployed { get; init; }
+
+    /// <summary>
+    /// The Stop button (task e58a63c4; TasksWindow.StopClaudeText): ends the turn Claude is on for the task and leaves its
+    /// session idle (ClaudeTaskActions.StopTurn). None, no Stop button.
+    /// </summary>
+    public Action<Guid>? StopClaude { get; init; }
 
     /// <summary>
     /// "Reevaluate", the icon after a Claude task's Claude icon (task 3dd07539): TaskService.Reevaluate, which asks the task's

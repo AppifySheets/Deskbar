@@ -174,6 +174,9 @@ public sealed partial class RemoteControl
                     : e == TaskViews.UnfinishedRefusal ? $"{e} (task close {id} --anyway)"
                     : e)),
             ["close", var id, "--stop-claude"] => WithSessions(c => TaskChange(service, id, c.StopAndClose)),
+            // The Stop button's twin (task e58a63c4): ends Claude's turn on the task and leaves the session idle, the
+            // task open. Refused with the reason when nothing of it is working in the background.
+            ["stop-claude", var id] => WithSessions(c => TaskChange(service, id, c.StopTurn)),
             ["close", var id, "--anyway"] => TaskChange(service, id, t => service.Close(t.Id, anyway: true)
                 .MapError(e => e == TaskViews.ClaudeStillWorkingRefusal ? $"{e} (task close {id} --stop-claude)" : e)),
             ["reopen", var id] => TaskChange(service, id, t => service.Reopen(t.Id)),
@@ -851,6 +854,13 @@ public sealed record TaskSessionCommands(
     /// reason as Transcript; the default refuses, so a copy without it never closes under a running session.
     /// </summary>
     public Func<TaskItem, Result> StopAndClose { get; init; } = _ => Result.Failure("Claude sessions cannot be stopped in this copy of Deskbar");
+
+    /// <summary>
+    /// `task stop-claude <id>` (task e58a63c4), the Stop button's twin: ends the turn the task's background sessions are on
+    /// and leaves them idle, as Esc does in a terminal (ClaudeTaskActions.StopTurn). The task stays open. An init property
+    /// for the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<TaskItem, Result> StopTurn { get; init; } = _ => Result.Failure("Claude sessions cannot be stopped in this copy of Deskbar");
 
     /// <summary>
     /// A start nobody clicked for: a session's `task subtask` starting the subtask's own session (task fa056b2f,

@@ -823,6 +823,16 @@ S15b. An unfinished task asks first (task 579f2e4c). Take a Claude task waiting 
     menu at the pointer says "This task still asks you something, and its work is not merged yet." with "Close anyway".
     Press Esc: the task still waits, its question in place. Pick Close anyway: it closes with Undo, and Undo brings the
     question back. `$ts task close <id>` on such a task is refused and names `--anyway`; with it, the task closes.
+S15c. Stop Claude's turn (task e58a63c4). Start Claude on a note and give it something long ("write a 1500-word
+    story"). While it works, the pointer on its Inbox line shows a square Stop button beside Open Claude, the open
+    thread shows Stop Claude, and the ⋯ menu has Stop Claude. Press Stop: within a few seconds the thread says
+    "Stopped Claude's turn. The session is idle and waits for your next comment.", the task stays open and in
+    progress, `claude agents` still lists the session, idle, and Stop does not come back while it settles. Now end
+    the session from outside (`claude stop <short id>`) and let the keeper resume it; then do it a second time. Each
+    resume says "Resumed." and never "told to continue", and the session does not carry on with the story (the
+    second resume is the one that would show a stopped turn lost when the first resume rejoined the task).
+    Post a comment ("now a haiku instead"): it wakes and writes the haiku without finishing the story. A task whose
+    session runs in VS Code shows no Stop; `$ts task stop-claude <id>` on it is refused and says to press Esc there.
 S16. The Subtasks checkbox (task 173ef268). Give a note three subtasks and ask a question on one of them with
     `$ts task ask` from its session (or set it Waiting). In the tasks panel the toolbar's "Subtasks" box is ticked and
     the subtasks are under the parent. Untick it: the two plain subtasks go, the parent still says "· 3 subtasks", the

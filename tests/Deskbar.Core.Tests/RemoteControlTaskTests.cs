@@ -1187,7 +1187,9 @@ public class RemoteControlTaskTests
              // Task b0fd7957: tokens and dollars per task.
              "cost <id>", "costs [--csv]",
              "overview", "show <id>",
-             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]", "reopen <id>",
+             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
+             // Task e58a63c4: the Stop button's twin.
+             "stop-claude <id>", "reopen <id>",
              "status <id> <backlog|in-progress|waiting|done>", "rename <id> <title>|-", "move <id> <workspace>|none",
              "comment <id> <markdown>|-", "delete <id>", "flag <id> important|urgent on|off", "order <id> top|end|<n>",
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.
@@ -1262,7 +1264,12 @@ public class RemoteControlTaskTests
             OpenSession: (t, session) => Done($"open:{t.Title}:{session}"))
         {
             StopAndClose = t => (Tasks?.Close(t.Id, stoppingClaude: true) ?? Result.Success()).Bind(() => Done($"stop-and-close:{t.Title}")),
+            // `task stop-claude` (task e58a63c4): the fake records the stop, or refuses as the app does with no turn running.
+            StopTurn = t => StopRefusal is { } refusal ? Result.Failure(refusal) : Done($"stop-turn:{t.Title}"),
         };
+
+        // What the fake's StopTurn refuses with, as ClaudeTaskActions.StopTurn does when nothing is working; null, it stops.
+        public string? StopRefusal { get; init; }
 
         Result Done(string call)
         {
@@ -1294,6 +1301,29 @@ public class RemoteControlTaskTests
         Ok(closed);
         Assert.Equal("closed", Json(closed).GetProperty("status").GetString());
         Assert.Equal(["stop-and-close:Fix the bar"], commands.Calls);
+    }
+
+    // Task e58a63c4: `task stop-claude` stops the turn through the app and leaves the task open; the app's refusal (nothing
+    // working) comes back as the command's failure.
+    [Fact]
+    public void Task_stop_claude_stops_the_turn_and_keeps_the_task_open()
+    {
+        var manager = Started();
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None,
+            new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var prefix = id.ToString()[..6];
+
+        var commands = new FakeSessionCommands { Tasks = tasks };
+        var stopped = RunWith(manager, commands, "task", "stop-claude", prefix);
+        Ok(stopped);
+        Assert.NotEqual("closed", Json(stopped).GetProperty("status").GetString());
+        Assert.Equal(["stop-turn:Fix the bar"], commands.Calls);
+
+        var idle = new FakeSessionCommands { Tasks = tasks, StopRefusal = "Claude is not working on this task right now." };
+        var refused = RunWith(manager, idle, "task", "stop-claude", prefix);
+        Assert.NotEqual(0, refused.ExitCode);
+        Assert.Contains("not working", refused.Output);
+        Assert.Empty(idle.Calls);
     }
 
     // Task 579f2e4c: a task waiting on Petre with a question and nothing merged refuses a plain `task close`, names

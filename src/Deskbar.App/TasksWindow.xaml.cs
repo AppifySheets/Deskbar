@@ -725,6 +725,8 @@ public partial class TasksWindow : Window
         // Which Claude button the line has (task 6a57f59b, OpensSession): it changes when the first agents list arrives or
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
+        // Whether the Stop button shows (task e58a63c4): it comes and goes with Claude's turn, nothing else on the line moving.
+        $"{r.StopsClaude}|" +
         // The ring or the disc, the chip's word and the tooltip line (task 8470d176): GitHub's answer changes nothing else.
         $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
         SubtasksSignature(r) + "|" +
@@ -2322,6 +2324,8 @@ public partial class TasksWindow : Window
           // the swap moves "Add subtask" beside them and must start the guard, or a click meant for it lands elsewhere. (On a
           // page the button is beside the docked box, task 625405cc, so there the guard is only a harmless extra.)
           + (row.OpensSession ? "opens" : "") + "/"
+          // The Stop button in the same row (task e58a63c4) comes and goes with Claude's turn, and moves what follows it.
+          + (row.StopsClaude ? "stops" : "") + "/"
           // A subtask open in place (task 0eb943d8) puts its whole thread inside this one. Not on the task's page, which
           // draws no subtask thread (task f44b6ce4): there only the header's list of subtasks moves what is below it.
           + (OnItsPage(row.Id)
@@ -2517,6 +2521,10 @@ public partial class TasksWindow : Window
         // the one session line keeps leaving its own Open off: the same click is a button away at the bottom.
         if (!BoxDocks(row.Id) && ClaudeAction(row) is { } claude)
             buttons.Add(Make(claude.Icon, claude.Words, claude.Press, claude.Tip));
+        // The Stop button (task e58a63c4), while Claude is working on the task in the background: its turn ends and the
+        // session waits, idle, for the next comment. Here on a page too, where the Claude button has moved to the box.
+        if (StopsClaude(row))
+            buttons.Add(Make("stop", StopClaudeText, () => Actions?.StopClaude?.Invoke(row.Id), StopClaudeTip, tipSaysIt: true));
         // Reevaluate (task 3dd07539), right after the Claude button, its neighbour: the task's session checks where the
         // task stands and fixes it. Only beside Open Claude, where there is a session to reach (an expired one could not
         // take the request). The line has it as an icon beside Open Claude, so FollowLine hides this one as it hides Open
@@ -3373,6 +3381,12 @@ public partial class TasksWindow : Window
             else if (Actions?.StartClaude is { } start)
                 menu.Items.Add(Item(StartClaudeText, () => Dispatcher.BeginInvoke(() => start(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithClaude(hasSession: false));
+            // STOP CLAUDE (task e58a63c4), right under the Claude item while Claude is working on the task in the
+            // background: its turn ends and the session waits, idle. Run once this menu has closed, as the items around it
+            // are. After the if/else above, never between its two halves.
+            if (StopsClaude(row))
+                menu.Items.Add(Item(StopClaudeText, () => Dispatcher.BeginInvoke(() => Actions?.StopClaude?.Invoke(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.StopClaude));
             // Subtasks (Petre's pick A): the add box with this line's task as the parent (a sibling on a subtask's line),
             // once this menu has closed so the box can take the keyboard.
             if (Actions?.SubtaskParent is not null)

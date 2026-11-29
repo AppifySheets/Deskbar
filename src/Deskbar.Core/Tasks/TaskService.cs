@@ -636,6 +636,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             watchNudges.OnNext(new WatchNudge(settlement.TaskId, AskedPullRequests.WakeText(told)));
     }
 
+    /// <summary>
+    /// The Stop button ended the session's turn (task e58a63c4, TaskBoard.TurnStopped): remembers which turn, so no later
+    /// resume tells the session to continue it. Saves only when it changed something.
+    /// </summary>
+    public void TurnStopped(string sessionId, string turnId) => CommitIfChanged(Board.TurnStopped(sessionId, turnId));
+
     /// <summary>/clear ended the session (Ruling 19, TaskBoard.SessionCleared). Saves only when it was on a task.</summary>
     public void SessionCleared(string sessionId) => CommitIfChanged(Board.SessionCleared(sessionId, now()));
 

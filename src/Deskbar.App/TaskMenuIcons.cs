@@ -37,6 +37,7 @@ internal static class TaskMenuIcons
     internal const string Reevaluate = "";     // refresh (the line's Reevaluate)
     internal const string Snooze = "";         // the moon (the line's snooze button)
     internal const string Repeat = "";         // repeat arrows (the line's repeat mark)
+    internal const string StopClaude = "";     // a square, Segoe's Stop (the line's Stop button, task e58a63c4)
     internal const string CopyLink = "";       // Windows' own Copy
     internal const string Status = "";         // a checklist
     internal const string Close = "";          // a tick

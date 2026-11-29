@@ -80,6 +80,8 @@ internal static class InboxMarks
         ["open"] = [S("M9.5 2.5h4v4"), S("M13.5 2.5l-6 6"), S("M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3")],
         ["terminal"] = [Box(1.75, 2.75, 12.5, 10.5, 2), S("M4.5 6.2l2 1.8-2 1.8M8.5 10h3")],
         ["play"] = [S("M5 3.2v9.6L12.8 8z")],
+        // The Stop button (task e58a63c4): a media player's stop, a square the size of play's triangle, beside it in meaning.
+        ["stop"] = [Box(4, 4, 8, 8, 1.5)],
         ["search"] = [Ring(7, 7, 4.5), S("M10.4 10.4L14 14")],
         ["plus"] = [S("M8 3v10M3 8h10")],
         ["x"] = [S("M4 4l8 8M12 4l-8 8")],

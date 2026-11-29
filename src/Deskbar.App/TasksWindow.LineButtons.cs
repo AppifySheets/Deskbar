@@ -65,6 +65,20 @@ public partial class TasksWindow
     bool Reevaluates(TaskRowView row) =>
         row.Claudes && row.Status != TaskStatus.Closed && !row.Closing && Actions?.Reevaluate is not null;
 
+    // THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what esc
+    // does in terminal"): ends the turn Claude is on and leaves its session idle (ClaudeTaskActions.StopTurn). The Inbox
+    // line's hover strip, the page's row of buttons and the line's menu offer it, and only while it has something to stop
+    // (TaskRowView.StopsClaude: a background session of the task working, the halo's own rule). The floating bar
+    // has none: it lists a Claude task only while the task needs Petre, which a working one does not.
+    /// <summary>The words of the Stop button and its menu items (ClaudeTaskActions.StopTurn).</summary>
+    internal const string StopClaudeText = "Stop Claude";
+
+    internal const string StopClaudeTip =
+        "Stop Claude: end the turn it is working on, as Esc does in a terminal. The session stays, idle, and your next comment picks it up";
+
+    bool StopsClaude(TaskRowView row) =>
+        row.StopsClaude && row.Status != TaskStatus.Closed && !row.Closing && Actions?.StopClaude is not null;
+
     // Whether a line's action column carries Reevaluate after Open Claude (and so is two buttons wide).
     bool ReevaluatesOnLine(TaskRowView row) => OpensClaude(row) && Reevaluates(row);
 

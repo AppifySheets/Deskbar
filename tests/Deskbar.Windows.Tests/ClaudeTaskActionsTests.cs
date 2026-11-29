@@ -51,6 +51,9 @@ public class ClaudeTaskActionsTests
         // `claude stop <short id>` calls, for "Stop Claude and close" (task 37cd7081), and what each answers.
         public List<string> Stopped { get; } = [];
         public Func<string, Result> StopAnswer { get; set; } = _ => Result.Success();
+        // The Stop button's seam (task e58a63c4, ClaudeSessions.StopTurn): each turn stopped, by session id and short id.
+        public List<(string Session, string ShortId)> TurnsStopped { get; } = [];
+        public Func<string, Result> StopTurnAnswer { get; set; } = _ => Result.Success();
         public Func<ProgramLaunch, Result<int?>> LaunchAnswer { get; set; } = _ => Result.Success<int?>(4321);
 
         public Func<TaskSession, Result<ClaudeAgent>> ResumeAnswer { get; set; } = s => Agent(s.Id, background: true);
@@ -120,6 +123,11 @@ public class ClaudeTaskActionsTests
                     Stopped.Add(shortId);
                     return System.Threading.Tasks.Task.FromResult(StopAnswer(shortId));
                 },
+                StopTurn = (_, session, shortId) =>
+                {
+                    TurnsStopped.Add((session.Id, shortId));
+                    return System.Threading.Tasks.Task.FromResult(StopTurnAnswer(shortId));
+                },
                 HasWindowsTerminal = () => HasTerminal,
                 OpenConsole = console =>
                 {
@@ -139,6 +147,14 @@ public class ClaudeTaskActionsTests
             Tasks.Create(title, Sparrow, new TaskSession(session, Folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).Value;
 
         public void Listed(params ClaudeAgent[] agents) => Live.OnNext(agents);
+
+        // A list whose busy rows count as working (the Stop button, task e58a63c4): ClaudeActivity trusts a busy flag only
+        // once the grace has passed since the session was first listed, and this clock starts at zero.
+        public void ListedWorking(params ClaudeAgent[] agents)
+        {
+            Clock.AdvanceBy(ClaudeActivity.Grace.Ticks);
+            Listed(agents);
+        }
 
         // The window wt opens on a session, as the window monitor reports it.
         public WindowInfo TerminalWindow(string title)
@@ -779,6 +795,83 @@ public class ClaudeTaskActionsTests
         Assert.Equal([SessionId[..8]], rig.Stopped);
         Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.StartsWith("Claude stopped by Deskbar"));
         Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.StartsWith("Claude's window is still open"));
+    });
+
+    // Task e58a63c4: the Stop button ends the turn of each background session working on the task, by its short id, keeps
+    // the task open and says so in the thread. A session that is idle, or one in a VS Code or terminal window (which
+    // `claude stop` would kill rather than interrupt), is left alone.
+    [Fact]
+    public void Stop_turn_stops_only_the_working_background_sessions() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        var window = "22222222-3333-4444-5555-666666666666";
+        Assert.True(rig.Tasks.Join(task.Id, new TaskSession(window, Folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).IsSuccess);
+        rig.ListedWorking(Agent(SessionId, background: true, busy: true), Agent(window, background: false, busy: true));
+
+        Assert.True(rig.Actions.CanStopTurn(rig.TaskOf(task.Id)));
+        Assert.True(rig.Actions.StopTurn(rig.TaskOf(task.Id)).IsSuccess);
+        rig.Settle();
+
+        Assert.Equal([(SessionId, SessionId[..8])], rig.TurnsStopped);
+        Assert.Empty(rig.Stopped);
+        Assert.NotEqual(TaskStatus.Closed, rig.TaskOf(task.Id).Status);
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.StartsWith("Stopped Claude's turn"));
+    });
+
+    // A stopped session still reads as working for a while (ClaudeActivity's hold, a resumed session listing busy), so the
+    // button stays away for the stop's hold and a second press is refused, instead of stopping an idle session again.
+    // Once the hold is over, a session that is working again can be stopped again.
+    [Fact]
+    public void A_session_just_stopped_cannot_be_stopped_again_until_the_hold_is_over() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        var busy = Agent(SessionId, background: true, busy: true);
+        rig.ListedWorking(busy);
+        Assert.True(rig.Actions.StopTurn(rig.TaskOf(task.Id)).IsSuccess);
+        rig.Settle();
+
+        rig.Listed(busy);
+        Assert.False(rig.Actions.CanStopTurn(rig.TaskOf(task.Id)));
+        Assert.Contains("a moment ago", rig.Actions.StopTurn(rig.TaskOf(task.Id)).Error);
+
+        rig.Clock.AdvanceBy(TimeSpan.FromSeconds(91).Ticks);
+        rig.Listed(busy);
+        Assert.True(rig.Actions.CanStopTurn(rig.TaskOf(task.Id)));
+        rig.Settle();
+        Assert.Single(rig.TurnsStopped);
+    });
+
+    // Nothing to stop: an idle background session, and a busy one in a window, which is told to press Esc there.
+    [Fact]
+    public void Stop_turn_is_refused_when_no_background_session_is_working() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true));
+        Assert.False(rig.Actions.CanStopTurn(rig.TaskOf(task.Id)));
+        Assert.Contains("not working", rig.Actions.StopTurn(rig.TaskOf(task.Id)).Error);
+
+        rig.ListedWorking(Agent(SessionId, background: false, busy: true));
+        Assert.False(rig.Actions.CanStopTurn(rig.TaskOf(task.Id)));
+        Assert.Contains("press Esc there", rig.Actions.StopTurn(rig.TaskOf(task.Id)).Error);
+        rig.Settle();
+        Assert.Empty(rig.TurnsStopped);
+    });
+
+    // A turn stop that fails says why in the thread.
+    [Fact]
+    public void A_failed_turn_stop_is_said_in_the_thread() => StaThread.Run(() =>
+    {
+        using var rig = new Rig { StopTurnAnswer = _ => Result.Failure("Claude's turn could not be stopped: no such session") };
+        var task = rig.ClaudeTask();
+        rig.ListedWorking(Agent(SessionId, background: true, busy: true));
+
+        Assert.True(rig.Actions.StopTurn(rig.TaskOf(task.Id)).IsSuccess);
+        rig.Settle();
+
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown == "Claude's turn could not be stopped: no such session");
     });
 
     // A stop that fails leaves the task closed and says why in the thread.
