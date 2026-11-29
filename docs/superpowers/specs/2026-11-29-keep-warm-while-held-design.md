@@ -261,3 +261,13 @@ change to the task's status line, waiting state, question or stalled-ask clock; 
 replies; a copy claimed as `NoteCopy` does. A session still alive and idle with Deskbar's waiter gets the keep-warm
 message the way a comment reaches it, not a second `--resume`, which would fork it. A round never compacts: it goes to
 a warm session only, and neither road passes through the compacting wakes.
+
+Only background sessions are kept warm. A session listed in a VS Code panel or a terminal gets no round at all
+(`KeepWarm.RoadOf`): Petre would see the wake and the "OK" in a window he reads, and it cannot be stopped from outside
+without closing that window. A session not listed is resumed with `--bg` for the round, so it runs in the background
+whatever it ran in before.
+
+After the review (2026-11-29) a round also never goes to a session whose transcript tail holds what held work reads:
+a cut-off turn, an API error, a stop on the limit's wrap_up note, or a session holding itself on a limit
+(`KeepWarm.Blocked`); and the readers of a session's last turn skip rounds (`KeepWarm.WithoutRounds`). The candidate
+is judged again from the board and its tail right before the call.

@@ -213,31 +213,46 @@ public sealed partial class ClaudeSessions
             .Select(read => read.Bind(ClaudeAgents.Parse))
             .Catch((Exception e) => Observable.Return(Result.Failure<IReadOnlyList<ClaudeAgent>>(e.Message)))
             .TakeUntil(stopping)
-            .Subscribe(fresh =>
-            {
-                if (fresh.IsFailure)
+            .SelectMany(fresh => fresh.IsFailure
+                ? Observable.Return((Fresh: fresh, Verdict: Result.Failure<KeepWarmPlan>($"the list could not be read: {fresh.Error}")))
+                // THE CANDIDATE AGAIN, RIGHT BEFORE THE CALL (review of the branch): the plan is up to a scan old, and in
+                // that time the question may have been answered, the task finished or closed, the ask lapsed or the turn
+                // cut off. So the board is asked again for this very task and session, and its tail judged afresh.
+                : KeepWarm.Candidates(tasks.Board, heldSince)
+                    .TryFirst(c => c.Session.Id == session.Id && c.TaskId == plan.Candidate.TaskId)
+                    .Match(
+                        candidate => JudgeOffThread([candidate]).Select(verdicts => (Fresh: fresh, verdicts[0].Verdict)),
+                        () => Observable.Return((Fresh: fresh, Verdict: Result.Failure<KeepWarmPlan>("it is no longer a candidate")))))
+            .TakeUntil(stopping)
+            .Subscribe(
+                checkedAgain =>
                 {
                     keepWarmStarting = false;
-                    trace?.Invoke($"claude sessions: keep-warm of {session.Id} waits, the list could not be read: {fresh.Error}");
-                    return;
-                }
-                fresh.Value.TryFirst(agent => agent.SessionId == session.Id).Match(
-                    agent => ThroughInbox(plan, agent),
-                    () => Resume(plan));
-            });
+                    var road = checkedAgain.Verdict.Bind(_ => KeepWarm.RoadOf(
+                        checkedAgain.Fresh.Value.TryFirst(agent => agent.SessionId == session.Id),
+                        () => inbox is { } box && !box.Lapsed(session.Id) && !EndedOnApiError(session),
+                        () => !(inbox?.Waiting(session.Id) ?? false)));
+                    if (road.IsFailure)
+                    {
+                        keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+                        trace?.Invoke($"claude sessions: keep-warm of {session.Id} not sent: {road.Error}");
+                        return;
+                    }
+                    if (road.Value == KeepWarmRoad.Inbox) ThroughInbox(checkedAgain.Verdict.Value);
+                    else Resume(checkedAgain.Verdict.Value);
+                },
+                error =>
+                {
+                    keepWarmStarting = false;
+                    trace?.Invoke($"claude sessions: keep-warm of {session.Id} threw: {error.Message}");
+                });
     }
 
-    // A listed session: only an idle one with a live waiter and an empty inbox is reached, through its inbox.
-    void ThroughInbox(KeepWarmPlan plan, ClaudeAgent agent)
+    // A listed idle background session with a live waiter and an empty inbox (KeepWarm.RoadOf): reached through its inbox.
+    void ThroughInbox(KeepWarmPlan plan)
     {
-        keepWarmStarting = false;
         var session = plan.Candidate.Session;
-        if (inbox is not { } box || !agent.HasProcess || agent.Busy || box.Lapsed(session.Id) || EndedOnApiError(session) || box.Waiting(session.Id))
-        {
-            keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
-            trace?.Invoke($"claude sessions: keep-warm of {session.Id} skipped, it runs without an idle waiter to hand the message to");
-            return;
-        }
+        var box = inbox!;
         var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: false, scheduler.Now);
         keepWarm!.Begin(call);
         keepWarmInboxHad = false;
@@ -256,6 +271,8 @@ public sealed partial class ClaudeSessions
     {
         var session = plan.Candidate.Session;
         var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: true, scheduler.Now);
+        // Starting until the resume has answered: a wake that ends the round waits for that first (EndRoundFor).
+        keepWarmStarting = true;
         keepWarm!.Begin(call);
         keepWarmInboxHad = inbox?.Waiting(session.Id) ?? false;
         // As before every resume: a waiter orphaned by the session's ended process must not claim its inbox (task daeaa26c).

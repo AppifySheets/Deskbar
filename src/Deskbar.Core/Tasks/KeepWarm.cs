@@ -164,6 +164,20 @@ public static class KeepWarm
             () => Judge(candidate, ResumeCompaction.LastCall(tail), ResumeCompaction.CacheLifeOf(tail), measured, spentSince, missed, now, zone));
 
     /// <summary>
+    /// How a round reaches a session, from the fresh list: not listed, it is resumed for the round; listed as an idle
+    /// BACKGROUND session with a live waiter and an empty inbox, the message goes through that waiter (a second resume
+    /// of a running session would fork it). Anything else gets no round, said why. An interactive session (a VS Code
+    /// panel, a terminal) never does (review of the branch): the user would see the wake and the "OK" in a window he reads.
+    /// </summary>
+    public static Result<KeepWarmRoad> RoadOf(Maybe<ClaudeAgent> listed, Func<bool> waiterAlive, Func<bool> inboxEmpty) =>
+        listed.HasNoValue ? KeepWarmRoad.Resume
+        : !listed.Value.Background ? Result.Failure<KeepWarmRoad>("it runs in a window (a VS Code panel or a terminal), where the round would show")
+        : !listed.Value.HasProcess || listed.Value.Busy ? Result.Failure<KeepWarmRoad>("it is listed, but not idle in a running process")
+        : !waiterAlive() ? Result.Failure<KeepWarmRoad>("it runs without a live waiter to hand the message to")
+        : !inboxEmpty() ? Result.Failure<KeepWarmRoad>("a message already waits in its inbox")
+        : KeepWarmRoad.Inbox;
+
+    /// <summary>
     /// Why a session must not get a round, from its transcript tail, or none (review of the branch, the blocker). A round
     /// appends a prompt and an "OK", which is a finished turn, and that would erase the very evidence Deskbar's held work
     /// reads from the end of the transcript:
@@ -255,6 +269,9 @@ public static class KeepWarm
     /// <summary>Whether a round's reply missed the cache: it read less than half of its prompt (see the header).</summary>
     public static bool Missed(UsageCall reply) => reply.Read * 2 < reply.Prompt;
 }
+
+/// <summary>How a round reaches its session (KeepWarm.RoadOf): resumed for it, or through its live waiter's inbox.</summary>
+public enum KeepWarmRoad { Resume, Inbox }
 
 /// <summary>
 /// A session that may be kept warm: its task, its latest session, and since when it waits (the ask's moment when
