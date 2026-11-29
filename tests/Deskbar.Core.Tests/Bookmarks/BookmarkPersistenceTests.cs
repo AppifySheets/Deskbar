@@ -74,6 +74,23 @@ public sealed class BookmarkPersistenceTests : IDisposable
         Assert.Empty(loaded.Value.Workspaces[0].Bookmarks);
     }
 
+    // Workspace.HiddenFolders (task fe32c1a1) round-trips, and a file written before it loads with none.
+    [Fact]
+    public void Hidden_folders_round_trip_and_an_old_file_has_none()
+    {
+        var saved = AppState.Empty with
+        {
+            Workspaces = [new Workspace(Guid.NewGuid(), "Work", null) { HiddenFolders = [@"E:\repos\Old", @"E:\repos\Odd"] }],
+        };
+        var store = new JsonPersistenceStore(dir);
+
+        Assert.True(store.Save(saved).IsSuccess);
+        Assert.Equal(saved.Workspaces[0].HiddenFolders, store.Load().Value.Workspaces[0].HiddenFolders);
+
+        WriteState($$$"""{"Workspaces":[{"Id":"{{{Guid.NewGuid()}}}","Name":"Work","DesktopId":null}],"WorkspaceRules":[],"RenameRules":[],"Inventory":{}}""");
+        Assert.Empty(new JsonPersistenceStore(dir).Load().Value.Workspaces[0].HiddenFolders);
+    }
+
     [Fact]
     public void An_unreadable_bookmark_is_dropped_and_the_rest_of_the_file_loads()
     {

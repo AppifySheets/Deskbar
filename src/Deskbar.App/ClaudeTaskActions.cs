@@ -368,9 +368,13 @@ public sealed class ClaudeTaskActions : IDisposable
     /// The folders a new session on the task could start in, the likeliest first (ClaudeStart.Folders): its latest
     /// session's repo, or the repos of its workspace's tasks and VS Code windows.
     /// </summary>
-    public IReadOnlyList<string> Folders(TaskItem task) =>
+    public IReadOnlyList<string> Folders(TaskItem task) => Folders(task, guessAnyway: false);
+
+    // guessAnyway: the workspace's guesses even while it has a folder of its own (ClaudeStart.NewTaskFolders), for a
+    // skill the folder lacks (SkillFolders).
+    IReadOnlyList<string> Folders(TaskItem task, bool guessAnyway) =>
         ClaudeStart.Folders(task, tasks.Board, ClaudeStart.EditorRepos(seams.EditorFolderNames(task.WorkspaceId), tasks.Board),
-            seams.WorkspaceFolder(task.WorkspaceId));
+            seams.WorkspaceFolder(task.WorkspaceId), seams.HiddenFolders(task.WorkspaceId), guessAnyway);
 
     /// <summary>
     /// The folders a task not added yet would start in, on <paramref name="workspace"/> under <paramref name="parent"/>
@@ -378,7 +382,21 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     public IReadOnlyList<string> NewTaskFolders(Maybe<Guid> workspace, Maybe<Guid> parent) =>
         ClaudeStart.NewTaskFolders(workspace, parent, tasks.Board,
-            ClaudeStart.EditorRepos(seams.EditorFolderNames(workspace), tasks.Board), seams.WorkspaceFolder(workspace));
+            ClaudeStart.EditorRepos(seams.EditorFolderNames(workspace), tasks.Board), seams.WorkspaceFolder(workspace),
+            // The guesses even while the workspace has a folder (task fe32c1a1): the add box lists the skills of every
+            // repo the workspace knows, and a task titled with one starts where it is (SkillFolders); whether Enter
+            // starts Claude (EnterStartsClaude) only asks whether there is any folder, which the guesses do not change.
+            seams.HiddenFolders(workspace), guessAnyway: true);
+
+    /// <summary>
+    /// What the row menu's Folders submenu lists for <paramref name="workspace"/> (Deskbar task fe32c1a1): its own folder
+    /// first when it has one, then every guess "Don't offer this" has not hidden, guessed even while the folder is set,
+    /// so "Always start here" can move the folder to another of them.
+    /// </summary>
+    public IReadOnlyList<string> OfferedFolders(Guid workspace) =>
+        ClaudeStart.NewTaskFolders(Maybe.From(workspace), Maybe<Guid>.None, tasks.Board,
+            ClaudeStart.EditorRepos(seams.EditorFolderNames(Maybe.From(workspace)), tasks.Board),
+            seams.WorkspaceFolder(Maybe.From(workspace)), seams.HiddenFolders(Maybe.From(workspace)), guessAnyway: true);
 
     /// <summary>
     /// Whether a plain Enter in an add box starts Claude on the note it adds (task 64c9eb8f; Petre: "switch enter vs
@@ -427,6 +445,43 @@ public sealed class ClaudeTaskActions : IDisposable
             .TapError(seams.Tell));
     }
 
+    // --- changing the offered folders (Deskbar task fe32c1a1) -----------------------------------------------------------
+    //
+    // Petre: "offered folders should allow changing, possibly through right click on the workspace", with a screenshot of
+    // the pick list offering E:\repos\TaskSpaces and Deskbar's own AppData folder, the second there only because one
+    // session on a task of that workspace had once run in it. He picked, of three designs:
+    //   * "Always start here": the folder becomes the workspace's folder (Workspace.Folder), and from then on a task there
+    //     with no session yet starts in it at once, with no pick list (ClaudeStart.NewTaskFolders guesses nothing while
+    //     the workspace has a folder);
+    //   * "Don't offer this": the folder joins Workspace.HiddenFolders and the guesses leave it out for good.
+    // Both are on a right-click of a folder in the pick list (PickFolder) and on the row menu's Folders submenu
+    // (FloatingBar.ClaudeFolder.cs). A free task's pick list acts on the workspace in front, the one whose folder and
+    // editors it was offered (App: WorkspaceFolder and EditorFolderNames read that one too); with none in front (an
+    // unnamed desktop) the right-click does nothing, since there is no workspace to remember it on.
+    //
+    // "Always start here" trusts the folder in Claude Code in the background, as "Folder…" does, but opens no terminal:
+    // the folders offered are ones sessions already ran in or editors have open, so the trust is there or the start's
+    // own untrusted-folder question asks for it, and a pick list's start opens a window of its own anyway.
+
+    /// <summary>"Always start here" (see above): <paramref name="folder"/> becomes the workspace's folder, trusted in the background.</summary>
+    public Result KeepWorkspaceFolder(Guid workspaceId, string folder) =>
+        // Trusted only while Claude tasks are on, as ChooseWorkspaceFolder refuses to with them off: the folder is still
+        // stored, which is a setting, but nothing is written into Claude Code's own file for a feature that is off.
+        manager.SetWorkspaceFolder(workspaceId, folder).Tap(() =>
+        {
+            if (manager.State.ClaudeTasksInEffect)
+                Observable.Start(() => seams.TrustFolder(folder), seams.Background)
+                    .Subscribe(
+                        trusted => trusted.TapError(e => trace?.Invoke($"workspace folder: trust of {folder} not written: {e}")),
+                        error => trace?.Invoke($"workspace folder: trust of {folder} failed: {error.Message}"));
+        });
+
+    /// <summary>"Don't offer this" (see above): <paramref name="folder"/> leaves the workspace's guessed folders.</summary>
+    public Result HideWorkspaceFolder(Guid workspaceId, string folder) => manager.HideWorkspaceFolder(workspaceId, folder);
+
+    // The workspace a task's pick list remembers a choice on: its own, or the one in front for a free task (see above).
+    Maybe<Guid> FolderHome(TaskItem task) => task.WorkspaceId.Or(manager.CurrentWorkspaceId);
+
     /// <summary>
     /// Trusts <paramref name="folder"/> for Claude Code in the background, then opens a terminal running `claude` in it on
     /// the workspace; a terminal that cannot open is told. Nothing while Claude tasks are off.
@@ -450,12 +505,21 @@ public sealed class ClaudeTaskActions : IDisposable
     // to have that skill in (SkillCatalog, from the add box's lists) are dropped; a folder never asked stays, since it
     // may well have it. When that would leave none (the skill is gone everywhere), the folders stay as they were, and
     // the session says it does not know the skill.
-    IReadOnlyList<string> SkillFolders(TaskItem task, IReadOnlyList<string> folders) =>
-        ClaudeSkills.SkillOf(task.Title) is { HasValue: true } skill
-        && folders.Where(folder => seams.SkillsKept(folder).Map(skills => skills.Contains(skill.Value)).GetValueOrDefault(true)).ToList()
-            is { Count: > 0 } having
+    //
+    // A WORKSPACE WITH A FOLDER (task fe32c1a1) offers only that folder, so "/refresh-pr 245" on a workspace whose folder
+    // lacks the skill would start there and not know it. When the folders given have no folder with the skill, the
+    // workspace's guesses are asked too (ClaudeStart.Folders with guessAnyway), the list "Always start here" took away.
+    IReadOnlyList<string> SkillFolders(TaskItem task, IReadOnlyList<string> folders)
+    {
+        if (ClaudeSkills.SkillOf(task.Title) is not { HasValue: true } skill) return folders;
+        IReadOnlyList<string> Having(IEnumerable<string> candidates) =>
+            candidates.Where(folder => seams.SkillsKept(folder).Map(skills => skills.Contains(skill.Value)).GetValueOrDefault(true)).ToList();
+        return Having(folders) is { Count: > 0 } having
             ? having
-            : folders;
+            : Having(Folders(task, guessAnyway: true)) is { Count: > 0 } elsewhere
+                ? elsewhere
+                : folders;
+    }
 
     /// <summary>
     /// "Stop Claude and close" (see the header): closes the task past the live-session refusal, then stops each of its
@@ -551,14 +615,79 @@ public sealed class ClaudeTaskActions : IDisposable
             chosen(only);
             return null;
         }
+        return PickList(task, folders, chosen);
+    }
+
+    // The pick list itself, open at the pointer.
+    //
+    // ONE MENU FOR THE WHOLE PICK (review of task fe32c1a1). The callers hang what "the pick is over" means on this menu's
+    // Closed: the add box hands the keyboard back to the window Petre typed from (FloatingBar.TaskList.cs), and the bar
+    // holds its fade while it is open (HoldFadeWhileOpen). So the right-click's two choices, and the list again after
+    // "Don't offer this", are shown by swapping this menu's items, never by closing it and opening another, which would
+    // run the hand-back while a menu was still up and leave the next one unheld.
+    ContextMenu PickList(TaskItem task, IReadOnlyList<string> folders, Action<string> chosen)
+    {
         // At the pointer, on the screen of the window under it (OwnMenus.AtPointer says why a bare menu is not enough).
         var menu = OwnMenus.AtPointer();
-        folders.ToList().ForEach(folder => menu.Items.Add(Item(folder, () => chosen(folder))));
-        if (folders.Count > 0) menu.Items.Add(new Separator());
-        menu.Items.Add(Item(ChooseFolderItem, () => seams.PickFolder().Tap(chosen)));
+        FillPickList(menu, task, folders, chosen);
         menu.IsOpen = true;
         return menu;
     }
+
+    void FillPickList(ContextMenu menu, TaskItem task, IReadOnlyList<string> folders, Action<string> chosen)
+    {
+        menu.Items.Clear();
+        folders.ToList().ForEach(folder => menu.Items.Add(FolderItem(task, menu, folder, chosen)));
+        if (folders.Count > 0) menu.Items.Add(new Separator());
+        menu.Items.Add(Item(ChooseFolderItem, () => seams.PickFolder().Tap(chosen)));
+    }
+
+    /// <summary>The right-click choices on a folder of the pick list (Deskbar task fe32c1a1).</summary>
+    public const string AlwaysStartHereItem = "Always start here";
+
+    /// <inheritdoc cref="AlwaysStartHereItem"/>
+    public const string DontOfferItem = "Don't offer this";
+
+    // A folder of the pick list: a click starts there, as before. A RIGHT-click (Deskbar task fe32c1a1) turns the same menu
+    // into the folder's two choices (see PickList for why it is the same menu), under the folder as a greyed heading:
+    // "Always start here" makes it the workspace's folder and starts there; "Don't offer this" hides it and turns the menu
+    // back into the list without it, staying open (StaysOpenOnClick), even with one folder left, which a fresh pick would
+    // start in without asking. A MenuItem in a context menu clicks on the right button's release too, so the preview
+    // handler marks the release handled, which keeps it from starting a session as well.
+    //
+    // No right-click on the workspace's own folder (listed beside a differing parent repo): it is the user's own choice,
+    // already always started in, and hiding it would do nothing until a Clear folder made it vanish unexplained. None
+    // either with no workspace to remember the choice on (FolderHome): the right-click then clicks as it always did.
+    MenuItem FolderItem(TaskItem task, ContextMenu list, string folder, Action<string> chosen)
+    {
+        var item = Item(folder, () => chosen(folder));
+        if (FolderHome(task) is not { HasValue: true } home
+            || seams.WorkspaceFolder(home).Map(own => SameFolder(own, folder)).GetValueOrDefault(false))
+            return item;
+        item.ToolTip = "Right-click: always start here, or don't offer this folder";
+        item.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            list.Items.Clear();
+            list.Items.Add(new MenuItem { Header = new TextBlock { Text = folder }, IsEnabled = false });
+            list.Items.Add(Item(AlwaysStartHereItem, () => KeepWorkspaceFolder(home.Value, folder)
+                .Tap(() => chosen(folder))
+                .TapError(seams.Tell)));
+            var hide = Item(DontOfferItem, () => HideWorkspaceFolder(home.Value, folder)
+                .Tap(() => FillPickList(list, task, SkillFolders(task, Folders(task)), chosen))
+                .TapError(error =>
+                {
+                    list.IsOpen = false;
+                    seams.Tell(error);
+                }));
+            hide.StaysOpenOnClick = true;
+            list.Items.Add(hide);
+        };
+        return item;
+    }
+
+    static bool SameFolder(string a, string b) =>
+        string.Equals(ClaudeStart.FolderKey(a), ClaudeStart.FolderKey(b), StringComparison.OrdinalIgnoreCase);
 
     void Told(Result result) => result.TapError(seams.Tell);
 
@@ -777,6 +906,12 @@ public sealed record ClaudeTaskSeams(
     /// so a test that does not care sees the folders exactly as before.
     /// </summary>
     public Func<Maybe<Guid>, Maybe<string>> WorkspaceFolder { get; init; } = _ => Maybe<string>.None;
+
+    /// <summary>
+    /// The folders "Don't offer this" hid on a workspace (Workspace.HiddenFolders, Deskbar task fe32c1a1), read for the
+    /// same workspace as <see cref="WorkspaceFolder"/>. None by default, so a test that does not care sees every guess.
+    /// </summary>
+    public Func<Maybe<Guid>, IReadOnlyCollection<string>> HiddenFolders { get; init; } = _ => [];
 
     /// <summary>
     /// Marks a folder trusted in Claude Code's own .claude.json (ClaudeTrustFile), for a workspace's chosen folder

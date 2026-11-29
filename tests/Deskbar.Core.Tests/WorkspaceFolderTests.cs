@@ -103,4 +103,47 @@ public class WorkspaceFolderTests
         Assert.Null(manager.State.Workspaces.Single().Folder);
         Assert.True(manager.SetWorkspaceFolder(Guid.NewGuid(), @"D:\x").IsFailure);
     }
+
+    // Task fe32c1a1: "Don't offer this" stores the folder normalised, once, whatever its case or trailing separator.
+    [Fact]
+    public void A_hidden_folder_is_stored_normalised_and_only_once()
+    {
+        var manager = Started();
+        var id = manager.InsertWorkspace("Fresh", 0).Value.Id;
+
+        Assert.True(manager.HideWorkspaceFolder(id, @"E:\repos\Old\").IsSuccess);
+        Assert.True(manager.HideWorkspaceFolder(id, @"e:\repos\old").IsSuccess);
+
+        Assert.Equal([@"E:\repos\Old"], manager.State.Workspaces.Single().HiddenFolders);
+        Assert.True(manager.HideWorkspaceFolder(Guid.NewGuid(), @"E:\x").IsFailure);
+    }
+
+    // Hiding the workspace's own folder is refused, in any case and with a trailing separator, and hides nothing.
+    [Fact]
+    public void A_workspaces_own_folder_cannot_be_hidden()
+    {
+        var manager = Started();
+        var id = manager.InsertWorkspace("Fresh", 0).Value.Id;
+        manager.SetWorkspaceFolder(id, @"E:\repos\Own");
+
+        Assert.True(manager.HideWorkspaceFolder(id, @"E:\repos\Own").IsFailure);
+        Assert.True(manager.HideWorkspaceFolder(id, @"e:\REPOS\own").IsFailure);
+        Assert.True(manager.HideWorkspaceFolder(id, @"E:\repos\Own\").IsFailure);
+
+        Assert.Empty(manager.State.Workspaces.Single().HiddenFolders);
+    }
+
+    [Fact]
+    public void Showing_hidden_folders_empties_the_list()
+    {
+        var manager = Started();
+        var id = manager.InsertWorkspace("Fresh", 0).Value.Id;
+        manager.HideWorkspaceFolder(id, @"E:\repos\Old");
+        manager.HideWorkspaceFolder(id, @"E:\repos\Other");
+
+        Assert.True(manager.ShowHiddenWorkspaceFolders(id).IsSuccess);
+
+        Assert.Empty(manager.State.Workspaces.Single().HiddenFolders);
+        Assert.True(manager.ShowHiddenWorkspaceFolders(Guid.NewGuid()).IsFailure);
+    }
 }

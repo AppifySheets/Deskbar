@@ -91,6 +91,18 @@ public sealed record Workspace(Guid Id, string Name, Guid? DesktopId, string? Co
     // reason: a state.json without the key loads with no folder, with no migration.
     public string? Folder { get; init; }
 
+    // FOLDERS NOT TO OFFER (Deskbar task fe32c1a1, Petre: "offered folders should allow changing, possibly through right
+    // click on the workspace"). While the workspace has no Folder, a task on it with no session yet is offered folders
+    // GUESSED from earlier sessions and open editors (ClaudeStart.NewTaskFolders), and one stray session in an odd folder
+    // (Deskbar's own AppData folder, say) put that folder on the pick list for good. "Don't offer this" on the pick list
+    // or on the row menu's Folders submenu adds the folder here, and the guesses leave it out from then on. "Offer
+    // hidden folders again" empties the list.
+    //
+    // Stored in WorkspaceFolders.Normal's form (no trailing separator) and compared without case, as NewTaskFolders
+    // compares folders. A ValueList for the reason Bookmarks is one; an init property defaulting to empty, so a
+    // state.json without the key loads with nothing hidden, with no migration.
+    public ValueList<string> HiddenFolders { get; init; } = [];
+
     // The bookmarks in this workspace's row: links, programs and Store apps one click opens
     // (docs/superpowers/specs/2026-11-26-workspace-bookmarks-design.md). A fact about the workspace, so it sits
     // here for the reason Folded and Pinned do and survives a restart with no second store.

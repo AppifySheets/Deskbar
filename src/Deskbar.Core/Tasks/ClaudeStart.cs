@@ -158,10 +158,10 @@ public static class ClaudeStart
     /// it has one, comes right after the parent's repo: the user named it, so it beats every guess.
     /// </summary>
     public static IReadOnlyList<string> Folders(TaskItem task, TaskBoard board, IEnumerable<string> editorFolders,
-        Maybe<string> workspaceFolder = default) =>
+        Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false) =>
         task.Sessions.Where(s => s.Folder != "").OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
             ? [RepoOf(latest.Folder)]
-            : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder);
+            : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder, hidden, guessAnyway);
 
     /// <summary>
     /// The folders a task with no session yet would start in (the second half of <see cref="Folders"/>), for a task on
@@ -171,20 +171,45 @@ public static class ClaudeStart
     //
     // A subtask's parent repo stays ahead of the workspace's folder: it is the more particular answer (the subtask
     // continues that piece of work), while the workspace's folder is the default for work with no history yet.
+    //
+    // A WORKSPACE WITH A FOLDER GUESSES NOTHING (Deskbar task fe32c1a1, Petre picked "Always start here": "from then on
+    // Claude starts there straight away with no pick list"). Before it the folder only led the list and the guesses
+    // followed, so the pick list still opened on every start and a wrong guess could not be got rid of. Now the folder
+    // (after a subtask's parent repo, when that differs) is the whole list. To start elsewhere, the row menu's Folders
+    // submenu moves the folder or clears it; that submenu lists the guesses even while a folder is set, through
+    // <paramref name="guessAnyway"/> (ClaudeTaskActions.OfferedFolders), so there is something to move it to.
+    //
+    // <paramref name="hidden"/> is Workspace.HiddenFolders, the guesses "Don't offer this" took off the list. They leave
+    // every guess, the parent's repo included (a stray parent session in an odd folder is the same stray); the
+    // workspace's own folder is never hidden, since the user set it.
     public static IReadOnlyList<string> NewTaskFolders(Maybe<Guid> workspaceId, Maybe<Guid> parentId, TaskBoard board,
-        IEnumerable<string> editorFolders, Maybe<string> workspaceFolder = default) =>
-        ParentRepo(parentId, board)
-            .Concat(workspaceFolder.Where(f => !string.IsNullOrWhiteSpace(f)).Map(f => new[] { f }).GetValueOrDefault([]))
-            .Concat(board.Tasks
+        IEnumerable<string> editorFolders, Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null,
+        bool guessAnyway = false)
+    {
+        var own = workspaceFolder.Where(f => !string.IsNullOrWhiteSpace(f));
+        var hiddenKeys = (hidden ?? []).Select(FolderKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var guesses = own.HasValue && !guessAnyway
+            ? Enumerable.Empty<string>()
+            : board.Tasks
                 .Where(other => other.WorkspaceId.Equals(workspaceId))
                 .SelectMany(other => other.Sessions)
                 .Where(s => s.Folder != "")
                 .OrderByDescending(s => s.Joined)
-                .Select(s => RepoOf(s.Folder)))
-            .Concat(editorFolders.Where(f => f != ""))
+                .Select(s => RepoOf(s.Folder))
+                .Concat(editorFolders.Where(f => f != ""));
+        return ParentRepo(parentId, board).Where(f => !hiddenKeys.Contains(FolderKey(f)))
+            .Concat(own.Map(f => new[] { f }).GetValueOrDefault([]))
+            .Concat(guesses.Where(f => !hiddenKeys.Contains(FolderKey(f))))
             // The first spelling of a folder wins, so the one used most recently is the one shown.
-            .DistinctBy(f => f.TrimEnd('\\', '/'), StringComparer.OrdinalIgnoreCase)
+            .DistinctBy(FolderKey, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>
+    /// The form two folders are compared in, with case ignored: no trailing separator, so "E:\repos\x\" and "E:\repos\x"
+    /// are one folder. What NewTaskFolders lists each folder once by, and hides by.
+    /// </summary>
+    public static string FolderKey(string folder) => folder.TrimEnd('\\', '/');
 
     // A subtask with no session of its own most likely continues in its parent's repo (subtasks spec,
     // docs/superpowers/specs/2026-11-24-subtasks-design.md, "Making subtasks"), so that repo, from the parent's latest

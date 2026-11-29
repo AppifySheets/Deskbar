@@ -7673,7 +7673,7 @@ public partial class FloatingBar : Window
         AddBookmarkItems(menu, workspaceId, Add);
 
         // "Folder…": where this workspace's tasks start Claude (FloatingBar.ClaudeFolder.cs, Deskbar task 50b61120).
-        AddClaudeFolderItems(workspaceId, Add);
+        AddClaudeFolderItems(menu, workspaceId);
 
         AddGroupItems(menu, workspaceId, Add);
 

@@ -1624,6 +1624,32 @@ public sealed class WorkspaceManager(
                 Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Folder = wanted } : x).ToList(),
             })));
 
+    // "Don't offer this" (Deskbar task fe32c1a1, see Workspace.HiddenFolders): the folder leaves the workspace's guessed
+    // folders for good. A folder already hidden, or a blank one, writes nothing. The workspace's own folder is refused:
+    // the guesses never hide it, so hiding it would do nothing until a Clear folder made it vanish with no explanation.
+    public Result HideWorkspaceFolder(Guid id, string folder) =>
+        Workspace(id).Bind(w => WorkspaceFolders.Normal(folder) is not { } normal
+            ? Result.Success()
+            : string.Equals(normal, w.Folder, StringComparison.OrdinalIgnoreCase)
+            ? Result.Failure($"{normal} is this workspace's own folder. Clear it first to stop offering it.")
+            : w.HiddenFolders.Any(h => string.Equals(h, normal, StringComparison.OrdinalIgnoreCase))
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with
+            {
+                Workspaces = State.Workspaces
+                    .Select(x => x.Id == id ? x with { HiddenFolders = [.. x.HiddenFolders, normal] } : x).ToList(),
+            })));
+
+    // "Offer hidden folders again": every folder "Don't offer this" hid on the workspace is guessed again. Nothing
+    // hidden writes nothing.
+    public Result ShowHiddenWorkspaceFolders(Guid id) =>
+        Workspace(id).Bind(w => w.HiddenFolders.Count == 0
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with
+            {
+                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { HiddenFolders = [] } : x).ToList(),
+            })));
+
     // A new workspace at the bottom of a group, which is where MoveIntoGroup puts a joiner, so a row
     // created into a group and a row moved into one end up in the same place. For the remote control's
     // `create --group` (Petre: "when adding a new workspace, we should say in which group and, if

@@ -146,18 +146,62 @@ public class ClaudeStartTests
             ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor", @"E:\repos\old"]));
     }
 
-    // Task 6edcc65a: the folder the user gave the workspace leads, ahead of every folder guessed from sessions and
-    // editors, and is listed once when a session already ran there.
+    // Task 6edcc65a, then fe32c1a1: the folder the user gave the workspace is the whole list. Nothing is guessed from
+    // sessions or editors while it is set.
     [Fact]
-    public void A_workspaces_own_folder_leads_the_folders_of_a_task_not_added_yet()
+    public void A_workspaces_own_folder_is_the_only_folder_of_a_task_not_added_yet()
+    {
+        var workspace = Guid.NewGuid();
+        var board = Board(Task(Guid.NewGuid(), "older", workspace, "", Session("a", @"E:\repos\Old", 1)));
+
+        Assert.Equal([@"E:\repos\Mine"],
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Mine"));
+        Assert.Equal([@"E:\repos\Old"],
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Old"));
+    }
+
+    // guessAnyway is what the Folders submenu asks with: the folder first, then the guesses, each folder once.
+    [Fact]
+    public void Guessing_anyway_lists_the_workspaces_folder_then_the_guesses()
     {
         var workspace = Guid.NewGuid();
         var board = Board(Task(Guid.NewGuid(), "older", workspace, "", Session("a", @"E:\repos\Old", 1)));
 
         Assert.Equal([@"E:\repos\Mine", @"E:\repos\Old", @"E:\repos\Editor"],
-            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Mine"));
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Mine",
+                guessAnyway: true));
         Assert.Equal([@"E:\repos\Old", @"E:\repos\Editor"],
-            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Old"));
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Old",
+                guessAnyway: true));
+    }
+
+    // Hidden folders ("Don't offer this") leave the guesses, compared without case and trailing separators.
+    [Fact]
+    public void Hidden_folders_leave_the_guesses()
+    {
+        var workspace = Guid.NewGuid();
+        var board = Board(Task(Guid.NewGuid(), "older", workspace, "", Session("a", @"E:\repos\Old", 1)));
+
+        Assert.Equal([@"E:\repos\Editor"],
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"],
+                hidden: [@"e:\repos\old\"]));
+        Assert.Equal([@"E:\repos\Mine", @"E:\repos\Editor"],
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Mine",
+                hidden: [@"e:\repos\old\"], guessAnyway: true));
+    }
+
+    // A hidden folder is also left out as a parent's repo, but the workspace's own folder is never hidden.
+    [Fact]
+    public void Hidden_folders_never_remove_the_workspaces_own_folder()
+    {
+        var workspace = Guid.NewGuid();
+        var parent = Guid.NewGuid();
+        var board = Board(Task(parent, "parent", workspace, "", Session("a", @"E:\repos\Old", 1)));
+
+        Assert.Equal([@"E:\repos\Mine"],
+            ClaudeStart.NewTaskFolders(workspace, parent, board, [], @"E:\repos\Mine", hidden: [@"E:\repos\Old"]));
+        Assert.Equal([@"E:\repos\Mine"],
+            ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [], @"E:\repos\Mine", hidden: [@"e:\repos\mine\"]));
     }
 
     // A task that has had a session keeps starting at that session's repo: the workspace's folder is only the default
