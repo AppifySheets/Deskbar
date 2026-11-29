@@ -1,0 +1,94 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// Task c14566d4: when the keeper compacts a session before resuming it. The lines are cut down from what Claude Code
+// 2.1.332 wrote on 2026-11-29 (an assistant line with usage, and the compact_boundary of probe fe22393e): only the fields
+// read are kept.
+public class ResumeCompactionTests
+{
+    static readonly DateTimeOffset Now = new(2026, 11, 29, 8, 0, 0, TimeSpan.Zero);
+
+    static string Stamp(DateTimeOffset at) => at.ToString("O");
+
+    // One billed call whose whole prompt is `prompt` tokens, most of it read from the cache, as a long session's calls are.
+    public static string Call(DateTimeOffset at, long prompt, string model = "claude-opus-5-5", string id = "msg_1") =>
+        "{\"type\":\"assistant\",\"timestamp\":\"" + Stamp(at) + "\",\"requestId\":\"req_" + id + "\",\"message\":{\"id\":\"" + id
+        + "\",\"model\":\"" + model + "\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1000,"
+        + "\"cache_read_input_tokens\":" + (prompt - 1002) + ",\"output_tokens\":300,"
+        + "\"cache_creation\":{\"ephemeral_1h_input_tokens\":1000,\"ephemeral_5m_input_tokens\":0}}}}";
+
+    public static string BoundaryLine(DateTimeOffset at, long before, long after) =>
+        "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"timestamp\":\"" + Stamp(at)
+        + "\",\"compactMetadata\":{\"trigger\":\"manual\",\"preTokens\":" + before + ",\"durationMs\":22224,\"postTokens\":" + after + "}}";
+
+    const string Prompt = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}";
+
+    static bool Wanted(params string[] lines) => ResumeCompaction.Wanted(ResumeCompaction.LastCall(lines), Now);
+
+    [Fact]
+    public void A_big_session_idle_past_the_cache_life_is_compacted() =>
+        Assert.True(Wanted(Prompt, Call(Now - TimeSpan.FromHours(2), 300_000), Prompt));
+
+    // The cache lives an hour: inside it the resume reads the conversation at a tenth of the price, so nothing is gained.
+    [Fact]
+    public void A_session_whose_cache_is_still_warm_is_not() =>
+        Assert.False(Wanted(Call(Now - TimeSpan.FromMinutes(50), 300_000)));
+
+    [Fact]
+    public void A_small_session_is_not() =>
+        Assert.False(Wanted(Call(Now - TimeSpan.FromHours(2), ResumeCompaction.BigPrompt - 1)));
+
+    [Fact]
+    public void The_threshold_itself_counts_as_big() =>
+        Assert.True(Wanted(Call(Now - TimeSpan.FromHours(2), ResumeCompaction.BigPrompt)));
+
+    // The size that counts is the LAST call's: one made after an earlier compaction is small, and is not compacted again.
+    [Fact]
+    public void Only_the_last_call_counts() =>
+        Assert.False(Wanted(Call(Now - TimeSpan.FromHours(5), 400_000, id: "a"), Call(Now - TimeSpan.FromHours(2), 60_000, id: "b")));
+
+    // A compaction whose resume then made no call (refused by the limit, say) left the old big call last: the boundary
+    // after it says the conversation is small now, so the retry does not compact the summary again.
+    [Fact]
+    public void A_compaction_after_the_last_call_means_it_is_small_now() =>
+        Assert.False(Wanted(Call(Now - TimeSpan.FromHours(3), 300_000), BoundaryLine(Now - TimeSpan.FromHours(2), 300_000, 20_000), Prompt));
+
+    // Compacting on Sonnet costs about what a Sonnet or Haiku session's cold resume does, so only dearer models are compacted.
+    [Theory]
+    [InlineData("claude-opus-5-5", true)]
+    [InlineData("claude-fable-5-2", true)]
+    [InlineData("claude-sonnet-5-5", false)]
+    [InlineData("claude-haiku-5-5", false)]
+    public void Only_a_model_dearer_than_the_compaction_is_compacted(string model, bool compacted) =>
+        Assert.Equal(compacted, Wanted(Call(Now - TimeSpan.FromHours(2), 300_000, model)));
+
+    [Fact]
+    public void A_transcript_with_no_billed_call_is_not() =>
+        Assert.False(Wanted(Prompt, "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\"}}", "not json"));
+
+    [Fact]
+    public void The_compaction_runs_in_print_mode_on_sonnet() =>
+        Assert.Equal(["-p", "--resume", "abc", "/compact", "--model", "sonnet"], ResumeCompaction.Arguments("abc"));
+
+    [Fact]
+    public void The_boundary_written_by_this_compaction_gives_its_sizes() =>
+        Assert.Equal((202_473L, 15_414L),
+            ResumeCompaction.Boundary([Prompt, BoundaryLine(Now + TimeSpan.FromSeconds(20), 202_473, 15_414), Prompt], Now).Value);
+
+    // A boundary from an earlier compaction is not this one's: Claude Code said "Not enough messages to compact" or failed.
+    [Fact]
+    public void An_older_boundary_is_not_reported() =>
+        Assert.Equal(Maybe<(long, long)>.None, ResumeCompaction.Boundary([BoundaryLine(Now - TimeSpan.FromHours(3), 300_000, 20_000)], Now));
+
+    [Fact]
+    public void The_newest_boundary_wins() =>
+        Assert.Equal((90_000L, 9_000L), ResumeCompaction.Boundary(
+            [BoundaryLine(Now + TimeSpan.FromSeconds(5), 50_000, 5_000), BoundaryLine(Now + TimeSpan.FromSeconds(9), 90_000, 9_000)], Now).Value);
+
+    [Fact]
+    public void The_note_rounds_to_thousands() =>
+        Assert.Equal("Its conversation was compacted first, from 202K to 15K tokens, so the resume did not resend all of it.",
+            ResumeCompaction.Note(202_473, 15_414));
+}

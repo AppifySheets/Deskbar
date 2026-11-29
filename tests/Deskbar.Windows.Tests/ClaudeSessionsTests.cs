@@ -55,6 +55,9 @@ public class ClaudeSessionsTests
         // The usage limit probe's answer (task e948b383, UsageLimitProbe); unscripted it is refused, the limit holds.
         public Func<Result<string>>? Probe { get; set; }
 
+        // `claude -p --resume <id> /compact` before a resume (task c14566d4); unscripted it succeeds and writes nothing.
+        public Func<string, string?, Result<string>>? Compact { get; set; }
+
         // Sessions the list shows busy; every other row is idle.
         public HashSet<string> Busy { get; } = [];
 
@@ -71,7 +74,8 @@ public class ClaudeSessionsTests
         public IReadOnlyList<Call> Resumes => Calls.Where(c => c.Arguments is ["--bg", "--resume", ..]).ToList();
         public IReadOnlyList<Call> Reads => Calls.Where(c => c.Arguments is ["agents", "--json"]).ToList();
         public IReadOnlyList<Call> Stops => Calls.Where(c => c.Arguments is ["stop", _]).ToList();
-        public IReadOnlyList<Call> Probes => Calls.Where(c => c.Arguments is ["-p", ..]).ToList();
+        public IReadOnlyList<Call> Probes => Calls.Where(c => c.Arguments is ["-p", ..] and not ["-p", "--resume", ..]).ToList();
+        public IReadOnlyList<Call> Compactions => Calls.Where(c => c.Arguments is ["-p", "--resume", _, "/compact", ..]).ToList();
 
         public Task<Result<string>> Run(IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan timeout)
         {
@@ -86,6 +90,7 @@ public class ClaudeSessionsTests
                 // The start, with its --name=<task title> (task 3ed1c569) between the settings and the message.
                 ["--bg", "--model", _, "--settings", _, .., var message] => Start?.Invoke(message, workingDirectory) ?? Result.Failure<string>("no start scripted"),
                 ["stop", var shortId] => Stop?.Invoke(shortId) ?? Stopped(shortId),
+                ["-p", "--resume", var id, "/compact", ..] => Compact?.Invoke(id, workingDirectory) ?? Result.Success(""),
                 ["-p", ..] => Probe?.Invoke() ?? Result.Failure<string>("claude exited with 1: You've hit your limit"),
                 _ => Result.Failure<string>($"unexpected claude call: {string.Join(" ", arguments)}"),
             });
@@ -459,6 +464,112 @@ public class ClaudeSessionsTests
             && c.Markdown == "Resumed. Its last turn was cut off, so it was told to continue.");
         Assert.Contains(rig.Task(done.TaskId).Comments, c => c.ByDeskbar
             && c.Markdown == "Resumed.");
+    }
+
+    // Task c14566d4: a transcript whose last call sent `prompt` tokens at `at` (cut down from a 2026-11-29 line).
+    static void BigTranscript(Rig rig, string sessionId, long prompt, DateTimeOffset at, string model = "claude-opus-5-5")
+    {
+        var path = ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", sessionId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllLines(path,
+        [
+            """{"type":"user","message":{"role":"user","content":"start"}}""",
+            "{\"type\":\"assistant\",\"timestamp\":\"" + at.ToString("O") + "\",\"requestId\":\"req_1\",\"message\":{\"id\":\"msg_1\",\"model\":\""
+                + model + "\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":0,"
+                + "\"cache_read_input_tokens\":" + prompt + ",\"output_tokens\":300}}}",
+        ]);
+    }
+
+    // What `/compact` appends to the transcript: its boundary, with the sizes before and after.
+    static void AppendBoundary(Rig rig, string sessionId, DateTimeOffset at, long before, long after) =>
+        File.AppendAllLines(ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", sessionId),
+        [
+            "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"timestamp\":\"" + at.ToString("O")
+                + "\",\"compactMetadata\":{\"trigger\":\"manual\",\"preTokens\":" + before + ",\"postTokens\":" + after + "}}",
+        ]);
+
+    // Task c14566d4: the keeper's resume of a big session whose cache has gone cold compacts it first, in its own folder,
+    // then resumes it as always, and the thread says how far it shrank.
+    [Fact]
+    public void A_big_cold_session_is_compacted_before_its_resume()
+    {
+        using var rig = new Rig();
+        var big = rig.Dead("Big and cold", transcript: false);
+        BigTranscript(rig, big.SessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + Seconds(10));
+
+        var compaction = Assert.Single(rig.Cli.Compactions);
+        Assert.Equal(["-p", "--resume", big.SessionId, "/compact", "--model", "sonnet"], compaction.Arguments);
+        Assert.Equal(@"E:\repos\Work", compaction.Folder);
+        var resume = Assert.Single(rig.Cli.Resumes);
+        Assert.Equal(big.SessionId, resume.Arguments[2]);
+        Assert.True(rig.Cli.Calls.IndexOf(compaction) < rig.Cli.Calls.IndexOf(resume));
+        Assert.Contains(rig.Task(big.TaskId).Comments, c => c.ByDeskbar
+            && c.Markdown == "Resumed. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
+    }
+
+    // Small, warm, or on a cheap model: resumed as always, with no compaction.
+    [Fact]
+    public void A_small_warm_or_cheap_session_is_resumed_without_compacting()
+    {
+        using var rig = new Rig();
+        var small = rig.Dead("Small", transcript: false);
+        BigTranscript(rig, small.SessionId, 80_000, Origin - TimeSpan.FromHours(3));
+        var warm = rig.Dead("Warm", transcript: false);
+        BigTranscript(rig, warm.SessionId, 300_000, Origin - TimeSpan.FromMinutes(20));
+        var cheap = rig.Dead("Cheap", transcript: false);
+        BigTranscript(rig, cheap.SessionId, 300_000, Origin - TimeSpan.FromHours(3), model: "claude-sonnet-5-5");
+        rig.Begin();
+
+        rig.RunTo(Settle + Seconds(30));
+
+        Assert.Empty(rig.Cli.Compactions);
+        Assert.Equal(3, rig.Cli.Resumes.Count);
+    }
+
+    // A compaction can take minutes: a session VS Code brought back meanwhile is not resumed after it, which would start a
+    // copy (review of task c14566d4, item 2). The list is read again between the two steps.
+    [Fact]
+    public void A_session_listed_again_during_its_compaction_is_not_resumed()
+    {
+        using var rig = new Rig();
+        var big = rig.Dead("Opened during compaction", transcript: false);
+        BigTranscript(rig, big.SessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.Compact = (id, folder) =>
+        {
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "opened in VS Code"));
+            return Result.Success("");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + Seconds(10));
+
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Empty(rig.Cli.Resumes);
+    }
+
+    // A compaction that fails (or times out, which ClaudeCli reports the same way) does not cost the session its wake.
+    [Fact]
+    public void A_failed_compaction_still_resumes_the_session()
+    {
+        using var rig = new Rig();
+        var big = rig.Dead("Compaction fails", transcript: false);
+        BigTranscript(rig, big.SessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.Compact = (_, _) => Result.Failure<string>("claude timed out after 300 s and was ended.");
+        rig.Begin();
+
+        rig.RunTo(Settle + Seconds(10));
+
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Equal(big.SessionId, Assert.Single(rig.Cli.Resumes).Arguments[2]);
+        Assert.Contains(rig.Task(big.TaskId).Comments, c => c.ByDeskbar && c.Markdown == "Resumed.");
     }
 
     // Task 87f899ad (2026-11-24): a session that joined from the repo and then entered a worktree has its transcript

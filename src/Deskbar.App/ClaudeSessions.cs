@@ -46,6 +46,12 @@ namespace Deskbar.App;
 //      user's own click (ResumeNow, a clicked Start) and his own comment are not held. A wake made on a proof that the
 //      usage limit is gone goes to one canary session first (see the field `canary`).
 //
+//      COMPACTING FIRST (task c14566d4, 2026-11-29: 21 limit resumes of big sessions used 40% of a five-hour window). A
+//      queued resume of a session whose conversation is big and whose prompt cache has gone cold compacts it first, on
+//      Sonnet, inside the same slot (Compact; the rule and its measurements are in Core's ResumeCompaction). Only the
+//      keeper's queued resumes do this: a click or a comment is a person waiting for an answer, and is not made to wait
+//      the twenty seconds to a minute a compaction takes.
+//
 //      THE WAITS (Rulings 17 and 18). Nothing is resumed in the first SessionKeeper.Settle (2 minutes) after this class
 //      starts watching (built at Deskbar's start, or the feature turned on), and a session must have been missing from
 //      the good reads for that long before it is: VS Code brings sessions back by itself after a restart or a reload.
@@ -1660,40 +1666,145 @@ public sealed class ClaudeSessions : IDisposable
         // Task 2eeb5589: a restart closes the window of Deskbar's on the session, so whether one was open is asked now,
         // on the UI thread before the stop, and a restart that worked opens it again (Reopen).
         var hadWindow = resume.StopFirst.HasValue && WindowOpenOn(resume.TaskId);
+        // TWO STEPS, the queue's slot held across both (task c14566d4). The first, off the UI thread: the cut-off check,
+        // the stop of a restart and, for a big session gone cold, the compaction (Compact). A compaction can take minutes,
+        // and in that time VS Code may bring the session back, Petre may close the task, and the woken-session stamp the
+        // cap counts by (Woke, good for SessionKeeper.Grace) runs out; so after one that ran, PrepareDone reads the list
+        // again and re-checks the resume before the second step, the resume itself (Resumed).
         resumeCall.Disposable = OffThread(async () =>
             {
-                // Read here, on `background`, for the reason given in Heard.
+                // Read here, on `background`, for the reason given in Heard. Before the compaction, which appends to the
+                // transcript and would hide how the last turn ended.
                 var cutOff = CutOff(session);
                 // A restart (task daeaa26c): the listed session is stopped first, since resuming one that runs starts a
                 // copy. A stop that fails is no resume either, for the same reason; the ledger already counts it, so the
                 // grace and the loop guard space out the next try.
                 if (resume.StopFirst.HasValue && await cli.Run(["stop", resume.StopFirst.Value], null, LaunchTimeout) is { IsFailure: true } stop)
-                    return (CutOff: cutOff, Result: Result.Failure<string>(stop.Error), Stopped: false);
+                    return (CutOff: cutOff, Stop: Result.Failure(stop.Error), Compaction: NoCompaction);
                 retireWaiter(session.Id);
-                return (CutOff: cutOff, Result: await cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit), session.Folder, LaunchTimeout), Stopped: true);
+                // Task c14566d4: after the stop (a session must not be running while it is compacted), before the resume.
+                return (CutOff: cutOff, Stop: Result.Success(), Compaction: await Compact(session, at));
             })
             .Subscribe(
-                answer =>
+                prepared => PrepareDone(resume, hadWindow, prepared.CutOff, prepared.Stop, prepared.Compaction),
+                error => WakeThrew(session.Id, error));
+    }
+
+    // The first step's answer, on the UI thread. A failed stop ends the wake as before; no compaction goes straight on to
+    // the resume; one that ran is followed by a fresh list and the re-check (StillWantedAfterCompaction) first.
+    void PrepareDone(KeeperStep.Resume resume, bool hadWindow, bool cutOff, Result stop, Compaction compaction)
+    {
+        var session = resume.Session;
+        if (compaction.Trace.Length > 0) trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");
+        if (stop.IsFailure)
+        {
+            Settled(session.Id);
+            trace?.Invoke($"claude sessions: restart of {session.Id} not made, its stop failed: {stop.Error}");
+            Drain();
+            return;
+        }
+        if (!compaction.Ran)
+        {
+            Resumed(resume, hadWindow, cutOff, compaction);
+            return;
+        }
+        // The cap counts a woken session as running for Grace from its stamp; the compaction used that up, so the stamp
+        // starts again here and covers the resume that follows (review of task c14566d4, item 1).
+        Woke(session.Id);
+        resumeCall.Disposable = OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
+            .Subscribe(
+                read =>
+                {
+                    var wanted = read.Bind(ClaudeAgents.Parse)
+                        .MapError(error => $"the list could not be read: {error}")
+                        .Bind(fresh => StillWantedAfterCompaction(resume, fresh));
+                    if (wanted.IsSuccess) Resumed(resume, hadWindow, cutOff, compaction);
+                    else NotResumedAfterCompaction(session.Id, wanted.Error);
+                },
+                error => WakeThrew(session.Id, error));
+    }
+
+    // The re-check after a compaction (review of task c14566d4, item 2): the task is still open, not given up or left alone,
+    // the session is still its latest, and the fresh list does not show it, whether it was a restart or not (a restart's
+    // session was stopped before the compaction, so a listed one was opened since). Not StillWanted itself: a restart's
+    // "still stopped on the limit" reads the transcript's last turn, which the compaction has just written past.
+    Result StillWantedAfterCompaction(KeeperStep.Resume resume, IReadOnlyList<ClaudeAgent> fresh) =>
+        !manager.State.ClaudeResumeInEffect ? Result.Failure("the resume was turned off")
+        : fresh.Any(agent => agent.SessionId == resume.Session.Id) ? Result.Failure("the list shows it again")
+        : tasks.Board.Tasks.TryFirst(t => t.Id == resume.TaskId)
+            .Map(t => t.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou
+                && !SessionKeeper.GivenUp(t)
+                && !SessionKeeper.LeftAlone(t)
+                && LatestSession(t).Map(s => s.Id == resume.Session.Id).GetValueOrDefault(false))
+            .GetValueOrDefault(false)
+            ? Result.Success()
+            : Result.Failure("its task no longer wants it");
+
+    // A compacted session that is not resumed after all: the compaction did no harm (it is the same conversation, shorter),
+    // and the next poll decides about the session afresh.
+    void NotResumedAfterCompaction(string sessionId, string why)
+    {
+        Settled(sessionId);
+        trace?.Invoke($"claude sessions: {sessionId} was compacted but not resumed, {why}");
+        Drain();
+    }
+
+    // The second step: the resume itself, off the UI thread, then its answer.
+    void Resumed(KeeperStep.Resume resume, bool hadWindow, bool cutOff, Compaction compaction)
+    {
+        var session = resume.Session;
+        resumeCall.Disposable = OffThread(() => cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit), session.Folder, LaunchTimeout))
+            .Subscribe(
+                result =>
                 {
                     // The queue is freed BEFORE the answer is acted on, so nothing Answered does can leave it stuck.
                     Settled(session.Id);
-                    if (answer.Stopped && answer.Result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
-                    if (answer.Stopped) Answered(resume.TaskId, session.Id, answer.CutOff, answer.Result, resume.AfterLimit);
-                    if (answer.Stopped) NoteCopy(resume.TaskId, session, answer.Result);
-                    else trace?.Invoke($"claude sessions: restart of {session.Id} not made, its stop failed: {answer.Result.Error}");
+                    if (result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
+                    Answered(resume.TaskId, session.Id, cutOff, result, resume.AfterLimit, compacted: compaction.Sizes);
+                    NoteCopy(resume.TaskId, session, result);
                     Drain();
                 },
-                error =>
-                {
-                    // Ruling 13: a fault is traced, not thrown onto the dispatcher, and the queue moves on. The ledger
-                    // already holds this resume, so the keeper's grace and loop guard still apply to the session.
-                    Settled(session.Id);
-                    // A fault says nothing about whether claude started (a kill that failed, say), so an older failure is
-                    // forgotten and a click within the grace looks for the session instead of handing that back.
-                    failedWith = failedWith.Remove(session.Id);
-                    trace?.Invoke($"claude sessions: resume of {session.Id} threw: {error.Message}");
-                    Drain();
-                });
+                error => WakeThrew(session.Id, error));
+    }
+
+    // Ruling 13: a fault is traced, not thrown onto the dispatcher, and the queue moves on. The ledger already holds this
+    // resume, so the keeper's grace and loop guard still apply to the session.
+    void WakeThrew(string sessionId, Exception error)
+    {
+        Settled(sessionId);
+        // A fault says nothing about whether claude started (a kill that failed, say), so an older failure is forgotten
+        // and a click within the grace looks for the session instead of handing that back.
+        failedWith = failedWith.Remove(sessionId);
+        trace?.Invoke($"claude sessions: resume of {sessionId} threw: {error.Message}");
+        Drain();
+    }
+
+    // --- compacting before a resume (task c14566d4, the rule and its measurements in Core's ResumeCompaction) -----------
+
+    // What the compaction before a resume did: whether `claude -p ... /compact` ran at all (then the resume is re-checked
+    // first, PrepareDone), the conversation's size before and after (none when it did not run or wrote no boundary), and a
+    // line for the trace (empty when it was not wanted, so a quiet resume adds nothing).
+    sealed record Compaction(bool Ran, Maybe<(long Before, long After)> Sizes, string Trace);
+
+    static readonly Compaction NoCompaction = new(false, Maybe<(long, long)>.None, "");
+
+    // Runs OFF the UI thread, inside the queue's slot (Wake), so it touches no field: it reads the transcript, maybe runs
+    // `claude -p --resume <id> /compact`, and reads the transcript again for the boundary it wrote. `at` is when the resume
+    // was issued, on the scheduler's clock: the session counts as cold against it, and the boundary must be no older.
+    // Nothing here can stop the resume: a compaction that fails or times out (ClaudeCli ends the process first) only
+    // says so in the trace, and the resume goes as it always did.
+    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at)
+    {
+        if (TranscriptOf(session).GetValueOrDefault() is not { } path) return NoCompaction;
+        var last = ResumeCompaction.LastCall(ReadTail(path));
+        if (!ResumeCompaction.Wanted(last, at)) return NoCompaction;
+        var prompt = last.Map(call => call.Prompt).GetValueOrDefault();
+        var ran = await cli.Run(ResumeCompaction.Arguments(session.Id), session.Folder, ResumeCompaction.Timeout);
+        if (ran.IsFailure) return new(true, Maybe<(long, long)>.None, $"was not compacted before its resume ({prompt} tokens): {ran.Error}");
+        var sizes = TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at));
+        return new(true, sizes, sizes.HasValue
+            ? $"compacted before its resume, {sizes.Value.Before} to {sizes.Value.After} tokens"
+            : $"compaction before its resume wrote no boundary ({prompt} tokens), claude said: {ran.Value}");
     }
 
     // The resume in flight has answered (or failed): the next may go, and for Grace from NOW the session is left alone.
@@ -1742,7 +1853,9 @@ public sealed class ClaudeSessions : IDisposable
             ? lastLive.All(agent => agent.SessionId != resume.Session.Id || !agent.Busy)
             : lastLive.All(agent => agent.SessionId != resume.Session.Id));
 
-    void Answered(Guid taskId, string sessionId, bool cutOff, Result<string> result, bool afterLimit = false, bool withMessage = false)
+    // `compacted`: the conversation was compacted before this resume (task c14566d4, Compact), from and to these sizes.
+    void Answered(Guid taskId, string sessionId, bool cutOff, Result<string> result, bool afterLimit = false, bool withMessage = false,
+        Maybe<(long Before, long After)> compacted = default)
     {
         // Kept for a click within the grace (WakeNow), so it hands this back instead of looking for a session that never started.
         failedWith = result.IsSuccess ? failedWith.Remove(sessionId) : failedWith.SetItem(sessionId, result.Error);
@@ -1752,9 +1865,10 @@ public sealed class ClaudeSessions : IDisposable
             // says only what happened. A resume that carried a message (a comment, a stalled ask; ResumeWith) was not told
             // to continue: it woke to that message, whatever its last turn was (2026-11-28: every stalled ask's resume
             // said "Its last turn was cut off, so it was told to continue", which was untrue).
-            Say(taskId, withMessage ? "Resumed with the message sent to it."
+            Say(taskId, (withMessage ? "Resumed with the message sent to it."
                 : afterLimit ? "Resumed, since the usage limit it stopped on is over. It was told to continue."
-                : cutOff ? "Resumed. Its last turn was cut off, so it was told to continue." : "Resumed.");
+                : cutOff ? "Resumed. Its last turn was cut off, so it was told to continue." : "Resumed.")
+                + compacted.Map(sizes => " " + ResumeCompaction.Note(sizes.Before, sizes.After)).GetValueOrDefault(""));
             if (afterLimit)
             {
                 tasks.Board.Tasks.TryFirst(t => t.Id == taskId).Tap(ClearLimitLine);
