@@ -137,8 +137,11 @@ public static class UsageLimitSigns
     /// Code follows the latest limit error, and the last turn finished with no API error. None otherwise. The caller
     /// keeps only one whose reset is still ahead: past it, nothing holds the session back.
     /// </summary>
-    public static Maybe<LimitErrorSign> HeldAfterLift(IReadOnlyList<string> jsonLines)
+    public static Maybe<LimitErrorSign> HeldAfterLift(IReadOnlyList<string> transcriptLines)
     {
+        // Keep-warm rounds are left out (task c7626c04, KeepWarm.WithoutRounds): a round's "OK" is not the session's last
+        // words, and would otherwise hide the "waiting for the usage limit" they say.
+        var jsonLines = KeepWarm.WithoutRounds(transcriptLines);
         var lastError = jsonLines
             .Select((line, index) => (Line: line, Index: index))
             .Where(item => item.Line.Contains("isApiErrorMessage", StringComparison.Ordinal))

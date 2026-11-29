@@ -152,6 +152,60 @@ public static class KeepWarm
         : candidate.Asked && now >= LapseOf(candidate.Since, zone) ? Result.Failure<KeepWarmPlan>($"its ask lapsed at {LapseOf(candidate.Since, zone):ddd HH:mm}")
         : Worth(candidate, last.Value, measured, spentSince);
 
+    /// <summary>
+    /// Judge, from the session's transcript tail itself: its last call and its cache's lifetime are read from it, and a
+    /// session whose tail holds what its held work depends on is not kept warm at all (Blocked). What the caller asks
+    /// before every scan's verdict and again right before a round goes.
+    /// </summary>
+    public static Result<KeepWarmPlan> JudgeTail(KeepWarmCandidate candidate, IReadOnlyList<string> tail, IReadOnlyCollection<string> stoppedTurns,
+        Maybe<long> measured, double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null) =>
+        Blocked(tail, stoppedTurns, now).Match(
+            why => Result.Failure<KeepWarmPlan>(why),
+            () => Judge(candidate, ResumeCompaction.LastCall(tail), ResumeCompaction.CacheLifeOf(tail), measured, spentSince, missed, now, zone));
+
+    /// <summary>
+    /// Why a session must not get a round, from its transcript tail, or none (review of the branch, the blocker). A round
+    /// appends a prompt and an "OK", which is a finished turn, and that would erase the very evidence Deskbar's held work
+    /// reads from the end of the transcript:
+    ///   * a turn cut off: the keeper's resume tells it to continue (ClaudeTranscript.WasCutOff); after an "OK" it would
+    ///     wake bare and wait;
+    ///   * a turn that died on an API error, a usage limit above all: the keeper wakes it after the reset
+    ///     (ClaudeTranscript.LastTurnError);
+    ///   * a session that stopped on the limit's wrap_up note (UsageLimitSigns.StoppedOnNote), or holds itself on a limit
+    ///     that is gone (UsageLimitSigns.HeldAfterLift, while its reset is ahead): its wake or nudge needs those last words.
+    /// The readers also skip rounds (WithoutRounds), but a session in such a state gains nothing from a round anyway: its
+    /// work is the keeper's, and the keeper's resume reads the cache if it comes inside the hour.
+    /// </summary>
+    public static Maybe<string> Blocked(IReadOnlyList<string> tail, IReadOnlyCollection<string> stoppedTurns, DateTimeOffset now) =>
+        ClaudeTranscript.LastTurnError(tail).HasValue ? "its last turn ended on an API error, which the keeper's wake reads"
+        : ClaudeTranscript.WasCutOff(tail, stoppedTurns) ? "its last turn was cut off, which the keeper's resume reads"
+        : UsageLimitSigns.StoppedOnNote(tail).HasValue ? "it stopped on the usage limit's wrap_up note, which its wake reads"
+        : UsageLimitSigns.HeldAfterLift(tail).Where(error => error.ResetsAt > now).HasValue ? "it holds itself on a usage limit, which its nudge reads"
+        : Maybe<string>.None;
+
+    /// <summary>
+    /// The transcript lines without its keep-warm rounds (belt and braces for Blocked): a user entry carrying the round's
+    /// message and everything after it up to the next user entry that is not a tool's result. The readers of a session's
+    /// last turn (ClaudeTranscript's LastEntry, UsageLimitSigns.HeldAfterLift) read through this, so a round's "OK" is never
+    /// the turn they judge. A cheap string test first: most lines are not a round's.
+    /// </summary>
+    public static IReadOnlyList<string> WithoutRounds(IEnumerable<string> lines) =>
+        (lines as IReadOnlyList<string> ?? lines.ToList()) is var all && !all.Any(line => line.Contains(SessionBriefing.KeepWarmOpening, StringComparison.Ordinal))
+            ? all
+            : all.Aggregate((Kept: System.Collections.Immutable.ImmutableList<string>.Empty, Skipping: false), (state, line) =>
+                IsRoundPrompt(line) ? (state.Kept, true)
+                : state.Skipping && !IsUserPrompt(line) ? state
+                : (state.Kept.Add(line), false))
+            .Kept;
+
+    static readonly System.Text.RegularExpressions.Regex UserEntry = new(@"""type""\s*:\s*""user""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    static bool IsRoundPrompt(string line) =>
+        line.Contains(SessionBriefing.KeepWarmOpening, StringComparison.Ordinal) && UserEntry.IsMatch(line);
+
+    static bool IsUserPrompt(string line) =>
+        UserEntry.IsMatch(line) && !line.Contains("\"tool_result\"", StringComparison.Ordinal);
+
     // The break-even (see the header): what the rounds cost since it began waiting, plus the next, within one reload.
     static Result<KeepWarmPlan> Worth(KeepWarmCandidate candidate, UsageCall last, Maybe<long> measured, double spentSince)
     {

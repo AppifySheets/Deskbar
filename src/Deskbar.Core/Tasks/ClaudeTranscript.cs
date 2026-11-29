@@ -113,8 +113,10 @@ public static class ClaudeTranscript
     public static Maybe<TurnError> LastTurnError(IEnumerable<string> jsonLines) =>
         LastEntry(jsonLines) is { Error: { } error } ? error : Maybe<TurnError>.None;
 
+    // Keep-warm rounds are left out (task c7626c04, KeepWarm.WithoutRounds): a round's "OK" is not the session's last turn,
+    // so it neither hides a cut-off turn or an API error nor makes one.
     static Turn? LastEntry(IEnumerable<string> jsonLines) =>
-        jsonLines
+        KeepWarm.WithoutRounds(jsonLines)
             .Select(Entry)
             .Where(e => e is not null)
             .LastOrDefault();

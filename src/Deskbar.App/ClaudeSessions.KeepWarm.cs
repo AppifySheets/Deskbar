@@ -129,23 +129,37 @@ public sealed partial class ClaudeSessions
             .ToHashSet();
         heldSince = held.ToImmutableDictionary(id => id, id => heldSince.TryGetValue(id, out var since) ? since : now);
         var candidates = KeepWarm.Candidates(tasks.Board, heldSince);
-        OffThread(() => Task.FromResult(candidates.Select(c => (Candidate: c, Tail: TranscriptOf(c.Session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>())))
-                .Select(read => (read.Candidate, Last: ResumeCompaction.LastCall(read.Tail), Life: ResumeCompaction.CacheLifeOf(read.Tail)))
-                .ToList()))
+        JudgeOffThread(candidates)
             .TakeUntil(stopping)
             .Subscribe(
-                read =>
+                verdicts =>
                 {
                     keepWarmScanning = false;
-                    Judged(read.Select(r => (r.Candidate, Verdict: KeepWarm.Judge(r.Candidate, r.Last, r.Life,
-                        keepWarmMeasured.TryGetValue(r.Candidate.Session.Id, out var measured) ? measured : Maybe<long>.None,
-                        KeepWarm.SpentOn(keptRounds, r.Candidate), Missed(r.Candidate.Session.Id), scheduler.Now))).ToList());
+                    Judged(verdicts);
                 },
                 error =>
                 {
                     keepWarmScanning = false;
                     trace?.Invoke($"claude sessions: keep-warm scan threw: {error.Message}");
                 });
+    }
+
+    // Each candidate judged from its own transcript tail (KeepWarm.JudgeTail, which also refuses a tail that held work
+    // depends on), the tails read and parsed off the UI thread. What the rule needs from this class's state is taken here,
+    // on `scheduler`, before the work leaves it; the answer comes back on `scheduler`.
+    IObservable<IReadOnlyList<(KeepWarmCandidate Candidate, Result<KeepWarmPlan> Verdict)>> JudgeOffThread(IReadOnlyList<KeepWarmCandidate> candidates)
+    {
+        var now = scheduler.Now;
+        var stoppedTurns = StoppedTurns();
+        var inputs = candidates.Select(c => (Candidate: c,
+                Measured: keepWarmMeasured.TryGetValue(c.Session.Id, out var measured) ? measured : Maybe<long>.None,
+                Spent: KeepWarm.SpentOn(keptRounds, c), Missed: Missed(c.Session.Id)))
+            .ToList();
+        return OffThread(() => Task.FromResult<IReadOnlyList<(KeepWarmCandidate, Result<KeepWarmPlan>)>>(inputs
+            .Select(input => (input.Candidate, KeepWarm.JudgeTail(input.Candidate,
+                TranscriptOf(input.Candidate.Session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>()),
+                stoppedTurns, input.Measured, input.Spent, input.Missed, now)))
+            .ToList()));
     }
 
     // The scan's verdicts: kept plans for the rounds, the status for the pipe, a trace line per verdict that changed.
