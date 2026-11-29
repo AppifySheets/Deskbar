@@ -248,12 +248,14 @@ internal sealed class ChatStreamPanel : StackPanel
             view.Update(run, running);
             slot.Running = running;
         }
-        else if (item is ChatMessage message)
+        // A marker is re-created too: a keep-warm line's count can change under the same key (task 86b48f4a), when the
+        // cap on drawn items cuts the oldest rounds of a folded run off.
+        else if (item is ChatMessage or ChatMarker)
         {
             // Drawn named, as every new message is; Apply signs it again if a run holds it.
-            slot.Sign = BubbleSign.Named;
+            if (item is ChatMessage) slot.Sign = BubbleSign.Named;
             var index = Children.IndexOf(slot.Element);
-            var fresh = MessageOf(message);
+            var fresh = item is ChatMessage message ? MessageOf(message) : MarkerOf((ChatMarker)item);
             Created++;
             if (index >= 0)
             {
@@ -413,13 +415,24 @@ internal sealed class ChatStreamPanel : StackPanel
     UIElement MarkerOf(ChatMarker marker)
     {
         var at = marker.At.HasValue ? marker.At.Value.ToLocalTime() : (DateTimeOffset?)null;
-        var words = marker.Kind == ChatMarkerKind.Compacted ? "Claude's memory of this chat was shortened" : "You stopped Claude";
+        var words = marker.Kind switch
+        {
+            ChatMarkerKind.Compacted => "Claude's memory of this chat was shortened",
+            ChatMarkerKind.KeptWarm => marker.Rounds > 1 ? $"{marker.Rounds} keep-warm pings received" : "Keep-warm ping received",
+            _ => "You stopped Claude",
+        };
         var view = new TaskCommentView(Guid.Empty, "Deskbar", false, "", words) { Who = CommentAuthor.Deskbar, Time = at?.ToString("HH:mm") ?? "" };
+        // Rounds folded into one line say when the first came: "6 keep-warm pings received · 18:21 to 22:32".
+        var since = marker.Since.HasValue ? marker.Since.Value.ToLocalTime().ToString("HH:mm") + " to " : "";
         var body = new TextBlock
         {
-            Text = at is null ? words : $"{words} · {view.Time}", FontSize = InboxLook.ChatSmall, Foreground = InboxLook.Ink3,
+            Text = at is null ? words : $"{words} · {since}{view.Time}", FontSize = InboxLook.ChatSmall, Foreground = InboxLook.Ink3,
             TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center,
         };
+        // A keep-warm line explains itself on hover (task 86b48f4a): the word "ping" alone does not say what it was for.
+        if (marker.Kind == ChatMarkerKind.KeptWarm)
+            body.ToolTip = "While the task waited, Deskbar asked the session for a one-word reply now and then, so its prompt cache "
+                + "stayed warm and its next real turn is cheap. Claude's \"OK\" replies are not shown.";
         return ChatThread.Event(view, body, timeInBody: true, []);
     }
 }
