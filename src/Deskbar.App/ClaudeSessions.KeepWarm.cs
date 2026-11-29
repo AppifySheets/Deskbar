@@ -109,9 +109,11 @@ public sealed partial class ClaudeSessions
             desk.Status = KeepWarmStatus.Empty;
             return;
         }
-        keptRounds = keptRounds.RemoveAll(r => now - r.At > TimeSpan.FromDays(1));
+        // Rounds are kept as long as an ask can be (KeepWarmSaved.KeptFor), since its cost limit counts them all.
+        keptRounds = keptRounds.RemoveAll(r => now - r.At > KeepWarmSaved.KeptFor);
         ScanKeepWarmIfDue(now);
         StartDueRound(now);
+        SaveKeepWarm();
     }
 
     // Step 1 (see the header).
@@ -307,6 +309,8 @@ public sealed partial class ClaudeSessions
     {
         keptRounds = keptRounds.Add(new KeepWarmRound(call.TaskId, call.SessionId, call.IssuedAt, plan.RoundPoints));
         trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} (task {call.TaskId}, {plan.Context} tokens) sent {how}");
+        // At once, so a restart in the middle of this round knows to stop its session (RestoreKeepWarm).
+        SaveKeepWarm();
     }
 
     // Step 3 (see the header): the round's Stop hook came, under `sessionId` (the session, or its copy).
@@ -378,6 +382,47 @@ public sealed partial class ClaudeSessions
                 // Ended only now, so the list leaves the session out until it has really gone (KeepWarmView).
                 if (keepWarm?.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false) ?? false) keepWarm!.End();
             });
+    }
+
+    // --- across a restart (review of the branch; KeepWarmSaved in Core has the reasons) ------------------------------
+
+    readonly string? keepWarmFile;
+    string keepWarmSavedJson = "";
+
+    // At construction, on the UI thread: the rounds, measurements and misses come back, so the five-hour budget and each
+    // session's cost limit do not begin afresh, and a session that was resumed for a round still under way when Deskbar
+    // went down is stopped. Its hooks are the round's until then (MarkTurn), so its Stop is not heard as a real turn.
+    void RestoreKeepWarm()
+    {
+        if (keepWarmFile is null || keepWarm is not { } desk) return;
+        var saved = KeepWarmSaved.Read(keepWarmFile);
+        keptRounds = saved.Rounds.ToImmutableList();
+        keepWarmMeasured = saved.Measured.ToImmutableDictionary();
+        keepWarmMissed = saved.Missed.ToImmutableDictionary();
+        if (saved.InFlight is not { } round) return;
+        var ids = new[] { round.SessionId }.Concat(round.Copy is { } copy ? [copy] : []).ToList();
+        ids.ForEach(id => desk.MarkTurn(id, resumed: true));
+        trace?.Invoke($"claude sessions: keep-warm of {round.SessionId} was under way when Deskbar stopped; it is stopped now");
+        OffThread(() => Task.WhenAll(ids.Select(id => cli.Run(["stop", Some(id)], null, LaunchTimeout))))
+            .TakeUntil(stopping)
+            .Subscribe(_ => { }, error => trace?.Invoke($"claude sessions: keep-warm stop after a restart threw: {error.Message}"));
+    }
+
+    // Kept in the file whenever it changed: after each round goes, and on every poll (which catches every other change
+    // within one poll). A write that fails is traced; keep-warm then only loses a little accuracy at the next restart.
+    void SaveKeepWarm()
+    {
+        if (keepWarmFile is null || keepWarm is not { } desk) return;
+        var now = scheduler.Now;
+        var saved = new KeepWarmSaved(keptRounds, keepWarmMeasured, keepWarmMissed,
+            desk.InFlight is { HasValue: true, Value: { Resumed: true } call }
+                ? new KeepWarmSaved.Round(call.TaskId, call.SessionId, call.Copy.HasValue ? call.Copy.Value : null, call.Folder, call.IssuedAt)
+                : null);
+        var json = saved.ToJson(now);
+        if (json == keepWarmSavedJson) return;
+        saved.Write(keepWarmFile, now)
+            .Tap(() => keepWarmSavedJson = json)
+            .TapError(error => trace?.Invoke($"claude sessions: {error}"));
     }
 
     // --- a wake that comes during a round (review of the branch) --------------------------------------------------

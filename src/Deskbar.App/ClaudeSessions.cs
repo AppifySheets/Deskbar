@@ -400,9 +400,11 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
-        KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null)
+        KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null)
     {
         this.recordWake = recordWake ?? (_ => { });
+        // Where keep-warm's state is kept across a restart (KeepWarmSaved); none keeps it in memory only.
+        this.keepWarmFile = keepWarmFile;
         // Task c7626c04 (ClaudeSessions.KeepWarm.cs): the desk the hooks share, and the inbox a round reaches a live,
         // idle session through. Without the desk no round is ever made, since the hooks could not stay out of its way.
         this.keepWarm = keepWarm;
@@ -447,6 +449,8 @@ public sealed partial class ClaudeSessions : IDisposable
         subscriptions.Add(readCall);
         subscriptions.Add(resumeCall);
         subscriptions.Add(drainTimer);
+        // Task c7626c04: keep-warm's rounds and measurements come back, and a round cut by the restart is ended.
+        RestoreKeepWarm();
     }
 
     /// <summary>Every list `claude agents --json` gave that could be read, latest first to a new subscriber.</summary>
