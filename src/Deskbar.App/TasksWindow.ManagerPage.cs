@@ -302,7 +302,7 @@ public partial class TasksWindow
                     button.Background = Brushes.Transparent;
                     button.Focusable = true;
                     return button;
-                }, Now, streamState), comments, false);
+                }, Now, streamState, Actions?.TaskOf), comments, false);
             streamTask = ManagerSession.PageId;
         }
         else

@@ -18,9 +18,12 @@ internal sealed class ChatStreamState
     public HashSet<string> OpenMessages { get; } = new(StringComparer.Ordinal);
 }
 
-/// <summary>What the stream needs from the window: its look-up of a link, its flat button and its clock.</summary>
+/// <summary>
+/// What the stream needs from the window: its look-up of a link, its flat button and its clock, and the board's lookup
+/// that makes a task id in a message a link to that task (task 1789d0e3, MarkdownBlocks "Task ids"; null, ids stay text).
+/// </summary>
 internal sealed record ChatStreamDeps(ControlTemplate Bare, Action<Uri>? OpenLink, Func<UIElement, string, Action, Button> Button,
-    Func<DateTimeOffset> Now, ChatStreamState State);
+    Func<DateTimeOffset> Now, ChatStreamState State, Func<string, CSharpFunctionalExtensions.Maybe<TaskItem>>? TaskOf = null);
 
 // THE PAGE'S CHAT: the thread's comments and the session's messages and steps, in one column, newest at the bottom, in the
 // Inbox's colours (ChatThread under InboxLook). Plan: notes/tasks-inbox-steps-plan.md, sections 3 and 4.
@@ -351,7 +354,7 @@ internal sealed class ChatStreamPanel : StackPanel
         var parts = new StackPanel();
         if (message.Text.Trim().Length > 0)
         {
-            var document = MarkdownBlocks.Render(message.Text, deps.OpenLink);
+            var document = MarkdownBlocks.Render(message.Text, deps.OpenLink, taskOf: deps.TaskOf);
             InboxLook.Reading(document, InboxLook.ChatText);
             document.Foreground = InboxLook.ReadInk;
             var body = new RichTextBox

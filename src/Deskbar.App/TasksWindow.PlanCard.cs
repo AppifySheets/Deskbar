@@ -52,7 +52,7 @@ public partial class TasksWindow
         // Line ends and tabs are ordinary in a plan (a code block's indent), so they are made plain before the marks:
         // PermissionDisplay.Visible would otherwise draw each as a mark through the text.
         var words = plan.Plan.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\t", "    ");
-        var document = MarkdownBlocks.Render(PermissionDisplay.Visible(words), LinkOpener(task));
+        var document = MarkdownBlocks.Render(PermissionDisplay.Visible(words), LinkOpener(task), taskOf: Actions?.TaskOf);
         InboxLook.Reading(document, InboxLook.ChatText);
         document.Foreground = InboxLook.ReadInk;
         card.Children.Add(new RichTextBox

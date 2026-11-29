@@ -408,6 +408,9 @@ public sealed partial class TasksBoard : IDisposable
             OpenParent = OpenParent,
             // A link in a task's text opens in the task's workspace (task 26f15d70, OpenLink).
             OpenLink = OpenLink,
+            // A task id in a task's text is a link to that task (task 1789d0e3). The board is read at each lookup, since
+            // tasks.Board is replaced on every change.
+            TaskOf = id => TaskMentions.On(tasks.Board)(id),
             ResizeColumns = ResizeColumns,
             // Task links: the picker's candidates, and what a pick, a cross or the menu does.
             LinkCandidates = (id, typed, duplicate) => tasks.Board.LinkCandidates(id, typed, duplicate).Take(LinkChoicesShown)
@@ -2527,6 +2530,13 @@ internal sealed partial record TasksWindowActions(
     /// page opens there. None (a window built without a controller), the link opens on the desktop in front, as before.
     /// </summary>
     public Action<Guid, Uri>? OpenLink { get; init; }
+
+    /// <summary>
+    /// The board's lookup for a task named by its id in a task's text (task 1789d0e3, TaskMentions): the one task an
+    /// eight-character id or a whole id names, or None. The markdown makes each such id a link that opens the task in
+    /// its window (through OpenLink). None (a window built without a controller), ids stay plain text.
+    /// </summary>
+    public Func<string, Maybe<TaskItem>>? TaskOf { get; init; }
 
     /// <summary>
     /// The header's divider drag end (task 3df2d28f): the full line's new column widths, saved with the panel. None, the

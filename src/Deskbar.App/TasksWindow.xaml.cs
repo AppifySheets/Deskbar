@@ -2019,7 +2019,7 @@ public partial class TasksWindow : Window
         };
         // Plain text stays the Text it always was: a TextBlock filled with inlines reports an empty Text (measured: the
         // window tests reading a status line through it saw ""), so inlines are used only when there is markdown to draw.
-        var inlines = MarkdownBlocks.InlinesOf(detail, LinkOpener(row.Id));
+        var inlines = MarkdownBlocks.InlinesOf(detail, LinkOpener(row.Id), Actions?.TaskOf);
         if (inlines.All(inline => inline is Run { Tag: null } run && run.Text.Length > 0)) text.Text = detail;
         else inlines.ToList().ForEach(text.Inlines.Add);
         return text;
@@ -2033,7 +2033,7 @@ public partial class TasksWindow : Window
     RichTextBox DescriptionBlock(TaskRowView row)
     {
         // The text alone: its pictures are the row under it (TaskImageRow), never a path shown as text.
-        var document = MarkdownBlocks.Render(TaskImages.Split(row.Description).Text, LinkOpener(row.Id));
+        var document = MarkdownBlocks.Render(TaskImages.Split(row.Description).Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf);
         document.FontSize = 11;
         document.Foreground = DimInk;
         return new RichTextBox
@@ -2770,7 +2770,8 @@ public partial class TasksWindow : Window
         var split = TaskImages.Split(comment.Markdown);
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
         var timeInBody = isEvent && split.Images.Count == 0 && ChatThread.TimeFitsInline(split.Text);
-        var document = MarkdownBlocks.Render(timeInBody ? $"{split.Text.Trim()} · {comment.Time}" : split.Text, LinkOpener(taskId));
+        var document = MarkdownBlocks.Render(timeInBody ? $"{split.Text.Trim()} · {comment.Time}" : split.Text, LinkOpener(taskId),
+            taskOf: Actions?.TaskOf);
         if (FullBubbles) InboxLook.Reading(document, isEvent ? InboxLook.ChatSmall : InboxLook.ChatText);
         else document.FontSize = isEvent ? 10.5 : 11.5;
         // The question waiting on Petre (task 968c2216) reads as it did on the line: orange, semibold.

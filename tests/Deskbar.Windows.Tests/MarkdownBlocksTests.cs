@@ -430,4 +430,28 @@ public class MarkdownBlocksTests
         Assert.DoesNotContain(line.OfType<Run>(), r => Equals(r.Tag, MarkdownBlocks.QuoteTag));
         Assert.Empty(copied);
     });
+
+    // Task 1789d0e3: a task named by its id in plain text is a link to it, its title on hover, its click the task's web
+    // link (which the opener reads as "open this task in its window"). In code, or with no lookup handed in, it stays text.
+    [Fact]
+    public void A_task_id_the_board_knows_is_a_link_to_that_task() => StaThread.Run(() =>
+    {
+        var id = Guid.Parse("30a1e404-aaaa-4bbb-8ccc-ddddeeeeffff");
+        var board = Deskbar.Core.Tasks.TaskBoard.Empty
+            .AddNote("Deploy recipes\nsecond line", CSharpFunctionalExtensions.Maybe<Guid>.None, DateTimeOffset.UnixEpoch, id).Value.Board;
+        var taskOf = Deskbar.Core.Tasks.TaskMentions.On(board);
+        var opened = new List<Uri>();
+
+        var document = MarkdownBlocks.Render("Recipes (30a1e404), and in code `30a1e404`.", opened.Add, taskOf: taskOf);
+        var link = Assert.Single(InlinesOf(document).OfType<Hyperlink>());
+        Assert.Equal(MarkdownBlocks.TaskLinkTag, link.Tag);
+        Assert.Equal("30a1e404", TextOf(link));
+        Assert.Equal("Deploy recipes", link.ToolTip);
+        Assert.Equal("Recipes (30a1e404), and in code 30a1e404.", TextOf(document).Trim());
+        link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent, link));
+        Assert.Equal(Deskbar.Core.Tasks.TaskLink.Web(id), Assert.Single(opened).OriginalString);
+
+        Assert.Empty(InlinesOf(MarkdownBlocks.Render("Recipes (30a1e404)")).OfType<Hyperlink>());
+        Assert.Single(MarkdownBlocks.InlinesOf("asks about 30a1e404", taskOf: taskOf).SelectMany(Deep).OfType<Hyperlink>());
+    });
 }
