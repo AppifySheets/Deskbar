@@ -113,7 +113,7 @@ public partial class FloatingBarTaskListTests
         Action<Guid>? openParent = null, Action? openManager = null, Func<ManagerAsk?>? managerAsks = null,
         Func<TaskItem, bool>? opensClaudeSession = null, Func<Guid, ContextMenu?>? startClaudeInBackground = null,
         Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null,
-        Func<Maybe<(string Left, string Right, string Tip)>>? usageLine = null)
+        Func<Maybe<Deskbar.Core.Tasks.UsageLine>>? usageLine = null)
     {
         var harness = Harness.Build();
         var minutes = 0;

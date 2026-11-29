@@ -264,6 +264,10 @@ internal static class InboxLook
     internal static readonly Brush Ink3 = Frozen(0x8A, 0x94, 0xA6);
     internal static readonly Brush DoneInk = Frozen(0xDD, 0xE2, 0xEA);
     internal static readonly Brush Amber = Frozen(0xFF, 0xC2, 0x5A);
+    // The usage line's five-hour figure (FloatingBar.InboxFooter.cs): a true yellow from 70%, kept apart from Amber's "needs you",
+    // and red from 85%.
+    internal static readonly Brush UsageYellow = Frozen(0xF5, 0xD0, 0x4C);
+    internal static readonly Brush UsageRed = Frozen(0xFF, 0x6B, 0x6B);
     internal static readonly Brush Blue = Frozen(0x8A, 0xB4, 0xFF);
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).

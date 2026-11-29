@@ -367,18 +367,43 @@ public partial class FloatingBarTaskListTests
     [Fact]
     public void The_usage_line_shows_atop_the_foot_once_there_is_a_reading() => StaThread.Run(() =>
     {
-        var words = Maybe<(string Left, string Right, string Tip)>.None;
+        var words = Maybe<Deskbar.Core.Tasks.UsageLine>.None;
         using var t = Build(usageLine: () => words);
         t.Tasks.AddNote("One", t.Gepha);
         InboxLook(t);
         Assert.Equal("", t.Bar.InboxUsageWords);
 
-        words = ("5h 44% · resets 16:10", "week 7%", "Claude usage on this account");
+        words = new Deskbar.Core.Tasks.UsageLine("5h 44%", " · resets 16:10", "week 7%", "Claude usage on this account", Deskbar.Core.Tasks.UsageLevel.Calm);
         t.Bar.RepaintUsage();
         Assert.Equal("5h 44% · resets 16:10 | week 7%", t.Bar.InboxUsageWords);
 
         InboxLook(t, on: false);
         Assert.Equal("", t.Bar.InboxUsageWords);
+    });
+
+    // Option A of task a80cf9fd's mockup: only the five-hour figure is coloured, bold yellow from 70% and bold red from
+    // 85%; below that it keeps the line's faint ink at normal weight, and the reset time never changes colour.
+    [Fact]
+    public void The_five_hour_figure_takes_its_level_s_ink_and_weight() => StaThread.Run(() =>
+    {
+        var words = Maybe<Deskbar.Core.Tasks.UsageLine>.None;
+        using var t = Build(usageLine: () => words);
+        t.Tasks.AddNote("One", t.Gepha);
+        InboxLook(t);
+
+        (string, Brush?, FontWeight) Painted(string figure, Deskbar.Core.Tasks.UsageLevel level)
+        {
+            words = new Deskbar.Core.Tasks.UsageLine(figure, " · resets 16:10", "week 7%", "tip", level);
+            t.Bar.RepaintUsage();
+            return t.Bar.InboxUsageFigure;
+        }
+
+        Assert.Equal(("5h 44%", Deskbar.App.InboxLook.Ink3, FontWeights.Normal), Painted("5h 44%", Deskbar.Core.Tasks.UsageLevel.Calm));
+        Assert.Equal(("5h 72%", Deskbar.App.InboxLook.UsageYellow, FontWeights.Bold), Painted("5h 72%", Deskbar.Core.Tasks.UsageLevel.High));
+        Assert.Equal(("5h 91%", Deskbar.App.InboxLook.UsageRed, FontWeights.Bold), Painted("5h 91%", Deskbar.Core.Tasks.UsageLevel.Near));
+        // Back below 70% after a reset: faint and normal again.
+        Assert.Equal(("5h 0%", Deskbar.App.InboxLook.Ink3, FontWeights.Normal), Painted("5h 0%", Deskbar.Core.Tasks.UsageLevel.Calm));
+        Assert.Equal("5h 0% · resets 16:10 | week 7%", t.Bar.InboxUsageWords);
     });
 
     static Grid AddRow(ListBar t) => Inside(t.List).OfType<Grid>().Single(g => Equals(g.Tag, "task-add-row"));
