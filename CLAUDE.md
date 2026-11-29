@@ -80,6 +80,8 @@ Add new detail there, and keep a rule here to a line or two.
 - Virtual-desktop COM findings: `docs/superpowers/notes/2026-08-01-virtualdesktop-spike.md`.
   Manual test script: `docs/superpowers/notes/manual-test-script.md`. SDD ledgers (gitignored):
   `.superpowers/sdd/*/progress.md`, with every ruling and deferred minor from the original build.
+- The Cloudflare plugin is off, or its skills load into every session. Work on the `relay/` worker
+  turns it on for its worktree, `claude plugin enable cloudflare@cloudflare --scope local`, then restarts.
 
 ## Decisions already made, do not relitigate
 
