@@ -174,6 +174,14 @@ public partial class TasksWindow
         var icon = InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 18, InboxMarks.InkOf(line.Mark), InboxLook.Raised, turning: line.Mark == InboxMark.Working);
         if (row.Closing)
             tile.Child = Centred(TickOf(row.Id, row.Status, row.Closing, ""));
+        // A parent with an open subtask is not closeable (task d73038e1, TaskViews.FinishedWaitsForSubtasks' comment): its
+        // tile is the plain mark, not a tick to click, and says why on hover. Not the recheck branch below either, which
+        // would turn a finished task's mark into a "recheck" it never had.
+        else if (row.SubtaskCount > 0 && line.Mark is InboxMark.Note or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
+        {
+            tile.Child = Centred(icon);
+            tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {TaskViews.CloseSubtasksFirst(row.SubtaskCount)}";
+        }
         else if (line.Mark is InboxMark.Note or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
         {
             // The note's box closes it (TickOf's Close: Actions.Close, the click guard, the board's refusal for a parent with
@@ -332,7 +340,8 @@ public partial class TasksWindow
         if (open && Actions?.OpenWindow is { } openWindow)
             Add("open", OpenInWindowText, _ => openWindow(row.Id), "Read and edit the whole task in a window of its own");
         if (open && Actions?.Snooze is not null) Add("snooze", "Snooze", b => OpenSnoozeMenu(row.Id, b), "Hide it for a while");
-        if (open) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking));
+        // No Close while a subtask is open (task d73038e1): the board would refuse it, so the button is not offered.
+        if (open && row.SubtaskCount == 0) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking));
         if (!row.Closing)
         {
             Add("more", "More", _ => OpenMenuFor(row.Id), "Edit, status, move, delete");

@@ -794,11 +794,15 @@ S13. Drag to nest. On the bar, drag a note slowly down over another note: over t
     block. Drag the subtask out and drop it between two other lines: it is a plain
     task again, where you dropped it. The same in the tasks panel's List; in the Matrix there is no outline.
 S14. A parent closes last. Give a note two subtasks. Hover its tick, on the bar and in the tasks panel: the tooltip
-    says "Close its 2 open subtasks first". Tick it on the bar: a message says the same and the line stays as it was,
-    with no Undo. Tick it in the panel, and pick Close on its menu: the parent's own line says it in orange under its title, not the top of the
-    panel, and nothing moves. Close a subtask: the orange line goes.
+    says "Close its 2 open subtasks first". In the panel the tick is a faint box that does nothing on a click (task
+    d73038e1), and Close on its menu, the panel's and the bar's, is greyed out with the same words on hover.
     `$ts task close <parent>` is refused with the same words. Close one subtask: the tooltip and the refusal say "Close
-    its open subtask first". Close the other: the parent's tick closes it as before, with Undo.
+    its open subtask first". Close the other: the parent's tick is a plain box again and closes it as before, with Undo.
+S14b. A finished parent offers no close (task d73038e1). Give a Claude task a subtask that is still open and mark the
+    parent Done. In the Inbox its line's tile is the plain finished mark, not a tick (hovering it names the open
+    subtask), and its hover buttons have no Close. Open its page: under the title it says "Finished. Waits for its
+    open subtask", and there is no "Close task" row at the bottom. Close the subtask: the page says "Finished. Check it
+    and close", and the row and the tick come back.
 S15. Claude still at it (task 37cd7081). Start Claude on a task and, while it works, hover its tick in the tasks panel:
     the tooltip says "Claude is still working on this: tick to stop Claude and close". Tick it: the task stays open and
     a menu at the pointer says "Claude is still working on this task." with "Stop Claude and close". Press Esc: nothing
