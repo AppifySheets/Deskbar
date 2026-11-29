@@ -111,7 +111,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     Action<WakeEntry>? recordWake = null,
     // `usage`'s dead reckoning (usage pacing step 2, UsageReckoning): the estimate ClaudeSessions keeps in memory, read
     // when the command arrives. Left null, or null before the first sum, `usage` reports the reading alone.
-    Func<Tasks.UsageEstimate?>? usageEstimate = null)
+    Func<Tasks.UsageEstimate?>? usageEstimate = null,
+    // `usage`'s pace (usage pacing step 3, UsagePace): ClaudeSessions' decision now and how much of its own work waits for
+    // a slot, read when the command arrives (on the UI thread, like every request). Left null, `usage` has no pace.
+    Func<(Tasks.PaceDecision Pace, int Waiting)?>? usagePace = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -234,6 +237,12 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("usage-alarm", []) => UsageAlarmShow(),
         ("usage-alarm", ["test", var signal]) => UsageAlarmTest(signal),
         ("usage-alarm", [var signal, var value]) => UsageAlarmSet(signal, value),
+
+        ("usage-pace", [var onOff]) => UsagePaceSetting(onOff),
+        ("usage-reserve", []) => Success(DescribeUsagePace()),
+        ("usage-reserve", [var percent]) => UsageReserve(percent, week: false),
+        ("usage-reserve-week", []) => Success(DescribeUsagePace()),
+        ("usage-reserve-week", [var percent]) => UsageReserve(percent, week: true),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),

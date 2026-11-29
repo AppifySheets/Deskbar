@@ -916,6 +916,20 @@ choices, and has the manager alert you (with no manager today, the task is marke
 question is up, and your answer brings it back. One is open at a time, four a day at most
 (`usage-investigations-per-day`, `usage-investigator-model`).
 
+Deskbar paces its own work to that meter. **Pace sessions to the usage limit**, under the max sessions box in Manage
+(on by default, `deskbar.cmd usage-pace on|off`), works out how many sessions the five-hour window can afford to keep
+busy until it resets, and lets Deskbar's own resumes, starts and messages go only that many at a time, never more
+than the max sessions box allows. Early in a window that is a few at a time, near its end more. The usage line then
+reads `5h 44% · resets 16:10 · pace 3 of 5 · 4 wait`, and its tooltip says why and, when the window is being spent
+too fast, when it would run out. A task waiting for that says "Waits to start: usage pace" or "Waits to resume: usage
+pace". The last 15% of the five-hour window and 10% of the week are kept for you: once Deskbar's own work reaches
+them it stops, and the manager is not woken for events either. Set them beside the pace box, or with
+`deskbar.cmd usage-reserve <percent>` and `usage-reserve-week <percent>`. Your own clicks, comments, Reevaluate
+presses and messages to the manager are never held, even inside the reserve. While no slot is free, a message Deskbar
+writes to a session (a watch nudge, a deploy check, the manager's comment) waits in Deskbar and goes when one frees, a
+`task go` or `task open-session` a session or the manager sends is refused with the reason, and a Claude task gone
+quiet comes to you straight away instead of its session being asked about it. A running turn is never stopped.
+
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the
 session asks you, and the task shows under Waiting on you. If it is waiting on something else, like a CI run,

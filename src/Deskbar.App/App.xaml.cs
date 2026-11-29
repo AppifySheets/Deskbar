@@ -1157,6 +1157,14 @@ public partial class App : Application
                 session => actions.StateOf(session.Id), sessions.TranscriptOf)
             : Core.Tasks.ChatSource.Nothing;
 
+    // The bar's usage line now (usage pacing steps 1 and 3): the last reading in words (UsageMeter.Line), with the pace and
+    // the count of Deskbar's own work waiting for a slot added once ClaudeSessions is built (UsagePace.WithPace). UI thread.
+    Maybe<Core.Tasks.UsageLine> UsageLineNow() =>
+        Core.Tasks.UsageMeter.Line(manager!.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local)
+            .Map(line => claudeSessions is { } sessions
+                ? Core.Tasks.UsagePace.WithPace(line, sessions.CurrentPace(), sessions.Waiting(), TimeZoneInfo.Local)
+                : line);
+
     // The VS Code window a Claude session works in, from the session's folder, by the rule the control pipe's `open`
     // and `attention` use to find a caller's window (RemoteControl.CallerOf, EditorFolder.Best), each window offering its
     // current title and the one it had before a rename. Two windows on the same folder are both VS Code, so the first
@@ -2140,6 +2148,8 @@ public partial class App : Application
             fileReport: SendReport,
             // A Stop's set-aside or parked nudge, in the wake ledger (WakeLog above).
             recordWake: wakes!.Record,
+            // `usage`'s pace (usage pacing step 3): ClaudeSessions' decision and its waiting work, on the UI thread.
+            usagePace: () => claudeSessions is { } paced ? (paced.CurrentPace(), paced.Waiting()) : null,
             // `usage`'s dead reckoning (usage pacing step 2): read when the command arrives, since ClaudeSessions is
             // built further down.
             usageEstimate: () => claudeSessions?.Estimate);
@@ -2332,15 +2342,17 @@ public partial class App : Application
             claudeSessions.ResumeWith, claudeSessions.StopNow, ClickTrace.On ? ClickTrace.Write : null,
             // A comment on a recurring task between runs starts a run (WakePlan.FreshRun, task 0b78269e). The runner is
             // built just below, after the Claude actions; this is read when a comment arrives.
-            startRun: id => recurringRunner?.RunNow(id) ?? Result.Failure("Deskbar is still starting up"),
+            // Petre's own comment starts that run uncapped, like his other comments (usage pacing step 3, section 4).
+            startRun: (id, byUser) => recurringRunner?.RunNow(id, byUser) ?? Result.Failure("Deskbar is still starting up"),
             // A comment that opens with one of the repo's own skills, as Claude Code lists them where one of the task's
             // sessions works, is delivered with the request to run it (task 29bdd158). Asked through the catalog, so it is
             // the comment box's own list (repo skills only, not the user's or the plugins') and probes a folder not asked yet.
             knowsSkill: async (task, skill) => (await skillCatalog.For(SessionRepos(task))).Any(choice => choice.Name == skill),
             // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit waits in its inbox.
             heldByLimit: claudeSessions.HeldByLimit,
-            // C3: at the cap on running task sessions, a message Deskbar wrote waits in its session's inbox too.
-            atCap: claudeSessions.AtCap,
+            // C3 and usage pacing step 3: with no free slot under the pace, a message Deskbar wrote that would start a turn
+            // waits in the waker until one frees, instead of in an inbox a live waiter would read at once.
+            freeSlots: claudeSessions.FreeSlotsNow,
             woke: claudeSessions.NoteWoken,
             // An @browser comment does not restart a session Deskbar last resumed with --chrome (task 3c321bab).
             runsWithChrome: claudeSessions.RunsWithChrome,
@@ -2349,6 +2361,8 @@ public partial class App : Application
             compactFirst: claudeSessions.CompactsFirst,
             // Every message handed to a session, with why it was sent, in the wake ledger (WakeLog above).
             recordWake: wakes!.Record);
+        // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
+        claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect
@@ -2384,6 +2398,8 @@ public partial class App : Application
             {
                 // The user's own click starts at once, whatever the cap (C3 of the limit-resume fix).
                 StartUncapped = (task, folder, model) => claudeSessions.Start(task, folder, model, capped: false),
+                // The pipe's `task go` and `task open-session` wait for the usage pace (usage pacing step 3, section 4).
+                ResumeHeld = claudeSessions.ResumeHeld,
                 Confirm = question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 PickFolder = PickClaudeFolder,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).
@@ -2441,7 +2457,8 @@ public partial class App : Application
         // keep their tasks.
         var actions = claudeActions;
         recurringRunner = new RecurringRunner(tasks!, () => manager.State.ClaudeTasksInEffect, actions.HasRunningSession, Directory.Exists,
-            (task, folder, model, failed) => actions.Start(task, folder, model, quiet: true, failed),
+            // `clicked`: a run Petre asked for himself (his comment, Wake now) starts uncapped (usage pacing step 3).
+            (task, folder, model, failed, clicked) => actions.Start(task, folder, model, quiet: true, failed, clicked: clicked),
             trace: ClickTrace.On ? ClickTrace.Write : null);
 
         // ...and the manager session (ManagerActions; docs/superpowers/specs/2026-11-25-manager-session-design.md): the
@@ -2700,7 +2717,8 @@ public partial class App : Application
                 ManagerUnread = () => manager.State.Manager is { Unread: true },
                 // The usage line above the footer's buttons (usage pacing step 1, UsageMeter.Line): the last reading
                 // ClaudeSessions kept in state.json, in words as of now. Repainted by the subscription after the bar is up.
-                UsageLine = () => Deskbar.Core.Tasks.UsageMeter.Line(manager.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local),
+                // Step 3 adds the pace to it ("pace 3 of 5 · 4 wait", UsageLineNow).
+                UsageLine = UsageLineNow,
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
                 ManagerAsks = () => ManagerAskOf(manager.State.Manager),
                 // ...and whether the panel is shown, for that line's "on" look: the relay the panel feeds once it exists.
@@ -2808,10 +2826,14 @@ public partial class App : Application
             // which pulses the state (WorkspaceManager.RecordUsage), and when a window's reset time passes, which nothing
             // pulses: so the words are worked out on every pulse and once a minute, and the footer is repainted only when
             // they differ from the last. Maybe's equality compares the words.
-            Observable.Interval(TimeSpan.FromMinutes(1))
+            // Usage pacing step 3: the pace and the count of waiting work are in the words too, and they change between
+            // readings (a queued start, a freed slot), so the words are worked out every ClaudeSessions.Poll. On the UI
+            // thread, where the pace is kept (ClaudeSessions.CurrentPace).
+            Observable.Interval(ClaudeSessions.Poll)
                 .Select(_ => System.Reactive.Unit.Default)
                 .Merge(manager.StateChanged)
-                .Select(_ => Deskbar.Core.Tasks.UsageMeter.Line(manager.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local))
+                .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+                .Select(_ => UsageLineNow())
                 .DistinctUntilChanged()
                 .Subscribe(_ => floatingBar.Dispatcher.InvokeAsync(floatingBar.RepaintUsage));
 
@@ -3206,7 +3228,8 @@ public partial class App : Application
                 // Recurring tasks (task 0b78269e): a repeat's folder comes from the Start Claude folder pick, and "Wake now"
                 // on a task between runs runs it (RecurringRunner.RunNow). Both read through their fields, built after this.
                 pickFolder: (task, chosen) => claudeActions?.PickFolder(task, chosen),
-                runNow: id => recurringRunner?.RunNow(id) ?? Result.Failure("Deskbar is still starting up"),
+                // "Wake now" is Petre's click, so its run starts uncapped (usage pacing step 3).
+                runNow: id => recurringRunner?.RunNow(id, byUser: true) ?? Result.Failure("Deskbar is still starting up"),
                 // Brought forward: raised, then activated (TasksBoard.Arrive). Activated through the activator, since a
                 // `tasks-window show` typed in a terminal carries no foreground right. No move to the desktop in front
                 // any more: the panel is pinned to every desktop (above).

@@ -121,6 +121,8 @@ public sealed class ManagerActions : IDisposable
     // A usage alert waiting for the next tick (Alert; usage watch step 2). Set from the pipe's thread, taken on `scheduler`,
     // so it is swapped with Interlocked rather than guarded by `pending`. One at a time: an investigation alerts once.
     string? alert;
+    // An event wake held by the usage pace was traced (Tick), so a hold of an hour writes one line, not one a poll.
+    bool wakeHeldTraced;
     bool openAfterWakeAttaches;
 
     // Whether the click holding `pending` ends in the terminal, and whether a page message's delivery holds it. "Open in
@@ -500,7 +502,18 @@ public sealed class ManagerActions : IDisposable
             case ManagerWake.Nothing(var kept) when kept != record:
                 manager.SetManagerSession(kept);
                 break;
+            // THE RESERVE STOPS THE MANAGER'S EVENT WAKES (usage pacing step 3, section 4 of
+            // docs/superpowers/specs/2026-11-29-usage-pacing-design.md). They are Deskbar's own, not Petre's, so while
+            // Deskbar's automatic work is stopped (the five-hour or weekly reserve, or the usage watch's hold) the wake waits:
+            // nothing is stored, so the next tick plans it again and it goes once the pace lets work through. Otherwise it
+            // takes no slot, so the manager stays responsive; its spend still lowers the pace for everything else. Petre's
+            // own message to the manager goes another road (SendMessage) and is never held.
+            case ManagerWake.Wake when sessions.StopsAutomaticWork():
+                if (!wakeHeldTraced) trace?.Invoke($"manager: an event wake of {record.SessionId} waits, Deskbar's own work is stopped by the usage pace");
+                wakeHeldTraced = true;
+                break;
             case ManagerWake.Wake(var message, var after):
+                wakeHeldTraced = false;
                 Wake(record, message, after, listed);
                 break;
             default:

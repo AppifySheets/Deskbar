@@ -594,6 +594,26 @@ Manage ticked. Use a throwaway folder Claude Code already trusts, not a real rep
     reckoned N.N% (off by +N.N); ... without reads ... by model ...; rate ...". Once a window has two readings 30
     minutes and 5 points apart the rate says "learned over K min and N points". Collect these lines over three windows
     for the design's step 0.
+86i. The pace (usage pacing step 3). With `trace.on` set, restart Deskbar. Within the first poll the trace has "usage
+    pace: N of M (Even, sum N): K points left over H h at P points an hour a session affords A sessions", and the bar's
+    usage line ends "· pace N of M". `deskbar.cmd usage` has a "pace" line with the same words and a `paced` block.
+    a. `deskbar.cmd usage-reserve 90`: within a poll the line reads "pace 0 of M", the trace says "(Reserve ...): the
+       five-hour window is at N%, inside the 90% kept for you", and a `task start <id>` from a session's terminal leaves
+       its task on "Waits to start: usage pace". Comment on that task yourself: its session starts at once.
+    b. With the reserve still at 90, the manager is not woken for a hand-back: the trace has "manager: an event wake of
+       ... waits" once. A message you send the manager still goes.
+    c. With the reserve still at 90 and a task whose background session sits idle, `deskbar.cmd task go <id>` from
+       another session's terminal for a task whose session has ended answers "The session was not resumed: Deskbar's own
+       resumes wait for a free slot now ...". A double-click on that task still resumes it.
+    d. With the reserve still at 90, a watch nudge for an idle session (push to the base of its pull request) leaves the
+       trace line "comment waker: a watch nudge on ... waits for a free slot under the usage pace", nothing lands in the
+       session's inbox, and the bar's line counts it in "N wait".
+    e. `deskbar.cmd usage-reserve 15`: within a poll the pace rises again by one a minute, the held start goes, then the
+       held nudge (trace "goes, a slot is free"), and the "Waits to start" line is gone.
+    f. `deskbar.cmd usage-pace off`: the line drops "pace", and `deskbar.cmd usage` says "pacing is off, so the cap is
+       the setting". Turn it back on. Manage's box and the two reserve boxes show the same values.
+    g. A Claude task quiet for 15 minutes while the pace is 0 goes straight to you (no ask to its session); the trace
+       has "tasks: handed back ..., quiet with no free slot under the usage pace".
 87. Untick the resume box and stop a task's session: the task shows the session ended and nothing resumes it; start a
     new `claude --bg` in another folder and it still gets a task. Tick the box again: the ended session is resumed at
     the next poll (once it has been gone two minutes).

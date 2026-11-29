@@ -1,0 +1,77 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// THE PACE (step 3 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; the sum, the reserves and the guards are in
+// Core's UsagePace). This half keeps the decision and hands it to every gate:
+//
+//   * Cap (ClaudeSessions.cs) reads CurrentPace().Pace instead of AppState.ClaudeMaxSessions, so FreeSlots and AtCap, and
+//     with them the keeper's resumes, the queued starts, the wrap_up and held wakes, the stalled ask and CommentWaker's
+//     held deliveries, all follow the window. The setting stays the ceiling.
+//   * The decision is worked out again whenever a gate asks, from the last reading (state.json), the latest dead
+//     reckoning (Estimate) and the settings, with the decision before it for the guards. Asking twice in one moment gives
+//     the same answer: the rise guard counts from when the pace last changed. A change is traced once.
+//   * PaceHold is the usage watch's seam (task ec5efb52, docs/superpowers/specs/2026-11-29-usage-watch-design.md, section
+//     3): a reason while its hold is tripped, which sets the pace to 0 for every road but Petre's own. PaceSetAside is the
+//     keep-warm design's (task c7626c04): points kept out of `left` for keep-warm calls. Both default to nothing.
+//   * The manager (ManagerActions) asks Stops before an event wake: none while Deskbar's own work is stopped (the reserve
+//     or a hold). Petre's own message to it goes another road and is never held.
+//   * `task go` and `task open-session` through the pipe resume only while a slot is free (WakeNow, PipeHeld).
+public sealed partial class ClaudeSessions
+{
+    /// <summary>
+    /// The usage watch's hold (see the header): a reason while it is tripped, which sets the pace to 0 for Deskbar's own
+    /// work. None by default.
+    /// </summary>
+    public Func<Maybe<string>> PaceHold { get; set; } = () => Maybe<string>.None;
+
+    /// <summary>Points of the five-hour window kept out of the pace's `left` for keep-warm calls (task c7626c04). 0 by default.</summary>
+    public Func<double> PaceSetAside { get; set; } = () => 0;
+
+    /// <summary>How many of Deskbar's own deliveries wait in CommentWaker for a slot (its HeldCount), for the bar's count.</summary>
+    public Func<int> HeldDeliveries { get; set; } = () => 0;
+
+    Maybe<PaceDecision> pace = Maybe<PaceDecision>.None;
+
+    /// <summary>The pace now (UsagePace.Next over the decision before). Called on the UI thread.</summary>
+    public PaceDecision CurrentPace()
+    {
+        var next = UsagePace.Next(pace, new PaceInput(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings,
+            PaceSetAside(), PaceHold()));
+        if (pace.HasNoValue || pace.Value.Pace != next.Pace || pace.Value.Mode != next.Mode)
+            trace?.Invoke(UsagePace.TraceLine(next));
+        pace = next;
+        return next;
+    }
+
+    /// <summary>
+    /// Whether Deskbar's own automatic work is stopped altogether (the reserve, or the usage watch's hold): the manager's
+    /// event wakes wait then (section 4 of the design).
+    /// </summary>
+    public bool StopsAutomaticWork() => CurrentPace().Stops;
+
+    /// <summary>How many starts, resumes and deliveries of Deskbar's own wait for a slot now.</summary>
+    public int Waiting() => queue.Count() + pendingStarts.Count() + HeldDeliveries();
+
+    /// <summary>How many more of Deskbar's own starts or wakes may go now (CommentWaker releases held deliveries by it).</summary>
+    public int FreeSlotsNow() => FreeSlots();
+
+    // The words after "Waits to start: " or "Waits to resume: ", and in the cap's trace: the pace's when it, not the
+    // setting, holds the work (section 7), else the plain cap's as before.
+    string HeldBecause(string verb) =>
+        CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
+            ? UsagePace.QueuedReason
+            : $"{Cap} task sessions are running, the most Deskbar {verb} at once";
+
+    // `task go` and `task open-session` sent through the pipe (a session's or the manager's call, WakeReason.PipeGo) go
+    // through the pace like the keeper's resumes (section 4): with no free slot the session is not resumed, since a
+    // limit-stopped or cut-off session resumed that way reloads its whole context. Petre's own clicks are not held.
+    // ClaudeTaskActions asks first, so the pipe's reply carries the refusal to the caller; WakeNow asks again as the last
+    // word, for a slot taken in between.
+    public Maybe<string> ResumeHeld(WakeReason reason) =>
+        reason == WakeReason.PipeGo && FreeSlots() == 0
+            ? Maybe.From($"The session was not resumed: Deskbar's own resumes wait for a free slot now ({UsagePace.Summary(CurrentPace())}). "
+                + "Try again later; going to the task by hand is not held.")
+            : Maybe<string>.None;
+}

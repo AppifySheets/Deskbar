@@ -4821,6 +4821,28 @@ public sealed class WorkspaceManager(
             ? Result.Failure($"The cap on running sessions must be at least 1, not {max}")
             : Result.Success().Tap(() => { if (State.ClaudeMaxSessionsInEffect != max) Persist(State with { ClaudeMaxSessions = max }); });
 
+    // The pace (AppState.UsagePaceOff, UsagePace; step 3 of the usage pacing design): Manage's "Pace sessions to the usage
+    // limit" and `usage-pace on|off`. An unchanged value writes nothing; ClaudeSessions reads it on its next poll.
+    public void SetUsagePace(bool on)
+    {
+        if (State.UsagePaceOff == on) Persist(State with { UsagePaceOff = !on });
+    }
+
+    // The five-hour and weekly reserves (AppState.UsageReserve, UsageReserveWeek): Manage's boxes, `usage-reserve <percent>`
+    // and `usage-reserve-week <percent>`. 0 to UsagePace.MaxReserve; anything else is refused, an unchanged value writes
+    // nothing.
+    public Result SetUsageReserve(int percent) =>
+        ReserveInRange(percent, "five-hour")
+            .Tap(() => { if (State.UsageReserveInEffect != percent) Persist(State with { UsageReserve = percent }); });
+
+    public Result SetUsageReserveWeek(int percent) =>
+        ReserveInRange(percent, "weekly")
+            .Tap(() => { if (State.UsageReserveWeekInEffect != percent) Persist(State with { UsageReserveWeek = percent }); });
+
+    static Result ReserveInRange(int percent, string window) =>
+        Result.SuccessIf(percent is >= 0 and <= Tasks.UsagePace.MaxReserve,
+            $"The {window} reserve must be a percent from 0 to {Tasks.UsagePace.MaxReserve}, not {percent}");
+
     // The usage meter's latest reading (AppState.Usage, UsageMeter), from ClaudeSessions each time the probe reads it. An
     // unchanged reading writes nothing; a new one is saved and pulses the state, which repaints the bar's usage line. At
     // most a few readings an hour while sessions run (UsageMeter.Due), so the pulse costs nothing worth counting.

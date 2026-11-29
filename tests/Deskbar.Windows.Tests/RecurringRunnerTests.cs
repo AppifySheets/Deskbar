@@ -37,12 +37,34 @@ public sealed class RecurringRunnerTests : IDisposable
     }
 
     RecurringRunner Runner() => new(tasks, () => enabled, task => listed.Contains(task.Id), folder => !goneFolders.Contains(folder),
-        (task, folder, model, failed) =>
+        (task, folder, model, failed, clicked) =>
         {
             starts.Add((task.Id, folder, model));
             failures.Add(failed);
+            clicks.Add(clicked);
             return Result.Success();
         });
+
+    // Whether each start was Petre's own (uncapped): his comment or Wake now, never a scheduled occurrence.
+    readonly List<bool> clicks = [];
+
+    // Usage pacing step 3, section 4: a comment from Petre on a task between runs starts its run uncapped, like his other
+    // comments; a scheduled occurrence goes through the capped start.
+    [Fact]
+    public void A_comment_starts_the_run_uncapped_and_a_scheduled_one_is_capped()
+    {
+        var id = Hourly();
+        var runner = Runner();
+        using var waker = Waker(runner);
+
+        tasks.Comment(id, Maybe<string>.None, "run it now please");
+        Assert.Equal([true], clicks);
+
+        Hourly();
+        Pass(PastTheHour);
+        runner.RunDue();
+        Assert.Equal([true, false], clicks);
+    }
 
     // An hourly note given to Claude, on Haiku, in Folder: its first run is due an hour from At.
     Guid Hourly()
