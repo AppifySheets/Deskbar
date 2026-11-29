@@ -81,6 +81,16 @@ public sealed partial class TasksBoard
     // answer, which puts it back. The prompt and turn times are read at each redraw.
     bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes, tasks.TurnsStarted, tasks.TurnsEnded);
 
+    // THE MARK A TASK'S INBOX LINE WOULD WEAR, for one task on its own (task 35bdee23: the subtasks a parent's page lists
+    // at its top show the same tiles the Inbox's lines do). The same tests WithInbox hands InboxTabs.Split, so a subtask's
+    // tile on its parent's page is the one its own line shows: the "?" while it asks, the merge glyph, the deploy wait,
+    // working or idle by the session list, finished. The one thing Split adds, a replied parent that still asks through a
+    // subtask under it (blockReplied), is about where a block is drawn and does not apply to a single tile.
+    InboxMark InboxMarkOf(TaskItem task) =>
+        InboxTabs.MarkOf(task, InboxMarks.StoppedOnLimit, busy: knowsActivity() ? Busy : null,
+            hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
+            @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied);
+
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
     // `ownKinds` each task's group before the nesting, for the tab a line under a pinned parent counts in (task c3cceeb0).

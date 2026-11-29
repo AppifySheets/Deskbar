@@ -1830,8 +1830,12 @@ public sealed partial class TasksBoard : IDisposable
         // lists them all at its top, open ones first in board order, then closed ones latest first (TaskBoard.ChildrenOf,
         // through Family). Nothing is taken out for having a line elsewhere, unlike Subtasks below: the page hides the
         // list. Only while open, as Subtasks, so a closed line costs nothing.
+        // Each carries the mark its own Inbox line would wear (task 35bdee23, InboxMarkOf), for the shelf's tiles.
         PageSubtasks = open
-            ? tasks.Board.Family(task.Id).Map(f => f.Subtasks.Select(c => new SubtaskView(c.Id, FloatingBar.FirstLine(c.Title), c.Status, c.StatusLine)).ToArray())
+            ? tasks.Board.Family(task.Id).Map(f => f.Subtasks.Select(c => new SubtaskView(c.Id, FloatingBar.FirstLine(c.Title), c.Status, c.StatusLine)
+                    {
+                        Mark = InboxMarkOf(c),
+                    }).ToArray())
                 .GetValueOrDefault([])
             : [],
         // An open thread lists the task's subtasks (follow-up: an open parent showed none of them).
@@ -2698,6 +2702,14 @@ internal sealed record SubtaskView(Guid Id, string Title, TaskStatus Status, str
 
     /// <summary>What its tick in the thread says on hover, as a line's tick would (TaskViews.TickTip).</summary>
     public string TickTip { get; init; } = "";
+
+    /// <summary>
+    /// The mark the subtask's own Inbox line wears (task 35bdee23, TasksBoard.InboxMarkOf): the page's subtask shelf draws
+    /// it as a small tile in front of each title, so a parent's page says which subtask waits on him, which is working and
+    /// which is finished the way the Inbox does. Set only for <see cref="TaskRowView.PageSubtasks"/>; null elsewhere, where
+    /// the shelf falls back to the "↳" arrow.
+    /// </summary>
+    public InboxMark? Mark { get; init; }
 }
 
 /// <summary>The parent "Add subtask…" puts a new task under: its id, its title for the chip and its workspace.</summary>
