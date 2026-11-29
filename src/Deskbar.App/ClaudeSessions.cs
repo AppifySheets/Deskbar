@@ -252,8 +252,13 @@ public sealed class ClaudeSessions : IDisposable
     // if not"). While a session is stopped on the limit and no proof of a lift since is known, Claude is asked every
     // UsageLimitProbe.ProbeEvery with the smallest request; an answer is a proof as good as a transcript's, kept here as
     // the moment the probe was sent. Both are dropped once no session is stopped on the limit.
+    //
+    // It is also the usage meter now (ReadUsageIfDue): lastProbe is when it was last sent this run, none before the
+    // first, which UsageMeter.Due reads as "Deskbar started"; probeIds are the session ids it ran under lately, which the
+    // list leaves out (WithoutProbes).
     bool probeRunning;
-    DateTimeOffset lastProbe = DateTimeOffset.MinValue;
+    Maybe<DateTimeOffset> lastProbe = Maybe<DateTimeOffset>.None;
+    ImmutableDictionary<string, DateTimeOffset> probeIds = ImmutableDictionary<string, DateTimeOffset>.Empty;
     Maybe<DateTimeOffset> probeLifted = Maybe<DateTimeOffset>.None;
 
     // The latest proof the limit is gone, from the transcripts or the probe, whichever is later, and only while no session
@@ -842,7 +847,8 @@ public sealed class ClaudeSessions : IDisposable
         if (unreadable) trace?.Invoke("claude sessions: list read again");
         unreadable = false;
         listProblem.OnNext(Maybe<string>.None);
-        var listed = parsed.Value;
+        // The usage probe's own session is never one of ours to count, keep, adopt or stop (WithoutProbes).
+        var listed = WithoutProbes(parsed.Value);
         var now = scheduler.Now;
         // Ruling 18: a session the last good read listed and this one does not has been missing since now; one listed
         // again is no longer missing. Entries older than Settle say no more than the watch's start does, so they go.
@@ -924,6 +930,9 @@ public sealed class ClaudeSessions : IDisposable
         // Task e948b383: sessions that stopped on a wrap_up note are told to carry on, and the signs read for the next poll.
         WakeNoteStops(keeperView, now, resuming);
         ScanLimitSignsIfDue(now, resuming);
+        // The usage meter (step 1 of the usage pacing design): the probe, when the meter's schedule says a reading is due.
+        // After the limit scan, which drops an old proof once no session is stopped on the limit.
+        ReadUsageIfDue(now, resuming);
         // Task b0fd7957: what each task's sessions spent, kept on the task.
         ScanCostsIfDue(now);
         // Task 2eeb5589: windows a limit restart closed come back once their woken session is listed.
@@ -1326,7 +1335,6 @@ public sealed class ClaudeSessions : IDisposable
             limitScanLanded = false;
             return;
         }
-        ProbeIfDue(now);
         if (limitScanRunning || now - lastLimitScan < LimitScanEvery) return;
         limitScanRunning = true;
         lastLimitScan = now;
@@ -1396,27 +1404,47 @@ public sealed class ClaudeSessions : IDisposable
         return (costs, due.Where(t => !t.IsOpen && !costed.Contains(t.Id)).Select(t => t.Id).ToArray());
     }
 
-    // Sends the probe when one is due: no proof of a lift since the earliest stop is known yet, none is running, and the
-    // last was UsageLimitProbe.ProbeEvery ago. It runs in the temp folder, where no project's settings apply (it reads
-    // none anyway, see UsageLimitProbe), and off the UI thread like every other claude call.
+    // THE USAGE METER (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; UsageMeter, UsageLimitProbe).
+    // Every poll asks UsageMeter.Due whether to read, and when it says so the probe is sent: one tiny Haiku request that
+    // both proves a limit gone (its answer, as before) and reads the account's meter (its rate_limit_event line). The
+    // reading is merged with the last and kept in state.json (WorkspaceManager.RecordUsage), where the bar's usage line
+    // and `deskbar.cmd usage` read it. Nothing is decided on it yet: the cap is unchanged until the design's step 3.
     //
-    // Due only while some waiting stop is not yet covered by a proof (second review, finding B: gating on the earliest stop
-    // never probed for a later one), leaving out stops whose reset proofs no longer lift (finding A).
-    void ProbeIfDue(DateTimeOffset now)
+    // What the schedule is told: whether a session stopped on the limit waits for a proof (the probe's old and only job:
+    // some waiting stop not yet covered by a proof, second review finding B, leaving out stops whose reset proofs no longer
+    // lift, finding A); whether any Claude session runs, the manager included and the probe itself left out; and whether
+    // a start or resume waits for a slot. It runs in the temp folder, where no project's settings apply (it reads none
+    // anyway, see UsageLimitProbe), and off the UI thread like every other claude call.
+    void ReadUsageIfDue(DateTimeOffset now, bool resuming)
     {
-        if (!LimitStops(now).Any(stop => !stop.Refuted && !LimitLifted.Map(at => at > stop.At).GetValueOrDefault(false))) return;
-        if (probeRunning || now - lastProbe < UsageLimitProbe.ProbeEvery) return;
+        if (probeRunning) return;
+        var limitWait = resuming && LimitStops(now).Any(stop => !stop.Refuted && !LimitLifted.Map(at => at > stop.At).GetValueOrDefault(false));
+        var runs = ClaudeRunning.Count(lastLive.ToList(), wokenAt, now, tasks.TurnsStarted, tasks.TurnsEnded) > 0;
+        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty;
+        var reason = UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait));
+        if (reason.HasNoValue) return;
         probeRunning = true;
         lastProbe = now;
-        OffThread(() => cli.Run(UsageLimitProbe.Arguments, Path.GetTempPath(), UsageLimitProbe.Timeout))
+        // The probe runs under an id chosen here (UsageLimitProbe, "ITS OWN SESSION ID"), remembered for ProbeKept so the
+        // list leaves it out while it runs and for a while after, in case the daemon goes on listing it.
+        var sessionId = Guid.NewGuid().ToString();
+        probeIds = probeIds.Where(pair => now - pair.Value < ProbeKept).ToImmutableDictionary().SetItem(sessionId, now);
+        OffThread(() => cli.Run(UsageLimitProbe.Arguments(sessionId), Path.GetTempPath(), UsageLimitProbe.Timeout))
             .Subscribe(
                 output =>
                 {
                     probeRunning = false;
+                    var text = output.Match(value => value, error => error);
+                    // Should the CLI ever run it under another id than the one asked for, the id its output names is left
+                    // out of the list too.
+                    UsageMeter.SessionId(text).Where(id => id != sessionId).Tap(id => probeIds = probeIds.SetItem(id, now));
+                    NoteUsage(UsageMeter.Parse(text, scheduler.Now), text, reason.Value);
                     var answered = UsageLimitProbe.Answered(output);
-                    trace?.Invoke(answered
-                        ? $"claude sessions: the usage limit probe was answered, the limit is gone (sent {now:O})"
-                        : $"claude sessions: the usage limit probe was not answered: {output.Match(text => text, error => error)}".ReplaceLineEndings(" "));
+                    // The lift's lines only while a session waits for one; otherwise an answer is just a reading.
+                    if (limitWait)
+                        trace?.Invoke(answered
+                            ? $"claude sessions: the usage limit probe was answered, the limit is gone (sent {now:O})"
+                            : $"claude sessions: the usage limit probe was not answered: {Clip(text)}".ReplaceLineEndings(" "));
                     if (answered) probeLifted = now;
                 },
                 error =>
@@ -1425,6 +1453,39 @@ public sealed class ClaudeSessions : IDisposable
                     trace?.Invoke($"claude sessions: the usage limit probe failed: {error.Message}");
                 });
     }
+
+    // A reading landed (or did not): kept in state.json, and one trace line either way. The event line itself is traced
+    // whenever a window does not allow requests, or the output had an event but no window could be read from it: that is
+    // the refused shape the design's step 1 has to measure (UsageMeter's header), so it goes on record whole.
+    void NoteUsage(Maybe<UsageReading> reading, string output, string reason)
+    {
+        var now = scheduler.Now;
+        reading.Match(
+            read =>
+            {
+                var kept = UsageMeter.Merge(manager.State.Usage, read);
+                manager.RecordUsage(kept);
+                trace?.Invoke($"claude sessions: usage read ({reason}): {UsageMeter.TraceText(kept, now, TimeZoneInfo.Local)}");
+            },
+            () => trace?.Invoke($"claude sessions: usage not read ({reason}): {(UsageMeter.EventLine(output).HasValue ? "the event named no window" : $"no rate_limit_event in: {Clip(output)}")}".ReplaceLineEndings(" ")));
+        var refused = reading.Map(read => read.FiveHour is { Allows: false } || read.SevenDay is { Allows: false }).GetValueOrDefault(true);
+        if (refused) UsageMeter.EventLine(output).Tap(line => trace?.Invoke($"claude sessions: usage event as printed: {line}"));
+    }
+
+    // The probe's output for the trace, cut to its last ClipTo characters: with --verbose its init line alone runs to
+    // a couple of thousand (its tools, agents and plugins), and what matters is at the end.
+    static string Clip(string text) => text.Length <= ClipTo ? text : "..." + text[^ClipTo..];
+    const int ClipTo = 2000;
+
+    // How long a probe's session id stays left out of the list after it was sent: the probe takes a few seconds, its
+    // timeout is a minute, and this leaves room for the daemon to go on listing it a little after it ended.
+    static readonly TimeSpan ProbeKept = TimeSpan.FromMinutes(10);
+
+    // The list without the usage probe's own session (UsageLimitProbe's header): `claude agents` lists a running probe as a
+    // busy interactive session, which would otherwise hold a slot of the cap (ClaudeRunning), count as a running session
+    // for the meter's own schedule, and be offered to the keeper and the stalled tasks as a stranger.
+    IReadOnlyList<ClaudeAgent> WithoutProbes(IReadOnlyList<ClaudeAgent> listed) =>
+        probeIds.IsEmpty ? listed : listed.Where(agent => !probeIds.ContainsKey(agent.SessionId)).ToList();
 
     // The earliest moment an open task's latest session stopped on the usage limit and is still waiting: its limit error
     // (reset still ahead) or its wrap_up note. None when no session is stopped on the limit.

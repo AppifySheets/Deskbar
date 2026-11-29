@@ -887,6 +887,11 @@ Deskbar's window open on all keep running. Double-click the task to bring the se
 tasks after a restart or a crash**, under the tasks box, turns the resuming off and leaves the rest on
 (`deskbar.cmd claude-resume off`). Claude Code keeps sessions for 30 days; raise `cleanupPeriodDays` in
 `~/.claude/settings.json` to keep them longer.
+A faint line at the foot of the bar's task list (Inbox look) shows your Claude usage, as in
+`5h 44% · resets 16:10` and `week 7%`, from Claude's own meter for the account, so claude.ai and other computers
+count too. Deskbar reads it with the same one-word Haiku request, once when it starts and then only while sessions
+work or wait (every ten minutes, every three while work waits or the five-hour window is past 60%, and right after
+a reset), never when nothing runs. `deskbar.cmd usage` prints the last reading.
 
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the

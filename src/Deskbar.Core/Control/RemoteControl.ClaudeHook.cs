@@ -874,4 +874,28 @@ public sealed partial class RemoteControl
             () => Success(DescribeClaudeMaxSessions()));
 
     object DescribeClaudeMaxSessions() => new { claudeMaxSessions = manager.State.ClaudeMaxSessionsInEffect };
+
+    // `usage` (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md): the usage meter's last reading as
+    // state.json keeps it (AppState.Usage, UsageMeter), never a new request; ClaudeSessions reads the meter on its own
+    // schedule (UsageMeter.Due). The summary is the bar's usage line in words with the reading's age; each window then
+    // in full, null while it was never read. The pace, the estimate and the burn rate join it in the design's later steps.
+    ControlReply Usage()
+    {
+        var now = DateTimeOffset.Now;
+        var reading = manager.State.Usage;
+        object? Window(Tasks.UsageWindow? window) => window is null ? null : new
+        {
+            percent = window.Percent,
+            resetsAt = window.ResetsAt.ToLocalTime(),
+            reset = window.ResetBy(now),
+            status = window.Status,
+            readAt = window.ReadAt.ToLocalTime(),
+        };
+        return Success(new
+        {
+            usage = Tasks.UsageMeter.Summary(reading, now, TimeZoneInfo.Local),
+            fiveHour = Window(reading?.FiveHour),
+            week = Window(reading?.SevenDay),
+        });
+    }
 }

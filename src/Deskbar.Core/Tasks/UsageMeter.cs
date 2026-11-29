@@ -1,0 +1,268 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE USAGE METER (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md, Deskbar task 10bde425; it also
+// answers task a5ec9e35, "Show current usage limits"). Petre: "be mindful of the usage limits with each session".
+//
+// WHERE THE NUMBERS COME FROM, measured on Petre's machine on 2026-11-29 (Claude Code 2.1.332). The usage limit probe
+// (UsageLimitProbe), run with `--output-format stream-json --verbose`, prints one JSON object per line, and one of them,
+// before the result, is the account's own meter:
+//   {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795954200,"rateLimitType":"five_hour",
+//    "overageStatus":"rejected",...,"unifiedWindows":{
+//      "five_hour":{"utilization":0.25,"resetsAt":1795954200,"status":"allowed"},
+//      "seven_day":{"utilization":0.04,"resetsAt":1796425200,"status":"allowed"}}},"session_id":"..."}
+// utilization is a fraction of the window used (resolution one percent), resetsAt is unix seconds. It counts every use
+// of the account, claude.ai chat and other machines included, which no transcript on this PC can see; that is why it is
+// read rather than worked out.
+//
+// WHAT IT PRINTS WHILE THE LIMIT HOLDS IS NOT MEASURED YET (the design's step 1 measures it on the next limit hit). Parse
+// is lenient for it: a window missing from unifiedWindows keeps its last reading (Merge), and an event with no
+// unifiedWindows at all still gives the one window its top-level rateLimitType names, when it says that window refused
+// (counted as 100% used) or carries a utilization of its own. ClaudeSessions writes the whole event line to the trace
+// whenever a window is not "allowed", so the refused shape is on record the first time it happens.
+//
+// WHEN IT READS (Due), from the design's list. Each reading is a Haiku request of about $0.0006, so the meter reads only
+// while there is something to know it for:
+//   * once when Deskbar starts;
+//   * every 3 minutes while work waits for a slot (a queued start or resume);
+//   * every 10 minutes while any Claude session runs, the manager included;
+//   * every 3 minutes while the five-hour window is above 60% (and something runs or waits);
+//   * right after a window's reset time passes (and something runs or waits);
+//   * every 5 minutes while a limit-stopped session waits for a lift, whether or not anything runs (the probe's old job,
+//     UsageLimitProbe.ProbeEvery).
+// When nothing runs and nothing waits it does not read, which also matters because a request starts a new five-hour
+// window: a reading at a quiet moment would move the next reset earlier for no gain. The intervals count from the last
+// ATTEMPT, not the last good reading, so a probe that keeps failing is retried at the same pace and never every poll.
+//
+// THE LINE (Line), the bar's faint usage line from task a5ec9e35: "5h 44% · resets 16:10" on the left and "week 7%" on
+// the right. Step 3 of the design adds "pace 3 of 5" to it. A window whose reset time has passed shows 0% with no reset
+// time: nothing has been read since, and nothing on this machine ran (or the meter would have read right after the
+// reset), so 0% is what is known.
+//
+// A PURE CLASS: text, readings and "now" in, readings, reasons and words out. ClaudeSessions runs the probe and keeps
+// the merged reading in state.json (AppState.Usage); RemoteControl's `usage` and the bar read it from there.
+
+/// <summary>One window of the usage limit as a reading found it.</summary>
+/// <param name="Utilization">The fraction of the window used, 0 to 1 (one percent resolution).</param>
+/// <param name="ResetsAt">When the window resets.</param>
+/// <param name="Status">The event's own word: "allowed", or what it says while the limit holds.</param>
+/// <param name="ReadAt">When this window was read.</param>
+public sealed record UsageWindow(double Utilization, DateTimeOffset ResetsAt, string Status, DateTimeOffset ReadAt)
+{
+    // The two below are worked out from the fields, so state.json does not carry them.
+
+    /// <summary>The share used, in whole percent.</summary>
+    [JsonIgnore] public int Percent => (int)Math.Round(Utilization * 100, MidpointRounding.AwayFromZero);
+
+    /// <summary>Whether the window still allows requests ("allowed" or "allowed_warning").</summary>
+    [JsonIgnore] public bool Allows => Status.StartsWith("allowed", StringComparison.Ordinal);
+
+    /// <summary>Whether the window has reset since it was read, so what it said no longer holds.</summary>
+    public bool ResetBy(DateTimeOffset now) => now >= ResetsAt;
+}
+
+/// <summary>The latest reading of both windows (either may be missing), as kept in state.json.</summary>
+public sealed record UsageReading(UsageWindow? FiveHour, UsageWindow? SevenDay)
+{
+    /// <summary>When the latest of the two windows was read.</summary>
+    [JsonIgnore] public DateTimeOffset ReadAt => new[] { FiveHour?.ReadAt, SevenDay?.ReadAt }.Max() ?? DateTimeOffset.MinValue;
+}
+
+/// <summary>What the reading schedule (UsageMeter.Due) is told about this moment.</summary>
+/// <param name="LastAttempt">When the probe was last sent since Deskbar started; none before the first.</param>
+/// <param name="Last">The reading kept so far, from this run or an earlier one.</param>
+/// <param name="Runs">Any Claude session's turn is in flight, the manager's included.</param>
+/// <param name="Waits">Work waits for a slot: a queued start or resume.</param>
+/// <param name="LimitWait">A session stopped on the usage limit waits for a proof that it lifted.</param>
+public sealed record UsageSchedule(DateTimeOffset Now, Maybe<DateTimeOffset> LastAttempt, UsageReading? Last, bool Runs, bool Waits, bool LimitWait);
+
+public static class UsageMeter
+{
+    /// <summary>How often the meter reads while work waits for a slot, or while the five-hour window is above HighAbove.</summary>
+    public static readonly TimeSpan WhileWaiting = TimeSpan.FromMinutes(3);
+
+    /// <summary>How often the meter reads while a session runs.</summary>
+    public static readonly TimeSpan WhileRunning = TimeSpan.FromMinutes(10);
+
+    /// <summary>Above this share of the five-hour window used, the meter reads every WhileWaiting.</summary>
+    public const double HighAbove = 0.60;
+
+    /// <summary>How long after a window's reset time the meter reads, so the server has rolled the window over.</summary>
+    public static readonly TimeSpan AfterReset = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Why the meter should read now, or none when it should not (see the header for the list). The first reason that
+    /// applies is the one given.
+    /// </summary>
+    public static Maybe<string> Due(UsageSchedule schedule)
+    {
+        if (schedule.LastAttempt.HasNoValue) return "Deskbar started";
+        var since = schedule.Now - schedule.LastAttempt.Value;
+        if (schedule.LimitWait && since >= UsageLimitProbe.ProbeEvery) return "a session waits for the usage limit to lift";
+        if (!schedule.Runs && !schedule.Waits) return Maybe<string>.None;
+        if (ResetPassed(schedule.Last?.FiveHour, schedule) || ResetPassed(schedule.Last?.SevenDay, schedule)) return "a window reset";
+        if (schedule.Waits && since >= WhileWaiting) return "work waits for a slot";
+        if (schedule.Last?.FiveHour is { } fiveHour && !fiveHour.ResetBy(schedule.Now) && fiveHour.Utilization > HighAbove && since >= WhileWaiting)
+            return $"the five-hour window is above {HighAbove * 100:0}%";
+        if (schedule.Runs && since >= WhileRunning) return "sessions run";
+        return Maybe<string>.None;
+    }
+
+    // A window's reset time (plus AfterReset) has passed and nothing was sent since it did.
+    static bool ResetPassed(UsageWindow? window, UsageSchedule schedule) =>
+        window is not null
+        && schedule.Now >= window.ResetsAt + AfterReset
+        && schedule.LastAttempt.Map(at => at < window.ResetsAt + AfterReset).GetValueOrDefault(true);
+
+    /// <summary>
+    /// The reading in the probe's output, or none when it has no rate_limit_event that names a window. The output may be
+    /// the success's stdout or a failure's text (which carries stdout after its own words), so every line is read from
+    /// its first brace, and anything that is not JSON is passed over. The last event wins.
+    /// </summary>
+    public static Maybe<UsageReading> Parse(string output, DateTimeOffset readAt) =>
+        Event(output).Bind(info => WindowsOf(info, readAt));
+
+    /// <summary>The probe's rate_limit_event line as printed, for the trace; none when it printed none.</summary>
+    public static Maybe<string> EventLine(string output) =>
+        JsonLines(output).Where(line => TypeOf(line.Json) == "rate_limit_event").Select(line => line.Text).TryLast();
+
+    /// <summary>The session id the probe's output names (every stream-json line carries it), or none.</summary>
+    public static Maybe<string> SessionId(string output) =>
+        JsonLines(output).Select(line => Text(line.Json, "session_id")).Where(id => !string.IsNullOrEmpty(id)).Select(id => id!).TryFirst();
+
+    /// <summary>
+    /// The reading to keep: the new one's windows, and the last one's for any window the new one did not name (a refused
+    /// event may name only the window that refused).
+    /// </summary>
+    public static UsageReading Merge(UsageReading? last, UsageReading next) =>
+        new(next.FiveHour ?? last?.FiveHour, next.SevenDay ?? last?.SevenDay);
+
+    /// <summary>
+    /// The bar's usage line: the five-hour window on the left ("5h 44% · resets 16:10"), the week on the right
+    /// ("week 7%"), and the tooltip that says both in full. None while nothing was ever read.
+    /// </summary>
+    public static Maybe<(string Left, string Right, string Tip)> Line(UsageReading? reading, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        if (reading is null || (reading.FiveHour is null && reading.SevenDay is null)) return Maybe<(string, string, string)>.None;
+        var left = reading.FiveHour is { } five
+            ? five.ResetBy(now) ? "5h 0%" : $"5h {five.Percent}% · {(five.Allows ? "resets" : "limit until")} {Clock(five.ResetsAt, zone)}"
+            : "";
+        var right = reading.SevenDay is { } week ? week.ResetBy(now) ? "week 0%" : $"week {week.Percent}%{(week.Allows ? "" : " · limit")}" : "";
+        var tip = $"Claude usage on this account, read at {Clock(reading.ReadAt, zone)}. It counts every use of the account, "
+            + $"claude.ai and other computers included.\nFive-hour window: {Describe(reading.FiveHour, now, zone)}\nWeek: {Describe(reading.SevenDay, now, zone)}";
+        return (left, right, tip);
+    }
+
+    /// <summary>`deskbar.cmd usage`'s one-line summary of the reading, the same words as the bar's line.</summary>
+    public static string Summary(UsageReading? reading, DateTimeOffset now, TimeZoneInfo zone) =>
+        Line(reading, now, zone).Match(
+            line => $"{string.Join(" · ", new[] { line.Left, line.Right }.Where(part => part.Length > 0))} (read {Ago(now - reading!.ReadAt)})",
+            () => "No usage reading yet: Deskbar reads it when it starts and while Claude sessions run or wait");
+
+    /// <summary>The trace's words for one reading: each window's share, reset and status.</summary>
+    public static string TraceText(UsageReading reading, DateTimeOffset now, TimeZoneInfo zone) =>
+        $"five-hour {Describe(reading.FiveHour, now, zone)}; week {Describe(reading.SevenDay, now, zone)}";
+
+    // One window in words for the tooltip, the trace and `usage`.
+    static string Describe(UsageWindow? window, DateTimeOffset now, TimeZoneInfo zone) =>
+        window is null ? "not read."
+        : window.ResetBy(now) ? $"reset at {When(window.ResetsAt, now, zone)}; nothing read since."
+        : $"{window.Percent}% used, {(window.Allows ? "resets" : "the limit holds until")} {When(window.ResetsAt, now, zone)}"
+          + (window.Allows && window.Status != "allowed" ? $" ({window.Status})." : ".");
+
+    // "16:10" today, "Sat 5 Dec 03:00" on another day.
+    static string When(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, zone);
+        return local.Date == TimeZoneInfo.ConvertTime(now, zone).Date
+            ? Clock(at, zone)
+            : local.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    static string Clock(DateTimeOffset at, TimeZoneInfo zone) =>
+        TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    static string Ago(TimeSpan age) =>
+        age < TimeSpan.FromMinutes(1) ? "just now"
+        : age < TimeSpan.FromHours(1) ? $"{(int)age.TotalMinutes} min ago"
+        : age < TimeSpan.FromDays(1) ? $"{(int)age.TotalHours} h ago"
+        : $"{(int)age.TotalDays} days ago";
+
+    // --- parsing ------------------------------------------------------------------------------------------------------
+
+    // The rate_limit_info of the last rate_limit_event in the output.
+    static Maybe<JsonElement> Event(string output) =>
+        JsonLines(output)
+            .Where(line => TypeOf(line.Json) == "rate_limit_event"
+                && line.Json.TryGetProperty("rate_limit_info", out var info) && info.ValueKind == JsonValueKind.Object)
+            .Select(line => line.Json.GetProperty("rate_limit_info"))
+            .TryLast();
+
+    static Maybe<UsageReading> WindowsOf(JsonElement info, DateTimeOffset readAt)
+    {
+        var unified = info.TryGetProperty("unifiedWindows", out var windows) && windows.ValueKind == JsonValueKind.Object
+            ? Maybe.From(windows)
+            : Maybe<JsonElement>.None;
+        UsageWindow? Named(string name) =>
+            unified.Bind(all => all.TryGetProperty(name, out var window) && window.ValueKind == JsonValueKind.Object ? Window(window, readAt) : Maybe<UsageWindow>.None)
+                .Or(() => unified.HasNoValue && Text(info, "rateLimitType") == name ? TopLevel(info, readAt) : Maybe<UsageWindow>.None)
+                .GetValueOrDefault();
+        var reading = new UsageReading(Named("five_hour"), Named("seven_day"));
+        return reading.FiveHour is null && reading.SevenDay is null ? Maybe<UsageReading>.None : reading;
+    }
+
+    // One window of unifiedWindows: all three fields, or none.
+    static Maybe<UsageWindow> Window(JsonElement window, DateTimeOffset readAt) =>
+        Number(window, "utilization").HasValue && Number(window, "resetsAt").HasValue
+            ? new UsageWindow(Math.Clamp(Number(window, "utilization").Value, 0, 1),
+                DateTimeOffset.FromUnixTimeSeconds((long)Number(window, "resetsAt").Value),
+                Text(window, "status") ?? "allowed", readAt)
+            : Maybe<UsageWindow>.None;
+
+    // The event's top-level window, used only when it has no unifiedWindows: its own utilization if it carries one, a
+    // refusal as 100%, and nothing from an "allowed" with no number (which says nothing about how much is used).
+    static Maybe<UsageWindow> TopLevel(JsonElement info, DateTimeOffset readAt)
+    {
+        var status = Text(info, "status") ?? "";
+        var used = Number(info, "utilization").Or(() => status.StartsWith("allowed", StringComparison.Ordinal) ? Maybe<double>.None : 1.0);
+        return Number(info, "resetsAt").HasValue && used.HasValue
+            ? new UsageWindow(Math.Clamp(used.Value, 0, 1), DateTimeOffset.FromUnixTimeSeconds((long)Number(info, "resetsAt").Value), status, readAt)
+            : Maybe<UsageWindow>.None;
+    }
+
+    // Every line of the output that holds a JSON object from its first brace on, parsed. The documents are cloned out
+    // so nothing has to be disposed by the caller.
+    static IEnumerable<(string Text, JsonElement Json)> JsonLines(string output) =>
+        output.Split('\n')
+            .Select(line => line.Trim())
+            .Select(line => line.IndexOf('{') >= 0 ? line[line.IndexOf('{')..] : "")
+            .Where(line => line.Length > 0)
+            .Select(line => (Text: line, Json: TryParse(line)))
+            .Where(line => line.Json.HasValue)
+            .Select(line => (line.Text, line.Json.Value));
+
+    static Maybe<JsonElement> TryParse(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : Maybe<JsonElement>.None;
+        }
+        catch (JsonException)
+        {
+            return Maybe<JsonElement>.None;
+        }
+    }
+
+    static string? TypeOf(JsonElement json) => Text(json, "type");
+
+    internal static string? Text(JsonElement json, string name) =>
+        json.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    static Maybe<double> Number(JsonElement json, string name) =>
+        json.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : Maybe<double>.None;
+}

@@ -4814,6 +4814,14 @@ public sealed class WorkspaceManager(
             ? Result.Failure($"The cap on running sessions must be at least 1, not {max}")
             : Result.Success().Tap(() => { if (State.ClaudeMaxSessionsInEffect != max) Persist(State with { ClaudeMaxSessions = max }); });
 
+    // The usage meter's latest reading (AppState.Usage, UsageMeter), from ClaudeSessions each time the probe reads it. An
+    // unchanged reading writes nothing; a new one is saved and pulses the state, which repaints the bar's usage line. At
+    // most a few readings an hour while sessions run (UsageMeter.Due), so the pulse costs nothing worth counting.
+    public void RecordUsage(Tasks.UsageReading reading)
+    {
+        if (State.Usage != reading) Persist(State with { Usage = reading });
+    }
+
     // The focus ring (AppState.FocusRing): Manage's checkbox and `focus-ring on|off`. A no-op when unchanged, like
     // SetClaudeSkill, so Manage can set its box on open without writing state.json. The bar draws or clears the
     // outlines on the state pulse Persist sends.

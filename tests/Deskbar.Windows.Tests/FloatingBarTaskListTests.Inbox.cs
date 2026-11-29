@@ -362,6 +362,25 @@ public partial class FloatingBarTaskListTests
 
     // --- the list's foot (FloatingBar.InboxFooter.cs) -----------------------------------------------------------------
 
+    // The usage line (usage pacing step 1, task a5ec9e35): at the top of the foot in the Inbox look once a reading exists,
+    // gone while there is none and in the old look, and repainted when the App says its words changed.
+    [Fact]
+    public void The_usage_line_shows_atop_the_foot_once_there_is_a_reading() => StaThread.Run(() =>
+    {
+        var words = Maybe<(string Left, string Right, string Tip)>.None;
+        using var t = Build(usageLine: () => words);
+        t.Tasks.AddNote("One", t.Gepha);
+        InboxLook(t);
+        Assert.Equal("", t.Bar.InboxUsageWords);
+
+        words = ("5h 44% · resets 16:10", "week 7%", "Claude usage on this account");
+        t.Bar.RepaintUsage();
+        Assert.Equal("5h 44% · resets 16:10 | week 7%", t.Bar.InboxUsageWords);
+
+        InboxLook(t, on: false);
+        Assert.Equal("", t.Bar.InboxUsageWords);
+    });
+
     static Grid AddRow(ListBar t) => Inside(t.List).OfType<Grid>().Single(g => Equals(g.Tag, "task-add-row"));
 
     static bool ShowsIn(object scope, string name) =>

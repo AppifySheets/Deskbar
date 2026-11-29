@@ -18,7 +18,9 @@ namespace Deskbar.Core.Tasks;
 //     inside one poll would all see free slots. A start whose session id is not known yet is keyed by anything unique
 //     (ClaudeSessions uses "start:<task id>"), since it only has to be counted once.
 // The manager is not counted: the caller passes the list without it (ClaudeSessions.KeeperView), and never records the
-// manager's own wakes here.
+// manager's own wakes here. Nor is the usage probe (UsageLimitProbe, the usage meter's request), which `claude agents`
+// lists as a busy session while it runs: ClaudeSessions drops it from every list it reads by the session id it ran the
+// probe under (ClaudeSessions.WithoutProbes), so it never takes a slot.
 //
 // THE HOOKS OVERRULE A "WORKING" ROW (task 777a8519, 2026-11-29). After the 23:10 reset on 2026-11-28, 34 resumes waited
 // behind a cap of 5 for an hour. One of the five slots was held by a session whose turn had ended at 23:24:30 (its Stop

@@ -104,6 +104,12 @@ Marking a task done lets its session go: a done or closed task is never resumed.
 
 Deskbar gives up on a session when it has been resumed three times in ten minutes, when its transcript is gone, when no folder is known for it or when the resume fails. It says why once, in the thread, and the task waits on you with the reason as its question. It does not try again by itself. Set the task's status (to in progress, say) and the next check tries again. Double-clicking the task also clears the give-up once its session is back: the task goes back to in progress and the count of resumes starts afresh.
 
+### Your usage
+
+A faint line at the foot of the bar's task list, above the All tasks and Manager buttons, shows how much of your Claude usage limit is gone: `5h 44% · resets 16:10` on the left for the five-hour window, `week 7%` on the right. Hover it for both windows in full and the time they were read. It counts everything on your account, claude.ai and other computers included, because it is Claude's own meter and not a sum of this PC's transcripts. While a window's limit holds, the line says `limit until` and the time it lifts. Once a window's reset time has passed it shows 0% until the next reading. The line shows in the Inbox look of the bar, and only after the first reading.
+
+Deskbar reads the meter with one tiny Haiku request (about $0.0006, no session kept): once when it starts, every ten minutes while any Claude session is working, every three minutes while work waits for a free slot or the five-hour window is past 60%, right after a window resets, and every five minutes while a session is stopped on the limit. When nothing runs and nothing waits it does not ask, which also keeps a request from starting a new five-hour window at a quiet moment. A busy day is about 150 readings, under ten cents. The request never counts as one of your running sessions. `deskbar.cmd usage` prints the last reading. The reading is only shown for now; a later version paces Deskbar's own resumes and starts by it.
+
 ## Recurring tasks
 
 A [recurring task](tasks.md#recurring-tasks) starts a fresh Claude session at each time it is due. Deskbar starts it in the background, in the task's folder, on Sonnet unless the repeat names another model, and it opens no window and takes no focus. The session reads the task, does the work, comments and marks the task done. About a minute after it goes idle Deskbar stops it, unless you have it open in a window, so finished runs do not pile up in `claude agents`.

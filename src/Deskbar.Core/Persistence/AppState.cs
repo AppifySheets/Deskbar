@@ -366,6 +366,14 @@ public sealed record AppState(
     // The cap in force: the stored number, or the default for 0 (never set). At least 1 always. Not stored.
     [JsonIgnore] public int ClaudeMaxSessionsInEffect => ClaudeMaxSessions <= 0 ? DefaultClaudeMaxSessions : ClaudeMaxSessions;
 
+    // THE LAST USAGE READING (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md, UsageMeter): both
+    // windows of the account's usage limit as the probe last read them, each with its share used, its reset and when it
+    // was read. Kept here so the bar's usage line and `deskbar.cmd usage` have something to say right after a restart,
+    // and so the pace of the design's step 3 can tell a stale reading from a fresh one. Null until the first reading and
+    // in every state.json that predates it. ClaudeSessions writes it (WorkspaceManager.RecordUsage), merged with the last
+    // so a reading that names one window keeps the other.
+    public Tasks.UsageReading? Usage { get; init; }
+
     // What a start passes to `--model`. Not stored.
     [JsonIgnore] public string ClaudeTaskModelInEffect =>
         string.IsNullOrWhiteSpace(ClaudeTaskModel) ? Tasks.ClaudeStart.DefaultModel : ClaudeTaskModel;

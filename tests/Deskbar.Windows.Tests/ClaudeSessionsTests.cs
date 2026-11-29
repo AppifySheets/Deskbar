@@ -1582,7 +1582,9 @@ public class ClaudeSessionsTests
 
         rig.RunTo(UsageLimitProbe.ProbeEvery + TimeSpan.FromMinutes(1));
         Assert.Equal(2, rig.Cli.Probes.Count);
-        Assert.Equal(UsageLimitProbe.Arguments, rig.Cli.Probes[0].Arguments);
+        // Run under a session id of its own, chosen before it runs (UsageLimitProbe, "ITS OWN SESSION ID"), new each time.
+        Assert.Equal(UsageLimitProbe.Arguments(rig.Cli.Probes[0].Arguments[5]), rig.Cli.Probes[0].Arguments);
+        Assert.NotEqual(rig.Cli.Probes[0].Arguments[5], rig.Cli.Probes[1].Arguments[5]);
         Assert.Empty(rig.Cli.Resumes);
 
         rig.Cli.Probe = () => Result.Success("""{"type":"result","subtype":"success","is_error":false,"result":"OK"}""");
@@ -2020,17 +2022,78 @@ public class ClaudeSessionsTests
     static string Reply(DateTimeOffset at) =>
         "{\"type\":\"assistant\",\"timestamp\":\"" + at.ToString("O") + "\",\"message\":{\"model\":\"claude-opus-5-5\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Carrying on.\"}]}}";
 
-    // The probe is only for a stopped session: with none, Claude is never asked, and it costs nothing.
+    // What the probe printed with stream-json on 2026-11-29 (cut down), as in the Core tests' UsageLimitSignsTests: an
+    // answer, and the meter at 25% of the five-hour window and 4% of the week.
+    const string StreamAnswer =
+        """
+        {"type":"system","subtype":"init","session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c","tools":[]}
+        {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795954200,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1795954200,"status":"allowed"},"seven_day":{"utilization":0.04,"resetsAt":1796425200,"status":"allowed"}}},"session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c"}
+        {"type":"result","subtype":"success","is_error":false,"result":"OK","session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c"}
+        """;
+
+    // THE USAGE METER (usage pacing step 1, UsageMeter.Due). The probe is also the meter now: it reads once when Deskbar
+    // starts, then every ten minutes while a session works, and not at all while nothing runs or waits (a request at a
+    // quiet moment would start the next five-hour window early, for nothing).
     [Fact]
-    public void No_session_stopped_on_the_limit_means_no_probe()
+    public void The_meter_reads_at_start_and_every_ten_minutes_while_a_session_works()
     {
         using var rig = new Rig();
-        rig.Running("working");
+        var (_, sessionId) = rig.Running("working");
+        rig.Cli.Busy.Add(sessionId);
         rig.Begin();
 
-        rig.RunTo(TimeSpan.FromMinutes(20));
+        rig.RunTo(TimeSpan.FromMinutes(25));
 
-        Assert.Empty(rig.Cli.Probes);
+        Assert.Equal(3, rig.Cli.Probes.Count);
+    }
+
+    [Fact]
+    public void With_nothing_running_the_meter_reads_only_at_start()
+    {
+        using var rig = new Rig();
+        rig.Running("idle");
+        rig.Begin();
+
+        rig.RunTo(TimeSpan.FromMinutes(40));
+
+        Assert.Single(rig.Cli.Probes);
+    }
+
+    // The reading lands in state.json (AppState.Usage), where the bar's line and `deskbar.cmd usage` read it.
+    [Fact]
+    public void The_meter_keeps_its_reading_in_the_state()
+    {
+        using var rig = new Rig();
+        rig.Running("idle");
+        rig.Cli.Probe = () => Result.Success(StreamAnswer);
+        rig.Begin();
+
+        rig.RunTo(TimeSpan.FromMinutes(1));
+
+        Assert.Equal((25, 4), (rig.Manager.State.Usage!.FiveHour!.Percent, rig.Manager.State.Usage.SevenDay!.Percent));
+    }
+
+    // `claude agents` lists a running probe as a busy session. Left out by the id it ran under, it is no running session:
+    // here the daemon goes on listing it busy, and the meter still reads only at start, which it would not if the probe
+    // counted as a session at work (and it would hold a slot of the cap the same way, ClaudeRunning).
+    [Fact]
+    public void The_probes_own_session_is_not_a_running_session()
+    {
+        using var rig = new Rig();
+        rig.Running("idle");
+        rig.Cli.Probe = () =>
+        {
+            var probeId = rig.Cli.Probes[^1].Arguments[5];
+            rig.Cli.Listed.Add(new Row(probeId, Path.GetTempPath(), "probe"));
+            rig.Cli.Busy.Add(probeId);
+            return Result.Success(StreamAnswer.Replace("6cca6e6d-db0b-457e-9db1-9f841303fc6c", probeId));
+        };
+        rig.Begin();
+
+        rig.RunTo(TimeSpan.FromMinutes(25));
+
+        Assert.Single(rig.Cli.Probes);
+        Assert.Single(rig.Tasks.Board.Tasks);
     }
 
     // A transcript of some other session in another folder, as the scan of every recent transcript finds it.
