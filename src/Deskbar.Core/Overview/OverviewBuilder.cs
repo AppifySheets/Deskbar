@@ -112,8 +112,8 @@ public static class OverviewBuilder
             facts.MonitorOf.TryGetValue(w.Handle, out var number) ? number : Maybe<int>.None;
 
         // Displays in the order Petre's eye crosses them -- left to right, then down (see
-        // MonitorArrangement). A display's position in this list is BOTH where its icons sit in
-        // the row and how many strokes its hairline draws, so the leading group draws none.
+        // MonitorArrangement). A display's position in this list is its lane on every bar row, and
+        // the leading lane starts at the row's edge with no gap before it.
         //
         // That those are now one list rather than two is the point. Grouping used to follow the
         // display NUMBER while silence followed which display was PRIMARY, and the two disagree
@@ -122,15 +122,21 @@ public static class OverviewBuilder
         // a boundary, so his two monitor groups ran together with a single stray hairline opening
         // the row: "i only see hairlines at the beginning of every workspace".
         //
-        // Ranked over the displays that actually have windows, not over every display attached,
-        // so an idle screen does not silently push its neighbours' stroke counts up.
+        // Ranked over EVERY display attached, including one with no windows on it. This used to rank
+        // only the displays holding windows, from the days when a rank was a count of hairline strokes
+        // and an idle screen would have pushed its neighbours' counts up. Those strokes are gone: a
+        // rank is now the screen's lane on every bar row (FloatingBar.LineOf), and ranking only the
+        // busy screens broke exactly that. With every window on the RIGHT screen, the right screen
+        // became rank 0, the bar drew one lane, and its icons started at the row's LEFT edge. Petre:
+        // "beeper is on the right screen, workspace shows on the left". Every attached screen keeps
+        // its rank, so its lane stays where it is whether or not anything is on it.
         //
         // With no geometry -- compatibility mode, and every test predating it -- this degrades to
-        // the previous behaviour: primary first if known, otherwise plain ascending, so display 1
-        // goes silent exactly as it used to.
+        // the previous behaviour: the displays holding windows, primary first if known, otherwise
+        // plain ascending, so display 1 goes silent exactly as it used to.
         var withWindows = facts.MonitorOf.Values.Distinct().ToHashSet();
         var ranked = (facts.MonitorPlacement is { Count: > 0 } placement
-                ? MonitorArrangement.ReadingOrder(placement).Where(withWindows.Contains)
+                ? MonitorArrangement.ReadingOrder(placement)
                     // A display holding windows but missing from the geometry cannot happen from
                     // one ScreenLayout sweep, but dropping it would silently un-rank its icons,
                     // so it lands after the ones we can place rather than nowhere.

@@ -670,6 +670,25 @@ public class FloatingBarLaneShadeTests(ITestOutputHelper output)
         Assert.Equal(HeightOfBusy(standOnBusy: false), HeightOfBusy(standOnBusy: true), 1);
     });
 
+    // Petre: "beeper is on the right screen, workspace shows on the left". Two screens attached and every window
+    // on the RIGHT one: the bar used to count only the screens holding windows, so it drew one lane and the
+    // right screen's icons started at the row's left edge. The left screen keeps its lane now, empty, and the
+    // icons sit in the right-hand lane, which is the shaded one.
+    [Fact]
+    public void Every_window_on_the_right_screen_still_sits_in_the_right_lane() => StaThread.Run(() =>
+    {
+        using var bar = TwoScreens(busyIcons: 2, allOnTheRightScreen: true);
+
+        var row = bar.RowContainer("Busy");
+        var at = bar.Icons(row).Select(icon => icon.TranslatePoint(new Point(0, 0), row).X).ToList();
+        output.WriteLine($"row {row.ActualWidth:0.#} wide, icons at " + string.Join(" ", at.Select(x => x.ToString("0.#"))));
+
+        Assert.Equal(2, at.Count);
+        Assert.All(at, x => Assert.True(x > row.ActualWidth / 2, $"icon at {x:0.#} in a row {row.ActualWidth:0.#} wide"));
+        var lane = Assert.Single(bar.Shades(), s => s.Row == "Busy" && !s.IsFade);
+        Assert.True(lane.X > lane.RowWidth / 2 - 5, lane.ToString());
+    });
+
     // One display: one lane, nothing to tell apart, so nothing is shaded.
     [Fact]
     public void One_screen_shades_nothing() => StaThread.Run(() =>
@@ -734,7 +753,7 @@ public class FloatingBarLaneShadeTests(ITestOutputHelper output)
     // the titled list instead of the list sitting at the bottom of the bar.
     // `longTitles` gives every window a title far longer than any line, so the titled list has to trim them.
     // `wholeLines` turns the split window lines setting off (AppState.WholeWindowLines).
-    static Bar TwoScreens(int busyIcons, bool oneWithNoMonitor = false, bool everythingOnOneScreen = false, bool standOnBusy = false, bool withPinned = false, bool expandRow = false, bool longTitles = false, bool wholeLines = false, IAttentionMonitor? attention = null)
+    static Bar TwoScreens(int busyIcons, bool oneWithNoMonitor = false, bool everythingOnOneScreen = false, bool standOnBusy = false, bool withPinned = false, bool expandRow = false, bool longTitles = false, bool wholeLines = false, IAttentionMonitor? attention = null, bool allOnTheRightScreen = false)
     {
         var busyDesktop = Guid.NewGuid();
         var emptyDesktop = Guid.NewGuid();
@@ -756,7 +775,7 @@ public class FloatingBarLaneShadeTests(ITestOutputHelper output)
             // The last window goes on the second screen; the one before it can be given no monitor at
             // all, which is the case that used to add a lane.
             if (oneWithNoMonitor && i == busyIcons - 1) return;
-            placement.Add((window.Handle, i == busyIcons && !everythingOnOneScreen ? 2 : 1));
+            placement.Add((window.Handle, allOnTheRightScreen || (i == busyIcons && !everythingOnOneScreen) ? 2 : 1));
         });
 
         if (withPinned)
@@ -767,7 +786,15 @@ public class FloatingBarLaneShadeTests(ITestOutputHelper output)
             placement.Add((beeper.Handle, 1));
         }
 
-        var screens = new StubScreens { Facts = TwoDisplays(placement) };
+        // Only allOnTheRightScreen tells the bar where the two screens sit (LeftScreen, RightScreen): the other tests
+        // predate the screen geometry and keep the layout from the windows alone.
+        var facts = TwoDisplays(placement);
+        var screens = new StubScreens
+        {
+            Facts = allOnTheRightScreen
+                ? facts with { MonitorPlacement = new Dictionary<int, MonitorBounds> { [1] = LeftScreen, [2] = RightScreen } }
+                : facts,
+        };
         // A STORED WIDTH, because that is the bar Petre runs and it selects a different layout: with
         // one, each screen's lane wraps against its own share of the row, and without one the rows keep
         // the old fixed five-icons rule and a lane can overflow its share -- which pushes a star column
@@ -808,6 +835,10 @@ public class FloatingBarLaneShadeTests(ITestOutputHelper output)
         return new Bar(bar, manager, empty.Id, () => monitor.Pump.OnNext(new WindowEvent(WindowEventKind.Activated, monitor.Initial[0])),
             desktops, emptyDesktop);
     }
+
+    // Two made-up screens side by side, far off every real monitor: display 1 on the left, display 2 on the right.
+    static readonly MonitorBounds LeftScreen = new(-30000, -30000, -28800, -29200);
+    static readonly MonitorBounds RightScreen = new(-28800, -30000, -27600, -29200);
 
     static ScreenFacts TwoDisplays(IReadOnlyList<(WindowHandle Window, int Monitor)> frontToBack) =>
         new(frontToBack.ToDictionary(x => x.Window, x => x.Monitor),
