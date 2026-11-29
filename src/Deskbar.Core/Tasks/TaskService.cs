@@ -156,21 +156,25 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result MarkDeployed(Guid id, string note)
     {
         var before = Board;
-        return ApplyIfChanged(Board.MarkDeployed(id, note, now()))
-            .Tap(() =>
-            {
-                var at = now();
-                // A task with a live deploy recipe in a repository this report deployed is not noticed (DeployNotices.Waits);
-                // its recipe is looked at on the watch's next tick instead, which wakes nobody (task 30a1e404).
-                if (DeployNotices.Deployed(before, Board, id, arrivals, SelfChecked) is { Count: > 0 } deployed)
-                    deployReported.OnNext(new DeployReport(id, deployed));
-                DeployNotices.NotToldRecently(DeployNotices.For(before, Board, id, arrivals, SelfChecked), deployTold, at).ToList().ForEach(notice =>
-                {
-                    deployTold = notice.Repositories.Aggregate(deployTold, (told, repository) => told.SetItem((notice.TaskId, repository), at));
-                    Note(notice.TaskId, DeployNotices.ThreadLine(notice));
-                    deployNoticed.OnNext(notice);
-                });
-            });
+        return ApplyIfChanged(Board.MarkDeployed(id, note, now())).Tap(() => Announce(before, id, arrivals));
+    }
+
+    // What a deploy report tells the rest of the board, after it is saved: the deploy recipe watch hears of every
+    // repository it made deployed, and the waiting sessions get their DeployNotices. `facts` are GitHub's answers the
+    // repositories are judged by (a recipe's match adds the pull requests its look confirmed merged).
+    void Announce(TaskBoard before, Guid id, IReadOnlyDictionary<string, PullRequestArrival> facts)
+    {
+        var at = now();
+        // A task with a live deploy recipe in a repository this report deployed is not noticed (DeployNotices.Waits);
+        // its recipe is looked at on the watch's next tick instead, which wakes nobody (task 30a1e404).
+        if (DeployNotices.Deployed(before, Board, id, facts, SelfChecked) is { Count: > 0 } deployed)
+            deployReported.OnNext(new DeployReport(id, deployed));
+        DeployNotices.NotToldRecently(DeployNotices.For(before, Board, id, facts, SelfChecked), deployTold, at).ToList().ForEach(notice =>
+        {
+            deployTold = notice.Repositories.Aggregate(deployTold, (told, repository) => told.SetItem((notice.TaskId, repository), at));
+            Note(notice.TaskId, DeployNotices.ThreadLine(notice));
+            deployNoticed.OnNext(notice);
+        });
     }
 
     // When each task was last told about each repository's deploy (DeployNotices.Quiet). In memory only: a deploy
@@ -207,8 +211,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // so no road that wakes a session may lead to it: DeployWaits and StalledTasks leave the task out, DeployNotices does
     // not notice it (DeployReported tells the watch instead), a question Deskbar settles on it by a merge or the running
     // build sends no watch nudge (SettleQuestion, SettleRunning), and the thread lines below are Deskbar's own, which are
-    // never announced on Commented. A match settles a deploy hand-over on the board (TaskBoard.MarkDeployed) and marks the
-    // task done, which wakes nothing either.
+    // never announced on Commented. A match settles a deploy hand-over on the board (TaskBoard.RecipeDeployed) and marks
+    // the task done, which wakes nothing either.
 
     /// <summary>
     /// The task's deploy is checked by Deskbar from now on (`task deploy-check`): the recipe is checked by
@@ -221,19 +225,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Bind(recipe => Apply(Board.SetDeployRecipe(id, recipe, DeployRecipes.SetLine(recipe), recipe.SetAt, makeId())));
 
     /// <summary>
-    /// The live recipe handed over at <paramref name="setAt"/> matched (DeployRecipeWatch): the recipe is marked Matched
-    /// with a thread line, the deploy is reported with the evidence (MarkDeployed, which also settles a deploy hand-over
-    /// and tells the other tasks waiting on that repository), and, when the task's open question is a deploy hand-over or
-    /// there is none (DeployRecipes.FinishesOnMatch), the task is marked done. No session is woken. A recipe that is no
-    /// longer that live one changes nothing.
+    /// The live recipe handed over at <paramref name="setAt"/> matched (DeployRecipeWatch), confirming the pull requests
+    /// <paramref name="confirmed"/> (PullRequestLink.Key) running. Only those are reported deployed, with the evidence
+    /// (TaskBoard.RecipeDeployed), and the deploy notices and the recipe watch's hint go out for their repository alone
+    /// (review finding: MarkDeployed would stamp every unreported pull request of the task, in every repository). The task
+    /// is finished, its deploy hand-over settled and the task marked done, only when its open question is a deploy
+    /// hand-over or there is none (DeployRecipes.FinishesOnMatch) AND no merged pull request of it in any repository is
+    /// still unreported after that (DeployRecipes.Unreported); otherwise the deploys and the thread line are all that
+    /// change. No session is woken. A recipe that is no longer that live one changes nothing.
     /// </summary>
-    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence)
+    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed)
     {
         if (Board.Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true, HasLiveRecipe: true } task || task.DeployRecipe.Value.SetAt != setAt) return;
-        var finish = DeployRecipes.FinishesOnMatch(task);
+        var before = Board;
+        var at = now();
+        // GitHub's answers with the look's own: a confirmed pull request is merged, whatever the minute watch has heard.
+        var facts = arrivals.ToImmutableDictionary().SetItems(confirmed.Select(key => KeyValuePair.Create(key, new PullRequestArrival(PullRequestState.Merged, false))));
+        var stamped = Board.RecipeDeployed(id, confirmed, evidence, settle: false, at);
+        var waiting = DeployRecipes.Unreported(stamped.Tasks.Single(t => t.Id == id), facts, SelfChecked);
+        var finish = DeployRecipes.FinishesOnMatch(task) && waiting.Count == 0;
         trace?.Invoke($"deploy recipes: {Line(Board, id)} matched: {evidence}");
-        Commit(Board.RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish), now(), makeId()));
-        MarkDeployed(id, evidence).TapError(e => trace?.Invoke($"deploy recipes: the deploy of {Line(Board, id)} could not be reported: {e}"));
+        Commit(Board.RecipeDeployed(id, confirmed, evidence, finish, at)
+            .RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish, waiting), at, makeId()));
+        Announce(before, id, facts);
         if (finish) MarkDone(id).TapError(e => trace?.Invoke($"deploy recipes: {Line(Board, id)} could not be marked done: {e}"));
     }
 
@@ -613,10 +627,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         watch = RepoWatch.SeenMerged(watch, untold.Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link)).Select(e => e.Link));
         Commit(recorded);
         // After the commit, as Watched does: the session reads a board that already shows the question settled.
-        // Not while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the question is settled on the
-        // board all the same, and the recipe reports the deploy and finishes the task once the merge runs.
-        if (untold.Length > 0 && !RecipeLive(settlement.TaskId))
-            watchNudges.OnNext(new WatchNudge(settlement.TaskId, AskedPullRequests.WakeText(untold)));
+        // Not a merge while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the question is settled
+        // on the board all the same, and the recipe reports the deploy and finishes the task once the merge runs.
+        // Only the merges are held back (review finding): a pull request closed without a merge is news the recipe cannot
+        // act on, and its session must hear it.
+        var told = RecipeLive(settlement.TaskId) ? untold.Where(e => e.State != PullRequestState.Merged).ToArray() : untold;
+        if (told.Length > 0)
+            watchNudges.OnNext(new WatchNudge(settlement.TaskId, AskedPullRequests.WakeText(told)));
     }
 
     /// <summary>/clear ended the session (Ruling 19, TaskBoard.SessionCleared). Saves only when it was on a task.</summary>

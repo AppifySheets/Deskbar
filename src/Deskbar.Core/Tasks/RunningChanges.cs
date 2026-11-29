@@ -229,6 +229,15 @@ public static class RunningChanges
 /// </summary>
 public sealed record RunningBuild(string Owner, string Repo, string Version, string Commit)
 {
+    /// <summary>
+    /// The GitHub owner and repository Deskbar itself is built from: what App.xaml.cs builds its RunningBuild with, and
+    /// what a deploy recipe is refused for by name, even before the running build is known (DeployRecipes.Make).
+    /// </summary>
+    public const string DeskbarOwner = "AppifySheets";
+
+    /// <inheritdoc cref="DeskbarOwner"/>
+    public const string DeskbarRepo = "Deskbar";
+
     /// <summary>Whether the pull request is in this build's repository (owner and name without case, as GitHub's are).</summary>
     public bool Builds(PullRequestLink link) =>
         link.Owner.Equals(Owner, StringComparison.OrdinalIgnoreCase) && link.Repo.Equals(Repo, StringComparison.OrdinalIgnoreCase);

@@ -234,7 +234,9 @@ public static class ControlArguments
     // literal "-". Every form that takes a title or text belongs on one of these two lists; a form left off takes `-`
     // as its text without a word. The goals' two title forms (`goal add`, `goal rename`) had the same hole.
     // `deployed` (task 8470d176, phase 2): a deploy's note is a version and where it was seen, free text like the rest.
-    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed"];
+    // `deploy-check` (Deskbar task 30a1e404, review finding): its pages are URLs, and a URL with `&` in its query went
+    // through deskbar.cmd's %* and cmd split the command there, so the pages go on stdin too, whitespace or line separated.
+    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", DeployCheckVerb];
 
     static readonly string[] GoalTextVerbs = ["add", "rename"];
 
@@ -279,16 +281,22 @@ public static class ControlArguments
     // `task deploy-check` (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md): a
     // session hands Deskbar the pages its app reports its commit on, and Deskbar checks the deploy itself. The CLIENT
     // reads every page before it sends the command (DeployPages.Precheck), so it has to know which words are the pages:
-    // every positional word of the form that is an absolute http(s) URL. Options and their values (--session <id>,
-    // --repo owner/name, --from <folder>) are not, and neither is the by-id form's task id. None for any other command,
+    // every positional word of the form that is an absolute http(s) URL. A word may hold several, whitespace or line
+    // separated: the `-` form puts the whole of stdin in one word (WithTextInput). Options and their values (--session
+    // <id>, --repo owner/name, --from <folder>) are not pages, and neither is the by-id form's task id. None for any other command,
     // which the client then sends untouched. The server checks the same words again (DeployCheckWords) and refuses what
     // is no URL, so a word missed here is refused there rather than sent unread.
     public static Maybe<IReadOnlyList<string>> DeployCheckUrls(IReadOnlyList<string> args) =>
         args.Count > 2 && args[0].Equals("task", StringComparison.OrdinalIgnoreCase) && args[1].Equals(DeployCheckVerb, StringComparison.OrdinalIgnoreCase)
             ? Maybe<IReadOnlyList<string>>.From(Enumerable.Range(2, args.Count - 2)
-                .Where(i => !IsOption(args[i]) && !TakesValue(args[i - 1]) && IsWebAddress(args[i]))
-                .Select(i => args[i]).ToArray())
+                .Where(i => !IsOption(args[i]) && !TakesValue(args[i - 1]))
+                .SelectMany(i => Pages(args[i]))
+                .Where(IsWebAddress).ToArray())
             : Maybe<IReadOnlyList<string>>.None;
+
+    /// <summary>The pages in one word of `task deploy-check`: the word split on whitespace and line breaks.</summary>
+    public static IReadOnlyList<string> Pages(string word) =>
+        word.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>The verb of a deploy recipe's hand-over, `task deploy-check`.</summary>
     public const string DeployCheckVerb = "deploy-check";
@@ -326,7 +334,7 @@ public static class ControlArguments
 
     // The words of a task text form, its text as a length. The positional words are the text, except the id that the
     // user's `task comment <id> <markdown>` names first.
-    static readonly string[] IdFirst = ["comment", "describe", "comment-edit", "rename", "deployed"];
+    static readonly string[] IdFirst = ["comment", "describe", "comment-edit", "rename", "deployed", DeployCheckVerb];
 
     static IEnumerable<string> TextForTrace(IReadOnlyList<string> args)
     {

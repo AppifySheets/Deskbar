@@ -2243,7 +2243,7 @@ public partial class App : Application
         // and the ring fills when a session reports the deploy (`task deployed`) or "Mark deployed" is picked. A build
         // whose version carries no commit (none should, but a hand-made one might) gets no watch, and every Done task
         // keeps the full tick.
-        runningChangeWatch = Core.Tasks.RunningBuild.Of("AppifySheets", "Deskbar", UpdateService.RunningVersion)
+        runningChangeWatch = Core.Tasks.RunningBuild.Of(Core.Tasks.RunningBuild.DeskbarOwner, Core.Tasks.RunningBuild.DeskbarRepo, UpdateService.RunningVersion)
             .Map(build => new Core.Tasks.RunningChangeWatch(tasks!, build, Deskbar.Windows.Claude.GitHubCli.Arrival,
                 new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
                 trace: ClickTrace.On ? ClickTrace.Write : null))

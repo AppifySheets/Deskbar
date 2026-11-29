@@ -17,7 +17,13 @@ namespace Deskbar.Core.Tasks;
 // more (DeployRecipes.Due), so a recipe handed over is looked at on the next tick. The last look is stamped when the look
 // STARTS, so a look of a few seconds does not push the next one to the tick after. A deploy another task reports for a
 // recipe's repository (TaskService.DeployReported) makes the next tick look at it at once (DeployRecipes.Hinted): free,
-// where the DeployNotice it replaces would have woken the task's session.
+// where the DeployNotice it replaces would have woken the task's session. Hints are kept apart from the last looks and
+// cleared only by a look that started after them, so one that comes while its recipe is being looked at is not lost.
+//
+// A LOOK THAT THROWS stays that recipe's failure (review finding on the first build): each recipe's look carries its own
+// Catch, which turns the exception into a failed page, so the recipes after it in the same tick are still looked at and
+// the failure still counts toward the hour that drops the recipe. The pages' reads cannot throw (DeployPages.ReadAsync
+// turns everything into a Result); `compare`, or anything unforeseen, can.
 //
 // ONE LOOK. For each page in turn: read it (`read`, DeployPages.ReadAsync in the app) and find its commit
 // (DeployPages.CommitIn), then ask GitHub whether that commit holds each of the task's pull requests in the recipe's
@@ -42,6 +48,12 @@ public sealed class DeployRecipeWatch : IDisposable
     // What each live recipe's looks left behind (RecipeMemory), keyed by task and hand-over time.
     ImmutableDictionary<RecipeKey, RecipeMemory> memory = ImmutableDictionary<RecipeKey, RecipeMemory>.Empty;
 
+    // The hints of deploys other tasks reported, each with the generation it came at (DeployRecipes' HINTS).
+    ImmutableDictionary<RecipeKey, long> hints = ImmutableDictionary<RecipeKey, long>.Empty;
+
+    // Moved on every hint and every look's start, so a hint can tell whether a look started after it.
+    long generation;
+
     // Whether a look is out: a tick that comes meanwhile skips.
     bool looking;
 
@@ -62,7 +74,7 @@ public sealed class DeployRecipeWatch : IDisposable
         this.trace = trace;
         subscriptions.Add(Observable.Interval(DeployRecipes.Poll, scheduler).StartWith(scheduler, 0L).Subscribe(_ => Look()));
         subscriptions.Add(tasks.DeployReported.Subscribe(report =>
-            memory = DeployRecipes.Hinted(memory, tasks.Board, report.ReporterId, report.Repositories)));
+            hints = DeployRecipes.Hinted(hints, tasks.Board, report.ReporterId, report.Repositories, ++generation)));
         subscriptions.Add(lookCall);
     }
 
@@ -71,22 +83,27 @@ public sealed class DeployRecipeWatch : IDisposable
         if (looking) return;
         var now = scheduler.Now;
         memory = DeployRecipes.Kept(memory, tasks.Board);
+        hints = DeployRecipes.Kept(hints, tasks.Board);
         // Everything a look needs is read here, on `scheduler`: the board is the UI thread's, and so is what the GitHub
         // watch knows of each pull request's state.
-        var due = DeployRecipes.Due(tasks.Board, memory, now)
+        var due = DeployRecipes.Due(tasks.Board, memory, hints, now)
             .Select(d => new Due(d.Task, d.Recipe, DeployRecipes.LinksOf(d.Task, d.Recipe),
                 memory.TryGetValue(DeployRecipes.KeyOf(d.Task, d.Recipe), out var m) ? m : Maybe<RecipeMemory>.None))
             .Select(d => d with { Known = d.Links.ToImmutableDictionary(l => l.Key, tasks.StateOf) })
             .ToArray();
         if (due.Length == 0) return;
         looking = true;
+        var started = ++generation;
         lookCall.Disposable = due.ToObservable()
-            .Select(d => Observable.FromAsync(() => Pages(d)).Select(pages => (Due: d, Pages: pages)))
+            .Select(d => Observable.FromAsync(() => Pages(d))
+                // Each recipe's own Catch (see A LOOK THAT THROWS): one throwing look is that recipe's failed page.
+                .Catch((Exception e) => Observable.Return(Thrown(e)))
+                .Select(pages => (Due: d, Pages: pages)))
             .Concat()
             .SubscribeOn(background)
             .ObserveOn(scheduler)
             .Subscribe(
-                answer => Heard(answer.Due, answer.Pages, now),
+                answer => Heard(answer.Due, answer.Pages, now, started),
                 error =>
                 {
                     looking = false;
@@ -94,6 +111,9 @@ public sealed class DeployRecipeWatch : IDisposable
                 },
                 () => looking = false);
     }
+
+    // A look that threw, as the one failed page it stands for.
+    static IReadOnlyList<Result<PageLook>> Thrown(Exception e) => [Result.Failure<PageLook>($"the look threw: {e.Message}")];
 
     // One recipe's pages, each read and compared in turn (see ONE LOOK above).
     async Task<IReadOnlyList<Result<PageLook>>> Pages(Due due) =>
@@ -115,8 +135,10 @@ public sealed class DeployRecipeWatch : IDisposable
 
     // One recipe's answers, back on `scheduler`: judged, remembered, and the verdict handed to TaskService. A recipe that
     // was replaced, ended or closed while it was looked at is left alone (TaskService checks again too).
-    void Heard(Due due, IReadOnlyList<Result<PageLook>> pages, DateTimeOffset lookedAt)
+    void Heard(Due due, IReadOnlyList<Result<PageLook>> pages, DateTimeOffset lookedAt, long started)
     {
+        // A hint that came before this look started is answered by it; one that came while it was out stays.
+        hints = DeployRecipes.Cleared(hints, DeployRecipes.KeyOf(due.Task, due.Recipe), started);
         if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == due.Task.Id) is not { IsOpen: true, HasLiveRecipe: true } task
             || task.DeployRecipe.Value.SetAt != due.Recipe.SetAt) return;
         var key = DeployRecipes.KeyOf(task, due.Recipe);
@@ -130,7 +152,7 @@ public sealed class DeployRecipeWatch : IDisposable
         switch (verdict)
         {
             case RecipeVerdict.Matched matched:
-                tasks.RecipeMatched(task.Id, due.Recipe.SetAt, matched.Evidence);
+                tasks.RecipeMatched(task.Id, due.Recipe.SetAt, matched.Evidence, matched.Confirmed);
                 break;
             case RecipeVerdict.Dropped dropped:
                 tasks.RecipeDropped(task.Id, due.Recipe.SetAt, dropped.Reason);

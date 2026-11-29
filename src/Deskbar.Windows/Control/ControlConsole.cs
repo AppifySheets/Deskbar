@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Text;
-using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
 using Deskbar.Core.Tasks;
 
@@ -41,10 +40,9 @@ public static class ControlConsole
             ControlArguments.WithCallerFolder(ControlArguments.WithCaller(args, Environment.GetEnvironmentVariable("CLAUDECODE")), callerFolder ?? Environment.CurrentDirectory),
             () => stdin?.ReadToEnd() ?? ReadStandardInput());
         // Waited for synchronously on a pool thread: a console Main has no sync context to deadlock,
-        // but the Task.Run keeps that true if a caller ever has one. A `task deploy-check` whose pages cannot be read
-        // for a commit is refused here and never sent (PagesRefused).
-        var reply = PagesRefused(forwarded).GetValueOrDefault(() =>
-            ControlArguments.HookReply(forwarded, Task.Run(() => send(pipeName, forwarded)).GetAwaiter().GetResult()));
+        // but the Task.Run keeps that true if a caller ever has one. A `task deploy-check` reads its pages first and is
+        // refused, never sent, when one holds no commit (SendChecked).
+        var reply = ControlArguments.HookReply(forwarded, SendChecked(forwarded, () => send(pipeName, forwarded)));
         if (!Silent(forwarded, reply))
             (reply.ExitCode == ControlReply.Ok ? stdout : stderr).WriteLine(reply.Output);
         return reply.ExitCode;
@@ -54,17 +52,23 @@ public static class ControlConsole
     // docs/superpowers/specs/2026-11-29-deploy-recipes-design.md, "Handing it over"). `task deploy-check` names pages whose
     // body holds the deployed app's commit; each is read HERE, before the command is sent, because the running Deskbar
     // answers the pipe on its UI thread and a slow page must not freeze the bar. A page that does not answer 2xx, or holds
-    // no commit, refuses the command with the reason per URL, and nothing reaches Deskbar. Every other command gives None
-    // and goes on as before, without an HttpClient being made. Used by this console client and by the GUI exe's `ctl`
-    // (ControlCommandLine) alike, since the deskbar.cmd shim points at either.
-    public static Maybe<ControlReply> PagesRefused(IReadOnlyList<string> forwarded) =>
-        ControlArguments.DeployCheckUrls(forwarded).HasNoValue
-            ? Maybe<ControlReply>.None
-            : Task.Run(async () =>
+    // no commit, refuses the command with the reason per URL, and nothing reaches Deskbar; otherwise the reply says which
+    // commit was read from each page (DeployPages.Checked). Every other command is sent as before, and no HttpClient is
+    // made for it. Used by this console client and by the GUI exe's `ctl` (ControlCommandLine) alike, since the
+    // deskbar.cmd shim points at either. Waited for synchronously on a pool thread, as the send always was.
+    public static ControlReply SendChecked(IReadOnlyList<string> forwarded, Func<Task<ControlReply>> send) =>
+        Task.Run(async () =>
+        {
+            var http = new Lazy<HttpClient>(() => DeployPages.NewClient(RunningVersion));
+            try
             {
-                using var http = DeployPages.NewClient(RunningVersion);
-                return await DeployPages.Precheck(forwarded, url => DeployPages.ReadAsync(http, url));
-            }).GetAwaiter().GetResult();
+                return await DeployPages.Checked(forwarded, url => DeployPages.ReadAsync(http.Value, url), send);
+            }
+            finally
+            {
+                if (http.IsValueCreated) http.Value.Dispose();
+            }
+        }).GetAwaiter().GetResult();
 
     // This build's version for the pages' User-Agent ("Deskbar/<version>", as UpdateService sends it).
     static string RunningVersion =>

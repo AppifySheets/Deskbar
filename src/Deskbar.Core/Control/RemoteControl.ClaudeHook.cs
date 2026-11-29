@@ -589,7 +589,7 @@ public sealed partial class RemoteControl
     //   task deployed <reason> --unknown --session <sid>
     //                                           the session cannot tell whether its change was deployed, the reason what it
     //                                           has no access to (task 485ba96b; TaskBoard.MarkDeployUnknown)
-    //   task deploy-check <url> [<url>...] [--repo owner/name] --session <sid>
+    //   task deploy-check -|<url>... [--repo owner/name] --session <sid>   (the pages on stdin for -)
     //                                           Deskbar checks the session's own task's deploy itself from now on: each page
     //                                           must report a commit holding the task's merged pull requests (task 30a1e404,
     //                                           DeployRecipes; the client read every page before it sent this)

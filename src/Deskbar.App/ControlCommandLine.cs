@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
 using Deskbar.Windows.Control;
 
@@ -53,9 +52,9 @@ static class ControlCommandLine
             ControlArguments.WithCallerFolder(ControlArguments.WithCaller(args.Skip(1).ToList(), Environment.GetEnvironmentVariable("CLAUDECODE")), Environment.CurrentDirectory),
             ControlConsole.ReadStandardInput);
         // A `task deploy-check` reads its pages here first and is refused, never sent, when one holds no commit
-        // (ControlConsole.PagesRefused; Deskbar task 30a1e404): the server answers on the UI thread and must not wait on a page.
-        var reply = ControlConsole.PagesRefused(forwarded).GetValueOrDefault(() => ControlArguments.HookReply(forwarded,
-            Task.Run(() => ControlClient.RunAsync(ClientPipeName, forwarded)).GetAwaiter().GetResult()));
+        // (ControlConsole.SendChecked; Deskbar task 30a1e404): the server answers on the UI thread and must not wait on a page.
+        var reply = ControlArguments.HookReply(forwarded,
+            ControlConsole.SendChecked(forwarded, () => ControlClient.RunAsync(ClientPipeName, forwarded)));
         if (!ControlConsole.Silent(forwarded, reply)) Print(reply);
         return reply.ExitCode;
     }

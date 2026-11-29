@@ -54,13 +54,16 @@ public static class DeployRecipes
     /// <summary>
     /// The recipe the task gets from these pages and the optional repository, set at <paramref name="now"/>, or why it is
     /// refused (see WHAT A RECIPE MAY BE). <paramref name="build"/> is the running build, none while it is not known yet;
-    /// then nothing is refused as Deskbar's own.
+    /// Deskbar's own repository is refused by name either way.
     /// </summary>
     public static Result<DeployRecipe> Make(TaskItem task, IReadOnlyList<string> urls, Maybe<string> repository,
         Maybe<RunningBuild> build, DateTimeOffset now) =>
         Urls(urls)
             .Bind(pages => RepositoryFor(task, repository).Map(repo => (Pages: pages, Repository: repo)))
-            .Ensure(r => !build.HasValue || !r.Repository.Equals($"{build.Value.Owner}/{build.Value.Repo}", StringComparison.OrdinalIgnoreCase),
+            // Deskbar's own repository by name too (review finding): the running build is not known in the first moments
+            // after a start, nor ever in a build whose version names no commit, and the rule must hold there as well.
+            .Ensure(r => !r.Repository.Equals($"{RunningBuild.DeskbarOwner}/{RunningBuild.DeskbarRepo}", StringComparison.OrdinalIgnoreCase)
+                && (!build.HasValue || !r.Repository.Equals($"{build.Value.Owner}/{build.Value.Repo}", StringComparison.OrdinalIgnoreCase)),
                 OwnRepositoryRefusal)
             .Map(r => new DeployRecipe(r.Pages, r.Repository, now, new DeployRecipeState.Live()));
 
@@ -90,7 +93,7 @@ public static class DeployRecipes
     }
 
     /// <summary>The form's usage, for a refusal of its words.</summary>
-    public const string Usage = "task deploy-check <url> [<url>...] [--repo owner/name] --session <session>";
+    public const string Usage = "task deploy-check -|<url>... [--repo owner/name] --session <session>, the pages on stdin for -";
 
     /// <summary>
     /// The words of `task deploy-check` after the verb (and after the task id in the by-id form; --session is already off):
@@ -107,7 +110,8 @@ public static class DeployRecipes
         ["--repo", var repo, .. var rest] => Words(rest, so with { Repository = repo }),
         [var option, ..] when option.StartsWith("--", StringComparison.Ordinal) =>
             Result.Failure<(IReadOnlyList<string>, Maybe<string>)>($"task deploy-check does not take '{option}'.\n{Usage}"),
-        [var url, .. var rest] => Words(rest, so with { Urls = [.. so.Urls, url] }),
+        // A word may hold several pages, whitespace or line separated: the `-` form's stdin arrives as one word.
+        [var pages, .. var rest] => Words(rest, so with { Urls = [.. so.Urls, .. ControlArguments.Pages(pages)] }),
     };
 
     // --- the thread's lines ----------------------------------------------------------------------------------------------
@@ -116,9 +120,13 @@ public static class DeployRecipes
     public static string SetLine(DeployRecipe recipe) =>
         $"Deskbar checks {Joined(recipe.Urls)} for this change every {Every.TotalMinutes:0} minutes.";
 
-    /// <summary>Deskbar's line when every page held the merge: the evidence, and what Deskbar did with it.</summary>
-    public static string MatchedLine(string evidence, bool done) =>
-        $"{evidence}. Marked deployed{(done ? " and done" : "")}.";
+    /// <summary>
+    /// Deskbar's line when every page held the merge: the evidence, and what Deskbar did with it. <paramref name="waiting"/>
+    /// are the task's merged pull requests in other repositories still not reported deployed, which keep it from done.
+    /// </summary>
+    public static string MatchedLine(string evidence, bool done, IReadOnlyList<PullRequestLink> waiting) =>
+        $"{evidence}. Marked deployed{(done ? " and done" : "")}."
+        + (waiting.Count > 0 ? $" Not done yet: no deploy is reported for {Joined(waiting.Select(l => l.Label).ToArray())}." : "");
 
     /// <summary>Deskbar's line when it stops checking: which pages, and why.</summary>
     public static string DroppedLine(DeployRecipe recipe, string reason) =>
@@ -154,33 +162,47 @@ public static class DeployRecipes
     public static RecipeKey KeyOf(TaskItem task, DeployRecipe recipe) => new(task.Id, recipe.SetAt);
 
     /// <summary>
-    /// The live recipes of open tasks to look at now: never looked at, or last looked at <see cref="Every"/> or more ago.
+    /// The live recipes of open tasks to look at now: never looked at, last looked at <see cref="Every"/> or more ago, or
+    /// hinted (<paramref name="hints"/>: another task reported a deploy of the recipe's repository, see Hinted).
     /// </summary>
     public static IReadOnlyList<(TaskItem Task, DeployRecipe Recipe)> Due(TaskBoard board,
-        IReadOnlyDictionary<RecipeKey, RecipeMemory> memory, DateTimeOffset now) =>
+        IReadOnlyDictionary<RecipeKey, RecipeMemory> memory, IReadOnlyDictionary<RecipeKey, long> hints, DateTimeOffset now) =>
         board.Tasks
             .Where(t => t.IsOpen && t.HasLiveRecipe)
             .Select(t => (Task: t, Recipe: t.DeployRecipe.Value))
-            .Where(x => !memory.TryGetValue(KeyOf(x.Task, x.Recipe), out var m) || now - m.LastLook >= Every)
+            // Half a tick of slack: the ticks of a timer wander by milliseconds, and a look stamped a hair late would
+            // otherwise miss its fifth tick by that hair and wait for the sixth.
+            .Where(x => !memory.TryGetValue(KeyOf(x.Task, x.Recipe), out var m) || now - m.LastLook >= Every - Poll / 2
+                || hints.ContainsKey(KeyOf(x.Task, x.Recipe)))
             .ToArray();
 
-    /// <summary>The memory with only the recipes still live on open tasks: the rest would only grow it.</summary>
-    public static ImmutableDictionary<RecipeKey, RecipeMemory> Kept(ImmutableDictionary<RecipeKey, RecipeMemory> memory, TaskBoard board) =>
+    /// <summary>The memory (or the hints) with only the recipes still live on open tasks: the rest would only grow it.</summary>
+    public static ImmutableDictionary<RecipeKey, T> Kept<T>(ImmutableDictionary<RecipeKey, T> memory, TaskBoard board) =>
         memory.RemoveRange(memory.Keys.Where(key => !board.Tasks.Any(t =>
             t.Id == key.TaskId && t.IsOpen && t.HasLiveRecipe && t.DeployRecipe.Value.SetAt == key.SetAt)).ToArray());
 
+    // HINTS (review finding on the first build). A deploy another task reports of a recipe's repository makes that recipe
+    // due on the next tick: free, where the DeployNotice it replaces would have woken the task's session. The hint used to
+    // be its last look forgotten, and a look already out when the hint came then wrote its own start time back over it, so
+    // the hint was lost. So hints are kept apart, each with the watch's GENERATION when it came (a counter the watch moves
+    // on every hint and every look's start), and a hint is cleared only by a look that started after it (Cleared).
+
     /// <summary>
-    /// The memory after another task reported a deploy of <paramref name="repositories"/>: every live recipe of those
-    /// repositories on another open task is looked at on the next tick (its last look forgotten). Free, where the
-    /// DeployNotice it replaces for such a task would have woken its session.
+    /// The hints after another task reported a deploy of <paramref name="repositories"/>: every live recipe of those
+    /// repositories on another open task is hinted at <paramref name="generation"/> (see HINTS).
     /// </summary>
-    public static ImmutableDictionary<RecipeKey, RecipeMemory> Hinted(ImmutableDictionary<RecipeKey, RecipeMemory> memory,
-        TaskBoard board, Guid reporterId, IReadOnlyList<string> repositories) =>
-        memory.SetItems(board.Tasks
+    public static ImmutableDictionary<RecipeKey, long> Hinted(ImmutableDictionary<RecipeKey, long> hints,
+        TaskBoard board, Guid reporterId, IReadOnlyList<string> repositories, long generation) =>
+        hints.SetItems(board.Tasks
             .Where(t => t.Id != reporterId && t.IsOpen && t.HasLiveRecipe && repositories.Contains(t.DeployRecipe.Value.Repository))
-            .Select(t => KeyOf(t, t.DeployRecipe.Value))
-            .Where(memory.ContainsKey)
-            .Select(key => KeyValuePair.Create(key, memory[key] with { LastLook = DateTimeOffset.MinValue })));
+            .Select(t => KeyValuePair.Create(KeyOf(t, t.DeployRecipe.Value), generation)));
+
+    /// <summary>
+    /// The hints once a look of <paramref name="key"/> that started at generation <paramref name="lookedAt"/> finished: its
+    /// hint goes only when the hint came before that look started (see HINTS).
+    /// </summary>
+    public static ImmutableDictionary<RecipeKey, long> Cleared(ImmutableDictionary<RecipeKey, long> hints, RecipeKey key, long lookedAt) =>
+        hints.TryGetValue(key, out var hinted) && hinted < lookedAt ? hints.Remove(key) : hints;
 
     /// <summary>
     /// The answer for <paramref name="link"/> that need not be asked of GitHub again (see WHAT IS NOT ASKED AGAIN): the
@@ -222,7 +244,8 @@ public static class DeployRecipes
             && looked.All(p => merged.All(l => p.Answers[l.Key].Value.Running));
         return matches
             ? new RecipeOutcome.Match(string.Join("; ", looked.Select(p =>
-                $"Deskbar read {p.Page.Shown} at {p.Page.Url}, which holds {Joined(merged.Select(l => l.Label).ToArray())}")))
+                $"Deskbar read {p.Page.Shown} at {p.Page.Url}, which holds {Joined(merged.Select(l => l.Label).ToArray())}")),
+                merged.Select(l => l.Key).ToArray())
             : new RecipeOutcome.NotYet();
     }
 
@@ -240,7 +263,7 @@ public static class DeployRecipes
         DateTimeOffset? failingSince = outcome is RecipeOutcome.Failure ? before.Map(m => m.FailingSince).GetValueOrDefault() ?? now : null;
         RecipeVerdict verdict = outcome switch
         {
-            RecipeOutcome.Match match => new RecipeVerdict.Matched(match.Evidence),
+            RecipeOutcome.Match match => new RecipeVerdict.Matched(match.Evidence, match.Confirmed),
             RecipeOutcome.Failure failed when now - failingSince >= FailureLimit => new RecipeVerdict.Dropped(failed.Reason),
             _ when !owed && now - recipe.SetAt >= NoMatchLimit => new RecipeVerdict.Dropped(NoMatchReason),
             _ => new RecipeVerdict.Keep(),
@@ -257,6 +280,20 @@ public static class DeployRecipes
     /// </summary>
     public static bool FinishesOnMatch(TaskItem task) =>
         task.QuestionIsDeploy || (task.Question.HasNoValue && task.QuestionSetAside.HasNoValue);
+
+    /// <summary>
+    /// The task's merged pull requests no deploy report covers yet, in any repository (review finding on the first build:
+    /// a match must not finish a task whose change in another repository nobody has seen running). A pull request of
+    /// Deskbar's own repository is covered by the running build (<paramref name="selfChecked"/>), as everywhere else, and so
+    /// is one GitHub says is open or closed unmerged (nothing of it can run). One whose state Deskbar does not know yet
+    /// counts as not covered: a task is not marked done on a guess.
+    /// </summary>
+    public static IReadOnlyList<PullRequestLink> Unreported(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> pullRequests,
+        Func<PullRequestLink, bool> selfChecked) =>
+        task.PullRequests
+            .Where(p => !selfChecked(p) && task.Deployed.All(d => d.Key != p.Key))
+            .Where(p => !(pullRequests.TryGetValue(p.Key, out var arrival) && arrival.State != PullRequestState.Merged))
+            .ToArray();
 
     /// <summary>
     /// Whether the task's recipe was dropped and no deploy was reported since (no report stamped at or after the drop, no
@@ -287,8 +324,11 @@ public abstract record RecipeOutcome
 {
     RecipeOutcome() { }
 
-    /// <summary>Every page holds every merged pull request.</summary>
-    public sealed record Match(string Evidence) : RecipeOutcome;
+    /// <summary>
+    /// Every page holds every merged pull request; <paramref name="Confirmed"/> are those pull requests' keys
+    /// (PullRequestLink.Key), the only ones the match may report deployed.
+    /// </summary>
+    public sealed record Match(string Evidence, IReadOnlyList<string> Confirmed) : RecipeOutcome;
 
     /// <summary>A pull request is still open, none is merged yet, or a page's commit does not hold a merge yet.</summary>
     public sealed record NotYet : RecipeOutcome;
@@ -305,8 +345,8 @@ public abstract record RecipeVerdict
     /// <summary>Nothing changes; the recipe is looked at again in five minutes.</summary>
     public sealed record Keep : RecipeVerdict;
 
-    /// <summary>The recipe matched: the deploy is reported with the evidence.</summary>
-    public sealed record Matched(string Evidence) : RecipeVerdict;
+    /// <summary>The recipe matched: the <paramref name="Confirmed"/> pull requests are reported deployed with the evidence.</summary>
+    public sealed record Matched(string Evidence, IReadOnlyList<string> Confirmed) : RecipeVerdict;
 
     /// <summary>Deskbar stops checking, for the reason.</summary>
     public sealed record Dropped(string Reason) : RecipeVerdict;

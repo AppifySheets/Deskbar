@@ -1,5 +1,7 @@
-using System.Net;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
 
@@ -9,30 +11,49 @@ namespace Deskbar.Core.Tasks;
 // "Reading a page" and "Handing it over"). A recipe names pages whose body holds the commit the deployed app runs: a
 // version endpoint ("2026.11.29.14-f1dab20"), a health page's JSON with a `commit` field, a footer. This file reads one.
 //
-// THE COMMIT IN A BODY (CommitIn). The body is split on every character that is not a letter or a digit; the candidates
-// are the tokens of 7 to 40 hex digits; the answer is the LAST candidate holding a letter a-f, or failing that the last
-// candidate. Last, because a version page leads with the version and ends with the commit; holding a letter, because a
-// date ("20261129") is all digits and a commit almost never is. Lower case, as GitHub's compare takes it either way.
+// THE COMMIT IN A BODY (CommitIn). First, a hex run the body LABELS as the commit: one right after a key named commit,
+// sha, revision, rev or gitCommit (any case, as JSON `"commit": "..."`, `commit=...` or `commit: ...`); the last such one
+// wins. A labelled value is the page saying which token is the commit, so it beats any guess (review of the first build:
+// a health page with a build id and a commit gave the build id). Failing that, the guess: the body is split on every
+// character that is not a letter or a digit; the candidates are the tokens of 7 to 40 hex digits; the answer is the LAST
+// candidate holding a letter a-f, or failing that the last candidate. Last, because a version page leads with the version
+// and ends with the commit; holding a letter, because a date ("20261129") is all digits and a commit almost never is.
+// Lower case, as GitHub's compare takes it either way.
 //
-// THE READ ITSELF (ReadAsync). One GET, 10 seconds at most, at most 4 KB of body read (a version page is a line; a page
-// that sends a megabyte is not one, and its commit would be past where anybody looks), no cookies, and the User-Agent
-// "Deskbar/<version>" as UpdateService sends it. A page that does not answer 2xx is a failure in the page's own words
-// ("answered 404 Not Found"). Failures are Results, never exceptions: an unreachable page is expected, it is the reason a
-// recipe gets dropped after an hour (DeployRecipes).
+// THE READ ITSELF (ReadAsync). One GET, 10 seconds at most FOR THE WHOLE READ, headers and body alike, at most 4 KB of
+// body read (a version page is a line; a page that sends a megabyte is not one, and its commit would be past where anybody
+// looks), no cookies, and the User-Agent "Deskbar/<version>" as UpdateService sends it. The 10 seconds are a token of
+// their own (review finding): with ResponseHeadersRead, HttpClient.Timeout stops at the headers, and a page that sent its
+// headers and then stalled hung the watch for good. A page that does not answer 2xx is a failure in the page's own words
+// ("answered 404 Not Found"). Every failure is a Result, never an exception, whatever the read throws (a connection reset
+// mid-body is an IOException, not an HttpRequestException): an unreachable page is expected, it is the reason a recipe
+// gets dropped after an hour (DeployRecipes).
 //
-// WHO READS. Twice: the CLIENT reads every page before it hands a recipe over (Precheck, from the `ctl` process and the
+// WHO READS. Twice: the CLIENT reads every page before it hands a recipe over (Checked, from the `ctl` process and the
 // Store's console client), because the server runs requests on the UI thread and a slow page must not freeze the bar;
 // and DeployRecipeWatch reads them every 5 minutes, off the UI thread.
 public static class DeployPages
 {
-    /// <summary>How long one read may take.</summary>
+    /// <summary>How long one read may take, headers and body together.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     /// <summary>How much of a page's body is read at most.</summary>
     public const int MaxBytes = 4096;
 
+    // A hex run right after a key that names a commit (see the header). The key stands alone (no letter or digit before
+    // it, none between it and the separator), the value is 7 to 40 hex digits with no letter or digit after it.
+    static readonly Regex Labelled = new(
+        """(?<![A-Za-z0-9])(?:git[_-]?commit|commit|sha|revision|rev)["']?\s*[:=]\s*["']?([0-9A-Fa-f]{7,40})(?![A-Za-z0-9])""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>The commit the body holds (see the header), lower case, or none when no token can be one.</summary>
     public static Maybe<string> CommitIn(string body) =>
+        Labelled.Matches(body).Select(m => m.Groups[1].Value).LastOrDefault() is { } labelled
+            ? labelled.ToLowerInvariant()
+            : Guessed(body);
+
+    // The guess when nothing is labelled (see the header).
+    static Maybe<string> Guessed(string body) =>
         Tokens(body)
             .Where(t => t.Length is >= 7 and <= 40 && t.All(Uri.IsHexDigit))
             .ToArray() is { Length: > 0 } candidates
@@ -73,34 +94,40 @@ public static class DeployPages
     }
 
     /// <summary>
-    /// The first <see cref="MaxBytes"/> of the page's body as text, or why the page could not be read: no answer, no answer
-    /// within the timeout, or an answer that is not 2xx.
+    /// The first <see cref="MaxBytes"/> of the page's body as text, or why the page could not be read: no answer, no whole
+    /// answer within <paramref name="timeout"/> (<see cref="Timeout"/> unless a test gives a shorter one), an answer that
+    /// is not 2xx, or anything else the read threw.
     /// </summary>
-    public static async Task<Result<string>> ReadAsync(HttpClient http, string url, CancellationToken cancel = default)
+    public static async Task<Result<string>> ReadAsync(HttpClient http, string url, CancellationToken cancel = default, TimeSpan? timeout = null)
     {
+        var limit = timeout ?? Timeout;
+        // The whole read, headers and body, runs under this one token (see the header).
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(limit);
         try
         {
-            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
                 return Result.Failure<string>($"answered {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd());
-            await using var stream = await response.Content.ReadAsStreamAsync(cancel);
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
             var buffer = new byte[MaxBytes];
-            var read = await Filled(stream, buffer, 0, cancel);
+            var read = await Filled(stream, buffer, 0, deadline.Token);
             return Encoding.UTF8.GetString(buffer, 0, read);
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
-            // HttpClient's own timeout surfaces as a cancellation nobody asked for (as in ReportClient).
-            return Result.Failure<string>($"no answer within {Timeout.TotalSeconds:0} seconds");
+            // Our deadline, or HttpClient's own timeout, surfaces as a cancellation nobody asked for (as in ReportClient).
+            return Result.Failure<string>($"no answer within {limit.TotalSeconds:0.#} seconds");
         }
         catch (HttpRequestException e)
         {
             return Result.Failure<string>($"no answer: {e.Message}");
         }
-        catch (InvalidOperationException e)
+        catch (Exception e)
         {
-            // A URL HttpClient will not request (a relative one slipped past the syntax check).
-            return Result.Failure<string>($"cannot be requested: {e.Message}");
+            // Anything else the read threw (a connection reset mid-body, a URL HttpClient will not request): a failure of
+            // this page, never an exception that would stop the watch or the client.
+            return Result.Failure<string>($"could not be read: {e.Message}");
         }
     }
 
@@ -122,23 +149,49 @@ public static class DeployPages
 
     // THE CLIENT'S CHECK BEFORE A RECIPE IS HANDED OVER (spec, "Handing it over"). A `task deploy-check` reads every page
     // here, in the client process, and a page that does not answer 2xx or holds no commit refuses the command there and
-    // then, with the reason per URL, and nothing is sent to Deskbar. Any other command passes through untouched (None).
+    // then, with the reason per URL, and nothing is sent to Deskbar. When every page reads, the command is sent, and the
+    // reply gets `deployCheckRead`, the commit read from each page and the text around it (WithReads), so the session sees
+    // which token Deskbar took and can tell when it took the wrong one. Any other command is just sent.
 
     /// <summary>
-    /// None when <paramref name="args"/> is no `task deploy-check` or every page it names reports a commit; otherwise the
-    /// refusal to print instead of sending the command (see above). <paramref name="read"/> reads one page's body.
+    /// The reply to <paramref name="args"/>: <paramref name="send"/>'s, unless it is a `task deploy-check` whose pages do
+    /// not all read for a commit, which is refused without sending (see above). <paramref name="read"/> reads one page.
     /// </summary>
-    public static async Task<Maybe<ControlReply>> Precheck(IReadOnlyList<string> args, Func<string, Task<Result<string>>> read)
+    public static async Task<ControlReply> Checked(IReadOnlyList<string> args, Func<string, Task<Result<string>>> read,
+        Func<Task<ControlReply>> send)
     {
-        if (ControlArguments.DeployCheckUrls(args) is not { HasValue: true } urls) return Maybe<ControlReply>.None;
+        if (ControlArguments.DeployCheckUrls(args) is not { HasValue: true } urls) return await send();
         // All at once: a recipe names a page or two, each bounded by the timeout, and a refusal lists every one that failed.
         var looks = await Task.WhenAll(urls.Value.Select(async url => (Url: url, Page: await CommitAt(url, read))));
         return looks.Where(l => l.Page.IsFailure).ToArray() is { Length: > 0 } failed
-            ? Maybe.From(ControlReply.Fail(
+            ? ControlReply.Fail(
                 "Nothing was handed over to Deskbar; these pages cannot be read for a commit:\n"
-                + string.Join("\n", failed.Select(f => $"- {f.Url}: {f.Page.Error}"))))
-            : Maybe<ControlReply>.None;
+                + string.Join("\n", failed.Select(f => $"- {f.Url}: {f.Page.Error}")))
+            : WithReads(await send(), looks.Select(l => l.Page.Value).ToArray());
     }
+
+    /// <summary>
+    /// The reply with `deployCheckRead`, [{url, commit, shown}] per page, added to its JSON object; any reply that is not
+    /// a success with a JSON object (a refusal, Deskbar not running) comes back as it is.
+    /// </summary>
+    public static ControlReply WithReads(ControlReply reply, IReadOnlyList<PageCommit> reads)
+    {
+        if (reply.ExitCode != ControlReply.Ok) return reply;
+        try
+        {
+            if (JsonNode.Parse(reply.Output) is not JsonObject json) return reply;
+            json["deployCheckRead"] = new JsonArray(reads
+                .Select(r => (JsonNode)new JsonObject { ["url"] = r.Url, ["commit"] = r.Commit, ["shown"] = r.Shown })
+                .ToArray());
+            return reply with { Output = json.ToJsonString(Indented) };
+        }
+        catch (JsonException)
+        {
+            return reply;
+        }
+    }
+
+    static readonly JsonSerializerOptions Indented = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 }
 
 /// <summary>One page's answer: the URL, the commit its body holds (lower case) and the text around it the page showed.</summary>
