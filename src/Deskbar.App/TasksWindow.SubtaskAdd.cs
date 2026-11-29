@@ -63,18 +63,59 @@ public partial class TasksWindow
     internal void BeginSubtaskAdd(Guid lineId)
     {
         if (Actions?.SubtaskParent?.Invoke(lineId) is null) return;
+        // THE THREAD OPENS FIRST, THE BOX AFTER (task d2851c5d; Petre, on "Add subtask…" in an Inbox line's menu: "add
+        // subtask opens the session itself, instead of adding a new subtask"). The box used to be asked for before the
+        // thread opened, trusting the open to draw it. In the Inbox the open is ShowTask, which draws the LIST once
+        // before it opens the task's page (Refresh, then ScrollToSelected → InboxFollowsSelection), and the Inbox list
+        // draws no threads, so that first draw found no box and RefocusSubtaskBox closed it as one whose thread was gone.
+        // The page then opened without it: the task's page, and no box. So the thread (or the page) opens first, and only
+        // then is the box asked for and drawn, into the thread that is now there.
+        OpenThreadFor(lineId);
         subtaskUnder = lineId;
         subtaskTyped = "";
         subtaskImages.Clear();
         focusSubtaskBox = true;
         subtaskCaret = 0;
+        if (latest is not null) Draw(latest);
+        BringSubtaskBoxIntoPage(lineId);
+    }
+
+    // Opens what the box is drawn in, unless it is open already: in the Inbox the task's page (a page draws its thread),
+    // in the List or the Matrix the line's thread.
+    void OpenThreadFor(Guid lineId)
+    {
         var row = RowFor(lineId);
+        // In the Inbox a thread shows only on its task's page; an open thread under another page, or none, is not enough.
+        // In a task window (pageInWindow) the page is always this task's own, and its ShowTask would open another window.
+        var shown = latest?.Inbox is not null ? OnItsPage(lineId) || pageInWindow : row is { Expanded: true };
+        if (shown) return;
         // A subtask's line in its parent's thread (task 249a1e8a) opens its thread in place, as its click does: showing it
         // would pick it, and a picked subtask leaves the thread for a line of its own.
         if (row is { Expanded: false } && InParentThread(lineId)) Actions?.ToggleThread(lineId);
-        else if (row is { Expanded: false } && Actions?.ShowTask is { } show) show(lineId);
-        else if (latest is not null) Draw(latest);
+        else Actions?.ShowTask?.Invoke(lineId);
     }
+
+    // ON A PAGE THE BOX IS SCROLLED TO (task d2851c5d). A page opens scrolled to its end, where the newest comments and the
+    // docked comment box are (SettlePageScroll), while the subtask box sits at the thread's top under its row of buttons,
+    // so on a long chat it took the keyboard out of sight. When it is not in view, the page is scrolled so it is, a little
+    // of the row above it showing, and that place is held (pageHold) so KeepPlace does not take the page back to its end
+    // at the next layout. A box already in view (the page's own Add subtask button, pressed right above it) moves nothing.
+    void BringSubtaskBoxIntoPage(Guid lineId)
+    {
+        if (!OnItsPage(lineId) || pageScroller is not { Content: UIElement content } scroller || subtaskBox is not { } box) return;
+        InboxPage.UpdateLayout();
+        if (!box.IsDescendantOf(content)) return;
+        var top = box.TranslatePoint(new Point(0, 0), content).Y;
+        var inView = top >= scroller.VerticalOffset && top + box.ActualHeight <= scroller.VerticalOffset + scroller.ViewportHeight;
+        if (inView) return;
+        var offset = Math.Clamp(top - SubtaskBoxLead, 0, scroller.ScrollableHeight);
+        pageHold = new PagePlace(lineId, AtPageEnd(offset, scroller.ScrollableHeight), offset);
+        scroller.ScrollToVerticalOffset(offset);
+        InboxPage.UpdateLayout();
+    }
+
+    // How much of the page above the box shows once it is scrolled to: about the row of buttons it opened under.
+    const double SubtaskBoxLead = 48;
 
     /// <summary>Closes the box (Esc, or the subtask added) and redraws with the "Add subtask" button back.</summary>
     internal void EndSubtaskAdd()
