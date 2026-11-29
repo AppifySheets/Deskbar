@@ -1665,4 +1665,38 @@ public partial class TasksBoardTests
         Assert.Equal(sub, t.Window.InboxPageShown);
         Assert.NotNull(t.Window.InboxPageContent);
     });
+
+    // Task d2851c5d (Petre, on "Add subtask…" in the menu of an Inbox line with a session and subtasks: "add subtask opens
+    // the session itself, instead of adding a new subtask"). The menu's item opens the task's page with the subtask box on
+    // it, scrolled into view on a chat taller than the page, and Enter adds the subtask. ShowTask drew the list once before
+    // it opened the page, and that draw closed the box as one whose thread was gone, so only the page opened.
+    [Fact]
+    public void Add_subtask_on_an_inbox_lines_menu_opens_its_page_with_the_box_in_view() => StaThread.Run(() =>
+    {
+        using var t = Build(sessionsOf: task => task.Sessions.Select(s => new SessionView(s.Id, s.Joined, SessionState.Idle)).ToArray(),
+            openSession: (_, _) => CSharpFunctionalExtensions.Result.Success());
+        var parent = t.Tasks.Create("Find what used the limit", t.Gepha, Session("s1")).Value.Id;
+        var first = t.Tasks.Create("Compact before resume", t.Gepha, Session("s2")).Value.Id;
+        Assert.True(t.Tasks.SetParent(first, Maybe.From(parent)).IsSuccess);
+        Enumerable.Range(0, 30).ToList().ForEach(i => Assert.True(t.Tasks.Comment(parent, Maybe<string>.None, $"Comment {i}").IsSuccess));
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.Null(t.Window.InboxPageShown);
+
+        t.Window.BeginSubtaskAdd(parent);
+
+        Assert.Equal(parent, t.Window.InboxPageShown);
+        var box = t.Window.SubtaskBoxShown;
+        Assert.NotNull(box);
+        Assert.Contains(box, Inside(t.Window.InboxPageContent!));
+        // In the page's view, not out of sight above a page opened at its end.
+        var scroller = Inside(t.Window.InboxPageContent!).OfType<ScrollViewer>().First(s => Inside(s).Contains(box));
+        Assert.True(scroller.ScrollableHeight > 0, "the chat should be taller than the page");
+        var top = box.TranslatePoint(new Point(0, 0), (UIElement)scroller.Content).Y;
+        Assert.InRange(top, scroller.VerticalOffset, scroller.VerticalOffset + scroller.ViewportHeight - box.ActualHeight);
+
+        Assert.True(t.Window.TypeSubtask("Usage watch", Key.Enter));
+        var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Usage watch");
+        Assert.Equal(Maybe.From(parent), added.ParentId);
+    });
 }
