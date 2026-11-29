@@ -849,9 +849,10 @@ minutes after it starts, and a session must have been gone for two minutes, beca
 sessions back by itself after a restart or a window reload. After a reboot that means the sessions come back
 two minutes after Deskbar next starts. A session you cleared with `/clear` is not resumed; the new one takes
 its place on the task.
-A big session that has been idle for more than an hour is compacted first, then resumed. After an hour Claude's
-prompt cache has expired, so waking a session that holds 150K tokens or more would send its whole conversation
-again at twice the input price. Deskbar runs `/compact` on Sonnet first, which costs a quarter of that or less, and the
+A big session that has been idle for longer than its prompt cache lives is compacted first, then resumed. Today
+that is an hour; Deskbar reads it from the kind of cache the session's own calls wrote, so a change on Claude's side
+is followed. Once the cache has expired, waking a session that holds 150K tokens or more would send its whole
+conversation again at twice the input price. Deskbar runs `/compact` on Sonnet first, which costs a quarter of that or less, and the
 thread says how far the conversation shrank. This applies to Opus and Fable sessions, where it saves the most, and
 only to Deskbar's own resumes, not to a click or a comment you are waiting on.
 A session whose turn died on your Claude usage limit is shown as stopped: its task's thread and status line say
