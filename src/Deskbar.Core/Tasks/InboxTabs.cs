@@ -205,6 +205,15 @@ public static class InboxTabs
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
         IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null)
     {
+        // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
+        // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
+        // question with it out of Needs you. A parent counts as replied only while no subtask drawn under it (at any depth)
+        // still waits on him with a question his reply has not answered. The reverse case, a replied subtask under a
+        // parent that still asks, stays in Questions with the block, its own mark showing it is Claude's turn there.
+        bool StillAsksUnder(TaskItem parent, int depth) =>
+            depth < 16 && board.Tasks.Any(c => c.ParentId.HasValue && c.ParentId.Value == parent.Id && nested.Contains(c.Id)
+                && (c is { IsOpen: true, Status: TaskStatus.WaitingOnYou } && !replied!(c) || StillAsksUnder(c, depth + 1)));
+        var blockReplied = replied is null ? null : new Func<TaskItem, bool>(t => replied(t) && !StillAsksUnder(t, 0));
         // The tab a line under a pinned parent counts in: the one its own state gives it, from the group it was in before it
         // was moved (a working subtask counts under Claude, though drawn under its pinned parent). Elsewhere a line under
         // its parent counts with the parent's block, as before.
@@ -224,7 +233,7 @@ public static class InboxTabs
                 // A line drawn under its parent goes where its parent went; a parent (or a line with no parent above it in
                 // this group, which only a hand-edited file could make) is placed by its own state.
                 var under = nested.Contains(task.Id) && lines.Count > 0 && section != InboxSection.Matches;
-                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, replied);
+                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, blockReplied);
                 if (!under)
                 {
                     own = ForReply(ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark);

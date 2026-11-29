@@ -161,6 +161,41 @@ public class InboxRepliedTests
     }
 
     [Fact]
+    public void A_turn_the_session_ran_after_his_reply_answers_it()
+    {
+        var task = Asking();
+        Yours(task);
+        var reply = clock;
+        // The turn that asked ends just after his quick reply: not an answer, it started before the ask.
+        var started = new Dictionary<string, DateTimeOffset> { ["s1"] = reply.AddMinutes(-10) };
+        var ended = new Dictionary<string, DateTimeOffset> { ["s1"] = reply.AddSeconds(5) };
+        Assert.True(RepliedTasks.LastWordIsYours(Task(task), prompted, started, ended));
+        // A turn started after his reply, still running: Claude at work, still his word last.
+        started["s1"] = reply.AddSeconds(10);
+        Assert.True(RepliedTasks.LastWordIsYours(Task(task), prompted, started, ended));
+        // That turn ended: Claude answered in the terminal, so it is a question again.
+        ended["s1"] = reply.AddSeconds(25);
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, started, ended));
+    }
+
+    [Fact]
+    public void A_subtask_that_still_asks_keeps_its_replied_parent_among_the_questions()
+    {
+        var parent = Asking("s1");
+        var child = Asking("s2");
+        Change(b => b.SetParent(child, parent, clock));
+        Yours(parent);
+
+        Assert.True(Replied(Task(parent)));
+        Assert.Equal(InboxSection.Questions, Line(parent).Section);
+        Assert.Equal(InboxTab.NeedsYou, Line(child).Tab);
+        // Once he has replied to the subtask too, the whole block is Claude's turn.
+        Yours(child);
+        Assert.Equal((InboxTab.Claude, InboxSection.Replied), (Line(parent).Tab, Line(parent).Section));
+        Assert.Equal(InboxTab.Claude, Line(child).Tab);
+    }
+
+    [Fact]
     public void Without_the_test_every_question_stays_a_question()
     {
         var task = Asking();

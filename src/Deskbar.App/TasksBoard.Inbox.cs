@@ -77,8 +77,9 @@ public sealed partial class TasksBoard
 
     // Whether a waiting task's last word is Petre's reply, a comment or a prompt typed in its terminal (task 1500626c,
     // "when the last message is mine, remove from questions"): the Inbox then draws it under the Claude tab's "Your reply"
-    // with a working or idle mark instead of among the questions. The prompt times are read at each redraw.
-    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes);
+    // with a working or idle mark instead of among the questions. A turn the session ran after it and ended is Claude's
+    // answer, which puts it back. The prompt and turn times are read at each redraw.
+    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes, tasks.TurnsStarted, tasks.TurnsEnded);
 
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
