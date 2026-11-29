@@ -105,10 +105,14 @@
                                    Text="Claude Code keeps sessions for 30 days; raise cleanupPeriodDays in ~/.claude/settings.json to keep them longer"/>
                         <!-- The cap on running task sessions (AppState.ClaudeMaxSessions; C1 of the limit-resume fix,
                              2026-11-28: 132 sessions resumed in nine minutes used up the five-hour limit in six). Applied
-                             with its button, like the tile gap, so a half-typed number is never stored. -->
+                             with its button, like the tile gap, so a half-typed number is never stored.
+                             80 DIP wide, and the tile gap's box too, never 48: the Fluent theme's TextBox shows a 30 DIP clear
+                             button while it has focus and text, and measured on a hidden desktop its text area is then the
+                             box's width less 56. At 48 that is 0, so the number vanished the moment you clicked in to edit it
+                             (task c7e0f4d4); at 80 it is 24, room for two digits. -->
                         <StackPanel Orientation="Horizontal" Margin="40,6,0,0">
                             <TextBlock Text="Run at most" VerticalAlignment="Center"/>
-                            <TextBox x:Name="ClaudeMaxSessionsBox" Width="48" Margin="8,0,0,0"/>
+                            <TextBox x:Name="ClaudeMaxSessionsBox" Width="80" Margin="8,0,0,0"/>
                             <TextBlock Text="task sessions at once; the rest wait their turn" Margin="8,0,0,0" VerticalAlignment="Center"/>
                             <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyClaudeMaxSessions"/>
                         </StackPanel>
@@ -305,7 +309,7 @@
                              the shortcut boxes are, so a half-typed value is never stored. -->
                         <StackPanel x:Name="TileGapPanel" Orientation="Horizontal" Margin="0,10,0,0">
                             <TextBlock Text="Gap between tiled windows, in pixels at 100% scaling" VerticalAlignment="Center"/>
-                            <TextBox x:Name="TileGapBox" Width="48" Margin="8,0,0,0"/>
+                            <TextBox x:Name="TileGapBox" Width="80" Margin="8,0,0,0"/>
                             <Button x:Name="TileGapApply" Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyTileGap"/>
                         </StackPanel>
                     </StackPanel>
