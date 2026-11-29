@@ -78,7 +78,31 @@ public sealed class CommentWakerTests : IDisposable
         heldByLimit: session => heldByLimit.Contains(session.Id),
         atCap: () => atCap,
         woke: wokenAt.Add,
-        runsWithChrome: withChrome.Contains);
+        runsWithChrome: withChrome.Contains,
+        compactFirst: session => compactFirst.Contains(session.Id));
+
+    // Sessions a message would compact first (ClaudeSessions.CompactsFirst, task 9368d342): big and gone cold.
+    readonly HashSet<string> compactFirst = [];
+
+    // Task 9368d342: an idle background session whose conversation is big and cold is stopped and resumed with the
+    // comment (the resume compacts it first) even though its waiter is alive, and that waiter is retired before the stop,
+    // so it cannot claim the inbox once its process has gone. Nothing goes into the inbox on the way.
+    [Fact]
+    public void A_big_cold_idle_session_is_stopped_and_resumed_with_its_waiter_retired()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        compactFirst.Add("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "what happened here?");
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        Assert.Contains("what happened here?", Assert.Single(resumed).Message);
+        Assert.True(inbox.Lapsed("aaaaaaaa-1"));
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+    }
 
     // The cap on running task sessions reached (ClaudeSessions.AtCap), and the sessions told to the cap as woken.
     bool atCap;

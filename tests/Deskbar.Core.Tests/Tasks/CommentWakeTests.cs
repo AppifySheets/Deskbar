@@ -80,6 +80,30 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), plan);
     }
 
+    // Task 9368d342: a big background session gone cold (the caller's compactFirst) is stopped and resumed with the comment
+    // even though its waiter is alive, because only a resume can compact it first. A busy one is never stopped, a terminal
+    // or VS Code one cannot be restarted from outside, and a wake kept to the inbox (toInbox: the cap, a usage limit) stays
+    // there: compactFirst is asked last and overrides none of them.
+    [Fact]
+    public void A_big_cold_background_session_is_stopped_and_resumed_to_compact_it_first()
+    {
+        var session = Session("aaaaaaaa-1", 0);
+        var task = Task(TaskStatus.InProgress, session);
+        bool Big(TaskSession _) => true;
+
+        Assert.Equal(new WakePlan.StopThenResume(session, "aaaaaaaa"),
+            CommentWake.Plan(task, [Listed("aaaaaaaa-1")], Everyone, NeverLapsed, compactFirst: Big));
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"),
+            CommentWake.Plan(task, [Listed("aaaaaaaa-1") with { Busy = true }], Everyone, NeverLapsed, compactFirst: Big));
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"),
+            CommentWake.Plan(task, [Listed("aaaaaaaa-1", background: false)], Everyone, NeverLapsed, compactFirst: Big));
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"),
+            CommentWake.Plan(task, [Listed("aaaaaaaa-1")], Everyone, NeverLapsed, toInbox: _ => true, compactFirst: Big));
+        // Small or still warm: its waiter hands it the comment, as before.
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"),
+            CommentWake.Plan(task, [Listed("aaaaaaaa-1")], Everyone, NeverLapsed, compactFirst: _ => false));
+    }
+
     [Fact]
     public void A_session_that_is_not_running_is_resumed_with_the_comment()
     {

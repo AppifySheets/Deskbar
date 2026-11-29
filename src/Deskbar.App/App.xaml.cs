@@ -2274,7 +2274,10 @@ public partial class App : Application
             atCap: claudeSessions.AtCap,
             woke: claudeSessions.NoteWoken,
             // An @browser comment does not restart a session Deskbar last resumed with --chrome (task 3c321bab).
-            runsWithChrome: claudeSessions.RunsWithChrome);
+            runsWithChrome: claudeSessions.RunsWithChrome,
+            // Task 9368d342: a big background session gone cold is stopped and resumed with the message, which compacts it
+            // first, rather than handed the message by its waiter, which would reload the whole conversation uncached.
+            compactFirst: claudeSessions.CompactsFirst);
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect

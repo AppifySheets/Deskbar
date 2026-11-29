@@ -135,4 +135,16 @@ public class ResumeCompactionTests
     public void The_note_rounds_to_thousands() =>
         Assert.Equal("Its conversation was compacted first, from 202K to 15K tokens, so the resume did not resend all of it.",
             ResumeCompaction.Note(202_473, 15_414));
+
+    // Task 9368d342: said in the thread before a message's wake compacts the session, so the slow reply is explained.
+    [Fact]
+    public void The_announcement_says_why_the_reply_is_slow() =>
+        Assert.Equal("The session's conversation is 312K tokens and has gone cold, so it is compacted before it reads this. "
+            + "The reply may take a minute or two longer.", ResumeCompaction.Announcement(311_800));
+
+    // A click's resume carries no message, so its line speaks of the window, not a reply.
+    [Fact]
+    public void The_click_announcement_says_why_the_window_is_slow() =>
+        Assert.Equal("The session's conversation is 312K tokens and has gone cold, so it is compacted before it opens. "
+            + "Its window may take a minute or two longer to come.", ResumeCompaction.ClickAnnouncement(311_800));
 }

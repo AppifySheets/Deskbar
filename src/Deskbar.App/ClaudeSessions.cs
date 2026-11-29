@@ -81,7 +81,9 @@ namespace Deskbar.App;
 //      it shows is handed back as it is, never resumed (that would start a COPY); a session already being woken (the
 //      queue's in flight, or another click's) or woken within SessionKeeper.Grace is not resumed again either, only
 //      looked for in the list; one waiting in the queue is taken out of it and woken now; and the resume goes into the
-//      ledger like any other, so the keeper's grace and loop guard count it.
+//      ledger like any other, so the keeper's grace and loop guard count it. A big, cold session is compacted before a
+//      click's resume as before the keeper's (task 9368d342, WakeNow), since the user's first message would otherwise
+//      read the whole cold conversation.
 //
 //   5. STOPPING FINISHED SESSIONS (task 87f899ad; SessionKeeper.Stops has the rule and its reasons). On every good read,
 //      a Done or Closed task's background session that has been idle for SessionKeeper.StopAfter, for a Done task only
@@ -661,7 +663,7 @@ public sealed class ClaudeSessions : IDisposable
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.Any(agent => agent.SessionId == session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
                     ? Observable.Return(Result.Failure("The session is running or being resumed already."))
-                    : WakeNow(taskId, session, message, chrome).Select(woken => woken.IsSuccess ? Result.Success() : Result.Failure(woken.Error)),
+                    : WakeWith(taskId, session, message, chrome),
                 error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read: {error}"))))
             // A fault the CLI did not turn into a Result is a failure (the caller then uses the inbox), never a crash.
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
@@ -686,15 +688,15 @@ public sealed class ClaudeSessions : IDisposable
             .DefaultIfEmpty(Result.Failure("Deskbar closed before the session was stopped."))
             .ToTask();
 
-    // Runs on `scheduler` (inside ResumeNow's SelectMany), so it may touch the state. `message`, when given, is what the
-    // session wakes to instead of the usual (a comment, ResumeWith).
-    // `chrome` adds --chrome to a resume with a message (ResumeWith, a comment that mentions @browser).
-    IObservable<Result<ClaudeAgent>> WakeNow(Guid taskId, TaskSession session, string? message = null, bool chrome = false)
+    // Runs on `scheduler` (inside ResumeNow's SelectMany), so it may touch the state. A click's wake; a message's (a
+    // comment, ResumeWith, with --chrome for an @browser mention) is WakeWith's since task 9368d342, which compacts a
+    // big, cold session first.
+    IObservable<Result<ClaudeAgent>> WakeNow(Guid taskId, TaskSession session)
     {
         // Another click is waking it right now: this one shares that wake and its answer, so it neither looks for the
         // session before the resume has answered (a look begun then could end first and call a good resume a failure)
         // nor says anything of its own (review of task 0bdf74d0).
-        if (message is null && clickWakes.TryGetValue(session.Id, out var underWay))
+        if (clickWakes.TryGetValue(session.Id, out var underWay))
             return underWay;
 
         // Woken a moment ago, but that resume FAILED: nothing runs, so there is nothing to look for. Its reason is in the
@@ -714,34 +716,53 @@ public sealed class ClaudeSessions : IDisposable
         wakingNow = wakingNow.Add(session.Id);
         // Counted as running for the cap until the list shows it (ClaudeRunning). The click itself is not capped.
         Woke(session.Id);
-        var wake = OffThread(async () =>
+        // A BIG, COLD SESSION IS COMPACTED FIRST (task 9368d342, Petre's comment on it: "any interaction i have with the
+        // task that may cause it to spend a lot of tokens should go through the keeper"). The resume itself carries no
+        // message, but he opens the session to type in it, and his first message would read the whole cold conversation.
+        // The same steps as WakeWith: verdict off the UI thread (before the compaction, which appends to the transcript
+        // and would hide how the last turn ended), the thread told why the window is slow (ClickAnnouncement), the list
+        // read again after it. A session brought back meanwhile (opened by hand, say) is not resumed, which would start a
+        // copy: it is looked for instead, so the click still gets its window. A compaction that fails still resumes.
+        var wake = OffThread(() =>
             {
                 // Read here, on `background`, for the reason given in Heard.
                 var cutOff = CutOff(session);
                 retireWaiter(session.Id);
-                return (CutOff: cutOff, Result: await cli.Run(message is null ? ResumeArguments(taskId, session.Id, cutOff) : MessageArguments(session.Id, message, chrome), session.Folder, LaunchTimeout));
+                return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
             })
+            .SelectMany(prepared => prepared.Verdict.Verdict == ResumeCompaction.Verdict.Compact
+                ? CompactBeforeWake(taskId, session, at, prepared.Verdict.Prompt, ResumeCompaction.ClickAnnouncement)
+                    .Select(compacted => (prepared.CutOff, Compacted: compacted))
+                : Observable.Return((prepared.CutOff, Compacted: Result.Success(NoCompaction))))
+            .SelectMany(prepared => prepared.Compacted.IsFailure
+                ? Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None))
+                : OffThread(() => cli.Run(ResumeArguments(taskId, session.Id, prepared.CutOff), session.Folder, LaunchTimeout))
+                    .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed))))
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
-            .Catch((Exception e) => Observable.Return((CutOff: false, Result: Result.Failure<string>(e.Message))))
+            .Catch((Exception e) => Observable.Return((CutOff: false, Compaction: NoCompaction, Resume: Maybe.From(Result.Failure<string>(e.Message)))))
             .SelectMany(answer =>
             {
                 wakingNow = wakingNow.Remove(session.Id);
-                // Whether the process this resume started has Claude in Chrome (task 3c321bab, RunsWithChrome).
-                if (answer.Result.IsSuccess) Chromed(session.Id, chrome);
                 // From this answer on, the session is left alone for Grace, as after the queue's own resume (Settled).
                 var now = scheduler.Now;
                 answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
-                Answered(taskId, session.Id, answer.CutOff, answer.Result, withMessage: message is not null);
-                NoteCopy(taskId, session, answer.Result);
-                return answer.Result.IsSuccess
-                    // A comment's resume (ResumeWith) is done once the command ran: the comment went with it, and waiting for
-                    // the list would call a late listing a failure (final review, I4).
-                    ? message is not null
-                        ? Observable.Return(Result.Success(new ClaudeAgent(session.Id, Maybe<string>.None, session.Folder, true, true, "")))
-                        : LookFor(taskId, session.Id)
-                    : Observable.Return(Result.Failure<ClaudeAgent>(answer.Result.Error));
+                // Compacted, then found running again (or the list unreadable): nothing was resumed and nothing failed that
+                // Petre must fix, so no thread line and no ResumeFailed question; the click looks for it as it is.
+                if (answer.Resume.HasNoValue)
+                {
+                    trace?.Invoke($"claude sessions: {session.Id} was not resumed at the click after the compaction, it is looked for instead");
+                    return LookFor(taskId, session.Id);
+                }
+                var result = answer.Resume.Value;
+                // A click's resume carries no --chrome, so the process it started has no Claude in Chrome (task 3c321bab,
+                // RunsWithChrome): the next @browser comment stops it and resumes it with the flag.
+                if (result.IsSuccess) Chromed(session.Id, false);
+                Answered(taskId, session.Id, answer.CutOff, result, compacted: answer.Compaction.Sizes);
+                NoteCopy(taskId, session, result);
+                return result.IsSuccess
+                    ? LookFor(taskId, session.Id)
+                    : Observable.Return(Result.Failure<ClaudeAgent>(result.Error));
             });
-        if (message is not null) return wake;
 
         // A click's wake is shared with the clicks that come while it runs (above), and leaves `clickWakes` once answered.
         var shared = wake
@@ -750,6 +771,91 @@ public sealed class ClaudeSessions : IDisposable
             .RefCount();
         clickWakes = clickWakes.SetItem(session.Id, shared);
         return shared;
+    }
+
+    // A MESSAGE'S WAKE (ResumeWith: a comment, or one of Deskbar's own messages), on `scheduler` like WakeNow. Three steps,
+    // the session held as being woken (wakingNow) across all of them, so the keeper, a click, a stop (StopNow) or the next
+    // message neither resumes nor stops it meanwhile:
+    //   1. off the UI thread: the cut-off check, the orphaned waiter retired (task daeaa26c), and the compaction verdict;
+    //   2. for a big session gone cold only (task 9368d342, ResumeCompaction.VerdictOf): the thread says it is being
+    //      compacted and why the reply is slow, `claude -p --resume <id> /compact` runs, and the list is read again, as
+    //      after the keeper's compaction (PrepareDone). A session brought back meanwhile is NOT resumed, which would start
+    //      a copy: the message goes back to the caller, which keeps it in the session's inbox (CommentWaker.Strand);
+    //   3. `claude --bg --resume <id> <message>`. Done once the command ran: the message went with it, and waiting for the
+    //      list would call a late listing a failure (final review of the comment wake, I4).
+    // A compaction that fails or times out still resumes with the message (RunCompaction only traces it), so the message
+    // is never lost to it. Not capped, as before: a comment is the user's own act, and Deskbar's messages are kept to the
+    // inbox at the cap by the caller (CommentWaker's ToInbox). The compaction runs inside the session's "woken" stamp
+    // (Woke), stamped again after it, so the cap counts the session as running throughout.
+    // `chrome`: the message mentions @browser (task 3c321bab), so the resume carries --chrome (MessageArguments).
+    IObservable<Result> WakeWith(Guid taskId, TaskSession session, string message, bool chrome)
+    {
+        // Waiting its turn in the queue: woken now instead, so the queue does not wake it a second time.
+        queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
+        var at = scheduler.Now;
+        ledger = ledger.Record(session.Id, at);
+        wakingNow = wakingNow.Add(session.Id);
+        Woke(session.Id);
+        return OffThread(() =>
+            {
+                // Read here, on `background`, for the reason given in Heard; before the compaction, which appends to the
+                // transcript and would hide how the last turn ended.
+                var cutOff = CutOff(session);
+                retireWaiter(session.Id);
+                return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
+            })
+            .SelectMany(prepared => prepared.Verdict.Verdict == ResumeCompaction.Verdict.Compact
+                ? CompactBeforeWake(taskId, session, at, prepared.Verdict.Prompt, ResumeCompaction.Announcement).Select(compacted => (prepared.CutOff, Compacted: compacted))
+                : Observable.Return((prepared.CutOff, Compacted: Result.Success(NoCompaction))))
+            .SelectMany(prepared => prepared.Compacted.IsFailure
+                ? Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None, Why: prepared.Compacted.Error))
+                : OffThread(() => cli.Run(MessageArguments(session.Id, message, chrome), session.Folder, LaunchTimeout))
+                    .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed), Why: "")))
+            // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
+            .Catch((Exception e) => Observable.Return((CutOff: false, Compaction: NoCompaction, Resume: Maybe.From(Result.Failure<string>(e.Message)), Why: "")))
+            .Select(answer =>
+            {
+                wakingNow = wakingNow.Remove(session.Id);
+                // From this answer on, the session is left alone for Grace, as after the queue's own resume (Settled).
+                var now = scheduler.Now;
+                answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
+                // Compacted but not resumed: no ResumeFailed question (nothing failed that Petre must fix), the caller keeps
+                // the message in the inbox, where the session that came back reads it at its next stop.
+                if (answer.Resume.HasNoValue)
+                {
+                    trace?.Invoke($"claude sessions: {session.Id} was not resumed with its message after the compaction, {answer.Why}");
+                    return Result.Failure($"The session was compacted but not resumed: {answer.Why}.");
+                }
+                var result = answer.Resume.Value;
+                // Whether the process this resume started has Claude in Chrome (task 3c321bab, RunsWithChrome).
+                if (result.IsSuccess) Chromed(session.Id, chrome);
+                Answered(taskId, session.Id, answer.CutOff, result, withMessage: true, compacted: answer.Compaction.Sizes);
+                NoteCopy(taskId, session, result);
+                return result.IsSuccess ? Result.Success() : Result.Failure(result.Error);
+            });
+    }
+
+    // Step 2 of WakeWith and of WakeNow (task 9368d342), on `scheduler`: what the compaction did, or a failure when the
+    // session must not be resumed after it (listed again, or the list could not be read: "cannot tell" resumes nothing, as
+    // in ResumeWith). `announce` is the thread's line for the wake: ResumeCompaction.Announcement for a message,
+    // ClickAnnouncement for a click.
+    IObservable<Result<Compaction>> CompactBeforeWake(Guid taskId, TaskSession session, DateTimeOffset at, long prompt, Func<long, string> announce)
+    {
+        // Said BEFORE it runs, so the minute with no reply is explained while it passes (the task's ask, 2026-11-29).
+        Say(taskId, announce(prompt));
+        return OffThread(() => RunCompaction(session, at, prompt))
+            .SelectMany(compaction =>
+            {
+                trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");
+                // The cap counts a woken session as running for a while from its stamp; the compaction used that up, so
+                // the stamp starts again here and covers the resume that follows (as PrepareDone).
+                Woke(session.Id);
+                return OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
+                    .Select(read => read.Bind(ClaudeAgents.Parse)
+                        .MapError(error => $"the list could not be read: {error}")
+                        .Ensure(fresh => fresh.All(agent => agent.SessionId != session.Id), "the list shows it again")
+                        .Map(_ => compaction));
+            });
     }
 
     // Looks for the session in the list (Listed), or joins the look already under way for it. The shared look leaves
@@ -1897,13 +2003,35 @@ public sealed class ClaudeSessions : IDisposable
     // was issued, on the scheduler's clock: the session counts as cold against it, and the boundary must be no older.
     // Nothing here can stop the resume: a compaction that fails or times out (ClaudeCli ends the process first) only
     // says so in the trace, and the resume goes as it always did.
-    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at)
+    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at) =>
+        CompactionVerdict(session, at) switch
+        {
+            (ResumeCompaction.Verdict.Compact, var prompt) => await RunCompaction(session, at, prompt),
+            (ResumeCompaction.Verdict.WatchWarm, _) => WarmGuess,
+            _ => NoCompaction,
+        };
+
+    // The first half of Compact, off the UI thread too: the verdict for a resume issued at `at`, and the size of the last
+    // call's prompt (for the trace and, before a message's wake, the thread's Announcement). No transcript, no compaction.
+    (ResumeCompaction.Verdict Verdict, long Prompt) CompactionVerdict(TaskSession session, DateTimeOffset at)
     {
-        if (TranscriptOf(session).GetValueOrDefault() is not { } path) return NoCompaction;
+        if (TranscriptOf(session).GetValueOrDefault() is not { } path) return (ResumeCompaction.Verdict.Leave, 0);
         var tail = ReadTail(path);
-        var verdict = ResumeCompaction.VerdictOf(tail, at);
-        if (verdict != ResumeCompaction.Verdict.Compact) return verdict == ResumeCompaction.Verdict.WatchWarm ? WarmGuess : NoCompaction;
-        var prompt = ResumeCompaction.LastCall(tail).Map(call => call.Prompt).GetValueOrDefault();
+        return (ResumeCompaction.VerdictOf(tail, at), ResumeCompaction.LastCall(tail).Map(call => call.Prompt).GetValueOrDefault());
+    }
+
+    /// <summary>
+    /// Whether a message waking this session now would compact it first (ResumeCompaction.VerdictOf says Compact): asked by
+    /// the comment waker for a listed idle background session with a live waiter, which is then stopped and resumed with the
+    /// message instead of handed it by the waiter (CommentWake.Plan, task 9368d342). Reads the transcript's tail, so it is
+    /// asked only for the one session a message is about to reach.
+    /// </summary>
+    public bool CompactsFirst(TaskSession session) =>
+        CompactionVerdict(session, scheduler.Now).Verdict == ResumeCompaction.Verdict.Compact;
+
+    // The second half of Compact: `claude -p --resume <id> /compact` in the session's folder, and the boundary it wrote.
+    async Task<Compaction> RunCompaction(TaskSession session, DateTimeOffset at, long prompt)
+    {
         var ran = await cli.Run(ResumeCompaction.Arguments(session.Id), session.Folder, ResumeCompaction.Timeout);
         if (ran.IsFailure) return new(true, Maybe<(long, long)>.None, $"was not compacted before its resume ({prompt} tokens): {ran.Error}");
         var sizes = TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at));

@@ -953,6 +953,67 @@ public class ClaudeSessionsTests
         Assert.Single(rig.Cli.Resumes);
     }
 
+    // Task 9368d342, Petre's comment ("any interaction i have with the task that may cause it to spend a lot of tokens
+    // should go through the keeper"): a click on a big, cold session compacts it before the resume, says so in the thread
+    // first (the window is slow to come), and still hands back the listed session for the window.
+    [Fact]
+    public async Task Resuming_now_compacts_a_big_cold_session_first()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Big and cold, clicked", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.ListedAfter = Seconds(3);
+        var saidFirst = false;
+        rig.Cli.Compact = (id, _) =>
+        {
+            saidFirst = rig.Task(taskId).Comments.Any(c => c.ByDeskbar && c.Markdown.StartsWith("The session's conversation is 300K tokens", StringComparison.Ordinal)
+                && c.Markdown.Contains("before it opens", StringComparison.Ordinal));
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var clicked = rig.Sessions!.ResumeNow(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        Assert.Equal(sessionId, (await clicked).Value.SessionId);
+        Assert.True(saidFirst);
+        var compaction = Assert.Single(rig.Cli.Compactions);
+        var resume = Assert.Single(rig.Cli.Resumes);
+        Assert.Equal(["--bg", "--resume", sessionId], resume.Arguments);
+        Assert.True(rig.Cli.Calls.IndexOf(compaction) < rig.Cli.Calls.IndexOf(resume));
+        Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown
+            == "Resumed. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
+    }
+
+    // Opened by hand while the click's compaction ran: not resumed (a copy would start), but handed back as listed, so the
+    // click still gets its window, and nothing is said as a failure.
+    [Fact]
+    public async Task Resuming_now_a_session_listed_again_after_its_compaction_is_handed_back_unresumed()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Clicked, opened during compaction", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.Compact = (id, folder) =>
+        {
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "opened in VS Code"));
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var clicked = rig.Sessions!.ResumeNow(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        Assert.Equal(sessionId, (await clicked).Value.SessionId);
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Empty(rig.Cli.Resumes);
+        Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.StartsWith("Could not resume", StringComparison.Ordinal));
+    }
+
     // A comment wakes its session (plan 2026-11-24-comment-wakes-session, Task 5): a session that does not run is resumed
     // WITH the comment as its message, in its own folder. One the list still shows is not resumed (a copy would start):
     // the call fails and the caller delivers to its inbox instead.
@@ -1013,6 +1074,107 @@ public class ClaudeSessionsTests
 
         Assert.True((await woken).IsFailure);
         Assert.Empty(rig.Cli.Resumes);
+    }
+
+    // Task 9368d342: a comment that wakes a big session gone cold compacts it first, as the keeper's resume does. The
+    // thread says so BEFORE the compaction (the wait for the reply is explained while it passes), then the session is
+    // resumed with the comment, and the resume's line says how far the conversation shrank.
+    [Fact]
+    public async Task Resuming_with_a_comment_compacts_a_big_cold_session_first()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Big and cold", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        var saidFirst = false;
+        rig.Cli.Compact = (id, _) =>
+        {
+            saidFirst = rig.Task(taskId).Comments.Any(c => c.ByDeskbar && c.Markdown.StartsWith("The session's conversation is 300K tokens", StringComparison.Ordinal));
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "Deskbar: the user commented");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsSuccess);
+        Assert.True(saidFirst);
+        var compaction = Assert.Single(rig.Cli.Compactions);
+        Assert.Equal(["-p", "--resume", sessionId, "/compact", "--model", "sonnet"], compaction.Arguments);
+        var resume = Assert.Single(rig.Cli.Resumes);
+        Assert.Equal(["--bg", "--resume", sessionId, "Deskbar: the user commented"], resume.Arguments);
+        Assert.True(rig.Cli.Calls.IndexOf(compaction) < rig.Cli.Calls.IndexOf(resume));
+        Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown
+            == "Resumed with the message sent to it. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
+    }
+
+    // Small, or still warm: the comment wakes it at once, with no compaction and nothing extra said.
+    [Fact]
+    public async Task Resuming_with_a_comment_a_small_session_is_not_compacted()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, _) = rig.Dead("Small", transcript: false);
+        BigTranscript(rig, rig.Task(taskId).Sessions.Single().Id, 80_000, Origin - TimeSpan.FromHours(3));
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsSuccess);
+        Assert.Empty(rig.Cli.Compactions);
+        Assert.Single(rig.Cli.Resumes);
+        Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.Contains("compacted", StringComparison.Ordinal));
+    }
+
+    // Brought back (VS Code, a click elsewhere) while it was being compacted: not resumed, which would start a copy. The
+    // call fails, so the caller keeps the comment in the session's inbox, and no ResumeFailed question is asked.
+    [Fact]
+    public async Task Resuming_with_a_comment_a_session_listed_again_after_its_compaction_is_not_resumed()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Opened during compaction", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.Compact = (id, folder) =>
+        {
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "opened in VS Code"));
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsFailure);
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Empty(rig.Cli.Resumes);
+        Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.StartsWith("Could not resume", StringComparison.Ordinal));
+    }
+
+    // A compaction that fails or times out does not cost the comment its wake: the session is resumed with it as before.
+    [Fact]
+    public async Task Resuming_with_a_comment_after_a_failed_compaction_still_hands_it_the_comment()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Compaction fails", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        rig.Cli.Compact = (_, _) => Result.Failure<string>("claude timed out after 300 s and was ended.");
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsSuccess);
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Equal(["--bg", "--resume", sessionId, "hello"], Assert.Single(rig.Cli.Resumes).Arguments);
+        Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown == "Resumed with the message sent to it.");
     }
 
     [Fact]
