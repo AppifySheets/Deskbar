@@ -191,3 +191,51 @@ reserve: the selection and cost rule in Core with tests (warm, cold, model chang
 the copy follow-up, the bar text, Manage box and pipe commands, and one live check in
 `docs/superpowers/notes/manual-test-script.md`: hold a small session with the pace at 0, watch two rounds read the
 cache in the trace.
+
+## The build comes first, the pace takes over later (2026-11-29)
+
+Petre, on task 2da30d5d at 10:33: "i want that solved, including keeping the cache asap". So keep-warm is built now, on
+what main already has, instead of after pacing steps 3 and 4. Where this section and the sections above disagree, this
+one is what is built; the pace takes over the budget when it lands.
+
+What is on main to build on: the usage meter of pacing step 1 (`UsageMeter`, read every minute), the cap and its
+queues in `ClaudeSessions` (queued starts, queued resumes, held wakes, inbox deliveries held at the cap), and the
+per-session calls `UsageReader` parses from transcripts.
+
+### Which sessions, for now
+
+1. A session whose task asked Petre something (`task ask`) less than 3 hours ago and still waits on him, the task not
+   done. Measured from tasks.json since 15 November (the 64% task's session): of 653 asks, 298 drew a comment from
+   Petre, 191 within the hour (already warm, free), 37 in one to three hours, 55 in three to twelve, 15 later. A 3-hour
+   window costs about 3 points of the five-hour window a day and saves about 8; a 12-hour one costs more than it saves.
+   Done tasks stay out: 544 stopped at done and only 3 drew a comment more than an hour later.
+2. A session with work the cap holds for it: a queued resume, a queued wake or a held delivery.
+
+Both still need a warm cache now (last call under 55 minutes ago, on the 1-hour lifetime) and the cost rule below.
+The manager waits for the pace's hold; its cold side is compacted by task a9ca4329.
+
+### Cost in meter points, not dollars
+
+The meter fit on task 2da30d5d: about 9.7% of the five-hour window per million tokens written to the cache, with reads
+near zero. So a round costs what it writes and a cold reload what it rewrites:
+
+```
+round%  = written by one keep-warm call * 9.7 per million   (15K the first time, then what the trace measured, 2K until then)
+reload% = context * 9.7 per million
+keep warm while rounds left * round% < reload%
+```
+
+A 300K session's reload is about 2.9 points; a round about 0.15 the first time and 0.02 after.
+
+### The budget, for now
+
+In place of the pace's `left`: keep-warm writes at most a fixed 5 points per five-hour window (the meter's window,
+counted from Deskbar's own estimate of each call), and none while the meter reads 97% or more, or the window is
+already limited (a call then is refused and the cache goes cold anyway).
+
+### Mechanics, unchanged from above
+
+The marked message; hooks that add no context and deliver nothing on that turn; no slot, not counted as running; no
+change to the task's status line, waiting state, question or stalled-ask clock; `claude stop` after a resumed session
+replies; a copy claimed as `NoteCopy` does. A session still alive and idle with Deskbar's waiter gets the keep-warm
+message the way a comment reaches it, not a second `--resume`, which would fork it.
