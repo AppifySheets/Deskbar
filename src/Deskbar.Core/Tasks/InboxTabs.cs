@@ -76,7 +76,11 @@ public enum InboxTab { NeedsYou, Claude, Notes, All }
 // is reached. Its session has no process and runs nothing, yet it used to sit among the working and idle lines, so the
 // Claude tab looked as if more sessions ran than the cap allows. It sits below Idle and above the usage limit: it runs by
 // itself as soon as a slot frees, while a limit stop waits for the reset.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, Finished, WorkingNow, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
+// Replied (task 1500626c, "when the last message is mine, remove from questions"): a question Petre has answered, his
+// reply the last word since it was asked (RepliedTasks.LastWordIsYours). It is Claude's turn, so it leaves Needs you for
+// the top of the Claude tab, where the line he just dealt with is easy to find again. Its status stays Waiting on you
+// until the session settles the question (Ruling 49); a new ask or the session's comment brings it back to Questions.
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, Finished, Replied, WorkingNow, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -142,7 +146,7 @@ public static class InboxTabs
     public static InboxTab TabOf(InboxSection section) => section switch
     {
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Deploys or InboxSection.Finished => InboxTab.NeedsYou,
-        InboxSection.WorkingNow or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit => InboxTab.Claude,
+        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit => InboxTab.Claude,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
@@ -160,6 +164,7 @@ public static class InboxTabs
         InboxSection.WentQuiet => ("Went quiet", "no update for a while"),
         InboxSection.Deploys => ("To deploy", "merged, not running yet"),
         InboxSection.Finished => ("Finished", "check, then close"),
+        InboxSection.Replied => ("Your reply", "Claude's turn"),
         InboxSection.WorkingNow => ("Working now", ""),
         InboxSection.Idle => ("Idle", "finished a turn, asked nothing"),
         InboxSection.WaitingForSlot => ("Waiting for a slot", "starts when one frees"),
@@ -193,17 +198,19 @@ public static class InboxTabs
     /// <param name="waitsForSlot">Whether the task's resume or start waits for a free slot under the cap (task f9b7a6cc).</param>
     /// <param name="ownKinds">The List group each task was in before TaskViews.UnderParents moved it under its parent: a
     /// line in the Pinned section counts in the tab of that group, not its parent's (task c3cceeb0).</param>
+    /// <param name="replied">Whether a waiting task's last word is Petre's reply (task 1500626c,
+    /// RepliedTasks.LastWordIsYours); none leaves every question among the questions.</param>
     public static InboxView Split(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, TaskBoard board,
         Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, bool tabbed = true,
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
-        IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null)
+        IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null)
     {
         // The tab a line under a pinned parent counts in: the one its own state gives it, from the group it was in before it
         // was moved (a working subtask counts under Claude, though drawn under its pinned parent). Elsewhere a line under
         // its parent counts with the parent's block, as before.
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
-                ? TabOf(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark))
+                ? TabOf(ForReply(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark))
                 : TabOf(own);
         var lines = new List<InboxLine>();
         foreach (var group in listed)
@@ -217,10 +224,10 @@ public static class InboxTabs
                 // A line drawn under its parent goes where its parent went; a parent (or a line with no parent above it in
                 // this group, which only a hand-edited file could make) is placed by its own state.
                 var under = nested.Contains(task.Id) && lines.Count > 0 && section != InboxSection.Matches;
-                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked);
+                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, replied);
                 if (!under)
                 {
-                    own = ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark);
+                    own = ForReply(ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark);
                     section = PinnedOnTop(task, own) ? InboxSection.Pinned : own;
                 }
                 lines.Add(new InboxLine(task.Id, under ? TabUnder(task, section, own, mark) : TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
@@ -267,6 +274,13 @@ public static class InboxTabs
     static InboxSection ForDeploy(InboxSection section, InboxMark mark) =>
         section == InboxSection.Questions && mark == InboxMark.WaitsForDeploy ? InboxSection.Deploys : section;
 
+    // A question Petre has replied to leaves Questions for the Claude tab's Replied section (task 1500626c, see the
+    // section's comment). Asked of the mark, as ForDeploy is, so the section and the mark MarkOf gives a replied question
+    // (working or idle, never the "?" bubble) cannot disagree. Only a question moves: a deploy wait he commented on stays
+    // under To deploy, since the deploy is still his, and a permission question still holds Claude mid-step.
+    static InboxSection ForReply(InboxSection section, InboxMark mark) =>
+        section == InboxSection.Questions && mark is InboxMark.Working or InboxMark.Idle ? InboxSection.Replied : section;
+
     // Handed back to the user because its session went quiet, and still the user's (any change of assignee or status
     // clears the mark; TaskBoard.Change).
     static bool HandedBack(TaskItem task) => task.HandedBack.HasValue && task.Assignee.IsMe && task.IsOpen;
@@ -283,8 +297,12 @@ public static class InboxTabs
     // `unchecked` (task 485ba96b): the delivery is DeliveryStage.Unchecked, its session cannot check the deploy. Asked of
     // the delivery rather than read from TaskItem.DeployUnknown (review finding): the field stands while a pull request
     // is still open or not asked about yet, and the mark must agree with the chip and the tick, which follow the stage.
+    // `replied` (task 1500626c): his reply is the last word on the question, so the line shows Claude's turn, working or
+    // idle as its sessions are, not the "?" bubble. Below the deploy wait: a merged change waiting for his deploy is still
+    // his step whatever he wrote. Above the merge glyph: "merge it after you fix X" is a reply for Claude to act on.
     public static InboxMark MarkOf(TaskItem task, Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null,
-        Func<TaskItem, bool>? hollow = null, Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null) =>
+        Func<TaskItem, bool>? hollow = null, Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null,
+        Func<TaskItem, bool>? replied = null) =>
         task.Status == TaskStatus.Closed ? InboxMark.Closed
         : task.IsSnoozed ? InboxMark.Snoozed
         : asksPermission?.Invoke(task) == true ? InboxMark.AsksPermission
@@ -295,6 +313,8 @@ public static class InboxTabs
             // A deploy its session already said it cannot check (task 485ba96b) is not waiting for his deploy: a plain
             // question asked after it stays a question.
             : DeployWait.Waits(task.Status, hollow?.Invoke(task) == true && @unchecked?.Invoke(task) != true, task.QuestionOptions.Count, task.AwaitsDeploy) ? InboxMark.WaitsForDeploy
+            // TaskViews.AtWork leaves a waiting task out, so a live session is asked for here directly.
+            : replied?.Invoke(task) == true ? task.Sessions.Any(s => s.IsLive) && (busy?.Invoke(task) ?? true) ? InboxMark.Working : InboxMark.Idle
             // A question that only asks for a merge (task b99e5596): the merge glyph, not the "?" bubble.
             : AskedPullRequests.AsksMerge(task) ? InboxMark.ReadyToMerge
             : InboxMark.Asks

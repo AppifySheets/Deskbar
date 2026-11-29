@@ -684,6 +684,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // that has gone keeps its entry, which costs a time per session until Deskbar restarts.
     ImmutableDictionary<string, DateTimeOffset> prompted = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
+    /// <summary>
+    /// When each session last had a prompt of Petre's submitted, by session id: the tasks panel reads it to tell a question
+    /// whose last word is his reply typed in the terminal (task 1500626c, RepliedTasks.LastWordIsYours).
+    /// </summary>
+    public ImmutableDictionary<string, DateTimeOffset> PromptTimes => prompted;
+
     /// <summary>A prompt was submitted in this session (RemoteControl.Prompted): remembered for RepliedTasks.</summary>
     public void Prompted(string sessionId)
     {

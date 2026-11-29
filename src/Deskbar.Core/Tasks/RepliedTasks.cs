@@ -84,6 +84,40 @@ public static class RepliedTasks
         task.Comments.Any(c => c.SessionId.HasNoValue && c.At > since)
         || task.Sessions.Any(s => s.IsLive && prompted.TryGetValue(s.Id, out var at) && at > since);
 
+    // THE LAST WORD IS PETRE'S (task 1500626c, "when the last message is mine, remove from questions"). Task e7c8fe57 moved
+    // a question he had replied to down to the bottom of the questions; he wanted it out of them altogether, since a
+    // question he has answered is Claude's turn, not his. The Inbox (InboxTabs.Split) reads this to draw such a task under
+    // the Claude tab's "Your reply" section instead of among the questions in Needs you. Nothing is stored and no status
+    // changes: the task still waits on him until its session settles the question (Ruling 49), and SetAside above still
+    // takes it out of the waiting block once the session works on the reply. This only decides where the Inbox draws it
+    // in between, so it can never lose a question: a new ask (WaitingSince moves, see AskedAt) or a comment from the
+    // session after his reply makes the session's the last word, and the line goes back to the questions.
+    //
+    // His words are his own comments (no author: not a session's, Deskbar's or the manager's) and his prompts in one of the
+    // task's live sessions (TaskService.PromptTimes, the same as SetAside reads). The session's words are its comments.
+    // Deskbar's lines ("Stopped on the usage limit", "Resumed") and the manager's nudges are neither, so they leave the
+    // last word where it was. A task Deskbar gave up restarting (SessionKeeper.GivenUp) is left a question: no session
+    // will pick his reply up, so it stays his to deal with.
+    /// <summary>
+    /// Whether a task waiting on Petre has his reply as the last word since its question was asked: his comment or his
+    /// prompt in one of its live sessions, with no comment from a session after it.
+    /// </summary>
+    /// <param name="prompted">When each session last had a prompt submitted, by session id (TaskService.PromptTimes).</param>
+    public static bool LastWordIsYours(TaskItem task, ImmutableDictionary<string, DateTimeOffset> prompted)
+    {
+        if (task is not { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true } || SessionKeeper.GivenUp(task))
+            return false;
+        var since = AskedAt(task);
+        // His latest word after the ask: a comment of his own, or a prompt in a live session of the task.
+        var prompts = task.Sessions.Where(s => s.IsLive)
+            .Select(s => prompted.TryGetValue(s.Id, out var at) ? at : DateTimeOffset.MinValue);
+        var yours = task.Comments.Where(c => c.SessionId.HasNoValue).Select(c => c.At).Concat(prompts)
+            .Where(at => at > since).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        // The session's latest comment (Deskbar's and the manager's are not the session talking).
+        var sessions = task.Comments.Where(c => c.BySession).Select(c => c.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        return yours > since && yours >= sessions;
+    }
+
     /// <summary>
     /// How Deskbar's set-aside line opens. TaskComment.IsSetAsideNote finds the line by it, so TaskBoard can fold it once
     /// the question it reports on is settled or back on the line.
