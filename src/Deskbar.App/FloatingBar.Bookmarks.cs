@@ -10,6 +10,7 @@ using System.Windows.Threading;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Bookmarks;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Rehydration;
 using Deskbar.Windows.Shell;
 
 namespace Deskbar.App;
@@ -109,6 +110,40 @@ public partial class FloatingBar
     // whole rebuild (BookmarkOpener.ShowingNow), not one per row. With no opener every bookmark shows.
     Func<Workspace, IReadOnlyList<Bookmark>> ShowingBookmarks() =>
         BookmarkOpener?.ShowingNow() ?? (workspace => workspace.Bookmarks);
+
+    // Every rebuild, from PaintPins: each open window of a packaged App bookmark's app (by its app id, read off the UI
+    // thread in AskAppIds, or its package folder), whose own icon the bar has read, hands that icon to the chips' pictures (BookmarkIcons.Learn
+    // has why). Dictionary lookups only, no Win32 call. While the app runs its chip is hidden (BookmarkRunning), so a
+    // changed picture shows the next time the chip does; a redraw is asked only if a chip of that app is on a row now
+    // anyway (a second app id on the same window, say), and Learn changes a picture at most once per app per run, so
+    // this cannot loop.
+    void TeachAppChips(IReadOnlyList<WindowInfo> windows)
+    {
+        // PACKAGED apps only (a package family in the app id): that is where the shell's picture, the package logo, and
+        // the window's own icon can disagree. An unpackaged app's window may draw a per-document icon instead (File
+        // Explorer shows the folder it is in), which would teach the chip whatever folder was open first, so every other
+        // App bookmark keeps the shell's picture.
+        var apps = manager.State.Workspaces.SelectMany(w => w.Bookmarks)
+            .Where(b => b.Kind == BookmarkKind.App && PackagedPaths.FamilyOfAppId(b.Target) is not null)
+            .Select(b => b.Target)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (apps.Count == 0) return;
+        // A window is the app's by the same test that hides its chip (BookmarkRunning.IsAppWindow): its app id, or, for a
+        // window that carries none (new Teams), its exe inside the app's package folder.
+        var changed = windows
+            .Select(w => (Window: w, Icon: IconCache.OwnIconOf(w.Handle, w.ProcessPath)))
+            .Where(x => x.Icon is not null)
+            .SelectMany(x => apps.Where(app => BookmarkRunning.IsAppWindow(app, x.Window, AppIdOf(x.Window))).Select(app => (Id: app, x.Icon)))
+            .ToList()
+            .Where(x => BookmarkIcons.Learn(x.Id, x.Icon!))
+            .Select(x => x.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (changed.Count == 0) return;
+        var showing = ShowingBookmarks();
+        if (manager.State.Workspaces.Any(w => showing(w).Any(b => b.Kind == BookmarkKind.App && changed.Contains(b.Target))))
+            Dispatcher.BeginInvoke(() => Rebuild());
+    }
 
     // The lane key that means "the first lane", whatever its rank (LineOf). For a titled row's chip lines.
     const int FirstChipLane = int.MinValue;
@@ -452,6 +487,8 @@ sealed class BookmarkIcons
 {
     readonly FaviconStore? store;
     readonly FaviconFetcher? fetcher;
+    // The pictures App chips learnt from their apps' windows (Learn), kept across restarts. Null: learnt for the run only.
+    readonly AppIconStore? appStore;
     readonly Action<Action> toUi;
     readonly Func<string, Maybe<PinImage>> appImage;
     readonly Func<DateTime> now;
@@ -471,16 +508,23 @@ sealed class BookmarkIcons
     // App ids being asked on a pool thread now, and those whose last answer was a miss, with when to ask again.
     readonly HashSet<string> appsAsking = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, DateTime> appMissUntil = new(StringComparer.OrdinalIgnoreCase);
+    // App ids whose picture in `apps` is their window's own icon (learnt now or read from appStore): a late shell answer
+    // never replaces it. App ids whose stored picture was looked for this run. App ids a window has taught this run,
+    // which are not taught again until a restart (see Learn).
+    readonly HashSet<string> fromWindow = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> appStoreRead = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> learnt = new(StringComparer.OrdinalIgnoreCase);
 
     // `toUi` posts work to the UI thread: the dispatcher of the thread that made this object, unless a test says
     // otherwise. With no store and no fetcher, links keep their letter tiles and nothing touches disk or network.
     // `appImage` is the shell's app icon lookup (IconCache.Shell at 48 px, as for a pin) and `now` the clock for the
     // miss retry; both are seams for the tests.
     internal BookmarkIcons(FaviconStore? store = null, FaviconFetcher? fetcher = null, Action<Action>? toUi = null,
-        Func<string, Maybe<PinImage>>? appImage = null, Func<DateTime>? now = null)
+        Func<string, Maybe<PinImage>>? appImage = null, Func<DateTime>? now = null, AppIconStore? appStore = null)
     {
         this.store = store;
         this.fetcher = fetcher;
+        this.appStore = appStore;
         var dispatcher = Dispatcher.CurrentDispatcher;
         this.toUi = toUi ?? (work => dispatcher.BeginInvoke(work));
         this.appImage = appImage ?? (id => IconCache.Shell.ImageOfApp(id, 48));
@@ -500,10 +544,13 @@ sealed class BookmarkIcons
             _ => LinkIcon(bookmark, arrived),
         }) ?? Tile(bookmark);
 
-    // Known, or asked once on a pool thread; meanwhile (and after a miss, for AppMissRetry) the letter tile stands.
+    // Known, or the picture a window of the app taught an earlier run (appStore), or asked once on a pool thread;
+    // meanwhile (and after a miss, for AppMissRetry) the letter tile stands. The window's picture comes first because
+    // it is what the row shows while the app runs (Learn has the why).
     ImageSource? AppIcon(string appId, Action arrived)
     {
         if (apps.TryGetValue(appId, out var known)) return known;
+        if (StoredFromWindow(appId) is { } stored) return stored;
         if (appsAsking.Contains(appId) || (appMissUntil.TryGetValue(appId, out var until) && until > now())) return null;
 
         appsAsking.Add(appId);
@@ -527,8 +574,98 @@ sealed class BookmarkIcons
             return;
         }
         appMissUntil.Remove(appId);
+        // A window taught the chip its picture while the shell was being asked: that one stands (Learn).
+        if (fromWindow.Contains(appId)) return;
         apps[appId] = IconCache.ToImageSource(image.Value);
         arrived();
+    }
+
+    // THE CHIP LOOKS LIKE ITS APP'S WINDOW (task 99f335a6, Petre: "whatsapp icon changes radically for the bookmark").
+    // An App chip's picture comes from the shell, which draws the app's package logo, and a packaged app may draw its
+    // window with a different icon: WhatsApp's package holds only the green tile, at every size, plated and unplated,
+    // while its window sets Assets\logo.ico, the green outline on a clear background (measured 2026-11-29 on
+    // WhatsAppDesktop 2.2645.101.0). The chip hides while the app runs and its window takes the place, so the picture
+    // flipped from tile to outline and back each time WhatsApp was opened or closed.
+    //
+    // So the bar hands each App bookmark the icon its app's window drew ITSELF (IconCache.OwnIconOf; never a store
+    // app's shell answer, which is already the chip's picture, and never the exe icon a silent window is left with),
+    // and from then on the chip draws that, the same pixels as the window. It is kept in appStore, so after a restart
+    // the chip shows it before the app has run, instead of the tile again until the app is opened.
+    //
+    // ONCE PER APP PER RUN, the first own icon seen. An app whose windows draw different icons (one per document, or an
+    // unread badge baked into the icon) would otherwise flip the chip, and write the file, on every rebuild. The file is
+    // written only when the picture differs from the stored one, so a restart with the app open writes nothing.
+    //
+    // Answers whether the chip's picture changed, so the caller can redraw a chip that is showing. UI thread only.
+    internal bool Learn(string appId, ImageSource windowIcon)
+    {
+        // A picture that cannot be read or is blank is not an answer, and does not use up the app's one learn this run
+        // ("never cache a failure that can succeed later"): the next rebuild offers the window's icon again.
+        if (windowIcon is not BitmapSource bitmap || learnt.Contains(appId)) return false;
+        var print = IconCache.Fingerprint(bitmap);
+        if (print is null || IconCache.IsBlank(bitmap)) return false;
+        learnt.Add(appId);
+        var before = apps.TryGetValue(appId, out var current) ? current : StoredFromWindow(appId);
+        if (fromWindow.Contains(appId) && before is BitmapSource known && IconCache.Fingerprint(known) == print) return false;
+
+        apps[appId] = bitmap;
+        fromWindow.Add(appId);
+        appMissUntil.Remove(appId);
+        // A failed save costs only the tile showing again after the next restart, until the app is opened; traced, not
+        // reported, as a favicon's is.
+        Encode(bitmap).Bind(png => appStore?.Save(appId, png) ?? Result.Success())
+            .TapError(error => { if (ClickTrace.On) ClickTrace.Write($"bookmark app icon {appId}: {error}"); });
+        if (ClickTrace.On) ClickTrace.Write($"bookmark app icon {appId}: learnt from its window, print={print}");
+        return true;
+    }
+
+    // The picture a window taught an earlier run, read from appStore once a run. It came from this machine's own
+    // windows, so it is decoded as it is: no DarkArtwork (the window draws its icon without it) and no LightPlate.
+    ImageSource? StoredFromWindow(string appId)
+    {
+        if (appStore is null || !appStoreRead.Add(appId)) return null;
+        var decoded = appStore.Cached(appId).Bind(DecodeWindowIcon);
+        if (decoded.HasNoValue) return null;
+        apps[appId] = decoded.Value;
+        fromWindow.Add(appId);
+        return decoded.Value;
+    }
+
+    // As PNG, from its Bgra32 pixels: the format IconCache.Fingerprint hashes, so the picture read back has the same
+    // fingerprint as the window's and Learn sees it as unchanged.
+    static Result<byte[]> Encode(BitmapSource bitmap) =>
+        Result.Try(() =>
+        {
+            var bgra = bitmap.Format == PixelFormats.Bgra32 ? bitmap : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bgra));
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            return stream.ToArray();
+        }, e => $"Could not encode the icon: {e.Message}");
+
+    // A stored window icon. Bounded as a favicon is (Decode), since the file could have been replaced by hand, and frozen.
+    static Maybe<ImageSource> DecodeWindowIcon(byte[] png)
+    {
+        try
+        {
+            using var stream = new MemoryStream(png, writable: false);
+            var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.None);
+            var frame = decoder.Frames.FirstOrDefault(f => f.PixelWidth is > 0 and <= MaxFaviconPixels && f.PixelHeight is > 0 and <= MaxFaviconPixels);
+            if (frame is null) return Maybe<ImageSource>.None;
+            var bgra = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            var stride = frame.PixelWidth * 4;
+            var pixels = new byte[stride * frame.PixelHeight];
+            bgra.CopyPixels(pixels, stride, 0);
+            var image = BitmapSource.Create(frame.PixelWidth, frame.PixelHeight, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return Maybe<ImageSource>.None;
+        }
     }
 
     ImageSource? LinkIcon(Bookmark bookmark, Action arrived)

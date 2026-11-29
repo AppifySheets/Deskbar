@@ -1915,6 +1915,11 @@ BM22. Bookmark two Portainer instances (100.65.0.11 and 100.65.0.8) in one works
 BM23. Bookmark a Store app or a PWA, drag its chip to screen 2 and click it with the app closed: its window opens on
      screen 2, also when the app names its window a moment after showing it. Open the same app by hand ten seconds or more
      after the click: that window stays where it opens.
+BM24. (Task 99f335a6.) Bookmark the WhatsApp Store app in a workspace with WhatsApp closed: the chip may show the green
+     tile, the package's logo. Open WhatsApp, then close it: the chip now shows the green outline its window draws, the
+     same picture as the window's icon on the row, and the trace has a `bookmark app icon ... learnt from its window`
+     line. Restart Deskbar with WhatsApp closed: the chip shows the outline straight away, and
+     %APPDATA%\Deskbar\bookmark-icons holds `app_5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App.png`.
 
 ## Comments show whole
 
