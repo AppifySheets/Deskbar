@@ -17,7 +17,8 @@ namespace Deskbar.Core.Tasks;
 //     or close the task". So the session stays a candidate until the question is answered or settled (his comment, a
 //     merge that settles it, an answer button, `task answered`) or the task is Done or closed, each of which takes the
 //     task out of Waiting on you and so out of this list at once; and then, his addition, "let the sessions that are
-//     waiting for longer than 24 hours or so lapse" (AskLapse), whichever comes first.
+//     waiting for longer than 24 hours or so lapse", then, the same day, "48 hours instead of 24? maybe over the
+//     weekends?" (LapseOf: AskLapse after the ask, a lapse on a weekend moved to Monday noon), whichever comes first.
 //   * HELD: Deskbar holds work for it behind the cap on running sessions (a queued resume, a queued wake, a message held
 //     in its inbox).
 //
@@ -68,10 +69,31 @@ public static class KeepWarm
 
     /// <summary>
     /// How long after its ask a session is kept warm at most, answered or not. The user, 2026-11-29: "let the sessions that
-    /// are waiting for longer than 24 hours or so lapse". A session that lapsed is reloaded cold when he answers, and a big
-    /// one is compacted first by the resume's own rule (ResumeCompaction).
+    /// are waiting for longer than 24 hours or so lapse", then "48 hours instead of 24? maybe over the weekends?". A session
+    /// that lapsed is reloaded cold when he answers, and a big one is compacted first by the resume's own rule
+    /// (ResumeCompaction). The per-session cost limit in Worth still applies inside it, so a longer lapse only lets a
+    /// session that is cheap to keep stay warm longer.
     /// </summary>
-    public static readonly TimeSpan AskLapse = TimeSpan.FromHours(24);
+    public static readonly TimeSpan AskLapse = TimeSpan.FromHours(48);
+
+    /// <summary>The hour of Monday, local time, a lapse that falls on a weekend is moved to.</summary>
+    public const int MondayHour = 12;
+
+    /// <summary>
+    /// When an ask made at <paramref name="asked"/> lapses: AskLapse later, unless that lands on a Saturday or Sunday in
+    /// <paramref name="zone"/> (the machine's own, by default), when it is moved to the coming Monday at MondayHour. A
+    /// question asked on Friday evening is then still warm when the user is back on Monday morning; one asked on Tuesday
+    /// lapses on Thursday as usual.
+    /// </summary>
+    public static DateTimeOffset LapseOf(DateTimeOffset asked, TimeZoneInfo? zone = null)
+    {
+        var tz = zone ?? TimeZoneInfo.Local;
+        var lapse = TimeZoneInfo.ConvertTime(asked + AskLapse, tz);
+        var daysToMonday = lapse.DayOfWeek switch { DayOfWeek.Saturday => 2, DayOfWeek.Sunday => 1, _ => 0 };
+        if (daysToMonday == 0) return lapse;
+        var monday = lapse.Date.AddDays(daysToMonday).AddHours(MondayHour);
+        return new DateTimeOffset(monday, tz.GetUtcOffset(monday));
+    }
 
     /// <summary>How long a round may wait for its reply before Deskbar gives up on it (and stops a resumed session).</summary>
     public static readonly TimeSpan ReplyWithin = TimeSpan.FromMinutes(5);
@@ -114,12 +136,12 @@ public static class KeepWarm
     /// <param name="spentSince">The points its rounds have cost since the candidate's Since.</param>
     /// <param name="missed">Its last round missed the cache and no real turn came since.</param>
     public static Result<KeepWarmPlan> Judge(KeepWarmCandidate candidate, Maybe<UsageCall> last, TimeSpan cacheLife, Maybe<long> measured,
-        double spentSince, bool missed, DateTimeOffset now) =>
+        double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null) =>
         missed ? Result.Failure<KeepWarmPlan>("its last keep-warm missed the cache; it waits for its next real turn")
         : last.HasNoValue ? Result.Failure<KeepWarmPlan>("its transcript has no billed call")
         : cacheLife != ResumeCompaction.HourCache ? Result.Failure<KeepWarmPlan>("its cache is not the 1-hour kind")
         : now - last.Value.At >= WarmFor ? Result.Failure<KeepWarmPlan>($"its cache is cold, its last call was {(now - last.Value.At).TotalMinutes:0} minutes ago")
-        : candidate.Asked && now - candidate.Since >= AskLapse ? Result.Failure<KeepWarmPlan>($"it asked over {AskLapse.TotalHours:0} hours ago, so it lapses")
+        : candidate.Asked && now >= LapseOf(candidate.Since, zone) ? Result.Failure<KeepWarmPlan>($"its ask lapsed at {LapseOf(candidate.Since, zone):ddd HH:mm}")
         : Worth(candidate, last.Value, measured, spentSince);
 
     // The break-even (see the header): what the rounds cost since it began waiting, plus the next, within one reload.

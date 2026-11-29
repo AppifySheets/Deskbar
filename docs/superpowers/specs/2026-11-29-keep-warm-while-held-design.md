@@ -207,7 +207,8 @@ per-session calls `UsageReader` parses from transcripts.
 1. A session whose task has an open question (`task ask`, a dialog's question, a deploy hand-over): the task waits on
    Petre, not done or closed. It stays a candidate until the question is answered or settled (his comment, a merge
    that settles it, an answer button, `task answered`) or the task is done or closed, each of which takes it out at
-   once; and at most 24 clock hours after the ask (`KeepWarm.AskLapse`), whichever comes first.
+   once; and at most 48 clock hours after the ask, a lapse that falls on a Saturday or Sunday moved to Monday noon
+   (`KeepWarm.LapseOf`), whichever comes first.
 2. A session with work the cap holds for it: a queued resume, a queued wake or a held delivery, counted from when the
    hold began.
 
@@ -223,7 +224,8 @@ ten hours later, so a window in clock hours lets exactly those go cold. Then: "i
 the task". The 355 asks that drew no comment overstated how many go unanswered: the count saw comments only, while a
 merge, an answer button or closing the task answers a question too. So the 3-hour window went, and a session is kept
 until its question is settled, limited by its own cost (below). His last word on it, "let the sessions that are waiting
-for longer than 24 hours or so lapse", is the 24-hour stop. A session that lapses is reloaded cold when he answers; if
+for longer than 24 hours or so lapse", then "48 hours instead of 24? maybe over the weekends?", is the 48-hour stop
+with its weekend move. A session that lapses is reloaded cold when he answers; if
 it is big, the resume compacts it first (`ResumeCompaction`, task c14566d4). That holds for an idle background session
 with a live waiter too: `CommentWake.Plan` stops and resumes it with the message when `ClaudeSessions.CompactsFirst`
 says so (task 9368d342), so no stop at the lapse is needed. Only a session in a VS Code panel or a terminal keeps the
@@ -241,7 +243,7 @@ keep warm while (round% of its rounds since the ask, or since its hold began) + 
 ```
 
 A 300K session's reload is about 2.9 points; a round about 0.15 the first time and 0.02 after, so it could be kept for
-about 150 rounds, longer than the 24-hour lapse. A session under about 15K never pays for its first round. Once its
+about 150 rounds, longer than the 48-hour lapse. A session under about 15K never pays for its first round. Once its
 rounds would cost more than one reload, letting it go cold and reloading it once is cheaper.
 
 ### The budget, for now

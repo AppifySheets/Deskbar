@@ -30,7 +30,7 @@ public class KeepWarmTests
 
     static Result<KeepWarmPlan> Judge(KeepWarmCandidate candidate, Maybe<UsageCall> last, Maybe<long> measured = default,
         double spent = 0, bool missed = false, TimeSpan? life = null) =>
-        KeepWarm.Judge(candidate, last, life ?? ResumeCompaction.HourCache, measured, spent, missed, Now);
+        KeepWarm.Judge(candidate, last, life ?? ResumeCompaction.HourCache, measured, spent, missed, Now, TimeZoneInfo.Utc);
 
     // --- which sessions -------------------------------------------------------------------------------------------
 
@@ -154,10 +154,27 @@ public class KeepWarmTests
 
     // The user: "let the sessions that are waiting for longer than 24 hours or so lapse".
     [Fact]
-    public void An_ask_lapses_24_hours_after_it_was_asked()
+    public void An_ask_lapses_48_hours_after_it_was_asked_on_a_weekday()
     {
-        Assert.True(Judge(Candidate(since: Now - KeepWarm.AskLapse + TimeSpan.FromMinutes(1)), Call(20, 300_000), 2_000L).IsSuccess);
-        Assert.Contains("lapses", Judge(Candidate(since: Now - KeepWarm.AskLapse), Call(20, 300_000), 2_000L).Error);
+        // Tuesday noon: lapses Thursday noon.
+        var tuesday = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        Assert.Equal(tuesday.AddHours(48), KeepWarm.LapseOf(tuesday, TimeZoneInfo.Utc));
+        // Judged on Sunday noon (Now): an ask from Friday noon lapses Sunday noon, moved to Monday, so it is still kept.
+        Assert.True(Judge(Candidate(since: Now.AddDays(-2)), Call(20, 300_000), 2_000L).IsSuccess);
+        // One from Thursday 11:00 would lapse on Saturday, so it moves to Monday too: still kept.
+        Assert.True(Judge(Candidate(since: Now.AddDays(-3).AddHours(-1)), Call(20, 300_000), 2_000L).IsSuccess);
+        // One from Wednesday noon lapsed on Friday noon, a weekday: gone.
+        Assert.Contains("lapsed", Judge(Candidate(since: Now.AddDays(-4)), Call(20, 300_000), 2_000L).Error);
+    }
+
+    // The user, 2026-11-29: "maybe over the weekends?". A Friday-evening ask is still warm on Monday morning.
+    [Fact]
+    public void A_lapse_on_a_weekend_moves_to_monday_noon()
+    {
+        var fridayEvening = new DateTimeOffset(2026, 11, 27, 18, 0, 0, TimeSpan.Zero);
+        var mondayNoon = new DateTimeOffset(2026, 11, 30, KeepWarm.MondayHour, 0, 0, TimeSpan.Zero);
+        Assert.Equal(mondayNoon, KeepWarm.LapseOf(fridayEvening, TimeZoneInfo.Utc));
+        Assert.Equal(mondayNoon, KeepWarm.LapseOf(fridayEvening.AddHours(-30), TimeZoneInfo.Utc));
     }
 
     // Work held behind the cap has no such lapse: it is judged one round at a time while the hold lasts.
