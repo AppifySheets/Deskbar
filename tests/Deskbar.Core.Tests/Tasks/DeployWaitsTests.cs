@@ -35,9 +35,35 @@ public sealed class DeployWaitsTests
     static readonly IReadOnlySet<string> nobodyBusy = new HashSet<string>();
 
     static DeployWaitStep Step(TaskItem task, DateTimeOffset now, ImmutableDictionary<Guid, DateTimeOffset>? nudged = null,
-        IReadOnlySet<string>? busy = null, IReadOnlyDictionary<string, PullRequestArrival>? states = null, DateTimeOffset? since = null) =>
+        IReadOnlySet<string>? busy = null, IReadOnlyDictionary<string, PullRequestArrival>? states = null, DateTimeOffset? since = null,
+        IReadOnlySet<string>? limitHeld = null, bool atCap = false) =>
         DeployWaits.Step(new TaskBoard([task]), busy ?? nobodyBusy, states ?? merged, NotSelf, now, since ?? started,
-            nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty);
+            nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty, limitHeld, atCap);
+
+    // 2026-11-29, 13:50: two checks went out with 8 to 15 sessions running against a cap of 5, waited unread in the
+    // inboxes of sessions nothing resumed, and the next slots were skipped. At the cap the slot is held, not spent.
+    [Fact]
+    public void At_the_cap_no_check_goes_out_and_the_slot_is_taken_once_under_it()
+    {
+        var during = Step(Waiting(), asked.AddMinutes(16), atCap: true);
+        Assert.Empty(during.Nudge);
+        Assert.False(during.Nudged.ContainsKey(id1));
+        var after = Step(Waiting(), asked.AddMinutes(25), during.Nudged);
+        Assert.Equal([id1], after.Nudge);
+        Assert.Equal(asked.AddMinutes(15), after.Nudged[id1]);
+    }
+
+    // The same on a usage limit that has not reset: the check would only wait in the stopped session's inbox.
+    [Fact]
+    public void A_session_held_by_the_usage_limit_is_checked_after_the_reset()
+    {
+        var held = new HashSet<string> { "s1" };
+        var during = Step(Waiting(), asked.AddMinutes(16), limitHeld: held);
+        Assert.Empty(during.Nudge);
+        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(40), during.Nudged).Nudge);
+        // A held session of ANOTHER task holds nothing here.
+        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(16), limitHeld: new HashSet<string> { "other" }).Nudge);
+    }
 
     [Fact]
     public void The_schedule_backs_off_from_15_minutes_to_every_2_hours()

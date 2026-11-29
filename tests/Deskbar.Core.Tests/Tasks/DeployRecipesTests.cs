@@ -715,6 +715,26 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Equal(DeployRecipes.NoMatchReason, Assert.IsType<DeployRecipeState.Dropped>(watch.Task.DeployRecipe.Value.State).Reason);
     }
 
+    // The check with no recipe, through TaskService: at the cap (ClaudeSessions.AtCap, passed as holdAsks) it is held with
+    // the stalled ask, and the slot goes out on the first poll under the cap (DeployWaits' A SLOT IS HELD, 2026-11-29).
+    [Fact]
+    public void A_deploy_check_due_at_the_cap_goes_out_on_the_first_poll_under_it()
+    {
+        using var watch = new Watch();
+        var none = new HashSet<string>();
+        watch.Tasks.Stalled(none, none);
+        Assert.True(watch.Tasks.Ask(watch.Id, "Redeploy the portal stack", "s1", deploy: true).IsSuccess);
+        watch.Tasks.Arrived(Build, new Dictionary<string, PullRequestArrival> { [Portal.Key] = new(PullRequestState.Merged, false) });
+
+        watch.Clock.AdvanceBy(TimeSpan.FromMinutes(16).Ticks);
+        watch.Tasks.Stalled(none, none, holdAsks: true);
+        Assert.DoesNotContain($"deploy check {watch.Id}", watch.Wakes);
+
+        watch.Clock.AdvanceBy(TimeSpan.FromMinutes(5).Ticks);
+        watch.Tasks.Stalled(none, none);
+        Assert.Equal(1, watch.Wakes.Count(w => w == $"deploy check {watch.Id}"));
+    }
+
     // Another task's deploy report of the recipe's repository does not wake this task's session (no DeployNotice), and its
     // recipe is looked at on the next tick instead of five minutes later.
     [Fact]

@@ -968,7 +968,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Last, the waiting tasks whose question waits on a deploy (task 6a4104c0): their idle session is woken on
         // DeployWaits' schedule to check whether it runs yet. Read from the board as saved above; changes nothing on it.
         firstPoll ??= now();
-        var checks = DeployWaits.Step(step.Board, busy, arrivals, SelfChecked, now(), firstPoll.Value, deployChecked);
+        // Held at the cap and on a usage limit like the stalled ask above (DeployWaits' A SLOT IS HELD): a check now could
+        // only wait unread in a session nothing resumes.
+        var checks = DeployWaits.Step(step.Board, busy, arrivals, SelfChecked, now(), firstPoll.Value, deployChecked, limitHeld, holdAsks);
         deployChecked = checks.Nudged;
         checks.Nudge.ToList().ForEach(id =>
         {
