@@ -109,6 +109,16 @@ public partial class ManageWindow : Window
             var watch = claudeListProblem.Subscribe(ShowClaudeListProblem);
             Closed += (_, _) => watch.Dispose();
         }
+        // The cap on running task sessions can now change while Manage is open, from the bar's minus and plus (task
+        // c7e0f4d4) as well as from `claude-max-sessions`. The box follows the cap in force, so a later Apply never puts the
+        // old number back; but not while the box has focus, where the user may be typing a number of their own.
+        var capWatch = manager.StateChanged
+            .Subscribe(_ => Dispatcher.InvokeAsync(() =>
+            {
+                if (!ClaudeMaxSessionsBox.IsKeyboardFocusWithin)
+                    ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
+            }));
+        Closed += (_, _) => capWatch.Dispose();
     }
 
     void ShowClaudeListProblem(Maybe<string> problem)
