@@ -153,14 +153,20 @@ public static class UsageReckoning
     public static bool SameWindowAs(UsageWindow one, UsageWindow other) =>
         (one.ResetsAt - other.ResetsAt).Duration() <= SameWindow;
 
+    /// <summary>The furthest back the transcripts are ever read: a whole window and the burn's hour.</summary>
+    public static readonly TimeSpan MaxLookBack = Window + BurnSpan;
+
     /// <summary>
     /// How far back the transcripts are needed: the start of the latest reading's window, or an hour back for the burn,
-    /// whichever is earlier; five hours back while nothing was read.
+    /// whichever is earlier, but never more than MaxLookBack; five hours back while nothing was read. Past the reset the
+    /// window's start stays the mark, so its calls are kept for an hour after it (a reading of the new window usually
+    /// lands within a minute of the reset), and a reading from days ago (state.json after a long time away) does not
+    /// make the first sum read days of transcripts.
     /// </summary>
     public static DateTimeOffset LookBack(UsageWindow? fiveHour, DateTimeOffset now) =>
         fiveHour is null
             ? now - Window
-            : new[] { fiveHour.ResetBy(now) ? fiveHour.ResetsAt : fiveHour.ResetsAt - Window, now - BurnSpan }.Min();
+            : new[] { new[] { fiveHour.ResetsAt - Window, now - BurnSpan }.Min(), now - MaxLookBack }.Max();
 
     /// <summary>
     /// The rate the window's readings teach: units spent over its widest span of allowed readings at least LearnSpan and
@@ -188,32 +194,31 @@ public static class UsageReckoning
     /// The rate to reckon with: the window's own, else the one learned in the window before, else the default.
     /// </summary>
     public static ReckoningRate RateFor(IReadOnlyList<UsageWindow> readings, UsageLedger ledger, Maybe<ReckoningRate> before) =>
-        Learn(readings, ledger)
-            .Or(() => before.Map(rate => rate with { Source = "learned in the window before" }))
-            .GetValueOrDefault(Default);
+        RateFor(Learn(readings, ledger), before);
+
+    /// <summary>The same, given what the window taught (ClaudeSessions keeps it while its ledger covers the window).</summary>
+    public static ReckoningRate RateFor(Maybe<ReckoningRate> own, Maybe<ReckoningRate> before) =>
+        own.Or(() => before.Map(rate => rate with { Source = "learned in the window before" })).GetValueOrDefault(Default);
 
     /// <summary>
     /// The five-hour window's estimated share used at <paramref name="now"/>: the reading plus what was spent since, or
-    /// past its reset what was spent since the reset. None without a reading.
+    /// past its reset what was spent since the reset, at most a window back (the window after it began at its first
+    /// call, which may be hours later). None without a reading.
     /// </summary>
     public static Maybe<double> Percent(UsageWindow? fiveHour, ReckoningRate rate, UsageLedger ledger, DateTimeOffset now) =>
         fiveHour is null ? Maybe<double>.None
-        : fiveHour.ResetBy(now) ? PointsOf(ledger.Units(fiveHour.ResetsAt, now), rate)
+        : fiveHour.ResetBy(now) ? PointsOf(ledger.Units(new[] { fiveHour.ResetsAt, now - Window }.Max(), now), rate)
         : Points(fiveHour) + PointsOf(ledger.Units(fiveHour.ReadAt, now), rate);
 
     /// <summary>The busy samples of the last BurnSpan (older ones are no longer needed).</summary>
     public static IReadOnlyList<BusySample> Recent(IEnumerable<BusySample> samples, DateTimeOffset now) =>
         samples.Where(sample => now - sample.At <= BurnSpan).ToArray();
 
-    /// <summary>The whole estimate at <paramref name="now"/>.</summary>
-    /// <param name="readings">The five-hour readings of the latest reading's window, oldest first.</param>
-    /// <param name="before">The rate the window before taught, if any.</param>
+    /// <summary>The whole estimate at <paramref name="now"/>, at the rate given (RateFor).</summary>
     /// <param name="sessions">Each session's own calls, by session id.</param>
-    public static UsageEstimate Reckon(DateTimeOffset now, UsageWindow? fiveHour, IReadOnlyList<UsageWindow> readings,
-        Maybe<ReckoningRate> before, UsageLedger ledger, IReadOnlyList<BusySample> samples,
-        IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> sessions)
+    public static UsageEstimate Reckon(DateTimeOffset now, UsageWindow? fiveHour, ReckoningRate rate, UsageLedger ledger,
+        IReadOnlyList<BusySample> samples, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> sessions)
     {
-        var rate = RateFor(readings, ledger, before);
         var recent = Recent(samples, now);
         var span = recent.Count == 0 ? TimeSpan.Zero : now - recent.Min(sample => sample.At);
         var covered = span >= MinBusySpan;
