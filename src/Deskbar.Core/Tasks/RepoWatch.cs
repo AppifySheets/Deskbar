@@ -432,7 +432,15 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 public sealed record RunFacts(string Name, string Url, bool Finished, string Conclusion);
 
 /// <summary>A message for the session of a task; Deskbar's watch sent it, so it leaves no line in the task's thread.</summary>
-public sealed record WatchNudge(Guid TaskId, string Text);
+public sealed record WatchNudge(Guid TaskId, string Text)
+{
+    /// <summary>
+    /// What the wake ledger records for the turn it starts (WakeLedger, Deskbar task ec5efb52). The watch's own news, a
+    /// settled deploy question and a folded-in duplicate are all watch-nudge; the keeper's "carry on" after the usage limit
+    /// rides this road too and says limit-resume, so the ledger can tell a burst of those apart.
+    /// </summary>
+    public WakeReason Reason { get; init; } = WakeReason.WatchNudge;
+}
 
 /// <summary>
 /// A merge Deskbar saw happen (the pull request was Open, then Merged) and now follows: until every workflow run on

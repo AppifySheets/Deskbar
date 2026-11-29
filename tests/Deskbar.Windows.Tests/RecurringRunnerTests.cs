@@ -205,7 +205,7 @@ public sealed class RecurringRunnerTests : IDisposable
         var live = new ReplaySubject<IReadOnlyCollection<ClaudeAgent>>(1);
         live.OnNext([]);
         return new CommentWaker(tasks, () => enabled, live, _ => true, _ => false, new CommentInbox(inboxFolder, () => now),
-            (_, _, _, _) => System.Threading.Tasks.Task.FromResult(Result.Success()), _ => System.Threading.Tasks.Task.FromResult(Result.Success()),
+            (_, _, _, _, _) => System.Threading.Tasks.Task.FromResult(Result.Success()), _ => System.Threading.Tasks.Task.FromResult(Result.Success()),
             startRun: runner.RunNow);
     }
 }

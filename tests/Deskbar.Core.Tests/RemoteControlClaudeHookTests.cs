@@ -616,6 +616,25 @@ public class RemoteControlClaudeHookTests
         Assert.Equal(SessionBriefing.ParkedNudge, Json(output).GetProperty("reason").GetString());
     }
 
+    // The wake ledger (WakeLedger, Deskbar task ec5efb52): the parked nudge is recorded for the session and its task,
+    // whichever road it took; an ordinary Stop that nudges nothing records nothing.
+    [Fact]
+    public void A_parked_nudge_is_recorded_in_the_wake_ledger()
+    {
+        var manager = WithTask();
+        var wakes = new List<WakeEntry>();
+        var control = new RemoteControl(manager, tasks: tasks, longPath: LongPath, recordWake: wakes.Add);
+        string Stop(string extra = "") => control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo,
+            "--json", HookOf("Stop", "s1", null, extra)]).Output;
+
+        Assert.Equal("block", Json(Stop()).GetProperty("decision").GetString());
+        Stop(",\"stop_hook_active\":true");
+
+        var entry = Assert.Single(wakes);
+        Assert.Equal(("s1", WakeReason.Parked), (entry.SessionId, entry.Reason));
+        Assert.Equal(tasks.Board.TaskOf("s1").Map(t => t.Id), entry.TaskId);
+    }
+
     [Fact]
     public void Stop_after_a_nudge_lets_the_session_stop() =>
         Assert.Equal("", Hooked(WithTask(), "Stop", extra: ",\"stop_hook_active\":true"));

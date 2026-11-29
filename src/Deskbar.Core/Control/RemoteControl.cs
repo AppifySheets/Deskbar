@@ -104,7 +104,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     PermissionDesk? permissions = null,
     // `report` (RemoteControl.Report.cs, task c28ed674): opens "Report a problem…" with the text filled in and sends it,
     // answering the report's id. The window and the network are the app's business; left null, `report` refuses.
-    Func<string, Result<string>>? fileReport = null)
+    Func<string, Result<string>>? fileReport = null,
+    // THE WAKE LEDGER (WakeLog in the app; Deskbar task ec5efb52, section 1 of
+    // docs/superpowers/specs/2026-11-29-usage-watch-design.md): a Stop's nudge (set-aside or parked, Nudge in
+    // RemoteControl.ClaudeHook.cs) is recorded here once it was sent. Left null, nothing is recorded.
+    Action<WakeEntry>? recordWake = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.

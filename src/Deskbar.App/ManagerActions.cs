@@ -90,6 +90,14 @@ public sealed class ManagerActions : IDisposable
     readonly TaskService? tasks;
     readonly CommentInbox? inbox;
 
+    // THE WAKE LEDGER (WakeLog in the App; Deskbar task ec5efb52, section 1 of
+    // docs/superpowers/specs/2026-11-29-usage-watch-design.md). The manager has no task, so its entries carry none: an
+    // event wake (Wake) records manager-wake and a message sent from its page (Deliver) records user-message, each
+    // stamped when it was issued and written only once it reached the manager. A click that starts the manager records
+    // user-start and one that resumes it with its prompt records user-open (Take, Issued); attaching to a running one
+    // starts no turn and records nothing. Left out (tests), nothing is recorded.
+    readonly Action<WakeEntry> recordWake;
+
     // The manager's folder (ManagerSession.FolderIn the state dir), and the shim's full path with forward slashes: the
     // allow rule and the briefing must name exactly what the manager runs, and Git Bash wants forward slashes (probes).
     // A path with a space is its short form, or quoted (ShimCommand).
@@ -145,8 +153,10 @@ public sealed class ManagerActions : IDisposable
     /// <param name="shortPath">The 8.3 short form of a path (ShortPath.Of), for a shim path with a space (ShimCommand).</param>
     public ManagerActions(WorkspaceManager manager, ClaudeSessions sessions, ClaudeTaskActions actions, string stateDir, string shimPath,
         IScheduler scheduler, Func<DateOnly>? today = null, Action<string>? trace = null, Func<string, string>? longPath = null,
-        Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null)
+        Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
+        Action<WakeEntry>? recordWake = null)
     {
+        this.recordWake = recordWake ?? (_ => { });
         this.tasks = tasks;
         this.inbox = inbox;
         // The event wakes' tick: every emission of the sessions poll, brought onto `scheduler` (Tick touches the state).
@@ -298,6 +308,8 @@ public sealed class ManagerActions : IDisposable
     {
         pending = delivering = true;
         var day = today();
+        // For the wake ledger: when the message was issued, before any list read, stop or start it waits on.
+        var issued = scheduler.Now;
         sending.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(listed => listed.Match(
                 list => Road(ManagerSession.Next(Maybe.From(manager.State.Manager), day, list, TranscriptExists,
@@ -308,6 +320,10 @@ public sealed class ManagerActions : IDisposable
             .Subscribe(sent =>
             {
                 pending = delivering = false;
+                // Recorded against today's manager as it stands now: for a new manager started with the message, the
+                // session that start made.
+                if (sent.IsSuccess && manager.State.Manager is { } reached)
+                    recordWake(new WakeEntry(issued, reached.SessionId, Maybe<Guid>.None, WakeReason.UserMessage));
                 sent.TapError(Failed);
                 Settled();
             });
@@ -371,11 +387,23 @@ public sealed class ManagerActions : IDisposable
         // A manager in the folder whose id was never stored (its start was not listed in time): today's from now on.
         ManagerStep.Claim claim => Observable.Return(Result.Success(claim.Agent))
             .Do(_ => manager.SetManagerSession(new ManagerRecord(claim.Agent.SessionId, day, scheduler.Now))),
-        ManagerStep.Resume resume => Briefed(_ => OnScheduler(() =>
-            ResumeRetiringWaiter(resume.SessionId, ManagerSession.ClickResumeArguments(resume.SessionId)))),
-        ManagerStep.StartNew start => StopFirst(start.StopFirst).SelectMany(_ => Started(day)),
+        // The click's resume carries a prompt (ClickResumeArguments' ResumedMessage), so it runs a turn: user-open.
+        ManagerStep.Resume resume => Issued(WakeReason.UserOpen, () => Briefed(_ => OnScheduler(() =>
+            ResumeRetiringWaiter(resume.SessionId, ManagerSession.ClickResumeArguments(resume.SessionId))))),
+        // The click's start runs the overview as its first turn: user-start. Recorded here, not in Started, because a
+        // page message's start (Deliver) goes through Started too and records user-message.
+        ManagerStep.StartNew start => Issued(WakeReason.UserStart, () => StopFirst(start.StopFirst).SelectMany(_ => Started(day))),
         _ => Observable.Return(Result.Failure<ClaudeAgent>($"Unknown manager step {step}")),
     };
+
+    // One of the click's own wakes (Take), with its wake ledger entry: stamped as the step is issued, before the briefing,
+    // stop or CLI call it waits on, and written under the session it reached once it did.
+    IObservable<Result<ClaudeAgent>> Issued(WakeReason reason, Func<IObservable<Result<ClaudeAgent>>> step) =>
+        Observable.Defer(() =>
+        {
+            var issued = scheduler.Now;
+            return step().Do(reached => reached.Tap(agent => recordWake(new WakeEntry(issued, agent.SessionId, Maybe<Guid>.None, reason))));
+        });
 
     // A new manager: the briefing written, `claude --bg` with the measured flags, and once it is listed, its full id stored
     // with the day of the click, so the next click that day attaches or resumes it rather than starting another.
@@ -547,6 +575,8 @@ public sealed class ManagerActions : IDisposable
     void Wake(ManagerRecord record, string message, ManagerRecord after, IReadOnlyCollection<ClaudeAgent> listed)
     {
         pending = waking = true;
+        // For the wake ledger (Woken): when the wake was issued.
+        var issued = scheduler.Now;
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         // A5 of the limit-resume fix: a manager stopped on a usage limit that has not reset gets the wake in its inbox, not
         // a resume that only hits the limit again; its first turn after the reset reads it there.
@@ -566,7 +596,11 @@ public sealed class ManagerActions : IDisposable
                 _ => Observable.Return(Result.Failure($"Unknown wake road {road}")),
             })
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
-            .Subscribe(sent => Woken(record, after, sent));
+            .Subscribe(sent =>
+            {
+                if (sent.IsSuccess) recordWake(new WakeEntry(issued, record.SessionId, Maybe<Guid>.None, WakeReason.ManagerWake));
+                Woken(record, after, sent);
+            });
     }
 
     // A bare resume with the message (the one form that keeps the manager's saved options, step 1 probes). The briefing is
