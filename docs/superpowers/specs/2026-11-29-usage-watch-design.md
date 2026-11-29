@@ -207,7 +207,8 @@ After the pacing design's steps 1 to 3 (the meter, dead reckoning, the pace and 
    and reasons. App: recording at each road, the hold on the effective cap, "held" on the bar, `usage-hold` and
    `usage-alarm` on the pipe with their ControlUsage lines, the trace lines.
 2. The investigator. Core: `UsageDigest` (the tables, tested on the same fixture) and the brief. App: the task, the
-   start with its folder and tool lists, the stop once it asks, the cooldown, the trace of its cost.
+   start with its folder and tool lists, the stop once it asks, the cooldown, the trace of its cost, and `usage alert`
+   with its manager wake (Core: the wake's message and its exemptions in `ManagerWakes`).
 
 Each has a `## Release notes` section and a live check in `docs/superpowers/notes/manual-test-script.md`. The live
 check for the alarm cannot wait for a real burst: a pipe command `usage-alarm test <signal>` trips a signal by hand.
