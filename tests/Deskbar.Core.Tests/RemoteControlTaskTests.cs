@@ -1451,6 +1451,37 @@ public class RemoteControlTaskTests
         Assert.Empty(commands.Calls);
     }
 
+    // Task 43833985: `task start` is run by other sessions and the manager, never by a click in Deskbar, so it goes
+    // through the quiet start (no window on Petre's screen, no message box) whenever the app hands one in, with or
+    // without --folder and --model; the clicked Start is not called at all.
+    [Fact]
+    public void Task_start_goes_through_the_quiet_start()
+    {
+        var manager = Started();
+        var calls = new List<string>();
+        Result Record(string call)
+        {
+            calls.Add(call);
+            return Result.Success();
+        }
+        var commands = new TaskSessionCommands(
+            Go: _ => Result.Success(),
+            Folders: _ => [@"C:\repos\Deskbar"],
+            Start: (t, folder, _) => Record($"start:{t.Title}:{folder}"),
+            OpenSession: (_, _) => Result.Success())
+        {
+            StartQuietly = (t, folder, model) => Record($"quiet:{t.Title}:{folder}{model.Match(m => ":" + m, () => "")}"),
+        };
+        var prefix = tasks.AddNote("Parse the failed documents", Maybe<Guid>.None).Value.Id.ToString()[..6];
+        ControlReply Send(params string[] args) =>
+            new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: commands).Execute(args);
+
+        Ok(Send("task", "start", prefix));
+        Ok(Send("task", "start", prefix, "--folder", @"D:\other", "--model", "sonnet"));
+
+        Assert.Equal([@"quiet:Parse the failed documents:C:\repos\Deskbar", @"quiet:Parse the failed documents:D:\other:sonnet"], calls);
+    }
+
     // Task dca4ebeb: `task open <id>` hands the task the id names (any unique start of it) to the app's task window, and
     // answers with the task; an unknown id refuses before anything opens, and a copy with no task windows refuses.
     [Fact]

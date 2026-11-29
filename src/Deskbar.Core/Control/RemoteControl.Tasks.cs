@@ -52,6 +52,13 @@ namespace Deskbar.Core.Control;
 // answers once the session is on its way: `claude --bg` is waited for off the UI thread, and its failure (an
 // untrusted folder) lands in the task's thread, where the session's own words are.
 //
+// `start` is the menu item's twin in what it starts, NOT in the window: it opens none (task 43833985). Nobody clicked
+// in Deskbar for it. The callers are other Claude sessions handing work on (a sweep starting the rounds it filed) and
+// the manager, and a terminal attached to the new session landed on Petre's screen in the middle of his own work
+// ("this started when it should have started in the background"). So it goes through StartQuietly, as a session's
+// `task subtask` does: the session runs in the background, shows in the tasks panel's Claude block, and Open Claude
+// on its line (or `task open-session`) attaches a window when he wants one.
+//
 // `flag` and `order` (Task 12, Rulings 25 and 28) are the twins of the toggles on a line and of dragging it. The flags
 // name Covey's quadrant (TaskOrder.cs); a flag that changes the quadrant puts the task on top of its new one, as the
 // toggle does. `order` moves a task within its own quadrant, n counting from 1 and clamped to the quadrant's length
@@ -704,13 +711,16 @@ public sealed partial class RemoteControl
     // --model names the model of this one session (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md):
     // a name `claude` could misread is refused before anything starts, and without it the session runs on the model
     // `claude-model` holds. Either way the start names a model.
+    //
+    // The start itself is the quiet one (task 43833985, see the header): no window, no message, a later failure in the
+    // task's thread. A copy that hands in no StartQuietly falls back to Start, as SessionSubtask does.
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         service.Board.Find(id)
             .Ensure(task => task.IsOpen, ClosedTaskRefusal)
             .Bind(task => model.Match(name => ClaudeStart.Model(name).Map(Maybe.From), () => Maybe<string>.None)
                 .Bind(named => given.Or(() => commands.Folders(task) is [var only] ? only : Maybe<string>.None)
                     .ToResult(FolderRefusal(commands.Folders(task)))
-                    .Bind(folder => commands.Start(task, folder, named)))
+                    .Bind(folder => (commands.StartQuietly ?? commands.Start)(task, folder, named)))
                 .Map(() => service.Board.Tasks.First(t => t.Id == task.Id)))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
 
@@ -824,8 +834,8 @@ public sealed record TaskSessionCommands(
     public Func<TaskItem, Result> StopAndClose { get; init; } = _ => Result.Failure("Claude sessions cannot be stopped in this copy of Deskbar");
 
     /// <summary>
-    /// A start nobody clicked for (task fa056b2f): a session's `task subtask` starting the subtask's own session
-    /// (RemoteControl.SessionSubtask). The app opens no window on it and shows no message; a later failure goes to the
+    /// A start nobody clicked for: a session's `task subtask` starting the subtask's own session (task fa056b2f,
+    /// RemoteControl.SessionSubtask), and `task start` itself (task 43833985, RemoteControl.TaskStart). The app opens no window on it and shows no message; a later failure goes to the
     /// task's thread only (ClaudeTaskActions.Start, quiet). An init property for the same reason as Transcript; the
     /// default is <see cref="Start"/> itself, so a copy that does not set it still starts the session.
     /// </summary>
