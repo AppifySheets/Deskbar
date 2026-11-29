@@ -87,8 +87,9 @@ public class ClaudeSessionsTests
             {
                 ["agents", "--json"] => Agents?.Invoke() ?? Result.Success(Json()),
                 ["--bg", "--resume", var id, ..] => Resume?.Invoke(id) ?? Woken(id, workingDirectory),
-                // The start, with its --name=<task title> (task 3ed1c569) between the settings and the message.
-                ["--bg", "--model", _, "--settings", _, .., var message] => Start?.Invoke(message, workingDirectory) ?? Result.Failure<string>("no start scripted"),
+                // The start, with its 200K auto-compaction window (task 1dd62279) and its --name=<task title> (task
+                // 3ed1c569) between the settings and the message.
+                ["--bg", "--model", _, "--autocompact", _, "--settings", _, .., var message] => Start?.Invoke(message, workingDirectory) ?? Result.Failure<string>("no start scripted"),
                 ["stop", var shortId] => Stop?.Invoke(shortId) ?? Stopped(shortId),
                 ["-p", "--resume", var id, "/compact", ..] => Compact?.Invoke(id, workingDirectory) ?? Result.Success(""),
                 ["-p", ..] => Probe?.Invoke() ?? Result.Failure<string>("claude exited with 1: You've hit your limit"),
@@ -1149,7 +1150,7 @@ public class ClaudeSessionsTests
         // Task e52e33cb: the start names its model, opus while the setting is unset. Task 3ed1c569: and the session after
         // its task.
         var start = Assert.Single(rig.Cli.Calls, c => c.Arguments is ["--bg", "--model", ..]);
-        Assert.Equal(["--bg", "--model", "opus", "--settings", ClaudeStart.RemoteControlOff, "--name=" + note.Title, ClaudeStart.FirstMessage(note)],
+        Assert.Equal(["--bg", "--model", "opus", "--autocompact", ClaudeStart.AutoCompactWindow, "--settings", ClaudeStart.RemoteControlOff, "--name=" + note.Title, ClaudeStart.FirstMessage(note)],
             start.Arguments);
         Assert.Equal(@"E:\repos\Work", start.Folder);
         var joined = rig.Task(note.Id).Sessions.Single();

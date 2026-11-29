@@ -111,14 +111,40 @@ public static class ClaudeStart
     //    with Remote Control on keeps it until its task is finished; only new starts are covered.
     public const string RemoteControlOff = """{"remoteControlAtStartup":false}""";
 
+    // EVERY SESSION DESKBAR STARTS COMPACTS AT 200K (task 1dd62279, Petre's yes on 2026-11-29 after the 64% limit spike).
+    // On the 1M-window models Claude Code compacts on its own only near 967K tokens, so Deskbar's sessions sat at 200K to
+    // 495K uncompacted and every call re-read all of it. Measured over three days of transcripts (771 of them, by the
+    // compaction task c14566d4): a 200K window would have cost 431 compactions, about $328, and saved about $1,030 in
+    // cache reads and cold writes, about 15% net. 150K compacted twice as often for no more saving; 300K saved $405.
+    // The price Petre accepted: a session that grows past 200K pauses about 20 seconds mid-work while it compacts.
+    //
+    // Why the flag, and only on a start (measured 2026-11-29 with claude 2.1.332, a probe session on haiku):
+    //  * `--autocompact 200000` reaches the session's own process: the daemon starts it with the same arguments.
+    //  * A bare `claude --bg --resume <id>` brings it back by itself: the daemon saves a start's options in
+    //    ~/.claude/jobs/<short id>/state.json and the resumed process ran with `--autocompact 200000 --model haiku`. A
+    //    resume that carries a message (a wake, `-- "reply ok"` in the probe) came back with it too, under the same id. So
+    //    the resumes (ClaudeSessions.ResumeArguments, ManagerSession.ResumeArguments) need nothing, which is as well,
+    //    because any flag on a resume forks the session under a new id (RemoteControlOff above). A session started
+    //    before this change keeps Claude Code's own window until its task ends.
+    //  * CLAUDE_CODE_AUTO_COMPACT_WINDOW set for `claude --bg` does NOT reach the session: the daemon, already running,
+    //    starts it with its own environment (the probe's `echo` printed it empty). That rules out the env var.
+    // A constant rather than a Manage setting: the number came from a measurement and nobody is meant to tune it; the
+    // Manage page grows only for a choice someone actually makes. The manager compacts sooner, at 100K
+    // (ManagerSession.AutoCompactWindow), because it reads the board afresh every turn.
+    public const string AutoCompactWindow = "200000";
+
+    /// <summary>The flag that sets <see cref="AutoCompactWindow"/> on a task session's start.</summary>
+    public static IReadOnlyList<string> AutoCompact { get; } = ["--autocompact", AutoCompactWindow];
+
     /// <summary>
-    /// The arguments of `claude` that start a background session on the task: always with <c>--model</c>, Remote Control
-    /// held off (<see cref="RemoteControlOff"/>), the session named after the task (<see cref="SessionName"/>), then the
-    /// first message. A plain `claude --bg --resume` keeps the model the session started with (measured: it wakes "with
-    /// its saved options"), so only the start names it.
+    /// The arguments of `claude` that start a background session on the task: always with <c>--model</c>, the 200K
+    /// auto-compaction window (<see cref="AutoCompact"/>), Remote Control held off (<see cref="RemoteControlOff"/>), the
+    /// session named after the task (<see cref="SessionName"/>), then the first message. A plain `claude --bg --resume`
+    /// keeps the model and the window the session started with (measured: it wakes "with its saved options"), so only the
+    /// start names them.
     /// </summary>
     public static IReadOnlyList<string> Arguments(TaskItem task, string model, bool runsSkill = false) =>
-        ["--bg", "--model", model, "--settings", RemoteControlOff, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
+        ["--bg", "--model", model, .. AutoCompact, "--settings", RemoteControlOff, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
 
     // THE SESSION IS NAMED AFTER ITS TASK (task 3ed1c569, Petre: "title of terminal window should match the title of the
     // task", with a screenshot of a session window titled "◑ deskbar task 7e106e51" over a task called something else).
