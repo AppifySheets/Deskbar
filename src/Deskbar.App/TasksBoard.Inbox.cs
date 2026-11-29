@@ -75,6 +75,11 @@ public sealed partial class TasksBoard
         Refresh();
     }
 
+    // Whether a waiting task's last word is Petre's reply, a comment or a prompt typed in its terminal (task 1500626c,
+    // "when the last message is mine, remove from questions"): the Inbox then draws it under the Claude tab's "Your reply"
+    // with a working or idle mark instead of among the questions. The prompt times are read at each redraw.
+    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes);
+
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
     // `ownKinds` each task's group before the nesting, for the tab a line under a pinned parent counts in (task c3cceeb0).
@@ -90,7 +95,9 @@ public sealed partial class TasksBoard
             // Held back by the cap on running sessions (task f9b7a6cc): its own section, apart from the working lines. Only
             // while there is a session list (knowsActivity): with the feature off nothing takes a leftover "Waits to" line
             // back, and the task would sit under "starts when one frees" for good.
-            waitsForSlot: knowsActivity() ? InboxMarks.WaitsForSlot : null, ownKinds: ownKinds);
+            waitsForSlot: knowsActivity() ? InboxMarks.WaitsForSlot : null, ownKinds: ownKinds,
+            // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
+            replied: Replied);
         // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
         // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them. And only
         // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
@@ -135,7 +142,7 @@ public sealed partial class TasksBoard
         var inbox = InboxTabs.Split([group], new HashSet<Guid>(), tasks.Board, InboxMarks.StoppedOnLimit,
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
-            tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked);
+            tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied);
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
             PlaceOf(manager.CurrentWorkspaceId))
         {
