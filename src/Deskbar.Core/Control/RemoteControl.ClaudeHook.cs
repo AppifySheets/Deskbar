@@ -63,6 +63,14 @@ public sealed partial class RemoteControl
     ControlReply ClaudeHook(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
             .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
+            // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
+            // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
+            // ended, a question settled, a nudge, a delivery, a blink).
+            .Match(found => KeptWarm(found.hook, found.request.From) ? Quiet : Heard(found.request, found.hook), ControlReply.Fail);
+
+    // Every hook that is not a keep-warm round's, as before keep-warm existed.
+    ControlReply Heard(ClaudeHookRequest request, ClaudeHookEvent hook) =>
+        Result.Success((request, hook))
             .Tap(found => TurnBegan(found.hook))
             .Tap(found => QuestionsSettledBy(found.hook))
             // A dialog that opened is noted (its tool and command, or its MCP server's request), and a session that went
@@ -87,7 +95,11 @@ public sealed partial class RemoteControl
             // The manager gets a waiter like any session: it has no task, so no comment is ever addressed to it, but
             // Deskbar's event wakes reach a running, idle manager through its inbox (ManagerWaker; design
             // docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md). Step 1 left it out; step 2 needs it.
+            // A keep-warm round that RESUMED its session gets no waiter (task c7626c04, KeepWarmDesk.HoldsWaiter): Deskbar
+            // stops the session after its reply, and a waiter would first hand it what waits in its inbox, which is work
+            // the cap holds. Such a message stays there for the session's next real turn, as before the round.
             .Match(found => inbox is { } box && !found.hook.Headless && manager.State.ClaudeTasksInEffect
+                    && !(taskSessions?.KeepWarm?.HoldsWaiter(found.hook.SessionId) ?? false)
                     ? box.Register(found.hook.SessionId, found.request.Asked).Match(
                         waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),
                         _ => Quiet)
@@ -369,6 +381,45 @@ public sealed partial class RemoteControl
         if (hook.Event == "UserPromptSubmit") tasks?.TurnStarted(hook.SessionId);
     }
 
+    // A KEEP-WARM ROUND (task c7626c04; KeepWarm and KeepWarmDesk in Core have the rules, the design's "Mechanics" the
+    // reasons). Deskbar sent the session one tiny turn to keep its prompt cache alive while its task waits, and that turn
+    // runs Deskbar's hooks like any other. True when this hook is the round's and has been handled here, so the caller
+    // answers it with nothing and none of the other rules run:
+    //   * SessionStart of the resumed session (or its fork): no briefing, so a round adds a prompt and an "OK" to the
+    //     conversation, not the task's briefing again; nothing joined, reopened or marked attended.
+    //   * UserPromptSubmit carrying only the keep-warm message: no reminder line, and none of what a prompt does here
+    //     (not a reply for RepliedTasks, no turn started for the cap or the tasks panel, no question or dialog settled).
+    //     A copy the resume started under a new id joins its task, as after the keeper's own resume (Prompted), so the
+    //     task follows it and the next round goes to the copy.
+    //   * Stop of a round's turn: no blink, no nudge (Parked, SetAside), no turn ended, nothing delivered; ClaudeSessions
+    //     hears the reply (KeepWarmDesk.Replied) and stops a resumed session. ClaudeWait holds its waiter back.
+    //   * Notification of a round's turn: no blink and no dialog question.
+    // Any other prompt in the session ends its round's mark (RealTurn), so the user typing in it is heard as always.
+    // Without a desk (no Claude sessions in this copy) nothing is a round.
+    bool KeptWarm(ClaudeHookEvent hook, string? from)
+    {
+        if (taskSessions?.KeepWarm is not { } desk) return false;
+        switch (hook.Event)
+        {
+            case "SessionStart":
+                return desk.Starting(hook.SessionId, hook.Source, Folder(from) ?? Folder(hook.Folder), (a, b) => FolderPath.Same(a, b, LongPath));
+            case "UserPromptSubmit" when hook.Prompt.Map(SessionBriefing.OnlyKeepWarm).GetValueOrDefault(false):
+                desk.Prompted(hook.SessionId);
+                if (tasks is { } service) JoinCopy(service, hook, Folder(from) ?? Folder(hook.Folder));
+                return true;
+            case "UserPromptSubmit":
+                desk.RealTurn(hook.SessionId);
+                return false;
+            case "Stop" when desk.InTurn(hook.SessionId):
+                desk.Stopped(hook.SessionId);
+                return true;
+            case "Notification" when desk.InTurn(hook.SessionId):
+                return true;
+            default:
+                return false;
+        }
+    }
+
     // How Nudge's BLOCK road begins: System.Text.Json writes the anonymous object's properties in declaration order.
     const string BlockedStop = "{\"decision\":\"block\"";
 
@@ -531,10 +582,7 @@ public sealed partial class RemoteControl
     string Prompted(TaskService service, ClaudeHookEvent hook, string? folder = null)
     {
         var sessionId = hook.SessionId;
-        if (service.Board.TaskOf(sessionId).HasNoValue && service.Board.LastTaskOf(sessionId).HasNoValue)
-            hook.Prompt.Bind(SessionBriefing.TaskNamedIn)
-                .Bind(id => service.Board.Find(id).Match(found => Maybe.From(found), _ => Maybe<TaskItem>.None))
-                .Tap(task => service.Rejoin(task.Id, service.NewSession(sessionId, folder ?? task.Sessions.MaxBy(s => s.Joined)?.Folder ?? "")));
+        JoinCopy(service, hook, folder);
         // EVERY prompt, whoever put it there, starts a turn: the tasks panel's working part takes it as proof the session
         // is working, past the resume grace (ClaudeActivity, task 10b49554).
         service.TurnStarted(sessionId);
@@ -545,6 +593,17 @@ public sealed partial class RemoteControl
         return SessionBriefing.Prompt(sessionId, own, own.HasValue ? Maybe<TaskItem>.None : service.Board.ClosedTaskOf(sessionId), service.ExpandImages,
             // Deskbar task c8e6967d: the session hears that Deskbar watches its pull request (and stops its own loop).
             own.HasValue && service.IsWatched(own.Value));
+    }
+
+    // B2 (see Prompted): a session with no task at all that got a prompt Deskbar wrote naming a task joins that task,
+    // keeping its status. Shared with a keep-warm round's copy (KeptWarm).
+    static void JoinCopy(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        var sessionId = hook.SessionId;
+        if (service.Board.TaskOf(sessionId).HasNoValue && service.Board.LastTaskOf(sessionId).HasNoValue)
+            hook.Prompt.Bind(SessionBriefing.TaskNamedIn)
+                .Bind(id => service.Board.Find(id).Match(found => Maybe.From(found), _ => Maybe<TaskItem>.None))
+                .Tap(task => service.Rejoin(task.Id, service.NewSession(sessionId, folder ?? task.Sessions.MaxBy(s => s.Joined)?.Folder ?? "")));
     }
 
     // SessionEnd. Three cases:
@@ -895,6 +954,42 @@ public sealed partial class RemoteControl
             () => Success(DescribeClaudeMaxSessions()));
 
     object DescribeClaudeMaxSessions() => new { claudeMaxSessions = manager.State.ClaudeMaxSessionsInEffect };
+
+    // `keep-warm on|off|status` (task c7626c04): Manage's "Keep waiting sessions' caches warm" box (AppState.ClaudeKeepWarm),
+    // or what ClaudeSessions keeps warm now (KeepWarmDesk.Status, as of its last scan): per session its task, its context,
+    // when its next round is due, its rounds and their cost since it began waiting and why it waits; and what the rounds
+    // wrote this five-hour window against the budget. Like claude-resume, the reply says whether the setting is in effect.
+    ControlReply KeepWarmCommand(string word) =>
+        word.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetClaudeKeepWarm(true), DescribeKeepWarm),
+            "off" or "false" or "no" => Reply(manager.SetClaudeKeepWarm(false), DescribeKeepWarm),
+            "status" => Success(DescribeKeepWarm()),
+            _ => ControlReply.Fail(ControlUsage.LineFor("keep-warm")),
+        };
+
+    object DescribeKeepWarm()
+    {
+        var status = taskSessions?.KeepWarm?.Status ?? KeepWarmStatus.Empty;
+        return new
+        {
+            keepWarm = manager.State.ClaudeKeepWarm ? "on" : "off",
+            inEffect = manager.State.ClaudeKeepWarmInEffect,
+            budgetPoints = KeepWarm.Budget,
+            spentThisWindow = Math.Round(status.SpentThisWindow, 3),
+            sessions = status.Sessions.Select(kept => new
+            {
+                task = kept.TaskId.ToString()[..8],
+                title = kept.Title,
+                session = kept.SessionId,
+                context = kept.Context,
+                nextAt = kept.NextAt.ToLocalTime(),
+                rounds = kept.Rounds,
+                spentPoints = Math.Round(kept.Spent, 3),
+                why = kept.Why,
+            }).ToList(),
+        };
+    }
 
     // `usage` (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md): the usage meter's last reading as
     // state.json keeps it (AppState.Usage, UsageMeter), never a new request; ClaudeSessions reads the meter on its own

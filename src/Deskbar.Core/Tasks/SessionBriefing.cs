@@ -83,7 +83,32 @@ public static class SessionBriefing
     /// </summary>
     public static bool OnlyStopNudge(string prompt) =>
         IsStopNudge(prompt)
-        && !new[] { ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, StalledOpening, DeployOpening, WatchNudgeOpening, DeployCheckOpening }
+        && !new[] { ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, StalledOpening, DeployOpening, WatchNudgeOpening, DeployCheckOpening, KeepWarmOpening }
+            .Any(opening => prompt.Contains(opening, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The first words of Deskbar's keep-warm message (task c7626c04, KeepWarm): the hooks find them in a prompt to tell a
+    /// round, whose turn they must stay out of (KeepWarmDesk), from work. Followed by the task's short id, so a copy the
+    /// round's resume starts joins its task (TaskNamedIn), as after any of Deskbar's messages.
+    /// </summary>
+    public const string KeepWarmOpening = "Deskbar keep-warm, for your task ";
+
+    /// <summary>
+    /// The keep-warm message (task c7626c04): one short turn that reads the conversation, so its prompt cache lives another
+    /// hour, and writes only itself and the reply. No tools and no work, so the turn costs a read and a few tokens.
+    /// </summary>
+    public static string KeepWarm(Guid taskId) =>
+        $"{KeepWarmOpening}{taskId.ToString()[..8]}: your prompt cache is being kept alive while your task waits. "
+        + "Reply with the single word OK. Do not use tools and do not continue your work.";
+
+    /// <summary>
+    /// Whether a prompt is a keep-warm round and nothing more (task c7626c04). It may arrive wrapped in Claude Code's own
+    /// notice when a waiter hands it over, so the opening is looked for anywhere in it; a prompt that also carries a
+    /// comment, a nudge or another of Deskbar's messages (the inbox joins whatever waits there) is work, not a round.
+    /// </summary>
+    public static bool OnlyKeepWarm(string prompt) =>
+        prompt.Contains(KeepWarmOpening, StringComparison.Ordinal)
+        && !new[] { ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, StalledOpening, DeployOpening, WatchNudgeOpening, DeployCheckOpening, StopNudgeOpening }
             .Any(opening => prompt.Contains(opening, StringComparison.Ordinal));
 
     // The first words of Deskbar's repository watch nudge (WatchNudge). Review finding on Deskbar task c8e6967d: the nudge
@@ -130,12 +155,15 @@ public static class SessionBriefing
             // matter to a task waiting on the user, which a set-aside task is not, but it is not the user either way.
             || (text.StartsWith(RegenerateOpening, StringComparison.Ordinal) && text.Contains("Deskbar will not put your old question back", StringComparison.Ordinal))
             // The keeper's resume messages, plain or naming their task (SessionKeeper.Continue): one opening for both.
-            || text.StartsWith(SessionKeeper.ResumeOpening, StringComparison.Ordinal));
+            || text.StartsWith(SessionKeeper.ResumeOpening, StringComparison.Ordinal)
+            // A keep-warm round (task c7626c04): never the user replying. The hooks stop at KeepWarmDesk before they
+            // reach the reply rules; this holds even in a copy of Deskbar with no desk.
+            || text.StartsWith(KeepWarmOpening, StringComparison.Ordinal));
 
     // Every opening of a Deskbar message that names its task by the 8-character short form right after it (Commented,
     // Reevaluate, DeployNotice, StalledNudge, DeployCheck, WatchNudge, Regenerate). TaskNamedIn reads the id there.
     static readonly IReadOnlyList<string> NamingOpenings =
-        [ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, DeployOpening, StalledOpening, DeployCheckOpening, WatchNudgeOpening, RegenerateOpening];
+        [ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, DeployOpening, StalledOpening, DeployCheckOpening, WatchNudgeOpening, RegenerateOpening, KeepWarmOpening];
 
     // The closing line SessionKeeper.Continue writes, anchored to the END of the prompt (trailing blanks aside).
     static readonly System.Text.RegularExpressions.Regex FullTaskLine = new(

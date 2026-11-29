@@ -372,6 +372,7 @@ public partial class ManageWindow : Window
     {
         ClaudeResume.IsEnabled = manager.State.ClaudeTasksInEffect;
         ClaudeResume.IsChecked = manager.State.ClaudeResumeInEffect;
+        ShowClaudeKeepWarm();
         ShowClaudePermissions();
     }
 
@@ -381,6 +382,23 @@ public partial class ManageWindow : Window
     {
         if (!ClaudeResume.IsEnabled) return;
         manager.SetClaudeResume(ClaudeResume.IsChecked == true).TapError(Complain);
+        ShowClaudeKeepWarm();
+    }
+
+    // "Keep waiting sessions' caches warm" (AppState.ClaudeKeepWarm, task c7626c04) follows the resume box as that one
+    // follows the tasks box: greyed and unticked while the resume is not in effect (AppState.ClaudeKeepWarmInEffect).
+    void ShowClaudeKeepWarm()
+    {
+        ClaudeKeepWarm.IsEnabled = manager.State.ClaudeResumeInEffect;
+        ClaudeKeepWarm.IsChecked = manager.State.ClaudeKeepWarmInEffect;
+    }
+
+    // ClaudeSessions reads the setting on every poll; a round under way finishes. SetClaudeKeepWarm ignores an unchanged
+    // value, so ShowClaudeKeepWarm ticking the box writes nothing.
+    void OnClaudeKeepWarmToggled(object s, RoutedEventArgs e)
+    {
+        if (!ClaudeKeepWarm.IsEnabled) return;
+        manager.SetClaudeKeepWarm(ClaudeKeepWarm.IsChecked == true).TapError(Complain);
     }
 
     // The bar draws or clears the outlines on the next rebuild (FloatingBar.ShowFocusRings).

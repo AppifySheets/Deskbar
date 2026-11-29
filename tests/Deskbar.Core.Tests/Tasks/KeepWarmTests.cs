@@ -1,0 +1,353 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// Keeping a waiting session's prompt cache warm (task c7626c04, KeepWarm and KeepWarmDesk): which sessions, when their
+// cache is warm, whether a round pays, the budget, and how the hooks tell a round from work.
+public class KeepWarmTests
+{
+    static readonly DateTimeOffset Now = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
+
+    static TaskSession Session(string id, int minutesAgo = 600) => new(id, @"E:\repos\X", Now.AddMinutes(-minutesAgo), Maybe<DateTimeOffset>.None);
+
+    static TaskItem Task(TaskStatus status, Maybe<string> question, params TaskSession[] sessions) =>
+        new(Guid.NewGuid(), "t", Maybe<Guid>.None, status, "", question, Now.AddDays(-1), Now.AddHours(-2), Now.AddDays(-1),
+            sessions, Array.Empty<TaskComment>());
+
+    static TaskItem Asking(DateTimeOffset asked, string session = "s1") =>
+        Task(TaskStatus.WaitingOnYou, "merge it?", Session(session)) with { WaitingSince = asked };
+
+    static readonly IReadOnlyDictionary<string, DateTimeOffset> NoneHeld = new Dictionary<string, DateTimeOffset>();
+
+    // A billed call `minutesAgo` before Now that sent `prompt` tokens, nearly all of them read from the cache.
+    static UsageCall Call(int minutesAgo, long prompt, long written = 500) =>
+        new("k", Now.AddMinutes(-minutesAgo), "claude-opus-5-5", 2, 0, written, prompt - written - 2, 100, false);
+
+    static KeepWarmCandidate Candidate(DateTimeOffset? since = null, bool asked = true) =>
+        new(Guid.NewGuid(), "t", Session("s1"), since ?? Now.AddHours(-1), asked);
+
+    static Result<KeepWarmPlan> Judge(KeepWarmCandidate candidate, Maybe<UsageCall> last, Maybe<long> measured = default,
+        double spent = 0, bool missed = false, TimeSpan? life = null) =>
+        KeepWarm.Judge(candidate, last, life ?? ResumeCompaction.HourCache, measured, spent, missed, Now);
+
+    // --- which sessions -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_task_asking_the_user_is_a_candidate_from_its_ask()
+    {
+        var asked = Now.AddDays(-3);
+        var task = Asking(asked);
+
+        var candidate = Assert.Single(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld));
+
+        Assert.Equal(task.Id, candidate.TaskId);
+        Assert.Equal("s1", candidate.Session.Id);
+        Assert.Equal(asked, candidate.Since);
+        Assert.True(candidate.Asked);
+    }
+
+    // The user (2026-11-29): "i want to answer every question or close the task". Answered (back in progress, no question),
+    // Done or closed takes the task out at once, however long it asked.
+    [Theory]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.Done)]
+    [InlineData(TaskStatus.Closed)]
+    public void An_answered_done_or_closed_task_is_out(TaskStatus status) =>
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([Asking(Now.AddHours(-1)) with { Status = status, Question = Maybe<string>.None }]), NoneHeld));
+
+    [Fact]
+    public void A_done_task_is_out_even_with_work_held_for_it()
+    {
+        var task = Task(TaskStatus.Done, Maybe<string>.None, Session("s1"));
+
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([task]), new Dictionary<string, DateTimeOffset> { ["s1"] = Now }));
+    }
+
+    [Fact]
+    public void A_session_whose_work_the_cap_holds_is_a_candidate_from_its_hold()
+    {
+        var task = Task(TaskStatus.InProgress, Maybe<string>.None, Session("old", 900), Session("s1", 600));
+        var heldAt = Now.AddMinutes(-20);
+
+        var candidate = Assert.Single(KeepWarm.Candidates(new TaskBoard([task]), new Dictionary<string, DateTimeOffset> { ["s1"] = heldAt }));
+
+        Assert.Equal("s1", candidate.Session.Id);
+        Assert.Equal(heldAt, candidate.Since);
+        Assert.False(candidate.Asked);
+    }
+
+    [Fact]
+    public void Only_the_latest_session_counts_and_a_cleared_one_never()
+    {
+        var older = Task(TaskStatus.InProgress, Maybe<string>.None, Session("old", 900), Session("s1", 600));
+        var cleared = Asking(Now.AddHours(-1)) with { Sessions = [Session("s1") with { ReplacedAt = Now.AddHours(-1) }] };
+
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([older]), new Dictionary<string, DateTimeOffset> { ["old"] = Now }));
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([cleared]), NoneHeld));
+    }
+
+    // --- warm or cold ---------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_warm_session_is_kept_and_its_round_is_due_fifty_minutes_after_its_last_call()
+    {
+        var plan = Judge(Candidate(), Call(20, 300_000)).Value;
+
+        Assert.Equal(Now.AddMinutes(30), plan.NextAt);
+        Assert.False(plan.Due(Now));
+        Assert.True(plan.Due(Now.AddMinutes(30)));
+        Assert.Equal(300_000, plan.Context);
+    }
+
+    [Fact]
+    public void A_cache_past_fifty_five_minutes_is_cold() =>
+        Assert.Contains("cold", Judge(Candidate(), Call(55, 300_000)).Error);
+
+    [Fact]
+    public void Only_the_one_hour_cache_is_kept() =>
+        Assert.Contains("1-hour", Judge(Candidate(), Call(20, 300_000), life: ResumeCompaction.MinutesCache).Error);
+
+    [Fact]
+    public void A_transcript_with_no_call_is_not_kept() =>
+        Assert.True(Judge(Candidate(), Maybe<UsageCall>.None).IsFailure);
+
+    [Fact]
+    public void A_miss_stops_the_session_until_its_next_real_turn() =>
+        Assert.Contains("missed", Judge(Candidate(), Call(20, 300_000), missed: true).Error);
+
+    // CacheLifeOf reads the lifetime from the newest call that wrote: a 1-hour write keeps it on the hour.
+    [Fact]
+    public void The_lifetime_comes_from_the_newest_write()
+    {
+        static string Line(long hour, long minutes) =>
+            $$$"""{"type":"assistant","timestamp":"2026-11-29T11:40:00Z","requestId":"r","message":{"id":"m{{{hour}}}{{{minutes}}}","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":{{{hour + minutes}}},"cache_read_input_tokens":9,"output_tokens":1,"cache_creation":{"ephemeral_1h_input_tokens":{{{hour}}},"ephemeral_5m_input_tokens":{{{minutes}}}""" + "}}}}";
+
+        Assert.Equal(ResumeCompaction.HourCache, ResumeCompaction.CacheLifeOf([Line(0, 100), Line(100, 0)]));
+        Assert.Equal(ResumeCompaction.MinutesCache, ResumeCompaction.CacheLifeOf([Line(100, 0), Line(0, 100)]));
+    }
+
+    // --- whether it pays ------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void The_first_round_is_taken_as_15K_and_later_ones_as_measured()
+    {
+        Assert.Equal(KeepWarm.Points(15_000), Judge(Candidate(), Call(20, 300_000)).Value.RoundPoints, 9);
+        Assert.Equal(KeepWarm.Points(1_200), Judge(Candidate(), Call(20, 300_000), measured: 1_200L).Value.RoundPoints, 9);
+    }
+
+    // The cumulative limit: a session is kept while what its rounds cost since the ask, plus the next, stays within one
+    // reload. A 300K session's reload is about 2.9 points and a measured 2K round about 0.02 (150 rounds); a 30K one's
+    // about 0.24 and a 15K round 0.15, so it gets one round only.
+    [Fact]
+    public void Rounds_go_until_their_cost_would_pass_one_reload()
+    {
+        var candidate = Candidate(since: Now.AddHours(-20));
+        int Rounds(long context, long measured) =>
+            Enumerable.Range(0, 1000).TakeWhile(n => Judge(candidate, Call(20, context), measured, spent: n * KeepWarm.Points(measured)).IsSuccess).Count();
+
+        Assert.InRange(Rounds(300_000, 2_000), 149, 150);
+        Assert.Equal(1, Rounds(25_000, 15_000));
+        Assert.Contains("passes a reload", Judge(candidate, Call(20, 300_000), 2_000L, spent: KeepWarm.Points(299_000)).Error);
+    }
+
+    // The user: "let the sessions that are waiting for longer than 24 hours or so lapse".
+    [Fact]
+    public void An_ask_lapses_24_hours_after_it_was_asked()
+    {
+        Assert.True(Judge(Candidate(since: Now - KeepWarm.AskLapse + TimeSpan.FromMinutes(1)), Call(20, 300_000), 2_000L).IsSuccess);
+        Assert.Contains("lapses", Judge(Candidate(since: Now - KeepWarm.AskLapse), Call(20, 300_000), 2_000L).Error);
+    }
+
+    // Work held behind the cap has no such lapse: it is judged one round at a time while the hold lasts.
+    [Fact]
+    public void A_long_hold_does_not_lapse() =>
+        Assert.True(Judge(Candidate(since: Now.AddDays(-2), asked: false), Call(20, 300_000), 2_000L).IsSuccess);
+
+    // Under about 15K of context the first round alone costs more than a reload: never kept.
+    [Fact]
+    public void A_small_session_never_pays_for_its_first_round()
+    {
+        Assert.True(Judge(Candidate(), Call(20, 10_000)).IsFailure);
+        Assert.True(Judge(Candidate(), Call(20, 16_000)).IsSuccess);
+    }
+
+    // A held session is judged the same way, its rounds counted from the start of its hold.
+    [Fact]
+    public void Rounds_count_from_the_wait_and_by_task()
+    {
+        var candidate = Candidate(since: Now.AddHours(-2), asked: false);
+        KeepWarmRound[] rounds =
+        [
+            new(candidate.TaskId, "s1", Now.AddHours(-3), 1.0),
+            new(candidate.TaskId, "copy", Now.AddHours(-1), 0.5),
+            new(Guid.NewGuid(), "other", Now.AddMinutes(-30), 2.0),
+        ];
+
+        Assert.Equal(0.5, KeepWarm.SpentOn(rounds, candidate), 9);
+    }
+
+    // --- the budget -----------------------------------------------------------------------------------------------
+
+    static UsageReading Reading(double used, string status = "allowed", string week = "allowed") =>
+        new(new UsageWindow(used, Now.AddHours(2), status, Now.AddMinutes(-5)), new UsageWindow(0.3, Now.AddDays(3), week, Now.AddMinutes(-5)));
+
+    [Fact]
+    public void A_round_goes_while_the_budget_has_room() =>
+        Assert.True(KeepWarm.MayCall(Reading(0.5), 4.0, 0.5, Now).IsSuccess);
+
+    [Fact]
+    public void An_exhausted_budget_stops_every_round() =>
+        Assert.Contains("budget", KeepWarm.MayCall(Reading(0.5), 4.9, 0.15, Now).Error);
+
+    [Theory]
+    [InlineData(0.97)]
+    [InlineData(0.99)]
+    public void None_at_97_percent_or_more(double used) =>
+        Assert.Contains("five-hour window is at", KeepWarm.MayCall(Reading(used), 0, 0.01, Now).Error);
+
+    [Fact]
+    public void Just_under_97_percent_a_round_still_goes() =>
+        Assert.True(KeepWarm.MayCall(Reading(0.96), 0, 0.01, Now).IsSuccess);
+
+    [Fact]
+    public void None_while_a_window_is_limited()
+    {
+        Assert.Contains("limited", KeepWarm.MayCall(Reading(1.0, status: "rejected"), 0, 0.01, Now).Error);
+        Assert.Contains("weekly", KeepWarm.MayCall(Reading(0.2, week: "rejected"), 0, 0.01, Now).Error);
+    }
+
+    [Fact]
+    public void Without_a_reading_only_the_budget_counts() =>
+        Assert.True(KeepWarm.MayCall(null, 0, 0.15, Now).IsSuccess);
+
+    [Fact]
+    public void The_window_starts_five_hours_before_its_reset_or_five_hours_ago()
+    {
+        Assert.Equal(Now.AddHours(-3), KeepWarm.WindowStart(Reading(0.5), Now));
+        Assert.Equal(Now.AddHours(-5), KeepWarm.WindowStart(null, Now));
+        Assert.Equal(Now.AddHours(-2), KeepWarm.WindowStart(Reading(0.5), Now.AddHours(3)));
+    }
+
+    [Fact]
+    public void The_budget_counts_only_this_windows_rounds()
+    {
+        KeepWarmRound[] rounds = [new(Guid.NewGuid(), "a", Now.AddHours(-4), 3.0), new(Guid.NewGuid(), "b", Now.AddHours(-1), 0.2)];
+
+        Assert.Equal(0.2, KeepWarm.Spent(rounds, KeepWarm.WindowStart(Reading(0.5), Now)), 9);
+    }
+
+    // When the budget cannot cover every round, the biggest reload goes first.
+    [Fact]
+    public void The_biggest_reload_goes_first()
+    {
+        var small = Judge(Candidate(), Call(50, 100_000)).Value;
+        var big = Judge(Candidate(), Call(50, 400_000)).Value;
+        var middle = Judge(Candidate(), Call(50, 250_000)).Value;
+
+        Assert.Equal([400_000L, 250_000L, 100_000L], KeepWarm.ByReload([small, big, middle]).Select(p => p.Context));
+    }
+
+    // --- a miss ---------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_reply_that_read_less_than_half_its_prompt_missed()
+    {
+        Assert.False(KeepWarm.Missed(Call(0, 300_000, written: 800)));
+        Assert.True(KeepWarm.Missed(Call(0, 300_000, written: 290_000)));
+    }
+
+    // --- the marked message ---------------------------------------------------------------------------------------
+
+    [Fact]
+    public void The_message_is_deskbars_names_its_task_and_is_told_from_work()
+    {
+        var id = Guid.NewGuid();
+        var message = SessionBriefing.KeepWarm(id);
+        var wrapped = "<task-notification>\n<summary>Deskbar</summary>\n</task-notification>\n" + message;
+
+        Assert.True(SessionBriefing.OnlyKeepWarm(message));
+        Assert.True(SessionBriefing.OnlyKeepWarm(wrapped));
+        Assert.False(SessionBriefing.FromTheUser(message));
+        Assert.Equal(id.ToString()[..8], SessionBriefing.TaskNamedIn(message).Value);
+        Assert.False(SessionBriefing.OnlyKeepWarm("carry on"));
+        // Joined in one wake with the user's comment, it is work.
+        Assert.False(SessionBriefing.OnlyKeepWarm(message + "\n\nDeskbar: the user commented on your task 12345678 \"t\":\n\nhi"));
+    }
+
+    // --- the desk -------------------------------------------------------------------------------------------------
+
+    static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    [Fact]
+    public void A_resumed_round_knows_its_session_start_and_its_fork()
+    {
+        var desk = new KeepWarmDesk();
+        desk.Begin(new KeepWarmDesk.Call(Guid.NewGuid(), "s1", @"E:\repos\X", Resumed: true, Now));
+
+        Assert.True(desk.Starting("s1", "resume", @"E:\repos\X", Same));
+        Assert.True(desk.Starting("fresh", "fork", @"e:\repos\x", Same));
+        Assert.False(desk.Starting("fresh", "fork", @"E:\repos\Y", Same));
+        Assert.False(desk.Starting("fresh", "startup", @"E:\repos\X", Same));
+
+        desk.End();
+        Assert.False(desk.Starting("s1", "resume", @"E:\repos\X", Same));
+    }
+
+    [Fact]
+    public void A_marked_prompt_under_a_new_id_is_the_copy_and_holds_its_waiter()
+    {
+        var desk = new KeepWarmDesk();
+        desk.Begin(new KeepWarmDesk.Call(Guid.NewGuid(), "s1", @"E:\repos\X", Resumed: true, Now));
+
+        desk.Prompted("copy-id");
+
+        Assert.True(desk.InFlight.Value.Names("copy-id"));
+        Assert.True(desk.InTurn("copy-id"));
+        Assert.True(desk.HoldsWaiter("copy-id"));
+        // Its later SessionStart (a second one) is the round's too; another fork no longer is.
+        Assert.True(desk.Starting("copy-id", "fork", @"E:\repos\X", Same));
+        Assert.False(desk.Starting("other", "fork", @"E:\repos\X", Same));
+    }
+
+    [Fact]
+    public void A_round_through_the_inbox_keeps_its_waiter()
+    {
+        var desk = new KeepWarmDesk();
+        desk.Begin(new KeepWarmDesk.Call(Guid.NewGuid(), "s1", @"E:\repos\X", Resumed: false, Now));
+
+        desk.Prompted("s1");
+
+        Assert.True(desk.InTurn("s1"));
+        Assert.False(desk.HoldsWaiter("s1"));
+        Assert.False(desk.Starting("s1", "resume", @"E:\repos\X", Same));
+    }
+
+    [Fact]
+    public void The_reply_is_told_once_per_round_turn_and_a_real_prompt_ends_the_mark()
+    {
+        var desk = new KeepWarmDesk();
+        var heard = new List<string>();
+        using var _ = desk.Replied.Subscribe(heard.Add);
+
+        desk.Stopped("s1");
+        desk.Prompted("s1");
+        desk.Stopped("s1");
+        desk.RealTurn("s1");
+        desk.Stopped("s1");
+
+        Assert.Equal(["s1"], heard);
+        Assert.False(desk.InTurn("s1"));
+    }
+
+    [Fact]
+    public void The_copy_is_named_by_its_short_id_too()
+    {
+        var call = new KeepWarmDesk.Call(Guid.NewGuid(), "s1-full", @"E:\repos\X", Resumed: true, Now) { Copy = "abcd1234" };
+
+        Assert.True(call.Names("abcd1234-5678"));
+        Assert.True(call.Names("s1-full"));
+        Assert.False(call.Names("s1"));
+    }
+}

@@ -404,6 +404,11 @@ public static class ControlUsage
                 "Manage's \"Run at most ... task sessions at once\" setting: how many Claude task sessions Deskbar lets run\n"
                 + "      before its own resumes and starts wait their turn (your own clicks and comments are not held); 10\n"
                 + "      until set, at least 1. Without a number it says what is set"),
+            new("keep-warm", "on|off|status",
+                "Manage's \"Keep waiting sessions' caches warm\" setting: about 50 minutes after the last call of a session whose\n"
+                + "      task asks you something, or whose work waits behind the cap, Deskbar sends it one tiny turn so its prompt\n"
+                + "      cache lives on and your answer does not reload the whole conversation (on by default; off while\n"
+                + "      claude-resume is off). status lists the sessions kept warm and what the rounds wrote this window"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"
