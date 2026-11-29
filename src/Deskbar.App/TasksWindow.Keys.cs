@@ -134,9 +134,14 @@ public partial class TasksWindow
     }
 
     // A page's arrows and paging keys scroll it (its scroller is not focusable, so it never sees them itself).
+    // They are his own scrolling, so they end the page's held place first (TasksWindow.InboxPage.cs, KeepPlace): the
+    // scroller's own PreviewKeyDown, which ends it for the wheel's and the mouse's sake, never runs for a key, so without
+    // this a PageUp above a held offset was snapped straight back, and the next redraw put the page back at the hold
+    // (task d2851c5d's review: "Add subtask…" holds the page at its box, and every redraw holds the place it found).
     bool ScrollPage(Action<ScrollViewer> scroll)
     {
         if (pageScroller is not { } scroller) return false;
+        pageHold = null;
         scroll(scroller);
         return true;
     }
