@@ -30,7 +30,8 @@ namespace Deskbar.Core.Tasks;
 //   * once when Deskbar starts;
 //   * every 3 minutes while work waits for a slot (a queued start or resume);
 //   * every 10 minutes while any Claude session runs, the manager included;
-//   * while the five-hour window is high (and something runs or waits), faster the higher it is (HighTiers): every
+//   * while the five-hour window is high but still allows requests (and something runs or waits), faster the higher it
+//     is (HighTiers; a refused window is on the limit, and the limit-wait probe below sets that pace): every
 //     3 minutes above 60%, every minute above 80%, every 20 seconds above 85%. Petre, 2026-11-29 (task a7604100),
 //     after the window ran from 75% to 99% between two readings: "read every 1 minute after 80 and every 20 seconds
 //     after 85". Due is asked on ClaudeSessions' 15-second poll, so the 20 seconds land every second poll, about
@@ -121,8 +122,11 @@ public static class UsageMeter
         if (!schedule.Runs && !schedule.Waits) return Maybe<string>.None;
         if (ResetPassed(schedule.Last?.FiveHour, schedule) || ResetPassed(schedule.Last?.SevenDay, schedule)) return "a window reset";
         if (schedule.Waits && since >= WhileWaiting) return "work waits for a slot";
-        // The fastest tier the five-hour window is above, if any (a window past its reset says nothing any more).
-        var tier = schedule.Last?.FiveHour is { } fiveHour && !fiveHour.ResetBy(schedule.Now)
+        // The fastest tier the five-hour window is above, if any. A window past its reset says nothing any more, and a
+        // refused one is not "near" the limit but on it: Parse records a refused window as 1.0 used with its reset still
+        // ahead, so without the Allows check the 85% tier would read every 30 seconds for the whole hold. During a hold
+        // the limit-wait probe (UsageLimitProbe.ProbeEvery) and the reset rule set the pace instead.
+        var tier = schedule.Last?.FiveHour is { } fiveHour && fiveHour.Allows && !fiveHour.ResetBy(schedule.Now)
             ? HighTiers.TryFirst(t => fiveHour.Utilization > t.Above)
             : Maybe<(double Above, TimeSpan Every)>.None;
         if (tier.HasValue && since >= tier.Value.Every)
