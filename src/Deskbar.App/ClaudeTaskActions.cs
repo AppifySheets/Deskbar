@@ -153,7 +153,9 @@ public sealed class ClaudeTaskActions : IDisposable
     public IObservable<Unit> Changed => changed.AsObservable();
 
     /// <summary>The pipe's three verbs (RemoteControl.Tasks.cs), answered by the methods the clicks use.</summary>
-    public TaskSessionCommands Commands => new(Go, Folders, (task, folder, model) => Start(task, folder, model), OpenSession)
+    // A resume they cause is the pipe's in the wake ledger (pipe-go), not the user's click.
+    public TaskSessionCommands Commands => new(task => Go(task, WakeReason.PipeGo), Folders, (task, folder, model) => Start(task, folder, model),
+        (task, session) => OpenSession(task, session, WakeReason.PipeGo))
     {
         StopAndClose = StopAndClose,
         // `task stop-claude` (task e58a63c4), the Stop button's twin.
@@ -170,18 +172,23 @@ public sealed class ClaudeTaskActions : IDisposable
     // --- going ------------------------------------------------------------------------------------------------------
 
     /// <summary>A double-click on a line, `Go` in the tasks window and `task go` (see the header).</summary>
-    public Result Go(TaskItem task) =>
-        SwitchTo(task).Tap(() => TaskViews.SessionToGoTo(task).Tap(session => Open(task, session)));
+    /// <param name="reason">
+    /// What the wake ledger records when this resumes the session (WakeLedger, Deskbar task ec5efb52): the user's click
+    /// unless `task go` through the pipe asked (pipe-go).
+    /// </param>
+    public Result Go(TaskItem task, WakeReason reason = WakeReason.UserOpen) =>
+        SwitchTo(task).Tap(() => TaskViews.SessionToGoTo(task).Tap(session => Open(task, session, reason)));
 
     /// <summary>The thread's Open on one session and `task open-session`: what going to that session does.</summary>
-    public Result OpenSession(TaskItem task, string sessionId) =>
+    /// <param name="reason">As <see cref="Go"/>'s: pipe-go for `task open-session`.</param>
+    public Result OpenSession(TaskItem task, string sessionId, WakeReason reason = WakeReason.UserOpen) =>
         task.Sessions.TryFirst(s => s.Id == sessionId)
             .ToResult($"The task has no session {sessionId}")
-            .Bind(session => SwitchTo(task).Tap(() => Open(task, session)));
+            .Bind(session => SwitchTo(task).Tap(() => Open(task, session, reason)));
 
     Result SwitchTo(TaskItem task) => task.WorkspaceId.HasValue ? manager.Switch(task.WorkspaceId.Value) : Result.Success();
 
-    void Open(TaskItem task, TaskSession session)
+    void Open(TaskItem task, TaskSession session, WakeReason reason)
     {
         if (Latest is not { HasValue: true } listed)
         {
@@ -198,7 +205,7 @@ public sealed class ClaudeTaskActions : IDisposable
             trace?.Invoke($"claude actions: {session.Id} has expired, nothing to open");
             return;
         }
-        Resume(task, session);
+        Resume(task, session, reason);
     }
 
     /// <summary>
@@ -228,8 +235,8 @@ public sealed class ClaudeTaskActions : IDisposable
             .TapError(e => trace?.Invoke($"claude actions: editor window of {sessionId} not brought forward: {e}")));
 
     // Resumed off the UI thread; shown once ClaudeSessions finds it listed. A failure was said in the thread there.
-    void Resume(TaskItem task, TaskSession session) =>
-        Observable.FromAsync(() => seams.Resume(task.Id, session))
+    void Resume(TaskItem task, TaskSession session, WakeReason reason) =>
+        Observable.FromAsync(() => seams.Resume(task.Id, session, reason))
             .ObserveOn(scheduler)
             .Subscribe(
                 woken => woken
@@ -966,7 +973,7 @@ public sealed class ClaudeTaskActions : IDisposable
 /// </summary>
 public sealed record ClaudeTaskSeams(
     Func<TaskItem, string, Maybe<string>, Task<Result<string>>> Start,
-    Func<Guid, TaskSession, Task<Result<ClaudeAgent>>> Resume,
+    Func<Guid, TaskSession, WakeReason, Task<Result<ClaudeAgent>>> Resume,
     Func<ProgramLaunch, Result<int?>> Launch,
     Func<string, Maybe<nint>> EditorWindow,
     Func<WindowHandle, Result> BringForward,

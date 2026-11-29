@@ -145,7 +145,7 @@ public class ManagerActionsTests
                 background: Scheduler.Immediate, managerFolder: Folder, folderExists: _ => true);
             Actions = new ClaudeTaskActions(Tasks, Harness.Manager, Sessions.Live, new ClaudeTaskSeams(
                 Start: (_, _, _) => Task.FromResult(Result.Failure<string>("no task starts here")),
-                Resume: (_, _) => Task.FromResult(Result.Failure<ClaudeAgent>("no task resumes here")),
+                Resume: (_, _, _) => Task.FromResult(Result.Failure<ClaudeAgent>("no task resumes here")),
                 Launch: launch =>
                 {
                     Launches.Add(launch);

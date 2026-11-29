@@ -109,8 +109,8 @@ public sealed partial class RemoteControl
         // Whatever the reply, the turn's end is noted for the cap on running sessions unless the reply blocks it (TurnOver).
         "Stop" => TurnOver(hook, Quietly(Attention(Folder(from), SessionTitle.Read(hook.Transcript.GetValueOrDefault()))) is var blinked
             && SetAside(hook) is { HasValue: true } setAside ? Nudge(hook, SessionBriefing.SetAsideNudge(setAside.Value,
-                tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked)
-            : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked) : blinked),
+                tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked, WakeReason.SetAside)
+            : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked, WakeReason.Parked) : blinked),
         _ => tasks is { } service && !hook.Headless && manager.State.ClaudeTasksInEffect
             ? TaskEvent(service, hook, Folder(from) ?? Folder(hook.Folder))
             : Quiet,
@@ -332,10 +332,20 @@ public sealed partial class RemoteControl
     // (Prompted records it), and Parked and SetAside stand down for such a turn.
     // A nudge put in the inbox is told to the task service (NudgeSent), which counts the session busy until the waiter has
     // woken it, so the poll does not read the second of idleness in between as a quiet session (review of the branch).
-    ControlReply Nudge(ClaudeHookEvent hook, string nudge, ControlReply blinked) =>
-        inbox is { } box && !box.Lapsed(hook.SessionId) && box.Deliver(hook.SessionId, nudge).IsSuccess
+    //
+    // THE WAKE LEDGER (Deskbar task ec5efb52): either road records `reason` (set-aside or parked) for the session and its
+    // task, stamped now. On the INBOX road the waiter's wake is a new turn that begins after this, so the ledger's rule
+    // gives the entry to it. On the BLOCK road the nudge continues the CURRENT turn with no new prompt, so a reader that
+    // splits turns on prompts alone gives this entry to the next one; whoever reads the ledger against a transcript should
+    // start a new stretch at a blocked Stop's entry (the transcript shows the hook's reason there).
+    ControlReply Nudge(ClaudeHookEvent hook, string nudge, ControlReply blinked, WakeReason reason)
+    {
+        recordWake?.Invoke(new WakeEntry(DateTimeOffset.UtcNow, hook.SessionId,
+            tasks?.Board.TaskOf(hook.SessionId).Map(t => t.Id) ?? Maybe<Guid>.None, reason));
+        return inbox is { } box && !box.Lapsed(hook.SessionId) && box.Deliver(hook.SessionId, nudge).IsSuccess
             ? Delivered(hook.SessionId, blinked)
             : Said(System.Text.Json.JsonSerializer.Serialize(new { decision = "block", reason = nudge }));
+    }
 
     // A STOP ENDS THE TURN (task 777a8519), and the task service hears so (TaskService.TurnEnded), which lets the cap on
     // running sessions see through a `claude agents` row that still says busy/working while the session only waits on a

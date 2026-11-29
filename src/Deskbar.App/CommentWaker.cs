@@ -32,7 +32,10 @@ sealed class CommentWaker : IDisposable
     readonly Func<TaskSession, bool> hasTranscript;
     readonly Func<TaskSession, bool> endedOnApiError;
     readonly CommentInbox inbox;
-    readonly Func<Guid, TaskSession, string, bool, Task<Result>> resumeWith;
+    // ClaudeSessions.ResumeWith: the task, the session, the message, whether it carries --chrome, and the wake ledger's
+    // reason, which ClaudeSessions records itself once the resume went out (it alone sees a compaction before it and a
+    // copy started under a new id).
+    readonly Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith;
     readonly Func<string, Task<Result>> stop;
     readonly Action<string>? trace;
     readonly Func<Guid, Result>? startRun;
@@ -51,6 +54,10 @@ sealed class CommentWaker : IDisposable
     // conversation gone cold. Such a session, listed idle in the background with a live waiter, is stopped and resumed with
     // the message (which compacts it first) instead of handed it by the waiter, which cannot compact. None, never.
     readonly Func<TaskSession, bool> compactFirst;
+    // The wake ledger (WakeLog in the App, Deskbar task ec5efb52, section 1 of the usage watch design): every message this
+    // waker puts in a session's inbox is recorded with its delivery's Reason as it lands (Into). A message that goes by a
+    // resume is recorded by ClaudeSessions, which is handed the Reason. None, nothing is.
+    readonly Action<WakeEntry> recordWake;
     // When each session's live waiter was last handed something (the Inbox road), so an @browser comment, or one that
     // would compact the session, right after does not stop the turn that message is starting (review item 1 of task
     // 3c321bab). UI thread only.
@@ -73,11 +80,12 @@ sealed class CommentWaker : IDisposable
     // with such a skill ("/iam-logs mails 14 and 15") is delivered with the request to run it (SessionBriefing.Commented,
     // skill). Without one, for any other skill, or when the ask fails, the comment goes as plain words, as it always did.
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
-        Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
+        Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null,
-        Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null)
+        Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null)
     {
+        this.recordWake = recordWake ?? (_ => { });
         this.runsWithChrome = runsWithChrome ?? (_ => false);
         this.woke = woke ?? (_ => { });
         this.compactFirst = compactFirst ?? (_ => false);
@@ -106,6 +114,7 @@ sealed class CommentWaker : IDisposable
             task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager))
         {
             ByUser = !commented.Comment.ByManager,
+            Reason = commented.Comment.ByManager ? WakeReason.ManagerComment : WakeReason.UserComment,
             // A comment that mentions @browser wakes its session with --chrome (task 3c321bab, ClaudeMentions).
             Chrome = ClaudeMentions.WantsBrowser(commented.Comment.Markdown),
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
@@ -115,6 +124,7 @@ sealed class CommentWaker : IDisposable
         {
             // A press of Reevaluate is the user's click, so it is his act like his comment.
             ByUser = true,
+            Reason = WakeReason.Reevaluate,
             // CommentWake's own words name a comment, which a press of Reevaluate is not.
             Unsent = "No session of this task can be resumed, so Claude was not asked to reevaluate it.",
         });
@@ -125,6 +135,7 @@ sealed class CommentWaker : IDisposable
         var stalled = tasks.StalledNudges.Select(taskId => new Delivery(taskId, "a stalled task's ask", SessionBriefing.StalledNudge)
         {
             Unsent = "No session of this task could be reached to ask whether it waits on you, so it came to you.",
+            Reason = WakeReason.StallAsk,
             Undelivered = () => tasks.NudgeUndelivered(taskId),
         });
         // A SET-ASIDE QUESTION WRITTEN AFRESH (task 0cac3082) rides them too: a session whose turn ended with its question
@@ -134,6 +145,7 @@ sealed class CommentWaker : IDisposable
         var regenerations = tasks.Regenerations.Select(taskId => new Delivery(taskId, "a request to write the question afresh", SessionBriefing.Regenerate)
         {
             Unsent = "No session of this task could be asked to write its question afresh, so the question came back as it was.",
+            Reason = WakeReason.Regenerate,
             Undelivered = () => tasks.RegenerateUndelivered(taskId),
             // Dropped when it is no longer due (TaskService.IsRegenerating): the grace already put the old question back,
             // or the session asked or answered meanwhile, while this waited behind another delivery.
@@ -146,6 +158,7 @@ sealed class CommentWaker : IDisposable
             task => SessionBriefing.DeployNotice(task, notice))
         {
             Unsent = "No session of this task could be reached to tell it about that deploy.",
+            Reason = WakeReason.DeployNotice,
             // Dropped when the task reported the deploy, finished or was put aside while this waited behind another delivery.
             StillDue = () => tasks.StillWaitsOnDeploy(notice),
         });
@@ -156,6 +169,8 @@ sealed class CommentWaker : IDisposable
         var watched = tasks.WatchNudges.Select(nudge => new Delivery(nudge.TaskId, "a watch nudge", task => SessionBriefing.WatchNudge(task, nudge.Text))
         {
             Quiet = true,
+            // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
+            Reason = nudge.Reason,
             // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
             // another delivery. A nudge reaching a finished task resumes its session for nothing.
             StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && t.Status != Deskbar.Core.Tasks.TaskStatus.Done),
@@ -168,6 +183,7 @@ sealed class CommentWaker : IDisposable
         var deployChecks = tasks.DeployChecks.Select(taskId => new Delivery(taskId, "a deploy check", SessionBriefing.DeployCheck)
         {
             Quiet = true,
+            Reason = WakeReason.DeployCheck,
             StillDue = () => tasks.StillWaitsOnDeployCheck(taskId),
             // Review finding: a terminal or VS Code session whose waiter has lapsed only gets the inbox, nobody reads it
             // until the user types there, and every slot would add one more identical check (up to 12 a day). Skipped
@@ -219,6 +235,9 @@ sealed class CommentWaker : IDisposable
         // Retrying: set on a stranded comment's retry (Unstranded, task 777a8519), what Strand remembered, so a retry that
         // fails again keeps its first moment and counts one more attempt instead of starting over.
         public Stranded? Retrying { get; init; }
+        // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
+        // Required, so a new kind of delivery cannot forget to say why it wakes a session.
+        public required WakeReason Reason { get; init; }
     }
 
     async Task<System.Reactive.Unit> Deliver(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
@@ -280,7 +299,8 @@ sealed class CommentWaker : IDisposable
                 // A stranded comment's retry that lands back in a lapsed inbox stays remembered (task 777a8519), or it would
                 // sit there unread again, which is the very thing the retry is for.
                 if (delivery.Retrying is not null && Lapsed(sessionId)) Strand(taskId, sessionId, message, delivery);
-                else Into(taskId, sessionId, message);
+                // A retry's words were recorded when they first landed (Strand), so they are not recorded again.
+                else Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null);
                 break;
             case WakePlan.Resume(var session):
                 await Resumed(taskId, session, message, delivery);
@@ -340,8 +360,9 @@ sealed class CommentWaker : IDisposable
     async Task Resumed(Guid taskId, TaskSession session, string message, Delivery delivery)
     {
         // A resume whose call threw is a resume that did not happen: the comment goes to the inbox like any other refusal.
+        // The wake ledger's entry for a resume that went out is ClaudeSessions' to write (the field `resumeWith`).
         Result result;
-        try { result = await resumeWith(taskId, session, message, delivery.Chrome); }
+        try { result = await resumeWith(taskId, session, message, delivery.Chrome, delivery.Reason); }
         catch (Exception e) { result = Result.Failure(e.Message); }
         trace?.Invoke($"comment waker: {session.Id} {(result.IsSuccess ? "resumed with the comment" : $"not resumed ({result.Error}), the comment waits in its inbox")}");
         if (result.IsFailure) Strand(taskId, session.Id, message, delivery);
@@ -361,18 +382,24 @@ sealed class CommentWaker : IDisposable
     // a StillDue a retry cannot keep (a nudge for a task gone Done, a question since answered), so a moot one would stop
     // and resume a session for nothing; they keep the old promise of the next waiter. A user's retry takes the whole
     // inbox, so any of Deskbar's waiting beside his words goes with them.
+    // A retry's words landing back in the inbox were recorded in the wake ledger when they first landed, so they are not
+    // recorded again (review of the ledger's branch): twenty failed retries would otherwise be twenty entries, each one
+    // handing the next typed turn to the comment.
     void Strand(Guid taskId, string sessionId, string message, Delivery delivery)
     {
-        Into(taskId, sessionId, message);
+        Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null);
         if (!delivery.ByUser && delivery.Retrying is null) return;
         var parked = delivery.Retrying is { } retried
             ? retried with { Attempts = retried.Attempts + 1 }
-            : new Stranded(taskId, delivery.ByUser, DateTimeOffset.UtcNow, 0) { Chrome = delivery.Chrome };
+            : new Stranded(taskId, delivery.ByUser, DateTimeOffset.UtcNow, 0) { Chrome = delivery.Chrome, Reason = delivery.Reason };
         stranded = stranded.SetItem(sessionId, stranded.TryGetValue(sessionId, out var known)
             ? known with
             {
                 ByUser = known.ByUser || parked.ByUser, Since = Min(known.Since, parked.Since), Attempts = Math.Max(known.Attempts, parked.Attempts),
                 Chrome = known.Chrome || parked.Chrome,
+                // The retry is recorded as the user's own when any parked message was his (it carries the whole inbox),
+                // else as the latest parked.
+                Reason = parked.ByUser || !known.ByUser ? parked.Reason : known.Reason,
             }
             : parked);
     }
@@ -383,9 +410,11 @@ sealed class CommentWaker : IDisposable
     // held back by the cap or the limit, so neither is its retry), when the first was parked, and how many retries have
     // failed since. UI thread only (`live` emits on the scheduler, and Deliver's awaits come back to the dispatcher).
     // Chrome: one of the parked messages mentions @browser (task 3c321bab), so the retry's resume carries --chrome too.
+    // Reason: the wake ledger's reason for the retry (WakeLedger, Deskbar task ec5efb52), the parked message's own.
     internal sealed record Stranded(Guid TaskId, bool ByUser, DateTimeOffset Since, int Attempts)
     {
         public bool Chrome { get; init; }
+        public WakeReason Reason { get; init; } = WakeReason.UserComment;
     }
 
     ImmutableDictionary<string, Stranded> stranded = ImmutableDictionary<string, Stranded>.Empty;
@@ -429,6 +458,7 @@ sealed class CommentWaker : IDisposable
         {
             ByUser = parked.ByUser,
             Chrome = parked.Chrome,
+            Reason = parked.Reason,
             Retrying = parked,
             Quiet = true,
             // Still lapsed and still waiting when its turn in the queue comes; otherwise the waiter has it or will.
@@ -458,10 +488,18 @@ sealed class CommentWaker : IDisposable
         }
     }
 
-    void Into(Guid taskId, string sessionId, string message) =>
+    // Recorded in the wake ledger as it lands (WakeLedger): a session that is busy reads it at its next Stop, and the
+    // ledger's rule gives it to the turn that begins after this, not to the one running now. Stamped BEFORE the delivery,
+    // since a live waiter may hand the words over and start that turn before Deliver returns. `recorded`: false for a
+    // stranded retry's words landing again (Strand).
+    void Into(Guid taskId, string sessionId, string message, WakeReason reason, bool recorded = true)
+    {
+        var landed = DateTimeOffset.UtcNow;
         inbox.Deliver(sessionId, message)
             .Tap(() => trace?.Invoke($"comment waker: a comment is in {sessionId}'s inbox"))
+            .Tap(() => { if (recorded) recordWake(new WakeEntry(landed, sessionId, Maybe.From(taskId), reason)); })
             .TapError(e => tasks.Note(taskId, e));
+    }
 
     public void Dispose() => subscription.Dispose();
 }

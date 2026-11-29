@@ -64,10 +64,11 @@ public sealed class CommentWakerTests : IDisposable
     }
 
     CommentWaker Waker() => new(tasks, () => enabled, live, _ => transcripts, _ => endedOnApiError, inbox,
-        (task, session, message, chrome) =>
+        (task, session, message, chrome, reason) =>
         {
             resumed.Add((task, session.Id, message));
             chromes.Add(chrome);
+            resumeReasons.Add(reason);
             return Task.FromResult(resumeAnswer(session.Id));
         },
         shortId =>
@@ -85,7 +86,80 @@ public sealed class CommentWakerTests : IDisposable
         atCap: () => atCap,
         woke: wokenAt.Add,
         runsWithChrome: withChrome.Contains,
-        compactFirst: session => compactFirst.Contains(session.Id));
+        compactFirst: session => compactFirst.Contains(session.Id),
+        recordWake: wakes.Add);
+
+    // The wake ledger's entries (WakeLedger, Deskbar task ec5efb52), in the order the waker recorded them.
+    readonly List<WakeEntry> wakes = [];
+
+    // The reason each resume was asked with: ClaudeSessions records the resume's entry with it once the resume went.
+    readonly List<WakeReason> resumeReasons = [];
+
+    // The wake ledger: the user's comment that resumed an idle session is handed to the resume as user-comment, and the
+    // waker records nothing itself (ClaudeSessions records a resume at the moment it goes, after any compaction).
+    [Fact]
+    public void A_resume_with_the_users_comment_asks_for_user_comment_and_leaves_the_record_to_the_resume()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "what happened here?");
+
+        Assert.Equal([WakeReason.UserComment], resumeReasons);
+        Assert.Empty(wakes);
+    }
+
+    // A stranded comment's retries that are refused again land back in the inbox each time, but its words were recorded
+    // when they first landed, so twenty failed retries are not twenty more entries.
+    [Fact]
+    public void A_stranded_comment_is_recorded_once_however_often_its_retry_fails()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already.");
+        using var waker = Waker();
+        tasks.Comment(id, Maybe<string>.None, "test");
+
+        Enumerable.Range(0, 5).ToList().ForEach(_ => live.OnNext([Running("aaaaaaaa-1")]));
+
+        Assert.Equal(5, stopped.Count);
+        Assert.Equal(WakeReason.UserComment, Assert.Single(wakes).Reason);
+    }
+
+    // A resume that failed is not a wake, but the comment then lands in the session's inbox (Strand), and that landing is
+    // recorded: the session's next turn reads it there, whichever road starts that turn.
+    [Fact]
+    public void A_failed_resume_records_only_the_comment_landing_in_the_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        resumeAnswer = _ => Result.Failure("not now");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "what happened here?");
+
+        Assert.Single(resumed);
+        Assert.Equal(WakeReason.UserComment, Assert.Single(wakes).Reason);
+        Assert.Contains("what happened here?", InboxText("aaaaaaaa-1"));
+    }
+
+    // A message into a live waiter's inbox is recorded as it lands, with the reason its sender gave: a plain watch nudge
+    // is watch-nudge, the keeper's "carry on" after a usage limit (WatchNudge.Reason) is limit-resume.
+    [Fact]
+    public void A_nudge_into_the_inbox_is_recorded_with_its_own_reason()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+        tasks.SendWatchNudge(new WatchNudge(id, "carry on") { Reason = WakeReason.LimitResume });
+
+        Assert.Equal([WakeReason.WatchNudge, WakeReason.LimitResume], wakes.Select(entry => entry.Reason));
+        Assert.All(wakes, entry => Assert.Equal("aaaaaaaa-1", entry.SessionId));
+    }
 
     // Sessions a message would compact first (ClaudeSessions.CompactsFirst, task 9368d342): big and gone cold.
     readonly HashSet<string> compactFirst = [];

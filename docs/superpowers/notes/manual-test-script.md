@@ -2186,3 +2186,16 @@ CC3. A session that has finished its turn and only waits on a background build l
 CC4. With resumes held by the cap, their tasks show under "WAITING FOR A SLOT  starts when one frees", below Idle and above the usage-limit stops, not among the idle lines. As a slot frees, the task leaves that caption for Working now.
 CC5. Start a session yourself from a task's menu while at the cap: the card shows "3/2", since your own starts are never held.
 CC6. The trace log (trace.on) says "N queued resumes wait, R task sessions are running, the cap is C", R being the measured count.
+
+## The wake ledger records why each session woke
+
+(Task ec5efb52, section 1 of `docs/superpowers/specs/2026-11-29-usage-watch-design.md`.) Needs a task with a Claude session, the manager, and `trace.on` for WL6. The ledger is `wakes.log` in the state folder (`%APPDATA%\Deskbar`, or `DESKBAR_APPDATA`): one line per wake, tab-separated: the time it was issued (UTC), the session id, the task id (`-` for the manager) and the reason.
+
+WL1. Start Claude on a task from its menu: once the session has joined the task, a `user-start` line for it ends the file. Let a recurring task's run start: its line says `recurring`.
+WL2. Comment on the task while its session is idle: a `user-comment` line. Comment while it works: the line is written as the comment lands in the inbox, during the busy turn, and belongs to the turn after its Stop.
+WL3. Double-click a task whose session has ended (no window) and was not cut off: the session comes up idle with no prompt, and no line is added. Do the same on a session that was cut off mid-turn (it is resumed with "Continue"): `user-open`. `deskbar.cmd task go <id>` on such a task: `pipe-go`.
+WL4. A session stopped on the usage limit and resumed by the keeper after the reset gets `limit-resume`; its "carry on" nudge, if one is sent, is `limit-resume` too. A Stop on an In progress task with no ask gets `parked`.
+WL5. Let the manager be woken by an event: `manager-wake` with `-` for the task. Send it a message from its page: `user-message`. Open the manager when none runs today: `user-start`; open it when yesterday's or today's is resumable but not running: `user-open`.
+WL6. With tracing on, each line also shows in `%TEMP%\deskbar-trace.log` as `wakes: <reason> <session> on <task> issued at HH:mm:ss`.
+WL7. Add a line dated eight days ago and a line of nonsense to the file, then restart Deskbar. Both are gone from the file and the other lines are kept.
+WL8. Comment on a big, cold session that Deskbar compacts before resuming (the thread says it was compacted): two lines with the same reason, the first stamped as the comment was sent (the compaction's turn), the second a little later (the resumed turn). If the trace says the resume "started a copy", the second line carries the copy's id and is written when the copy joins the task; only the compaction's line carries the old id.

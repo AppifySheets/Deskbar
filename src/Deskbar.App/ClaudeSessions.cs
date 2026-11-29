@@ -143,6 +143,14 @@ public sealed class ClaudeSessions : IDisposable
     // is never adopted (SessionKeeper.Adoptable). Until task a1ebbf15 the hooks alone kept probes out, by never marking
     // them attended; now a background session is adopted without the hooks' word, so the keeper has to ask itself.
     readonly Func<string, bool> throwaway;
+    // THE WAKE LEDGER (WakeLog in the App; Deskbar task ec5efb52, section 1 of
+    // docs/superpowers/specs/2026-11-29-usage-watch-design.md). The roads this class owns record here once their call went
+    // out: the keeper's resume (limit-resume or keeper-resume), a click's or the pipe's resume (user-open, pipe-go), a
+    // message's resume (ResumeWith, with the reason its caller gives, CommentWaker) and a start (user-start, queued-start,
+    // recurring). A compaction run before a wake is a turn of its own and gets an entry stamped when the wake was issued
+    // (RunCompaction); the resume after it gets one stamped when it goes (ResumeRecorded). A resume with no prompt starts
+    // no turn and records nothing. Left out (tests), nothing is recorded.
+    readonly Action<WakeEntry> recordWake;
 
     // TASK 2eeb5589 (Petre: "after the limit claude reaches, deskbar should auto resume all sessions that were stopped
     // due to the limit"). On 2026-11-27 the five-hour limit stopped a session whose Deskbar window was open, and it waited
@@ -319,7 +327,11 @@ public sealed class ClaudeSessions : IDisposable
 
     // Copy: the session is a copy a RESUME started (NoteCopy), which rejoins its task keeping the task's status, as the
     // prompt hook joins one (RemoteControl.Prompted): a comment that resumed a Done task's session must not reopen it.
-    sealed record StartClaim(Guid TaskId, string Folder, bool Copy = false);
+    // Wake: for a fresh start, when it was issued and why (the wake ledger), recorded once the session joins its task.
+    sealed record StartClaim(Guid TaskId, string Folder, bool Copy = false)
+    {
+        public Maybe<(DateTimeOffset At, WakeReason Reason)> Wake { get; init; }
+    }
 
     // Sessions a click is resuming right now (ResumeNow), apart from the queue's one in flight so neither ends the
     // other's turn: both count as queued, so no poll queues them meanwhile.
@@ -385,8 +397,9 @@ public sealed class ClaudeSessions : IDisposable
         Func<TaskItem, bool>? windowOpen = null, string? managerFolder = null, Func<string, string>? longPath = null,
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
-        Func<string, bool>? throwaway = null)
+        Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null)
     {
+        this.recordWake = recordWake ?? (_ => { });
         this.throwaway = throwaway ?? (_ => false);
         this.windowInFront = windowInFront ?? (_ => false);
         this.reopenWindow = reopenWindow ?? ((_, _) => { });
@@ -485,13 +498,17 @@ public sealed class ClaudeSessions : IDisposable
     //
     // NOT CAPPED: a click's resume (ResumeNow, also `task go` and `task open-session` through the pipe). A resume with no
     // message brings the session back idle without a model call, so it spends nothing until the user types in it.
+    //
+    // THE WAKE LEDGER'S REASON (WakeLedger): an uncapped start is the user's click (user-start); a capped one is a run of a
+    // recurring task when the task repeats (recurring), and otherwise a start nobody clicked for (queued-start).
     public Task<Result<string>> Start(TaskItem task, string folder, Maybe<string> model = default, bool capped = true)
     {
         if (capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } already)
             return already.Value.Done.Task;
-        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model).ToTask();
+        var reason = !capped ? WakeReason.UserStart : task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart;
+        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason).ToTask();
         var done = new TaskCompletionSource<Result<string>>();
-        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done));
+        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason));
         tasks.SetStatusLine(task.Id, StartQueuedLine + $"{Cap} task sessions are running, the most Deskbar starts at once")
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}"));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Running()} task sessions are running, the cap is {Cap}");
@@ -500,15 +517,16 @@ public sealed class ClaudeSessions : IDisposable
 
     // The start itself: `claude --bg` in the folder, then the session found and joined (Launched). Counted as running from
     // the moment it goes (ClaudeRunning's "woken within the grace"), keyed by its task since its session id is not known yet.
-    IObservable<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model) =>
+    // `reason` and the moment it goes are carried to the join (StartClaim.Wake) for the wake ledger.
+    IObservable<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model, WakeReason reason) =>
         Observable.Defer(() =>
             {
                 Woke($"start:{task.Id}");
-                return Observable.Return(ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
-                    ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)));
+                return Observable.Return((Arguments: ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
+                    ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)), Issued: scheduler.Now));
             })
-            .SelectMany(arguments => OffThread(() => cli.Run(arguments, folder, LaunchTimeout)))
-            .SelectMany(launched => Launched(task, folder, launched))
+            .SelectMany(prepared => OffThread(() => cli.Run(prepared.Arguments, folder, LaunchTimeout)).Select(launched => (Launched: launched, prepared.Issued)))
+            .SelectMany(started => Launched(task, folder, started.Launched, (started.Issued, reason)))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."));
 
@@ -516,7 +534,7 @@ public sealed class ClaudeSessions : IDisposable
     internal const string StartQueuedLine = "Waits to start: ";
 
     // A capped start waiting for a free slot, with what Start was given and the task its caller awaits.
-    sealed record PendingStart(Guid TaskId, string Folder, Maybe<string> Model, TaskCompletionSource<Result<string>> Done);
+    sealed record PendingStart(Guid TaskId, string Folder, Maybe<string> Model, TaskCompletionSource<Result<string>> Done, WakeReason Reason);
 
     ImmutableQueue<PendingStart> pendingStarts = ImmutableQueue<PendingStart>.Empty;
 
@@ -581,7 +599,7 @@ public sealed class ClaudeSessions : IDisposable
                 continue;
             }
             trace?.Invoke($"claude sessions: the waiting start of task {next.TaskId} goes, a slot is free");
-            Launch(task.Value, next.Folder, next.Model).Subscribe(result => next.Done.TrySetResult(result), error => next.Done.TrySetResult(Result.Failure<string>(error.Message)));
+            Launch(task.Value, next.Folder, next.Model, next.Reason).Subscribe(result => next.Done.TrySetResult(result), error => next.Done.TrySetResult(Result.Failure<string>(error.Message)));
         }
         if (!pendingStarts.IsEmpty)
             Hold("cap:starts", $"claude sessions: {pendingStarts.Count()} starts wait their turn, {Running()} task sessions are running, the cap is {Cap}");
@@ -636,12 +654,14 @@ public sealed class ClaudeSessions : IDisposable
     /// the keeper's own is), so a click that opened nothing has its reason where Petre looks. Called on the UI thread;
     /// the returned task completes there.
     /// </summary>
-    public Task<Result<ClaudeAgent>> ResumeNow(Guid taskId, TaskSession session) =>
+    /// <paramref name="reason"/>: what the wake ledger records once the resume went out (WakeLedger): the user's click
+    /// (user-open) unless the pipe asked (pipe-go).
+    public Task<Result<ClaudeAgent>> ResumeNow(Guid taskId, TaskSession session, WakeReason reason = WakeReason.UserOpen) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.TryFirst(agent => agent.SessionId == session.Id) is { HasValue: true } listed
                     ? Observable.Return(Result.Success(listed.Value))
-                    : WakeNow(taskId, session),
+                    : WakeNow(taskId, session, reason),
                 // Cannot tell (Global Constraints): nothing is resumed on a list that could not be read.
                 error => Observable.Return(Said(taskId, Result.Failure<ClaudeAgent>(
                     $"Claude Code's list of sessions could not be read, so the session was not resumed:\n\n{error}")))))
@@ -657,13 +677,15 @@ public sealed class ClaudeSessions : IDisposable
     /// and the caller (CommentWaker) puts the comment in its inbox instead. Called on the UI thread.
     /// <paramref name="chrome"/>: the comment mentions @browser (task 3c321bab, ClaudeMentions), so the session is resumed
     /// with --chrome, which gives it Claude in Chrome's tools (the user's own Chrome); a CLI session has them only then.
+    /// <paramref name="reason"/>: what the wake ledger records once the resume went out (ResumeRecorded), the reason the
+    /// comment waker's delivery carries.
     /// </summary>
-    public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message, bool chrome = false) =>
+    public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message, bool chrome = false, WakeReason reason = WakeReason.UserComment) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.Any(agent => agent.SessionId == session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
                     ? Observable.Return(Result.Failure("The session is running or being resumed already."))
-                    : WakeWith(taskId, session, message, chrome),
+                    : WakeWith(taskId, session, message, chrome, reason),
                 error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read: {error}"))))
             // A fault the CLI did not turn into a Result is a failure (the caller then uses the inbox), never a crash.
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
@@ -758,7 +780,8 @@ public sealed class ClaudeSessions : IDisposable
                 }
                 failedWith = failedWith.Remove(session.Id);
                 Chromed(session.Id, false);
-                NoteCopy(taskId, session, answer.Resume);
+                // A bare resume with no prompt starts no turn, so the wake ledger has nothing to record (ResumeRecorded).
+                NoteCopy(taskId, session, answer.Resume, Maybe<(DateTimeOffset At, WakeReason Reason)>.None);
                 if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, now));
                 return Result.Success();
             })
@@ -795,7 +818,7 @@ public sealed class ClaudeSessions : IDisposable
     // Runs on `scheduler` (inside ResumeNow's SelectMany), so it may touch the state. A click's wake; a message's (a
     // comment, ResumeWith, with --chrome for an @browser mention) is WakeWith's since task 9368d342, which compacts a
     // big, cold session first.
-    IObservable<Result<ClaudeAgent>> WakeNow(Guid taskId, TaskSession session)
+    IObservable<Result<ClaudeAgent>> WakeNow(Guid taskId, TaskSession session, WakeReason reason)
     {
         // Another click is waking it right now: this one shares that wake and its answer, so it neither looks for the
         // session before the resume has answered (a look begun then could end first and call a good resume a failure)
@@ -837,15 +860,20 @@ public sealed class ClaudeSessions : IDisposable
                 return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
             })
             .SelectMany(prepared => prepared.Verdict.Verdict == ResumeCompaction.Verdict.Compact
-                ? CompactBeforeWake(taskId, session, at, prepared.Verdict.Prompt, ResumeCompaction.ClickAnnouncement)
+                ? CompactBeforeWake(taskId, session, at, reason, prepared.Verdict.Prompt, ResumeCompaction.ClickAnnouncement)
                     .Select(compacted => (prepared.CutOff, Compacted: compacted))
                 : Observable.Return((prepared.CutOff, Compacted: Result.Success(NoCompaction))))
-            .SelectMany(prepared => prepared.Compacted.IsFailure
-                ? Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None))
-                : OffThread(() => cli.Run(ResumeArguments(taskId, session.Id, prepared.CutOff), session.Folder, LaunchTimeout))
-                    .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed))))
+            // ResumedAt: the moment the resume itself goes, after any compaction, for the wake ledger (ResumeRecorded).
+            .SelectMany(prepared =>
+            {
+                if (prepared.Compacted.IsFailure)
+                    return Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None, ResumedAt: at));
+                var resumedAt = scheduler.Now;
+                return OffThread(() => cli.Run(ResumeArguments(taskId, session.Id, prepared.CutOff), session.Folder, LaunchTimeout))
+                    .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed), ResumedAt: resumedAt));
+            })
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
-            .Catch((Exception e) => Observable.Return((CutOff: false, Compaction: NoCompaction, Resume: Maybe.From(Result.Failure<string>(e.Message)))))
+            .Catch((Exception e) => Observable.Return((CutOff: false, Compaction: NoCompaction, Resume: Maybe.From(Result.Failure<string>(e.Message)), ResumedAt: at)))
             .SelectMany(answer =>
             {
                 wakingNow = wakingNow.Remove(session.Id);
@@ -864,7 +892,8 @@ public sealed class ClaudeSessions : IDisposable
                 // RunsWithChrome): the next @browser comment stops it and resumes it with the flag.
                 if (result.IsSuccess) Chromed(session.Id, false);
                 Answered(taskId, session.Id, answer.CutOff, result, compacted: answer.Compaction.Sizes);
-                NoteCopy(taskId, session, result);
+                // A click's resume carries a prompt only for a cut-off session (ResumeArguments); a bare one starts no turn.
+                ResumeRecorded(taskId, session, reason, answer.ResumedAt, prompted: answer.CutOff, result);
                 return result.IsSuccess
                     ? LookFor(taskId, session.Id)
                     : Observable.Return(Result.Failure<ClaudeAgent>(result.Error));
@@ -894,7 +923,8 @@ public sealed class ClaudeSessions : IDisposable
     // inbox at the cap by the caller (CommentWaker's ToInbox). The compaction runs inside the session's "woken" stamp
     // (Woke), stamped again after it, so the cap counts the session as running throughout.
     // `chrome`: the message mentions @browser (task 3c321bab), so the resume carries --chrome (MessageArguments).
-    IObservable<Result> WakeWith(Guid taskId, TaskSession session, string message, bool chrome)
+    // `reason`: the wake ledger's, written once the resume went out (ResumeRecorded); a compaction first has its own entry.
+    IObservable<Result> WakeWith(Guid taskId, TaskSession session, string message, bool chrome, WakeReason reason)
     {
         // Waiting its turn in the queue: woken now instead, so the queue does not wake it a second time.
         queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
@@ -913,14 +943,19 @@ public sealed class ClaudeSessions : IDisposable
                 return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
             })
             .SelectMany(prepared => prepared.Verdict.Verdict == ResumeCompaction.Verdict.Compact
-                ? CompactBeforeWake(taskId, session, at, prepared.Verdict.Prompt, ResumeCompaction.Announcement).Select(compacted => (prepared.CutOff, Compacted: compacted))
+                ? CompactBeforeWake(taskId, session, at, reason, prepared.Verdict.Prompt, ResumeCompaction.Announcement).Select(compacted => (prepared.CutOff, Compacted: compacted))
                 : Observable.Return((prepared.CutOff, Compacted: Result.Success(NoCompaction))))
-            .SelectMany(prepared => prepared.Compacted.IsFailure
-                ? Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None, Why: prepared.Compacted.Error))
-                : OffThread(() => cli.Run(MessageArguments(session.Id, message, chrome), session.Folder, LaunchTimeout))
-                    .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed), Why: "")))
+            // ResumedAt: the moment the resume itself goes, after any compaction, for the wake ledger (ResumeRecorded).
+            .SelectMany(prepared =>
+            {
+                if (prepared.Compacted.IsFailure)
+                    return Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None, Why: prepared.Compacted.Error, ResumedAt: at));
+                var resumedAt = scheduler.Now;
+                return OffThread(() => cli.Run(MessageArguments(session.Id, message, chrome), session.Folder, LaunchTimeout))
+                    .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed), Why: "", ResumedAt: resumedAt));
+            })
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
-            .Catch((Exception e) => Observable.Return((CutOff: false, Compaction: NoCompaction, Resume: Maybe.From(Result.Failure<string>(e.Message)), Why: "")))
+            .Catch((Exception e) => Observable.Return((CutOff: false, Compaction: NoCompaction, Resume: Maybe.From(Result.Failure<string>(e.Message)), Why: "", ResumedAt: at)))
             .Select(answer =>
             {
                 wakingNow = wakingNow.Remove(session.Id);
@@ -938,7 +973,8 @@ public sealed class ClaudeSessions : IDisposable
                 // Whether the process this resume started has Claude in Chrome (task 3c321bab, RunsWithChrome).
                 if (result.IsSuccess) Chromed(session.Id, chrome);
                 Answered(taskId, session.Id, answer.CutOff, result, withMessage: true, compacted: answer.Compaction.Sizes);
-                NoteCopy(taskId, session, result);
+                // A message's resume always carries its prompt, the message.
+                ResumeRecorded(taskId, session, reason, answer.ResumedAt, prompted: true, result);
                 return result.IsSuccess ? Result.Success() : Result.Failure(result.Error);
             });
     }
@@ -947,11 +983,11 @@ public sealed class ClaudeSessions : IDisposable
     // session must not be resumed after it (listed again, or the list could not be read: "cannot tell" resumes nothing, as
     // in ResumeWith). `announce` is the thread's line for the wake: ResumeCompaction.Announcement for a message,
     // ClickAnnouncement for a click.
-    IObservable<Result<Compaction>> CompactBeforeWake(Guid taskId, TaskSession session, DateTimeOffset at, long prompt, Func<long, string> announce)
+    IObservable<Result<Compaction>> CompactBeforeWake(Guid taskId, TaskSession session, DateTimeOffset at, WakeReason reason, long prompt, Func<long, string> announce)
     {
         // Said BEFORE it runs, so the minute with no reply is explained while it passes (the task's ask, 2026-11-29).
         Say(taskId, announce(prompt));
-        return OffThread(() => RunCompaction(session, at, prompt))
+        return OffThread(() => RunCompaction(session, at, prompt, new WakeEntry(at, session.Id, Maybe.From(taskId), reason)))
             .SelectMany(compaction =>
             {
                 trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");
@@ -1512,7 +1548,8 @@ public sealed class ClaudeSessions : IDisposable
                 Say(wake.TaskId, wake.Held
                     ? "It was waiting for the usage limit to reset, but its own requests have gone through since, so it was told to carry on."
                     : "The usage limit it stopped on is over, so it was told to carry on.");
-                tasks.SendWatchNudge(new WatchNudge(wake.TaskId, wake.Held ? HeldNudge : NoteStopNudge));
+                // Recorded as limit-resume when it is delivered (CommentWaker, WakeLedger), the road this nudge rides.
+                tasks.SendWatchNudge(new WatchNudge(wake.TaskId, wake.Held ? HeldNudge : NoteStopNudge) { Reason = WakeReason.LimitResume });
             });
     }
 
@@ -1998,16 +2035,17 @@ public sealed class ClaudeSessions : IDisposable
                     return (CutOff: cutOff, Stop: Result.Failure(stop.Error), Compaction: NoCompaction);
                 retireWaiter(session.Id);
                 // Task c14566d4: after the stop (a session must not be running while it is compacted), before the resume.
-                return (CutOff: cutOff, Stop: Result.Success(), Compaction: await Compact(session, at));
+                return (CutOff: cutOff, Stop: Result.Success(), Compaction: await Compact(session, at,
+                    new WakeEntry(at, session.Id, Maybe.From(resume.TaskId), KeeperReason(resume))));
             })
             .Subscribe(
-                prepared => PrepareDone(resume, hadWindow, prepared.CutOff, prepared.Stop, prepared.Compaction),
+                prepared => PrepareDone(resume, at, hadWindow, prepared.CutOff, prepared.Stop, prepared.Compaction),
                 error => WakeThrew(session.Id, error));
     }
 
     // The first step's answer, on the UI thread. A failed stop ends the wake as before; no compaction goes straight on to
     // the resume; one that ran is followed by a fresh list and the re-check (StillWantedAfterCompaction) first.
-    void PrepareDone(KeeperStep.Resume resume, bool hadWindow, bool cutOff, Result stop, Compaction compaction)
+    void PrepareDone(KeeperStep.Resume resume, DateTimeOffset at, bool hadWindow, bool cutOff, Result stop, Compaction compaction)
     {
         var session = resume.Session;
         if (compaction.Trace.Length > 0) trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");
@@ -2020,7 +2058,7 @@ public sealed class ClaudeSessions : IDisposable
         }
         if (!compaction.Ran)
         {
-            Resumed(resume, hadWindow, cutOff, compaction);
+            Resumed(resume, at, hadWindow, cutOff, compaction);
             return;
         }
         // The cap counts a woken session as running for Grace from its stamp; the compaction used that up, so the stamp
@@ -2033,7 +2071,7 @@ public sealed class ClaudeSessions : IDisposable
                     var wanted = read.Bind(ClaudeAgents.Parse)
                         .MapError(error => $"the list could not be read: {error}")
                         .Bind(fresh => StillWantedAfterCompaction(resume, fresh));
-                    if (wanted.IsSuccess) Resumed(resume, hadWindow, cutOff, compaction);
+                    if (wanted.IsSuccess) Resumed(resume, at, hadWindow, cutOff, compaction);
                     else NotResumedAfterCompaction(session.Id, wanted.Error);
                 },
                 error => WakeThrew(session.Id, error));
@@ -2064,10 +2102,15 @@ public sealed class ClaudeSessions : IDisposable
         Drain();
     }
 
-    // The second step: the resume itself, off the UI thread, then its answer.
-    void Resumed(KeeperStep.Resume resume, bool hadWindow, bool cutOff, Compaction compaction)
+    // The wake ledger's reason for one of the keeper's resumes: limit-resume after a usage limit, keeper-resume otherwise.
+    static WakeReason KeeperReason(KeeperStep.Resume resume) => resume.AfterLimit ? WakeReason.LimitResume : WakeReason.KeeperResume;
+
+    // The second step: the resume itself, off the UI thread, then its answer. `at`: when Wake issued it. The wake ledger's
+    // entry (ResumeRecorded) is stamped as this step begins, after any compaction, and written once the resume went out.
+    void Resumed(KeeperStep.Resume resume, DateTimeOffset at, bool hadWindow, bool cutOff, Compaction compaction)
     {
         var session = resume.Session;
+        var resumedAt = scheduler.Now;
         resumeCall.Disposable = OffThread(() => cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit), session.Folder, LaunchTimeout))
             .Subscribe(
                 result =>
@@ -2078,7 +2121,9 @@ public sealed class ClaudeSessions : IDisposable
                     if (result.IsSuccess) Chromed(session.Id, false);
                     if (result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
                     Answered(resume.TaskId, session.Id, cutOff, result, resume.AfterLimit, compacted: compaction.Sizes);
-                    NoteCopy(resume.TaskId, session, result);
+                    // The keeper's resume carries a prompt (Continue) only after a limit or for a cut-off session
+                    // (ResumeArguments); a bare one starts no turn.
+                    ResumeRecorded(resume.TaskId, session, KeeperReason(resume), resumedAt, prompted: cutOff || resume.AfterLimit, result);
                     if (result.IsSuccess && compaction.WatchWarm) warmGuesses = warmGuesses.SetItem(session.Id, (session, scheduler.Now));
                     Drain();
                 },
@@ -2113,10 +2158,11 @@ public sealed class ClaudeSessions : IDisposable
     // was issued, on the scheduler's clock: the session counts as cold against it, and the boundary must be no older.
     // Nothing here can stop the resume: a compaction that fails or times out (ClaudeCli ends the process first) only
     // says so in the trace, and the resume goes as it always did.
-    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at) =>
+    // `wake`: the wake ledger's entry for the compaction, should one run (RunCompaction).
+    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at, WakeEntry wake) =>
         CompactionVerdict(session, at) switch
         {
-            (ResumeCompaction.Verdict.Compact, var prompt) => await RunCompaction(session, at, prompt),
+            (ResumeCompaction.Verdict.Compact, var prompt) => await RunCompaction(session, at, prompt, wake),
             (ResumeCompaction.Verdict.WatchWarm, _) => WarmGuess,
             _ => NoCompaction,
         };
@@ -2140,10 +2186,15 @@ public sealed class ClaudeSessions : IDisposable
         CompactionVerdict(session, scheduler.Now).Verdict == ResumeCompaction.Verdict.Compact;
 
     // The second half of Compact: `claude -p --resume <id> /compact` in the session's folder, and the boundary it wrote.
-    async Task<Compaction> RunCompaction(TaskSession session, DateTimeOffset at, long prompt)
+    // THE WAKE LEDGER (WakeLedger; review of its branch): the compaction is a turn of its own, with its own Stop, run for
+    // the wake that asked for it, so it gets that wake's entry (`wake`, stamped when the wake was issued) once the command
+    // ran. The resume after it gets a second entry, stamped when the resume goes (ResumeRecorded): one entry before both
+    // would be spent on the compaction, and the resumed turn would read as typed. Off the UI thread: WakeLog.Record locks.
+    async Task<Compaction> RunCompaction(TaskSession session, DateTimeOffset at, long prompt, WakeEntry wake)
     {
         var ran = await cli.Run(ResumeCompaction.Arguments(session.Id), session.Folder, ResumeCompaction.Timeout);
         if (ran.IsFailure) return new(true, Maybe<(long, long)>.None, $"was not compacted before its resume ({prompt} tokens): {ran.Error}");
+        recordWake(wake);
         var sizes = TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at));
         return new(true, sizes, sizes.HasValue
             ? $"compacted before its resume, {sizes.Value.Before} to {sizes.Value.After} tokens"
@@ -2305,19 +2356,40 @@ public sealed class ClaudeSessions : IDisposable
     static IReadOnlyList<string> ResumeArguments(Guid taskId, string sessionId, bool cutOff, bool afterLimit = false) =>
         afterLimit || cutOff ? ["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit)] : ["--bg", "--resume", sessionId];
 
+    // THE WAKE LEDGER'S ENTRY FOR A RESUME (WakeLedger; review of its branch), the one funnel every resume answer goes
+    // through. Three rules, each from a review finding:
+    // - Stamped when the resume itself went (`resumedAt`), after any compaction, which has its own entry (RunCompaction).
+    // - Only a resume that carries a prompt starts a turn (`prompted`). A bare `claude --bg --resume <id>` brings the
+    //   session up idle, so an entry for it would claim the user's next typed turn.
+    // - When the resume came up under a new id (NoteCopy), its turn runs in the copy's transcript, so the entry is
+    //   written under the copy's id once the copy joins (JoinStarted), and NOT under the resumed id: there it would be
+    //   the last entry before that session's next typed turn and claim it.
+    // Written only when the resume went out; a failed one has nothing to attribute (its message is stranded and
+    // recorded as it lands in the inbox, CommentWaker).
+    void ResumeRecorded(Guid taskId, TaskSession session, WakeReason reason, DateTimeOffset resumedAt, bool prompted, Result<string> resumed)
+    {
+        var wake = prompted ? Maybe.From((At: resumedAt, Reason: reason)) : Maybe<(DateTimeOffset At, WakeReason Reason)>.None;
+        var copied = NoteCopy(taskId, session, resumed, wake);
+        if (resumed.IsSuccess && !copied) wake.Tap(w => recordWake(new WakeEntry(w.At, session.Id, Maybe.From(taskId), w.Reason)));
+    }
+
     // A COPY STARTED BY A RESUME (B5 of the limit-resume fix). `claude --bg --resume <id>` often brings the conversation up
     // under a NEW session id and job (SessionStart source "fork", measured 2026-11-28: 81 of 158 conversations that day
     // lived under two or more ids). When what the resume printed has the start's "backgrounded · <short id>" line and that
     // short id is not the resumed session's own first eight characters, the copy is claimed for the task, as Start claims a
     // session it started, so the next poll joins it even if its hooks come late. What a resume prints was never measured
     // (only a start's line was), so output without that line changes nothing.
-    void NoteCopy(Guid taskId, TaskSession session, Result<string> resumed)
+    // `wake`: the resume's wake ledger entry when it started a turn (ResumeRecorded). That turn runs in the copy's
+    // transcript, so the claim carries the entry and the join records it under the copy's id (JoinStarted).
+    // True when a copy was claimed.
+    bool NoteCopy(Guid taskId, TaskSession session, Result<string> resumed, Maybe<(DateTimeOffset At, WakeReason Reason)> wake)
     {
-        if (resumed.IsFailure) return;
+        if (resumed.IsFailure) return false;
         var printed = ClaudeAgents.ShortIdFromStart(resumed.Value);
-        if (printed.HasNoValue || session.Id.StartsWith(printed.Value, StringComparison.OrdinalIgnoreCase)) return;
-        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder, Copy: true));
+        if (printed.HasNoValue || session.Id.StartsWith(printed.Value, StringComparison.OrdinalIgnoreCase)) return false;
+        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder, Copy: true) { Wake = wake });
         trace?.Invoke($"claude sessions: the resume of {session.Id} started a copy, {printed.Value}; it is claimed for task {taskId}");
+        return true;
     }
 
     // Waiting in the queue, or being resumed right now.
@@ -2455,10 +2527,10 @@ public sealed class ClaudeSessions : IDisposable
 
     // --- starting ---------------------------------------------------------------------------------------------------
 
-    IObservable<Result<string>> Launched(TaskItem task, string folder, Result<string> launched) =>
+    IObservable<Result<string>> Launched(TaskItem task, string folder, Result<string> launched, (DateTimeOffset At, WakeReason Reason) wake) =>
         launched
             .Bind(output => ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
-            .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder)))
+            .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder) { Wake = Maybe.From(wake) }))
             .Match(shortId => Find(shortId), error => Observable.Return(Result.Failure<string>(error)));
 
     // Reads the list until it shows the session, and joins it to its task. Still claimed when it is not found in time,
@@ -2532,6 +2604,10 @@ public sealed class ClaudeSessions : IDisposable
         // A fresh start's session takes the task up (Join: In progress, Claude's); a resume's copy only comes back to it
         // (Rejoin keeps the status; StartClaim.Copy).
         var session = tasks.NewSession(agent.SessionId, claim.Folder);
+        // The wake ledger's entry for a fresh start or a resume's copy, now that its session id is known (StartClaim.Wake).
+        // Recorded whether or not the join below works: the session started and its turn runs either way, and a turn with
+        // no entry would read as typed.
+        claim.Wake.Tap(wake => recordWake(new WakeEntry(wake.At, agent.SessionId, Maybe.From(claim.TaskId), wake.Reason)));
         return (claim.Copy ? tasks.Rejoin(claim.TaskId, session) : tasks.Join(claim.TaskId, session))
             .Map(() => agent.SessionId)
             .TapError(e => trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: {e}"));

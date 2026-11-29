@@ -79,7 +79,7 @@ public class ClaudeTaskActionsTests
                     Models.Add(model);
                     return System.Threading.Tasks.Task.FromResult(StartAnswer(folder));
                 },
-                Resume: (task, session) =>
+                Resume: (task, session, _) =>
                 {
                     Resumes.Add((task, session.Id));
                     return System.Threading.Tasks.Task.FromResult(ResumeAnswer(session));

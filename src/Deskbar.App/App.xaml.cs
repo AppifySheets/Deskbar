@@ -76,6 +76,11 @@ public partial class App : Application
     // The tasks board (docs/superpowers/specs/2026-11-22-tasks-board-design.md): notes and Claude's tasks, each with a
     // status. Built with the time tracker and handed to the remote control.
     Core.Tasks.TaskService? tasks;
+
+    // THE WAKE LEDGER (Deskbar task ec5efb52, section 1 of docs/superpowers/specs/2026-11-29-usage-watch-design.md): every
+    // road that starts or wakes a Claude session records why, in wakes.log in the state folder (a week of it). Built in
+    // OnStartup beside the tasks board, so its trace follows the trace switch; the roads get its Record.
+    Core.Tasks.WakeLog? wakes;
     // The goals planner (docs/superpowers/specs/2026-11-22-goals-planner-design.md): weekly and monthly goals the tasks
     // count toward, in goals.json beside tasks.json. Built right after `tasks` and handed to the remote control.
     Core.Goals.GoalService? goals;
@@ -1818,6 +1823,8 @@ public partial class App : Application
         // The tasks board (docs/superpowers/specs/2026-11-22-tasks-board-design.md), in tasks.json beside state.json.
         // A failed load is traced and leaves the board empty, never fatal. The state folder is also where pasted images
         // live (task-images\<task id>\; docs/superpowers/specs/2026-11-24-task-images-design.md).
+        wakes = new Core.Tasks.WakeLog(Path.Combine(stateDir, Core.Tasks.WakeLog.FileName), () => DateTimeOffset.UtcNow,
+            ClickTrace.On ? ClickTrace.Write : null);
         tasks = new Core.Tasks.TaskService(new Core.Tasks.JsonTaskStore(stateDir, ClickTrace.On ? ClickTrace.Write : null, saves.Write),() => DateTimeOffset.UtcNow,
             trace: ClickTrace.On ? ClickTrace.Write : null, filesRoot: stateDir,
             // A repeat's "daily 09:00" is 09:00 on this machine's clock (recurring tasks spec, task 0b78269e), named here
@@ -2052,10 +2059,11 @@ public partial class App : Application
             // thread's Open. The actions are built further down, with ClaudeSessions, so each is read when a command
             // arrives; before that `go` is the workspace switch and the other two refuse.
             taskSessions: new TaskSessionCommands(
-                Go: GoToTask,
+                // `go` and `open-session` record pipe-go in the wake ledger when they resume a session (WakeLedger).
+                Go: task => claudeActions?.Go(task, Core.Tasks.WakeReason.PipeGo) ?? GoToTask(task),
                 Folders: task => claudeActions?.Folders(task) ?? [],
                 Start: (task, folder, model) => claudeActions?.Start(task, folder, model) ?? Result.Failure(ClaudeActionsNotReady),
-                OpenSession: (task, session) => claudeActions?.OpenSession(task, session) ?? Result.Failure(ClaudeActionsNotReady))
+                OpenSession: (task, session) => claudeActions?.OpenSession(task, session, Core.Tasks.WakeReason.PipeGo) ?? Result.Failure(ClaudeActionsNotReady))
             {
                 // `task close --stop-claude` (task 37cd7081), the twin of the ticks' "Stop Claude and close".
                 StopAndClose = task => claudeActions?.StopAndClose(task) ?? Result.Failure(ClaudeActionsNotReady),
@@ -2101,7 +2109,9 @@ public partial class App : Application
             // `bookmark open|open-all` and `bookmark list`'s running flag: the opener the chips use (built above).
             bookmarks: bookmarkOpener,
             // `report` (task c28ed674): Report a problem… filled in by the caller and sent at once (SendReport).
-            fileReport: SendReport);
+            fileReport: SendReport,
+            // A Stop's set-aside or parked nudge, in the wake ledger (WakeLog above).
+            recordWake: wakes!.Record);
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
@@ -2230,7 +2240,9 @@ public partial class App : Application
             // restart cannot answer before.
             windowInFront: task => new InputActivity().SinceLastInput() < TimeSpan.FromMinutes(2)
                 && ClaudeTaskActions.WindowInFront(manager, task, new WindowHandle(NativeMethods.GetForegroundWindow())),
-            reopenWindow: (task, agent) => claudeActions?.Reopen(task, agent));
+            reopenWindow: (task, agent) => claudeActions?.Reopen(task, agent),
+            // Starts, the keeper's resumes and a click's resume, in the wake ledger (WakeLog above).
+            recordWake: wakes!.Record);
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -2294,7 +2306,9 @@ public partial class App : Application
             runsWithChrome: claudeSessions.RunsWithChrome,
             // Task 9368d342: a big background session gone cold is stopped and resumed with the message, which compacts it
             // first, rather than handed the message by its waiter, which would reload the whole conversation uncached.
-            compactFirst: claudeSessions.CompactsFirst);
+            compactFirst: claudeSessions.CompactsFirst,
+            // Every message handed to a session, with why it was sent, in the wake ledger (WakeLog above).
+            recordWake: wakes!.Record);
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect
@@ -2396,7 +2410,9 @@ public partial class App : Application
         managerActions = new ManagerActions(manager, claudeSessions, claudeActions, AppPaths.NewStateDir,
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
-            trace: ClickTrace.On ? ClickTrace.Write : null, tasks: tasks, inbox: commentInbox);
+            trace: ClickTrace.On ? ClickTrace.Write : null, tasks: tasks, inbox: commentInbox,
+            // The manager's event wakes and page messages, in the wake ledger (WakeLog above).
+            recordWake: wakes!.Record);
 
         // Windows' "Show flashing on taskbar apps", held off while this copy runs when Manage's box says so, and by
         // default whenever the taskbar auto-hides (AppState.QuietTaskbarChoice, TaskbarFlashing.Wanted;
