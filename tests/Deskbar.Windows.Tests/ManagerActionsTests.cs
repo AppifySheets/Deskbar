@@ -116,6 +116,7 @@ public class ManagerActionsTests
         public string Shim => Path.Combine(StateDir, "deskbar.cmd");
         public string ShimForward => Shim.Replace('\\', '/');
         public string BriefingPath => Path.Combine(Folder, ManagerSession.BriefingFile);
+        public string PicturesDir => Path.Combine(StateDir, TaskImages.Folder);
 
         public List<ProgramLaunch> Launches { get; } = [];
         public List<string> Told { get; } = [];
@@ -370,7 +371,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward), start.Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), start.Arguments);
         Assert.Contains("fable", start.Arguments);
         Assert.Contains($"Bash({rig.ShimForward} task:*)", start.Arguments);
         Assert.Equal(rig.Folder, start.Folder);
@@ -431,7 +432,7 @@ public class ManagerActionsTests
 
         Assert.Equal(2, rig.Cli.Acts.Count);
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward), rig.Cli.Acts[1].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         AssertAttachedOnTheWorkspaceInFront(rig, rig.Cli.NextId);
     }
@@ -583,7 +584,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward), rig.Cli.Acts[1].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         Assert.Single(rig.Launches);
         Assert.Empty(rig.Told);
@@ -613,7 +614,7 @@ public class ManagerActionsTests
         var shim = ManagerActions.ShimCommand(@"C:\Users\John Doe\AppData\Roaming\Deskbar\deskbar.cmd", path => path);
 
         Assert.Equal("\"C:/Users/John Doe/AppData/Roaming/Deskbar/deskbar.cmd\"", shim);
-        Assert.Contains("Bash(\"C:/Users/John Doe/AppData/Roaming/Deskbar/deskbar.cmd\" task:*)", ManagerSession.StartArguments("b.md", shim));
+        Assert.Contains("Bash(\"C:/Users/John Doe/AppData/Roaming/Deskbar/deskbar.cmd\" task:*)", ManagerSession.StartArguments("b.md", shim, "C:/state/task-images"));
     }
 
     // As "Start Claude on this": while Claude sessions are off, the click is refused with the reason and runs nothing.
@@ -748,7 +749,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, ManagerSession.PageMessage("start with this", Maybe<string>.None)),
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, ManagerSession.PageMessage("start with this", Maybe<string>.None)),
             start.Arguments);
         var stored = rig.Harness.Manager.State.Manager!;
         Assert.Equal(rig.Cli.NextId, stored.SessionId);
@@ -793,6 +794,24 @@ public class ManagerActionsTests
         var delivered = ManagerSession.PageMessage("hello", Maybe<string>.None);
         var inbox = Path.Combine(rig.InboxFolder, rig.Cli.NextId + ".md");
         Assert.True(rig.Cli.Acts.Any(a => a.Arguments.Contains(delivered)) || File.Exists(inbox) && File.ReadAllText(inbox).Contains(delivered));
+    }
+
+    // Task d6317e51: a picture pasted on the page is an image line relative to the state folder. The page's record keeps it
+    // so (the bubble draws from it); the manager gets the full path, which its Read rule (PicturesRule) allows.
+    [Fact]
+    public void Send_with_a_picture_delivers_its_full_path_and_stores_the_relative_line()
+    {
+        using var rig = PageRig(busy: true, waiter: false);
+        var relative = $"task-images/{ManagerSession.PageId}/20261129-060634-295.png";
+        var words = $"look at this\n\n![image]({relative})";
+
+        Assert.True(rig.Manager.Send(words, Maybe<TaskItem>.None).IsSuccess);
+        rig.Settle();
+
+        var full = Path.Combine(rig.StateDir, TaskImages.Folder, ManagerSession.PageId.ToString(), "20261129-060634-295.png");
+        Assert.Contains($"![image](<{full}>)", InboxText(rig));
+        Assert.DoesNotContain($"({relative})", InboxText(rig));
+        Assert.Equal(words, rig.Harness.Manager.State.Manager!.Messages!.Last().Text);
     }
 
     // Review of task 6c4c067f: the page's Claude button while the page's own open is still under way is another intent, so it
