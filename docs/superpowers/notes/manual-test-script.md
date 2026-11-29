@@ -2233,3 +2233,7 @@ CL5. While a session works, `$ts task compact-session <id> <short id>` is refuse
 CL6. Open the manager's page with a manager that has run today: Compact and Clear sit at the right of "Manager", left of ×. With no manager yet today they are not there.
 CL7. Press Compact while the manager is idle: after a minute or so its chat shows the compaction marker and the manager still answers a message under the same session. Press it while the manager is replying: a message says it is busy.
 CL8. Press Clear: the page's chat empties, a new manager starts and reads the board, and `claude agents` lists one manager only. `$ts task manager clear` does the same; `$ts task manager compact` does what CL7 did.
+
+## The usage investigator looks into a burst and alerts the manager
+
+(Task 5037cb22, sections 4 to 6 of `docs/superpowers/specs/2026-11-29-usage-watch-design.md`.) Needs Claude sessions on, a Deskbar workspace, today's manager for UI4, and `trace.on` for UI8. The trace log says `usage investigator: manual at <time> opened task <id>, with a session`, then `session <id> started on <task>`, `stopping <session>, its question on <task> is up`, and `<session> has cost <tokens> tokens, $<dollars> in <n> calls`.

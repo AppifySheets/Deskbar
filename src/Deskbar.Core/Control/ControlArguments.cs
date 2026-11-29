@@ -240,8 +240,12 @@ public static class ControlArguments
 
     static readonly string[] GoalTextVerbs = ["add", "rename"];
 
+    // `usage alert <text>|-` (usage watch step 2): the investigator's finding is its own words, with numbers, quotes and
+    // perhaps a $, so it goes on stdin like a session's question. `usage investigate <note>` is the user's or a script's.
+    static readonly string[] UsageTextVerbs = ["alert", "investigate"];
+
     static bool IsTextForm(IReadOnlyList<string> args) =>
-        args.Count > 2 && (IsForm(args, "task", TextVerbs) || IsForm(args, "goal", GoalTextVerbs));
+        args.Count > 2 && (IsForm(args, "task", TextVerbs) || IsForm(args, "goal", GoalTextVerbs) || IsForm(args, "usage", UsageTextVerbs));
 
     // `report <text>|-` (task c28ed674): a verb with no noun in front, so its text is the first word after it rather than
     // the second. The report is the user's words, or an agent's summary of them, and is exactly the kind of text that

@@ -4829,6 +4829,25 @@ public sealed class WorkspaceManager(
         if (State.Usage != reading) Persist(State with { Usage = reading });
     }
 
+    // The usage investigator's model (AppState.UsageInvestigatorModel; step 2 of the usage watch): `usage-investigator-model
+    // <name>`. Checked as a task session's model is (ClaudeStart.Model); an unchanged one writes nothing. Read at each start.
+    public Result SetUsageInvestigatorModel(string model) =>
+        Tasks.ClaudeStart.Model(model)
+            .Tap(name => { if (State.UsageInvestigatorModelInEffect != name) Persist(State with { UsageInvestigatorModel = name }); });
+
+    // The investigations a day may start sessions for (AppState.UsageInvestigationsPerDay): `usage-investigations-per-day
+    // <n>`. 0 is allowed and means none (every trip then writes its digest only); the stored 0 of an old state.json reads as
+    // the default, so 0 is stored as -1. Below 0 is refused.
+    public Result SetUsageInvestigationsPerDay(int perDay) =>
+        perDay < 0
+            ? Result.Failure($"The investigations a day must be 0 or more, not {perDay}")
+            : Result.Success().Tap(() => Persist(State with { UsageInvestigationsPerDay = perDay == 0 ? -1 : perDay }));
+
+    // The investigations of the last two days (AppState.UsageInvestigations), rewritten whole by UsageInvestigations' App
+    // half as one starts, finds its session, alerts or is stopped. Older ones are dropped on each write.
+    public void SetUsageInvestigations(IReadOnlyList<Tasks.UsageInvestigation> investigations, DateTimeOffset now) =>
+        Persist(State with { UsageInvestigations = Tasks.UsageInvestigations.Kept(investigations, now) });
+
     // The focus ring (AppState.FocusRing): Manage's checkbox and `focus-ring on|off`. A no-op when unchanged, like
     // SetClaudeSkill, so Manage can set its box on open without writing state.json. The bar draws or clears the
     // outlines on the state pulse Persist sends.

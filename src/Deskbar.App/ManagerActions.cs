@@ -117,6 +117,10 @@ public sealed class ManagerActions : IDisposable
     // asked for: the terminal, or only the page).
     bool waking;
     bool openAfterWake;
+
+    // A usage alert waiting for the next tick (Alert; usage watch step 2). Set from the pipe's thread, taken on `scheduler`,
+    // so it is swapped with Interlocked rather than guarded by `pending`. One at a time: an investigation alerts once.
+    string? alert;
     bool openAfterWakeAttaches;
 
     // Whether the click holding `pending` ends in the terminal, and whether a page message's delivery holds it. "Open in
@@ -460,6 +464,21 @@ public sealed class ManagerActions : IDisposable
     }
 
     /// <summary>
+    /// THE USAGE ALERT (usage watch step 2, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 4): the usage
+    /// investigator's `usage alert`, as ManagerWakes.UsageAlert worded it, queued for the next tick, which delivers it by
+    /// the comment roads like any wake (into the inbox while the manager is busy). Fails when there is no manager today,
+    /// and then the caller marks the investigation's task urgent: nothing starts a manager for an alert. Safe from any
+    /// thread (the pipe calls it).
+    /// </summary>
+    public Result Alert(string message)
+    {
+        if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("there is no manager session today");
+        Interlocked.Exchange(ref alert, message);
+        trace?.Invoke($"manager: usage alert queued for {record.SessionId}");
+        return Result.Success();
+    }
+
+    /// <summary>
     /// One tick of the sessions poll (see the header): a wake when ManagerWakes.Plan says so, or the record kept current
     /// (Since filled in for a record saved before step 2). Nothing while a click or a wake is under way, while Claude
     /// sessions are off, or with no manager stored. Called on `scheduler`.
@@ -467,6 +486,15 @@ public sealed class ManagerActions : IDisposable
     public void Tick(IReadOnlyCollection<ClaudeAgent> listed)
     {
         if (pending || tasks is null || inbox is null || !manager.State.ClaudeTasksInEffect || manager.State.Manager is not { } record) return;
+        // A usage alert goes before the planned wakes and outside their gap (ManagerWakes.UsageAlert). The record is kept
+        // as it is: the alert moves no Since, so the event wakes keep their own rhythm. A day turned since it was queued
+        // drops it; that manager is not today's any more.
+        if (Interlocked.Exchange(ref alert, null) is { } waiting)
+        {
+            if (record.Day == today()) Wake(record, waiting, record, listed, WakeReason.UsageAlert);
+            else trace?.Invoke("manager: usage alert dropped, the manager is yesterday's");
+            return;
+        }
         switch (ManagerWakes.Plan(record, tasks.Board, listed, today(), scheduler.Now, tasks.RedRuns))
         {
             case ManagerWake.Nothing(var kept) when kept != record:
@@ -678,7 +706,8 @@ public sealed class ManagerActions : IDisposable
     public const int RestoreChecks = 30;
 
     // The wake delivered by the comment roads (CommentWake.PlanFor over the manager's one session), then the record stored.
-    void Wake(ManagerRecord record, string message, ManagerRecord after, IReadOnlyCollection<ClaudeAgent> listed)
+    void Wake(ManagerRecord record, string message, ManagerRecord after, IReadOnlyCollection<ClaudeAgent> listed,
+        WakeReason reason = WakeReason.ManagerWake)
     {
         pending = waking = true;
         // For the wake ledger (Woken): when the wake was issued.
@@ -704,7 +733,7 @@ public sealed class ManagerActions : IDisposable
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(sent =>
             {
-                if (sent.IsSuccess) recordWake(new WakeEntry(issued, record.SessionId, Maybe<Guid>.None, WakeReason.ManagerWake));
+                if (sent.IsSuccess) recordWake(new WakeEntry(issued, record.SessionId, Maybe<Guid>.None, reason));
                 Woken(record, after, sent);
             });
     }

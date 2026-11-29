@@ -387,6 +387,22 @@ public sealed record AppState(
     // so a reading that names one window keeps the other.
     public Tasks.UsageReading? Usage { get; init; }
 
+    // THE USAGE INVESTIGATOR (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, UsageInvestigations in
+    // Core). The model its session runs on: `usage-investigator-model <model>` sets it, null or blank is the default
+    // (Sonnet; Haiku is the cheaper choice). The investigations a local day may start sessions for: 0, in every state.json
+    // that predates it, reads as the default of four. And the investigations of the last two days, for the cooldown and
+    // the one alert each may send. All three load as their defaults from a state.json without them, so no migration.
+    public string? UsageInvestigatorModel { get; init; }
+    public int UsageInvestigationsPerDay { get; init; }
+    public IReadOnlyList<Tasks.UsageInvestigation>? UsageInvestigations { get; init; }
+
+    // The model and the day's cap in force. Not stored.
+    [JsonIgnore] public string UsageInvestigatorModelInEffect =>
+        string.IsNullOrWhiteSpace(UsageInvestigatorModel) ? Tasks.UsageInvestigations.DefaultModel : UsageInvestigatorModel;
+    // 0 (never set) is the default; -1 is a cap of none set by hand (WorkspaceManager.SetUsageInvestigationsPerDay).
+    [JsonIgnore] public int UsageInvestigationsPerDayInEffect =>
+        UsageInvestigationsPerDay switch { 0 => Tasks.UsageInvestigations.PerDay, < 0 => 0, var n => n };
+
     // What a start passes to `--model`. Not stored.
     [JsonIgnore] public string ClaudeTaskModelInEffect =>
         string.IsNullOrWhiteSpace(ClaudeTaskModel) ? Tasks.ClaudeStart.DefaultModel : ClaudeTaskModel;

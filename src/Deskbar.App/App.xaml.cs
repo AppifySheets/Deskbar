@@ -106,6 +106,11 @@ public partial class App : Application
     // right after claudeActions, whose window it shares; disposed with it.
     ManagerActions? managerActions;
 
+    // The usage investigator (usage watch step 2, docs/superpowers/specs/2026-11-29-usage-watch-design.md sections 4 to 6):
+    // `usage investigate` opens an investigation, a digest and a Sonnet session on a task, stopped once its question is up.
+    // Built right after managerActions, disposed with it.
+    UsageInvestigationActions? usageInvestigations;
+
     // A comment wakes its session (plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md): the per-session inbox
     // files under the state folder, which `claude-wait` registers waiters on, and the waker that delivers Petre's comments.
     readonly Core.Tasks.CommentInbox commentInbox = new(Path.Combine(AppPaths.NewStateDir, Core.Tasks.CommentInbox.FolderName), () => DateTimeOffset.UtcNow);
@@ -2079,6 +2084,11 @@ public partial class App : Application
                 StartQuietly = (task, folder, model) => claudeActions?.Start(task, folder, model, quiet: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // The manager session's folder, so a call from it is refused close, delete and done (manager session design).
                 ManagerFolder = Core.Tasks.ManagerSession.FolderIn(AppPaths.NewStateDir),
+                // The usage investigator's folder, so its SessionStart gets its own line (usage watch step 2), and the
+                // pipe's `usage investigate` and `usage alert`, read when the command arrives like the actions above.
+                InvestigatorFolder = Core.Tasks.UsageInvestigator.FolderIn(AppPaths.NewStateDir),
+                UsageInvestigate = note => usageInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                ManagerAlert = message => managerActions?.Alert(message) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session in the temp folder or a Claude job's tmp folder is a throwaway probe, offered no task and
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
@@ -2439,6 +2449,14 @@ public partial class App : Application
             trace: ClickTrace.On ? ClickTrace.Write : null, tasks: tasks, inbox: commentInbox,
             // The manager's event wakes and page messages, in the wake ledger (WakeLog above).
             recordWake: wakes!.Record);
+
+        // ...and the usage investigator (UsageInvestigationActions): its sessions start through the same ClaudeSessions, in
+        // the state folder's usage-investigator folder, naming the same shim the manager names; each call in its digest
+        // takes its cause from the wake ledger.
+        usageInvestigations = new UsageInvestigationActions(manager, tasks!, claudeSessions, claudeActions, AppPaths.NewStateDir,
+            Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName), claudeHome, () => wakes!.Entries,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            trace: ClickTrace.On ? ClickTrace.Write : null);
 
         // Windows' "Show flashing on taskbar apps", held off while this copy runs when Manage's box says so, and by
         // default whenever the taskbar auto-hides (AppState.QuietTaskbarChoice, TaskbarFlashing.Wanted;
@@ -3376,6 +3394,7 @@ public partial class App : Application
             classNameSlots?.Dispose();
             // No more `claude` polls or resumes once the session is ending; running Claude sessions are not touched.
             managerActions?.Dispose();
+            usageInvestigations?.Dispose();
             claudeActions?.Dispose();
             commentWaker?.Dispose();
             // Every permission question released: its hook script ends printing nothing, and the terminal asks.
@@ -3903,6 +3922,7 @@ public partial class App : Application
         classNameSlots?.Dispose();
         // No more `claude` polls or resumes once the app is going; running Claude sessions are not touched.
         managerActions?.Dispose();
+        usageInvestigations?.Dispose();
         claudeActions?.Dispose();
         commentWaker?.Dispose();
         // Every permission question left (none after a restart's handover, at the top) released: its hook script ends

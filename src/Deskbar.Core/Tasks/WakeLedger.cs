@@ -74,6 +74,10 @@ public enum WakeReason
     UserOpen,
     /// <summary>Added: the user's message on the manager's page.</summary>
     UserMessage,
+    /// <summary>Added in step 2: Deskbar started its usage investigator on a burst (UsageInvestigations).</summary>
+    UsageInvestigation,
+    /// <summary>Added in step 2: the manager woken by the usage investigator's `usage alert` (ManagerWakes.UsageAlert).</summary>
+    UsageAlert,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -111,6 +115,8 @@ public static class WakeLedger
         [WakeReason.Regenerate] = "regenerate",
         [WakeReason.UserOpen] = "user-open",
         [WakeReason.UserMessage] = "user-message",
+        [WakeReason.UsageInvestigation] = "usage-investigation",
+        [WakeReason.UsageAlert] = "usage-alert",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

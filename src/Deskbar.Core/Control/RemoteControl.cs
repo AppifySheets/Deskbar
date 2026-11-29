@@ -221,6 +221,14 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("usage", []) => Usage(),
         // Keeping waiting sessions' caches warm (task c7626c04, RemoteControl.ClaudeHook.cs): the setting, or what is kept.
         ("keep-warm", [var keepWarm]) => KeepWarmCommand(keepWarm),
+        // The usage watch's investigator (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md,
+        // RemoteControl.Usage.cs): a trip by hand, the investigator's one alert, and its two settings.
+        ("usage", ["investigate", .. var note]) => UsageInvestigate(note),
+        ("usage", ["alert", .. var words]) => UsageAlert(words),
+        ("usage-investigator-model", []) => UsageInvestigatorModel(Maybe<string>.None),
+        ("usage-investigator-model", [var model]) => UsageInvestigatorModel(model),
+        ("usage-investigations-per-day", []) => UsageInvestigationsPerDay(Maybe<string>.None),
+        ("usage-investigations-per-day", [var perDay]) => UsageInvestigationsPerDay(perDay),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),

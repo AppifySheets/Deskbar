@@ -1,0 +1,215 @@
+using System.Text.Json;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The usage digest (UsageDigest; section 4 of docs/superpowers/specs/2026-11-29-usage-watch-design.md), on a fixture shaped
+// like the morning of 2026-11-29 that started the design: a window that began at 05:58:55 UTC, limit resumes reloading
+// whole conversations at the 1-hour write price and doing almost nothing after, a stall ask that went on to work, and the
+// user's own typing. Prices are Opus 5.5's: $8 per million 1-hour cache writes, $0.20 per million cache reads.
+public sealed class UsageDigestTests
+{
+    static readonly DateTimeOffset WindowStart = new(2026, 11, 29, 5, 58, 55, TimeSpan.Zero);
+    static readonly DateTimeOffset Trip = WindowStart.AddMinutes(18);
+    static readonly Guid Task = Guid.Parse("a7604100-0000-0000-0000-000000000001");
+    const string Opus = "claude-opus-5-5";
+
+    static UsageCall Call(string key, DateTimeOffset at, long written1h = 0, long read = 0) =>
+        new(key, at, Opus, 0, 0, written1h, read, 0, false);
+
+    // A wake of Deskbar's: a reload of `reload` tokens, then `rest` calls reading it back, a minute apart.
+    static IEnumerable<DigestCall> Wake(string session, string cause, DateTimeOffset at, long reload, int rest) =>
+        new[] { new DigestCall(session, Call(session + "-0", at, written1h: reload), cause, Maybe.From(at)) }
+            .Concat(Enumerable.Range(1, rest).Select(i =>
+                new DigestCall(session, Call($"{session}-{i}", at.AddMinutes(i), read: reload), cause, Maybe.From(at))));
+
+    // The morning: four limit resumes at the window's start, 400K each and two reads ($3.36 each, an empty wake); a stall
+    // ask at 06:05 that reloads 200K and works on for ten calls ($2.00, not empty); five typed calls ($0.25); a call before
+    // the burst that only the window's line counts.
+    static DigestInput Morning(Maybe<decimal> k, UsageWindow? window = null) =>
+        new(Trip, WindowStart,
+            window ?? new UsageWindow(0.10, WindowStart.AddHours(5), "allowed", Trip),
+            k,
+            [new UsageTrip(Trip, "fast-burn", "18 points in 15 minutes")],
+            [
+                new DigestSession("ls1", "a7604100 \"Find what used 64%\"", @"C:\Users\x\.claude\projects\p\ls1.jsonl"),
+                new DigestSession("u1", "manager", @"C:\Users\x\.claude\projects\m\u1.jsonl"),
+            ],
+            [
+                .. new[] { "ls1", "ls2", "ls3", "ls4" }.SelectMany(s => Wake(s, "limit-resume", WindowStart.AddSeconds(65), 400_000, 2)),
+                .. Wake("st1", "stall-ask", WindowStart.AddMinutes(6), 200_000, 10),
+                .. Enumerable.Range(0, 5).Select(i =>
+                    new DigestCall("u1", new UsageCall($"u1-{i}", WindowStart.AddMinutes(3 + i), Opus, 0, 10_000, 0, 0, 0, false),
+                        WakeLedger.Typed, Maybe<DateTimeOffset>.None)),
+                new DigestCall("old", Call("old-0", WindowStart.AddMinutes(-20), written1h: 1_000_000), "limit-resume",
+                    Maybe.From(WindowStart.AddMinutes(-20))),
+            ],
+            Maybe<double>.None);
+
+    [Fact]
+    public void The_burst_is_split_by_the_road_that_woke_each_call()
+    {
+        var rows = UsageDigest.ByCause(Morning(Maybe.From(1.85m)));
+
+        Assert.Equal(["limit-resume", "stall-ask", "typed"], rows.Select(r => r.Cause));
+        var resumes = rows[0];
+        Assert.Equal(4, resumes.Sessions);
+        Assert.Equal(12, resumes.Calls);
+        Assert.Equal(13.44m, resumes.Dollars);
+        // 13.44 of 15.69: the call from before the burst is not in it.
+        Assert.Equal(13.44 / 15.69, resumes.Share, 3);
+        Assert.Equal(2.00m, rows[1].Dollars);
+        Assert.Equal(0.25m, rows[2].Dollars);
+    }
+
+    [Fact]
+    public void The_top_sessions_carry_their_label_their_reload_and_their_transcript()
+    {
+        var top = UsageDigest.Top(Morning(Maybe.From(1.85m)));
+
+        Assert.Equal(6, top.Count);
+        var first = top[0];
+        Assert.Equal("ls1", first.SessionId);
+        Assert.Equal("a7604100 \"Find what used 64%\"", first.Label);
+        Assert.Equal("limit-resume", first.Cause);
+        Assert.Equal(3, first.Calls);
+        Assert.Equal(400_000, first.FirstWritten);
+        Assert.Equal(3.20m, first.FirstDollars);
+        Assert.Equal(3.36m, first.Dollars);
+        Assert.EndsWith("ls1.jsonl", first.Transcript);
+        // A session the App could not label shows its short id.
+        Assert.Equal("ls2", top[1].Label);
+        Assert.Equal("manager", top.Single(r => r.SessionId == "u1").Label);
+    }
+
+    // The limit resumes did almost nothing for a point and more each; the stall ask worked on; typing is never Deskbar's waste.
+    [Fact]
+    public void Empty_wakes_are_deskbars_own_short_and_costly()
+    {
+        var empty = UsageDigest.EmptyWakes(Morning(Maybe.From(1.85m)));
+
+        Assert.Equal(["ls1", "ls2", "ls3", "ls4"], empty.Select(w => w.SessionId).Order());
+        Assert.All(empty, w => Assert.Equal(3, w.Calls));
+        Assert.All(empty, w => Assert.Equal("limit-resume", w.Cause));
+        Assert.All(empty, w => Assert.Equal(3.36m, w.Dollars));
+    }
+
+    // A wake whose last call is under two minutes old may still be working: it is not called empty yet.
+    [Fact]
+    public void A_wake_still_working_at_the_trip_is_not_empty()
+    {
+        var input = Morning(Maybe.From(1.85m)) with { At = WindowStart.AddSeconds(65).AddMinutes(3) };
+
+        Assert.Empty(UsageDigest.EmptyWakes(input));
+    }
+
+    // A cheap short wake is no waste worth listing: under a point it is left out.
+    [Fact]
+    public void A_wake_under_a_point_is_not_listed()
+    {
+        var input = Morning(Maybe.From(10m));
+
+        Assert.Empty(UsageDigest.EmptyWakes(input));
+    }
+
+    // k unknown: the window's spend on this machine over the reading, $15.69 over 10 points. The $8 call from before the
+    // window began is not in it.
+    [Fact]
+    public void Without_k_it_is_estimated_from_the_reading()
+    {
+        var k = UsageDigest.DollarsPerPoint(Morning(Maybe<decimal>.None)).Value;
+
+        Assert.True(k.Estimated);
+        Assert.Equal(1.569m, k.Dollars);
+    }
+
+    [Fact]
+    public void Without_k_and_with_a_low_or_stale_reading_there_is_none()
+    {
+        var low = Morning(Maybe<decimal>.None, new UsageWindow(0.02, WindowStart.AddHours(5), "allowed", Trip));
+        var stale = Morning(Maybe<decimal>.None, new UsageWindow(0.90, WindowStart.AddMinutes(10), "allowed", Trip));
+
+        Assert.True(UsageDigest.DollarsPerPoint(low).HasNoValue);
+        Assert.True(UsageDigest.DollarsPerPoint(stale).HasNoValue);
+    }
+
+    [Fact]
+    public void The_markdown_holds_every_table_in_local_time()
+    {
+        var text = UsageDigest.Markdown(Morning(Maybe.From(1.85m)), TimeZoneInfo.Utc);
+
+        Assert.Contains("Window: 05:58 to 10:58, 10% used as read at 06:16", text);
+        Assert.Contains("k: $1.85 per point.", text);
+        Assert.Contains("- 06:16 fast-burn: 18 points in 15 minutes", text);
+        Assert.Contains("Burst 05:58 to 06:16: 28 calls by 6 sessions", text);
+        Assert.Contains("| limit-resume | 4 | 12 | $13.44 (7.3 pt) | 86% |", text);
+        Assert.Contains("| a7604100 \"Find what used 64%\" | limit-resume | 3 | 400K ($3.20 (1.7 pt)) | $3.36 (1.8 pt) | `C:\\Users\\x\\.claude\\projects\\p\\ls1.jsonl` |", text);
+        Assert.Contains("Cold reloads (100K or more written in one call): 5,", text);
+        Assert.Contains("Empty wakes (Deskbar's own, 7 calls or fewer, a point or more): 4, $13.44 (7.3 pt).", text);
+        Assert.Contains("- 06:00 limit-resume woke ls2: 3 calls", text);
+        Assert.Contains("Spent elsewhere: not measured.", text);
+    }
+
+    [Fact]
+    public void The_markdown_without_a_reading_says_so()
+    {
+        var input = Morning(Maybe<decimal>.None) with { FiveHour = null, SpentElsewhere = Maybe.From(12.5) };
+
+        var text = UsageDigest.Markdown(input, TimeZoneInfo.Utc);
+
+        Assert.Contains("Window: no current reading of the five-hour window.", text);
+        Assert.Contains("k: not known yet", text);
+        Assert.Contains("| limit-resume | 4 | 12 | $13.44 | 86% |", text);
+        Assert.Contains("Spent elsewhere: the reading rose 12.5 points", text);
+    }
+
+    // From a transcript: each turn's first promptId line is its start, the ledger names what woke it, a call in a turn
+    // nothing woke is typed, and a subagent's lines are not the session's turns.
+    [Fact]
+    public void Calls_from_a_transcript_take_the_cause_of_their_turn()
+    {
+        var at = WindowStart;
+        var lines = new[]
+        {
+            User("p1", at.AddMinutes(1)),
+            Assistant("m1", at.AddMinutes(1).AddSeconds(5), 300_000),
+            User("p1", at.AddMinutes(1).AddSeconds(10)),
+            Assistant("m2", at.AddMinutes(1).AddSeconds(15), 0),
+            User("side", at.AddMinutes(2), sidechain: true),
+            User("p2", at.AddMinutes(5)),
+            Assistant("m3", at.AddMinutes(5).AddSeconds(5), 1_000),
+        };
+        var entries = new[] { new WakeEntry(at.AddMinutes(1).AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.LimitResume) };
+
+        var calls = UsageDigest.CallsOf("s1", lines, entries, at);
+
+        Assert.Equal(["limit-resume", "limit-resume", "typed"], calls.Select(c => c.Cause));
+        Assert.Equal(at.AddMinutes(1).AddSeconds(-1), calls[0].WokenAt.Value);
+        Assert.True(calls[2].WokenAt.HasNoValue);
+        Assert.Equal([at.AddMinutes(1), at.AddMinutes(5)], ClaudeTurns.StartsOf(lines));
+        Assert.Single(UsageDigest.CallsOf("s1", lines, entries, at.AddMinutes(3)));
+    }
+
+    static string User(string prompt, DateTimeOffset at, bool sidechain = false) =>
+        JsonSerializer.Serialize(new
+        {
+            promptId = prompt, type = "user", isSidechain = sidechain, message = new { role = "user", content = "go" },
+            timestamp = at.UtcDateTime.ToString("O"),
+        });
+
+    static string Assistant(string id, DateTimeOffset at, long written1h) =>
+        JsonSerializer.Serialize(new
+        {
+            type = "assistant", timestamp = at.UtcDateTime.ToString("O"), requestId = "r" + id,
+            message = new
+            {
+                id, model = Opus, role = "assistant",
+                usage = new
+                {
+                    input_tokens = 1, cache_creation_input_tokens = written1h, cache_read_input_tokens = 0, output_tokens = 10,
+                    cache_creation = new { ephemeral_1h_input_tokens = written1h, ephemeral_5m_input_tokens = 0 },
+                },
+            },
+        });
+}

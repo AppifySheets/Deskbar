@@ -86,6 +86,21 @@ public static class ManagerWakes
             });
     }
 
+    /// <summary>
+    /// THE USAGE ALERT (section 4 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, "Telling the manager"). The
+    /// usage investigator found something abnormal, asked the user on its own task, and sent `usage alert` with a short
+    /// finding; Deskbar wakes the manager with this so it puts the alert in front of the user on its question line, as it
+    /// raises anything. Not planned by <see cref="Plan"/> and exempt from what keeps the manager quiet there: the
+    /// <see cref="MinGap"/> between event wakes (and the pacing design's reserve stop and the hold, once they exist). It
+    /// does not move the record's Since, so the event wakes keep their own rhythm. The App delivers it as Plan's wakes
+    /// are delivered (a busy manager gets it in its inbox) and starts no manager for it.
+    /// </summary>
+    public static string UsageAlert(string finding, TaskItem investigation) =>
+        string.Join("\n",
+            $"{Prefix} Usage alert: {Cut(finding, 300)}",
+            $"Deskbar's usage investigator found this and asked the user on task {Name(investigation)}, where the options are.",
+            "Put it to the user in one line with your task ask, naming that task so they answer there; do not answer it yourself.");
+
     // The wake's text: what happened, one line per task, then one line pointing at the briefing's wake rules
     // (ManagerSession.Briefing), which say what to do with it. Kept short: the manager pays for every character.
     static string Message(IReadOnlyList<TaskItem> handedBack, IReadOnlyList<Guid> nudgedBefore, IReadOnlyList<RedRun> failed, TaskBoard board) =>

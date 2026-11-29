@@ -1,0 +1,225 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using Xunit;
+// System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// THE USAGE INVESTIGATOR'S PURE HALF (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, sections 4 to 6):
+// the cooldown that decides what a trip does, the one alert an investigation may send, and the session's start arguments
+// and brief. The App half (UsageInvestigationActions) only carries these out.
+public sealed class UsageInvestigationTests
+{
+    static readonly DateTimeOffset t0 = new(2026, 11, 29, 9, 0, 0, TimeSpan.Zero);
+    static readonly Guid id1 = Guid.Parse("11111111-0000-0000-0000-000000000001");
+    static readonly Guid id2 = Guid.Parse("22222222-0000-0000-0000-000000000002");
+    const string Session = "aaaaaaaa-1111-2222-3333-444444444444";
+
+    static DateTimeOffset At(int minutes) => t0.AddMinutes(minutes);
+
+    static TaskItem Task(Guid id, TaskStatus status = TaskStatus.InProgress, string title = "Usage alarm 09:00: by hand") =>
+        new(id, title, Maybe<Guid>.None, status, "", Maybe<string>.None, t0, t0, t0, [], []);
+
+    // A task that was closed (done or closed) at `at`, with the status log that says so.
+    static TaskItem Ended(Guid id, DateTimeOffset at, TaskStatus to = TaskStatus.Done) =>
+        Task(id, to) with { StatusLog = [new StatusChange(at, TaskStatus.InProgress, to)], UpdatedAt = at };
+
+    static TaskBoard Board(params TaskItem[] tasks) => new(tasks);
+
+    static UsageInvestigation Record(Guid id, string signal = "burst", int at = 0, bool started = true) =>
+        new(id, signal, At(at)) { Started = started, SessionId = started ? Session : null };
+
+    static UsageTrip Trip(int at, string signal = "burst") => new(At(at), signal, "18 points in 15 minutes");
+
+    static InvestigationStep Decide(IReadOnlyList<UsageInvestigation> past, TaskBoard board, UsageTrip trip, int perDay = 4) =>
+        UsageInvestigations.Decide(past, board, trip, perDay, TimeZoneInfo.Utc);
+
+    // --- the cooldown (section 5) ---
+
+    [Fact]
+    public void A_first_trip_starts_an_investigation() =>
+        Assert.IsType<InvestigationStep.Start>(Decide([], Board(), Trip(0)));
+
+    // One at a time: while an investigation's task is open, any signal adds a line to it, by hand too.
+    [Theory]
+    [InlineData("burst")]
+    [InlineData("pace")]
+    [InlineData(UsageTrip.Manual)]
+    public void An_open_investigation_takes_a_line_instead_of_a_second_session(string signal)
+    {
+        var step = Decide([Record(id1)], Board(Task(id1, TaskStatus.WaitingOnYou)), Trip(5, signal));
+
+        Assert.Equal(id1, Assert.IsType<InvestigationStep.AddLine>(step).TaskId);
+    }
+
+    [Fact]
+    public void The_same_signal_waits_an_hour_after_the_last_one_closed()
+    {
+        var past = new[] { Record(id1) };
+        var board = Board(Ended(id1, At(10)));
+
+        Assert.IsType<InvestigationStep.Wait>(Decide(past, board, Trip(69)));
+        Assert.IsType<InvestigationStep.Start>(Decide(past, board, Trip(71)));
+    }
+
+    [Fact]
+    public void Another_signal_waits_a_quarter_of_an_hour()
+    {
+        var past = new[] { Record(id1, "burst") };
+        var board = Board(Ended(id1, At(10), TaskStatus.Closed));
+
+        Assert.IsType<InvestigationStep.Wait>(Decide(past, board, Trip(24, "pace")));
+        Assert.IsType<InvestigationStep.Start>(Decide(past, board, Trip(26, "pace")));
+    }
+
+    // A trip by hand is Petre's own ask: no gap holds it back.
+    [Fact]
+    public void A_trip_by_hand_skips_the_gaps() =>
+        Assert.IsType<InvestigationStep.Start>(Decide([Record(id1)], Board(Ended(id1, At(10))), Trip(11, UsageTrip.Manual)));
+
+    // A deleted task counts as closed when its investigation started.
+    [Fact]
+    public void A_deleted_task_counts_from_the_investigations_start()
+    {
+        var past = new[] { Record(id1, at: 0) };
+
+        Assert.IsType<InvestigationStep.Wait>(Decide(past, Board(), Trip(30)));
+        Assert.IsType<InvestigationStep.Start>(Decide(past, Board(), Trip(61)));
+    }
+
+    [Fact]
+    public void Past_the_days_cap_a_trip_gets_its_digest_only()
+    {
+        // Two sessions started today and long closed; a cap of two leaves the third a digest.
+        var past = new[] { Record(id1, at: -300), Record(id2, "pace", at: -200) };
+        var board = Board(Ended(id1, At(-290)), Ended(id2, At(-190)));
+
+        Assert.IsType<InvestigationStep.DigestOnly>(Decide(past, board, Trip(0), perDay: 2));
+        Assert.IsType<InvestigationStep.Start>(Decide(past, board, Trip(0), perDay: 3));
+        // A digest-only investigation does not count against the cap.
+        Assert.IsType<InvestigationStep.Start>(Decide([.. past.Take(1), Record(id2, "pace", at: -200, started: false)], board, Trip(0), perDay: 2));
+        // By hand, the cap is no bar either.
+        Assert.IsType<InvestigationStep.Start>(Decide(past, board, Trip(0, UsageTrip.Manual), perDay: 2));
+    }
+
+    [Fact]
+    public void A_cap_of_none_gives_every_trip_a_digest_only() =>
+        Assert.IsType<InvestigationStep.DigestOnly>(Decide([], Board(), Trip(0), perDay: 0));
+
+    [Fact]
+    public void Records_older_than_two_days_are_dropped()
+    {
+        var kept = UsageInvestigations.Kept([Record(id1, at: -(60 * 49)), Record(id2, at: -60)], t0);
+
+        Assert.Equal([id2], kept.Select(k => k.TaskId));
+    }
+
+    // --- the task's title and a further trip's line ---
+
+    [Fact]
+    public void The_title_names_the_local_time_and_the_numbers() =>
+        Assert.Equal("Usage alarm 09:04: 18 points in 15 minutes", UsageInvestigations.Title(Trip(4), TimeZoneInfo.Utc));
+
+    [Fact]
+    public void A_further_trip_says_when_which_signal_and_how_much() =>
+        Assert.Equal("Tripped again at 09:20: pace, 18 points in 15 minutes.", UsageInvestigations.FurtherTrip(Trip(20, "pace"), TimeZoneInfo.Utc));
+
+    // --- the one alert (section 4, "Telling the manager") ---
+
+    [Fact]
+    public void The_investigators_session_may_alert_once_while_its_task_is_open()
+    {
+        var record = Record(id1);
+
+        Assert.Equal(record, UsageInvestigations.AlertFrom([record], Board(Task(id1, TaskStatus.WaitingOnYou)), Session.ToUpperInvariant()).Value);
+    }
+
+    [Fact]
+    public void Another_session_may_not_alert()
+    {
+        var refused = UsageInvestigations.AlertFrom([Record(id1)], Board(Task(id1)), "bbbbbbbb-0000-0000-0000-000000000000");
+
+        Assert.Contains("only for Deskbar's usage investigator", refused.Error);
+    }
+
+    [Fact]
+    public void A_second_alert_is_refused() =>
+        Assert.Contains("already sent its usage alert",
+            UsageInvestigations.AlertFrom([Record(id1) with { Alerted = true }], Board(Task(id1)), Session).Error);
+
+    [Fact]
+    public void A_closed_investigation_may_not_alert() =>
+        Assert.Contains("done or closed",
+            UsageInvestigations.AlertFrom([Record(id1)], Board(Ended(id1, At(5))), Session).Error);
+
+    // --- the session: its start and its brief (section 4) ---
+
+    [Fact]
+    public void The_start_runs_lean_and_narrow()
+    {
+        var args = UsageInvestigator.StartArguments("sonnet", @"C:\State\deskbar.cmd", @"C:\Users\u\.claude\projects",
+            @"C:\State\usage-investigator", "the brief");
+
+        Assert.Equal(["--bg", "--model", "sonnet"], args.Take(3));
+        Assert.Contains("--strict-mcp-config", args);
+        Assert.Equal("dontAsk", args[args.ToList().IndexOf("--permission-mode") + 1]);
+        Assert.Contains("Bash(C:/State/deskbar.cmd usage alert:*)", args);
+        Assert.Contains("Bash(C:/State/deskbar.cmd task ask:*)", args);
+        Assert.Contains("Bash(C:/State/deskbar.cmd usage)", args);
+        Assert.Contains("Bash(claude agents --json)", args);
+        Assert.Contains(ManagerSession.PicturesRule(@"C:\Users\u\.claude\projects"), args);
+        Assert.Contains("--disallowedTools", args);
+        // The brief is the last word, after `--`, so nothing in it reads as an option.
+        Assert.Equal(["--", "the brief"], args.TakeLast(2));
+        // Editing is disallowed, and nothing on the allow list (between --allowedTools and --disallowedTools) edits.
+        var list = args.ToList();
+        var allowed = list.Skip(list.IndexOf("--allowedTools") + 1).TakeWhile(a => a != "--disallowedTools").ToList();
+        var disallowed = list.Skip(list.IndexOf("--disallowedTools") + 1).TakeWhile(a => a != "--").ToList();
+        Assert.Contains("Edit", disallowed);
+        Assert.Contains("Write", disallowed);
+        Assert.DoesNotContain(allowed, a => a.StartsWith("Edit", StringComparison.Ordinal) || a.StartsWith("Write", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_brief_names_the_task_the_shim_and_both_endings()
+    {
+        var brief = UsageInvestigator.Brief(Task(id1, title: "Usage alarm 09:00: 18 points"), Trip(0), "C:/State/deskbar.cmd", TimeZoneInfo.Utc);
+
+        Assert.Contains("task 11111111 \"Usage alarm 09:00: 18 points\"", brief);
+        Assert.Contains("tripped burst at 09:00", brief);
+        Assert.Contains("C:/State/deskbar.cmd task show 11111111", brief);
+        Assert.Contains("task done --session <id>", brief);
+        Assert.Contains("task ask - --session <id>", brief);
+        Assert.Contains("usage alert - --session <id>", brief);
+        Assert.Contains("at most three numbered options", brief);
+        Assert.Contains("Never stop, resume or message another session", brief);
+    }
+
+    [Fact]
+    public void The_session_start_line_carries_the_session_id() =>
+        Assert.Contains($"--session {Session}", UsageInvestigator.SessionStartLine(Session));
+
+    [Fact]
+    public void Only_the_investigators_own_folder_is_the_investigators()
+    {
+        var folder = UsageInvestigator.FolderIn(@"C:\State");
+
+        Assert.True(UsageInvestigator.IsInvestigator(@"C:\State\usage-investigator", folder, p => p));
+        Assert.False(UsageInvestigator.IsInvestigator(@"C:\State\manager", folder, p => p));
+        // A copy without an investigator matches nothing.
+        Assert.False(UsageInvestigator.IsInvestigator(@"C:\State\usage-investigator", "", p => p));
+    }
+
+    // --- the manager's wake ---
+
+    [Fact]
+    public void The_alert_wake_names_the_finding_and_the_task()
+    {
+        var wake = ManagerWakes.UsageAlert("the stall nudge woke 6 waiting sessions, 14 points", Task(id1, title: "Usage alarm 09:00: 18 points"));
+
+        Assert.StartsWith($"{ManagerWakes.Prefix} Usage alert: the stall nudge woke 6 waiting sessions, 14 points", wake);
+        Assert.Contains("Usage alarm 09:00: 18 points", wake);
+        Assert.Contains("do not answer it yourself", wake);
+    }
+}
