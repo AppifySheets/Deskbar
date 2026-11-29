@@ -664,8 +664,11 @@ public sealed partial class ClaudeSessions : IDisposable
     /// </summary>
     /// <paramref name="reason"/>: what the wake ledger records once the resume went out (WakeLedger): the user's click
     /// (user-open) unless the pipe asked (pipe-go).
+    // A keep-warm round on the session ends first (task c7626c04, EndRoundFor): a resumed round runs a process the list
+    // does not show, and a resume beside it would start a copy.
     public Task<Result<ClaudeAgent>> ResumeNow(Guid taskId, TaskSession session, WakeReason reason = WakeReason.UserOpen) =>
-        OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
+        EndRoundFor(session.Id)
+            .SelectMany(_ => OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.TryFirst(agent => agent.SessionId == session.Id) is { HasValue: true } listed
                     ? Observable.Return(Result.Success(listed.Value))
@@ -688,8 +691,10 @@ public sealed partial class ClaudeSessions : IDisposable
     /// <paramref name="reason"/>: what the wake ledger records once the resume went out (ResumeRecorded), the reason the
     /// comment waker's delivery carries.
     /// </summary>
+    // A keep-warm round on the session ends first (task c7626c04, EndRoundFor), as for ResumeNow.
     public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message, bool chrome = false, WakeReason reason = WakeReason.UserComment) =>
-        OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
+        EndRoundFor(session.Id)
+            .SelectMany(_ => OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.Any(agent => agent.SessionId == session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
                     ? Observable.Return(Result.Failure("The session is running or being resumed already."))
@@ -712,7 +717,10 @@ public sealed partial class ClaudeSessions : IDisposable
         // inbox, which the restarted session's first Stop hook reads.
         BeingWoken(shortId)
             ? Task.FromResult(Result.Failure("Deskbar is waking this session already."))
-            : OffThread(() => cli.Run(["stop", shortId], null, LaunchTimeout))
+            // A keep-warm round on it ends first (task c7626c04, EndRoundFor), so this stop never cuts the round's turn
+            // in the middle with the round still counted as under way.
+            : EndRoundFor(shortId)
+            .SelectMany(_ => OffThread(() => cli.Run(["stop", shortId], null, LaunchTimeout)))
             .Select(stopped => stopped.IsSuccess ? Result.Success() : Result.Failure(stopped.Error))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure("Deskbar closed before the session was stopped."))
@@ -743,7 +751,15 @@ public sealed partial class ClaudeSessions : IDisposable
     /// opened again once the woken session is listed (the reopen bookkeeping, as after a limit restart).
     /// Refused while a resume of the session is in flight, since the stop would kill what that resume is starting.
     /// </summary>
-    public Task<Result> StopTurn(Guid taskId, TaskSession session, string shortId)
+    // A keep-warm round on the session ends first (task c7626c04, EndRoundFor): its stop and resume would otherwise run
+    // beside the round's process.
+    public async Task<Result> StopTurn(Guid taskId, TaskSession session, string shortId)
+    {
+        if (InKeepWarm(session.Id)) await EndRoundFor(session.Id).ToTask();
+        return await StopTurnNow(taskId, session, shortId);
+    }
+
+    Task<Result> StopTurnNow(Guid taskId, TaskSession session, string shortId)
     {
         if (Waking(session.Id))
             return Task.FromResult(Result.Failure("Deskbar is resuming this session right now. Try again in a moment."));
