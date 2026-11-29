@@ -67,6 +67,13 @@ public partial class TasksWindow
     /// <summary>For the tests: the task whose page is open, if any.</summary>
     internal Guid? InboxPageShown => inboxPage;
 
+    /// <summary>
+    /// The task page the board keeps in its view past every filter (task d5c3b3a9, TaskViews.WithOpenPage): the one open,
+    /// or, while the manager's page covers it, the one back returns to (BackFromManager draws the last view, so that view
+    /// must still have the task's row, or back would land on the list).
+    /// </summary>
+    internal Guid? InboxPageToKeep => inboxPage ?? managerFrom;
+
     /// <summary>For the tests: the page as drawn, null while the list shows.</summary>
     internal UIElement? InboxPageContent => InboxPage.Visibility == Visibility.Visible ? InboxPage.Child : null;
 

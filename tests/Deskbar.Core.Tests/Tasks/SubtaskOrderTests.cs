@@ -217,6 +217,48 @@ public class SubtaskOrderTests
         Assert.Equal(["Asking", "Parent", "Orphan"], Titles(folded[3].Tasks));
     }
 
+    // Task d5c3b3a9 (Petre: "open chats automatically take me to the list, shouldn't"): the task whose Inbox page is open
+    // never folds, whatever is selected, since a terminal in front moves the selection while the page stays.
+    [Fact]
+    public void Unticked_the_open_pages_subtask_keeps_its_line()
+    {
+        var parent = Task("Parent");
+        var paged = Task("Paged", parent.Id);
+        var other = Task("Other", parent.Id);
+        var (under, nested) = TaskViews.UnderParents([new TaskGroup(TaskGroupKind.IV, [parent, paged, other])]);
+
+        var folded = TaskViews.FoldSubtasks(under, nested, keep: Maybe<Guid>.From(Guid.NewGuid()), page: paged.Id);
+
+        Assert.Equal(["Parent", "Paged"], Titles(Assert.Single(folded).Tasks));
+    }
+
+    // Task d5c3b3a9: a filter that no longer lets the open page's task through has it put back at the end of its own
+    // group, or in a group of its own; a task listed already, one its parent's open thread lists, a deleted one and no
+    // page at all leave the groups as they were.
+    [Fact]
+    public void The_open_pages_task_is_put_back_when_a_filter_hides_it()
+    {
+        var listedOne = Task("Listed");
+        var hidden = Task("Hidden");
+        var closed = Task("Closed", status: TaskStatus.Closed);
+        var parent = Task("Parent");
+        var child = Task("Child", parent.Id);
+        var board = new TaskBoard([listedOne, hidden, closed, parent, child]);
+        IReadOnlyList<TaskGroup> listed = [new TaskGroup(TaskGroupKind.IV, [listedOne, parent])];
+        var none = new HashSet<Guid>();
+
+        Assert.Equal(["Listed", "Parent", "Hidden"], Titles(Assert.Single(TaskViews.WithOpenPage(listed, board, hidden.Id, none)).Tasks));
+        var withClosed = TaskViews.WithOpenPage(listed, board, closed.Id, none);
+        Assert.Equal([TaskGroupKind.IV, TaskGroupKind.Closed], withClosed.Select(g => g.Kind));
+        Assert.Equal(["Closed"], Titles(withClosed[1].Tasks));
+        Assert.Equal(["Listed", "Parent", "Child"], Titles(Assert.Single(TaskViews.WithOpenPage(listed, board, child.Id, none)).Tasks));
+
+        Assert.Same(listed, TaskViews.WithOpenPage(listed, board, listedOne.Id, none));
+        Assert.Same(listed, TaskViews.WithOpenPage(listed, board, child.Id, new HashSet<Guid> { parent.Id }));
+        Assert.Same(listed, TaskViews.WithOpenPage(listed, board, Guid.NewGuid(), none));
+        Assert.Same(listed, TaskViews.WithOpenPage(listed, board, Maybe<Guid>.None, none));
+    }
+
     // Task 29d4a541 (Petre: "subtask should be there for me to interact with, under that task"): a Done parent's close
     // waits on its open subtasks, so with the box unticked those keep their lines, drawn under the parent in the pinned
     // block, in the List and the Matrix alike; a plain parent's subtask still folds.
