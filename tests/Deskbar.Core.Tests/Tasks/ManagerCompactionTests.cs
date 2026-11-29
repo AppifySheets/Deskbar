@@ -37,6 +37,12 @@ public class ManagerCompactionTests
     public void A_warm_manager_is_not() =>
         Assert.False(Plan([ResumeCompactionTests.Call(Now - TimeSpan.FromMinutes(30), 200_000, "claude-fable-5-2")]).HasValue);
 
+    // Task d0f0c630: ResumeCompaction now judges a conversation with no billed call by its size, but the manager's step is
+    // keyed on its last call, so a manager with none is left alone rather than read past the end of a Maybe.
+    [Fact]
+    public void A_manager_with_no_billed_call_is_not_even_when_big() =>
+        Assert.False(Plan([.. Enumerable.Repeat("{\"type\":\"attachment\",\"attachment\":{\"content\":\"" + new string('x', 100_000) + "\"}}", 10)]).HasValue);
+
     [Fact]
     public void Yesterdays_manager_is_not() =>
         Assert.False(Plan(record: Record with { Day = Today.AddDays(-1) }).HasValue);
