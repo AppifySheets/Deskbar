@@ -142,6 +142,96 @@ public class ResumeCompactionTests
         Assert.Equal("The session's conversation is 312K tokens and has gone cold, so it is compacted before it reads this. "
             + "The reply may take a minute or two longer.", ResumeCompaction.Announcement(311_800));
 
+    // --- the size past the last call (task d0f0c630) ----------------------------------------------------------------
+
+    // What one wake refused by the usage limit appends, cut down from 94d9e1ac (2026-11-29): the hook output and the
+    // instructions as attachment lines of `bytes` in all, the prompt, and the `<synthetic>` refusal CallOf skips.
+    static IEnumerable<string> RefusedWake(int bytes) =>
+    [
+        "{\"type\":\"attachment\",\"attachment\":{\"type\":\"instructions\",\"content\":\"" + new string('x', bytes) + "\"}}",
+        Prompt,
+        "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"message\":{\"id\":\"e\",\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":0}}}",
+    ];
+
+    // The copies of a request Claude Code writes beside the conversation: not what the model reads again.
+    static string RequestBlob(int bytes) => "{\"type\":\"api-request-blob\",\"hash\":\"h\",\"message\":\"" + new string('y', bytes) + "\"}";
+
+    static string Request(string model) => "{\"type\":\"api-request\",\"id\":\"r\",\"params\":{\"model\":\"" + model + "\",\"max_tokens\":128000}}";
+
+    static string[] Refusals(int wakes, int bytes) => Enumerable.Range(0, wakes).SelectMany(_ => RefusedWake(bytes)).ToArray();
+
+    // 94d9e1ac: 19 refused wakes and never one billed call, yet its resume sent 178K. The old rule saw no call and left it.
+    [Fact]
+    public void A_conversation_built_up_by_refused_wakes_alone_is_compacted() =>
+        Assert.True(Wanted([Prompt, Request("claude-fable-5-2"), .. Refusals(19, 45_000)]));
+
+    // The model of such a conversation comes from the request a refused wake sent: a Sonnet one is not worth compacting.
+    [Fact]
+    public void Its_model_comes_from_the_request_it_sent() =>
+        Assert.False(Wanted([Prompt, Request("claude-sonnet-5-5"), .. Refusals(19, 45_000)]));
+
+    // No request either: nothing says the model, so it is priced as Opus and counts as dear (ClaudePrices' fallback).
+    [Fact]
+    public void An_unknown_model_counts_as_dear() =>
+        Assert.True(Wanted([Prompt, .. Refusals(19, 45_000)]));
+
+    // A few refused wakes on a fresh session are small, and are left alone.
+    [Fact]
+    public void A_few_refused_wakes_are_small() =>
+        Assert.False(Wanted([Prompt, Request("claude-opus-5-5"), .. Refusals(2, 40_000)]));
+
+    // 51d42e54: a call just under the line, then refused wakes: the size is the call plus what they added.
+    [Fact]
+    public void Refused_wakes_after_the_last_call_add_to_its_size()
+    {
+        var call = Call(Now - TimeSpan.FromHours(20), 120_000);
+        Assert.False(Wanted(call));
+        Assert.True(Wanted([call, .. Refusals(5, 40_000)]));
+        Assert.Equal(120_000 + 5 * 40_000 / ResumeCompaction.BytesPerToken, ResumeCompaction.SizeOf([call, .. Refusals(5, 40_000)]).Prompt, tolerance: 1_000);
+    }
+
+    // The request copies are not the conversation: a megabyte of them adds nothing.
+    [Fact]
+    public void Request_copies_are_not_counted() =>
+        Assert.False(Wanted([Call(Now - TimeSpan.FromHours(20), 120_000), .. Enumerable.Repeat(RequestBlob(200_000), 5)]));
+
+    // A call still inside its cache's life stays warm, however much was added after it: watched, not compacted.
+    [Fact]
+    public void A_grown_conversation_with_a_warm_last_call_is_watched() =>
+        Assert.Equal(ResumeCompaction.Verdict.WatchWarm,
+            ResumeCompaction.VerdictOf([Call(Now - TimeSpan.FromMinutes(20), 120_000), .. Refusals(5, 40_000)], Now));
+
+    // After a compaction the size counts from its summary: a retry refused once more stays small, and is not compacted
+    // again (review of task c14566d4); refused wakes enough to build it up again make it big again.
+    [Fact]
+    public void After_a_compaction_the_size_counts_from_its_summary()
+    {
+        string[] compacted = [Call(Now - TimeSpan.FromHours(3), 300_000), BoundaryLine(Now - TimeSpan.FromHours(2), 300_000, 20_000)];
+        Assert.Equal(20_000 + 40_000 / ResumeCompaction.BytesPerToken, ResumeCompaction.SizeOf([.. compacted, .. Refusals(1, 40_000)]).Prompt, tolerance: 500);
+        Assert.False(Wanted([.. compacted, .. Refusals(1, 40_000)]));
+        Assert.True(Wanted([.. compacted, .. Refusals(20, 40_000)]));
+    }
+
+    // A screenshot sent in a refused message is a megabyte of base64 but about 1.6K tokens to the model: not big.
+    [Fact]
+    public void A_picture_counts_as_a_picture_not_its_bytes()
+    {
+        var picture = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\""
+            + new string('A', 1_000_000) + "\"}},{\"type\":\"text\",\"text\":\"look\"}]}}";
+        var size = ResumeCompaction.SizeOf([Call(Now - TimeSpan.FromHours(3), 100_000), picture]);
+        Assert.InRange(size.Prompt, 101_600, 101_700);
+        Assert.False(Wanted(Call(Now - TimeSpan.FromHours(3), 100_000), picture));
+    }
+
+    // Anchored says whether the lines hold where the size starts, so the caller reads further back when they do not.
+    [Fact]
+    public void Anchored_says_whether_the_lines_hold_a_call_or_a_compaction()
+    {
+        Assert.False(ResumeCompaction.SizeOf([Prompt, .. Refusals(3, 1_000)]).Anchored);
+        Assert.True(ResumeCompaction.SizeOf([Call(Now, 1_000), .. Refusals(3, 1_000)]).Anchored);
+        Assert.True(ResumeCompaction.SizeOf([BoundaryLine(Now, 300_000, 20_000), Prompt]).Anchored);
+    }
+
     // A click's resume carries no message, so its line speaks of the window, not a reply.
     [Fact]
     public void The_click_announcement_says_why_the_window_is_slow() =>

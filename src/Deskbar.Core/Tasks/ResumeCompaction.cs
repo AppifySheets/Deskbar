@@ -33,11 +33,29 @@ namespace Deskbar.Core.Tasks;
 // Below about 100K, or on a Sonnet or Haiku session, the compaction costs about what it saves, and the session loses detail
 // for nothing; hence BigPrompt and CheaperModelOnly.
 //
-// THE RULE (VerdictOf): the session's last call, read from its transcript, is
-//   * cold: older than the cache the session keeps (CacheLifeOf: an hour for the 1-hour kind Claude Code writes today),
-//   * big:  its whole prompt at least BigPrompt tokens,
+// THE RULE (VerdictOf): the conversation a resume would send, read from the session's transcript (SizeOf), is
+//   * cold: its last billed call older than the cache the session keeps (CacheLifeOf: an hour for the 1-hour kind Claude
+//     Code writes today), or no billed call at all since it began or was compacted, so nothing of it was ever cached,
+//   * big:  at least BigPrompt tokens,
 //   * on a model whose input costs at least twice CompactModel's (Opus and Fable today).
-// A transcript with no billed call in its tail is not compacted: nothing says it is big.
+//
+// WHAT "THE SIZE" IS (task d0f0c630, measured after the 16:21 early lift of 2026-11-29). The last billed call's prompt is
+// where the size starts, but it is not all of it: every wake after that call appends to the conversation, and a wake
+// refused by the usage limit appends without billing anything. Each refused wake adds the SessionStart and
+// UserPromptSubmit hook output and the instructions attachment, 30K to 70K characters, and the refused call is a
+// `<synthetic>` line CallOf skips. Two sessions showed what that costs once the hold lifted:
+//   * 94d9e1ac (19 refused wakes, never one billed call): the old rule saw no call, so Leave. Its resume's first call
+//     wrote 142K and sent 178K, all of it built up from those wakes.
+//   * 51d42e54 (last billed call 161.8K on Fable, a day old, then 1.18 MB of refused wakes): the call lay outside the 256
+//     KB tail the caller read, so Leave again. Its resume sent 194.9K, 159K of it written cold.
+// So SizeOf adds what the conversation grew by after its anchor (the last billed call, or the compaction's summary when a
+// compaction came after it), estimated from the bytes of the conversation's own lines (user, assistant, attachment,
+// system) at BytesPerToken. The request copies Claude Code also writes (api-request-blob, -shape, api-request) and its
+// bookkeeping lines are not the conversation and are not counted. The caller reads further back than the tail when the
+// tail holds no anchor (ClaudeSessions.ReadBack), so a call far back still sets the base.
+// A RESUMED COPY NEEDS NO FOLLOWING: resuming an ended session starts a copy under a new id, and its transcript carries
+// every line of the one it continues, rewritten to the new id (measured on ee110e3f, a copy of 94d9e1ac, and 16b5d62d, a
+// copy of 51d42e54, whose copied lines include its parent's last billed call). The copy's own transcript is enough.
 //
 // THE CALLER (ClaudeSessions.Wake) runs it inside the keeper's one queue slot, after the `claude stop` of a restart and
 // before the resume, so the cap on running sessions still holds and two runs of claude never touch one session at once.
@@ -100,7 +118,8 @@ public static class ResumeCompaction
     public static IReadOnlyList<string> Arguments(string sessionId) => ["-p", "--resume", sessionId, "/compact", "--model", CompactModel];
 
     /// <summary>
-    /// The last billed call among these transcript lines (the main transcript's tail is enough: Claude Code appends), or
+    /// The last billed call among these transcript lines (the tail, or the whole file when the tail holds none,
+    /// ClaudeSessions.ReadBack), or
     /// none: also when a compaction was written after it, since the conversation is small since then whatever that call
     /// sent (review of task c14566d4: a compaction whose resume then made no call, refused by the limit say, must not be
     /// compacted again at every retry, each pass summarising the summary).
@@ -111,20 +130,123 @@ public static class ResumeCompaction
             .FirstOrDefault(seen => seen.Boundary || seen.Call.HasValue, (Boundary: false, Call: Maybe<UsageCall>.None))
             .Call;
 
+    /// <summary>
+    /// The bytes of transcript line that stand for one token of prompt, to estimate what a conversation grew by after its
+    /// last billed call (see "what the size is" above). Measured on 2026-11-29: the 863 KB of conversation lines 94d9e1ac
+    /// built up sent 178K tokens with the system prompt (5.2 bytes a token on that alone, 4.85 on another first call of
+    /// 146K); the 222 KB 51d42e54 added after its 161.8K call sent 33K more (6.7). Five errs towards big, which is the cheap
+    /// side: a wrong compaction costs a Sonnet read of a conversation just under the line, a missed one a cold reload.
+    /// </summary>
+    public const int BytesPerToken = 5;
+
+    /// <summary>
+    /// What a transcript says about the conversation a resume would send (SizeOf): its size in tokens, estimated past the
+    /// last billed call; that call (LastCall), none when there was none or a compaction came after it; the model to price
+    /// it at, "" when nothing says (ClaudePrices then prices it as Opus, so it counts as dear); and whether these lines
+    /// hold the anchor the size starts from (a billed call or a compaction), so a caller holding only a tail knows to read
+    /// further back for it.
+    /// </summary>
+    public sealed record ConversationSize(long Prompt, Maybe<UsageCall> Last, string Model, bool Anchored);
+
+    /// <summary>The size of the conversation these transcript lines hold (see "what the size is" above).</summary>
+    public static ConversationSize SizeOf(IReadOnlyList<string> lines)
+    {
+        // The anchor: the newest line that is a billed call or a compaction, read from the end like LastCall does.
+        var anchor = Enumerable.Range(0, lines.Count).Reverse()
+            .Select(index => (Index: index, Boundary: IsBoundary(lines[index]), Call: IsBoundary(lines[index]) ? Maybe<UsageCall>.None : ClaudeUsage.CallOf(lines[index])))
+            .FirstOrDefault(seen => seen.Boundary || seen.Call.HasValue, (Index: -1, Boundary: false, Call: Maybe<UsageCall>.None));
+        var after = lines.Skip(anchor.Index + 1).Select(Kind).ToList();
+        // What the conversation held at the anchor: the call's whole prompt, the summary a compaction left, or nothing.
+        var start = anchor.Call.HasValue ? anchor.Call.Value.Prompt
+            : anchor.Boundary ? Boundary([lines[anchor.Index]], DateTimeOffset.MinValue).Map(sizes => sizes.After).GetValueOrDefault()
+            : 0;
+        var grown = after.Where(line => line.Conversation).Sum(line => (long)line.Bytes) / BytesPerToken;
+        // The model: the call's own, else the newest request sent since the anchor (a refused wake may still have sent one,
+        // naming its model in an api-request line), else unknown.
+        var model = anchor.Call.Map(call => call.Model)
+            .GetValueOrDefault(() => after.Select(line => line.RequestModel).Reverse().FirstOrDefault(found => found.Length > 0, ""));
+        return new ConversationSize(start + grown, anchor.Call, model, anchor.Index >= 0);
+    }
+
+    static bool IsBoundary(string line) => line.Contains("\"compact_boundary\"", StringComparison.Ordinal);
+
+    // What SizeOf needs of one line after the anchor: whether it is part of the conversation the model reads (a user,
+    // assistant, attachment or system line), its size in UTF-8 bytes, and, for an api-request line, the model it asked.
+    // Only the lines after the anchor are parsed, a few in an ordinary transcript; a broken line counts as nothing.
+    static (bool Conversation, int Bytes, string RequestModel) Kind(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return (false, 0, "");
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            var type = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            return type switch
+            {
+                "user" or "assistant" or "attachment" or "system" => (true, BytesOf(line, root), ""),
+                "api-request" => (false, 0, RequestModelOf(root)),
+                _ => (false, 0, ""),
+            };
+        }
+        catch (JsonException)
+        {
+            return (false, 0, "");
+        }
+    }
+
+    // A PICTURE IS NOT ITS BYTES. A screenshot sent in a message the limit refused sits in the line as base64, a megabyte
+    // that BytesPerToken would read as 200K tokens, while the model reads a picture as about 1.5K (Anthropic's
+    // width x height / 750, capped near 1,600 for the sizes Claude Code sends). So each base64 source's data is taken out
+    // of the line's size and counted as ImageBytes instead.
+    const int ImageBytes = 1_600 * BytesPerToken;
+
+    static int BytesOf(string line, JsonElement root)
+    {
+        var (data, images) = Base64Of(root);
+        return Math.Max(0, System.Text.Encoding.UTF8.GetByteCount(line) - data) + images * ImageBytes;
+    }
+
+    // The characters of base64 data in an element (each "source" object of type "base64" holding a "data" string), and
+    // how many such sources there are, wherever they sit: a message's content, a tool result's, an attachment's.
+    static (int Data, int Images) Base64Of(JsonElement element) =>
+        element.ValueKind switch
+        {
+            JsonValueKind.Object when element.TryGetProperty("type", out var kind) && kind.ValueKind == JsonValueKind.String
+                && kind.GetString() == "base64" && element.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.String
+                => (data.GetString()!.Length, 1),
+            JsonValueKind.Object => element.EnumerateObject().Select(property => Base64Of(property.Value))
+                .Aggregate((Data: 0, Images: 0), (sum, next) => (sum.Data + next.Data, sum.Images + next.Images)),
+            JsonValueKind.Array => element.EnumerateArray().Select(Base64Of)
+                .Aggregate((Data: 0, Images: 0), (sum, next) => (sum.Data + next.Data, sum.Images + next.Images)),
+            _ => (0, 0),
+        };
+
+    // The model an api-request line asked for (params.model), or "" when it does not say.
+    static string RequestModelOf(JsonElement root) =>
+        root.TryGetProperty("params", out var parameters) && parameters.ValueKind == JsonValueKind.Object
+        && parameters.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String
+            ? model.GetString() ?? ""
+            : "";
+
     /// <summary>What to do before a resume: compact, or not and watch whether the "warm" guess was right, or neither.</summary>
     public enum Verdict { Leave, Compact, WatchWarm }
 
     /// <summary>
-    /// The verdict for a resume at <paramref name="now"/> of a session whose transcript tail is <paramref name="lines"/>:
-    /// <see cref="Verdict.Compact"/> when its last call was big, on a dear model and older than its cache's life
-    /// (CacheLifeOf); <see cref="Verdict.WatchWarm"/> when big and dear but judged still warm, so the resume's first call
-    /// is checked (WasCold); else <see cref="Verdict.Leave"/>.
+    /// The verdict for a resume at <paramref name="now"/> of a session whose transcript (its tail, or more when the tail
+    /// holds no anchor) is <paramref name="lines"/>: <see cref="Verdict.Compact"/> when its conversation (SizeOf) is big,
+    /// on a dear model and cold, its last billed call older than its cache's life (CacheLifeOf) or no billed call since it
+    /// began or was compacted; <see cref="Verdict.WatchWarm"/> when big and dear but judged still warm, so the resume's
+    /// first call is checked (WasCold); else <see cref="Verdict.Leave"/>.
     /// </summary>
     /// <param name="bigPrompt">The size that counts as big: BigPrompt for a task's session, ManagerCompaction.BigPrompt for
     /// the manager, whose kept part (system prompt and summary) is smaller, so compacting it pays from a smaller size.</param>
     public static Verdict VerdictOf(IReadOnlyList<string> lines, DateTimeOffset now, long bigPrompt = BigPrompt) =>
-        LastCall(lines) is { HasValue: true } last && last.Value.Prompt >= bigPrompt && CheaperModelOnly(last.Value.Model)
-            ? now - last.Value.At > CacheLifeOf(lines) ? Verdict.Compact : Verdict.WatchWarm
+        VerdictOf(SizeOf(lines), CacheLifeOf(lines), now, bigPrompt);
+
+    /// <summary>The verdict for a size already read (see the overload on lines).</summary>
+    public static Verdict VerdictOf(ConversationSize size, TimeSpan cacheLife, DateTimeOffset now, long bigPrompt = BigPrompt) =>
+        size.Prompt >= bigPrompt && CheaperModelOnly(size.Model)
+            ? size.Last.HasValue && now - size.Last.Value.At <= cacheLife ? Verdict.WatchWarm : Verdict.Compact
             : Verdict.Leave;
 
     /// <summary>The first billed call among these lines made after <paramref name="since"/>: a resume's first call.</summary>

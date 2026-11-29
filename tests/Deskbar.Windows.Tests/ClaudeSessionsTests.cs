@@ -516,6 +516,30 @@ public class ClaudeSessionsTests
             && c.Markdown == "Resumed. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
     }
 
+    // Task d0f0c630 (51d42e54 on 2026-11-29): refused wakes during a usage hold appended more than the 256 KB tail after
+    // the session's last billed call, mostly request copies. The tail alone held no call, so the session was resumed cold.
+    // Now the whole transcript is read for it, the call found, and the session compacted first.
+    [Fact]
+    public void A_big_cold_session_whose_last_call_is_outside_the_tail_is_compacted()
+    {
+        using var rig = new Rig();
+        var big = rig.Dead("Call far back", transcript: false);
+        BigTranscript(rig, big.SessionId, 300_000, Origin - TimeSpan.FromHours(20), model: "claude-fable-5-2");
+        File.AppendAllLines(ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", big.SessionId),
+            Enumerable.Repeat("{\"type\":\"api-request-blob\",\"hash\":\"h\",\"message\":\"" + new string('y', 100_000) + "\"}", 4));
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + Seconds(10));
+
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Single(rig.Cli.Resumes);
+    }
+
     // Small, warm, or on a cheap model: resumed as always, with no compaction.
     [Fact]
     public void A_small_warm_or_cheap_session_is_resumed_without_compacting()

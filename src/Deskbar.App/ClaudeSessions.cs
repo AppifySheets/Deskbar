@@ -2461,13 +2461,41 @@ public sealed partial class ClaudeSessions : IDisposable
             _ => NoCompaction,
         };
 
-    // The first half of Compact, off the UI thread too: the verdict for a resume issued at `at`, and the size of the last
-    // call's prompt (for the trace and, before a message's wake, the thread's Announcement). No transcript, no compaction.
+    // The first half of Compact, off the UI thread too: the verdict for a resume issued at `at`, and the conversation's
+    // size (ResumeCompaction.SizeOf: the last billed call's prompt plus what refused wakes added since, task d0f0c630) for
+    // the trace and, before a message's wake, the thread's Announcement. No transcript, no compaction.
     (ResumeCompaction.Verdict Verdict, long Prompt) CompactionVerdict(TaskSession session, DateTimeOffset at)
     {
         if (TranscriptOf(session).GetValueOrDefault() is not { } path) return (ResumeCompaction.Verdict.Leave, 0);
-        var tail = ReadTail(path);
-        return (ResumeCompaction.VerdictOf(tail, at), ResumeCompaction.LastCall(tail).Map(call => call.Prompt).GetValueOrDefault());
+        var lines = ReadBack(path);
+        var size = ResumeCompaction.SizeOf(lines);
+        return (ResumeCompaction.VerdictOf(size, ResumeCompaction.CacheLifeOf(lines), at), size.Prompt);
+    }
+
+    // THE TRANSCRIPT AS FAR BACK AS ITS SIZE NEEDS (task d0f0c630). The tail (TailBytes) is enough while it holds the last
+    // billed call or a compaction, the anchor ResumeCompaction.SizeOf counts from. Refused wakes during a usage hold can
+    // append more than that after the last call (51d42e54: 1.18 MB of hook output and request copies), and then the tail
+    // alone says nothing about the size. So then the whole file is read: only for a resume or a message's wake, and only
+    // for a transcript in that state, so the cost (a few MB, milliseconds) is rare. Nothing when it cannot be read.
+    static IReadOnlyList<string> ReadBack(string path)
+    {
+        try
+        {
+            var tail = Tail(path);
+            return ResumeCompaction.SizeOf(tail).Anchored ? tail : Whole(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // The whole file as lines, shared for reading and writing like Tail, since Claude Code may still hold it.
+    static IReadOnlyList<string> Whole(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Split('\n');
     }
 
     /// <summary>
