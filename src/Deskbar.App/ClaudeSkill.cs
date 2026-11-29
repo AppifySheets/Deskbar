@@ -515,8 +515,10 @@ static class ClaudeSkill
         - Comment rarely: `deskbar.cmd task comment - --session <id>` with markdown on stdin. A comment is for the user,
           and only for a result they must know (a decision made for them, a blocker, what a release shipped), in one or
           two short lines. No progress logs, measurements, spike notes or findings dumps: those belong in the PR, the
-          repo's notes or the session itself. When the user must act or decide, say exactly what the user must do in
-          the first words, through `task ask`, never a comment: a comment does not move the task to the top.
+          repo's notes or the session itself. The task's page shows your replies among its comments, so answer a
+          user's comment in your reply and never repeat a reply as a comment: the user would read it twice. When the
+          user must act or decide, say exactly what the user must do in the first words, through `task ask`, never a
+          comment: a comment does not move the task to the top.
         - Mark it done with `deskbar.cmd task done --session <id>` when the work is finished and nothing waits on the
           user: not while a pull request of yours waits to be merged. A change that merges finishes in one order:
           merged, released, deployed, done. Once the user has merged it, run `deskbar.cmd task answered --session

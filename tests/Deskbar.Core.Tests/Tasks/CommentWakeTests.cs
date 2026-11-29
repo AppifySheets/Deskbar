@@ -146,6 +146,20 @@ public sealed class CommentWakeTests
         Assert.DoesNotContain("\u2014", text);
     }
 
+    // Task 31b3446f: a woken session posted its answer with `task comment` and then wrote it again as its reply, and the
+    // page drew both. The message, the user's and the manager's alike, says the reply is where the answer goes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_message_says_to_answer_in_the_reply_not_a_comment_too(bool byManager)
+    {
+        var text = SessionBriefing.Commented(Task(TaskStatus.InProgress), "is this a warm session?", byManager);
+
+        Assert.Contains("Answer in your reply", text);
+        Assert.Contains("do not also post the answer with task comment", text);
+        Assert.DoesNotContain("—", text);
+    }
+
     [Fact]
     public void A_comment_with_a_picture_says_to_read_it()
     {
