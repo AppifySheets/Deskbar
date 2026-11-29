@@ -1565,4 +1565,74 @@ public partial class TasksBoardTests
 
         Assert.Equal(InboxTab.NeedsYou, t.Window.InboxTabShown);
     });
+
+    // Task d5c3b3a9 (Petre: "open chats automatically take me to the list, shouldn't"): a page opened from a search stays
+    // when its session rewrites the status line the search matched. Before, the next redraw had no row for the task and
+    // the page went back to the list; back still goes to the list, where the task is no longer a match.
+    [Fact]
+    public void A_page_stays_when_the_search_stops_matching_its_task() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Tasks.SetStatusLine(k.Working, "764 merged; release builds with the next commit");
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.Search("764");
+        Click(LineOf(t.Window, k.Working));
+        Assert.Equal(k.Working, t.Window.InboxPageShown);
+
+        t.Tasks.SetStatusLine(k.Working, "Released in 2.6.104");
+
+        Assert.Equal(k.Working, t.Window.InboxPageShown);
+        Assert.NotNull(t.Window.InboxPageContent);
+        Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.InboxPageBackText));
+        Assert.Null(t.Window.InboxPageShown);
+        Assert.DoesNotContain(k.Working, DrawnInboxLines(t));
+    });
+
+    // Review of task d5c3b3a9: words he types on a page (Ctrl+F) that do not find its task are his own ask for another
+    // list, so the page leaves for the matches, as before the keep; words that do find it leave the page where it is.
+    [Fact]
+    public void Words_typed_on_a_page_that_miss_its_task_leave_it_for_the_matches() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Claude);
+        Click(LineOf(t.Window, k.Working));
+
+        t.Controller.Search("diff");
+        Assert.Equal(k.Working, t.Window.InboxPageShown);
+
+        t.Controller.Search("dentist");
+        Assert.Null(t.Window.InboxPageShown);
+        Assert.Equal([k.Note], DrawnInboxLines(t));
+    });
+
+    // Task d5c3b3a9: a subtask's page shown from outside (the bar, a link) stays when a terminal in front moves the
+    // selection to another task. The selection was what kept the subtask from folding into its parent ("Subtasks"
+    // unticked), so the next redraw folded it and the page went back to the list.
+    [Fact]
+    public void A_subtasks_page_stays_when_a_terminal_in_front_moves_the_selection() => StaThread.Run(() =>
+    {
+        var selection = new TaskSelection();
+        using var t = Build(selection: selection);
+        var k = InboxTasks(t);
+        var parent = t.Tasks.AddNote("Parent errand", t.Gepha).Value.Id;
+        var sub = t.Tasks.AddNote("Child errand", t.Gepha).Value.Id;
+        t.Tasks.SetParent(sub, parent);
+        t.Harness.Manager.SaveTasksPanel(t.Harness.Manager.State.TasksPanel! with { HideSubtasks = true });
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.ShowTask(sub);
+        Assert.Equal(sub, t.Window.InboxPageShown);
+
+        selection.Select(k.Working);
+        t.Controller.Reveal();
+        t.Tasks.SetStatusLine(k.Working, "Reading the diff");
+
+        Assert.Equal(sub, t.Window.InboxPageShown);
+        Assert.NotNull(t.Window.InboxPageContent);
+    });
 }

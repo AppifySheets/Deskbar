@@ -827,6 +827,13 @@ public sealed partial class TasksBoard : IDisposable
     {
         if (search.Text == text) return;
         search = new TaskSearch(text);
+        // WORDS TYPED ON A PAGE THAT DO NOT FIND ITS TASK LEAVE THE PAGE for the matches (review of task d5c3b3a9). The open
+        // page's task is kept in the view past every filter (TaskViews.WithOpenPage), which is right for a change he did
+        // not make, but Ctrl+F on a page and typing is him asking for another list: folding the thread drops the keep, and
+        // the page, with no row left, goes back to the list of matches (TasksWindow.DrawInboxPage), as it always did.
+        if (InboxShown && window.InboxPageToKeep is { } paged && expanded.Contains(paged)
+            && tasks.Board.Tasks.TryFirst(t => t.Id == paged).Map(t => !search.Admits(t) && search.Found(tasks.Board) != paged).GetValueOrDefault(false))
+            expanded.Remove(paged);
         // A search by id that finds a task (task 6e4dc116) leaves the Stats view: the box stays on screen there, and Stats
         // counts the whole board, so the task asked for would otherwise never appear. A word search leaves it alone.
         if (statsShown && search.Found(tasks.Board).HasValue) statsShown = false;
@@ -1490,9 +1497,14 @@ public sealed partial class TasksBoard : IDisposable
             : new HashSet<Guid>();
         // A subtask nested under a parent whose thread is open moves into that thread (task 452487b4, TaskViews.IntoOpenThreads):
         // its own line was drawn under the whole thread, out of sight. Its line comes back when the thread closes.
-        var listed = TaskViews.IntoOpenThreads(
-            showsSubtasks ? underParents : TaskViews.FoldSubtasks(underParents, nested, selection.Current, snoozedFamily),
-            nested, expanded);
+        // THE OPEN PAGE'S TASK STAYS IN THE VIEW (task d5c3b3a9, TaskViews.WithOpenPage has the why): it never folds into
+        // its parent, and a filter that no longer lets it through (the search, the Claude switch, a status or workspace
+        // filter) has it put back, so the Inbox page Petre is reading is not swapped for the list under him. Only while
+        // the Inbox shows a page whose thread the board still has open: back, Close and Delete fold it, and those do leave.
+        var openPage = InboxShown && window.InboxPageToKeep is { } paged && expanded.Contains(paged) ? Maybe<Guid>.From(paged) : Maybe<Guid>.None;
+        var listed = TaskViews.WithOpenPage(TaskViews.IntoOpenThreads(
+            showsSubtasks ? underParents : TaskViews.FoldSubtasks(underParents, nested, selection.Current, snoozedFamily, openPage),
+            nested, expanded), whole, openPage, expanded, split, Hollow);
         // A SUBTASK SHOWS ONCE (task 0eb943d8, Petre: "it shows up twice", "clicking the one above takes me to the one
         // below"). A parent's open thread lists its subtasks, so one folded away (Subtasks unticked) or hidden by a filter
         // can still be reached. A subtask that has a line of its own right under the parent is already on screen, and

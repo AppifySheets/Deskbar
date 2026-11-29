@@ -410,6 +410,12 @@ public static class TaskViews
     /// <para>
     /// Nor does a subtask Claude is at work on (task 4a5143ba, <see cref="AtWork"/>): it stays drawn under its parent.
     /// </para>
+    /// <para>
+    /// <paramref name="page"/> never folds either (task d5c3b3a9, Petre: "open chats automatically take me to the list,
+    /// shouldn't"): the task whose Inbox page is open. A terminal coming to the front moves the selection while the page
+    /// stays (TasksWindow.InboxFollowsSelection), so <paramref name="keep"/> alone let a subtask's page fold into its
+    /// parent, and a page with no line to draw from goes back to the list (TasksWindow.DrawInboxPage).
+    /// </para>
     //
     // CLAUDE'S SUBTASKS NEVER FOLD (task 4a5143ba, Petre with a screenshot of a working parent alone under "Working now":
     // "task with subtasks hides the subtasks if the parent is working"). NestsUnder keeps a subtask Claude is at work on
@@ -421,13 +427,13 @@ public static class TaskViews
     // keeps its line as well; a subtask with no live session (a backlog note) folds as before. The Matrix keeps its own
     // rule: it has no Claude block, so a parent's state never decided there whether a subtask showed.
     public static IReadOnlyList<TaskGroup> FoldSubtasks(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> nested, Maybe<Guid> keep = default,
-        IReadOnlySet<Guid>? snoozedFamily = null)
+        IReadOnlySet<Guid>? snoozedFamily = null, Maybe<Guid> page = default)
     {
         var finished = FinishedIds(groups.SelectMany(g => g.Tasks));
         return groups.Select(g => g with
             {
                 Tasks = g.Tasks.Where(t => !(nested.Contains(t.Id) || FamilyFolds(snoozedFamily, t))
-                    || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || BlocksFinishedParent(finished, t) || AtWork(t)).ToArray(),
+                    || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || Kept(page, t) || BlocksFinishedParent(finished, t) || AtWork(t)).ToArray(),
             })
             .Where(g => g.Tasks.Count > 0)
             .ToArray();
@@ -486,6 +492,42 @@ public static class TaskViews
     /// </summary>
     public static IReadOnlySet<Guid> DrawnUnderParents(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested) =>
         listed.SelectMany(g => g.Tasks).Select(t => t.Id).Where(nested.Contains).ToHashSet();
+
+    // AN OPEN PAGE KEEPS ITS LINE (task d5c3b3a9, Petre: "open chats automatically take me to the list, shouldn't"). The
+    // Inbox draws a task's page from the task's row in the view, and a redraw whose view has no row for it goes back to
+    // the list (TasksWindow.DrawInboxPage), which is right for a task he closed or deleted. But a filter could take the
+    // row away while he read: the search no longer matching once a session rewrote the status line it matched, the Claude
+    // switch once the session ended its turn (it kept only the selected task, and a terminal in front moves the selection
+    // away from the page), a status or workspace filter, a session snoozing or closing the task. The line hold
+    // (TasksBoard.LineHold.cs) hid it for a while, then let go after 45 seconds untouched, about as long as reading a chat
+    // takes, so the page closed by itself. A page stays until he leaves it (the PM's ruling of 2026-11-26), so its task is
+    // put back in the view whatever the filters say.
+
+    /// <summary>
+    /// The List's groups with the task whose Inbox page is open (<paramref name="page"/>) put back when no filter let it
+    /// through: at the end of the group it belongs to under no filter at all (<see cref="FilterListing"/>, every workspace
+    /// and assignee), or in a group of its own after the others. Unchanged when no page is open, when the task is gone
+    /// from <paramref name="board"/> (deleted), when it is listed already, or when its parent is listed with its thread
+    /// open (<paramref name="openThreads"/>), since that thread lists it.
+    /// </summary>
+    public static IReadOnlyList<TaskGroup> WithOpenPage(IReadOnlyList<TaskGroup> listed, TaskBoard board, Maybe<Guid> page,
+        IReadOnlySet<Guid> openThreads, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null)
+    {
+        if (page.HasNoValue) return listed;
+        var task = board.Tasks.FirstOrDefault(t => t.Id == page.Value);
+        if (task is null) return listed;
+        var ids = listed.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
+        if (ids.Contains(task.Id)) return listed;
+        if (task.ParentId is { HasValue: true } parent && parent.Value != task.Id && ids.Contains(parent.Value) && openThreads.Contains(parent.Value))
+            return listed;
+        // Grouped over a board of this one task, so it lands in the group its own status, flags and session give it.
+        var own = Grouped(new TaskBoard([task]), FilterListing(task), TaskWorkspaceFilter.All, TaskAssigneeFilter.All, busy, hollow)
+            .FirstOrDefault();
+        if (own is null) return listed;
+        return listed.Any(g => g.Kind == own.Kind)
+            ? listed.Select(g => g.Kind == own.Kind ? g with { Tasks = [.. g.Tasks, task] } : g).ToArray()
+            : [.. listed, own];
+    }
 
     // Whether the task is the one the folding keeps on show (the panel's selected task, task b0526e18).
     static bool Kept(Maybe<Guid> keep, TaskItem t) => keep.HasValue && keep.Value == t.Id;
