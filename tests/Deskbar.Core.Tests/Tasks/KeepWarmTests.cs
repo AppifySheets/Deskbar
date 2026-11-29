@@ -395,6 +395,23 @@ public class KeepWarmTests
         Assert.False(desk.InTurn("s1"));
     }
 
+    // Review of the branch: a resumed round's copy must not be adopted into a task of its own before the round claims it.
+    [Fact]
+    public void A_resumed_round_holds_adoption_in_its_folder_until_it_ends()
+    {
+        var desk = new KeepWarmDesk();
+        Assert.False(desk.HoldsAdoptionIn(@"E:\repos\X", Same));
+
+        desk.Begin(new KeepWarmDesk.Call(Guid.NewGuid(), "s1", @"E:\repos\X", Resumed: true, Now));
+        Assert.True(desk.HoldsAdoptionIn(@"e:\repos\x", Same));
+        Assert.False(desk.HoldsAdoptionIn(@"E:\repos\Y", Same));
+
+        desk.End();
+        Assert.False(desk.HoldsAdoptionIn(@"E:\repos\X", Same));
+        desk.Begin(new KeepWarmDesk.Call(Guid.NewGuid(), "s1", @"E:\repos\X", Resumed: false, Now));
+        Assert.False(desk.HoldsAdoptionIn(@"E:\repos\X", Same));
+    }
+
     [Fact]
     public void The_copy_is_named_by_its_short_id_too()
     {
