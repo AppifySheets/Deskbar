@@ -40,6 +40,13 @@ public sealed partial class ClaudeSessions
     // readings not traced yet; and an hour of busy samples.
     ImmutableList<UsageWindow> windowReadings = ImmutableList<UsageWindow>.Empty;
     Maybe<ReckoningRate> rateBefore = Maybe<ReckoningRate>.None;
+    // The rate this window has taught so far, learned on each sum while the window has not reset, so while the sum's
+    // ledger still covers the whole window (UsageReckoning.LookBack). After the reset the ledger lets the window's early
+    // calls go, and a rate learned then would count the points of the whole window against an hour's dollars.
+    Maybe<ReckoningRate> rateOfWindow = Maybe<ReckoningRate>.None;
+    // The window before's readings, kept until a later window change, so a reading of it still waiting for its trace line
+    // finds the readings before it.
+    ImmutableList<UsageWindow> previousReadings = ImmutableList<UsageWindow>.Empty;
     ImmutableList<UsageWindow> untraced = ImmutableList<UsageWindow>.Empty;
     ImmutableList<BusySample> busySamples = ImmutableList<BusySample>.Empty;
 
@@ -55,17 +62,15 @@ public sealed partial class ClaudeSessions
         if (fiveHour is null) return;
         if (windowReadings.LastOrDefault() is { } last && !UsageReckoning.SameWindowAs(last, fiveHour))
         {
-            // A new window: what the old one taught carries over, and its readings go. The ledger still holds the old
-            // window's calls until the next sum, so the rate is learned from it now.
-            rateBefore = UsageReckoning.Learn(windowReadings, lastLedger).Or(rateBefore);
+            // A new window: what the old one taught carries over, and its readings step back a place.
+            rateBefore = rateOfWindow.Or(rateBefore);
+            rateOfWindow = Maybe<ReckoningRate>.None;
+            previousReadings = windowReadings;
             windowReadings = ImmutableList<UsageWindow>.Empty;
         }
         windowReadings = windowReadings.Add(fiveHour);
         untraced = untraced.Add(fiveHour);
     }
-
-    // The ledger of the last sum, kept for the window change above.
-    UsageLedger lastLedger = UsageLedger.Empty;
 
     // One busy sample a poll, an hour of them kept.
     void SampleBusy(DateTimeOffset now, int busy) =>
@@ -102,14 +107,16 @@ public sealed partial class ClaudeSessions
     void Reckoned(UsageLedger ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> sessions)
     {
         var now = scheduler.Now;
-        lastLedger = ledger;
-        var estimate = UsageReckoning.Reckon(now, manager.State.Usage?.FiveHour, windowReadings, rateBefore, ledger,
-            busySamples, sessions);
+        if (windowReadings.LastOrDefault() is { } latest && !latest.ResetBy(now))
+            rateOfWindow = UsageReckoning.Learn(windowReadings, ledger).Or(rateOfWindow);
+        var estimate = UsageReckoning.Reckon(now, manager.State.Usage?.FiveHour,
+            UsageReckoning.RateFor(rateOfWindow, rateBefore), ledger, busySamples, sessions);
         Estimate = estimate;
         // A reading taken while this sum ran waits for the next one, whose files are read after it.
         var ready = untraced.Where(reading => reading.ReadAt <= lastReckoned.GetValueOrDefault(now)).ToArray();
         ready.ToList().ForEach(reading => trace?.Invoke(UsageReckoning.TraceLine(reading,
-            windowReadings.Where(earlier => earlier.ReadAt < reading.ReadAt && UsageReckoning.SameWindowAs(earlier, reading)).ToArray(),
+            previousReadings.Concat(windowReadings)
+                .Where(earlier => earlier.ReadAt < reading.ReadAt && UsageReckoning.SameWindowAs(earlier, reading)).ToArray(),
             rateBefore, ledger, estimate, TimeZoneInfo.Local)));
         untraced = untraced.RemoveRange(ready);
     }

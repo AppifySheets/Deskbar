@@ -132,6 +132,16 @@ public class UsageReckoningTests
         Assert.True(UsageReckoning.Percent(null, UsageReckoning.Default, ledger, T0).HasNoValue);
     }
 
+    // A reading from days ago (state.json after a long time away) counts at most a window of spend, not days of it.
+    [Fact]
+    public void A_reset_long_past_counts_at_most_a_window_back()
+    {
+        var reading = Reading(0, 90, reset: T0 - TimeSpan.FromDays(3));
+        var ledger = new UsageLedger([Spent(-400, 50m), Spent(-100, 1.18m)]);
+
+        Assert.Equal(1.0, UsageReckoning.Percent(reading, UsageReckoning.Default, ledger, T0).Value, 6);
+    }
+
     [Fact]
     public void The_look_back_reaches_the_window_start_or_an_hour_whichever_is_earlier()
     {
@@ -140,8 +150,10 @@ public class UsageReckoningTests
         var young = Reading(0, 2, reset: T0.AddHours(4).AddMinutes(50));
         Assert.Equal(T0 - TimeSpan.FromHours(1), UsageReckoning.LookBack(young, T0));
         Assert.Equal(T0 - TimeSpan.FromHours(5), UsageReckoning.LookBack(null, T0));
-        // Past its reset: from the reset, unless the hour reaches further.
-        Assert.Equal(T0 - TimeSpan.FromHours(2), UsageReckoning.LookBack(Reading(0, 50, reset: T0 - TimeSpan.FromHours(2)), T0));
+        // Past its reset the window's start stays the mark for its last hour of use...
+        Assert.Equal(T0 - TimeSpan.FromHours(5.5), UsageReckoning.LookBack(Reading(0, 50, reset: T0 - TimeSpan.FromMinutes(30)), T0));
+        // ...and a reading from days ago never sends it further back than a window and an hour.
+        Assert.Equal(T0 - TimeSpan.FromHours(6), UsageReckoning.LookBack(Reading(0, 50, reset: T0 - TimeSpan.FromDays(3)), T0));
     }
 
     // --- the burn and perBusy ----------------------------------------------------------------------------------------------
@@ -154,7 +166,7 @@ public class UsageReckoningTests
         // 2 points in the 20 minutes at the default rate, and one call before the samples, which is left out.
         var ledger = new UsageLedger([Spent(-5, 100m), Spent(10, 2.36m)]);
 
-        var estimate = UsageReckoning.Reckon(now, Reading(0, 20), [Reading(0, 20)], Maybe<ReckoningRate>.None, ledger, samples,
+        var estimate = UsageReckoning.Reckon(now, Reading(0, 20), UsageReckoning.Default, ledger, samples,
             new Dictionary<string, IReadOnlyList<UsageCall>>());
 
         Assert.Equal(TimeSpan.FromMinutes(20), estimate.BusySpan);
@@ -170,9 +182,9 @@ public class UsageReckoningTests
         var ledger = new UsageLedger([Spent(10, 2.36m)]);
         var none = new Dictionary<string, IReadOnlyList<UsageCall>>();
 
-        var young = UsageReckoning.Reckon(T0.AddMinutes(20), null, [], Maybe<ReckoningRate>.None, ledger,
+        var young = UsageReckoning.Reckon(T0.AddMinutes(20), null, UsageReckoning.Default, ledger,
             [new BusySample(T0.AddMinutes(15), 3)], none);
-        var quiet = UsageReckoning.Reckon(T0.AddMinutes(20), null, [], Maybe<ReckoningRate>.None, ledger,
+        var quiet = UsageReckoning.Reckon(T0.AddMinutes(20), null, UsageReckoning.Default, ledger,
             [new BusySample(T0, 0), new BusySample(T0.AddMinutes(10), 0)], none);
 
         Assert.Null(young.BurnPerHour);
@@ -215,7 +227,7 @@ public class UsageReckoningTests
         var earlier = new[] { Reading(0, 20) };
         var reading = Reading(10, 23);
         var ledger = new UsageLedger([Spent(5, 2.36m, read: 1_000_000)]);
-        var estimate = UsageReckoning.Reckon(T0.AddMinutes(11), reading, [.. earlier, reading], Maybe<ReckoningRate>.None,
+        var estimate = UsageReckoning.Reckon(T0.AddMinutes(11), reading, UsageReckoning.Default,
             ledger, [], new Dictionary<string, IReadOnlyList<UsageCall>>());
 
         var line = UsageReckoning.TraceLine(reading, earlier, Maybe<ReckoningRate>.None, ledger, estimate, Zone);
@@ -231,7 +243,7 @@ public class UsageReckoningTests
     public void The_first_reading_of_a_window_has_nothing_to_compare()
     {
         var reading = Reading(0, 3);
-        var estimate = UsageReckoning.Reckon(T0, reading, [reading], Maybe<ReckoningRate>.None, UsageLedger.Empty, [],
+        var estimate = UsageReckoning.Reckon(T0, reading, UsageReckoning.Default, UsageLedger.Empty, [],
             new Dictionary<string, IReadOnlyList<UsageCall>>());
 
         Assert.Contains("first reading of the window", UsageReckoning.TraceLine(reading, [], Maybe<ReckoningRate>.None,
