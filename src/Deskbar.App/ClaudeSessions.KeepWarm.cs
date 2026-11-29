@@ -362,7 +362,7 @@ public sealed partial class ClaudeSessions
         }
         var realTurn = tasks.TurnsStarted.TryGetValue(replier, out var turn) && turn > call.IssuedAt;
         var arrived = !keepWarmInboxHad && (inbox?.Waiting(replier) ?? false);
-        if (realTurn || arrived || Waking(call.SessionId) || Waking(replier))
+        if (realTurn || arrived || Waking(call.SessionId) || Waking(replier) || AnsweredWithinGrace(call.SessionId) || AnsweredWithinGrace(replier))
         {
             trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} left {replier} running, real work reached it during the round");
             keepWarm?.End();
@@ -379,4 +379,68 @@ public sealed partial class ClaudeSessions
                 if (keepWarm?.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false) ?? false) keepWarm!.End();
             });
     }
+
+    // --- a wake that comes during a round (review of the branch) --------------------------------------------------
+
+    /// <summary>How long a wake waits for an inbox round's turn to end, or for a resumed round's resume to answer.</summary>
+    static readonly TimeSpan RoundEndsWithin = TimeSpan.FromSeconds(60);
+
+    // A COMMENT, A CLICK OR A STOP DURING A ROUND ends the round first (ResumeNow, ResumeWith, StopNow, StopTurn), then
+    // goes on as usual. Without it, a resumed round's process, hidden from the list (KeepWarmView), would get a second
+    // resume beside it and start a copy. `id` is the session's full id or its short id. Answers once, on `scheduler`:
+    //   * no round on it: at once;
+    //   * a resumed round: once its resume has answered (bounded), every process it may run is stopped (`claude stop`
+    //     returns once the process is gone, measured), and the round ends. FinishRound then does nothing for it, so no
+    //     stop of its own lands on the wake that follows;
+    //   * an inbox round: its message taken back if still unread, and the round ends; if the waiter already handed it over,
+    //     the round's turn is let finish (its reply ends it, FinishRound), bounded, since the session runs anyway.
+    IObservable<System.Reactive.Unit> EndRoundFor(string id)
+    {
+        if (keepWarm?.InFlight is not { HasValue: true } inFlight || !RoundNames(inFlight.Value, id))
+            return Observable.Return(System.Reactive.Unit.Default);
+        var call = inFlight.Value;
+        var desk = keepWarm;
+        bool Over() => desk.InFlight.Map(c => c.IssuedAt != call.IssuedAt).GetValueOrDefault(true);
+        trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} ends early, a wake of its own comes");
+        if (!call.Resumed)
+        {
+            if (inbox?.TakeKeepWarm(call.SessionId) == true || Over())
+            {
+                if (!Over()) desk.End();
+                return Observable.Return(System.Reactive.Unit.Default);
+            }
+            return Until(Over, RoundEndsWithin).Do(_ => { if (!Over()) desk.End(); });
+        }
+        keepWarmFinishing = call.IssuedAt;
+        return Until(() => !keepWarmStarting, RoundEndsWithin)
+            .SelectMany(_ =>
+            {
+                // Read now: the resume's answer may have named its copy meanwhile (LearnCopy).
+                var running = desk.InFlight.Where(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(call);
+                var ids = new[] { Some(running.SessionId) }.Concat(running.Copy.ToList().Select(Some)).Distinct().ToList();
+                return OffThread(() => Task.WhenAll(ids.Select(shortId => cli.Run(["stop", shortId], null, LaunchTimeout))))
+                    .Catch((Exception e) => Observable.Return(Array.Empty<Result<string>>()));
+            })
+            .Select(_ =>
+            {
+                if (!Over()) desk.End();
+                return System.Reactive.Unit.Default;
+            });
+    }
+
+    // A session's short id: the first eight characters of its id (measured), or the short id itself.
+    static string Some(string id) => id[..Math.Min(8, id.Length)];
+
+    // Whether a round is on the session named by its full id or its short id.
+    static bool RoundNames(KeepWarmDesk.Call call, string id) =>
+        call.Names(id) || call.SessionId.StartsWith(id, StringComparison.OrdinalIgnoreCase)
+        || call.Copy.Map(copy => copy.StartsWith(id, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false);
+
+    // Answers once `done` holds, looked at every second on `scheduler`, or after `within` whatever it says.
+    IObservable<System.Reactive.Unit> Until(Func<bool> done, TimeSpan within) =>
+        Observable.Interval(TimeSpan.FromSeconds(1), scheduler).StartWith(scheduler, -1L)
+            .Where(_ => done())
+            .Select(_ => System.Reactive.Unit.Default)
+            .Amb(Observable.Timer(within, scheduler).Select(_ => System.Reactive.Unit.Default))
+            .Take(1);
 }
