@@ -327,6 +327,8 @@ public static class InboxTabs
             // A question that only asks for a merge (task b99e5596): the merge glyph, not the "?" bubble.
             : AskedPullRequests.AsksMerge(task) ? InboxMark.ReadyToMerge
             : InboxMark.Asks
+        // A Done task Claude is at work on right now shows the working mark (task 9b7ac449, DoneAtWork).
+        : task.Status == TaskStatus.Done && DoneAtWork(task, busy) ? InboxMark.Working
         // Not running yet, and its session said it cannot check the deploy (task 485ba96b): the mark that says so.
         : task.Status == TaskStatus.Done ? @unchecked?.Invoke(task) == true ? InboxMark.DeployUnchecked
             : hollow?.Invoke(task) == true ? InboxMark.FinishedNotRunning : InboxMark.Finished
@@ -335,6 +337,20 @@ public static class InboxTabs
         : stoppedOnLimit(task) ? InboxMark.UsageLimit
         : TaskViews.AtWork(task) && (busy?.Invoke(task) ?? true) ? InboxMark.Working
         : InboxMark.Idle;
+
+    // A DONE TASK WITH A SESSION AT WORK SHOWS CLAUDE WORKING (task 9b7ac449, 2026-11-29). Petre, with a screenshot of a
+    // finished parent's page reading "Finished. Waits for its 9 open subtasks" under the done tick while a session on it
+    // was busy with a probe: "running session should show progress, not done". Done stays the task's status (a reply
+    // from him, a deploy check or a pull request watch runs a turn on a Done task without making it unfinished, the
+    // briefing's rule), so only the mark changes, and only while the turn runs: when it ends the tick comes back.
+    //
+    // Only on the session list's word (`busy` given and yes). With no busy test (the bar, which has no session list, or
+    // the panel before its first list) a live session is how every Done task sits until its session ends, so counting it
+    // as working, as the rest of MarkOf does for a task in progress, would turn every finished line into a spinner.
+    // The line keeps its place among the finished tasks (SectionOf reads the List's group, not the mark), so it does not
+    // jump between sections at every turn. The page's own copy of this rule is TasksWindow.MarkOfRow.
+    static bool DoneAtWork(TaskItem task, Func<TaskItem, bool>? busy) =>
+        busy is not null && task.HasLiveSession && busy(task);
 
     /// <summary>
     /// When the state a mark shows began, for the line's time: since it asked (WaitingSince, else Raised), since it was

@@ -2279,3 +2279,11 @@ UA2. Once a session has worked for half a minute, run it again: each sign has a 
 UA3. Run `deskbar.cmd usage-alarm fast-burn 20`: the reply lists `fast-burn: trips at 20`. Then `usage-alarm runaway off` (runaway says off), `usage-alarm fast-burn default` (back to 15), `usage-alarm early-limit 120` (refused, at most 100) and `usage-alarm boo 3` (refused, naming the six signs).
 UA4. Run `deskbar.cmd usage-alarm test reload-storm`: the reply is what the investigator decided, and it opens a "Usage alarm" task as in UI1 with `reload-storm` as its kind (or adds a line to the open one). The trace log has no `usage alarm:` trip line for it, since nothing measured tripped.
 UA5. With tracing on and a session working, the trace log gets `usage alarm: fast-burn 2.4; reload-storm 0.0; runaway 1.9; empty-wakes 0.0; early-limit 31.0; spent-elsewhere 0.0` every five minutes. Set `usage-alarm fast-burn 0.1` so it trips: within 30 seconds a line `usage alarm: tripped fast-burn; fast-burn 2.4!; ...` and then `usage alarm: fast-burn handed to the investigator: ...`. It does not trip again on the next sums while it stays over; set it back with `usage-alarm fast-burn default` and close the investigation's task.
+
+## A Done task shows Claude working while its session is at work
+
+(Task 9b7ac449.) Needs Claude sessions on, with a session list (the Claude card shows "N / M"), and the panel in the Inbox look.
+
+RW1. Mark a task Done whose session is still live (`deskbar.cmd task done --session <id>`), then comment on it so its session runs a turn. While the turn runs, its Inbox line wears the turning working mark with the three dots, and its page says "Claude is working" with no "Close task" row. The line stays among the finished tasks.
+RW2. When the turn ends, the line and the page go back to the done tick and "Finished. Check it and close" (or "Finished. Waits for its N open subtasks" on a parent) within a session poll.
+RW3. A Done task whose session is live but idle keeps the done tick throughout. The bar's line keeps the done tick even mid-turn: the bar has no session list.

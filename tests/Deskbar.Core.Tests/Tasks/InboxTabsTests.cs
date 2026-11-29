@@ -359,6 +359,36 @@ public class InboxTabsTests
         Assert.Equal(InboxSection.Questions, Inbox().Lines.Single(l => l.Id == task).Section);
     }
 
+    // Task 9b7ac449 (Petre, a finished parent's page reading "Finished. Waits for its 9 open subtasks" while its session
+    // was at work on a probe): a Done task whose live session is busy right now shows Claude working, not the done tick.
+    // Only on the session list's word: without a busy test (the bar, before the first list) a Done task stays finished,
+    // since a live session alone is how every Done task sits until its session ends.
+    [Fact]
+    public void A_done_task_whose_session_is_busy_shows_claude_working()
+    {
+        var done = Claudes("Find what used the limit", "s1");
+        Change(b => b.MarkDone(done, clock));
+        var idle = Claudes("Lighter terminal", "s2");
+        Change(b => b.MarkDone(idle, clock));
+        var ended = Claudes("Session ended", "s3", live: false);
+        Change(b => b.MarkDone(ended, clock));
+        static bool AllBusy(TaskItem _) => true;
+        bool BusyOne(TaskItem t) => t.Id == done;
+
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(done), Limited, BusyOne));
+        Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(idle), Limited, BusyOne));
+        // No live session: nothing can be working, whatever the busy test says.
+        Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(ended), Limited, AllBusy));
+        // No busy test at all: finished, as before.
+        Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(done), Limited));
+        // Working outranks the ring a change not running yet wears, and the unchecked deploy's mark.
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(done), Limited, BusyOne, hollow: _ => true));
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(done), Limited, BusyOne, hollow: _ => true, @unchecked: _ => true));
+        // The line stays among the finished tasks, so it does not jump section at every turn.
+        Assert.Equal(InboxSection.Finished, Inbox(BusyOne).Lines.Single(l => l.Id == done).Section);
+        Assert.Equal(InboxMark.Working, Inbox(BusyOne).Lines.Single(l => l.Id == done).Mark);
+    }
+
     [Fact]
     public void Since_is_when_the_state_began()
     {
