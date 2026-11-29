@@ -2040,6 +2040,30 @@ public sealed class ClaudeSessions : IDisposable
             : $"compaction before its resume wrote no boundary ({prompt} tokens), claude said: {ran.Value}");
     }
 
+    /// <summary>
+    /// The session's transcript tail, or no lines when there is none or it cannot be read: for a rule that reads the
+    /// session's last call (the manager's compaction, task a9ca4329, ManagerCompaction.Plan).
+    /// </summary>
+    public IReadOnlyList<string> TranscriptTail(TaskSession session) =>
+        TranscriptOf(session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>());
+
+    /// <summary>
+    /// `claude -p --resume &lt;id&gt; /compact --model sonnet` now, for a STOPPED session outside the keeper's queue: the
+    /// manager, compacted once it has gone cold (task a9ca4329; the caller stops it first and resumes it after). Answers
+    /// the sizes before and after from the compact_boundary it wrote, or none when it wrote none (Claude Code had nothing
+    /// to compact); a run that failed or timed out is a failure. Called on the UI thread; the task completes there.
+    /// </summary>
+    public Task<Result<Maybe<(long Before, long After)>>> CompactNow(TaskSession session)
+    {
+        var at = scheduler.Now;
+        return OffThread(() => cli.Run(ResumeCompaction.Arguments(session.Id), session.Folder, ResumeCompaction.Timeout))
+            .Select(ran => ran.Map(_ => TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at))))
+            .Catch((Exception e) => Observable.Return(Result.Failure<Maybe<(long, long)>>(e.Message)))
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure<Maybe<(long, long)>>("Deskbar closed before the session was compacted."))
+            .ToTask();
+    }
+
     // RESUMES JUDGED WARM, CHECKED (task c14566d4, Petre: what if the 1-hour cache rule changes?). A big session resumed
     // without compacting because its cache was judged still alive is watched, per session id, from the resume's answer
     // until its first call shows whether the cache really was there (ResumeCompaction.WasCold), or WatchWarmFor passes
