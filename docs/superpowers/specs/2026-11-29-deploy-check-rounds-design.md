@@ -100,6 +100,23 @@ it falls back once to today's road: its own session is woken with `SessionBriefi
 ended, the task gets a Deskbar line in its thread saying the check could not be made, and the question stays with the
 user.
 
+## A woken session is compacted first
+
+The two roads above that wake the task's own session (a `problem` report, and the three-rounds fallback) resume it
+through `CommentWaker` and `ClaudeSessions.ResumeWith`. Compaction before a resume
+([Deskbar #759](https://github.com/AppifySheets/Deskbar/pull/759), in 2.6.102) runs only in the keeper's queue
+(`ClaudeSessions.Wake`); `ResumeWith` goes straight to `WakeNow` and is not compacted. #759 left comments and clicks out
+on purpose, because a person waits on them, and left deploy-check wakes to this task.
+
+Nobody waits on these two wakes, so they take the same rule, `ResumeCompaction` (last call over an hour ago, 150K tokens
+or more, a model at least twice Sonnet's input price): the session is compacted with `claude -p --resume <id> /compact
+--model sonnet` before the resume, and a compaction that fails or times out still lets the resume go. #759 measured a
+202K conversation compacted for $0.44, against $1.62 for the cold first call on Opus 5.5 and $3.24 on Fable 5.2. The
+round's finding goes in the wake's message, so what the summary drops about the deploy is given back.
+
+The inbox road (a session that is still running, with a live waiter) is not compacted: a running session cannot be
+compacted from outside, and its turn costs what it costs today.
+
 ## The round session is not a task session
 
 A round has no task. Several places treat a session without a task as something to adopt or brief, so the round is
