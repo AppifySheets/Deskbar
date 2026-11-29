@@ -134,6 +134,19 @@ Deskbar keeps the rounds in flight in memory only. A Deskbar restart forgets the
 its 15 minutes, and a report it sends after the restart is refused because the round is unknown, which is harmless: the
 next slot checks again.
 
+## When the user nudges a task waiting on a deploy
+
+The user's own comment, or a press of Reevaluate, stays what it is today: the user's act, delivered to the task's own
+session at once (`ByUser`), held neither by the cap nor by the usage limit, and not compacted, because #759 leaves out
+anything a person waits on. The comment may say more than "I deployed", so it goes to the session that knows the change.
+The cost is the cold resume, as today. While that session works, the rounds skip the task (the busy rule), so the two
+never check the same deploy at once.
+
+For the cheap version of the same nudge, the task's menu gets "Check the deploy now" on a task that waits on a deploy,
+with a pipe twin `task check-deploy <id>`. It starts a round at once for that task (and takes along any other task of
+the same repository whose slot is less than 10 minutes away), under the cap like any round. It does not move the
+task's schedule: the next slot comes when it would have.
+
 ## What changes in today's rules
 
 - WHO IS WOKEN drops "with a LIVE session". A task whose session has ended was left alone because resuming a dead session
