@@ -189,6 +189,7 @@ sealed class CommentWaker : IDisposable
             Reason = nudge.Reason,
             // The same news held twice for one task is delivered once.
             HeldOnce = "watch:" + nudge.Text,
+            SlotTaken = nudge.SlotTaken,
             // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
             // another delivery. A nudge reaching a finished task resumes its session for nothing.
             StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && t.Status != Deskbar.Core.Tasks.TaskStatus.Done),
@@ -262,6 +263,8 @@ sealed class CommentWaker : IDisposable
         // HeldOnce: a key for messages that say the same thing each time; while one with the same key waits for a slot on
         // the same task, another is not held beside it. Null: every one is held.
         public string? HeldOnce { get; init; }
+        // SlotTaken: its sender already counted it against the cap (WatchNudge.SlotTaken), so it is never held.
+        public bool SlotTaken { get; init; }
         // HeldAs: the place in the held queue of a message released and held again, so it keeps its turn.
         public long? HeldAs { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
@@ -303,7 +306,7 @@ sealed class CommentWaker : IDisposable
         // instead (HELD FOR A SLOT in the header), below, once the plan says whether the message would start a turn.
         bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
         var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed);
-        if (!delivery.ByUser && AtCap() && StartsTurn(plan, listed, Lapsed))
+        if (!delivery.ByUser && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
             if (delivery.HandBackAtCap)
             {

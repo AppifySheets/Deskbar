@@ -2150,6 +2150,8 @@ public partial class App : Application
             recordWake: wakes!.Record,
             // `usage`'s pace (usage pacing step 3): ClaudeSessions' decision and its waiting work, on the UI thread.
             usagePace: () => claudeSessions is { } paced ? (paced.CurrentPace(), paced.Waiting()) : null,
+            // The Stop hook's own nudges stop inside the reserve too (usage pacing step 3).
+            automaticWorkStopped: () => claudeSessions?.StopsAutomaticWork() ?? false,
             // `usage`'s dead reckoning (usage pacing step 2): read when the command arrives, since ClaudeSessions is
             // built further down.
             usageEstimate: () => claudeSessions?.Estimate);
@@ -2352,7 +2354,7 @@ public partial class App : Application
             heldByLimit: claudeSessions.HeldByLimit,
             // C3 and usage pacing step 3: with no free slot under the pace, a message Deskbar wrote that would start a turn
             // waits in the waker until one frees, instead of in an inbox a live waiter would read at once.
-            freeSlots: claudeSessions.FreeSlotsNow,
+            freeSlots: claudeSessions.FreeSlotsForMessages,
             woke: claudeSessions.NoteWoken,
             // An @browser comment does not restart a session Deskbar last resumed with --chrome (task 3c321bab).
             runsWithChrome: claudeSessions.RunsWithChrome,

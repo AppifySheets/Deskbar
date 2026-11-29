@@ -1410,7 +1410,9 @@ public sealed partial class ClaudeSessions : IDisposable
             LimitHeldSessions().Union(KeeperOwedSessions(listed)).ToHashSet(),
             // C3: at the cap no stalled ask is sent, since its session could not get a slot to answer. Under the usage pace
             // that can last hours, so a quiet task goes straight back to Petre instead (usage pacing step 3, section 4).
-            holdAsks: AtCap());
+            holdAsks: AtCap(),
+            // ...and only when the pace, not the plain setting, holds the slots: with pacing off the old rule stands.
+            handBackAtCap: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) });
         // Held starts live in memory only: a "Waits to start" line no waiting start stands behind (left by a run before a
         // Deskbar restart) is taken back, so the task does not claim a start that will never come.
         tasks.Board.Tasks
@@ -1830,7 +1832,8 @@ public sealed partial class ClaudeSessions : IDisposable
                     ? "It was waiting for the usage limit to reset, but its own requests have gone through since, so it was told to carry on."
                     : "The usage limit it stopped on is over, so it was told to carry on.");
                 // Recorded as limit-resume when it is delivered (CommentWaker, WakeLedger), the road this nudge rides.
-                tasks.SendWatchNudge(new WatchNudge(wake.TaskId, wake.Held ? HeldNudge : NoteStopNudge) { Reason = WakeReason.LimitResume });
+                // Its slot was counted just above (Woke), so the waker does not hold it for another (SlotTaken).
+                tasks.SendWatchNudge(new WatchNudge(wake.TaskId, wake.Held ? HeldNudge : NoteStopNudge) { Reason = WakeReason.LimitResume, SlotTaken = true });
             });
     }
 

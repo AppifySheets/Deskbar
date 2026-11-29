@@ -54,8 +54,13 @@ public sealed partial class ClaudeSessions
     /// <summary>How many starts, resumes and deliveries of Deskbar's own wait for a slot now.</summary>
     public int Waiting() => queue.Count() + pendingStarts.Count() + HeldDeliveries();
 
-    /// <summary>How many more of Deskbar's own starts or wakes may go now (CommentWaker releases held deliveries by it).</summary>
-    public int FreeSlotsNow() => FreeSlots();
+    /// <summary>
+    /// How many of Deskbar's own messages may start a turn now (CommentWaker holds and releases by it): the free slots
+    /// less the starts and resumes already queued for one, which were asked for first and go first. Without that, a held
+    /// watch nudge on a Backlog task, released on the list's emission before the poll drains the queue, would take the
+    /// slot of a queued resume of a task that waits on Petre, and under a low pace for hours (review of step 3).
+    /// </summary>
+    public int FreeSlotsForMessages() => Math.Max(0, FreeSlots() - queue.Count() - pendingStarts.Count());
 
     // The words after "Waits to start: " or "Waits to resume: ", and in the cap's trace: the pace's when it, not the
     // setting, holds the work (section 7), else the plain cap's as before.

@@ -440,6 +440,13 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// rides this road too and says limit-resume, so the ledger can tell a burst of those apart.
     /// </summary>
     public WakeReason Reason { get; init; } = WakeReason.WatchNudge;
+
+    /// <summary>
+    /// The sender already counted the wake against the cap (ClaudeSessions.WakeNoteStops calls Woke and only then sends
+    /// it), so CommentWaker does not hold it for a slot (usage pacing step 3): it would count the same wake twice and hold
+    /// the last of each batch behind its own phantom slot.
+    /// </summary>
+    public bool SlotTaken { get; init; }
 }
 
 /// <summary>

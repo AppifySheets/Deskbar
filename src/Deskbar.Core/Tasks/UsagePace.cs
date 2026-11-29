@@ -183,7 +183,11 @@ public static class UsagePace
             return Decide(max, PaceMode.NoReading, "no usage reading has arrived yet, so the cap is the setting");
 
         var reset = five.ResetBy(now);
-        var reckoned = input.Estimate is { Percent: { } percent } estimate && estimate.At >= five.ReadAt ? percent : (double?)null;
+        // The reckoning counts only when it was summed after the reading, and past the reset only when summed after the
+        // reset: one summed before it still holds the old window's share, which would read as the reserve (review of
+        // step 3).
+        var reckoned = input.Estimate is { Percent: { } percent } estimate && estimate.At >= (reset ? five.ResetsAt : five.ReadAt)
+            ? percent : (double?)null;
         var used = !reset && !five.Allows ? 100
             : reset ? reckoned ?? 0
             : reckoned ?? five.Utilization * 100;

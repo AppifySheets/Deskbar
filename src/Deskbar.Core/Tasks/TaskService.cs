@@ -909,8 +909,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Sessions stopped on a usage limit that has not reset yet (StalledTasks.Step's parameter of the same name): their
     /// tasks wait for the limit and are neither asked nor handed back. Left out, none is.
     /// </param>
-    /// <param name="holdAsks">The cap on running task sessions (the usage pace) is reached: no stalled ask, a quiet task is handed back to Petre at once instead, and no deploy check is sent (StalledTasks.Step, DeployWaits.Step).</param>
-    public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false)
+    /// <param name="holdAsks">The cap on running task sessions is reached: no stalled ask, no hand-back and no deploy check this poll (StalledTasks.Step, DeployWaits.Step).</param>
+    /// <param name="handBackAtCap">The usage pace holds the slots: at the cap a quiet task goes straight back to Petre instead (StalledTasks.Step).</param>
+    public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false,
+        bool handBackAtCap = false)
     {
         // A session just handed a Stop nudge through its inbox (task 8710ac09, RemoteControl.Nudge) is idle for a second or
         // two until its waiter wakes it. Counted busy for NudgeGrace, so a poll in that gap does not take it for a session
@@ -946,8 +948,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             Commit(next);
         });
         // A task whose merge Deskbar follows is quiet on purpose and is neither asked nor handed back (Deskbar task c8e6967d).
+        // The asks standing before this poll, so the trace can tell an unanswered ask from a hand-back at the cap.
+        var askedBefore = nudged;
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, handBackAtCap);
         lastBusy = step.LastBusy;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long
@@ -958,8 +962,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Only the tasks still watched keep their heard time; the rest would only grow the map.
         statusLinesHeard = statusLinesHeard.RemoveRange(statusLinesHeard.Keys.Where(id => !step.Board.Tasks.Any(t => t.Id == id && t.IsOpen)).ToArray());
         step.Nudge.Select(id => $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.After.TotalMinutes:0} minutes")
-            .Concat(step.HandedBack.Select(id => holdAsks
-                // At the cap (the usage pace) a quiet task comes back without an ask (StalledTasks.Step's holdAsks).
+            .Concat(step.HandedBack.Select(id => !askedBefore.ContainsKey(id)
+                // At the cap under the usage pace a quiet task comes back without an ask (StalledTasks.Step's handBackAtCap).
                 ? $"tasks: handed back {Line(step.Board, id)}, quiet with no free slot under the usage pace to ask its session"
                 : $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
             .Concat(step.TakenBack.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session works on it again"))

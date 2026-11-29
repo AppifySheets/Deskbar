@@ -114,7 +114,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     Func<Tasks.UsageEstimate?>? usageEstimate = null,
     // `usage`'s pace (usage pacing step 3, UsagePace): ClaudeSessions' decision now and how much of its own work waits for
     // a slot, read when the command arrives (on the UI thread, like every request). Left null, `usage` has no pace.
-    Func<(Tasks.PaceDecision Pace, int Waiting)?>? usagePace = null)
+    Func<(Tasks.PaceDecision Pace, int Waiting)?>? usagePace = null,
+    // Whether Deskbar's own automatic work is stopped (usage pacing step 3: the pace is 0, inside a reserve or the usage
+    // watch's hold). The Stop hook's set-aside and parked nudges then let the Stop through without a nudge. Left null,
+    // never.
+    Func<bool>? automaticWorkStopped = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.

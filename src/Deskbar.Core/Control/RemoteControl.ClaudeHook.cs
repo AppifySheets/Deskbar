@@ -357,8 +357,15 @@ public sealed partial class RemoteControl
     // gives the entry to it. On the BLOCK road the nudge continues the CURRENT turn with no new prompt, so a reader that
     // splits turns on prompts alone gives this entry to the next one; whoever reads the ledger against a transcript should
     // start a new stretch at a blocked Stop's entry (the transcript shows the hook's reason there).
+    //
+    // INSIDE THE RESERVE NO NUDGE (usage pacing step 3, section 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md):
+    // either road starts more model calls that no pace admitted, the inbox one a whole new turn. While Deskbar's own work is
+    // stopped (automaticWorkStopped: the pace is 0) the Stop goes through as it is. Nothing is lost: a parked task gone
+    // quiet comes to Petre by the stalled hand-back, and a set-aside question comes back to him by RepliedTasks' restore.
+    // Above the reserve the session's own slot is the one it just used, so the nudge stays.
     ControlReply Nudge(ClaudeHookEvent hook, string nudge, ControlReply blinked, WakeReason reason)
     {
+        if (automaticWorkStopped?.Invoke() == true) return blinked;
         recordWake?.Invoke(new WakeEntry(DateTimeOffset.UtcNow, hook.SessionId,
             tasks?.Board.TaskOf(hook.SessionId).Map(t => t.Id) ?? Maybe<Guid>.None, reason));
         return inbox is { } box && !box.Lapsed(hook.SessionId) && box.Deliver(hook.SessionId, nudge).IsSuccess
