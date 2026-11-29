@@ -132,14 +132,35 @@ The session:
   skills. A lean Haiku start measured 34K tokens of prompt against 45K to 90K for a normal start;
 - is uncapped and is not held by the hold it may have caused;
 - has, through `--allowedTools`: Read on `~/.claude/projects` (transcripts) and on its own task's files; Bash on the
-  shim for `task show`, `task cost`, `task costs`, `task family`, `usage`, and its own task's `comment`, `ask`,
-  `status-line` and `done`; and `claude agents --json`. Everything else is disallowed, the Agent tool included, so its
-  cost stays bounded.
+  shim for `task show`, `task cost`, `task costs`, `task family`, `usage`, `usage alert`, and its own task's
+  `comment`, `ask`, `status-line` and `done`; and `claude agents --json`. Everything else is disallowed, the Agent tool
+  included, so its cost stays bounded.
 
 Its brief, in its first message: check the digest against the transcripts of the top sessions (their tails, not whole
 files); say for each whether it did real work, reloaded and found nothing, looped, or was woken by a road that should
-not have fired; then ask Petre one question with what to do, at most three options, for example "release the hold",
-"keep holding until the reset", "stop the session of task X", "add a task to fix the stall nudge". It then stops.
+not have fired. Then one of two endings:
+
+- Nothing abnormal (the burst was real work Petre started, say): it writes a one-line finding on its task and marks it
+  done. No alert. The hold ends by itself as above.
+- Something abnormal (waste, a loop, a Deskbar road that fired when it should not, spend from elsewhere): it asks Petre
+  one question on its own task with what to do, at most three options, for example "release the hold", "keep holding
+  until the reset", "stop the session of task X", "add a task to fix the stall nudge". Then it tells the manager,
+  with `usage alert`, a short line saying what it found and where to answer.
+
+It then stops.
+
+### Telling the manager
+
+Petre asked for this: "if abnormality is found by the investigator, it should tell the manager to alert me".
+`usage alert` (stdin, accepted only from the investigator's session and only once per investigation) makes Deskbar wake
+the manager with a message of its own kind, "Deskbar wake. Usage alert: ...", carrying the finding, the points spent
+and a link to the investigation's task. The manager then puts it in front of Petre the way it raises anything, on its
+question line at the top of the bar, and he answers on the investigation's task, where the options are.
+
+This wake is exempt from what normally keeps the manager quiet: the 30 minutes between its event wakes, the pacing
+design's reserve stop and this design's own hold. A busy manager gets it in its inbox, read at the end of its turn.
+When no manager session runs today, Deskbar does not start one for this; the investigation's own question is on the bar
+anyway, and Deskbar marks it urgent so it sorts first.
 
 It must never stop, resume or message another session, release or extend the hold, change a setting, edit any file,
 touch git, or change any other task. When Petre answers, it may do exactly what he chose, if that is one of: release the
@@ -163,7 +184,10 @@ Deskbar stops the session once its question is up; its context is small, so a re
 - One investigation, estimated: a lean start (34K tokens) and about ten calls reading transcript tails, growing to about
   80K. On Sonnet 5.5, about $0.60 API-equivalent, which is about 0.3 points of a window at this morning's k. On Haiku
   5.5, about $0.05. The first live runs write their tokens and dollars to the trace, so the estimate is checked.
-- A day at the cap of four: about $2.40 on Sonnet. A burst that trips the alarm costs 15 points or more, about $28.
+- The manager alert: one manager wake per abnormal finding. The manager runs on Fable, so a wake after its cache went
+  cold rewrites its whole conversation; at a 150K manager context that is about $2.40, a little over one point. Warm,
+  a few cents.
+- A day at the cap of four: about $2.40 on Sonnet, plus up to four manager wakes. A burst that trips the alarm costs 15 points or more, about $28.
 
 ## Out of scope
 
