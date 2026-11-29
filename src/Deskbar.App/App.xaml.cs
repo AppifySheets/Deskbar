@@ -2089,6 +2089,11 @@ public partial class App : Application
                 InvestigatorFolder = Core.Tasks.UsageInvestigator.FolderIn(AppPaths.NewStateDir),
                 UsageInvestigate = note => usageInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 ManagerAlert = message => managerActions?.Alert(message) ?? Result.Failure(ClaudeActionsNotReady),
+                // The usage alarm (usage watch step 1, ClaudeSessions.Alarm.cs): `usage-alarm` shows its latest check, and
+                // `usage-alarm test <signal>` hands a trip made now to the investigator, as a real trip goes.
+                UsageAlarmChecks = () => claudeSessions?.AlarmChecks ?? [],
+                UsageAlarmTest = signal => usageInvestigations?.Trip(Core.Tasks.UsageAlarm.Test(signal, DateTimeOffset.UtcNow))
+                    ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // A session in the temp folder or a Claude job's tmp folder is a throwaway probe, offered no task and
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
@@ -2460,6 +2465,17 @@ public partial class App : Application
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName), claudeHome, () => wakes!.Entries,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null);
+
+        // The usage alarm (ClaudeSessions.Alarm.cs; docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2):
+        // its check ties calls to wakes through the same wake ledger, and each trip goes to the investigator, which owns
+        // the cooldown and the day's cap and says what it decided. ObserveOn posts the hand-off to the dispatcher, so the
+        // investigator never starts a session from inside the reckoning's own callback. Both live as long as the app.
+        claudeSessions.WakeEntries = () => wakes!.Entries;
+        claudeSessions.AlarmTrips
+            .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+            .Subscribe(trip => usageInvestigations?.Trip(trip).Match(
+                said => ClickTrace.Write($"usage alarm: {trip.Signal} handed to the investigator: {said}"),
+                refused => ClickTrace.Write($"usage alarm: {trip.Signal} not handed to the investigator: {refused}")));
 
         // Windows' "Show flashing on taskbar apps", held off while this copy runs when Manage's box says so, and by
         // default whenever the taskbar auto-hides (AppState.QuietTaskbarChoice, TaskbarFlashing.Wanted;

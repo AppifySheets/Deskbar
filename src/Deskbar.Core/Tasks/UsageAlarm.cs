@@ -1,0 +1,297 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE USAGE ALARM (section 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, Deskbar task ec5efb52, step 1 of
+// the usage watch). On the morning of 2026-11-29, 62% of a fresh five-hour window went in 18 minutes across 33 sessions
+// and nobody knew until Petre saw the number. The pace of the usage pacing design keeps Deskbar's own wakes from burning
+// the window too fast, but it does not see a runaway session that is already running, Petre's own bursts, use on
+// claude.ai or another machine, or a wake road that fires when it should not. These six signals watch for those.
+//
+// Computed every 30 seconds, on the same sum the dead reckoning makes (UsageReckoning, pacing step 2): no reading, probe or
+// model call of its own. Every amount is points of the five-hour window, converted with the reckoning's rate k (dollars
+// without cache reads a point, see UsageReckoning's header for why that unit).
+//
+//   signal           trips when (the default, each a setting: `usage-alarm <signal> <value>|off`)
+//   fast-burn        15 points or more in the last 15 minutes, this machine's transcripts
+//   reload-storm     5 or more calls in 10 minutes that each wrote 100K tokens or more to the cache (cold reloads)
+//   runaway          one session spends 6 points or more in 15 minutes, its subagents' calls included
+//   empty-wakes      3 or more of Deskbar's own wakes issued in the last 30 minutes ended within 7 calls at a point or
+//                    more each (the digest's rule, UsageDigest.EmptyWakes, so both count the same wakes)
+//   early-limit      a refused reading, or one of 95% or more, with more than 90 minutes left to the reset
+//   spent-elsewhere  between the window's two latest readings, it rose 10 points or more beyond what this machine's
+//                    transcripts explain (claude.ai and other computers spend from the same window)
+//
+// The numbers are first guesses from the one morning measured; the first weeks run with the trace on so they can be moved.
+// A TRIP is a signal going from not tripped to tripped (Step): a signal that stays tripped across sums is one trip, and it
+// can trip again once it has cleared. A trip is a UsageTrip, the usage investigator's own record (UsageDigest.cs, step 2
+// of the watch), handed to it as it is. The hold (section 3) is built after the pacing design's step 3; HoldSignals names
+// the signals it will hold on.
+//
+// PURE: calls, readings, settings and "now" in, checks and trips out. ClaudeSessions (ClaudeSessions.Alarm.cs) runs it on
+// each sum and keeps which signals are tripped.
+
+/// <summary>The six signals, in the design's order.</summary>
+public enum UsageSignal
+{
+    FastBurn,
+    ReloadStorm,
+    Runaway,
+    EmptyWakes,
+    EarlyLimit,
+    SpentElsewhere,
+}
+
+/// <summary>Everything one check reads.</summary>
+/// <param name="At">The moment checked (the sum's).</param>
+/// <param name="Rate">The reckoning's rate, dollars without cache reads a point.</param>
+/// <param name="Ledger">Every call this machine made over the reckoning's look-back, subagents' included.</param>
+/// <param name="Calls">The same calls, each with its session and the wake that started its turn
+/// (UsageDigest.CallsOf), reaching back at least <see cref="UsageAlarm.LookBack"/>.</param>
+/// <param name="Readings">The five-hour window's readings, of the latest reading's window, in any order.</param>
+public sealed record AlarmInput(
+    DateTimeOffset At, ReckoningRate Rate, UsageLedger Ledger, IReadOnlyList<DigestCall> Calls, IReadOnlyList<UsageWindow> Readings);
+
+/// <summary>One signal at one moment: what it measured, what it trips at (none: off), and both in words.</summary>
+public sealed record AlarmCheck(UsageSignal Signal, double Value, double? Threshold, string Summary)
+{
+    /// <summary>The signal is on and its value reached the threshold.</summary>
+    public bool Tripped => Threshold is { } threshold && Value >= threshold - 1e-9;
+}
+
+public static class UsageAlarm
+{
+    /// <summary>The window fast burn and runaway measure.</summary>
+    public static readonly TimeSpan BurnSpan = TimeSpan.FromMinutes(15);
+
+    /// <summary>The window reload storm counts in.</summary>
+    public static readonly TimeSpan ReloadSpan = TimeSpan.FromMinutes(10);
+
+    /// <summary>The window empty wakes counts in: wakes issued this recently.</summary>
+    public static readonly TimeSpan EmptySpan = TimeSpan.FromMinutes(30);
+
+    /// <summary>How far back the attributed calls must reach (the longest of the spans).</summary>
+    public static readonly TimeSpan LookBack = EmptySpan;
+
+    /// <summary>Early limit counts only while the reset is further away than this.</summary>
+    public static readonly TimeSpan EarlyBy = TimeSpan.FromMinutes(90);
+
+    /// <summary>An empty wake still cost at least this many points (the design's "1 point or more each").</summary>
+    public const double EmptyWakePoints = 1;
+
+    /// <summary>The signals the hold (section 3, built after pacing step 3) holds Deskbar's automatic roads on.</summary>
+    public static readonly IReadOnlySet<UsageSignal> HoldSignals =
+        ImmutableHashSet.Create(UsageSignal.FastBurn, UsageSignal.ReloadStorm, UsageSignal.EarlyLimit);
+
+    /// <summary>The design's first guesses (section 2's table).</summary>
+    public static readonly IReadOnlyDictionary<UsageSignal, double> Defaults = new Dictionary<UsageSignal, double>
+    {
+        [UsageSignal.FastBurn] = 15,
+        [UsageSignal.ReloadStorm] = 5,
+        [UsageSignal.Runaway] = 6,
+        [UsageSignal.EmptyWakes] = 3,
+        [UsageSignal.EarlyLimit] = 95,
+        [UsageSignal.SpentElsewhere] = 10,
+    }.ToImmutableDictionary();
+
+    static readonly ImmutableDictionary<UsageSignal, string> Names = new Dictionary<UsageSignal, string>
+    {
+        [UsageSignal.FastBurn] = "fast-burn",
+        [UsageSignal.ReloadStorm] = "reload-storm",
+        [UsageSignal.Runaway] = "runaway",
+        [UsageSignal.EmptyWakes] = "empty-wakes",
+        [UsageSignal.EarlyLimit] = "early-limit",
+        [UsageSignal.SpentElsewhere] = "spent-elsewhere",
+    }.ToImmutableDictionary();
+
+    /// <summary>Every signal, in the design's order.</summary>
+    public static IReadOnlyList<UsageSignal> All { get; } = Enum.GetValues<UsageSignal>();
+
+    /// <summary>The signal's name on the pipe, in the trace and in a trip ("fast-burn").</summary>
+    public static string Name(UsageSignal signal) => Names[signal];
+
+    /// <summary>The signal a pipe name stands for; none for anything else.</summary>
+    public static Maybe<UsageSignal> Named(string name) =>
+        Names.TryFirst(pair => string.Equals(pair.Value, name.Trim(), StringComparison.OrdinalIgnoreCase)).Map(pair => pair.Key);
+
+    // --- settings ------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The threshold in force for a signal, from the settings Petre made (AppState.UsageAlarm, by signal name): a signal
+    /// not named there has its default, one named with no value is off.
+    /// </summary>
+    public static double? Threshold(IReadOnlyDictionary<string, double?>? settings, UsageSignal signal) =>
+        settings is not null && settings.TryGetValue(Name(signal), out var set) ? set : Defaults[signal];
+
+    /// <summary>
+    /// The settings after `usage-alarm <signal> <value>|off|default`: a positive number (early-limit at most 100) sets it,
+    /// off turns the signal off, default forgets the setting.
+    /// </summary>
+    public static Result<IReadOnlyDictionary<string, double?>> Set(IReadOnlyDictionary<string, double?>? settings, string signal, string value)
+    {
+        var current = (settings ?? ImmutableDictionary<string, double?>.Empty).ToImmutableDictionary();
+        return Named(signal)
+            .ToResult($"'{signal}' is not a usage alarm signal; the signals are {string.Join(", ", All.Select(Name))}")
+            .Bind(found => value.Trim().ToLowerInvariant() switch
+            {
+                "off" => Result.Success<IReadOnlyDictionary<string, double?>>(current.SetItem(Name(found), null)),
+                "default" => Result.Success<IReadOnlyDictionary<string, double?>>(current.Remove(Name(found))),
+                var text when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                    && number > 0 && (found != UsageSignal.EarlyLimit || number <= 100) =>
+                    Result.Success<IReadOnlyDictionary<string, double?>>(current.SetItem(Name(found), number)),
+                _ => Result.Failure<IReadOnlyDictionary<string, double?>>(
+                    $"'{value}' is not a value for {Name(found)}: a number above 0{(found == UsageSignal.EarlyLimit ? " and at most 100" : "")}, off or default"),
+            });
+    }
+
+    // --- the check -----------------------------------------------------------------------------------------------------
+
+    /// <summary>Every signal at <see cref="AlarmInput.At"/>, in the design's order, with the thresholds in force.</summary>
+    public static IReadOnlyList<AlarmCheck> Check(AlarmInput input, IReadOnlyDictionary<string, double?>? settings) =>
+        All.Select(signal => Measure(input, signal, Threshold(settings, signal))).ToList();
+
+    static AlarmCheck Measure(AlarmInput input, UsageSignal signal, double? threshold) =>
+        signal switch
+        {
+            UsageSignal.FastBurn => FastBurn(input, threshold),
+            UsageSignal.ReloadStorm => ReloadStorm(input, threshold),
+            UsageSignal.Runaway => Runaway(input, threshold),
+            UsageSignal.EmptyWakes => EmptyWakes(input, threshold),
+            UsageSignal.EarlyLimit => EarlyLimit(input, threshold),
+            _ => SpentElsewhere(input, threshold),
+        };
+
+    // Points this machine spent in the last 15 minutes.
+    static AlarmCheck FastBurn(AlarmInput input, double? threshold)
+    {
+        var points = PointsOf(input.Ledger.Units(input.At - BurnSpan, input.At), input.Rate);
+        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes"));
+    }
+
+    // Calls in the last 10 minutes that wrote a whole conversation to the cache. The digest's ReloadTokens, so the digest's
+    // "cold reloads" line counts the same calls.
+    static AlarmCheck ReloadStorm(AlarmInput input, double? threshold)
+    {
+        var reloads = input.Ledger.Between(input.At - ReloadSpan, input.At).Count(call => call.Written >= UsageDigest.ReloadTokens);
+        return new(UsageSignal.ReloadStorm, reloads, threshold,
+            Inv($"{reloads} cold reloads of {UsageDigest.ReloadTokens / 1000}K tokens or more in 10 minutes"));
+    }
+
+    // The session that spent most in the last 15 minutes, its subagents included (their calls are the session's).
+    static AlarmCheck Runaway(AlarmInput input, double? threshold) =>
+        input.Calls.Where(c => c.Call.At > input.At - BurnSpan && c.Call.At <= input.At)
+            .GroupBy(c => c.SessionId, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Session: g.Key, Points: PointsOf(UsageSpend.Of(g.Select(c => c.Call)).Units, input.Rate)))
+            .OrderByDescending(s => s.Points)
+            .TryFirst()
+            .Match(
+                worst => new AlarmCheck(UsageSignal.Runaway, worst.Points, threshold,
+                    Inv($"one session spent {worst.Points:0.0} points in 15 minutes ({Short(worst.Session)})")),
+                () => new AlarmCheck(UsageSignal.Runaway, 0, threshold, "no session spent anything in 15 minutes"));
+
+    /// <summary>
+    /// The wakes of Deskbar's own issued in the last <see cref="EmptySpan"/> that ended within UsageDigest.EmptyWakeCalls
+    /// calls and still cost <see cref="EmptyWakePoints"/> or more: the digest's rule (Petre's own causes are no waste of
+    /// Deskbar's, and a wake whose last call is under UsageDigest.StillWorking old may still be working), in points.
+    /// </summary>
+    public static IReadOnlyList<(string SessionId, DateTimeOffset WokenAt, int Calls, double Points)> EmptyWakesOf(AlarmInput input) =>
+        input.Calls
+            .Where(c => c.WokenAt.HasValue && !UsageDigest.UsersOwn.Contains(c.Cause))
+            .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
+            .Where(g => g.Key.WokenAt >= input.At - EmptySpan && g.Key.WokenAt <= input.At)
+            .Select(g => (g.Key.SessionId, g.Key.WokenAt, Calls: g.Count(), Last: g.Max(c => c.Call.At),
+                Points: PointsOf(UsageSpend.Of(g.Select(c => c.Call)).Units, input.Rate)))
+            .Where(w => w.Calls <= UsageDigest.EmptyWakeCalls && w.Points >= EmptyWakePoints - 1e-9
+                && input.At - w.Last >= UsageDigest.StillWorking)
+            .Select(w => (w.SessionId, w.WokenAt, w.Calls, w.Points))
+            .ToList();
+
+    static AlarmCheck EmptyWakes(AlarmInput input, double? threshold)
+    {
+        var empty = EmptyWakesOf(input);
+        return new(UsageSignal.EmptyWakes, empty.Count, threshold,
+            Inv($"{empty.Count} of Deskbar's own wakes in 30 minutes ended within {UsageDigest.EmptyWakeCalls} calls at a point or more each ({empty.Sum(w => w.Points):0.0} points)"));
+    }
+
+    // The latest reading, while its window has not reset and more than 90 minutes are left: a refusal reads 100, any other
+    // its share used. Nothing (0) once the reset is near, when running into the limit is no surprise.
+    static AlarmCheck EarlyLimit(AlarmInput input, double? threshold) =>
+        input.Readings.OrderBy(r => r.ReadAt).TryLast()
+            .Where(latest => !latest.ResetBy(input.At) && latest.ResetsAt - input.At > EarlyBy)
+            .Match(
+                latest => new AlarmCheck(UsageSignal.EarlyLimit, latest.Allows ? Points(latest) : 100, threshold,
+                    latest.Allows
+                        ? Inv($"{Points(latest):0}% used with {Left(latest.ResetsAt - input.At)} to the reset")
+                        : $"the limit refused with {Left(latest.ResetsAt - input.At)} to the reset"),
+                () => new AlarmCheck(UsageSignal.EarlyLimit, 0, threshold, "no reading far from its reset"));
+
+    /// <summary>
+    /// The points the window's two latest allowed readings rose beyond what this machine spent between them (none, 0, below
+    /// zero: the transcripts explain it all, or over-explain it at one-point resolution), with both readings.
+    /// </summary>
+    public static Maybe<(double Points, UsageWindow From, UsageWindow To, double Explained)> SpentElsewhereOf(AlarmInput input)
+    {
+        var allowed = input.Readings.Where(r => r.Allows && !r.ResetBy(input.At)).OrderBy(r => r.ReadAt).ToArray();
+        if (allowed.Length < 2 || !UsageReckoning.SameWindowAs(allowed[^2], allowed[^1])) return Maybe<(double, UsageWindow, UsageWindow, double)>.None;
+        var (from, to) = (allowed[^2], allowed[^1]);
+        var explained = PointsOf(input.Ledger.Units(from.ReadAt, to.ReadAt), input.Rate);
+        return (Math.Max(0, Points(to) - Points(from) - explained), from, to, explained);
+    }
+
+    static AlarmCheck SpentElsewhere(AlarmInput input, double? threshold) =>
+        SpentElsewhereOf(input).Match(
+            found => new AlarmCheck(UsageSignal.SpentElsewhere, found.Points, threshold,
+                Inv($"the reading rose {Points(found.To) - Points(found.From):0} points between {Clock(found.From.ReadAt)} and {Clock(found.To.ReadAt)} UTC, this machine's transcripts explain {found.Explained:0.0}")),
+            () => new AlarmCheck(UsageSignal.SpentElsewhere, 0, threshold, "fewer than two readings of the window to compare"));
+
+    // --- trips ---------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// What a check trips, given which signals were tripped before it: a UsageTrip for each signal that is tripped now and
+    /// was not, and the set tripped now (to hand to the next check). A signal that stays tripped trips once.
+    /// </summary>
+    public static (IReadOnlyList<UsageTrip> Trips, IReadOnlySet<UsageSignal> Tripped) Step(IReadOnlySet<UsageSignal> before,
+        IReadOnlyList<AlarmCheck> checks, DateTimeOffset at)
+    {
+        var tripped = checks.Where(check => check.Tripped).ToList();
+        return (tripped.Where(check => !before.Contains(check.Signal)).Select(check => TripOf(check, at)).ToList(),
+            tripped.Select(check => check.Signal).ToImmutableHashSet());
+    }
+
+    /// <summary>The trip a check makes: its signal's name and its numbers in words, as the investigator's title takes them.</summary>
+    public static UsageTrip TripOf(AlarmCheck check, DateTimeOffset at) => new(at, Name(check.Signal), check.Summary);
+
+    /// <summary>`usage-alarm test <signal>`: the trip a signal makes by hand, for the live check (no burst needed).</summary>
+    public static UsageTrip Test(UsageSignal signal, DateTimeOffset at) =>
+        new(at, Name(signal), "tripped by hand with usage-alarm test");
+
+    // --- words ---------------------------------------------------------------------------------------------------------
+
+    /// <summary>`deskbar.cmd usage-alarm`'s line for one signal: "fast-burn: 3.2 points in 15 minutes (trips at 15)".</summary>
+    public static string Describe(AlarmCheck check) =>
+        $"{Name(check.Signal)}: {check.Summary} ({(check.Threshold is { } threshold ? Inv($"trips at {threshold:0.##}") : "off")}{(check.Tripped ? ", TRIPPED" : "")})";
+
+    /// <summary>The trace line of a check that trips or clears something, or of a sum with anything tripped.</summary>
+    public static string TraceLine(IReadOnlyList<AlarmCheck> checks, IReadOnlyList<UsageTrip> trips) =>
+        "usage alarm: " + (trips.Count > 0 ? $"tripped {string.Join(", ", trips.Select(t => t.Signal))}; " : "")
+        + string.Join("; ", checks.Select(check => Inv($"{Name(check.Signal)} {check.Value:0.0}{(check.Tripped ? "!" : "")}")));
+
+    // --- helpers -------------------------------------------------------------------------------------------------------
+
+    static double PointsOf(decimal units, ReckoningRate rate) =>
+        rate.DollarsPerPoint <= 0m ? 0 : (double)(units / rate.DollarsPerPoint);
+
+    // A reading in points, to the hundredth (UsageReckoning does the same).
+    static double Points(UsageWindow window) => Math.Round(window.Utilization * 100, 2);
+
+    static string Left(TimeSpan left) =>
+        left.TotalHours >= 1 ? Inv($"{(int)left.TotalHours} h {left.Minutes} min") : Inv($"{(int)left.TotalMinutes} min");
+
+    static string Clock(DateTimeOffset at) => at.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    static string Short(string sessionId) => sessionId.Length > 8 ? sessionId[..8] : sessionId;
+
+    static string Inv(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}

@@ -403,6 +403,12 @@ public sealed record AppState(
     [JsonIgnore] public int UsageInvestigationsPerDayInEffect =>
         UsageInvestigationsPerDay switch { 0 => Tasks.UsageInvestigations.PerDay, < 0 => 0, var n => n };
 
+    // THE USAGE ALARM (step 1 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2; UsageAlarm in Core):
+    // the thresholds Petre set by hand with `usage-alarm <signal> <value>|off|default`, by signal name ("fast-burn"). A
+    // signal not named here trips at its default (UsageAlarm.Defaults), one named with null is off. Null in every
+    // state.json that predates it, which is every signal at its default, so no migration. Read with UsageAlarm.Threshold.
+    public IReadOnlyDictionary<string, double?>? UsageAlarm { get; init; }
+
     // What a start passes to `--model`. Not stored.
     [JsonIgnore] public string ClaudeTaskModelInEffect =>
         string.IsNullOrWhiteSpace(ClaudeTaskModel) ? Tasks.ClaudeStart.DefaultModel : ClaudeTaskModel;

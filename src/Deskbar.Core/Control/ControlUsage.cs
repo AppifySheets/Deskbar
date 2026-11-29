@@ -438,6 +438,18 @@ public static class ControlUsage
             new("usage-investigations-per-day", "[<n>]",
                 "how many usage investigations a day may start a session for; past that a trip writes its digest only.\n"
                 + "      4 until set, 0 for digests only; `usage investigate` by hand is not counted against it"),
+            new("usage-alarm", "",
+                "the usage alarm's six signals as the last 30-second sum of this computer's transcripts left them: each\n"
+                + "      one's value, what it trips at (or off) and whether it is tripped. A signal that trips hands the last\n"
+                + "      half hour to the usage investigator, once until it clears"),
+            new("usage-alarm", "<signal> <value>|off|default",
+                "set what a signal trips at: fast-burn (points in 15 minutes, 15), reload-storm (cold reloads in 10\n"
+                + "      minutes, 5), runaway (one session's points in 15 minutes, 6), empty-wakes (Deskbar's wakes in 30\n"
+                + "      minutes that ended within 7 calls, 3), early-limit (% used with over 90 minutes to the reset, 95),\n"
+                + "      spent-elsewhere (points between two readings this computer does not explain, 10)"),
+            new("usage-alarm", "test <signal>",
+                "trip a signal by hand, as the live check of the alarm: the usage investigator gets it as a real trip,\n"
+                + "      its cooldown and day's cap included"),
             new("focus-ring", "on|off",
                 "Outline the focused window in its workspace's colour, and the window in front on each other screen in dim white"),
             new("see-through", "on|off",

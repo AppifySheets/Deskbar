@@ -292,12 +292,23 @@ public static class UsageDigest
 /// </summary>
 public static class ClaudeTurns
 {
-    public static IReadOnlyList<DateTimeOffset> StartsOf(IEnumerable<string> lines) =>
-        lines.Select(PromptOf).Where(p => p.HasValue).Select(p => p.Value)
+    public static IReadOnlyList<DateTimeOffset> StartsOf(IEnumerable<string> lines) => StartsOf(PromptsOf(lines));
+
+    /// <summary>
+    /// The turn starts of prompts already picked out of a transcript, read in pieces (UsageReader keeps them as a file
+    /// grows, for the usage alarm, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 2): each prompt starts
+    /// at its first line, wherever the pieces were cut.
+    /// </summary>
+    public static IReadOnlyList<DateTimeOffset> StartsOf(IEnumerable<(string PromptId, DateTimeOffset At)> prompts) =>
+        prompts
             .GroupBy(p => p.PromptId, StringComparer.Ordinal)
             .Select(g => g.Min(p => p.At))
             .Order()
             .ToList();
+
+    /// <summary>Every user line's promptId and time, in the order the lines come, sidechain lines left out.</summary>
+    public static IReadOnlyList<(string PromptId, DateTimeOffset At)> PromptsOf(IEnumerable<string> lines) =>
+        lines.Select(PromptOf).Where(p => p.HasValue).Select(p => p.Value).ToList();
 
     // A user line's promptId and time; none for any other line. The cheap string test first, as ClaudeUsage does.
     static Maybe<(string PromptId, DateTimeOffset At)> PromptOf(string line)

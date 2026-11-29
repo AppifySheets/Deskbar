@@ -229,6 +229,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("usage-investigator-model", [var model]) => UsageInvestigatorModel(model),
         ("usage-investigations-per-day", []) => UsageInvestigationsPerDay(Maybe<string>.None),
         ("usage-investigations-per-day", [var perDay]) => UsageInvestigationsPerDay(perDay),
+        // The usage watch's alarm (step 1 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2;
+        // RemoteControl.UsageAlarm.cs): its signals now, one's threshold, or a trip by hand for the live check.
+        ("usage-alarm", []) => UsageAlarmShow(),
+        ("usage-alarm", ["test", var signal]) => UsageAlarmTest(signal),
+        ("usage-alarm", [var signal, var value]) => UsageAlarmSet(signal, value),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),
