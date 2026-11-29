@@ -143,9 +143,10 @@ public sealed partial class RemoteControl
     {
         "SessionStart" when IsManagerFolder(folder) => Said(SessionBriefing.Manager(hook.SessionId)),
         // The usage investigator (usage watch step 2) is started on its task by Deskbar and joined to it once found, so it
-        // is offered no task; it gets its own session id, which its `task` and `usage alert` commands carry. Its prompts,
-        // stops and ends go the usual way: they are its task's events.
-        "SessionStart" when IsInvestigatorFolder(folder) => Said(UsageInvestigator.SessionStartLine(hook.SessionId)),
+        // is offered no task; it gets its own session id, which its `task` and `usage alert` commands carry, and a resume
+        // after Deskbar stopped it puts it back on its task first. Its prompts, stops and ends go the usual way: they are
+        // its task's events.
+        "SessionStart" when IsInvestigatorFolder(folder) => Said(InvestigatorStarted(service, hook, folder)),
         "UserPromptSubmit" when IsManagerFolder(folder) => ManagerPrompted(hook),
         // A throwaway's SessionStart is decided inside SessionStarted, after a /clear or a resume has had the chance to
         // put it back on its task (review of task 98a6378a's branch); its prompts are decided here.
@@ -525,14 +526,7 @@ public sealed partial class RemoteControl
     // resumes open tasks only, and a comment that resumes a closed task's session is Petre talking to it.
     string SessionStarted(TaskService service, ClaudeHookEvent hook, string? folder)
     {
-        var current = service.Board.TaskOf(hook.SessionId);
-        var resumed = hook.Source.Map(s => s == "resume").GetValueOrDefault(false);
-        var reopened = current.HasNoValue && resumed
-            && service.Board.ClosedLastTaskOf(hook.SessionId)
-                .Map(t => service.Join(t.Id, service.NewSession(hook.SessionId, folder ?? "")).IsSuccess)
-                .GetValueOrDefault(false);
-        if (!reopened && (current.HasNoValue || current.Value.Sessions.Any(s => s.Id == hook.SessionId && s.Replaced)))
-            service.Board.LastTaskOf(hook.SessionId).Tap(t => service.Rejoin(t.Id, service.NewSession(hook.SessionId, folder ?? "")));
+        var reopened = Rejoined(service, hook, folder);
         if (service.Board.LastTaskOf(hook.SessionId).HasNoValue && hook.Source.Map(s => s == "clear").GetValueOrDefault(false) && folder is not null)
             service.JoinAfterClear(hook.SessionId, folder, stored => FolderPath.Same(stored, folder, LongPath));
         var own = service.Board.TaskOf(hook.SessionId);
@@ -557,6 +551,31 @@ public sealed partial class RemoteControl
         var continued = own.HasNoValue && hook.Source.Map(s => s == "fork").GetValueOrDefault(false);
         // The own task's description images are listed with absolute paths (images in tasks, TaskService.ExpandImages).
         return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued);
+    }
+
+    // A session coming back puts itself back on its task: a resume of a session whose task was closed reopens that task
+    // (true is returned then), and one whose session entry ended or was replaced rejoins its last task. The first steps of
+    // SessionStarted, and all the usage investigator's SessionStart does besides its line: Deskbar stops the investigator
+    // once its question is up, its SessionEnd ends its entry, and the resume Petre's answer brings must find it on the task
+    // again, or its `task` commands are refused until the poll's claim (review of the usage investigator, risk 5).
+    bool Rejoined(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        var current = service.Board.TaskOf(hook.SessionId);
+        var resumed = hook.Source.Map(s => s == "resume").GetValueOrDefault(false);
+        var reopened = current.HasNoValue && resumed
+            && service.Board.ClosedLastTaskOf(hook.SessionId)
+                .Map(t => service.Join(t.Id, service.NewSession(hook.SessionId, folder ?? "")).IsSuccess)
+                .GetValueOrDefault(false);
+        if (!reopened && (current.HasNoValue || current.Value.Sessions.Any(s => s.Id == hook.SessionId && s.Replaced)))
+            service.Board.LastTaskOf(hook.SessionId).Tap(t => service.Rejoin(t.Id, service.NewSession(hook.SessionId, folder ?? "")));
+        return reopened;
+    }
+
+    // The usage investigator's SessionStart: back on its task if it is a resume (Rejoined), then its own session id.
+    string InvestigatorStarted(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        Rejoined(service, hook, folder);
+        return UsageInvestigator.SessionStartLine(hook.SessionId);
     }
 
     // UserPromptSubmit (Ruling 49): a prompt NO LONGER settles a question. A task Waiting on the user stays waiting, and

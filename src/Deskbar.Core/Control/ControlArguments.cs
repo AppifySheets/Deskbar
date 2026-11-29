@@ -158,11 +158,21 @@ public static class ControlArguments
     // the server tells the manager session by that folder and takes the last pair as the caller (RemoteControl.SplitFrom),
     // so a typed `--from C:/x` can no longer pass the manager off as someone else. The other verbs keep the old rule, a
     // --from given is used as it is: the hooks pass CLAUDE_PROJECT_DIR that way.
+    //
+    // `usage alert` (usage watch step 2) takes the always-last rule as well, and only that form of `usage`: the server
+    // accepts the alert only from the investigator's own folder (RemoteControl.Usage.cs), so a session elsewhere that
+    // read an investigator's id cannot wake the manager with it. `usage` alone and `usage investigate <note>` stay
+    // untouched, since a --from there would read as part of the note.
     public static IReadOnlyList<string> WithCallerFolder(IReadOnlyList<string> args, string callerFolder) =>
-        args.Count > 0 && AboutTheCaller.Contains(args[0], StringComparer.OrdinalIgnoreCase)
-        && (CallerAlwaysLast.Contains(args[0], StringComparer.OrdinalIgnoreCase) || !args.Contains("--from"))
+        (args.Count > 0 && AboutTheCaller.Contains(args[0], StringComparer.OrdinalIgnoreCase)
+            && (CallerAlwaysLast.Contains(args[0], StringComparer.OrdinalIgnoreCase) || !args.Contains("--from")))
+        || IsUsageAlert(args)
             ? [.. args, "--from", callerFolder]
             : args;
+
+    static bool IsUsageAlert(IReadOnlyList<string> args) =>
+        args.Count > 1 && string.Equals(args[0], "usage", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(args[1], "alert", StringComparison.OrdinalIgnoreCase);
 
     // A THIRD, small one (a comment wakes its session; docs/superpowers/plans/2026-11-24-comment-wakes-session.md):
     // `task comment <id> ...` run from inside a Claude Code session is marked --from-claude, so Deskbar stores it as

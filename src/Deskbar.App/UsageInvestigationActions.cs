@@ -26,11 +26,13 @@ namespace Deskbar.App;
 //      `usage-investigator-model`, dontAsk with the spec's allow list) and the brief as its first message, through
 //      ClaudeSessions.StartInvestigator, which joins it to the task and records usage-investigation in the wake ledger.
 //      An untrusted folder (every machine's first start) gets the trust offer the manager's start gets.
-//   4. THE STOP (Tick, on every sessions poll). Once the investigation's task waits on the user (its `task ask` is up) and
-//      its session is listed idle with a process, Deskbar stops it with `claude stop`: a question can wait hours, and an
-//      idle background session holds a process for nothing. Petre's answer resumes it by the comment roads like any task
-//      session, and a later question is stopped the same way. Each stop traces what the session has cost so far (tokens
-//      and dollars from its transcript), so an investigation's own price is on record.
+//   4. THE STOP (Tick, on every sessions poll; the rule is UsageInvestigations.Ticked). Once the investigation's task waits
+//      on the user (its `task ask` is up) and its session is listed with a process and idle in every read for a minute
+//      (SessionKeeper.StopAfter, so `usage alert` after the ask is not cut off), Deskbar stops it with `claude stop`: a
+//      question can wait hours, and an idle background session holds a process for nothing. While it rests so, the keeper
+//      does not resume it (UsageInvestigations.Resting, passed to ClaudeSessions as `leaveAlone`). Petre's answer resumes
+//      it by the comment roads like any task session, and a later question is stopped the same way. Each stop traces what
+//      the session has cost so far (tokens and dollars from its transcript), so an investigation's own price is on record.
 //   5. THE ALERT is not here: `usage alert` arrives on the pipe (RemoteControl.Usage.cs) and goes to ManagerActions.Alert.
 //
 // THREADS. Investigate runs on the UI thread (the pipe's requests run there) and Tick on `scheduler`, the UI thread in the
@@ -62,6 +64,9 @@ public sealed class UsageInvestigationActions : IDisposable
     readonly SerialDisposable ticks = new();
     readonly HashSet<string> stopping = new(StringComparer.OrdinalIgnoreCase);
 
+    // When each listed session was first seen idle in an unbroken run of reads (Tick), for the minute a stop waits.
+    IReadOnlyDictionary<string, DateTimeOffset> idleSince = new Dictionary<string, DateTimeOffset>();
+
     /// <param name="stateDir">Deskbar's state folder (AppPaths.NewStateDir); the investigator's folder goes under it.</param>
     /// <param name="shimPath">The `deskbar.cmd` ControlCommandLine.WriteShim writes in the state folder.</param>
     /// <param name="claudeHome">The folder holding Claude Code's `projects`, normally %USERPROFILE%\.claude.</param>
@@ -92,11 +97,18 @@ public sealed class UsageInvestigationActions : IDisposable
     /// and answered at once with what Deskbar does about it. The digest and the session follow off the pipe's thread.
     /// Called on the UI thread.
     /// </summary>
-    public Result<string> Investigate(string note)
+    public Result<string> Investigate(string note) =>
+        Trip(new UsageTrip(scheduler.Now, UsageTrip.Manual, note.Length > 0 ? note : "asked for by hand"));
+
+    /// <summary>
+    /// Any trip, decided by the cooldown (UsageInvestigations.Decide) and carried out: a line on the open investigation,
+    /// nothing, or a new investigation with its digest and, under the day's cap, its session. The way in for the alarm of
+    /// the design's section 2 (a later step) as well as for `usage investigate`. Called on the UI thread; the answer says
+    /// what Deskbar did, in a line.
+    /// </summary>
+    public Result<string> Trip(UsageTrip trip)
     {
-        var now = scheduler.Now;
-        var trip = new UsageTrip(now, UsageTrip.Manual, note.Length > 0 ? note : "asked for by hand");
-        var past = UsageInvestigations.Kept(manager.State.UsageInvestigations ?? [], now);
+        var past = UsageInvestigations.Kept(manager.State.UsageInvestigations ?? [], trip.At);
         return UsageInvestigations.Decide(past, tasks.Board, trip, manager.State.UsageInvestigationsPerDayInEffect, zone) switch
         {
             // One investigation at a time: the open one hears about the new trip, nothing else starts.
@@ -260,32 +272,29 @@ public sealed class UsageInvestigationActions : IDisposable
         if (error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
     }
 
-    // One tick of the sessions poll (step 4 of the header). Called on `scheduler`.
+    // One tick of the sessions poll (step 4 of the header). Called on `scheduler`. Core decides (UsageInvestigations.Ticked:
+    // the record's session id, whether a stop is due, when Stopped clears); this keeps the idle clocks and issues the stops.
     void Tick(IReadOnlyCollection<ClaudeAgent> listed)
     {
+        var at = scheduler.Now;
+        // Each listed idle session keeps the moment it was first seen idle; one seen busy, or not listed, starts over.
+        idleSince = listed.Where(agent => !agent.Busy).Select(agent => agent.SessionId).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(id => id, id => idleSince.TryGetValue(id, out var since) ? since : at, StringComparer.OrdinalIgnoreCase);
         var past = manager.State.UsageInvestigations ?? [];
-        var now = past.Select(record => Ticked(record, listed)).ToList();
-        if (!now.SequenceEqual(past)) manager.SetUsageInvestigations(now, scheduler.Now);
+        var ticked = past
+            .Select(record => UsageInvestigations.Ticked(record, tasks.Board.Tasks.TryFirst(t => t.Id == record.TaskId), listed,
+                id => idleSince.TryGetValue(id, out var since) ? since : at, at))
+            .ToList();
+        var now = ticked.Select(t => t.Record).ToList();
+        if (!now.SequenceEqual(past)) manager.SetUsageInvestigations(now, at);
+        // A stop already on its way (a slow `claude stop`) is not issued again by this tick.
+        ticked.Where(t => t.Stop.HasValue && stopping.Add(t.Stop.Value.SessionId)).ToList()
+            .ForEach(t => tasks.Board.Tasks.TryFirst(task => task.Id == t.Record.TaskId)
+                .Match(task => Stop(t.Stop.Value, task), () => stopping.Remove(t.Stop.Value.SessionId)));
     }
 
-    UsageInvestigation Ticked(UsageInvestigation record, IReadOnlyCollection<ClaudeAgent> listed)
-    {
-        if (!record.Started) return record;
-        var task = tasks.Board.Tasks.TryFirst(t => t.Id == record.TaskId);
-        if (task.HasNoValue) return record;
-        // A start not found in time joins its task later (ClaudeSessions' claim): its id comes from the task then, since
-        // `usage alert` is accepted only from the session on the record.
-        var known = record.SessionId is null && task.Value.Sessions.Count > 0
-            ? record with { SessionId = task.Value.Sessions[^1].Id }
-            : record;
-        if (known.SessionId is not { } sessionId || task.Value.Status != TaskStatus.WaitingOnYou) return known;
-        var row = listed.TryFirst(agent => string.Equals(agent.SessionId, sessionId, StringComparison.OrdinalIgnoreCase));
-        if (row.HasNoValue || row.Value.Busy || !row.Value.HasProcess || !stopping.Add(sessionId)) return known;
-        Stop(row.Value, task.Value);
-        return known with { Stopped = true };
-    }
-
-    // `claude stop` for an investigator whose question is up, and what it has cost so far in the trace.
+    // `claude stop` for an investigator whose question is up, and what it has cost so far in the trace. Stopped goes on the
+    // record only once the stop succeeded (review, nit): a refused stop is tried again at a later tick.
     void Stop(ClaudeAgent agent, TaskItem task)
     {
         trace?.Invoke($"usage investigator: stopping {agent.SessionId}, its question on {task.Id} is up");
@@ -296,7 +305,9 @@ public sealed class UsageInvestigationActions : IDisposable
             .Subscribe(stopped =>
             {
                 stopping.Remove(agent.SessionId);
-                stopped.TapError(e => trace?.Invoke($"usage investigator: {agent.SessionId} not stopped: {e}"));
+                stopped.Match(
+                    () => Update(task.Id, record => record with { Stopped = true }),
+                    e => trace?.Invoke($"usage investigator: {agent.SessionId} not stopped: {e}"));
                 TraceCost(session);
             }));
     }

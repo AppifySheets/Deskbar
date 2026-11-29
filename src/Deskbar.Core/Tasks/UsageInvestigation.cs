@@ -34,7 +34,10 @@ public sealed record UsageInvestigation(Guid TaskId, string Signal, DateTimeOffs
     /// <summary>The session sent its `usage alert`; a second is refused.</summary>
     public bool Alerted { get; init; }
 
-    /// <summary>The session was stopped once its question was up (UsageInvestigations' tick), so it is not stopped twice.</summary>
+    /// <summary>
+    /// Deskbar stopped the session while its question is up (UsageInvestigations.Ticked): it is not stopped twice, and the
+    /// keeper does not resume it (UsageInvestigations.Resting). Cleared once the session works again or the task stops waiting.
+    /// </summary>
     public bool Stopped { get; init; }
 }
 
@@ -134,7 +137,56 @@ public static class UsageInvestigations
             .Ensure(p => !p.Alerted, "this investigation already sent its usage alert; one is all it gets")
             .Ensure(p => board.Tasks.TryFirst(t => t.Id == p.TaskId).Map(IsOpen).GetValueOrDefault(false),
                 "this investigation's task is done or closed, so there is nothing to alert about");
+
+    /// <summary>
+    /// Whether the keeper must leave <paramref name="taskId"/> alone: its investigator was stopped by Deskbar while its
+    /// question is up (<see cref="Ticked"/>). The keeper resumes the missing session of any task waiting on the user
+    /// after two minutes (SessionKeeper.Plan); for an investigator that undid the stop, the tick stopped it again, and
+    /// after three rounds the loop guard gave up and set the question aside (review of the branch, bug 1). Petre's answer
+    /// still resumes it, by the comment roads, which the keeper does not decide.
+    /// </summary>
+    public static bool Resting(IReadOnlyList<UsageInvestigation> past, TaskBoard board, Guid taskId) =>
+        past.Any(p => p.TaskId == taskId && p.Stopped)
+        && board.Tasks.Any(t => t.Id == taskId && t.Status == TaskStatus.WaitingOnYou);
+
+    /// <summary>
+    /// One sessions poll for one investigation (the App's UsageInvestigationActions.Tick carries it out): the record as it
+    /// now stands, and the listed session to stop, if one is due.
+    ///
+    /// THE SESSION ID follows the task: the task's newest live session, else the record's own, else the task's last. A
+    /// start not listed in time joins its task later through the poll, and a resume (`claude --bg --resume`) can bring
+    /// the conversation up under a new id, which joins the task by its resume message; either way `usage alert` is
+    /// accepted only from the id on the record, so the record must follow (review, risk 5).
+    ///
+    /// THE STOP is due once the task waits on the user and its session is listed with a process, idle in every read for
+    /// SessionKeeper.StopAfter: one idle read can fall between two tool calls, so `task ask` followed by `usage alert`
+    /// would be cut off between them (review, bug 2). Stopped once, it is not stopped again until the session is seen
+    /// working (Petre's answer resumed it) or the task stops waiting; either clears Stopped, and with it Resting.
+    /// </summary>
+    public static InvestigationTick Ticked(UsageInvestigation record, Maybe<TaskItem> task, IReadOnlyCollection<ClaudeAgent> listed,
+        Func<string, DateTimeOffset> idleSince, DateTimeOffset now)
+    {
+        if (!record.Started || task.HasNoValue) return new(record, Maybe<ClaudeAgent>.None);
+        var sessions = task.Value.Sessions;
+        var sessionId = sessions.Where(s => s.IsLive).MaxBy(s => s.Joined)?.Id
+            ?? record.SessionId
+            ?? (sessions.Count > 0 ? sessions[^1].Id : null);
+        var known = record with { SessionId = sessionId };
+        if (sessionId is null) return new(known, Maybe<ClaudeAgent>.None);
+        var row = listed.TryFirst(agent => string.Equals(agent.SessionId, sessionId, StringComparison.OrdinalIgnoreCase));
+        var waiting = task.Value.Status == TaskStatus.WaitingOnYou;
+        // Working again, or no longer waiting: the stop is over, and a later question may be stopped in its turn.
+        if (!waiting || row.Map(r => r.Busy).GetValueOrDefault(false)) return new(known with { Stopped = false }, Maybe<ClaudeAgent>.None);
+        var due = !known.Stopped && row.HasValue && row.Value.HasProcess && !row.Value.Busy
+            && now - idleSince(sessionId) >= SessionKeeper.StopAfter;
+        return new(known, due ? row : Maybe<ClaudeAgent>.None);
+    }
 }
+
+/// <summary>What one sessions poll makes of an investigation (<see cref="UsageInvestigations.Ticked"/>).</summary>
+/// <param name="Record">The record as it now stands.</param>
+/// <param name="Stop">The listed session to stop now, when one is due.</param>
+public sealed record InvestigationTick(UsageInvestigation Record, Maybe<ClaudeAgent> Stop);
 
 /// <summary>The investigator session's folder, start arguments and brief (section 4).</summary>
 public static class UsageInvestigator

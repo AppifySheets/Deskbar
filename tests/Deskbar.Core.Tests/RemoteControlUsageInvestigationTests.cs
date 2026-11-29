@@ -57,6 +57,13 @@ public sealed class RemoteControlUsageInvestigationTests
 
     ControlReply Run(WorkspaceManager manager, params string[] args) => Run(manager, true, args);
 
+    // `usage alert` as the client sends it from the investigator's folder: the folder appended last
+    // (ControlArguments.WithCallerFolder), which the server checks before anything else.
+    ControlReply Alert(WorkspaceManager manager, bool managerToday, params string[] words) =>
+        Run(manager, managerToday, [.. ControlArguments.WithCallerFolder(["usage", "alert", .. words], InvestigatorDir)]);
+
+    ControlReply Alert(WorkspaceManager manager, params string[] words) => Alert(manager, true, words);
+
     static JsonElement Json(ControlReply reply)
     {
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
@@ -98,7 +105,7 @@ public sealed class RemoteControlUsageInvestigationTests
         var manager = Started();
         var task = Investigating(manager);
 
-        var said = Json(Run(manager, "usage", "alert", "stall nudge woke 6 sessions, 14 points", "--session", Session));
+        var said = Json(Alert(manager, "stall nudge woke 6 sessions, 14 points", "--session", Session));
 
         Assert.Contains("wakes the manager", said.GetProperty("usage").GetString());
         var wake = Assert.Single(alerts);
@@ -108,7 +115,7 @@ public sealed class RemoteControlUsageInvestigationTests
         Assert.False(tasks.Board.Tasks.Single().Urgent);
 
         // The second is refused and wakes nothing.
-        var again = Run(manager, "usage", "alert", "and again", "--session", Session);
+        var again = Alert(manager, "and again", "--session", Session);
         Assert.NotEqual(ControlReply.Ok, again.ExitCode);
         Assert.Contains("already sent its usage alert", again.Output);
         Assert.Single(alerts);
@@ -120,7 +127,7 @@ public sealed class RemoteControlUsageInvestigationTests
         var manager = Started();
         Investigating(manager);
 
-        var said = Json(Run(manager, false, "usage", "alert", "a loop", "--session", Session));
+        var said = Json(Alert(manager, false, "a loop", "--session", Session));
 
         Assert.Contains("marked urgent", said.GetProperty("usage").GetString());
         Assert.Empty(alerts);
@@ -134,7 +141,7 @@ public sealed class RemoteControlUsageInvestigationTests
         var manager = Started();
         Investigating(manager);
 
-        var refused = Run(manager, "usage", "alert", "boo", "--session", "bbbbbbbb-0000-0000-0000-000000000000");
+        var refused = Alert(manager, "boo", "--session", "bbbbbbbb-0000-0000-0000-000000000000");
 
         Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
         Assert.Contains("only for Deskbar's usage investigator", refused.Output);
@@ -143,14 +150,14 @@ public sealed class RemoteControlUsageInvestigationTests
     }
 
     [Theory]
-    [InlineData("usage", "alert", "no session given")]
-    [InlineData("usage", "alert", "--session", Session)]
-    public void An_alert_needs_its_text_and_its_session(params string[] args)
+    [InlineData("no session given")]
+    [InlineData("--session", Session)]
+    public void An_alert_needs_its_text_and_its_session(params string[] words)
     {
         var manager = Started();
         Investigating(manager);
 
-        var refused = Run(manager, args);
+        var refused = Alert(manager, words);
 
         Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
         Assert.Contains("usage alert", refused.Output);
@@ -164,10 +171,39 @@ public sealed class RemoteControlUsageInvestigationTests
         var task = Investigating(manager);
         Assert.True(tasks.MarkDone(task.Id).IsSuccess);
 
-        var refused = Run(manager, "usage", "alert", "late", "--session", Session);
+        var refused = Alert(manager, "late", "--session", Session);
 
         Assert.Contains("done or closed", refused.Output);
         Assert.Empty(alerts);
+    }
+
+    // Review, risk 4: the session id alone is not enough. Another session that read the investigator's id from its task is
+    // refused when it runs from its own folder, and so is a call with no folder, which no client sends.
+    [Theory]
+    [InlineData(@"C:\repos\other")]
+    [InlineData(null)]
+    public void An_alert_from_outside_the_investigators_folder_is_refused(string? folder)
+    {
+        var manager = Started();
+        Investigating(manager);
+        string[] words = ["usage", "alert", "boo", "--session", Session];
+
+        var refused = Run(manager, folder is null ? words : [.. ControlArguments.WithCallerFolder(words, folder)]);
+
+        Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
+        Assert.Contains("run from its own folder", refused.Output);
+        Assert.Empty(alerts);
+        Assert.False(manager.State.UsageInvestigations!.Single().Alerted);
+    }
+
+    // The client tags `usage alert` with its folder, last even after a typed one, and leaves the other usage forms alone.
+    [Fact]
+    public void Only_the_alert_is_told_the_callers_folder()
+    {
+        Assert.Equal(["usage", "alert", "x", "--from", @"C:\typed", "--from", @"C:\work"],
+            ControlArguments.WithCallerFolder(["usage", "alert", "x", "--from", @"C:\typed"], @"C:\work"));
+        Assert.Equal(["usage"], ControlArguments.WithCallerFolder(["usage"], @"C:\work"));
+        Assert.Equal(["usage", "investigate", "a note"], ControlArguments.WithCallerFolder(["usage", "investigate", "a note"], @"C:\work"));
     }
 
     // --- the settings ---
@@ -231,6 +267,25 @@ public sealed class RemoteControlUsageInvestigationTests
     }
 
     // --- the investigator's SessionStart ---
+
+    // Review, risk 5: Deskbar stops the investigator once its question is up, its SessionEnd ends its entry on the task,
+    // and the resume Petre's answer brings puts it back on the task, so its `task` commands work at once.
+    [Fact]
+    public void A_resumed_investigator_is_back_on_its_task()
+    {
+        var manager = Started();
+        var task = Investigating(manager);
+        Assert.True(tasks.Join(task.Id, tasks.NewSession(Session, InvestigatorDir)).IsSuccess);
+        tasks.SessionEnded(Session);
+        Assert.True(tasks.Board.TaskOf(Session).HasNoValue);
+
+        var reply = Run(manager, "claude-hook", "--entry", "claude-vscode", "--from", InvestigatorDir,
+            "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\State\\usage-investigator","hook_event_name":"SessionStart","source":"resume"}""");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains(UsageInvestigator.SessionStartLine(Session), reply.Output);
+        Assert.Equal(task.Id, tasks.Board.TaskOf(Session).Value.Id);
+    }
 
     [Fact]
     public void The_investigators_session_start_gets_its_id_not_the_join_offer()

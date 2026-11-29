@@ -211,6 +211,92 @@ public sealed class UsageInvestigationTests
         Assert.False(UsageInvestigator.IsInvestigator(@"C:\State\usage-investigator", "", p => p));
     }
 
+    // --- the stop and the rest after it (review of the branch, bugs 1 and 2, risk 5) ---
+
+    static ClaudeAgent Agent(string id = Session, bool busy = false, bool process = true) =>
+        new(id, Maybe<string>.None, @"C:\State\usage-investigator", true, busy, "Deskbar usage investigator") { HasProcess = process };
+
+    static TaskItem Waiting(params TaskSession[] sessions) =>
+        Task(id1, TaskStatus.WaitingOnYou) with { Sessions = sessions.Length > 0 ? sessions : [Live(Session)] };
+
+    static TaskSession Live(string id, int joined = 0) => new(id, @"C:\State\usage-investigator", At(joined), Maybe<DateTimeOffset>.None);
+
+    static TaskSession Gone(string id, int joined = 0) => Live(id, joined) with { Ended = At(joined + 1) };
+
+    // Idle since `idleFrom`, read at `now` (minutes from t0).
+    static InvestigationTick Tick(UsageInvestigation record, TaskItem? task, int idleFrom, int now, params ClaudeAgent[] listed) =>
+        UsageInvestigations.Ticked(record, Maybe.From(task!), listed, _ => At(idleFrom), At(now));
+
+    [Fact]
+    public void A_waiting_investigator_idle_for_a_minute_is_stopped()
+    {
+        var tick = Tick(Record(id1), Waiting(), idleFrom: 0, now: 1, Agent());
+
+        Assert.Equal(Session, tick.Stop.Value.SessionId);
+    }
+
+    // Bug 2: one idle read can fall between `task ask` and `usage alert`.
+    [Fact]
+    public void An_idle_moment_is_not_enough() =>
+        Assert.True(UsageInvestigations.Ticked(Record(id1), Waiting(), [Agent()], _ => At(0), At(0).AddSeconds(30)).Stop.HasNoValue);
+
+    [Fact]
+    public void A_working_or_unwaiting_investigator_is_not_stopped()
+    {
+        Assert.True(Tick(Record(id1), Waiting(), 0, 5, Agent(busy: true)).Stop.HasNoValue);
+        Assert.True(Tick(Record(id1), Task(id1) with { Sessions = [Live(Session)] }, 0, 5, Agent()).Stop.HasNoValue);
+        // Listed without a process: nothing to stop.
+        Assert.True(Tick(Record(id1), Waiting(), 0, 5, Agent(process: false)).Stop.HasNoValue);
+        Assert.True(Tick(Record(id1), Waiting(), 0, 5).Stop.HasNoValue);
+    }
+
+    [Fact]
+    public void Once_stopped_it_is_not_stopped_again_until_it_works()
+    {
+        var stopped = Record(id1) with { Stopped = true };
+
+        Assert.True(Tick(stopped, Waiting(), 0, 5, Agent()).Stop.HasNoValue);
+        Assert.True(Tick(stopped, Waiting(), 0, 5, Agent()).Record.Stopped);
+        // Petre's answer resumed it: seen working, the stop is over, and its next question may be stopped in turn.
+        Assert.False(Tick(stopped, Waiting(), 0, 5, Agent(busy: true)).Record.Stopped);
+        // Or the task stopped waiting.
+        Assert.False(Tick(stopped, Task(id1) with { Sessions = [Live(Session)] }, 0, 5).Record.Stopped);
+    }
+
+    // Risk 5: a resume can bring the conversation up under a new id, which joins the task; the record follows it, since
+    // `usage alert` is accepted only from the record's id. An ended entry leaves the record's id as it is.
+    [Fact]
+    public void The_records_session_follows_the_tasks_live_one()
+    {
+        const string resumed = "bbbbbbbb-0000-0000-0000-000000000000";
+
+        Assert.Equal(resumed, Tick(Record(id1), Waiting(Gone(Session), Live(resumed, 3)), 0, 5).Record.SessionId);
+        Assert.Equal(Session, Tick(Record(id1), Waiting(Gone(Session)), 0, 5).Record.SessionId);
+        // A start not found in time: the id comes from the task.
+        Assert.Equal(Session, Tick(Record(id1) with { SessionId = null }, Waiting(Gone(Session)), 0, 5).Record.SessionId);
+    }
+
+    [Fact]
+    public void A_digest_only_or_deleted_investigation_is_left_as_it_is()
+    {
+        var digest = Record(id1, started: false);
+
+        Assert.Equal(digest, Tick(digest, Waiting(), 0, 5, Agent()).Record);
+        Assert.True(Tick(Record(id1), null, 0, 5, Agent()).Stop.HasNoValue);
+    }
+
+    // Bug 1: the keeper resumed the stopped investigator two minutes after every stop.
+    [Fact]
+    public void A_stopped_investigator_rests_while_its_question_is_up()
+    {
+        var stopped = Record(id1) with { Stopped = true };
+
+        Assert.True(UsageInvestigations.Resting([stopped], Board(Waiting()), id1));
+        Assert.False(UsageInvestigations.Resting([Record(id1)], Board(Waiting()), id1));
+        Assert.False(UsageInvestigations.Resting([stopped], Board(Task(id1)), id1));
+        Assert.False(UsageInvestigations.Resting([stopped], Board(Waiting(), Task(id2, TaskStatus.WaitingOnYou)), id2));
+    }
+
     // --- the manager's wake ---
 
     [Fact]

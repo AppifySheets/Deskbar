@@ -907,7 +907,11 @@ work or wait (every ten minutes, every three while work waits or the five-hour w
 a reset), never when nothing runs. `deskbar.cmd usage` prints the last reading. Between readings Deskbar also
 works the figure out from what this computer's Claude sessions spent since (their transcripts, every 30 seconds while
 one works), and `deskbar.cmd usage` prints that estimate too, with how fast the window is being spent. Nothing acts on
-it yet.
+it yet. `deskbar.cmd usage investigate` adds a "Usage alarm" task with a digest of the window and starts a small,
+read-only Sonnet session on it. It either marks the task done with what it found or asks you, with up to three
+choices, and has the manager alert you (with no manager today, the task is marked urgent). Deskbar stops it once its
+question is up, and your answer brings it back. One is open at a time, four a day at most
+(`usage-investigations-per-day`, `usage-investigator-model`).
 
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the
