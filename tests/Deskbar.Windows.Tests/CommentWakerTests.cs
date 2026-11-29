@@ -294,6 +294,26 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("@browser then this", InboxText("aaaaaaaa-1"));
     }
 
+    // Task 9368d342 under the same guard: a session that a message would compact first is not stopped while the turn its
+    // waiter was just handed may be starting. Saving tokens never kills a turn; the comment waits in the inbox instead.
+    [Fact]
+    public void A_comment_that_would_compact_right_after_another_does_not_stop_the_session()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "first this");
+        inbox.Take("aaaaaaaa-1");
+        compactFirst.Add("aaaaaaaa-1");
+        tasks.Comment(id, Maybe<string>.None, "then this");
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("then this", InboxText("aaaaaaaa-1"));
+    }
+
     // Review item 4: a session Deskbar last resumed with --chrome has the tools; it is not restarted again.
     [Fact]
     public void A_browser_comment_leaves_a_session_with_chrome_running()
