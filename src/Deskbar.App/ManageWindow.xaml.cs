@@ -86,6 +86,11 @@ public partial class ManageWindow : Window
         TileGapBox.Text = manager.State.TileGap.ToString();
         // The cap on running task sessions, the same way: the box shows the cap in force, nothing is written until Apply.
         ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
+        // The pace and its reserves (usage pacing step 3). Setting the box raises its handler, and SetUsagePace writes
+        // nothing for a value already stored.
+        UsagePaceBox.IsChecked = !manager.State.UsagePaceOff;
+        UsageReserveBox.Text = manager.State.UsageReserveInEffect.ToString();
+        UsageReserveWeekBox.Text = manager.State.UsageReserveWeekInEffect.ToString();
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -439,6 +444,22 @@ public partial class ManageWindow : Window
                 Complain(err);
                 ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
             });
+
+    // The pace (usage pacing step 3, AppState.UsagePaceOff): ClaudeSessions reads it on its next poll.
+    void OnUsagePaceToggled(object s, RoutedEventArgs e) => manager.SetUsagePace(UsagePaceBox.IsChecked == true);
+
+    // The two reserves, applied together with their button like the cap above, so a half-typed number is never stored. A
+    // word that is not a whole number, or a percent out of range (SetUsageReserve), is refused, and both boxes go back
+    // to what is in force.
+    void OnApplyUsageReserves(object s, RoutedEventArgs e)
+    {
+        (int.TryParse(UsageReserveBox.Text.Trim().TrimEnd('%'), out var five) && int.TryParse(UsageReserveWeekBox.Text.Trim().TrimEnd('%'), out var week)
+                ? manager.SetUsageReserve(five).Bind(() => manager.SetUsageReserveWeek(week))
+                : Result.Failure("The reserves must be whole percents."))
+            .TapError(Complain);
+        UsageReserveBox.Text = manager.State.UsageReserveInEffect.ToString();
+        UsageReserveWeekBox.Text = manager.State.UsageReserveWeekInEffect.ToString();
+    }
 
     // --- the Settings tab (#151) -----------------------------------------------------------------
     //

@@ -45,6 +45,8 @@ namespace Deskbar.App;
 //      AppState.ClaudeMaxSessions allows (ClaudeRunning counts them); the rest wait in order and go as slots free. The
 //      user's own click (ResumeNow, a clicked Start) and his own comment are not held. A wake made on a proof that the
 //      usage limit is gone goes to one canary session first (see the field `canary`).
+//      Since usage pacing step 3 the number is the PACE, not the setting (ClaudeSessions.Pace.cs, Core's UsagePace):
+//      what the five-hour window can afford until it resets, under the setting, and 0 inside the reserve kept for Petre.
 //
 //      COMPACTING FIRST (task c14566d4, 2026-11-29: 21 limit resumes of big sessions used 40% of a five-hour window). A
 //      queued resume of a session whose conversation is big and whose prompt cache has gone cold compacts it first, on
@@ -518,8 +520,10 @@ public sealed partial class ClaudeSessions : IDisposable
     // taken back at the next run's first good poll (Heard). A recurring occurrence held across a restart is therefore
     // skipped until its next run: RunStarted had already moved NextRun on when the start was asked for.
     //
-    // NOT CAPPED: a click's resume (ResumeNow, also `task go` and `task open-session` through the pipe). A resume with no
-    // message brings the session back idle without a model call, so it spends nothing until the user types in it.
+    // NOT CAPPED: a click's resume (ResumeNow). A resume with no message brings the session back idle without a model call,
+    // so it spends nothing until the user types in it. `task go` and `task open-session` through the pipe ARE held by the
+    // pace since usage pacing step 3 (ResumeHeld): a session or the manager sends them, and a cut-off session resumed that
+    // way is told to continue, which reloads its whole context.
     //
     // THE WAKE LEDGER'S REASON (WakeLedger): an uncapped start is the user's click (user-start); a capped one is a run of a
     // recurring task when the task repeats (recurring), and otherwise a start nobody clicked for (queued-start).
@@ -531,7 +535,7 @@ public sealed partial class ClaudeSessions : IDisposable
         if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason).ToTask();
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason));
-        tasks.SetStatusLine(task.Id, StartQueuedLine + $"{Cap} task sessions are running, the most Deskbar starts at once")
+        tasks.SetStatusLine(task.Id, StartQueuedLine + HeldBecause("starts"))
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}"));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Running()} task sessions are running, the cap is {Cap}");
         return done.Task;
@@ -593,7 +597,9 @@ public sealed partial class ClaudeSessions : IDisposable
         wokenAt = wokenAt.Where(pair => now - pair.Value < SessionKeeper.Grace).ToImmutableDictionary().SetItem(key, now);
     }
 
-    int Cap => manager.State.ClaudeMaxSessionsInEffect;
+    // The effective cap: the usage pace under the setting (ClaudeSessions.Pace.cs, UsagePace), the setting itself while
+    // pacing is off or nothing was read.
+    int Cap => CurrentPace().Pace;
 
     // How many more may start or wake now: the cap less the task sessions running (the manager left out, KeeperView). The
     // hooks' turn marks go along (task 777a8519): a session whose Stop came after its last prompt is idle even when the
@@ -664,7 +670,7 @@ public sealed partial class ClaudeSessions : IDisposable
     void NoteQueuedResumes()
     {
         var queued = queue.Select(resume => resume.TaskId).ToHashSet();
-        var line = ResumeQueuedLine + $"{Cap} task sessions are running, the most Deskbar runs at once";
+        var line = ResumeQueuedLine + HeldBecause("runs");
         tasks.Board.Tasks
             // Open tasks only: a closed task's line cannot be set (TaskService refuses it), and trying again on every poll
             // wrote "status line not cleared ... The task is closed." into the trace 74 times in twenty minutes (task
@@ -1080,6 +1086,14 @@ public sealed partial class ClaudeSessions : IDisposable
         if (Waking(session.Id) || AnsweredWithinGrace(session.Id))
             return LookFor(taskId, session.Id);
 
+        // The pipe's `task go` and `task open-session` go through the usage pace (ClaudeSessions.Pace.cs, ResumeHeld):
+        // ClaudeTaskActions refused already when no slot was free, and this is the last word for one taken since.
+        if (ResumeHeld(reason) is { HasValue: true } held)
+        {
+            trace?.Invoke($"claude sessions: {session.Id} not resumed for the pipe, no free slot under the pace");
+            return Observable.Return(Result.Failure<ClaudeAgent>(held.Value));
+        }
+
         // Waiting its turn in the queue: woken now instead, so the queue does not wake it a second time.
         queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
         var at = scheduler.Now;
@@ -1394,7 +1408,8 @@ public sealed partial class ClaudeSessions : IDisposable
             // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
             // Task a7604100: nor is one the keeper still owes a wake after the limit (KeeperOwedSessions).
             LimitHeldSessions().Union(KeeperOwedSessions(listed)).ToHashSet(),
-            // C3: at the cap no stalled ask is sent and nothing is handed back; an ask now would only wait unread.
+            // C3: at the cap no stalled ask is sent, since its session could not get a slot to answer. Under the usage pace
+            // that can last hours, so a quiet task goes straight back to Petre instead (usage pacing step 3, section 4).
             holdAsks: AtCap());
         // Held starts live in memory only: a "Waits to start" line no waiting start stands behind (left by a run before a
         // Deskbar restart) is taken back, so the task does not claim a start that will never come.
@@ -1960,7 +1975,8 @@ public sealed partial class ClaudeSessions : IDisposable
         if (probeRunning) return;
         var limitWait = resuming && LimitStops(now).Any(stop => !stop.Refuted && !LimitLifted.Map(at => at > stop.At).GetValueOrDefault(false));
         var runs = ClaudeRunning.Count(lastLive.ToList(), wokenAt, now, tasks.TurnsStarted, tasks.TurnsEnded) > 0;
-        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty;
+        // Deskbar's own messages held for a slot (CommentWaker, usage pacing step 3) wait too.
+        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0;
         var reason = UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait));
         if (reason.HasNoValue) return;
         probeRunning = true;

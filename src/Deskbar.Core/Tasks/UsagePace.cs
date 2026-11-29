@@ -1,0 +1,255 @@
+using System.Globalization;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE PACE: A CAP THAT FOLLOWS THE USAGE WINDOW (step 3 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md,
+// sections 3 and 5; Deskbar task eb97b1f5). Petre: "be mindful of the usage limits with each session ... throttle sessions
+// based on it".
+//
+// AppState.ClaudeMaxSessions stays the ceiling Petre sets. Under it this class works out the EFFECTIVE cap: how many
+// sessions the five-hour window can afford to keep busy until it resets. ClaudeSessions.Cap reads it, so every gate the
+// plain cap had (the keeper's resumes, queued starts, wrap_up and held wakes, Deskbar's own deliveries, the stalled ask)
+// follows the window instead of a fixed number.
+//
+// THE SUM, worked out on every poll of ClaudeSessions:
+//     left     = 100 - reserve - set-aside - used
+//     hours    = max(0.5, time until the five-hour window resets)
+//     perBusy  = max(PerBusyFloor, points an hour one busy session spends)
+//     afford   = left / (perBusy * hours)
+//     pace     = left <= 0 ? 0 : clamp(round(afford), 1, max)
+// so the window is spent evenly to its reset: early in a window a few sessions at a time, near its end more. `hours`
+// never goes under half an hour, because a turn admitted in the last minutes spends into the next window. The pace stays
+// at 1 or more while any budget is left; the reserve is the hard stop.
+//
+//   * `used` is the dead reckoning (UsageReckoning, step 2) when it was summed after the latest reading, else the reading
+//     itself. A refused window counts as 100%. Past the window's reset it is what was spent since (the reckoning's own
+//     rule), and `hours` is a whole window, since the next window's reset is not known until a reading names it.
+//   * The SET-ASIDE is room kept out of `left` for keep-warm calls (task c7626c04,
+//     docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md, "The budget"), so the hold comes that much
+//     earlier and Petre's reserve stays whole. Zero until keep-warm is built.
+//   * `perBusy` comes from the reckoning (the five-hour burn over the last hour divided by the average busy sessions, the
+//     manager and Petre's own included). Until there is enough data it is PerBusyDefault. STEP 0 OF THE PLAN DID NOT
+//     FINISH before this was built: k was measured over three windows (UsageReckoning's header), but perBusy had one
+//     trace line, 12.1 points an hour with 5.8 sessions busy at 15:14 on 2026-11-29. So the default is 10, rounded down
+//     from that one line, and the floor is 3, so an hour where only claude.ai chat spent cannot make one session look
+//     free. Both are constants here to change once more windows are traced.
+//
+// THE WEEK is paced by a line, not the even sum, because the machine does not run around the clock: spreading the week
+// over 168 hours would be about twice too strict. While weekly use is no more than the elapsed share of the week plus
+// WeekSlack points, it does not bind. Above the line the pace is halved (never under 1); inside the weekly reserve it is 0.
+//
+// THE RESERVE (section 5): 15% of the five-hour window and 10% of the week by default, never spent by Deskbar's own work.
+// Once `used >= 100 - reserve` the pace is 0. Petre's own starts, comments, Reevaluate presses and messages to the manager
+// are not capped at all, so he can always do his own work in that room.
+//
+// GUARDS against a nervous number (Next, given the pace before):
+//   * The pace only decides who may start next. ClaudeSessions never stops a running turn for it.
+//   * It moves down at once, but up by at most one per RiseEvery, so a reading that jumps back does not release a crowd.
+//   * A stale reading (older than StaleAfter) does not raise the pace: the last pace holds until the meter reads again,
+//     which it does at once while work waits (UsageMeter.Due). Right after a restart there is no pace before, and a stale
+//     reading from the night before then gives 1 at most until a fresh one lands. The design's words "a probe that fails
+//     for a while keeps the last pace, at most 1" are read the same way: no rise while the reading is stale, and 1 when
+//     there is no pace to keep. Falls still apply, since the reckoning goes on moving `used` between readings.
+//   * FALLBACK: only when no five-hour reading has ever arrived (not a subscriber, or an event without unifiedWindows)
+//     is the pace the setting itself, today's behaviour, and the words say so.
+//
+// A HOLD FROM OUTSIDE (Hold): the usage watch's hold (task ec5efb52, docs/superpowers/specs/2026-11-29-usage-watch-design.md,
+// section 3) sets the pace to 0 with its own reason through ClaudeSessions.PaceHold, whatever the sum says.
+//
+// A PURE CLASS: readings, the estimate, the settings and "now" in, a decision and its words out.
+
+/// <summary>Why the pace is what it is.</summary>
+public enum PaceMode
+{
+    /// <summary>Pacing is turned off (Manage, `usage-pace off`): the setting is the cap.</summary>
+    Off,
+    /// <summary>No five-hour reading has ever arrived: the setting is the cap (the fallback).</summary>
+    NoReading,
+    /// <summary>The even sum decides.</summary>
+    Even,
+    /// <summary>The weekly window is above its pace line: the even sum, halved.</summary>
+    WeekLine,
+    /// <summary>The five-hour window is inside its reserve: 0.</summary>
+    Reserve,
+    /// <summary>The weekly window is inside its reserve: 0.</summary>
+    WeekReserve,
+    /// <summary>A hold from outside (the usage watch): 0.</summary>
+    Held,
+}
+
+/// <summary>What the pace is computed from that Petre sets (AppState).</summary>
+/// <param name="On">Pace sessions to the usage limit (on by default).</param>
+/// <param name="Max">The ceiling, AppState.ClaudeMaxSessionsInEffect.</param>
+/// <param name="Reserve">Points of the five-hour window kept for Petre.</param>
+/// <param name="WeekReserve">Points of the week kept for Petre.</param>
+public sealed record PaceSettings(bool On, int Max, int Reserve, int WeekReserve);
+
+/// <summary>Everything one computation of the pace reads.</summary>
+/// <param name="SetAside">Points kept out of `left` for keep-warm calls (0 until keep-warm is built).</param>
+/// <param name="Hold">A hold from outside, with its reason in words; none, no hold.</param>
+public sealed record PaceInput(DateTimeOffset Now, UsageReading? Reading, UsageEstimate? Estimate, PaceSettings Settings,
+    double SetAside, Maybe<string> Hold);
+
+/// <summary>One decision of the pace, kept by ClaudeSessions until the next poll.</summary>
+/// <param name="Pace">The effective cap: how many sessions Deskbar's own work may keep busy now.</param>
+/// <param name="Max">The ceiling it is under (the setting).</param>
+/// <param name="Why">In words, for `deskbar.cmd usage`, the bar's tooltip and the trace.</param>
+/// <param name="Used">The five-hour window's share used, as the sum took it; null without a reading.</param>
+/// <param name="Left">Points the sum could still spend; null without a reading.</param>
+/// <param name="Hours">Hours the sum spread them over; null without a reading.</param>
+/// <param name="PerBusy">Points an hour one busy session was taken to spend; null without a reading.</param>
+/// <param name="Target">What the sum said before the guards held it.</param>
+/// <param name="ChangedAt">When the pace last changed, for the rise guard.</param>
+/// <param name="RunsOutAt">When the five-hour window would run out at the current burn, if before its reset.</param>
+public sealed record PaceDecision(int Pace, int Max, PaceMode Mode, string Why, double? Used, double? Left, double? Hours,
+    double? PerBusy, int Target, DateTimeOffset At, DateTimeOffset ChangedAt, DateTimeOffset? RunsOutAt)
+{
+    /// <summary>Whether the pace holds Deskbar's work under the setting.</summary>
+    public bool Binds => Pace < Max;
+
+    /// <summary>Whether Deskbar's automatic work stops altogether: the reserve or a hold.</summary>
+    public bool Stops => Pace == 0;
+}
+
+public static class UsagePace
+{
+    /// <summary>The five-hour reserve kept for Petre unless he sets another (section 5).</summary>
+    public const int DefaultReserve = 15;
+
+    /// <summary>The weekly reserve kept for Petre unless he sets another.</summary>
+    public const int DefaultWeekReserve = 10;
+
+    /// <summary>The highest reserve Manage and the pipe accept: anything more would leave Deskbar no window at all.</summary>
+    public const int MaxReserve = 90;
+
+    /// <summary>perBusy until the reckoning has an hour of samples (see the header: one measured line, 12.1).</summary>
+    public const double PerBusyDefault = 10;
+
+    /// <summary>perBusy never goes under this (see the header).</summary>
+    public const double PerBusyFloor = 3;
+
+    /// <summary>`hours` never goes under this: a turn admitted in the last minutes spends into the next window.</summary>
+    public const double MinHours = 0.5;
+
+    /// <summary>The weekly pace line's slack above the elapsed share of the week, in points.</summary>
+    public const double WeekSlack = 10;
+
+    /// <summary>A reading older than this does not raise the pace.</summary>
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(15);
+
+    /// <summary>The pace rises by at most one this often.</summary>
+    public static readonly TimeSpan RiseEvery = TimeSpan.FromMinutes(1);
+
+    static readonly TimeSpan Week = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// The pace now, given the decision before (none after a start): the sum, then the guards (see the header).
+    /// </summary>
+    public static PaceDecision Next(Maybe<PaceDecision> before, PaceInput input)
+    {
+        var target = Target(input);
+        // Off, the fallback and a hold are not paced, so no guard applies: the setting, or 0, at once.
+        if (target.Mode is PaceMode.Off or PaceMode.NoReading or PaceMode.Held)
+            return Changed(before, target with { Target = target.Pace });
+        var stale = input.Reading?.FiveHour is { } five && input.Now - five.ReadAt > StaleAfter;
+        var previous = before.Where(b => b.Mode is not (PaceMode.Off or PaceMode.NoReading)).Map(b => b.Pace);
+        var pace = target.Pace;
+        if (stale) pace = Math.Min(pace, previous.GetValueOrDefault(1));
+        else if (previous.HasValue && pace > previous.Value)
+            pace = input.Now - before.Value.ChangedAt >= RiseEvery ? previous.Value + 1 : previous.Value;
+        var why = pace == target.Pace ? target.Why
+            : stale ? $"{target.Why}; held at {pace} until the meter reads again (its last reading is {(int)(input.Now - input.Reading!.FiveHour!.ReadAt).TotalMinutes} min old)"
+            : $"{target.Why}; rising to it by one a minute";
+        return Changed(before, target with { Pace = pace, Target = target.Pace, Why = why });
+    }
+
+    // The decision with ChangedAt carried over from the one before while the pace stays the same.
+    static PaceDecision Changed(Maybe<PaceDecision> before, PaceDecision next) =>
+        before.HasValue && before.Value.Pace == next.Pace ? next with { ChangedAt = before.Value.ChangedAt } : next;
+
+    /// <summary>What the sum says, before the guards (see the header). ChangedAt is <c>At</c>.</summary>
+    public static PaceDecision Target(PaceInput input)
+    {
+        var (now, settings) = (input.Now, input.Settings);
+        var max = Math.Max(1, settings.Max);
+        PaceDecision Decide(int pace, PaceMode mode, string why, double? used = null, double? left = null, double? hours = null,
+            double? perBusy = null, DateTimeOffset? runsOut = null) =>
+            new(pace, max, mode, why, used, left, hours, perBusy, pace, now, now, runsOut);
+
+        if (input.Hold is { HasValue: true } hold) return Decide(0, PaceMode.Held, hold.Value);
+        if (!settings.On) return Decide(max, PaceMode.Off, "pacing is off, so the cap is the setting");
+        if (input.Reading?.FiveHour is not { } five)
+            return Decide(max, PaceMode.NoReading, "no usage reading has arrived yet, so the cap is the setting");
+
+        var reset = five.ResetBy(now);
+        var reckoned = input.Estimate is { Percent: { } percent } estimate && estimate.At >= five.ReadAt ? percent : (double?)null;
+        var used = !reset && !five.Allows ? 100
+            : reset ? reckoned ?? 0
+            : reckoned ?? five.Utilization * 100;
+        var hours = reset ? UsageReckoning.Window.TotalHours : Math.Max(MinHours, (five.ResetsAt - now).TotalHours);
+        var perBusy = Math.Max(PerBusyFloor, input.Estimate?.PerBusy ?? PerBusyDefault);
+        var left = 100 - settings.Reserve - input.SetAside - used;
+        var runsOut = input.Estimate?.BurnPerHour is { } burn && burn > 0 && !reset
+            ? now + TimeSpan.FromHours(Math.Max(0, 100 - used) / burn) is var at && at < five.ResetsAt ? at : (DateTimeOffset?)null
+            : null;
+        if (left <= 0)
+            return Decide(0, PaceMode.Reserve,
+                Inv($"the five-hour window is at {used:0}%, inside the {settings.Reserve}% kept for you{(input.SetAside > 0 ? Inv($" and {input.SetAside:0.#}% kept for keep-warm") : "")}"),
+                used, left, hours, perBusy, runsOut);
+
+        var afford = left / (perBusy * hours);
+        var pace = Math.Clamp((int)Math.Round(afford, MidpointRounding.AwayFromZero), 1, max);
+        var why = Inv($"{left:0} points left over {hours:0.0} h at {perBusy:0.0} points an hour a session affords {afford:0.0} sessions");
+
+        // The week's pace line, only while its reading still holds.
+        if (input.Reading.SevenDay is { } week && !week.ResetBy(now))
+        {
+            var weekUsed = week.Allows ? week.Utilization * 100 : 100;
+            if (weekUsed >= 100 - settings.WeekReserve)
+                return Decide(0, PaceMode.WeekReserve, Inv($"the week is at {weekUsed:0}%, inside the {settings.WeekReserve}% kept for you"),
+                    used, left, hours, perBusy, runsOut);
+            var elapsed = Math.Clamp((now - (week.ResetsAt - Week)) / Week, 0, 1) * 100;
+            if (weekUsed > elapsed + WeekSlack)
+                return Decide(Math.Max(1, pace / 2), PaceMode.WeekLine,
+                    Inv($"{why}, halved because the week is at {weekUsed:0}% with {elapsed:0}% of it gone"), used, left, hours, perBusy, runsOut);
+        }
+        return Decide(pace, PaceMode.Even, why, used, left, hours, perBusy, runsOut);
+    }
+
+    // --- words ---------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// What a queued start's or resume's status line says after "Waits to start: " while the pace, not the setting, holds
+    /// it (section 7): "usage pace". The plain cap keeps its own words.
+    /// </summary>
+    public const string QueuedReason = "usage pace";
+
+    /// <summary>
+    /// The bar's usage line with the pace in it (section 7): " · pace 3 of 5" after the reset time, and " · 4 wait" while
+    /// the pace holds work back, the tooltip told why. Unchanged while pacing is off or has no reading.
+    /// </summary>
+    public static UsageLine WithPace(UsageLine line, PaceDecision decision, int waiting, TimeZoneInfo zone)
+    {
+        if (decision.Mode is PaceMode.Off or PaceMode.NoReading) return line;
+        var wait = decision.Binds && waiting > 0 ? $" · {waiting} wait" : "";
+        var outAt = decision.RunsOutAt is { } at
+            ? $" At this rate the window runs out at {TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}, before its reset."
+            : "";
+        return line with
+        {
+            Rest = $"{line.Rest} · pace {decision.Pace} of {decision.Max}{wait}",
+            Tip = $"{line.Tip}\nPace: {decision.Pace} of {decision.Max} sessions for Deskbar's own work, because {decision.Why}.{outAt}"
+                + (waiting > 0 ? $"\n{waiting} {(waiting == 1 ? "start or resume waits" : "starts and resumes wait")} for a slot." : ""),
+        };
+    }
+
+    /// <summary>`deskbar.cmd usage`'s line for the pace.</summary>
+    public static string Summary(PaceDecision decision) => $"pace {decision.Pace} of {decision.Max}: {decision.Why}";
+
+    /// <summary>The trace's line when the pace changes.</summary>
+    public static string TraceLine(PaceDecision decision) =>
+        Inv($"usage pace: {decision.Pace} of {decision.Max} ({decision.Mode}, sum {decision.Target}): {decision.Why}");
+
+    static string Inv(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}

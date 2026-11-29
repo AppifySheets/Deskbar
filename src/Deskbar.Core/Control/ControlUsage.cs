@@ -425,7 +425,18 @@ public static class ControlUsage
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"
                 + "      sessions run or wait; it counts every use of the account, claude.ai and other computers included.\n"
                 + "      Between readings it is reckoned from this computer's transcripts: the estimate now, the dollars a\n"
-                + "      point it was reckoned at, and how fast the window is being spent"),
+                + "      point it was reckoned at, and how fast the window is being spent. Then the pace: how many sessions\n"
+                + "      Deskbar's own work may keep busy now so the window lasts until it resets, and why"),
+            new("usage-pace", "on|off",
+                "Manage's \"Pace sessions to the usage limit\": Deskbar's own resumes, starts and messages are held to what\n"
+                + "      the five-hour window can afford until it resets, under claude-max-sessions (on by default). Your own\n"
+                + "      clicks, comments and messages to the manager are never held"),
+            new("usage-reserve", "[<percent>]",
+                "the share of the five-hour window Deskbar's own work never spends, kept for you; 15 until set, 0 to 90.\n"
+                + "      Without a percent it says what is set"),
+            new("usage-reserve-week", "[<percent>]",
+                "the share of the week Deskbar's own work never spends, kept for you; 10 until set, 0 to 90. Without a\n"
+                + "      percent it says what is set"),
             new("usage", "investigate [<note>]",
                 "look into the last half hour's token use: Deskbar adds a task in the Deskbar workspace with a digest of\n"
                 + "      who spent what, and starts its usage investigator on it, which says whether it was waste and, if so,\n"

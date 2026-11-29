@@ -39,7 +39,7 @@ sealed class RecurringRunner(
     Func<bool> enabled,
     Func<TaskItem, bool> running,
     Func<string, bool> folderExists,
-    Func<TaskItem, string, Maybe<string>, Action<string>, Result> start,
+    Func<TaskItem, string, Maybe<string>, Action<string>, bool, Result> start,
     Action<string>? trace = null)
 {
     /// <summary>
@@ -47,6 +47,11 @@ sealed class RecurringRunner(
     /// session joins on its first turn (measured: well under a minute), so five minutes is room, not a guess at the edge.
     /// </summary>
     public static readonly TimeSpan StartingFor = TimeSpan.FromMinutes(5);
+
+    // The tasks whose next run Petre asked for himself (RunNow with byUser: his comment, "Wake now"), taken by Start, so
+    // that run starts uncapped like his other acts (usage pacing step 3, section 4). The run is started within the same
+    // call (RunNow runs RunDue) and the entry is removed as soon as RunDue returns.
+    ImmutableHashSet<Guid> asked = ImmutableHashSet<Guid>.Empty;
 
     // The starts in flight: task id to when its start was sent, by TaskService's clock.
     ImmutableDictionary<Guid, DateTimeOffset> starting = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
@@ -64,14 +69,20 @@ sealed class RecurringRunner(
     /// RunDue starts it, under every rule a scheduled occurrence goes through. A task whose run is already starting, or
     /// whose session is listed, gets nothing more: the starting run reads the thread when it joins, the comment included.
     /// </summary>
-    public Result RunNow(Guid id)
+    /// <param name="byUser">Petre asked for it himself (his comment, "Wake now"): the run starts uncapped.</param>
+    public Result RunNow(Guid id, bool byUser = false)
     {
         if (!enabled()) return Result.Failure(ClaudeTaskActions.FeatureOff);
         Forget();
         return tasks.Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task {id}")
             .Bind(task => Busy(task)
                 ? Result.Success().Tap(() => trace?.Invoke($"recurring: {id} not started again, a run of it is starting or running"))
-                : tasks.Wake(id).Tap(RunDue));
+                : tasks.Wake(id).Tap(() =>
+                {
+                    if (byUser) asked = asked.Add(id);
+                    RunDue();
+                    asked = asked.Remove(id);
+                }));
     }
 
     // A session of the task is listed, or its start is in flight (see the header).
@@ -115,7 +126,7 @@ sealed class RecurringRunner(
             {
                 starting = starting.SetItem(id, tasks.Now);
                 trace?.Invoke($"recurring: starting a run of {id} in {repeat.Folder} on {repeat.Model}");
-                start(task, repeat.Folder, Maybe.From(repeat.Model), error => Failed(id, repeat.Folder, error))
+                start(task, repeat.Folder, Maybe.From(repeat.Model), error => Failed(id, repeat.Folder, error), asked.Contains(id))
                     .TapError(error => Failed(id, repeat.Folder, error));
             })
             .TapError(e => trace?.Invoke($"recurring: {id} not started: {e}"));

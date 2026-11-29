@@ -409,6 +409,26 @@ public sealed record AppState(
     // state.json that predates it, which is every signal at its default, so no migration. Read with UsageAlarm.Threshold.
     public IReadOnlyDictionary<string, double?>? UsageAlarm { get; init; }
 
+    // THE PACE (step 3 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md, UsagePace): under ClaudeMaxSessions,
+    // Deskbar's own work is capped to what the five-hour window can afford until it resets, with room kept for Petre.
+    // Stored as "off" so every state.json that predates it reads as on, the design's default. What Manage's "Pace sessions
+    // to the usage limit" box and `usage-pace on|off` set.
+    public bool UsagePaceOff { get; init; }
+
+    // The share of the five-hour window and of the week Deskbar's own work never spends (UsagePace, section 5 of the
+    // design). Null means the default (15 and 10); 0 is a real choice, no reserve. What Manage's two boxes and
+    // `usage-reserve <percent>` and `usage-reserve-week <percent>` set.
+    public int? UsageReserve { get; init; }
+    public int? UsageReserveWeek { get; init; }
+
+    // The reserves in force. Not stored.
+    [JsonIgnore] public int UsageReserveInEffect => UsageReserve ?? Tasks.UsagePace.DefaultReserve;
+    [JsonIgnore] public int UsageReserveWeekInEffect => UsageReserveWeek ?? Tasks.UsagePace.DefaultWeekReserve;
+
+    // What the pace reads of the settings. Not stored.
+    [JsonIgnore] public Tasks.PaceSettings PaceSettings =>
+        new(!UsagePaceOff, ClaudeMaxSessionsInEffect, UsageReserveInEffect, UsageReserveWeekInEffect);
+
     // What a start passes to `--model`. Not stored.
     [JsonIgnore] public string ClaudeTaskModelInEffect =>
         string.IsNullOrWhiteSpace(ClaudeTaskModel) ? Tasks.ClaudeStart.DefaultModel : ClaudeTaskModel;

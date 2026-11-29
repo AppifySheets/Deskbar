@@ -23,6 +23,16 @@ namespace Deskbar.App;
 //      FreshRun: a recurring task between runs with no session listed starts a run now (startRun, RecurringRunner.RunNow;
 //      task 0b78269e, spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md), even one that never had a session.
 //
+// HELD FOR A SLOT (usage pacing step 3, section 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md). A message
+// Deskbar wrote (anything not ByUser: a watch nudge, deploy check or notice, the manager's comment, a set-aside question to
+// write afresh) that would START A TURN needs a free slot under the pace, as a resume does. Without one it waits HERE, in
+// `held`, and goes when a slot frees (Released, on every list, in the keeper's order), through the same queue as
+// everything else. It no longer goes into the inbox: an idle session with a live waiter reads its inbox at once and
+// starts a turn, so the inbox was never a hold, and the pace would not have been a brake. A message for a busy session
+// still goes into its inbox (its turn is already counted, and it reads it at its Stop), and so does one for a session
+// held by the usage limit (A5: the keeper's resume after the reset reads it). The stalled ask is not held: its task goes
+// straight back to Petre instead (Delivery.HandBackAtCap). Held messages live in memory only; closing Deskbar drops them.
+//
 // A plain note (no session ever) is skipped without a word: Petre commenting on his own note is not asking Claude.
 // The message is SessionBriefing.Commented, with pasted pictures' paths made absolute (TaskService.ExpandImages).
 sealed class CommentWaker : IDisposable
@@ -38,14 +48,17 @@ sealed class CommentWaker : IDisposable
     readonly Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith;
     readonly Func<string, Task<Result>> stop;
     readonly Action<string>? trace;
-    readonly Func<Guid, Result>? startRun;
+    // The task's id, and whether the user asked for the run himself (his comment), which starts it uncapped.
+    readonly Func<Guid, bool, Result>? startRun;
     // Whether a comment's opening skill is one the task's sessions have (task 29bdd158); none, no comment asks for a skill.
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
     // Whether a session is stopped on a usage limit that has not reset (ClaudeSessions.HeldByLimit; A5 of the limit-resume
     // fix). None, no session is.
     readonly Func<TaskSession, bool> heldByLimit;
-    // Whether the cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). None, never.
-    readonly Func<bool> atCap;
+    // How many more of Deskbar's own starts or wakes may go now under the pace (ClaudeSessions.FreeSlotsNow; C3 of the
+    // limit-resume fix, usage pacing step 3). None, always one: nothing is held.
+    readonly Func<int> freeSlots;
+    bool AtCap() => freeSlots() <= 0;
     // Tells the cap a session's waiter is about to wake it (ClaudeSessions.NoteWoken). None, nothing is told.
     readonly Action<string> woke;
     // Whether Deskbar last resumed a session with --chrome (ClaudeSessions.RunsWithChrome; task 3c321bab). None, never.
@@ -81,8 +94,8 @@ sealed class CommentWaker : IDisposable
     // skill). Without one, for any other skill, or when the ask fails, the comment goes as plain words, as it always did.
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
-        Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
-        Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null,
+        Action<string>? trace = null, Func<Guid, bool, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
+        Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null)
     {
         this.recordWake = recordWake ?? (_ => { });
@@ -90,7 +103,7 @@ sealed class CommentWaker : IDisposable
         this.woke = woke ?? (_ => { });
         this.compactFirst = compactFirst ?? (_ => false);
         this.heldByLimit = heldByLimit ?? (_ => false);
-        this.atCap = atCap ?? (() => false);
+        this.freeSlots = freeSlots ?? (() => 1);
         this.tasks = tasks;
         this.live = live;
         this.hasTranscript = hasTranscript;
@@ -137,6 +150,8 @@ sealed class CommentWaker : IDisposable
             Unsent = "No session of this task could be reached to ask whether it waits on you, so it came to you.",
             Reason = WakeReason.StallAsk,
             Undelivered = () => tasks.NudgeUndelivered(taskId),
+            // Usage pacing step 3: with no free slot its session cannot answer, so the task goes to Petre at once.
+            HandBackAtCap = true,
         });
         // A SET-ASIDE QUESTION WRITTEN AFRESH (task 0cac3082) rides them too: a session whose turn ended with its question
         // still set aside is asked to look at the facts and ask again (SessionBriefing.Regenerate) instead of having the old
@@ -150,6 +165,7 @@ sealed class CommentWaker : IDisposable
             // Dropped when it is no longer due (TaskService.IsRegenerating): the grace already put the old question back,
             // or the session asked or answered meanwhile, while this waited behind another delivery.
             StillDue = () => tasks.IsRegenerating(taskId),
+            HeldOnce = "regenerate",
         });
         // A DEPLOY ANOTHER TASK REPORTED (task 43765c61, DeployNotices) rides them too: the session of a task whose merged
         // pull request may be in that deploy is asked to check and report it (SessionBriefing.DeployNotice). Deskbar
@@ -171,6 +187,8 @@ sealed class CommentWaker : IDisposable
             Quiet = true,
             // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
             Reason = nudge.Reason,
+            // The same news held twice for one task is delivered once.
+            HeldOnce = "watch:" + nudge.Text,
             // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
             // another delivery. A nudge reaching a finished task resumes its session for nothing.
             StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && t.Status != Deskbar.Core.Tasks.TaskStatus.Done),
@@ -185,6 +203,8 @@ sealed class CommentWaker : IDisposable
             Quiet = true,
             Reason = WakeReason.DeployCheck,
             StillDue = () => tasks.StillWaitsOnDeployCheck(taskId),
+            // It comes back on a schedule: one held for a task is enough.
+            HeldOnce = "deploy-check",
             // Review finding: a terminal or VS Code session whose waiter has lapsed only gets the inbox, nobody reads it
             // until the user types there, and every slot would add one more identical check (up to 12 a day). Skipped
             // instead; the next slot tries again, and the user sees the question meanwhile.
@@ -193,8 +213,10 @@ sealed class CommentWaker : IDisposable
         // A STRANDED COMMENT'S RETRY (task 777a8519, Strand below) rides them too, once its session can take it: every list
         // ClaudeSessions reads is looked at, and the retries join the same one-at-a-time queue.
         var retries = live.SelectMany(Retry);
+        // Deskbar's own messages held for a slot go as slots free (usage pacing step 3, Released), on every list.
+        var released = live.SelectMany(Released);
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
-            .Merge(retries)
+            .Merge(retries).Merge(released)
             .Where(_ => enabled())
             .Select(delivery => live.Take(1).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
                 // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is traced,
@@ -235,6 +257,13 @@ sealed class CommentWaker : IDisposable
         // Retrying: set on a stranded comment's retry (Unstranded, task 777a8519), what Strand remembered, so a retry that
         // fails again keeps its first moment and counts one more attempt instead of starting over.
         public Stranded? Retrying { get; init; }
+        // HandBackAtCap: with no free slot, Undelivered runs at once instead of the message being held (the stalled ask).
+        public bool HandBackAtCap { get; init; }
+        // HeldOnce: a key for messages that say the same thing each time; while one with the same key waits for a slot on
+        // the same task, another is not held beside it. Null: every one is held.
+        public string? HeldOnce { get; init; }
+        // HeldAs: the place in the held queue of a message released and held again, so it keeps its turn.
+        public long? HeldAs { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
         // Required, so a new kind of delivery cannot forget to say why it wakes a session.
         public required WakeReason Reason { get; init; }
@@ -270,9 +299,21 @@ sealed class CommentWaker : IDisposable
         // A5 of the limit-resume fix (2026-11-28): a message of Deskbar's for a session stopped on a usage limit that has not
         // reset goes to its inbox, never through a stop and resume, which only hit the limit again and wrote "Resumed..." and
         // "Stopped on the usage limit" on the task every time. The keeper's resume after the reset reads it at its first Stop.
-        // C3: the same while the cap on running task sessions is reached; the session reads it once it next runs.
-        bool ToInbox(TaskSession session) => !delivery.ByUser && (heldByLimit(session) || atCap());
-        switch (Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed))
+        // C3 put Deskbar's messages in the inbox at the cap too; since usage pacing step 3 they wait for a slot here
+        // instead (HELD FOR A SLOT in the header), below, once the plan says whether the message would start a turn.
+        bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
+        var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed);
+        if (!delivery.ByUser && AtCap() && StartsTurn(plan, listed, Lapsed))
+        {
+            if (delivery.HandBackAtCap)
+            {
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, no free slot, so the task goes to you");
+                delivery.Undelivered?.Invoke();
+            }
+            else Hold(delivery);
+            return System.Reactive.Unit.Default;
+        }
+        switch (plan)
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");
@@ -331,7 +372,7 @@ sealed class CommentWaker : IDisposable
             case WakePlan.FreshRun:
                 // A stranded comment's retry carries words taken out of an inbox: they go back there (Unstranded).
                 if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
-                (startRun?.Invoke(taskId) ?? Result.Failure("Deskbar cannot start runs yet"))
+                (startRun?.Invoke(taskId, delivery.ByUser) ?? Result.Failure("Deskbar cannot start runs yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a run of the recurring task"))
                     .TapError(e => tasks.Note(taskId, $"No run was started for {delivery.What} between runs: {e}"));
                 break;
@@ -440,10 +481,58 @@ sealed class CommentWaker : IDisposable
             .ToImmutableDictionary();
         var due = stranded
             .Where(pair => listed.Any(agent => agent.SessionId == pair.Key && agent is { HasProcess: true, Busy: false }))
-            .Where(pair => pair.Value.ByUser || (!atCap() && !HeldByLimit(pair.Value.TaskId, pair.Key)))
+            .Where(pair => pair.Value.ByUser || (!AtCap() && !HeldByLimit(pair.Value.TaskId, pair.Key)))
             .ToList();
         stranded = stranded.RemoveRange(due.Select(pair => pair.Key));
         return due.Select(pair => Unstranded(pair.Key, pair.Value));
+    }
+
+    // --- held for a slot (usage pacing step 3; HELD FOR A SLOT in the header) ------------------------------------------
+
+    // Whether delivering by this plan would start a turn now: a resume (with or without a stop first), or the inbox of a
+    // listed idle session whose waiter is alive, which reads it at once. A busy session's inbox is read at its Stop, inside
+    // a turn already counted; a lapsed or dead inbox starts nothing; a fresh run of a recurring task goes through the
+    // capped start, which holds it there.
+    static bool StartsTurn(WakePlan plan, IReadOnlyCollection<ClaudeAgent> listed, Func<string, bool> lapsed) =>
+        plan switch
+        {
+            WakePlan.Resume or WakePlan.StopThenResume => true,
+            WakePlan.Inbox(var sessionId) => !lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false }),
+            _ => false,
+        };
+
+    // Deskbar's messages waiting for a slot, each with its place in line. UI thread only.
+    ImmutableList<Delivery> held = ImmutableList<Delivery>.Empty;
+    long heldSequence;
+
+    /// <summary>How many of Deskbar's own messages wait here for a slot (the bar's "4 wait", ClaudeSessions.Waiting).</summary>
+    public int HeldCount => held.Count;
+
+    void Hold(Delivery delivery)
+    {
+        if (delivery.HeldOnce is { } key && held.Any(h => h.TaskId == delivery.TaskId && h.HeldOnce == key))
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} not held again, the same one waits for a slot");
+            return;
+        }
+        held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
+        trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
+    }
+
+    // Every list: held messages whose task is closed or gone are dropped, and as many as there are free slots go back into
+    // the one queue, in the keeper's order (SessionKeeper.QueueOrder: waiting on you, in progress, backlog; important
+    // first), oldest first within that. One that finds no slot when its turn comes (another took it) is held again in its
+    // old place.
+    IEnumerable<Delivery> Released(IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        held = held.Where(h => tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToImmutableList();
+        var free = freeSlots();
+        if (held.IsEmpty || free <= 0) return [];
+        var going = SessionKeeper.QueueOrder(held.OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
+            .Take(free).ToList();
+        held = held.RemoveRange(going);
+        going.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, a slot is free"));
+        return going;
     }
 
     bool HeldByLimit(Guid taskId, string sessionId) =>

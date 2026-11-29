@@ -1016,17 +1016,42 @@ public sealed partial class RemoteControl
         };
     }
 
+    // The pace's settings (usage pacing step 3; AppState.UsagePaceOff, UsageReserve, UsageReserveWeek), the remote twins
+    // of Manage's "Pace sessions to the usage limit" box and its two reserve boxes. Without a percent a reserve command
+    // says what is set; a word that is no whole number is refused with the usage line.
+    ControlReply UsagePaceSetting(string onOff) =>
+        onOff.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(Result.Success().Tap(() => manager.SetUsagePace(true)), DescribeUsagePace),
+            "off" or "false" or "no" => Reply(Result.Success().Tap(() => manager.SetUsagePace(false)), DescribeUsagePace),
+            _ => ControlReply.Fail(ControlUsage.LineFor("usage-pace")),
+        };
+
+    ControlReply UsageReserve(string percent, bool week) =>
+        int.TryParse(percent.TrimEnd('%'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? Reply(week ? manager.SetUsageReserveWeek(n) : manager.SetUsageReserve(n), DescribeUsagePace)
+            : ControlReply.Fail(ControlUsage.LineFor(week ? "usage-reserve-week" : "usage-reserve"));
+
+    object DescribeUsagePace() => new
+    {
+        usagePace = manager.State.UsagePaceOff ? "off" : "on",
+        reserve = manager.State.UsageReserveInEffect,
+        reserveWeek = manager.State.UsageReserveWeekInEffect,
+    };
+
     // `usage` (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md): the usage meter's last reading as
     // state.json keeps it (AppState.Usage, UsageMeter), never a new request; ClaudeSessions reads the meter on its own
     // schedule (UsageMeter.Due). The summary is the bar's usage line in words with the reading's age; each window then
     // in full, null while it was never read. Step 2 adds the dead reckoning (UsageReckoning): the estimated share now, the
     // rate (dollars without cache reads a point) and where it came from, the burn and perBusy, in a line of words and in
-    // full; null before the first sum. The pace joins it in step 3.
+    // full; null before the first sum. Step 3 adds the pace (UsagePace): the effective cap, the ceiling, why in words, the
+    // sum's parts and how much of Deskbar's own work waits for a slot; null while ClaudeSessions is not running.
     ControlReply Usage()
     {
         var now = DateTimeOffset.Now;
         var reading = manager.State.Usage;
         var estimate = usageEstimate?.Invoke();
+        var paced = usagePace?.Invoke();
         static double? Round(double? value) => value is { } v ? Math.Round(v, 1) : null;
         object? Window(Tasks.UsageWindow? window) => window is null ? null : new
         {
@@ -1042,6 +1067,23 @@ public sealed partial class RemoteControl
             fiveHour = Window(reading?.FiveHour),
             week = Window(reading?.SevenDay),
             reckoning = estimate is null ? null : Tasks.UsageReckoning.Summary(estimate, now),
+            pace = paced is not { } p ? null : Tasks.UsagePace.Summary(p.Pace),
+            paced = paced is not { } q ? null : new
+            {
+                pace = q.Pace.Pace,
+                max = q.Pace.Max,
+                mode = q.Pace.Mode.ToString(),
+                sum = q.Pace.Target,
+                used = Round(q.Pace.Used),
+                left = Round(q.Pace.Left),
+                hours = Round(q.Pace.Hours),
+                perBusy = Round(q.Pace.PerBusy),
+                waiting = q.Waiting,
+                runsOutAt = q.Pace.RunsOutAt?.ToLocalTime(),
+                on = !manager.State.UsagePaceOff,
+                reserve = manager.State.UsageReserveInEffect,
+                reserveWeek = manager.State.UsageReserveWeekInEffect,
+            },
             estimate = estimate is null ? null : new
             {
                 percent = Round(estimate.Percent),

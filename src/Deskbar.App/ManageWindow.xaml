@@ -120,6 +120,21 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="While a task asks you something, or its work waits behind the cap, its session gets one tiny turn about every 50 minutes, so your answer does not reload the whole conversation. At most 5% of a five-hour window, none past 97%."/>
+
+                        <!-- The pace (usage pacing step 3, AppState.UsagePaceOff, UsagePace): under the cap above, Deskbar's
+                             own work is held to what the five-hour window can afford until it resets, and the two reserves
+                             are never spent by it. On by default. The reserves apply with their button, like the cap. -->
+                        <CheckBox x:Name="UsagePaceBox" Margin="40,6,0,0" Checked="OnUsagePaceToggled" Unchecked="OnUsagePaceToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Pace sessions to the usage limit, so the five-hour window lasts until it resets"/>
+                        </CheckBox>
+                        <StackPanel Orientation="Horizontal" Margin="60,4,0,0">
+                            <TextBlock Text="Keep" VerticalAlignment="Center"/>
+                            <TextBox x:Name="UsageReserveBox" Width="40" Margin="8,0,0,0"/>
+                            <TextBlock Text="% of the five-hour window and" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="UsageReserveWeekBox" Width="40" Margin="8,0,0,0"/>
+                            <TextBlock Text="% of the week for your own work" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyUsageReserves"/>
+                        </StackPanel>
                         <!-- Why Claude Code's list of sessions cannot be read (Ruling 20; ClaudeSessions.ListProblem):
                              `claude` missing from the PATH, or a read that failed or could not be parsed. Then nothing is
                              resumed or adopted, and without this line nothing in Deskbar would say so. Hidden while the

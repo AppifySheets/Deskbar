@@ -76,14 +76,14 @@ public sealed class CommentWakerTests : IDisposable
             stopped.Add(shortId);
             return Task.FromResult(Result.Success());
         },
-        startRun: id =>
+        startRun: (id, _) =>
         {
             runs.Add(id);
             return Result.Success();
         },
         knowsSkill: (task, skill) => Task.FromResult(task.Sessions.Any(session => knownSkills.Contains((session.Folder, skill)))),
         heldByLimit: session => heldByLimit.Contains(session.Id),
-        atCap: () => atCap,
+        freeSlots: () => atCap ? 0 : 1,
         woke: wokenAt.Add,
         runsWithChrome: withChrome.Contains,
         compactFirst: session => compactFirst.Contains(session.Id),
@@ -188,15 +188,13 @@ public sealed class CommentWakerTests : IDisposable
     bool atCap;
     readonly List<string> wokenAt = [];
 
-    // C3 and the review of the fix: at the cap a message Deskbar wrote for a session that does not run goes to its inbox,
-    // and the session's orphaned waiter is retired first, so the message stays for its next run instead of being claimed
-    // by a waiter nobody listens to. The user's own comment still resumes it.
+    // Usage pacing step 3 (section 4): at the cap a message Deskbar wrote for a session that does not run waits in the
+    // waker, not in an inbox nothing reads, and goes by a resume once a slot frees. The user's own comment is not held.
     [Fact]
-    public void At_the_cap_deskbars_message_for_a_dead_session_waits_in_its_inbox_with_its_waiter_retired()
+    public void At_the_cap_deskbars_message_for_a_dead_session_waits_for_a_slot_then_resumes_it()
     {
         var id = ClaudeTask("aaaaaaaa-1");
         inbox.Register("aaaaaaaa-1");
-        Assert.False(inbox.Lapsed("aaaaaaaa-1"));
         atCap = true;
         live.OnNext([]);
         using var waker = Waker();
@@ -204,11 +202,59 @@ public sealed class CommentWakerTests : IDisposable
         tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
 
         Assert.Empty(resumed);
-        Assert.True(inbox.Lapsed("aaaaaaaa-1"));
-        Assert.Contains("your merge's runs finished", InboxText("aaaaaaaa-1"));
+        Assert.Equal(1, waker.HeldCount);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
 
         tasks.Comment(id, Maybe<string>.None, "my own words");
         Assert.Contains("my own words", Assert.Single(resumed).Message);
+
+        atCap = false;
+        live.OnNext([]);
+        Assert.Equal(0, waker.HeldCount);
+        Assert.Contains("your merge's runs finished", resumed[1].Message);
+    }
+
+    // THE LEAK THIS CLOSES (usage pacing step 3): an idle session with a live waiter reads its inbox at once and starts a
+    // turn, so at the cap Deskbar's message waits in the waker instead, and the same news is held once. Once a slot frees
+    // it goes into the inbox as before and counts as a wake.
+    [Fact]
+    public void At_the_cap_deskbars_message_for_an_idle_session_with_a_live_waiter_is_held_not_handed_over()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+        Assert.Empty(wokenAt);
+        Assert.Equal(1, waker.HeldCount);
+
+        atCap = false;
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
+        Assert.Equal(["aaaaaaaa-1"], wokenAt);
+        Assert.Equal(0, waker.HeldCount);
+    }
+
+    // A busy session reads its inbox at its Stop, inside a turn already counted: at the cap the message still goes there.
+    [Fact]
+    public void At_the_cap_deskbars_message_for_a_busy_session_goes_into_its_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true }]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
+        Assert.Equal(0, waker.HeldCount);
     }
 
     // 2026-11-29, 13:50: a deploy check at the cap went into the inbox of a session that did not run, its waiter retired,

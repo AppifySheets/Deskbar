@@ -177,14 +177,25 @@ public sealed class ClaudeTaskActions : IDisposable
     /// unless `task go` through the pipe asked (pipe-go).
     /// </param>
     public Result Go(TaskItem task, WakeReason reason = WakeReason.UserOpen) =>
-        SwitchTo(task).Tap(() => TaskViews.SessionToGoTo(task).Tap(session => Open(task, session, reason)));
+        TaskViews.SessionToGoTo(task).Map(session => Held(session, reason)).GetValueOrDefault(Result.Success())
+            .Bind(() => SwitchTo(task))
+            .Tap(() => TaskViews.SessionToGoTo(task).Tap(session => Open(task, session, reason)));
 
     /// <summary>The thread's Open on one session and `task open-session`: what going to that session does.</summary>
     /// <param name="reason">As <see cref="Go"/>'s: pipe-go for `task open-session`.</param>
     public Result OpenSession(TaskItem task, string sessionId, WakeReason reason = WakeReason.UserOpen) =>
         task.Sessions.TryFirst(s => s.Id == sessionId)
             .ToResult($"The task has no session {sessionId}")
-            .Bind(session => SwitchTo(task).Tap(() => Open(task, session, reason)));
+            .Bind(session => Held(session, reason).Bind(() => SwitchTo(task)).Tap(() => Open(task, session, reason)));
+
+    // THE USAGE PACE HOLDS THE PIPE'S RESUMES (usage pacing step 3, section 4; ClaudeSessions.ResumeHeld): `task go` and
+    // `task open-session` sent by a session or the manager that would resume a session not listed are refused while no
+    // slot is free, before anything moves, so the pipe's reply tells the caller. A listed session is only shown, which
+    // costs nothing, and Petre's own clicks (UserOpen) are never held.
+    Result Held(TaskSession session, WakeReason reason) =>
+        Latest is { HasValue: true } listed && !listed.Value.Any(a => a.SessionId == session.Id) && seams.TranscriptExists(session)
+            ? seams.ResumeHeld(reason).Match(held => Result.Failure(held), () => Result.Success())
+            : Result.Success();
 
     Result SwitchTo(TaskItem task) => task.WorkspaceId.HasValue ? manager.Switch(task.WorkspaceId.Value) : Result.Success();
 
@@ -1124,6 +1135,12 @@ public sealed record ClaudeTaskSeams(
     /// (Deskbar task 50b61120). Refused by default, so a test that does not hand one in never writes the real file.
     /// </summary>
     public Func<string, Result> TrustFolder { get; init; } = _ => Result.Failure("No way to trust a folder");
+
+    /// <summary>
+    /// Why a resume for this reason waits for the usage pace now (ClaudeSessions.ResumeHeld, usage pacing step 3), or none.
+    /// Never held by default, so a test that does not hand one in resumes as before.
+    /// </summary>
+    public Func<WakeReason, Maybe<string>> ResumeHeld { get; init; } = _ => Maybe<string>.None;
 
     /// <summary>
     /// Where the trust write runs: the task pool in the app, so the menu click does not wait on the file. The tests hand

@@ -84,10 +84,12 @@ public static class StalledTasks
     /// the limit, each refused resume wrote two lines on the task, and those lines restarted the clock for the next ask.
     /// </param>
     /// <param name="holdAsks">
-    /// The cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). No ask is sent and
-    /// no task is handed back this poll: an ask now could only wait in a dead session's inbox, nobody would answer it, and
-    /// the task would come to the user five minutes later for no reason of its own. Asks already standing keep standing,
-    /// and the next poll under the cap decides as usual.
+    /// The cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix), which under the usage
+    /// pace (UsagePace, step 3 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md, section 4) can hold for hours.
+    /// No ask is sent: its session could not get a slot to answer it. A task quiet for After is handed straight back to
+    /// Petre instead, which costs nothing, rather than waiting unseen for a slot. An ask already standing is handed back
+    /// after its Answer as usual. Until step 3 nothing was handed back at the cap either, which was right while the cap
+    /// only held for a poll or two.
     /// </param>
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
@@ -137,12 +139,16 @@ public static class StalledTasks
             .Where(t => asked.TryGetValue(t.Id, out var at) && LastWord(t) <= at)
             .ToImmutableDictionary(t => t.Id, t => asked[t.Id]);
 
+        // The quiet tasks with no ask standing: asked, or at the cap handed straight back (see holdAsks).
+        var quiet = claudes
+            .Where(t => !standing.ContainsKey(t.Id) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - QuietSince(t) >= After)
+            .Select(t => t.Id).ToArray();
         var handBack = claudes
-            .Where(t => !holdAsks && standing.TryGetValue(t.Id, out var at) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - at >= Answer)
-            .Select(t => t.Id).ToArray();
-        var nudge = claudes
-            .Where(t => !holdAsks && !standing.ContainsKey(t.Id) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - QuietSince(t) >= After)
-            .Select(t => t.Id).ToArray();
+            .Where(t => standing.TryGetValue(t.Id, out var at) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - at >= Answer)
+            .Select(t => t.Id)
+            .Concat(holdAsks ? quiet : [])
+            .ToArray();
+        var nudge = holdAsks ? [] : quiet;
         var takeBack = watched
             .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
