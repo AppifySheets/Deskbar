@@ -20,6 +20,10 @@ public sealed class RemoteControlUsageAlarmTests
     // What the fake app half was asked to test.
     readonly List<UsageSignal> tested = [];
 
+    // The fake app half's hold (usage watch section 3): its reason while held, and how often it was let go.
+    Maybe<string> holdReason = Maybe<string>.None;
+    int released;
+
     WorkspaceManager Started()
     {
         var manager = new WorkspaceManager(desktops, monitor, titles, store, ownProcessId: 4242);
@@ -33,6 +37,14 @@ public sealed class RemoteControlUsageAlarmTests
                 {
                     UsageAlarmChecks = () => checks,
                     UsageAlarmTest = signal => { tested.Add(signal); return Result.Success("Task 1234 holds the investigation"); },
+                    UsageHoldReason = () => holdReason,
+                    UsageHoldOff = () =>
+                    {
+                        if (holdReason.HasNoValue) return Result.Failure<string>("Nothing is held");
+                        released++;
+                        holdReason = Maybe<string>.None;
+                        return Result.Success("Let go");
+                    },
                 })
             .Execute(args);
 
@@ -145,5 +157,47 @@ public sealed class RemoteControlUsageAlarmTests
 
         Assert.Contains("usage-alarm test <signal>", usage);
         Assert.Contains("usage-alarm <signal>", usage);
+    }
+
+    // --- usage-hold (section 3) ---
+
+    [Fact]
+    public void Usage_hold_says_not_held_when_nothing_holds()
+    {
+        var reply = Json(Run(Started(), "usage-hold"));
+
+        Assert.StartsWith("not held", reply.GetProperty("usageHold").GetString());
+    }
+
+    [Fact]
+    public void Usage_hold_gives_the_reason_while_held()
+    {
+        holdReason = Maybe.From("the usage alarm holds Deskbar's own work (fast-burn at 10:04: 21.7 points in 15 minutes)");
+
+        var reply = Json(Run(Started(), "usage-hold"));
+
+        Assert.Equal(holdReason.Value, reply.GetProperty("usageHold").GetString());
+    }
+
+    [Fact]
+    public void Usage_hold_off_lets_go_and_is_refused_when_nothing_holds()
+    {
+        holdReason = Maybe.From("held");
+        var manager = Started();
+
+        Assert.Equal("Let go", Json(Run(manager, "usage-hold", "off")).GetProperty("usageHold").GetString());
+        var again = Run(manager, "usage-hold", "off");
+
+        Assert.NotEqual(ControlReply.Ok, again.ExitCode);
+        Assert.Contains("Nothing is held", again.Output);
+        Assert.Equal(1, released);
+    }
+
+    [Fact]
+    public void The_usage_lists_both_hold_forms()
+    {
+        var usage = ControlUsage.LineFor("usage-hold");
+
+        Assert.Equal("usage: deskbar.cmd usage-hold\nusage: deskbar.cmd usage-hold off", usage);
     }
 }

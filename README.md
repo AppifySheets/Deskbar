@@ -910,6 +910,10 @@ one works), and `deskbar.cmd usage` prints that estimate too, with how fast the 
 sums a usage alarm checks six signs of a burst (fast burn, reload storm, runaway session, empty wakes, early limit,
 spent elsewhere) and starts the investigator below when one trips; `deskbar.cmd usage-alarm` shows each sign's value
 and threshold, `usage-alarm <sign> <value>|off|default` changes one, and `usage-alarm test <sign>` trips one by hand.
+When fast burn, reload storm or early limit trips, Deskbar also holds its own work: nothing of its own starts or resumes
+(your starts, your comments and your clicks still do, and nothing running is stopped), the bar's usage line says "held"
+with the reason in its tooltip, and the hold ends 30 minutes after the sign drops back, or now with
+`deskbar.cmd usage-hold off`. `deskbar.cmd usage-hold` says whether it holds and why.
 `deskbar.cmd usage investigate` adds a "Usage alarm" task with a digest of the window and starts a small,
 read-only Sonnet session on it. It either marks the task done with what it found or asks you, with up to three
 choices, and has the manager alert you (with no manager today, the task is marked urgent). Deskbar stops it once its

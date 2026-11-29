@@ -167,6 +167,8 @@ public sealed class UsageInvestigationTests
         Assert.Contains("Bash(C:/State/deskbar.cmd usage alert:*)", args);
         Assert.Contains("Bash(C:/State/deskbar.cmd task ask:*)", args);
         Assert.Contains("Bash(C:/State/deskbar.cmd usage)", args);
+        // The hold (usage watch section 3): read it, and let go of it when the user picks that option.
+        Assert.Contains("Bash(C:/State/deskbar.cmd usage-hold:*)", args);
         Assert.Contains("Bash(claude agents --json)", args);
         Assert.Contains(ManagerSession.PicturesRule(@"C:\Users\u\.claude\projects"), args);
         Assert.Contains("--disallowedTools", args);
@@ -194,6 +196,8 @@ public sealed class UsageInvestigationTests
         Assert.Contains("usage alert - --session <id>", brief);
         Assert.Contains("at most three numbered options", brief);
         Assert.Contains("Never stop, resume or message another session", brief);
+        // Letting go of the hold is an option it may offer and, once chosen, carry out (usage watch section 3).
+        Assert.Contains("C:/State/deskbar.cmd usage-hold off", brief);
     }
 
     [Fact]
