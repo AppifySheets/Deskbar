@@ -123,6 +123,20 @@ public sealed class ManagerActions : IDisposable
     readonly Queue<(string Delivered, ManagerMessage Message)> queuedSends = new();
     readonly SerialDisposable sending = new();
 
+    // THE COLD COMPACTION (task a9ca4329, the rule in Core's ManagerCompaction). `compacting` holds `pending` like a wake,
+    // so a click or a page message during it waits and runs after it (Settled). `lastResume` is when this class last
+    // resumed the manager, for the rule's grace; `compactTried` the last compaction tried, so a failed one is not retried
+    // every tick; `nextCompactCheck` spaces the checks out, since each reads 256 KB of transcript on this thread and a
+    // manager counts as cold only after an hour anyway.
+    bool compacting;
+    DateTimeOffset? lastResume;
+    string? compactTried;
+    DateTimeOffset nextCompactCheck = DateTimeOffset.MinValue;
+    readonly SerialDisposable compactingDown = new();
+
+    /// <summary>How often a tick looks at whether the manager is worth compacting.</summary>
+    public static readonly TimeSpan CompactCheckEvery = TimeSpan.FromMinutes(5);
+
     /// <param name="stateDir">Deskbar's state folder (AppPaths.NewStateDir), so DESKBAR_APPDATA moves the manager too.</param>
     /// <param name="shimPath">The `deskbar.cmd` ControlCommandLine.WriteShim writes in the state folder.</param>
     /// <param name="scheduler">Where answers land: the UI thread in the app.</param>
@@ -184,7 +198,7 @@ public sealed class ManagerActions : IDisposable
         {
             // A wake is being delivered: the click runs right after it, so it never resumes the manager alongside it. A
             // terminal asked for wins over a page-only open asked for in the same wait.
-            if (waking || delivering || attach && !openingAttaches)
+            if (waking || delivering || compacting || attach && !openingAttaches)
             {
                 openAfterWake = true;
                 openAfterWakeAttaches |= attach;
@@ -427,8 +441,86 @@ public sealed class ManagerActions : IDisposable
             case ManagerWake.Wake(var message, var after):
                 Wake(record, message, after, listed);
                 break;
+            default:
+                // No wake this tick: a quiet moment to compact a manager gone cold (task a9ca4329).
+                CompactIfCold(record, listed);
+                break;
         }
     }
+
+    // COMPACTING THE MANAGER ONCE IT HAS GONE COLD (task a9ca4329; why cold and not warm, and the arithmetic, are in Core's
+    // ManagerCompaction). The steps, all under `pending` so nothing else resumes the manager meanwhile:
+    //   1. ManagerCompaction.Plan on the tick's list; at most once per CompactCheckEvery.
+    //   2. A fresh list (the tick's can be fifteen seconds old, and a phone message over remote control makes the manager
+    //      busy without Deskbar knowing): busy, unreadable or gone from today's record, and nothing is done.
+    //   3. Running (listed with a process, idle): `claude stop`, then wait until the list no longer shows it, since a run of
+    //      claude against a session that is still listed starts a forked copy (probe notes). Still listed: nothing more.
+    //   4. Its comment waiter retired, as before every resume (ResumeRetiringWaiter): the compaction takes no turn, so no
+    //      Stop starts a new one, and the next message takes the stop-and-resume road (CommentWake.PlanFor).
+    //   5. `claude -p --resume <id> /compact --model sonnet` (ClaudeSessions.CompactNow).
+    //   6. Running before: the briefing written and a BARE resume (ManagerSession.ResumeArguments), which takes no turn and
+    //      costs nothing, so the session runs again with its saved options, remote control included (the phone).
+    //      Whether the compaction worked or not: the manager was running and must run again.
+    void CompactIfCold(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        if (scheduler.Now < nextCompactCheck) return;
+        nextCompactCheck = scheduler.Now + CompactCheckEvery;
+        var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        var windowOpen = manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title));
+        var planned = ManagerCompaction.Plan(record, sessions.TranscriptTail(session), listed, today(), scheduler.Now,
+            windowOpen, sessions.HeldByLimit(session), lastResume, compactTried);
+        if (planned.HasNoValue) return;
+        var step = planned.Value;
+        compactTried = ManagerCompaction.KeyOf(step.SessionId, step.LastCall);
+        pending = compacting = true;
+        trace?.Invoke($"manager: compacting {step.SessionId}, its last call {step.LastCall.Prompt} tokens at {step.LastCall.At:O}");
+        compactingDown.Disposable = OnScheduler(sessions.ListNow)
+            .SelectMany(fresh => fresh.IsFailure
+                ? Observable.Return(Result.Failure($"the list could not be read: {fresh.Error}"))
+                : Compacted(record, session, fresh.Value))
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
+            .Subscribe(done =>
+            {
+                done.TapError(e => trace?.Invoke($"manager: compaction not done: {e}"));
+                pending = compacting = false;
+                Settled();
+            });
+    }
+
+    // Steps 2 to 6 above, on a fresh list.
+    IObservable<Result> Compacted(ManagerRecord record, TaskSession session, IReadOnlyList<ClaudeAgent> fresh)
+    {
+        if (manager.State.Manager is not { } current || current.SessionId != record.SessionId)
+            return Observable.Return(Result.Failure("another manager is today's now"));
+        var row = fresh.TryFirst(agent => agent.SessionId == record.SessionId);
+        if (row.HasValue && (row.Value.Busy || !row.Value.HasProcess))
+            return Observable.Return(Result.Failure("it is busy, or listed without a process"));
+        var running = row.HasValue;
+        return StopFirst(row)
+            .SelectMany(_ => running ? Gone(record.SessionId, ResumeChecks) : Observable.Return(true))
+            .SelectMany(gone => !gone
+                ? Observable.Return(Result.Failure("it was still listed after the stop, so it was left running"))
+                : Observable.Defer(() =>
+                    {
+                        inbox?.Retire(record.SessionId);
+                        return OnScheduler(() => sessions.CompactNow(session));
+                    })
+                    .Do(compacted => trace?.Invoke(compacted.Match(
+                        sizes => sizes.Match(
+                            s => $"manager: compacted {record.SessionId}, {s.Before} to {s.After} tokens",
+                            () => $"manager: compaction of {record.SessionId} wrote no boundary"),
+                        error => $"manager: compaction of {record.SessionId} failed: {error}")))
+                    .SelectMany(compacted => running ? Restored(record.SessionId) : Observable.Return(Result.Success())));
+    }
+
+    // The manager running again after its compaction (step 6): a bare resume, no turn.
+    IObservable<Result> Restored(string sessionId) =>
+        Observable.Defer(() =>
+        {
+            WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
+            return OnScheduler(() => ResumeRetiringWaiter(sessionId, ManagerSession.ResumeArguments(sessionId)));
+        })
+        .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not running again after its compaction: {found.Error}"));
 
     // The wake delivered by the comment roads (CommentWake.PlanFor over the manager's one session), then the record stored.
     void Wake(ManagerRecord record, string message, ManagerRecord after, IReadOnlyCollection<ClaudeAgent> listed)
@@ -490,6 +582,8 @@ public sealed class ManagerActions : IDisposable
     Task<Result<ClaudeAgent>> ResumeRetiringWaiter(string sessionId, IReadOnlyList<string> arguments)
     {
         inbox?.Retire(sessionId);
+        // For the cold compaction's grace (ManagerCompaction.Grace): the turn this resume starts may not be in the poll yet.
+        lastResume = scheduler.Now;
         return sessions.RunAndFind(arguments, folder, sessionId);
     }
 
@@ -554,6 +648,7 @@ public sealed class ManagerActions : IDisposable
     public void Dispose()
     {
         sending.Dispose();
+        compactingDown.Dispose();
         ticks.Dispose();
         opening.Dispose();
         wakingUp.Dispose();
