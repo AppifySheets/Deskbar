@@ -144,10 +144,10 @@ public class UsageMeterTests
     // Task a7604100 (Petre, 2026-11-29): "read every 1 minute after 80 and every 20 seconds after 85". The window had run
     // from 75% to 99% between two three-minute readings.
     [Theory]
-    [InlineData(0.80, 59, false)]   // at 80% exactly it is still the three-minute tier
+    [InlineData(0.80, 60, false)]   // at 80% exactly it is still the three-minute tier, so a minute is not enough
     [InlineData(0.81, 59, false)]
     [InlineData(0.81, 60, true)]
-    [InlineData(0.85, 60, true)]    // at 85% exactly, the one-minute tier
+    [InlineData(0.85, 20, false)]   // at 85% exactly it is still the one-minute tier, so 20 seconds is not enough
     [InlineData(0.86, 19, false)]
     [InlineData(0.86, 20, true)]
     public void Near_the_limit_it_reads_every_minute_above_eighty_and_every_twenty_seconds_above_eighty_five(double used, int seconds, bool due) =>
@@ -156,6 +156,16 @@ public class UsageMeterTests
     [Fact]
     public void Near_the_limit_names_the_tier_it_read_for() =>
         Assert.Equal("the five-hour window is above 85%", Due(TimeSpan.FromSeconds(20), runs: true, last: Read(fiveHour: 0.9)).Value);
+
+    // A refused window is parsed as 1.0 used with its reset still ahead. It is on the limit, not near it, so no tier
+    // applies: during the hold only the ten-minute running rule (and the limit-wait probe, the reset rule) read.
+    [Theory]
+    [InlineData(20, false)]
+    [InlineData(60, false)]
+    [InlineData(180, false)]
+    [InlineData(600, true)]   // the ten-minute rule for running sessions still applies
+    public void A_refused_window_does_not_read_at_the_near_limit_pace(int seconds, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromSeconds(seconds), runs: true, last: Read(fiveHour: 1.0, status: "rejected")).HasValue);
 
     // The probe's old job stays: every five minutes while a stopped session waits, whether or not anything runs.
     [Theory]
