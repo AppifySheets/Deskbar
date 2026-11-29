@@ -206,8 +206,8 @@ sealed class CommentWaker : IDisposable
         public Func<bool>? StillDue { get; init; }
         // Quiet: when no session can take it, write no thread line (a watch nudge, task c8e6967d).
         public bool Quiet { get; init; }
-        // NotIntoLapsedInbox: dropped, not appended, when the plan is the inbox of a session whose waiter has lapsed (the
-        // deploy check, task 6a4104c0, which comes back on a schedule and would pile up there).
+        // NotIntoLapsedInbox: dropped, not appended, when the plan is the inbox of a session whose waiter has lapsed, or of
+        // one that does not run (the deploy check, task 6a4104c0, which comes back on a schedule and would pile up there).
         public bool NotIntoLapsedInbox { get; init; }
         // ByUser: the user's own act (his comment, his Reevaluate press). Everything else is a message Deskbar wrote, which
         // never resumes a session held by the usage limit (A5 of the limit-resume fix): it goes to the inbox instead.
@@ -257,6 +257,14 @@ sealed class CommentWaker : IDisposable
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");
+                break;
+            // Nor into the inbox of a session that does not run (unlisted, or listed with no process). The cap or a usage
+            // limit sends it there (ToInbox), and DeployWaits holds the slot in both already, so this is mostly the race
+            // where the cap filled between that poll and this delivery (Restrained's resume already under way is the other
+            // road here). Parked, the check waited unread with its waiter retired, and every later slot was skipped by the
+            // case above (2026-11-29, 13:50 to 14:21). Skipped instead, the next slot checks again.
+            case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && !listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess):
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} does not run, so nothing would read its inbox");
                 break;
             case WakePlan.Inbox(var sessionId):
                 // Review of the limit-resume fix: a message kept to the inbox (ToInbox) can be for a session that does not

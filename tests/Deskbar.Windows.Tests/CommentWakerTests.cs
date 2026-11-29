@@ -15,7 +15,9 @@ public sealed class CommentWakerTests : IDisposable
     static readonly DateTimeOffset At = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
 
     readonly string folder = Directory.CreateTempSubdirectory("deskbar-waker-").FullName;
-    readonly TaskService tasks = new(new MemoryStore(), () => At);
+    // The tasks' clock: At, unless a test moves it (a deploy check's slot comes 15 minutes after the ask).
+    DateTimeOffset clock = At;
+    readonly TaskService tasks;
     readonly ReplaySubject<IReadOnlyCollection<ClaudeAgent>> live = new(1);
     readonly List<(Guid Task, string Session, string Message)> resumed = [];
     readonly List<string> stopped = [];
@@ -29,7 +31,11 @@ public sealed class CommentWakerTests : IDisposable
     bool transcripts = true;
     bool endedOnApiError;
 
-    public CommentWakerTests() => inbox = new CommentInbox(folder, () => At);
+    public CommentWakerTests()
+    {
+        tasks = new TaskService(new MemoryStore(), () => clock);
+        inbox = new CommentInbox(folder, () => At);
+    }
 
     public void Dispose() => Directory.Delete(folder, recursive: true);
 
@@ -129,6 +135,39 @@ public sealed class CommentWakerTests : IDisposable
 
         tasks.Comment(id, Maybe<string>.None, "my own words");
         Assert.Contains("my own words", Assert.Single(resumed).Message);
+    }
+
+    // 2026-11-29, 13:50: a deploy check at the cap went into the inbox of a session that did not run, its waiter retired,
+    // and nothing ever resumed the session to read it; every later slot then found "only a lapsed inbox" and was skipped.
+    // DeployWaits now holds the slot at the cap; this is the race where the cap filled between that poll and the delivery.
+    // The check is skipped, not parked: no inbox file, the waiter left as it was, nothing resumed.
+    [Fact]
+    public void A_deploy_check_held_by_the_cap_for_a_session_that_does_not_run_is_skipped_not_parked()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        var portal = new PullRequestLink("AppifySheets", "portal", 579);
+        Assert.True(tasks.AddPullRequest(id, portal).IsSuccess);
+        var none = new HashSet<string>();
+        tasks.Stalled(none, none);
+        Assert.True(tasks.Ask(id, "Redeploy the portal stack", Maybe<string>.From("aaaaaaaa-1"), deploy: true).IsSuccess);
+        tasks.Arrived(new RunningBuild("AppifySheets", "Deskbar", "2.6.104", "0123456789abcdef0123456789abcdef01234567"),
+            new Dictionary<string, PullRequestArrival> { [portal.Key] = new(PullRequestState.Merged, false) });
+        live.OnNext([]);
+        using var waker = Waker();
+        var checks = new List<Guid>();
+        using var heard = tasks.DeployChecks.Subscribe(checks.Add);
+
+        clock = At.AddMinutes(16);
+        atCap = true;
+        tasks.Stalled(none, none);
+
+        // The check did go out (the poll saw no cap), so what follows is the waker's doing.
+        Assert.Equal([id], checks);
+        Assert.Empty(resumed);
+        Assert.Empty(stopped);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+        Assert.False(inbox.Lapsed("aaaaaaaa-1"));
     }
 
     // Review of the fix: a message into a live waiter's inbox wakes an idle listed session, so the cap counts it.

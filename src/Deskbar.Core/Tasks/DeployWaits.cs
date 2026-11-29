@@ -42,6 +42,16 @@ namespace Deskbar.Core.Tasks;
 // after it and a drop does not wake the session at once for a slot long due. SessionBriefing.DeployCheck tells that
 // session what the recipe was and why Deskbar dropped it.
 //
+// A SLOT IS HELD, NOT SPENT, WHILE THE CHECK COULD ONLY WAIT UNREAD (C3 of the limit-resume fix, applied to the deploy
+// check on 2026-11-29). At the cap on running task sessions, or while the task's session is stopped on a usage limit that
+// has not reset, CommentWaker puts Deskbar's own messages in the session's inbox instead of resuming it. For a deploy
+// check that inbox is read by nobody: the session waits on the user, nothing else resumes it, and once its waiter was
+// retired every later slot found "only a lapsed inbox" and was skipped. Measured on 2026-11-29: two personalized-health
+// tasks were checked at 13:50 and 13:51 with 8 to 15 sessions running against a cap of 5, both checks still sat unread in
+// their inboxes an hour later, and the 14:20 and 14:21 slots were skipped. So those polls nudge nothing and mark no slot,
+// as a busy session's do, and the slot is taken on the first poll under the cap (or after the limit's reset). The stalled
+// ask has held itself back the same way since C3 (StalledTasks.Step's holdAsks).
+//
 // A PURE FUNCTION: the board, the busy sessions, GitHub's answers, the clock, when Deskbar started and which slot was
 // last nudged per task come in; the tasks to nudge now and the next memory go out. TaskService keeps that memory in
 // memory only.
@@ -105,13 +115,21 @@ public static class DeployWaits
     /// <param name="busy">Every session Claude Code lists busy now: a task with one of them is not woken this poll.</param>
     /// <param name="started">When this Deskbar started: a slot before it is not nudged (see the header).</param>
     /// <param name="nudged">The slot last nudged per task (the previous step's <see cref="DeployWaitStep.Nudged"/>).</param>
+    /// <param name="limitHeld">
+    /// Sessions stopped on a usage limit that has not reset (ClaudeSessions.LimitHeldSessions): a task with a live one of
+    /// them keeps its slot for after the reset (see A SLOT IS HELD). Left out, none is.
+    /// </param>
+    /// <param name="atCap">The cap on running task sessions is reached: no task is checked and no slot is spent this poll.</param>
     public static DeployWaitStep Step(TaskBoard board, IReadOnlySet<string> busy,
         IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked,
-        DateTimeOffset now, DateTimeOffset started, ImmutableDictionary<Guid, DateTimeOffset> nudged)
+        DateTimeOffset now, DateTimeOffset started, ImmutableDictionary<Guid, DateTimeOffset> nudged,
+        IReadOnlySet<string>? limitHeld = null, bool atCap = false)
     {
+        var held = limitHeld ?? new HashSet<string>();
         var waiting = board.Tasks.Where(t => WaitsOnDeploy(t, pullRequests, selfChecked)).ToArray();
         var due = waiting
-            .Where(t => !t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)))
+            .Where(_ => !atCap)
+            .Where(t => !t.Sessions.Any(s => s.IsLive && (busy.Contains(s.Id) || held.Contains(s.Id))))
             .Select(t => (Task: t, Slot: LatestSlot(ScheduleFrom(t), now)))
             .Where(x => x.Slot is { } slot && slot >= started && (!nudged.TryGetValue(x.Task.Id, out var last) || slot > last))
             .Select(x => (x.Task.Id, Slot: x.Slot!.Value))
