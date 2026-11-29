@@ -118,6 +118,17 @@ public class UsagePaceTests
         Assert.Equal(3, pace.Pace);
     }
 
+    // An estimate summed before the reset still holds the old window's share: past the reset it is not used, so the pace
+    // does not read the reserve until the next sum (review of step 3).
+    [Fact]
+    public void Past_the_reset_an_estimate_from_before_it_is_not_used()
+    {
+        var pace = UsagePace.Target(Input(Read(90), Reckoned(90, 5, Reset.AddMinutes(-1)), now: Reset.AddMinutes(2)));
+
+        Assert.Equal(0, pace.Used);
+        Assert.Equal(PaceMode.Even, pace.Mode);
+    }
+
     // The keep-warm set-aside (task c7626c04) comes out of `left`, so the hold comes that much sooner.
     [Fact]
     public void The_keep_warm_set_aside_comes_out_of_left()
