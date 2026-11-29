@@ -1679,6 +1679,8 @@ public partial class TasksBoardTests
         var first = t.Tasks.Create("Compact before resume", t.Gepha, Session("s2")).Value.Id;
         Assert.True(t.Tasks.SetParent(first, Maybe.From(parent)).IsSuccess);
         Enumerable.Range(0, 30).ToList().ForEach(i => Assert.True(t.Tasks.Comment(parent, Maybe<string>.None, $"Comment {i}").IsSuccess));
+        // A long description puts the box well below the page's top, so there is page above it for a PageUp to show.
+        t.Tasks.Describe(parent, string.Join("\n\n", Enumerable.Range(0, 20).Select(i => $"Paragraph {i} of the brief")));
         t.Controller.Show();
         ChooseInbox(t);
         Assert.Null(t.Window.InboxPageShown);
@@ -1694,6 +1696,15 @@ public partial class TasksBoardTests
         Assert.True(scroller.ScrollableHeight > 0, "the chat should be taller than the page");
         var top = box.TranslatePoint(new Point(0, 0), (UIElement)scroller.Content).Y;
         Assert.InRange(top, scroller.VerticalOffset, scroller.VerticalOffset + scroller.ViewportHeight - box.ActualHeight);
+
+        // The page is held at the box only until he scrolls it himself: a PageUp from the box ends the hold, so the page
+        // goes up and stays up, where without that KeepPlace snapped it straight back down to the box (the review of task
+        // d2851c5d: the scroller is not focusable, so its own key handler, which ends a hold, never runs for a key).
+        var held = scroller.VerticalOffset;
+        Assert.True(held > 0, "the box should sit below the page's top, or a PageUp proves nothing");
+        Assert.True(t.Window.Press(Key.PageUp, ModifierKeys.None));
+        scroller.UpdateLayout();
+        Assert.True(scroller.VerticalOffset < held, $"PageUp should leave the page above {held}, not {scroller.VerticalOffset}");
 
         Assert.True(t.Window.TypeSubtask("Usage watch", Key.Enter));
         var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Usage watch");
