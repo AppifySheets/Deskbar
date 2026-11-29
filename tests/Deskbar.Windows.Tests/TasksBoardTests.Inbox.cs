@@ -860,11 +860,13 @@ public partial class TasksBoardTests
         t.Controller.ShowTask(parent);
         Assert.Equal(parent, t.Window.InboxPageShown);
 
-        // In the header: outside the page's scroller, so it is in sight however long the chat is.
+        // In the header: outside the page's scroller, so it is in sight however long the chat is. The subtask in the
+        // header's subtask shelf (task f44b6ce4), no refusal yet.
+        FrameworkElement Shelf() => Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.PageSubtasksTag));
         FrameworkElement Blockers() => Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.CloseBlockersTag));
-        Assert.DoesNotContain(Ancestors(Blockers()), a => a is ScrollViewer);
-        Assert.Contains(Inside(Blockers()).OfType<Button>(), b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag) && AutomationProperties.GetName(b) == "Privacy page");
-        Assert.DoesNotContain(Inside(Blockers()).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.ProblemTag));
+        Assert.DoesNotContain(Ancestors(Shelf()), a => a is ScrollViewer);
+        Assert.Contains(Inside(Shelf()).OfType<Button>(), b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag) && AutomationProperties.GetName(b) == "Privacy page");
+        Assert.DoesNotContain(Inside(t.Window.InboxPageContent!).OfType<StackPanel>(), p => Equals(p.Tag, TasksWindow.CloseBlockersTag));
 
         Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
 
@@ -874,9 +876,65 @@ public partial class TasksBoardTests
         Assert.Equal("Close its open subtask first: \"Privacy page\"", refusal.Text);
         // Once, in the header: the body no longer draws it.
         Assert.Single(Inside(t.Window.InboxPageContent!).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.ProblemTag));
+        Assert.DoesNotContain(Ancestors(Blockers()), a => a is ScrollViewer);
+        // The subtask once on the page, in the shelf.
+        Assert.Single(Inside(t.Window.InboxPageContent!).OfType<Button>(), b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag));
 
-        Click(Inside(Blockers()).OfType<Button>().Single(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)));
+        Click(Inside(Shelf()).OfType<Button>().Single(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)));
         Assert.Equal(child, t.Window.InboxPageShown);
+    });
+
+    // Task f44b6ce4 (Petre, on the page of a working parent with five subtasks and a long chat: "this task seems to have
+    // subtasks that i can't see and should see at the top"). A parent's page lists every subtask in its docked header,
+    // whatever its state: open ones first, a closed one after them, counted in the caption. The scrolling body draws no
+    // subtask (no line of it, no link), so each shows once, and a link opens the subtask's page.
+    [Fact]
+    public void A_working_parents_page_lists_every_subtask_at_the_top_and_none_in_the_body() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Find what used the limit", t.Gepha, Session("s1")).Value.Id;
+        var first = t.Tasks.Create("Compact before resume", t.Gepha, Session("s2")).Value.Id;
+        var second = t.Tasks.Create("Deploy check rounds", t.Gepha, Session("s3")).Value.Id;
+        var gone = t.Tasks.AddNote("Old probe", t.Gepha).Value.Id;
+        new[] { first, second, gone }.ToList().ForEach(c => Assert.True(t.Tasks.SetParent(c, Maybe.From(parent)).IsSuccess));
+        Assert.True(t.Tasks.Close(gone).IsSuccess);
+        Enumerable.Range(0, 12).ToList().ForEach(i => Assert.True(t.Tasks.Comment(parent, Maybe<string>.None, $"Comment {i}").IsSuccess));
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.ShowTask(parent);
+        Assert.Equal(parent, t.Window.InboxPageShown);
+
+        var page = t.Window.InboxPageContent!;
+        var shelf = Inside(page).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.PageSubtasksTag));
+        Assert.DoesNotContain(Ancestors(shelf), a => a is ScrollViewer);
+        Assert.Contains(Inside(shelf).OfType<TextBlock>(), b => b.Text == "3 SUBTASKS · 2 OPEN");
+        var links = Inside(page).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)).ToList();
+        Assert.Equal(["Compact before resume", "Deploy check rounds", "Old probe"], links.Select(AutomationProperties.GetName));
+        Assert.All(links, l => Assert.Contains(Ancestors(l), a => ReferenceEquals(a, shelf)));
+        // Nothing of the subtasks in the body: no line, no title text outside the shelf.
+        Assert.DoesNotContain(Inside(page).OfType<TextBlock>().Where(b => !Ancestors(b).Contains(shelf)),
+            b => b.Text.Contains("Compact before resume") || b.Text.Contains("Deploy check rounds"));
+
+        Click(links[1]);
+        Assert.Equal(second, t.Window.InboxPageShown);
+    });
+
+    // Past six subtasks the shelf scrolls them in a box of its own, so the docked header cannot push the chat off the page.
+    [Fact]
+    public void A_parent_with_many_subtasks_scrolls_them_in_the_header() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Many children", t.Gepha, Session("s1")).Value.Id;
+        Enumerable.Range(1, 8).ToList().ForEach(i =>
+            Assert.True(t.Tasks.SetParent(t.Tasks.AddNote($"Child {i}", t.Gepha).Value.Id, Maybe.From(parent)).IsSuccess));
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.ShowTask(parent);
+
+        var shelf = Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.PageSubtasksTag));
+        var scroller = Assert.Single(Inside(shelf).OfType<ScrollViewer>());
+        Assert.True(scroller.MaxHeight < double.PositiveInfinity);
+        Assert.Equal(8, Inside(scroller).OfType<Button>().Count(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)));
     });
 
     // Criterion 11, and Stats: a task shown from outside (a click on the bar, a Stats line) lands on its page, in its tab.

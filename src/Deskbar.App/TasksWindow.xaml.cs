@@ -736,9 +736,10 @@ public partial class TasksWindow : Window
     // A row's subtask entries, and the whole row of each one open in place (task 0eb943d8). The Matrix's cells read it too:
     // a subtask folded there is in no cell, so opening it in its parent's thread changed nothing the cells' signature
     // read, and the draw never came (review).
-    // The open subtasks a page shows at its top (task 2106492b) come first, so a subtask renamed, moved on or closed redraws it.
+    // The subtasks a page lists at its top (task f44b6ce4, PageSubtasks) come first, so a subtask renamed, moved on or
+    // closed redraws it.
     static string SubtasksSignature(TaskRowView r) =>
-        string.Join('\u0004', r.OpenSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}")) + "\u0005" +
+        string.Join('\u0004', r.PageSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}")) + "\u0005" +
         string.Join('\u0004', r.Subtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}{c.HasLine}{c.Closing}{c.TickTip}{c.Quadrant}" + (c.Row is { } open ? "{" + ListRowSignature(open) + "}" : "")));
 
     static string PlaceSignature(TaskPlaceChoice place) => $"{place.Workspace}{place.Name}{(place.Colour as SolidColorBrush)?.Color}";
@@ -2361,8 +2362,10 @@ public partial class TasksWindow : Window
         // right under it, in place (task 0eb943d8). One with a line of its own elsewhere in the view keeps the short
         // entry, which goes to that line: drawing the line twice would draw its thread twice too.
         // Gathered in a stack of their own, which a capped thread puts in its head (below), the rest in the body as before.
+        // NOT ON ITS PAGE (task f44b6ce4): the page's docked header lists every subtask (SubtaskShelfOnPage), and here, in
+        // the page's scrolling body, they sat above the fold of a long chat; drawn here too they would show twice.
         var subtasks = new StackPanel();
-        row.Subtasks.ToList().ForEach(sub =>
+        (OnItsPage(row.Id) ? [] : row.Subtasks).ToList().ForEach(sub =>
         {
             if (sub is { HasLine: false, Row: { } subRow })
             {

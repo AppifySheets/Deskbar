@@ -277,7 +277,7 @@ public partial class TasksWindow
     // Part of the redraw signature: the page's stack and the task's PR links (which no other signature reads).
     string InboxPageSignature(TasksView view) =>
         inboxPage is not { } id ? ""
-        : $"|page{id}|{string.Join(',', inboxPageStack)}|{windowProblem}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key)) + PermissionSignature(id) + AnswersSignature(view, id);
+        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key)) + PermissionSignature(id) + AnswersSignature(view, id);
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,
     // deleted, folded by a filter or from elsewhere) is left, back to the list.
@@ -594,7 +594,9 @@ public partial class TasksWindow
             AutomationProperties.SetName(why, "Why the deploy can't be checked");
             top.Children.Add(why);
         }
-        if (CloseBlockers(row, mark) is { } blockers) top.Children.Add(blockers);
+        if (CloseBlockers(row) is { } blockers) top.Children.Add(blockers);
+        // The task's subtasks, every one of them, under the refusal that may name them (task f44b6ce4, SubtaskShelfOnPage).
+        if (SubtaskShelfOnPage(row) is { } shelf) top.Children.Add(shelf);
         return new Border
         {
             Padding = new Thickness(8, 10, 10, 6),
@@ -662,58 +664,36 @@ public partial class TasksWindow
     }
 
     internal const string CloseBlockersTag = "page-close-blockers";
+    internal const string PageSubtasksTag = "page-subtasks";
     internal const string OpenSubtaskLinkTag = "page-open-subtask";
 
-    // How many open subtasks the header lists by name before "and N more": it is docked and never scrolls, so it stays short.
-    const int HeaderSubtasks = 3;
+    // How many subtask lines the header's shelf shows before it scrolls them: the header is docked and never scrolls, so
+    // a parent with a dozen subtasks must not push the chat off the page.
+    const int ShelfLines = 6;
 
-    // THE REFUSAL AND WHAT IT IS ABOUT, AT THE TOP (task 2106492b; Petre, on a finished parent's page after "Close task":
-    // "can't close because it has a subtask? show the subtask clearly at the top and show me that message inside the
-    // task, not only on the list"). The page used to draw the refusal (TaskRowView.Problem) first in its body, but the
-    // body opens scrolled to its end, where the newest comments and the Close button are, so on any chat longer than the
-    // page the refusal sat above the fold and only the list's line behind the page showed it. The open subtasks were in
-    // the body too, under the description, just as far out of sight. So both live in the header, which is docked:
-    //   * the refusal, in the problem line's orange, whatever it is about (open subtasks, Claude still working, ...);
-    //   * the open subtasks, each a link that opens its page (OpenSubtaskPage; in a task window, its own window), while
-    //     closing is on the table: a finished page, whose Close button they would refuse, or a refusal on show. On a
-    //     working parent they stay in the body only, since nobody is about to close it and the header would only grow.
-    // Only the close refusal brings the subtasks in (a failed Reevaluate or move on a working parent is about something
-    // else, and listing subtasks under it would read as its cause); a finished page lists them before any click.
-    // Null when there is neither. IN A TASK WINDOW the words are left to the window: TasksBoard.Report already puts a
+    // About one subtask link's height (12.5 DIP text, 1 DIP padding above and below), for the shelf's cap.
+    const double ShelfLineHeight = 22;
+
+    // THE REFUSAL, AT THE TOP (task 2106492b; Petre, on a finished parent's page after "Close task": "can't close because
+    // it has a subtask? show the subtask clearly at the top and show me that message inside the task, not only on the
+    // list"). The page used to draw the refusal (TaskRowView.Problem) first in its body, but the body opens scrolled to its
+    // end, where the newest comments and the Close button are, so on any chat longer than the page the refusal sat above
+    // the fold and only the list's line behind the page showed it. So it lives in the header, which is docked, in the
+    // problem line's orange, whatever it is about (open subtasks, Claude still working, ...). The subtasks it may name
+    // used to be listed here too, and only while closing was on the table; since task f44b6ce4 the header lists every
+    // subtask at all times (SubtaskShelfOnPage), right under this block.
+    // Null when there is no refusal. IN A TASK WINDOW the words are left to the window: TasksBoard.Report already puts a
     // refusal on the task on the window's own problem line, right above the page (TaskDetailWindow.InboxProblem), so
-    // drawing it here too would show it twice. The row carries it only when the panel also draws the task's line, so the
-    // window hands its line's text over (ShowWindowProblem) and that decides whether the subtasks come, under that line.
-    FrameworkElement? CloseBlockers(TaskRowView row, InboxMark mark)
+    // drawing it here too would show it twice.
+    FrameworkElement? CloseBlockers(TaskRowView row)
     {
-        var refusal = !pageInWindow && row.Problem is { Length: > 0 } problem ? problem : null;
-        var shownRefusal = pageInWindow ? windowProblem : refusal;
-        // The close refusal opens with these words whatever subtask it names (TaskViews.CloseSubtasksFirst).
-        var refusedForSubtasks = row.OpenSubtasks.Count > 0 && shownRefusal is { } said
-            && said.StartsWith(TaskViews.CloseSubtasksFirst(row.OpenSubtasks.Count), StringComparison.Ordinal);
-        var closable = mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked;
-        var subtasks = refusedForSubtasks || closable ? row.OpenSubtasks : [];
-        if (refusal is null && subtasks.Count == 0) return null;
+        if (pageInWindow || row.Problem is not { Length: > 0 } refusal) return null;
         var block = new StackPanel { Tag = CloseBlockersTag, Margin = new Thickness(36, 4, 10, 2) };
-        AutomationProperties.SetName(block, subtasks.Count > 0 ? "What keeps it open" : "Refused");
-        if (refusal is not null)
-        {
-            var words = ProblemOf(refusal);
-            words.FontSize = 12.5;
-            words.FontWeight = FontWeights.SemiBold;
-            words.Margin = new Thickness(0, 0, 0, subtasks.Count > 0 ? 4 : 0);
-            block.Children.Add(words);
-        }
-        if (subtasks.Count > 0)
-        {
-            // A caption says what the lines are, unless the close refusal's words right above them already do.
-            if (!(refusedForSubtasks && refusal is not null))
-                block.Children.Add(Text(subtasks.Count == 1 ? "OPEN SUBTASK" : $"{subtasks.Count} OPEN SUBTASKS", 11, InboxLook.Ink3,
-                    FontWeights.SemiBold, new Thickness(0, 0, 0, 2)));
-            subtasks.Take(HeaderSubtasks).ToList().ForEach(sub => block.Children.Add(OpenSubtaskLink(sub)));
-            if (subtasks.Count > HeaderSubtasks)
-                block.Children.Add(Text($"and {subtasks.Count - HeaderSubtasks} more, in the thread below", 12, InboxLook.Ink3,
-                    FontWeights.Normal, new Thickness(4, 1, 0, 0)));
-        }
+        AutomationProperties.SetName(block, "Refused");
+        var words = ProblemOf(refusal);
+        words.FontSize = 12.5;
+        words.FontWeight = FontWeights.SemiBold;
+        block.Children.Add(words);
         return new Border
         {
             // An orange rule down its left edge, so the block reads as one thing that stands in the way.
@@ -725,15 +705,56 @@ public partial class TasksWindow
         };
     }
 
-    // One open subtask in the header: "↳ title · status", a click opening its page the way its line in the thread does.
+    // A TASK'S SUBTASKS AT THE TOP OF ITS PAGE (task f44b6ce4; Petre, on the page of a parent with five subtasks and 32
+    // comments, whose header showed none of them: "this task seems to have subtasks that i can't see and should see at
+    // the top, under the task description"). The page drew its subtasks in its body, under the description and at the
+    // head of the thread, and the body opens scrolled to its newest comment, so on any chat taller than the page they were
+    // out of sight, and nothing at the top said they existed. The header listed the open ones only while closing was on
+    // the table (task 2106492b), on the reasoning that a working parent's header "would only grow". That was the wrong
+    // trade: a parent's subtasks are part of what the task is, so the header now lists every one, always, and the body
+    // no longer draws them (PageBody, and Thread on its page), so each shows once.
+    //   * a caption, "N SUBTASKS", with how many are still open when some are closed;
+    //   * each subtask a "↳ title · status" link (OpenSubtaskLink) that opens its page, or in a task window its own
+    //     window; open ones first, closed ones after them, dimmed and struck through;
+    //   * past ShelfLines of them the links scroll in a shelf of their own, so the docked header stays short.
+    // Not under the description, as he put it: the description is the body's first part, which scrolls away with the
+    // rest. The header is the top that stays in sight. Null for a task without subtasks.
+    FrameworkElement? SubtaskShelfOnPage(TaskRowView row)
+    {
+        var subtasks = row.PageSubtasks;
+        if (subtasks.Count == 0) return null;
+        var block = new StackPanel { Tag = PageSubtasksTag, Margin = new Thickness(36, 4, 10, 2) };
+        AutomationProperties.SetName(block, "Subtasks");
+        var open = row.OpenSubtasks.Count;
+        var caption = subtasks.Count == 1 ? "SUBTASK" : $"{subtasks.Count} SUBTASKS";
+        block.Children.Add(Text(open == subtasks.Count ? caption : $"{caption} · {open} OPEN", 11, InboxLook.Ink3,
+            FontWeights.SemiBold, new Thickness(0, 0, 0, 2)));
+        var links = new StackPanel();
+        subtasks.ToList().ForEach(sub => links.Children.Add(OpenSubtaskLink(sub)));
+        block.Children.Add(subtasks.Count <= ShelfLines
+            ? links
+            : new ScrollViewer
+            {
+                Content = links,
+                MaxHeight = ShelfLines * ShelfLineHeight,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            });
+        return block;
+    }
+
+    // One subtask in the header: "↳ title · status", a click opening its page the way its line in the thread does.
     // A dock, not Row's horizontal stack: a stack measures its parts at any width, so a long title would never trim and
     // would run past the header's edge. The arrow keeps its room and one text block takes what is left, the title and the
-    // status as two runs so the status sits right after the title, cut with an ellipsis (the full title in the tooltip).
+    // status as two runs so the status sits right after the title, cut with an ellipsis (the full title in the tooltip,
+    // with the subtask's status line under it when it has one). A closed subtask is dimmed and struck through, as a
+    // closing line is: history, still a click away.
     Button OpenSubtaskLink(SubtaskView sub)
     {
+        var closed = sub.Status == TaskStatus.Closed;
         var arrow = Text("↳", 12.5, InboxLook.Ink3, margin: new Thickness(0, 0, 6, 0));
-        var title = Text("", 12.5, InboxLook.Ink, FontWeights.SemiBold);
-        title.Inlines.Add(new Run(sub.Title));
+        var title = Text("", 12.5, closed ? InboxLook.Ink3 : InboxLook.Ink, FontWeights.SemiBold);
+        title.Inlines.Add(new Run(sub.Title) { TextDecorations = closed ? TextDecorations.Strikethrough : null });
         title.Inlines.Add(new Run("  · " + TaskViews.StatusName(sub.Status)) { FontSize = 12, FontWeight = FontWeights.Normal, Foreground = InboxLook.Ink3 });
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         DockPanel.SetDock(arrow, Dock.Left);
@@ -744,7 +765,7 @@ public partial class TasksWindow
         link.Tag = OpenSubtaskLinkTag;
         link.HorizontalAlignment = HorizontalAlignment.Stretch;
         link.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        link.ToolTip = $"Open the subtask: {sub.Title}";
+        link.ToolTip = $"Open the subtask: {sub.Title}" + (sub.StatusLine is { Length: > 0 } status ? $"\n{status}" : "");
         return link;
     }
 
@@ -831,16 +852,9 @@ public partial class TasksWindow
                 body.Children.Add(detail);
             }
         }
-        // THE SUBTASKS DRAWN UNDER IT IN THE LIST. A parent's thread leaves out the subtasks the List draws right under the
-        // parent (TaskViews.DrawnUnderParents: "it shows up twice"); in the Inbox those lines are behind the page, so the
-        // page lists them here, each the List's own subtask line (Line with inThreadOf), whose click opens its page.
-        if (latest is { } view)
-            view.Groups.SelectMany(g => g.Rows).Where(r => r.Nested && r.ParentId == row.Id && row.Subtasks.All(s => s.Id != r.Id)).ToList()
-                .ForEach(sub =>
-                {
-                    closing[sub.Id] = sub.Closing;
-                    body.Children.Add(Line(sub, inThreadOf: row.Id));
-                });
+        // NO SUBTASKS HERE (task f44b6ce4). The body used to list the subtasks the List draws under the parent here, and the
+        // thread the rest, both above the fold of a long chat. The docked header lists every one now (SubtaskShelfOnPage),
+        // so the body draws none of them, and Thread leaves its own out on a page.
         // Today's thread, every part of it, without the frame it has under a List line: the page is its frame.
         // In the Inbox's colours (ChatThread.Using): blue-black bubbles, not the List's warm ones (the PM's fix 3).
         UIElement thread;
