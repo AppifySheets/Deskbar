@@ -1472,6 +1472,9 @@ public sealed partial class ClaudeSessions : IDisposable
         NoteQueuedResumes();
         // Task e948b383: sessions that stopped on a wrap_up note are told to carry on, and the signs read for the next poll.
         WakeNoteStops(keeperView, now, resuming);
+        // Task 543e147b: inside the usage reserve, running turns of Deskbar's own work are stopped too, and told to carry
+        // on once it is over (ClaudeSessions.ReserveStop.cs).
+        ReserveStopTick(listed, now);
         ScanLimitSignsIfDue(now, resuming);
         // The usage meter (step 1 of the usage pacing design): the probe, when the meter's schedule says a reading is due.
         // After the limit scan, which drops an old proof once no session is stopped on the limit.
