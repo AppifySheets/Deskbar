@@ -820,6 +820,8 @@ public partial class TaskDetailWindow : Window
         menu.Items.Add(status);
         menu.Items.Add(row.Status == TaskStatus.Closed && !row.Closing
             ? Item("Reopen", () => actions.Reopen(row.Id)).WithIcon(TaskMenuIcons.Reopen)
+            // Greyed out on a parent with open subtasks (task d73038e1), as on the panel's menu: the board refuses that close.
+            : row.SubtaskCount > 0 && !row.Closing ? TasksWindow.HeldCloseItem(row.SubtaskCount)
             : Item("Close", () => actions.Close(row.Id)).WithIcon(TaskMenuIcons.Close));
         var assign = Item("Assign to").WithIcon(TaskMenuIcons.AssignTo);
         new[] { Assignee.Me, Assignee.Claude }.ToList().ForEach(who =>

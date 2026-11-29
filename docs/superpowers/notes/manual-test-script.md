@@ -801,8 +801,9 @@ S14. A parent closes last. Give a note two subtasks. Hover its tick, on the bar 
 S14b. A finished parent offers no close (task d73038e1). Give a Claude task a subtask that is still open and mark the
     parent Done. In the Inbox its line's tile is the plain finished mark, not a tick (hovering it names the open
     subtask), and its hover buttons have no Close. Open its page: under the title it says "Finished. Waits for its
-    open subtask", and there is no "Close task" row at the bottom. Close the subtask: the page says "Finished. Check it
-    and close", and the row and the tick come back.
+    open subtask", and the bottom row has only "Not done yet…", no "Close task". Its menu's Close, on the page and in
+    its task window, is greyed out. Close the subtask: the page says "Finished. Check it and close", and "Close task"
+    and the tick come back.
 S15. Claude still at it (task 37cd7081). Start Claude on a task and, while it works, hover its tick in the tasks panel:
     the tooltip says "Claude is still working on this: tick to stop Claude and close". Tick it: the task stays open and
     a menu at the pointer says "Claude is still working on this task." with "Stop Claude and close". Press Esc: nothing
