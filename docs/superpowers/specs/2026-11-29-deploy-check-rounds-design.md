@@ -114,8 +114,8 @@ or more, a model at least twice Sonnet's input price): the session is compacted 
 202K conversation compacted for $0.44, against $1.62 for the cold first call on Opus 5.5 and $3.24 on Fable 5.2. The
 round's finding goes in the wake's message, so what the summary drops about the deploy is given back.
 
-The inbox road (a session that is still running, with a live waiter) is not compacted: a running session cannot be
-compacted from outside, and its turn costs what it costs today.
+The inbox road (a session that is still running, with a live waiter) is not compacted: #759 compacts only a session
+that is not running, and compacting one that is would mean stopping it first. Not measured; left as it is today.
 
 ## The round session is not a task session
 
