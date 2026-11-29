@@ -43,6 +43,23 @@ public partial class FloatingBar
     TextBlock? inboxManagerWords;
     FrameworkElement? inboxManagerMark;
 
+    // THE USAGE LINE (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; task a5ec9e35, "Show current
+    // usage limits"). One faint line at the top of the footer, above its buttons: the five-hour window on the left
+    // ("5h 44% · resets 16:10") and the week on the right ("week 7%"), the words UsageMeter.Line makes from the reading
+    // state.json keeps, its tooltip saying both in full and when they were read. It shows only in the Inbox look, as the
+    // footer does, and only once a reading exists. The App hands in UsageLine and calls RepaintUsage when its words may
+    // have changed (a new reading, or a window's reset passing). Step 3 of the design adds "pace 3 of 5" to it.
+    StackPanel? inboxFooterStack;
+    Grid? inboxUsage;
+    TextBlock? inboxUsageLeft;
+    TextBlock? inboxUsageRight;
+
+    /// <summary>The usage line's words (UsageMeter.Line), or none while there is no reading; left null, no line.</summary>
+    internal Func<CSharpFunctionalExtensions.Maybe<(string Left, string Right, string Tip)>>? UsageLine { get; init; }
+
+    /// <summary>The usage line's words may have changed: the footer is painted again.</summary>
+    internal void RepaintUsage() => PaintInboxFooterLook();
+
     // What the last PaintTaskMore found: how many open lines are out of sight, and how many of those wait on the user.
     int inboxFooterHidden;
     int inboxFooterWaiting;
@@ -100,6 +117,20 @@ public partial class FloatingBar
             ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
             Children = { inboxAllTasks, inboxManager },
         };
+        // The usage line: the five-hour window takes what the week leaves, so on a narrow bar it trims first.
+        inboxUsageLeft = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink3, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        inboxUsageRight = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink3, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(inboxUsageRight, 1);
+        inboxUsage = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { inboxUsageLeft, inboxUsageRight },
+            Margin = new Thickness(4, 0, 4, 5),
+            Background = Brushes.Transparent, // so the tooltip shows over the gap between the two words too
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetName(inboxUsage, "Claude usage");
+        inboxFooterStack = new StackPanel { Children = { inboxUsage, row } };
         inboxFooter = new Border
         {
             Tag = InboxFooterTag,
@@ -141,8 +172,12 @@ public partial class FloatingBar
         if (inboxFooter is null || inboxAllTasks is null || inboxManager is null || inboxAllTasksWords is null || inboxManagerDot is null) return;
         var allShown = inboxFooterHidden > 0 || taskListExpanded || ToggleTasksPanel is not null;
         var managerShown = OpenManager is not null;
-        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown) ? Visibility.Visible : Visibility.Collapsed;
-        inboxFooter.Child = InboxBarOn ? inboxFooterButtons : null;
+        var usage = UsageLine?.Invoke() ?? CSharpFunctionalExtensions.Maybe<(string Left, string Right, string Tip)>.None;
+        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || usage.HasValue) ? Visibility.Visible : Visibility.Collapsed;
+        inboxFooter.Child = InboxBarOn ? inboxFooterStack : null;
+        PaintUsage(usage);
+        if (inboxFooterButtons is not null)
+            inboxFooterButtons.Visibility = allShown || managerShown ? Visibility.Visible : Visibility.Collapsed;
         // The add box and its row follow the same switch (FloatingBar.InboxAdd.cs); this paint runs on every list paint.
         PaintInboxAdd();
         inboxAllTasks.Visibility = allShown ? Visibility.Visible : Visibility.Collapsed;
@@ -172,6 +207,25 @@ public partial class FloatingBar
         inboxManagerDot.Visibility = unread ? Visibility.Visible : Visibility.Collapsed;
         inboxManager.ToolTip = unread ? "The manager has news since you last opened it. " + ManagerTip : ManagerTip;
     }
+
+    // The usage line as UsageLine says it now (see THE USAGE LINE above); collapsed while there is no reading. Its size
+    // follows the bar's text size like the buttons' words.
+    void PaintUsage(CSharpFunctionalExtensions.Maybe<(string Left, string Right, string Tip)> usage)
+    {
+        if (inboxUsage is null || inboxUsageLeft is null || inboxUsageRight is null) return;
+        inboxUsage.Visibility = usage.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (usage.HasNoValue) return;
+        inboxUsageLeft.FontSize = inboxUsageRight.FontSize = Text(8);
+        inboxUsageLeft.Text = usage.Value.Left;
+        inboxUsageRight.Text = usage.Value.Right;
+        inboxUsage.ToolTip = usage.Value.Tip;
+    }
+
+    /// <summary>For the tests: the usage line's words as shown ("5h 44% · resets 16:10 | week 7%"), "" while it does not show.</summary>
+    internal string InboxUsageWords =>
+        inboxFooter is { Visibility: Visibility.Visible } && inboxUsage is { Visibility: Visibility.Visible }
+            ? $"{inboxUsageLeft?.Text} | {inboxUsageRight?.Text}"
+            : "";
 
     // The panel button's words, its quieter count, and its one-sentence tooltip (see the header).
     (string Words, string More, string Tip) AllTasksWords(bool panelShown)

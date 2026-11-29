@@ -112,7 +112,8 @@ public partial class FloatingBarTaskListTests
         Func<Guid, ContextMenu?>? startClaude = null, IObservable<bool>? panelShown = null, string? stateDir = null,
         Action<Guid>? openParent = null, Action? openManager = null, Func<ManagerAsk?>? managerAsks = null,
         Func<TaskItem, bool>? opensClaudeSession = null, Func<Guid, ContextMenu?>? startClaudeInBackground = null,
-        Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null)
+        Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null,
+        Func<Maybe<(string Left, string Right, string Tip)>>? usageLine = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -132,6 +133,7 @@ public partial class FloatingBarTaskListTests
             GoToTask = goTo ?? (_ => Result.Success()),
             ToggleTasksPanel = openWindow,
             OpenManager = openManager,
+            UsageLine = usageLine,
             ManagerAsks = managerAsks,
             TasksPanelShown = panelShown,
             // A line's single click opens its task in the window (Ruling 54); a test that hands in a goTo probe sees that click

@@ -2588,6 +2588,9 @@ public partial class App : Application
                     .TapError(error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information)),
                 // Its dot: Deskbar woke the manager and the user has not opened it since (ManagerRecord.Unread, event wakes).
                 ManagerUnread = () => manager.State.Manager is { Unread: true },
+                // The usage line above the footer's buttons (usage pacing step 1, UsageMeter.Line): the last reading
+                // ClaudeSessions kept in state.json, in words as of now. Repainted by the subscription after the bar is up.
+                UsageLine = () => Deskbar.Core.Tasks.UsageMeter.Line(manager.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local),
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
                 ManagerAsks = () => ManagerAskOf(manager.State.Manager),
                 // ...and whether the panel is shown, for that line's "on" look: the relay the panel feeds once it exists.
@@ -2690,6 +2693,17 @@ public partial class App : Application
                 .Subscribe(_ => floatingBar.Dispatcher.Invoke(stripSet.Reconcile));
             floatingBar.LayoutSettled.Subscribe(_ => stripSet.Reconcile());
             stripSet.Reconcile();
+
+            // The bar's usage line (usage pacing step 1, FloatingBar.InboxFooter.cs) changes its words when a reading lands,
+            // which pulses the state (WorkspaceManager.RecordUsage), and when a window's reset time passes, which nothing
+            // pulses: so the words are worked out on every pulse and once a minute, and the footer is repainted only when
+            // they differ from the last. Maybe's equality compares the words.
+            Observable.Interval(TimeSpan.FromMinutes(1))
+                .Select(_ => System.Reactive.Unit.Default)
+                .Merge(manager.StateChanged)
+                .Select(_ => Deskbar.Core.Tasks.UsageMeter.Line(manager.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local))
+                .DistinctUntilChanged()
+                .Subscribe(_ => floatingBar.Dispatcher.InvokeAsync(floatingBar.RepaintUsage));
 
             // The stats window the last session left detached comes back where it was.
             if (manager.State.DetachedStats is { Shown: true } detached) ShowDetachedStats(detached);

@@ -1,0 +1,188 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Persistence;
+using Deskbar.Core.Tasks;
+using Xunit;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The usage meter (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; UsageMeter's header): reading the
+// probe's rate_limit_event, keeping the latest of each window, when to read, and the bar's line.
+public class UsageMeterTests
+{
+    // 11:37 local on 2026-11-29 in the tests' own zone (UTC+4, Petre's), the moment the event was measured.
+    static readonly TimeZoneInfo Zone = TimeZoneInfo.CreateCustomTimeZone("test+4", TimeSpan.FromHours(4), "test+4", "test+4");
+    static readonly DateTimeOffset Now = new(2026, 11, 29, 7, 37, 0, TimeSpan.Zero);
+
+    // The measured event's two resets: 16:10 local that day, and Sat 5 Dec 03:00 local.
+    static readonly DateTimeOffset FiveHourReset = DateTimeOffset.FromUnixTimeSeconds(1795954200);
+    static readonly DateTimeOffset WeekReset = DateTimeOffset.FromUnixTimeSeconds(1796425200);
+
+    static UsageReading Read(double fiveHour = 0.25, double week = 0.04, string status = "allowed") =>
+        new(new UsageWindow(fiveHour, FiveHourReset, status, Now), new UsageWindow(week, WeekReset, "allowed", Now));
+
+    // --- parsing ---------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void The_measured_event_gives_both_windows()
+    {
+        var reading = UsageMeter.Parse(UsageLimitSignsTests.StreamAnswer, Now).Value;
+
+        Assert.Equal(new UsageWindow(0.25, FiveHourReset, "allowed", Now), reading.FiveHour);
+        Assert.Equal(new UsageWindow(0.04, WeekReset, "allowed", Now), reading.SevenDay);
+        Assert.Equal(25, reading.FiveHour!.Percent);
+    }
+
+    // A failed run's text carries stdout after the CLI's own words (IClaudeCli), so a refused probe is read too.
+    [Fact]
+    public void A_failure_text_with_the_event_after_its_own_words_is_read()
+    {
+        var text = "claude exited with 1: " + UsageLimitSignsTests.StreamAnswer.Split('\n')[2].Replace("0.25", "1.0").Replace("\"allowed\"", "\"rejected\"");
+
+        var reading = UsageMeter.Parse(text, Now).Value;
+
+        Assert.Equal(100, reading.FiveHour!.Percent);
+        Assert.False(reading.FiveHour.Allows);
+    }
+
+    // The refused event is not measured yet: one with no unifiedWindows still names the window that refused.
+    [Fact]
+    public void A_refusal_with_no_unified_windows_reads_its_own_window_as_full()
+    {
+        const string text = """{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795954200,"rateLimitType":"five_hour"}}""";
+
+        var reading = UsageMeter.Parse(text, Now).Value;
+
+        Assert.Equal(new UsageWindow(1, FiveHourReset, "rejected", Now), reading.FiveHour);
+        Assert.Null(reading.SevenDay);
+    }
+
+    // An "allowed" with no unifiedWindows says nothing about how much is used, so it is no reading.
+    [Fact]
+    public void An_allowed_event_with_no_unified_windows_is_no_reading() =>
+        Assert.Equal(Maybe<UsageReading>.None,
+            UsageMeter.Parse("""{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795954200,"rateLimitType":"five_hour"}}""", Now));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("You've hit your limit")]
+    [InlineData("""{"type":"result","subtype":"success","is_error":false,"result":"OK"}""")]
+    [InlineData("""{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"status":"allowed"}}}}""")]
+    public void Output_without_a_readable_window_is_no_reading(string output) =>
+        Assert.Equal(Maybe<UsageReading>.None, UsageMeter.Parse(output, Now));
+
+    [Fact]
+    public void The_session_id_and_the_event_line_are_found() =>
+        Assert.Equal(("6cca6e6d-db0b-457e-9db1-9f841303fc6c", true),
+            (UsageMeter.SessionId(UsageLimitSignsTests.StreamAnswer).Value, UsageMeter.EventLine(UsageLimitSignsTests.StreamAnswer).Value.Contains("unifiedWindows")));
+
+    // A reading that names one window keeps the other from the last.
+    [Fact]
+    public void A_reading_of_one_window_keeps_the_others_last()
+    {
+        var last = Read();
+        var next = new UsageReading(new UsageWindow(1, FiveHourReset, "rejected", Now.AddMinutes(5)), null);
+
+        Assert.Equal(new UsageReading(next.FiveHour, last.SevenDay), UsageMeter.Merge(last, next));
+    }
+
+    // state.json keeps the reading as it was, and nothing worked out from it.
+    [Fact]
+    public void The_reading_survives_state_json()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "deskbar-usage-" + Guid.NewGuid());
+        try
+        {
+            var store = new JsonPersistenceStore(folder);
+            store.Save(AppState.Empty with { Usage = Read() });
+
+            Assert.Equal(Read(), store.Load().Value.Usage);
+            Assert.DoesNotContain("Percent", File.ReadAllText(Path.Combine(folder, "state.json")));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // --- when it reads ---------------------------------------------------------------------------------------------------
+
+    static Maybe<string> Due(TimeSpan? sinceLast, bool runs = false, bool waits = false, bool limitWait = false, UsageReading? last = null, DateTimeOffset? now = null)
+    {
+        var at = now ?? Now;
+        return UsageMeter.Due(new UsageSchedule(at, sinceLast is { } since ? at - since : Maybe<DateTimeOffset>.None, last, runs, waits, limitWait));
+    }
+
+    [Fact]
+    public void It_reads_once_when_Deskbar_starts_even_with_nothing_running() =>
+        Assert.Equal("Deskbar started", Due(null).Value);
+
+    [Fact]
+    public void Nothing_running_nor_waiting_means_no_reading() =>
+        Assert.True(Due(TimeSpan.FromHours(3), last: Read(fiveHour: 0.9)).HasNoValue);
+
+    [Theory]
+    [InlineData(9, false)]
+    [InlineData(10, true)]
+    public void Sessions_running_read_every_ten_minutes(int minutes, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromMinutes(minutes), runs: true, last: Read()).HasValue);
+
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public void Work_waiting_reads_every_three_minutes(int minutes, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromMinutes(minutes), waits: true, last: Read()).HasValue);
+
+    [Theory]
+    [InlineData(0.60, false)]
+    [InlineData(0.61, true)]
+    public void Above_sixty_percent_sessions_running_read_every_three_minutes(double used, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromMinutes(3), runs: true, last: Read(fiveHour: used)).HasValue);
+
+    // The probe's old job stays: every five minutes while a stopped session waits, whether or not anything runs.
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(5, true)]
+    public void A_limit_stopped_session_reads_every_five_minutes_with_nothing_running(int minutes, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromMinutes(minutes), limitWait: true).HasValue);
+
+    [Fact]
+    public void It_reads_right_after_a_window_resets_while_sessions_run()
+    {
+        var afterReset = FiveHourReset + UsageMeter.AfterReset;
+
+        Assert.Equal("a window reset", Due(TimeSpan.FromMinutes(2), runs: true, last: Read(), now: afterReset).Value);
+        // Once read after the reset, that reset is done with.
+        Assert.True(Due(TimeSpan.FromSeconds(30), runs: true, last: Read(), now: afterReset + TimeSpan.FromMinutes(1)).HasNoValue);
+        // And with nothing running it waits, so a quiet reading does not start the next window early.
+        Assert.True(Due(TimeSpan.FromMinutes(2), last: Read(), now: afterReset).HasNoValue);
+    }
+
+    // --- the bar's line --------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void The_line_says_the_five_hour_window_its_reset_and_the_week()
+    {
+        var line = UsageMeter.Line(Read(fiveHour: 0.44, week: 0.07), Now, Zone).Value;
+
+        Assert.Equal(("5h 44% · resets 16:10", "week 7%"), (line.Left, line.Right));
+        Assert.Contains("read at 11:37", line.Tip);
+        Assert.Contains("Week: 7% used, resets Sat 5 Dec 03:00.", line.Tip);
+    }
+
+    [Fact]
+    public void A_window_past_its_reset_reads_zero_with_no_reset_time() =>
+        Assert.Equal("5h 0%", UsageMeter.Line(Read(), FiveHourReset.AddMinutes(1), Zone).Value.Left);
+
+    [Fact]
+    public void A_refused_window_says_until_when_the_limit_holds() =>
+        Assert.Equal("5h 100% · limit until 16:10", UsageMeter.Line(Read(fiveHour: 1, status: "rejected"), Now, Zone).Value.Left);
+
+    [Fact]
+    public void No_reading_means_no_line() =>
+        Assert.True(UsageMeter.Line(null, Now, Zone).HasNoValue);
+
+    [Fact]
+    public void The_pipe_summary_is_the_line_with_its_age() =>
+        Assert.Equal("5h 44% · resets 16:10 · week 7% (read 4 min ago)",
+            UsageMeter.Summary(Read(fiveHour: 0.44, week: 0.07), Now.AddMinutes(4), Zone));
+}

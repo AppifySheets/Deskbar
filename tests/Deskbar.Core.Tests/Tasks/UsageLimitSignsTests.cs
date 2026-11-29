@@ -202,9 +202,33 @@ public class UsageLimitSignsTests
     public void A_failed_run_means_the_limit_still_holds() =>
         Assert.False(UsageLimitProbe.Answered(Result.Failure<string>("claude exited with 1")));
 
-    // Each flag keeps the probe small and out of Deskbar's way (UsageLimitProbe's header); these are the ones measured.
+    // Each flag keeps the probe small and out of Deskbar's way (UsageLimitProbe's header); these are the ones measured,
+    // with stream-json and --verbose for the usage meter and the session id chosen by the caller (2026-11-29).
     [Fact]
     public void The_probe_is_the_measured_command() =>
-        Assert.Equal(["-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
-            "--tools", "", "--disable-slash-commands", "--output-format", "json", "Reply with the single word OK"], UsageLimitProbe.Arguments);
+        Assert.Equal(["-p", "--model", "haiku", "--no-session-persistence", "--session-id", "6cca6e6d-db0b-457e-9db1-9f841303fc6c",
+            "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--output-format", "stream-json",
+            "--verbose", "Reply with the single word OK"], UsageLimitProbe.Arguments("6cca6e6d-db0b-457e-9db1-9f841303fc6c"));
+
+    // What the probe printed with stream-json on 2026-11-29, one object per line (the init and the reply cut down). Parsed
+    // as one document it would fail, and the limit would always seem to hold; read line by line, the result is found.
+    internal const string StreamAnswer =
+        """
+        {"type":"system","subtype":"init","cwd":"C:\\Temp","session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c","tools":[],"model":"claude-haiku-5-5"}
+        {"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"OK"}]},"session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c"}
+        {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795954200,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1795954200,"status":"allowed"},"seven_day":{"utilization":0.04,"resetsAt":1796425200,"status":"allowed"}}},"uuid":"1318dd39-420c-4e3c-87c5-2ba65c88e4f0","session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c"}
+        {"type":"result","subtype":"success","is_error":false,"duration_api_ms":559,"result":"OK","session_id":"6cca6e6d-db0b-457e-9db1-9f841303fc6c","total_cost_usd":0.00063809}
+        """;
+
+    [Fact]
+    public void The_probe_answered_when_one_of_its_stream_lines_is_a_successful_result() =>
+        Assert.True(UsageLimitProbe.Answered(Result.Success(StreamAnswer)));
+
+    [Fact]
+    public void A_stream_whose_result_is_an_error_means_the_limit_still_holds() =>
+        Assert.False(UsageLimitProbe.Answered(Result.Success(StreamAnswer.Replace("\"is_error\":false", "\"is_error\":true"))));
+
+    [Fact]
+    public void A_stream_with_no_result_line_means_the_limit_still_holds() =>
+        Assert.False(UsageLimitProbe.Answered(Result.Success(string.Join("\n", StreamAnswer.Split('\n').SkipLast(1)))));
 }

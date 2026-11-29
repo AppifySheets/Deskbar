@@ -576,6 +576,16 @@ Manage ticked. Use a throwaway folder Claude Code already trusts, not a real rep
     error that something else woke (a comment, the stalled-task ask) may answer that it waits for the reset time and
     stop again. Within a poll of that answer its thread says "It was waiting for the usage limit to reset, but its own
     requests have gone through since, so it was told to carry on", and it carries on with its task.
+86g. The usage meter (usage pacing step 1, `docs/superpowers/specs/2026-11-29-usage-pacing-design.md`). With
+    `trace.on` set, restart Deskbar. Within the first poll the trace has "claude sessions: usage read (Deskbar
+    started): five-hour N% used, resets HH:mm; week M% used, resets ...", and the bar's task list (Inbox look) shows
+    a faint line above All tasks and Manager, "5h N% · resets HH:mm" on the left and "week M%" on the right, the same
+    numbers as claude.ai's usage page. Hovering it gives both windows in full and the time read. `deskbar.cmd usage`
+    prints the same with "(read K min ago)". With one session working, the next "usage read (sessions run)" comes ten
+    minutes later; with nothing working and nothing queued, no further reading comes. The probe never shows as a
+    task and never holds one of the cap's slots. On the next limit hit, the
+    trace carries "usage event as printed: ..." with the refused event as Claude printed it: copy that line into the
+    usage pacing task, since that shape was not measured when this was built.
 87. Untick the resume box and stop a task's session: the task shows the session ended and nothing resumes it; start a
     new `claude --bg` in another folder and it still gets a task. Tick the box again: the ended session is resumed at
     the next poll (once it has been gone two minutes).

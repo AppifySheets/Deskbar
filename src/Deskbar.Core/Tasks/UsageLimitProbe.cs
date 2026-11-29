@@ -37,6 +37,18 @@ namespace Deskbar.Core.Tasks;
 // limit again with the SAME reset marks that reset as one proofs do not lift (TurnError.IgnoreLift, set by
 // ClaudeSessions); its sessions then wait for the reset moment, and the probe is not sent for them.
 //
+// IT IS ALSO THE USAGE METER (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md, UsageMeter). Run with
+// `--output-format stream-json --verbose` instead of `json`, the same request prints one JSON object per line, and one
+// of them is a rate_limit_event carrying both windows' utilization and reset (measured 2026-11-29, UsageMeter's
+// header). So one request serves the lift proof and the meter, and Answered looks for the result among the lines. The
+// cost is the same request's; --verbose only adds lines to the output. UsageMeter.Due decides when it is sent, which is
+// now also while sessions run or wait, not only while a session is stopped on the limit.
+//
+// ITS OWN SESSION ID (measured 2026-11-29): `--session-id <uuid>` is accepted beside --no-session-persistence, and every
+// stream-json line then names that id. The caller chooses the id before it runs the probe, so ClaudeSessions leaves the
+// probe out of the session list (and so out of ClaudeRunning's count for the cap) while it is still running, rather than
+// learning the id from the output once it is gone.
+//
 // NOT ADOPTED. `claude agents --json` lists a running probe, as an interactive busy session in the temp folder
 // (measured 2026-11-28, as for any `claude -p`). The keeper adopts a listed session no task knows only once its hooks
 // have said a person is at it (ClaudeSessions.Take, Ruling 17), and the probe runs none, so it never becomes a task.
@@ -48,22 +60,30 @@ public static class UsageLimitProbe
     /// <summary>How long one probe may take before it counts as "the limit still holds".</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
-    /// <summary>The probe's arguments to `claude` (see the header for each).</summary>
-    public static readonly IReadOnlyList<string> Arguments =
+    /// <summary>
+    /// The probe's arguments to `claude` (see the header for each), with the session id it is to run as, chosen by the
+    /// caller so the probe can be left out of the session list while it runs (see "ITS OWN SESSION ID" above).
+    /// </summary>
+    public static IReadOnlyList<string> Arguments(string sessionId) =>
     [
-        "-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
-        "--tools", "", "--disable-slash-commands", "--output-format", "json", "Reply with the single word OK",
+        "-p", "--model", "haiku", "--no-session-persistence", "--session-id", sessionId, "--setting-sources", "",
+        "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--output-format", "stream-json", "--verbose",
+        "Reply with the single word OK",
     ];
 
     /// <summary>
-    /// Whether the probe's output says Claude answered: exit 0 and Claude Code's JSON result with subtype "success" and
-    /// is_error false. Everything else is "the limit still holds" (see the header).
+    /// Whether the probe's output says Claude answered: exit 0 and, among its lines, Claude Code's result with subtype
+    /// "success", is_error false and the word it was asked for. Everything else is "the limit still holds" (see the
+    /// header). Read line by line: with stream-json the output is one JSON object per line (the init, the reply, the
+    /// rate_limit_event and the result), so parsing it whole as one document would always fail and always say the limit
+    /// holds. A single JSON document, as `--output-format json` printed it, is one line and still reads.
     /// </summary>
     public static bool Answered(Result<string> output) =>
-        output.IsSuccess && IsSuccessResult(output.Value);
+        output.IsSuccess && output.Value.Split('\n').Any(line => IsSuccessResult(line.Trim()));
 
     static bool IsSuccessResult(string json)
     {
+        if (!json.StartsWith('{')) return false;
         try
         {
             using var document = JsonDocument.Parse(json);
