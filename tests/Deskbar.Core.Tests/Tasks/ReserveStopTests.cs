@@ -1,0 +1,103 @@
+using System.Collections.Immutable;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The reserve stop (ReserveStop, task 543e147b): inside the usage reserve, a background task session working without a
+// wake of Petre's behind it is stopped; its task carries ReserveStop.Line until the session works again; once the reserve
+// is over and Deskbar's own work may go, an idle stopped session is told to carry on.
+public sealed class ReserveStopTests
+{
+    static readonly DateTimeOffset WindowStart = new(2026, 11, 29, 14, 10, 0, TimeSpan.Zero);
+    static readonly Guid TaskA = Guid.Parse("543e147b-c1da-48f3-a9b2-a3007d934051");
+    static readonly IReadOnlySet<string> None = ImmutableHashSet<string>.Empty;
+    const string Marked = ReserveStop.Line + "Sun 19:10";
+
+    static ReserveCandidate Candidate(bool background = true, bool inTurn = true, string line = "working on it",
+        DateTimeOffset? ownWakeAt = null) =>
+        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None);
+
+    static IReadOnlyList<ReserveStep> Plan(ReserveCandidate candidate, bool inReserve = true, bool mayResume = false,
+        IReadOnlySet<string>? busy = null) =>
+        ReserveStop.Plan(inReserve, mayResume, WindowStart, [candidate], busy ?? None);
+
+    [Fact]
+    public void A_working_background_session_is_stopped_inside_the_reserve() =>
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], Plan(Candidate()));
+
+    [Fact]
+    public void Nothing_is_stopped_outside_the_reserve() =>
+        Assert.Empty(Plan(Candidate(), inReserve: false, mayResume: true));
+
+    // Petre's own work keeps the reserve: his comment woke it inside this window.
+    [Fact]
+    public void A_session_Petre_woke_in_this_window_keeps_running() =>
+        Assert.Empty(Plan(Candidate(ownWakeAt: WindowStart.AddHours(4))));
+
+    // A wake of his from an earlier window no longer covers what the session does now (a Monitor woke it, say).
+    [Fact]
+    public void An_own_wake_before_the_window_does_not_count() =>
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], Plan(Candidate(ownWakeAt: WindowStart.AddMinutes(-1))));
+
+    // Deskbar cannot stop a session typed in a VS Code panel or a terminal, and it is Petre's anyway.
+    [Fact]
+    public void An_interactive_session_is_never_stopped() =>
+        Assert.Empty(Plan(Candidate(background: false)));
+
+    // Idle costs nothing: only turns are stopped.
+    [Fact]
+    public void An_idle_session_is_left_alone() =>
+        Assert.Empty(Plan(Candidate(inTurn: false)));
+
+    // Something woke a stopped session again without Petre (its own Monitor): stopped again.
+    [Fact]
+    public void A_stopped_session_working_again_on_its_own_is_stopped_again() =>
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], Plan(Candidate(line: Marked)));
+
+    // Petre commented on a stopped task inside the reserve: it works for him, and the line is no longer true.
+    [Fact]
+    public void A_stopped_session_Petre_woke_has_its_line_taken_back() =>
+        Assert.Equal([new ReserveStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: Marked, ownWakeAt: WindowStart.AddHours(4))));
+
+    [Fact]
+    public void A_stopped_session_working_after_the_reserve_has_its_line_taken_back() =>
+        Assert.Equal([new ReserveStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: Marked), inReserve: false, mayResume: true));
+
+    [Fact]
+    public void A_stopped_idle_session_is_told_to_carry_on_after_the_reserve() =>
+        Assert.Equal([new ReserveStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: false, line: Marked), inReserve: false, mayResume: true));
+
+    [Fact]
+    public void A_stopped_session_waits_while_still_inside_the_reserve() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: Marked)));
+
+    // Out of the reserve but the pace is still 0 (the usage watch's hold): the carry-on would only wait, so it is not sent.
+    [Fact]
+    public void A_carry_on_waits_while_Deskbars_own_work_is_held() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: Marked), inReserve: false, mayResume: false));
+
+    // A stop or a carry-on already in flight for the session: nothing more this poll.
+    [Fact]
+    public void A_session_already_in_hand_is_skipped() =>
+        Assert.Empty(Plan(Candidate(), busy: ImmutableHashSet.Create("s1")));
+
+    // Only a line Deskbar wrote is ever read as a stop; the session's own words are never touched.
+    [Fact]
+    public void A_line_that_only_mentions_the_reserve_is_not_a_stop() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: "Waiting: stopped at the usage reserve until later"), inReserve: false, mayResume: true));
+
+    [Fact]
+    public void Petres_own_reasons_are_his_clicks_comments_and_messages_only()
+    {
+        Assert.Contains(WakeReason.UserComment, ReserveStop.OwnReasons);
+        Assert.Contains(WakeReason.UserStart, ReserveStop.OwnReasons);
+        Assert.DoesNotContain(WakeReason.WatchNudge, ReserveStop.OwnReasons);
+        Assert.DoesNotContain(WakeReason.ManagerComment, ReserveStop.OwnReasons);
+        Assert.DoesNotContain(WakeReason.ReserveResume, ReserveStop.OwnReasons);
+    }
+
+    [Fact]
+    public void The_reserve_resume_reason_has_its_name() =>
+        Assert.Equal("reserve-resume", WakeLedger.Name(WakeReason.ReserveResume));
+}

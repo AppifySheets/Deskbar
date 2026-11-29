@@ -78,6 +78,8 @@ public enum WakeReason
     UsageInvestigation,
     /// <summary>Added in step 2: the manager woken by the usage investigator's `usage alert` (ManagerWakes.UsageAlert).</summary>
     UsageAlert,
+    /// <summary>Added for the reserve stop (task 543e147b): a session stopped at the usage reserve told to carry on after it.</summary>
+    ReserveResume,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -117,6 +119,7 @@ public static class WakeLedger
         [WakeReason.UserMessage] = "user-message",
         [WakeReason.UsageInvestigation] = "usage-investigation",
         [WakeReason.UsageAlert] = "usage-alert",
+        [WakeReason.ReserveResume] = "reserve-resume",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

@@ -1,0 +1,118 @@
+using System.Collections.Immutable;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE RESERVE STOP (Deskbar task 543e147b). Petre, 2026-11-29, after the five-hour window ran from 75% to 99% between two
+// meter readings and then stopped every session on the limit: "when 85% usage limit is approached, new sessions should be
+// denied and existing sessions should not be allowed to continue". He picked option a of the task's question:
+//
+//   * NEW WORK: the pace (UsagePace, usage pacing step 3) already gives 0 inside the reserve (15% of the five-hour window,
+//     10% of the week by default), so none of Deskbar's own starts, resumes, nudges or manager event wakes go. Nothing
+//     here adds to that.
+//   * RUNNING WORK is what the pace by design left alone ("it never stops a running turn"), and what this class adds: while
+//     the pace is inside a reserve, the turn of every BACKGROUND task session that is working is stopped, the way the Stop
+//     button stops it (`claude stop`, then a bare resume that leaves the session idle with its conversation kept). Its task
+//     says so in its status line (Line) and its thread.
+//   * PETRE'S OWN WORK keeps the reserve, as the pace design promised: a session whose latest recorded wake inside the
+//     current five-hour window was his own (OwnReasons: his comment, click, Reevaluate) is left running, and so is any
+//     interactive session (a VS Code panel or a terminal he types in), which Deskbar cannot stop anyway. The manager is
+//     not a task session and is never stopped; its automatic wakes already wait inside the reserve.
+//   * AFTER THE RESERVE (the window reset, or the reading fell back under the line), each task still carrying Line gets one
+//     "carry on" message (CarryOnMessage) as a watch nudge. It is Deskbar's own delivery, so the pace holds it until a slot
+//     is free, in the keeper's order: the stopped sessions come back paced, not in one crowd.
+//
+// THE STATUS LINE IS THE RECORD. It lives in tasks.json, so a Deskbar restart while sessions are stopped still tells them
+// to carry on afterwards (held deliveries are in memory only). A stopped task whose session is seen working again (Petre
+// commented, or the carry-on was delivered) has the line taken back (ClearLine), and the session writes its own again.
+// Only a line still exactly starting with Line is ever touched, never the session's own.
+//
+// WHY TURNS, NOT SESSIONS. An idle session costs nothing, so it is left as it is, and only sessions busy in a turn are
+// stopped. A session that a Monitor or a background job of its own wakes during the reserve is caught on the next poll,
+// since that turn has no wake of Petre's behind it.
+//
+// A PURE CLASS: the pace's verdict, the window and the candidates in, the steps out. ClaudeSessions.ReserveStop.cs takes
+// the steps on the UI thread.
+
+/// <summary>One open task's latest session, as the reserve stop sees it.</summary>
+/// <param name="TaskId">The task.</param>
+/// <param name="SessionId">Its latest session.</param>
+/// <param name="Background">Whether the session runs in the background (`claude --bg`); an interactive one is never stopped.</param>
+/// <param name="InTurn">Whether the session is listed busy in a turn (ClaudeAgent.TurnOver false, with a process).</param>
+/// <param name="StatusLine">The task's status line, to tell a stop already made.</param>
+/// <param name="OwnWakeAt">When Petre's own action last woke the session (the wake ledger, OwnReasons), if ever.</param>
+public sealed record ReserveCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
+    Maybe<DateTimeOffset> OwnWakeAt);
+
+/// <summary>What the reserve stop does to one task this poll.</summary>
+public abstract record ReserveStep(Guid TaskId, string SessionId)
+{
+    /// <summary>Stop the session's running turn and mark its task with Line.</summary>
+    public sealed record Stop(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
+
+    /// <summary>The reserve is over: tell the session to carry on (paced as Deskbar's own delivery).</summary>
+    public sealed record CarryOn(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
+
+    /// <summary>The session works again: take Line back, so the session's own status line shows.</summary>
+    public sealed record ClearLine(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
+}
+
+public static class ReserveStop
+{
+    /// <summary>
+    /// The status line a stopped task carries, before the reset time ("Sun 19:10"). The record of the stop (see the
+    /// header), so it must not change between releases while a task might carry it.
+    /// </summary>
+    public const string Line = "Stopped at the usage reserve until ";
+
+    /// <summary>What a stopped session is told once the reserve is over (a watch nudge, WakeReason.ReserveResume).</summary>
+    public const string CarryOnMessage =
+        "Deskbar stopped your turn when the usage window reached the reserve kept for the user. The reserve is over now, so "
+        + "carry on with your task from where you stopped. Background jobs you had started (a Monitor, a build) ended with the "
+        + "stop: start again any you still need.";
+
+    /// <summary>
+    /// The wakes that are Petre's own work, which the reserve is kept for: a session last woken by one of these inside the
+    /// current window is left running.
+    /// </summary>
+    public static readonly ImmutableHashSet<WakeReason> OwnReasons =
+    [
+        WakeReason.UserComment, WakeReason.UserStart, WakeReason.UserOpen, WakeReason.Reevaluate, WakeReason.UserMessage,
+    ];
+
+    /// <summary>
+    /// The steps for this poll.
+    /// </summary>
+    /// <param name="inReserve">Whether the pace is inside a reserve now (PaceMode.Reserve or WeekReserve).</param>
+    /// <param name="mayResume">Whether Deskbar's own work may go at all now (the pace is above 0); carry-ons wait otherwise.</param>
+    /// <param name="windowStart">When the current five-hour window began: an own wake before it no longer counts.</param>
+    /// <param name="candidates">The latest session of every open Claude task.</param>
+    /// <param name="busy">Sessions a stop or a carry-on is in flight for; nothing more is done to them this poll.</param>
+    public static IReadOnlyList<ReserveStep> Plan(bool inReserve, bool mayResume, DateTimeOffset windowStart,
+        IEnumerable<ReserveCandidate> candidates, IReadOnlySet<string> busy) =>
+        candidates
+            .Where(c => !busy.Contains(c.SessionId))
+            .Select(c => Step(inReserve, mayResume, windowStart, c))
+            .Where(step => step.HasValue)
+            .Select(step => step.Value)
+            .ToList();
+
+    static Maybe<ReserveStep> Step(bool inReserve, bool mayResume, DateTimeOffset windowStart, ReserveCandidate c)
+    {
+        var marked = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
+        var own = c.OwnWakeAt.Map(at => at >= windowStart).GetValueOrDefault(false);
+        // Working in the reserve without a wake of Petre's behind it: stopped (again, if something woke it after a stop).
+        if (inReserve && c.Background && c.InTurn && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);
+        // Working again under its own steam (Petre's comment, or the carry-on delivered): the line is no longer true.
+        if (marked && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
+        // Stopped and idle, and the reserve is over: told to carry on. The pace paces the delivery.
+        if (marked && !inReserve && mayResume) return new ReserveStep.CarryOn(c.TaskId, c.SessionId);
+        return Maybe<ReserveStep>.None;
+    }
+
+    /// <summary>The thread's line for a stop: why, and when the session will be told to carry on.</summary>
+    public static string StoppedNote(int usedLine, bool week, string resetsAt) =>
+        week
+            ? $"Stopped at the weekly usage reserve: the week is past {usedLine}%, and the rest is kept for you. Deskbar tells it to carry on once the week resets ({resetsAt})."
+            : $"Stopped at the usage reserve: the five-hour window is past {usedLine}%, and the rest is kept for you. Deskbar tells it to carry on after the reset at {resetsAt}.";
+}
