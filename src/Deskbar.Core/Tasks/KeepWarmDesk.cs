@@ -105,6 +105,14 @@ public sealed class KeepWarmDesk
     /// </summary>
     public bool Touches(string sessionId) => InTurn(sessionId) || inFlight.Map(call => call.Names(sessionId)).GetValueOrDefault(false);
 
+    /// <summary>
+    /// Whether the keeper must not adopt a new session in this folder now (review of the branch): a resumed round is under
+    /// way there, and the copy its resume may start is the round's, claimed for its task once the round knows it
+    /// (LearnCopy, NoteCopy). Adopted first, it would become a task of its own. Ends with the round.
+    /// </summary>
+    public bool HoldsAdoptionIn(string folder, Func<string, string, bool> sameFolder) =>
+        inFlight.Map(call => call.Resumed && sameFolder(call.Folder, folder)).GetValueOrDefault(false);
+
     /// <summary>The Stop hook of a round's turn: the reply is in, told on <see cref="Replied"/>.</summary>
     public void Stopped(string sessionId)
     {
