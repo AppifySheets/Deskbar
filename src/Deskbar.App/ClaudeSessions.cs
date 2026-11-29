@@ -911,7 +911,8 @@ public sealed partial class ClaudeSessions : IDisposable
                     }
                     failedWith = failedWith.Remove(session.Id);
                     Chromed(session.Id, false);
-                    NoteCopy(taskId, session, resume);
+                    // A bare resume starts no turn, so no wake ledger entry (ResumeRecorded's rule), as after StopTurn.
+                    NoteCopy(taskId, session, resume, Maybe<(DateTimeOffset At, WakeReason Reason)>.None);
                     if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, now));
                 }
                 return answer.Compacted.IsSuccess
