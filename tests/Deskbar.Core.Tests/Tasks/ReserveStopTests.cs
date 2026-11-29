@@ -119,6 +119,42 @@ public sealed class ReserveStopTests
         Assert.DoesNotContain(WakeReason.ReserveResume, ReserveStop.OwnReasons);
     }
 
+    static WakeEntry Wake(int minutes, WakeReason reason, string session = "s1") =>
+        new(WindowStart.AddMinutes(minutes), session, Maybe.From(TaskA), reason);
+
+    // Only the LATEST wake counts: Petre's start does not cover a later watch nudge's turn (review of the branch).
+    [Fact]
+    public void A_later_automatic_wake_takes_the_exemption_away() =>
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserStart), Wake(150, WakeReason.WatchNudge)], "s1").HasNoValue);
+
+    [Fact]
+    public void A_latest_own_wake_exempts_the_session() =>
+        Assert.Equal(WindowStart.AddMinutes(150),
+            ReserveStop.ExemptWakeAt([Wake(10, WakeReason.WatchNudge), Wake(150, WakeReason.UserComment), Wake(200, WakeReason.Parked, "s2")], "s1").Value);
+
+    // The usage investigator runs exactly when usage spikes, on purpose.
+    [Fact]
+    public void The_usage_investigator_is_exempt() =>
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UsageInvestigation)], "s1").HasValue);
+
+    [Fact]
+    public void A_session_with_no_wake_is_not_exempt() =>
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserComment, "s2")], "s1").HasNoValue);
+
+    // A reading that dips just under the line must not give stop, carry-on, stop again.
+    [Theory]
+    [InlineData(2, 30.0, true)]
+    [InlineData(2, 4.0, false)]
+    [InlineData(0, 30.0, false)]
+    [InlineData(3, null, true)]
+    public void A_carry_on_needs_a_slot_and_a_margin_above_the_reserve(int pace, double? left, bool may) =>
+        Assert.Equal(may, ReserveStop.MayCarryOn(pace, left));
+
+    [Fact]
+    public void The_note_carries_the_paces_reason_and_the_reset() =>
+        Assert.Equal("Stopped at the usage reserve: the five-hour window is at 86%, inside the 15% kept for you. Deskbar tells it to carry on after the reset at Sun 19:10.",
+            ReserveStop.StoppedNote("the five-hour window is at 86%, inside the 15% kept for you", false, "Sun 19:10"));
+
     [Fact]
     public void The_reserve_resume_reason_has_its_name() =>
         Assert.Equal("reserve-resume", WakeLedger.Name(WakeReason.ReserveResume));
