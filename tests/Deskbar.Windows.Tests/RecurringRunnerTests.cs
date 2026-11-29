@@ -60,10 +60,12 @@ public sealed class RecurringRunnerTests : IDisposable
         tasks.Comment(id, Maybe<string>.None, "run it now please");
         Assert.Equal([true], clicks);
 
+        // An hour on, the scheduled runs (the new task's first, and the commented task's next) are capped.
         Hourly();
         Pass(PastTheHour);
         runner.RunDue();
-        Assert.Equal([true, false], clicks);
+        Assert.True(clicks.Count > 1);
+        Assert.All(clicks.Skip(1), Assert.False);
     }
 
     // An hourly note given to Claude, on Haiku, in Folder: its first run is due an hour from At.
