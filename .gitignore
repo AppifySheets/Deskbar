@@ -486,3 +486,6 @@ $RECYCLE.BIN/
 
 # Mockups from design sessions: per-machine, kept out of the repo.
 .superpowers/
+
+# Serena MCP state (project.yml, symbol cache): written per worktree on first activation.
+.serena/
