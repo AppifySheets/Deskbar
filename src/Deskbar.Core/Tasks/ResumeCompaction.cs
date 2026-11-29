@@ -120,8 +120,10 @@ public static class ResumeCompaction
     /// (CacheLifeOf); <see cref="Verdict.WatchWarm"/> when big and dear but judged still warm, so the resume's first call
     /// is checked (WasCold); else <see cref="Verdict.Leave"/>.
     /// </summary>
-    public static Verdict VerdictOf(IReadOnlyList<string> lines, DateTimeOffset now) =>
-        LastCall(lines) is { HasValue: true } last && last.Value.Prompt >= BigPrompt && CheaperModelOnly(last.Value.Model)
+    /// <param name="bigPrompt">The size that counts as big: BigPrompt for a task's session, ManagerCompaction.BigPrompt for
+    /// the manager, whose kept part (system prompt and summary) is smaller, so compacting it pays from a smaller size.</param>
+    public static Verdict VerdictOf(IReadOnlyList<string> lines, DateTimeOffset now, long bigPrompt = BigPrompt) =>
+        LastCall(lines) is { HasValue: true } last && last.Value.Prompt >= bigPrompt && CheaperModelOnly(last.Value.Model)
             ? now - last.Value.At > CacheLifeOf(lines) ? Verdict.Compact : Verdict.WatchWarm
             : Verdict.Leave;
 
