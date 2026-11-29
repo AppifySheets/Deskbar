@@ -132,6 +132,26 @@ limits:
 When the reset comes, the held sessions are admitted by the pace as designed, warm ones first, and their first call
 reads instead of rewrites.
 
+### The manager
+
+Petre (2026-11-29, through the parent task): "keep it warm, or compact, or whatever needs to be done". The manager is
+started and woken by `ManagerActions` and `ManagerSession`, not the keeper, so it needs its own wiring, but the same
+rules:
+
+- It is paused with everything else. While the pace is 0 it sends no event wakes (the pacing design already holds them
+  inside the reserve; this makes the hold explicit for the whole pause). Its wake of 34 tasks at 20:14 on 28 November
+  used 41% of a window in 28 minutes, which is the case this guards against. Petre's own messages to it still go
+  through, as in the pacing design.
+- It is a keep-warm candidate for the whole hold, not only while a wake of its own is held: Petre can write to it at any
+  moment, and its context is usually among the biggest on the machine. The cost rule still applies, with the expected
+  wait taken as the time to the reset.
+- The keep-warm call goes through the manager's own resume path (the bare `claude --bg --resume <full id>` of
+  `ManagerActions`, with the keep-warm message), and its hooks deliver nothing on that turn: no held event, no page
+  message, no wake.
+- If it went cold anyway (the PC off, a model change), compaction before its next resume is the compaction task's
+  call. The manager's resume is not the keeper's, so `ResumeCompaction.Wanted` has to be asked from the manager's
+  resume path too.
+
 ### Seam with compaction (task c14566d4)
 
 A warm session is never compacted before its resume: the warm read is cheaper than the compaction call. Compaction is
