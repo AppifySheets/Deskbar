@@ -2147,3 +2147,14 @@ FI1. Add a small task whose work fits the one being built and let its session ru
 FI2. Do the same while the in-progress task waits on you (it has asked a question). The folded task closes as a duplicate the same way, but the building session is sent nothing and stays asleep.
 FI3. Wake the builder as in FI1 and tell it the folded task does not fit. It hands it back: `task reopen <id>`, `task comment <id> -` with the reason on stdin, `task start <id>`. The task comes out of Closed into the backlog, carries the comment, and a new session starts on it and does not fold it again.
 FI4. Run `deskbar.cmd task overview` with a task that has a pull request: its line shows `prs: #N open` while the pull request is open and `prs: #N merged` once it is merged.
+
+## The Claude card counts running sessions
+
+(Task f9b7a6cc.) Needs the Inbox view, a few Claude task sessions, and Manage's cap set low (2, say) so resumes queue.
+
+CC1. Before Deskbar has read the session list (right after a start), the Claude card shows its line count like the other cards.
+CC2. Once the list is read, the card shows the running sessions over the cap, for example "2/2", the cap small and grey after the number. Hover it: "Claude: N. 2 task sessions running, the most Deskbar runs at once is 2", N being the tab's lines.
+CC3. A session that has finished its turn and only waits on a background build leaves the count within a poll (15 seconds), with no line moving.
+CC4. With resumes held by the cap, their tasks show under "WAITING FOR A SLOT  starts when one frees", below Idle and above the usage-limit stops, not among the idle lines. As a slot frees, the task leaves that caption for Working now.
+CC5. Start a session yourself from a task's menu while at the cap: the card shows "3/2", since your own starts are never held.
+CC6. The trace log (trace.on) says "N queued resumes wait, R task sessions are running, the cap is C", R being the measured count.

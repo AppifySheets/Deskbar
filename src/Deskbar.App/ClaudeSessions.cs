@@ -492,7 +492,7 @@ public sealed class ClaudeSessions : IDisposable
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done));
         tasks.SetStatusLine(task.Id, StartQueuedLine + $"{Cap} task sessions are running, the most Deskbar starts at once")
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}"));
-        trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Cap} task sessions are running (the cap)");
+        trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Running()} task sessions are running, the cap is {Cap}");
         return done.Task;
     }
 
@@ -534,8 +534,20 @@ public sealed class ClaudeSessions : IDisposable
     // How many more may start or wake now: the cap less the task sessions running (the manager left out, KeeperView). The
     // hooks' turn marks go along (task 777a8519): a session whose Stop came after its last prompt is idle even when the
     // list still calls it busy/working, so it no longer holds a slot for as long as a background job of its own runs.
-    int FreeSlots() => ClaudeRunning.FreeSlots(Cap,
-        ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded));
+    int FreeSlots() => ClaudeRunning.FreeSlots(Cap, Running());
+
+    // How many task sessions run now, as the cap counts them (ClaudeRunning). The trace lines print this measured count
+    // since task f9b7a6cc: they used to print the cap in its place, so "10 task sessions are running" was the limit, not
+    // a measurement, and could not show the cap being passed by the user's own starts.
+    int Running() => ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded);
+
+    /// <summary>
+    /// The task sessions running now as the cap counts them, and the cap (task f9b7a6cc): the Inbox's Claude card shows
+    /// these, "8 / 10", where it used to show how many task lines its tab holds. Petre read that line count (14, with
+    /// queued resumes and idle sessions in it) as sessions running past his cap of 10. Running can pass the cap, since the
+    /// user's own starts, clicks and comments are not held.
+    /// </summary>
+    public ClaudeSlots Slots() => new(Running(), Cap);
 
     /// <summary>
     /// Whether the cap on running task sessions is reached (C3 of the limit-resume fix): a message Deskbar wrote then goes
@@ -570,7 +582,7 @@ public sealed class ClaudeSessions : IDisposable
             Launch(task.Value, next.Folder, next.Model).Subscribe(result => next.Done.TrySetResult(result), error => next.Done.TrySetResult(Result.Failure<string>(error.Message)));
         }
         if (!pendingStarts.IsEmpty)
-            Hold("cap:starts", $"claude sessions: {pendingStarts.Count()} starts wait their turn, {Cap} task sessions are running (the cap)");
+            Hold("cap:starts", $"claude sessions: {pendingStarts.Count()} starts wait their turn, {Running()} task sessions are running, the cap is {Cap}");
     }
 
     /// <summary>The status line a resume the cap holds puts on its task (NoteQueuedResumes), before the reason.</summary>
@@ -590,7 +602,10 @@ public sealed class ClaudeSessions : IDisposable
         var queued = queue.Select(resume => resume.TaskId).ToHashSet();
         var line = ResumeQueuedLine + $"{Cap} task sessions are running, the most Deskbar runs at once";
         tasks.Board.Tasks
-            .Where(task => task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal) && !queued.Contains(task.Id))
+            // Open tasks only: a closed task's line cannot be set (TaskService refuses it), and trying again on every poll
+            // wrote "status line not cleared ... The task is closed." into the trace 74 times in twenty minutes (task
+            // f9b7a6cc). A closed task is not listed among the Claude lines anyway; reopened, it is cleared on the next poll.
+            .Where(task => task.IsOpen && task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal) && !queued.Contains(task.Id))
             .ToList()
             .ForEach(task => tasks.SetStatusLine(task.Id, "")
                 .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
@@ -884,7 +899,9 @@ public sealed class ClaudeSessions : IDisposable
         // Held starts live in memory only: a "Waits to start" line no waiting start stands behind (left by a run before a
         // Deskbar restart) is taken back, so the task does not claim a start that will never come.
         tasks.Board.Tasks
-            .Where(task => task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && !pendingStarts.Any(p => p.TaskId == task.Id))
+            // Open tasks only, as in NoteQueuedResumes (task f9b7a6cc): a closed task's line cannot be set, and every poll
+            // would trace the refusal again.
+            .Where(task => task.IsOpen && task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && !pendingStarts.Any(p => p.TaskId == task.Id))
             .ToList()
             .ForEach(ClearStartLine);
         ForgetAnswered();
@@ -1263,7 +1280,7 @@ public sealed class ClaudeSessions : IDisposable
             .Take(free)
             .ToList();
         if (sent.Count == free && due.Count > sent.Count)
-            Hold("cap:notes", $"claude sessions: {due.Count - sent.Count} sessions stopped on the usage limit wait for a free slot to be told to carry on, {Cap} task sessions are running (the cap)");
+            Hold("cap:notes", $"claude sessions: {due.Count - sent.Count} sessions stopped on the usage limit wait for a free slot to be told to carry on, {Running()} task sessions are running, the cap is {Cap}");
         sent
             .ForEach(wake =>
             {
@@ -1689,7 +1706,7 @@ public sealed class ClaudeSessions : IDisposable
         if (FreeSlots() == 0)
         {
             draining = false;
-            Hold("cap:resumes", $"claude sessions: {queue.Count()} queued resumes wait, {Cap} task sessions are running (the cap)");
+            Hold("cap:resumes", $"claude sessions: {queue.Count()} queued resumes wait, {Running()} task sessions are running, the cap is {Cap}");
             return;
         }
         var next = NextWanted();

@@ -1806,7 +1806,10 @@ public class ClaudeSessionsTests
         rig.RunTo(Settle + TimeSpan.FromMinutes(3));
         Assert.Equal(10, rig.Cli.Resumes.Count);
         Assert.Equal(10, rig.Cli.Resumes.Select(r => r.Arguments[2]).Distinct().Count());
-        Assert.Single(rig.Traces, t => t.Contains("91 queued resumes wait, 10 task sessions are running (the cap)"));
+        // The trace says how many run as measured, then the cap (task f9b7a6cc): it used to print the cap as the count.
+        Assert.Single(rig.Traces, t => t.Contains("91 queued resumes wait, 10 task sessions are running, the cap is 10"));
+        // The Inbox's Claude card reads the same count (task f9b7a6cc): ten running of a cap of ten.
+        Assert.Equal(new ClaudeSlots(10, 10), rig.Sessions!.Slots());
 
         // One finishes its turn: the next poll lets one more go, and only one; the other ninety stay queued.
         rig.Cli.Busy.Remove(rig.Cli.Resumes[0].Arguments[2]);

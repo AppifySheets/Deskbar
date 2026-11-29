@@ -129,6 +129,16 @@ internal static class InboxMarks
     /// </summary>
     internal static bool StoppedOnLimit(TaskItem task) => task.StatusLine.StartsWith(ClaudeSessions.LimitLine, StringComparison.Ordinal);
 
+    /// <summary>
+    /// Waiting for a slot under the cap on running sessions (task f9b7a6cc): the status line ClaudeSessions writes on a task
+    /// whose resume (ResumeQueuedLine) or start (StartQueuedLine) it holds back, and takes back once it has gone. Like the
+    /// limit line, only Deskbar's own wording is read, never a session's. The Inbox puts such a task under "Waiting for a
+    /// slot" instead of among the working and idle lines, since it runs nothing yet.
+    /// </summary>
+    internal static bool WaitsForSlot(TaskItem task) =>
+        task.StatusLine.StartsWith(ClaudeSessions.ResumeQueuedLine, StringComparison.Ordinal)
+        || task.StatusLine.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal);
+
     /// <summary>The mockup's icon for a state mark (its glyph(), r2-data.js).</summary>
     internal static string IconOf(InboxMark mark) => mark switch
     {

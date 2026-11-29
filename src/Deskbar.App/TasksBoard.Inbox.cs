@@ -84,7 +84,11 @@ public sealed partial class TasksBoard
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: InboxTabs.TabsApply(filter, search.IsBlank, foundById), asksPermission: AsksPermission,
-            @unchecked: t => tasks.DeliveryOf(t).Unchecked);
+            @unchecked: t => tasks.DeliveryOf(t).Unchecked,
+            // Held back by the cap on running sessions (task f9b7a6cc): its own section, apart from the working lines. Only
+            // while there is a session list (knowsActivity): with the feature off nothing takes a leftover "Waits to" line
+            // back, and the task would sit under "starts when one frees" for good.
+            waitsForSlot: knowsActivity() ? InboxMarks.WaitsForSlot : null);
         // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
         // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them. And only
         // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
@@ -109,6 +113,9 @@ public sealed partial class TasksBoard
                 PanelState.UngroupWorkspaces),
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
+            // The Claude card's "8 / 10" (task f9b7a6cc): the sessions the cap counts as running, and the cap. Asked at
+            // each redraw; a new session list pulses sessionsChanged, which redraws, so the card follows every poll.
+            ClaudeSlots = claudeSlots(),
         };
     }
 
@@ -159,7 +166,18 @@ internal sealed partial record TasksView
 
     /// <summary>How many filters are on in the Inbox's Filter sheet, for its button ("Filter · 2"). 0 outside the Inbox.</summary>
     public int FiltersOn { get; init; }
+
+    /// <summary>
+    /// The Claude card's numbers (task f9b7a6cc): how many task sessions the cap counts as running now (ClaudeRunning, the
+    /// count ClaudeSessions holds its own starts and wakes against) and the cap (AppState.ClaudeMaxSessions). None before
+    /// the first session list and while the feature is off; the card then shows its line count as the other cards do.
+    /// </summary>
+    public Maybe<ClaudeSlots> ClaudeSlots { get; init; }
 }
+
+/// <summary>Running task sessions as the cap counts them, and the cap (task f9b7a6cc). Running can pass the cap: the
+/// user's own starts and comments are not held.</summary>
+public sealed record ClaudeSlots(int Running, int Cap);
 
 internal sealed partial record TasksWindowActions
 {

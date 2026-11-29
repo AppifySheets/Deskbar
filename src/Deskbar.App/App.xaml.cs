@@ -3082,6 +3082,10 @@ public partial class App : Application
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,
                 // and while the feature is off, the block stays whole rather than showing every task idle.
                 knowsActivity: () => claudeActions?.KnowsActivity ?? false,
+                // The Inbox's Claude card (task f9b7a6cc): the task sessions the cap counts as running, over the cap, once
+                // there is a session list to count from; until then the card shows its line count like the other cards.
+                claudeSlots: () => claudeActions?.KnowsActivity == true && claudeSessions is { } sessions
+                    ? Maybe.From(sessions.Slots()) : Maybe<ClaudeSlots>.None,
                 // Recurring tasks (task 0b78269e): a repeat's folder comes from the Start Claude folder pick, and "Wake now"
                 // on a task between runs runs it (RecurringRunner.RunNow). Both read through their fields, built after this.
                 pickFolder: (task, chosen) => claudeActions?.PickFolder(task, chosen),

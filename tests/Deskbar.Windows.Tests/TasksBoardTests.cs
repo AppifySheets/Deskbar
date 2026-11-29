@@ -102,7 +102,8 @@ public partial class TasksBoardTests
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null, Action<Guid>? startClaudeInBackground = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null,
         Func<string, Maybe<TaskItem>, Result>? sendToManager = null, Func<Result>? openManagerTerminal = null,
-        Func<ChatSource>? managerChat = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null)
+        Func<ChatSource>? managerChat = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
+        Func<Maybe<ClaudeSlots>>? claudeSlots = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -136,7 +137,7 @@ public partial class TasksBoardTests
             sessionsOf: sessionsOf, startClaude: startClaude, openSession: openSession, sessionsChanged: sessionsChanged,
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, shootWindow: shootWindow,
-            enterStartsClaude: enterStartsClaude)
+            enterStartsClaude: enterStartsClaude, claudeSlots: claudeSlots)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,

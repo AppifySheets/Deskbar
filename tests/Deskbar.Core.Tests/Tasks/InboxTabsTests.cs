@@ -228,6 +228,30 @@ public class InboxTabsTests
             Sections(Inbox(Busy), InboxTab.Claude));
     }
 
+    // Task f9b7a6cc: a task whose resume or start the cap holds back runs nothing, so it leaves the working and idle lines
+    // for "Waiting for a slot", below Idle and above the usage limit. A held resume's task has a live session (the Claude
+    // working block); a held start's task has none yet (its quadrant). Both land in the Claude tab.
+    [Fact]
+    public void A_task_held_by_the_cap_waits_for_a_slot_below_idle_and_above_the_usage_limit()
+    {
+        var k = EveryKind();
+        var heldResume = Claudes("Resume held", "s7");
+        Change(b => b.SetStatusLine(heldResume, "Waits to resume: 10 task sessions are running", clock));
+        var heldStart = Note("Start held");
+        Change(b => b.SetStatusLine(heldStart, "Waits to start: 10 task sessions are running", clock));
+        static bool Waits(TaskItem task) => task.StatusLine.StartsWith("Waits to ", StringComparison.Ordinal);
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
+
+        var view = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits);
+
+        Assert.Equal([(InboxSection.WorkingNow, k.Working), (InboxSection.Idle, k.Idle),
+                (InboxSection.WaitingForSlot, heldResume), (InboxSection.WaitingForSlot, heldStart), (InboxSection.UsageLimit, k.Limited)],
+            Sections(view, InboxTab.Claude));
+        Assert.Equal(("Waiting for a slot", "starts when one frees"), InboxTabs.CaptionOf(InboxSection.WaitingForSlot));
+        // Without the test (the bar's lines, a caller that does not know the cap) nothing moves: the held resume is idle.
+        Assert.Equal(InboxSection.Idle, Inbox(Busy).In(InboxTab.Claude).Single(l => l.Id == heldResume).Section);
+    }
+
     [Fact]
     public void Without_a_busy_test_every_live_task_is_working_as_in_the_list()
     {

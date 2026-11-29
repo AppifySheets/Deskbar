@@ -169,6 +169,8 @@ public partial class TasksWindow
     string InboxSignature(TasksView view) =>
         view.Inbox is not { } inbox ? ""
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
+          // The Claude card's running count and cap (task f9b7a6cc): a session going idle changes no line, only the card.
+          + $"{view.ClaudeSlots.Map(s => $"{s.Running}/{s.Cap}").GetValueOrDefault("")}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}"))
           + InboxPageSignature(view) + ManagerPageSignature();
@@ -268,7 +270,8 @@ public partial class TasksWindow
         order.Select((tab, i) => (tab, i)).ToList().ForEach(x =>
         {
             tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed);
+            // The Claude card shows the running sessions over the cap once there is a list to count from (task f9b7a6cc).
+            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? view.ClaudeSlots : Maybe<ClaudeSlots>.None);
             button.Margin = new Thickness(x.i == 0 ? 0 : 3, 0, x.i == order.Length - 1 ? 0 : 3, 0);
             Grid.SetColumn(button, x.i);
             tabs.Children.Add(button);
@@ -312,14 +315,35 @@ public partial class TasksWindow
     }
 
     // A tab: its mark and count over its name. The chosen one is lighter, edged, with a 3 DIP bar along its bottom.
-    Button TabButton(InboxTab tab, int count, bool tabbed)
+    //
+    // THE CLAUDE CARD COUNTS RUNNING SESSIONS, NOT LINES (task f9b7a6cc). Petre: "i have a limit of 10 parallel sessions in
+    // deskbar but there are 14 items in claude, why?". The card showed how many lines its tab holds: every task whose
+    // session has not ended, idle ones, ones stopped on the usage limit and ones whose resume waits behind the cap
+    // included. So it read as sessions running past the cap when nothing was. Given `slots`, it shows what the cap
+    // counts instead, "8 / 10": the running number large, the cap small and quieter after it. The number can pass the cap
+    // (the user's own starts are not held), and then says so. The tooltip carries both counts, so the line count is
+    // still a hover away, and the tab's lines are unchanged: the queued ones sit under their own "Waiting for a slot".
+    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<ClaudeSlots> slots = default)
     {
         var chosen = tab == inboxTab && tabbed;
         var (name, mark, ink) = TabFace(tab);
         var numbers = Row(InboxMarks.Icon(mark, 18, ink, chosen ? InboxLook.Raised : InboxLook.Surface),
-            Text($"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
+            Text(slots.HasValue ? $"{slots.Value.Running}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
+        if (slots.HasValue)
+        {
+            // Baseline-ish: the small "/10" sits low beside the large number rather than centred on it, 11 pt, no spaces.
+            var cap = Text($"/{slots.Value.Cap}", 11, InboxLook.Ink2, FontWeights.Normal, new Thickness(2, 0, 0, 2));
+            cap.VerticalAlignment = VerticalAlignment.Bottom;
+            numbers.Children.Add(cap);
+        }
         var content = new StackPanel();
-        content.Children.Add(numbers);
+        // A horizontal row neither wraps nor trims, so at the narrowest panel (360 DIP, about 65 DIP inside a card) a
+        // two-digit "12/10" was clipped by 6 DIP, cutting off the cap (measured by The_claude_cards_cap_fits_at_the_narrowest
+        // _panel). The Claude card's row therefore shrinks to fit when, and only when, it does not: a Viewbox that scales
+        // down, never up, so at every usual width it is drawn exactly as the other cards' rows are.
+        content.Children.Add(slots.HasValue
+            ? new Viewbox { Child = numbers, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }
+            : numbers);
         var caption = Text(name, 12, chosen ? InboxLook.Ink : InboxLook.Ink2, chosen ? FontWeights.SemiBold : FontWeights.Normal, new Thickness(0, 3, 0, 0));
         // Four cards share the row now, so at the narrowest panel a long name ends in "…" rather than spilling out of its card.
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -346,7 +370,9 @@ public partial class TasksWindow
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         // Dimmed while the tabs do not apply (a search, Closed or Snoozed): the list is the matches, whatever tab is chosen.
         button.Opacity = tabbed ? 1 : 0.45;
-        button.ToolTip = $"{name}: {count}";
+        button.ToolTip = slots.HasValue
+            ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}"
+            : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");
         return button;
     }

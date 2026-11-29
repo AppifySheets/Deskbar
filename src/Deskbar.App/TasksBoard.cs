@@ -128,6 +128,8 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, string, Result>? openSession;
     readonly Func<TaskItem, int> workingOf;
     readonly Func<bool> knowsActivity;
+    // The Inbox's Claude card numbers (task f9b7a6cc; the App's ClaudeSessions.Slots): running task sessions and the cap.
+    readonly Func<Maybe<ClaudeSlots>> claudeSlots;
     // Whether Open Claude on a task can open anything (task 6a57f59b; the App's ClaudeTaskActions.CanOpen): TaskRowView.OpensSession.
     readonly Func<TaskItem, bool> opensSession;
 
@@ -268,6 +270,8 @@ public sealed partial class TasksBoard : IDisposable
     //   opensSession  whether Open Claude on a task can open anything (task 6a57f59b, ClaudeTaskActions.CanOpen): the line's
     //                 Claude icon, its menu and its thread offer Open Claude only then, else Start Claude on this. None:
     //                 judged on sessionsOf, the thread's own rule (TaskRowView.HasSessionIn)
+    //   claudeSlots   the task sessions the cap counts as running and the cap (task f9b7a6cc, ClaudeSessions.Slots), for
+    //                 the Inbox's Claude card. None, or a None answer: the card shows its line count like the others
     // Internal because TasksPanel is: only the App and the tests build a board.
     internal TasksBoard(TasksWindow window, TasksPanel panel, TaskService tasks, WorkspaceManager manager, Func<TaskItem, Result> goTo,
         Func<Guid, Brush?>? colourOf = null, Func<nint, bool>? bringForward = null, Func<TimeSpan, Action, IDisposable>? undoTimer = null,
@@ -280,8 +284,10 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, Action<string>, ContextMenu?>? pickFolder = null, Func<Guid, Result>? runNow = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
-        Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null)
+        Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
+        Func<Maybe<ClaudeSlots>>? claudeSlots = null)
     {
+        this.claudeSlots = claudeSlots ?? (() => Maybe<ClaudeSlots>.None);
         this.pickFolder = pickFolder;
         this.runNow = runNow;
         this.transcriptOf = transcriptOf;
