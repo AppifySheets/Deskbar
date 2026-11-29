@@ -530,11 +530,11 @@ public partial class TaskDetailWindowInboxTests
         Assert.True(t.Tasks.SetParent(child, Maybe.From(parent)).IsSuccess);
         var (window, _) = Open(t, parent);
         IEnumerable<Button> SubtaskLinks() => Inside(window).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag));
-        Assert.Equal(["Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
+        Assert.Equal(["Subtask Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
 
         window.ShowProblem(TaskViews.CloseSubtasksFirst(["Privacy page"]));
 
-        Assert.Equal(["Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
+        Assert.Equal(["Subtask Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
         // Once on screen: the window's line. (The old header's problem line holds it too, but that header is collapsed
         // while the page shows, so IsVisible, which reads the ancestors, leaves it out; Visibility alone would not.)
         window.UpdateLayout();
@@ -542,7 +542,7 @@ public partial class TaskDetailWindowInboxTests
         Assert.DoesNotContain(Inside(window.PageRenderer!.InboxPageContent!).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.ProblemTag));
 
         window.ShowProblem(null);
-        Assert.Equal(["Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
+        Assert.Equal(["Subtask Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
     });
 
     // Stats laid over the Inbox does not flip a window: the look follows the chosen view, not what is on top of it.

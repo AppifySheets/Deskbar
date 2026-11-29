@@ -865,7 +865,7 @@ public partial class TasksBoardTests
         FrameworkElement Shelf() => Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.PageSubtasksTag));
         FrameworkElement Blockers() => Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.CloseBlockersTag));
         Assert.DoesNotContain(Ancestors(Shelf()), a => a is ScrollViewer);
-        Assert.Contains(Inside(Shelf()).OfType<Button>(), b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag) && AutomationProperties.GetName(b) == "Privacy page");
+        Assert.Contains(Inside(Shelf()).OfType<Button>(), b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag) && AutomationProperties.GetName(b) == "Subtask Privacy page");
         Assert.DoesNotContain(Inside(t.Window.InboxPageContent!).OfType<StackPanel>(), p => Equals(p.Tag, TasksWindow.CloseBlockersTag));
 
         Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
@@ -909,13 +909,15 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(Ancestors(shelf), a => a is ScrollViewer);
         Assert.Contains(Inside(shelf).OfType<TextBlock>(), b => b.Text == "3 SUBTASKS · 2 OPEN");
         var links = Inside(page).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)).ToList();
-        Assert.Equal(["Compact before resume", "Deploy check rounds", "Old probe"], links.Select(AutomationProperties.GetName));
+        // Open ones in board order (a newer task goes on top), the closed one last.
+        Assert.Equal(["Subtask Deploy check rounds", "Subtask Compact before resume", "Subtask Old probe"], links.Select(AutomationProperties.GetName));
         Assert.All(links, l => Assert.Contains(Ancestors(l), a => ReferenceEquals(a, shelf)));
         // Nothing of the subtasks in the body: no line, no title text outside the shelf.
-        Assert.DoesNotContain(Inside(page).OfType<TextBlock>().Where(b => !Ancestors(b).Contains(shelf)),
+        var inShelf = Inside(shelf).OfType<TextBlock>().ToHashSet();
+        Assert.DoesNotContain(Inside(page).OfType<TextBlock>().Where(b => !inShelf.Contains(b)),
             b => b.Text.Contains("Compact before resume") || b.Text.Contains("Deploy check rounds"));
 
-        Click(links[1]);
+        Click(links[0]);
         Assert.Equal(second, t.Window.InboxPageShown);
     });
 
