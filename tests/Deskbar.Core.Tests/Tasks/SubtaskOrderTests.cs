@@ -352,6 +352,31 @@ public class SubtaskOrderTests
         Assert.Equal(["Asking", "Done", "Kept", "Other"], Titles(cells[3].Tasks));
     }
 
+    // Task 4a5143ba (Petre, with a screenshot of a working parent alone under "Working now": "task with subtasks hides
+    // the subtasks if the parent is working"). A subtask Claude is at work on nests under its parent only while the parent
+    // is in the same part of the Claude block, so unticked it folded under a working parent and kept its line under an
+    // idle one or a plain note. It now never folds, whatever its parent does: the block is where Petre sees what Claude is
+    // doing. It stays drawn under its parent; a plain subtask of that parent still folds.
+    [Fact]
+    public void Unticked_a_subtask_claude_works_on_stays_under_its_working_parent()
+    {
+        TaskItem Live(TaskItem t) => t with { Status = TaskStatus.InProgress, Sessions = [new TaskSession("s-" + t.Title, "C:\\repo", At, Maybe<DateTimeOffset>.None)] };
+        var parent = Live(Task("Parent"));
+        var working = Live(Task("Working child", parent.Id));
+        var idle = Live(Task("Idle child", parent.Id));
+        var plain = Task("Plain child", parent.Id);
+        var groups = TaskViews.Grouped(new TaskBoard([parent, working, idle, plain]), TaskFilter.Open, TaskWorkspaceFilter.All,
+            busy: t => t.Id != idle.Id);
+        var (under, nested) = TaskViews.UnderParents(groups);
+
+        var folded = TaskViews.FoldSubtasks(under, nested);
+
+        Assert.Equal(["Parent", "Working child"], Titles(folded.Single(g => g.Kind == TaskGroupKind.ClaudeWorking).Tasks));
+        Assert.Contains(working.Id, nested);
+        Assert.Equal(["Idle child"], Titles(folded.Single(g => g.Kind == TaskGroupKind.ClaudeIdle).Tasks));
+        Assert.DoesNotContain(folded, g => g.Tasks.Any(t => t.Id == plain.Id));
+    }
+
     // --- the tasks a drag can nest under --------------------------------------------------------
 
     [Fact]
