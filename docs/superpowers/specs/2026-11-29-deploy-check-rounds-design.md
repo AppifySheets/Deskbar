@@ -1,7 +1,26 @@
 # Deploy checks by a short session per round
 
 [Deskbar task c423da8b](https://deskbar.app/task#c423da8b-3dd3-4883-abab-0ba4832bc560), a subtask of the 64% limit
-investigation ([Deskbar task a7604100](https://deskbar.app/task#a7604100-d3ba-4db0-9d56-e5d874bf307f)). Status: design, waiting for the user's approval. Nothing is built.
+investigation ([Deskbar task a7604100](https://deskbar.app/task#a7604100-d3ba-4db0-9d56-e5d874bf307f)). Status: design, not built,
+recommended to park (see the next section).
+
+## Rechecked against main, 2026-11-29 afternoon
+
+Two changes landed after this design was written, and they take most of its saving:
+
+- Deploy recipes (`f8c5e236`) check a version page with no session at all.
+- A message's wake now compacts a big, cold session first (`93a1157c`), deploy checks included. The trace shows ten
+  sessions compacted between 13:33 and 13:45, from 186K to 347K tokens down to 15K to 20K each. So only a session's
+  first cold wake pays for its whole conversation (once, on Sonnet); every later deploy check resumes about 17K.
+
+What the round would still save: that first Sonnet read of each big session, and bursts where several tasks of one
+repository come due together (five iam.ge tasks at 09:58). How much that is on the five-hour meter depends on how it
+weighs Sonnet against Haiku, which is not measured. Against that, the round brings a session kind with its own
+carve-outs, a new command and a 15-minute lifecycle.
+
+Found while rechecking, and separate from rounds: a deploy check on a session that "only has a lapsed inbox" is
+skipped (`CommentWaker`), three times today, two of the four checks since 13:33. Those tasks are not checked at all.
+That hole is worth fixing whatever happens to this design.
 
 ## Why
 
