@@ -51,7 +51,10 @@ public sealed partial class RemoteControl
     public void SettlePrompts()
     {
         if (tasks is not { } service) return;
-        Settle(service, prompts.Moved());
+        // A keep-warm round's prompt and "OK" move the transcript too (task c7626c04), but answer nothing: a placement of a
+        // session in a round is let go unsettled, so the dialog question stays for the user's own answer, which settles it
+        // through the hooks (PromptsSettledBy) or `task answered`.
+        Settle(service, prompts.Moved().Where(p => !(taskSessions?.KeepWarm?.Touches(p.Session) ?? false)).ToList());
         CardsGone(service);
     }
 

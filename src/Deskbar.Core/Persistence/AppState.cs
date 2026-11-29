@@ -329,6 +329,19 @@ public sealed record AppState(
     // above is kept, so turning the tasks back on brings the resume back as it was.
     [JsonIgnore] public bool ClaudeResumeInEffect => ClaudeTasksInEffect && ClaudeResume;
 
+    // Whether Deskbar keeps waiting sessions' prompt caches warm (task c7626c04, KeepWarm in Core, ClaudeSessions in the
+    // app; design docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md): about 50 minutes after the last call
+    // of a session whose task asks the user something, or whose work the cap holds, one tiny turn keeps its cache alive,
+    // so the answer does not reload the whole conversation. On by default, stored as its NEGATION for the reason
+    // NoClaudeResume is: every existing state.json lacks the key and reads false. Manage's box and `keep-warm on|off`.
+    public bool NoClaudeKeepWarm { get; init; }
+
+    // The stored choice. Not stored.
+    [JsonIgnore] public bool ClaudeKeepWarm => !NoClaudeKeepWarm;
+
+    // What actually happens: a round resumes sessions, so it runs only while the automatic resume does.
+    [JsonIgnore] public bool ClaudeKeepWarmInEffect => ClaudeResumeInEffect && ClaudeKeepWarm;
+
     // Whether a background Claude session's permission questions are put on its task's page, with Allow and Deny, beside
     // Claude Code's own terminal dialog (Allow / Deny from a task's page; RemoteControl.Permission, PermissionDesk). It
     // adds a PermissionRequest hook to ~/.claude/settings.json, which decides what Claude may run on the machine, so it is

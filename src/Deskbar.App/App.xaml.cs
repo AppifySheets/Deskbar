@@ -109,6 +109,10 @@ public partial class App : Application
     // A comment wakes its session (plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md): the per-session inbox
     // files under the state folder, which `claude-wait` registers waiters on, and the waker that delivers Petre's comments.
     readonly Core.Tasks.CommentInbox commentInbox = new(Path.Combine(AppPaths.NewStateDir, Core.Tasks.CommentInbox.FolderName), () => DateTimeOffset.UtcNow);
+
+    // Where the hooks (RemoteControl, through TaskSessionCommands.KeepWarm) and ClaudeSessions meet over a keep-warm round
+    // (task c7626c04, KeepWarmDesk): one for the process, made here since the pipe is built before the sessions are.
+    readonly Core.Tasks.KeepWarmDesk keepWarmDesk = new();
     CommentWaker? commentWaker;
 
     // Allow / Deny from a task's page: the permission questions on show and the slots their answers go through
@@ -2096,6 +2100,9 @@ public partial class App : Application
                 // "The current task" in the user's message to the manager is the task open in the Inbox (task fcdf47f1,
                 // ManagerSession.OpenTaskLine). Read on the UI thread when the prompt hook arrives, like ManagerInFront.
                 InboxPage = () => tasksBoard?.OpenInboxPage ?? Maybe<Guid>.None,
+                // A keep-warm round's hooks stay out of its way (task c7626c04, RemoteControl.KeptWarm), and `keep-warm
+                // status` reads what ClaudeSessions keeps warm.
+                KeepWarm = keepWarmDesk,
             },
             // `claude-wait`, the comment waiter registering, and SessionEnd forgetting a session's inbox (a comment wakes
             // its session).
@@ -2245,7 +2252,11 @@ public partial class App : Application
                 && ClaudeTaskActions.WindowInFront(manager, task, new WindowHandle(NativeMethods.GetForegroundWindow())),
             reopenWindow: (task, agent) => claudeActions?.Reopen(task, agent),
             // Starts, the keeper's resumes and a click's resume, in the wake ledger (WakeLog above).
-            recordWake: wakes!.Record);
+            recordWake: wakes!.Record,
+            // Task c7626c04: waiting sessions' caches kept warm, the desk shared with the hooks, and the inbox a round
+            // reaches a live, idle session through.
+            keepWarm: keepWarmDesk,
+            inbox: commentInbox);
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,

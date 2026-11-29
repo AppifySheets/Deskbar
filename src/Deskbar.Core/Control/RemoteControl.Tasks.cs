@@ -893,4 +893,11 @@ public sealed record TaskSessionCommands(
     /// Transcript; the default says none is open, and the manager then hears nothing about one.
     /// </summary>
     public Func<Maybe<Guid>> InboxPage { get; init; } = () => Maybe<Guid>.None;
+
+    /// <summary>
+    /// Where the hooks learn that a keep-warm round is under way and tell its reply (task c7626c04, KeepWarmDesk), shared
+    /// with ClaudeSessions, which makes the rounds. An init property for the same reason as Transcript; none (a copy or a
+    /// test without it) makes every hook behave as before and `keep-warm status` lists nothing.
+    /// </summary>
+    public Deskbar.Core.Tasks.KeepWarmDesk? KeepWarm { get; init; }
 }

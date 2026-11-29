@@ -219,6 +219,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("claude-max-sessions", []) => ClaudeMaxSessions(Maybe<string>.None),
         ("claude-max-sessions", [var max]) => ClaudeMaxSessions(max),
         ("usage", []) => Usage(),
+        // Keeping waiting sessions' caches warm (task c7626c04, RemoteControl.ClaudeHook.cs): the setting, or what is kept.
+        ("keep-warm", [var keepWarm]) => KeepWarmCommand(keepWarm),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),

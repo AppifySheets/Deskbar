@@ -1,0 +1,345 @@
+using System.Collections.Immutable;
+using System.Reactive.Linq;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// JOB 6: KEEPING WAITING SESSIONS' CACHES WARM (task c7626c04; the rules and their reasons in Core's KeepWarm, the hooks'
+// side in KeepWarmDesk and RemoteControl.KeptWarm; design docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md,
+// its last section). What this file does, on every poll (KeepWarmTick):
+//
+//   1. THE SCAN, every KeepWarm.ScanEvery: the candidates (KeepWarm.Candidates: a task asking the user, or work the cap
+//      holds) are taken from the board on the UI thread, each one's transcript tail is read OFF it for its last billed
+//      call and its cache's lifetime, and back here each is judged (KeepWarm.Judge). What is kept goes to `keepWarmPlans`
+//      and to the desk's status for `keep-warm status`; a verdict that changed is traced once.
+//   2. THE ROUND, one at a time: the due plan with the biggest reload that the budget allows (KeepWarm.ByReload, MayCall)
+//      goes. The list is read fresh first, as before every resume (a resume of a listed session starts a copy):
+//        * listed, idle, with a live comment waiter and nothing in its inbox: the message goes into its inbox, and the
+//          waiter hands it over as a new turn, the way a comment reaches it (no second process, no fork);
+//        * not listed: `claude --bg --resume <id> <message>`, plain, no flag (a flag forks it and a model change misses
+//          the cache). A copy it prints is claimed for the task (NoteCopy) and told to the desk;
+//        * listed any other way (busy, or no live waiter): not this round; traced once.
+//   3. THE REPLY (KeepWarmReplied, from the desk when the round's Stop hook comes): the reply's call is read from the
+//      transcript off the UI thread, ONE trace line says what it read and wrote (a miss shows at once: it read less than
+//      half its prompt, and the session is then left cold until its next real turn), the round's estimate is replaced by
+//      what it wrote, and a session resumed for the round is stopped (`claude stop`), so a round never holds a process.
+//      Not stopped when real work began in it meanwhile: a prompt that is not a round's, a wake of Deskbar's own, or a
+//      message that arrived in its inbox during the round (a comment then reaches it through CommentWaker's retry).
+//   4. A REPLY THAT NEVER COMES within KeepWarm.ReplyWithin ends the round the same way, traced.
+//
+// A ROUND NEVER COMPACTS. Both roads above bypass the compacting wakes on purpose: the inbox road writes to the inbox
+// itself (CommentInbox.Deliver), not through CommentWaker, whose compactFirst seam would turn it into a stop, a compaction
+// and a resume; the resume road runs its own plain `claude --bg --resume`, not Wake or WakeWith. A round only goes to a
+// session judged warm anyway (KeepWarm.Judge), for which ResumeCompaction would say Leave or WatchWarm, never Compact.
+//
+// WHILE A ROUND IS UNDER WAY (KeepWarmView) the list every rule reads leaves a resumed session out (it was not running
+// before the round and is not after it), and shows a session reached through its inbox idle, as it was: so the round
+// holds no slot of the cap, keeps no task busy for the stalled rules, sets no question aside and is never adopted. The
+// keeper's queue does not issue a resume of that session meanwhile (Issue).
+public sealed partial class ClaudeSessions
+{
+    readonly KeepWarmDesk? keepWarm;
+    readonly CommentInbox? inbox;
+
+    // --- keep-warm state, touched only on `scheduler` ---
+
+    // Every round made (pruned to a day past the five-hour window), its estimate replaced by the measurement once read.
+    ImmutableList<KeepWarmRound> keptRounds = ImmutableList<KeepWarmRound>.Empty;
+
+    // What each session's last round wrote, as measured (a copy gets its original's), for the next round's estimate.
+    ImmutableDictionary<string, long> keepWarmMeasured = ImmutableDictionary<string, long>.Empty;
+
+    // Sessions whose last round missed the cache, and when: left cold until a real turn began after that.
+    ImmutableDictionary<string, DateTimeOffset> keepWarmMissed = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // Since when Deskbar has held work for each session (a queued resume, a wake the cap held, a message in its inbox
+    // while it does not run), kept while it stays held, so a held session's rounds are counted from the start of its hold.
+    ImmutableDictionary<string, DateTimeOffset> heldSince = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // The wrap_up wakes the cap held back at the last poll (WakeNoteStops).
+    ImmutableHashSet<string> wakesHeld = ImmutableHashSet<string>.Empty;
+
+    // The last scan's kept plans, and each session's last verdict (traced when it changes).
+    IReadOnlyList<KeepWarmPlan> keepWarmPlans = [];
+    ImmutableDictionary<string, string> keepWarmVerdicts = ImmutableDictionary<string, string>.Empty;
+
+    // Rounds not made for a plan (its session listed the wrong way, or its resume failed), by session and the plan's due
+    // moment, so one plan is tried once; the next call of the session makes a new plan.
+    ImmutableHashSet<(string SessionId, DateTimeOffset NextAt)> keepWarmSkipped = ImmutableHashSet<(string, DateTimeOffset)>.Empty;
+
+    bool keepWarmScanning;
+    DateTimeOffset lastKeepWarmScan = DateTimeOffset.MinValue;
+
+    // A round being prepared (its fresh list read, or its resume running) before or while the desk holds it.
+    bool keepWarmStarting;
+
+    // Whether the round's session had a message waiting in its inbox when the round went: one that arrived during it is
+    // real work, and the session is then left running for it (see the header, step 3).
+    bool keepWarmInboxHad;
+
+    // The round being finished (by its issue moment), so its stop is sent once (FinishRound).
+    DateTimeOffset? keepWarmFinishing;
+
+    // A session in a round now (the desk's call, by its id or its copy's).
+    bool InKeepWarm(string sessionId) =>
+        keepWarm?.InFlight.Map(call => call.Names(sessionId)).GetValueOrDefault(false) ?? false;
+
+    // The list as the rules read it while a round is under way (see the header).
+    IReadOnlyList<ClaudeAgent> KeepWarmView(IReadOnlyList<ClaudeAgent> listed) =>
+        keepWarm?.InFlight is { HasValue: true } call
+            ? call.Value.Resumed
+                ? listed.Where(agent => !call.Value.Names(agent.SessionId)).ToList()
+                : listed.Select(agent => call.Value.Names(agent.SessionId) ? agent with { Busy = false } : agent).ToList()
+            : listed;
+
+    // Every good poll (Heard).
+    void KeepWarmTick(DateTimeOffset now)
+    {
+        if (keepWarm is not { } desk) return;
+        // A round past its reply's time is ended (step 4), whatever the setting says now.
+        desk.InFlight.Where(call => now - call.IssuedAt >= KeepWarm.ReplyWithin && keepWarmFinishing != call.IssuedAt).Tap(call =>
+        {
+            trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} (task {call.TaskId}) got no reply within {KeepWarm.ReplyWithin.TotalMinutes:0} minutes");
+            FinishRound(call, call.Copy.GetValueOrDefault(call.SessionId));
+        });
+        if (!manager.State.ClaudeKeepWarmInEffect)
+        {
+            keepWarmPlans = [];
+            desk.Status = KeepWarmStatus.Empty;
+            return;
+        }
+        keptRounds = keptRounds.RemoveAll(r => now - r.At > TimeSpan.FromDays(1));
+        ScanKeepWarmIfDue(now);
+        StartDueRound(now);
+    }
+
+    // Step 1 (see the header).
+    void ScanKeepWarmIfDue(DateTimeOffset now)
+    {
+        if (keepWarmScanning || now - lastKeepWarmScan < KeepWarm.ScanEvery) return;
+        keepWarmScanning = true;
+        lastKeepWarmScan = now;
+        var listedIds = lastLive.Select(agent => agent.SessionId).ToHashSet();
+        // Held now: a queued resume, a wake the cap held back, or a message in the inbox of a session that does not run.
+        // Each keeps the moment it was first seen held, so its rounds count from the start of the hold.
+        var latest = tasks.Board.Tasks.Where(t => t.IsOpen && t.IsClaudes).Select(LatestSession).Where(s => s.HasValue).Select(s => s.Value.Id);
+        var held = queue.Select(r => r.Session.Id).Concat(wakesHeld)
+            .Concat(latest.Where(id => !listedIds.Contains(id) && (inbox?.Waiting(id) ?? false)))
+            .ToHashSet();
+        heldSince = held.ToImmutableDictionary(id => id, id => heldSince.TryGetValue(id, out var since) ? since : now);
+        var candidates = KeepWarm.Candidates(tasks.Board, heldSince);
+        OffThread(() => Task.FromResult(candidates.Select(c => (Candidate: c, Tail: TranscriptOf(c.Session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>())))
+                .Select(read => (read.Candidate, Last: ResumeCompaction.LastCall(read.Tail), Life: ResumeCompaction.CacheLifeOf(read.Tail)))
+                .ToList()))
+            .TakeUntil(stopping)
+            .Subscribe(
+                read =>
+                {
+                    keepWarmScanning = false;
+                    Judged(read.Select(r => (r.Candidate, Verdict: KeepWarm.Judge(r.Candidate, r.Last, r.Life,
+                        keepWarmMeasured.TryGetValue(r.Candidate.Session.Id, out var measured) ? measured : Maybe<long>.None,
+                        KeepWarm.SpentOn(keptRounds, r.Candidate), Missed(r.Candidate.Session.Id), scheduler.Now))).ToList());
+                },
+                error =>
+                {
+                    keepWarmScanning = false;
+                    trace?.Invoke($"claude sessions: keep-warm scan threw: {error.Message}");
+                });
+    }
+
+    // The scan's verdicts: kept plans for the rounds, the status for the pipe, a trace line per verdict that changed.
+    void Judged(IReadOnlyList<(KeepWarmCandidate Candidate, Result<KeepWarmPlan> Verdict)> verdicts)
+    {
+        keepWarmPlans = verdicts.Where(v => v.Verdict.IsSuccess).Select(v => v.Verdict.Value).ToList();
+        var said = verdicts.ToImmutableDictionary(v => v.Candidate.Session.Id, v => v.Verdict.IsSuccess ? "kept warm" : v.Verdict.Error);
+        said.Where(pair => !keepWarmVerdicts.TryGetValue(pair.Key, out var before) || before != pair.Value).ToList()
+            .ForEach(pair => trace?.Invoke($"claude sessions: keep-warm of {pair.Key}: {pair.Value}"));
+        keepWarmVerdicts = said;
+        var now = scheduler.Now;
+        var windowStart = KeepWarm.WindowStart(manager.State.Usage, now);
+        keepWarm!.Status = new KeepWarmStatus(
+            keepWarmPlans.Select(plan => new KeepWarmStatus.Kept(plan.Candidate.TaskId, plan.Candidate.Title, plan.Candidate.Session.Id, plan.Context,
+                plan.NextAt, keptRounds.Count(r => r.TaskId == plan.Candidate.TaskId && r.At >= plan.Candidate.Since), plan.SpentPoints,
+                plan.Candidate.Asked ? "asks the user" : "work held behind the cap")).ToList(),
+            KeepWarm.Spent(keptRounds, windowStart), windowStart);
+    }
+
+    // A miss stands until a real turn began in the session after it (a round's prompt records no turn, RemoteControl.KeptWarm).
+    bool Missed(string sessionId) =>
+        keepWarmMissed.TryGetValue(sessionId, out var at) && !(tasks.TurnsStarted.TryGetValue(sessionId, out var turn) && turn > at);
+
+    // Step 2 (see the header): the next due round, if none is under way.
+    void StartDueRound(DateTimeOffset now)
+    {
+        if (keepWarm is not { } desk || desk.InFlight.HasValue || keepWarmStarting) return;
+        var spent = KeepWarm.Spent(keptRounds, KeepWarm.WindowStart(manager.State.Usage, now));
+        var due = KeepWarm.ByReload(keepWarmPlans.Where(plan => plan.Due(now)
+                // Not again for the same last call: the round made since is its session's newest call, and the next scan
+                // plans from it.
+                && !keptRounds.Any(r => r.TaskId == plan.Candidate.TaskId && r.At >= plan.NextAt - KeepWarm.RoundAfter)
+                && !keepWarmSkipped.Contains((plan.Candidate.Session.Id, plan.NextAt))
+                // Deskbar's own wake of it under way, or a moment ago: it runs, and the next call is a real one.
+                && !Waking(plan.Candidate.Session.Id) && !AnsweredWithinGrace(plan.Candidate.Session.Id)));
+        if (due.Count == 0) return;
+        // The biggest reload first; a smaller round may still fit what the budget has left. A refusal of the window itself
+        // (limited, or at 97%) refuses every round, and is traced once per change.
+        var allowed = due.Select(plan => (Plan: plan, May: KeepWarm.MayCall(manager.State.Usage, spent, plan.RoundPoints, now))).ToList();
+        if (allowed.TryFirst(a => a.May.IsSuccess) is { HasValue: true } next) StartRound(next.Value.Plan);
+        else Hold("keepwarm:budget", $"claude sessions: {due.Count} keep-warm rounds wait: {allowed[0].May.Error}");
+    }
+
+    void StartRound(KeepWarmPlan plan)
+    {
+        keepWarmStarting = true;
+        var session = plan.Candidate.Session;
+        OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
+            .Select(read => read.Bind(ClaudeAgents.Parse))
+            .Catch((Exception e) => Observable.Return(Result.Failure<IReadOnlyList<ClaudeAgent>>(e.Message)))
+            .TakeUntil(stopping)
+            .Subscribe(fresh =>
+            {
+                if (fresh.IsFailure)
+                {
+                    keepWarmStarting = false;
+                    trace?.Invoke($"claude sessions: keep-warm of {session.Id} waits, the list could not be read: {fresh.Error}");
+                    return;
+                }
+                fresh.Value.TryFirst(agent => agent.SessionId == session.Id).Match(
+                    agent => ThroughInbox(plan, agent),
+                    () => Resume(plan));
+            });
+    }
+
+    // A listed session: only an idle one with a live waiter and an empty inbox is reached, through its inbox.
+    void ThroughInbox(KeepWarmPlan plan, ClaudeAgent agent)
+    {
+        keepWarmStarting = false;
+        var session = plan.Candidate.Session;
+        if (inbox is not { } box || !agent.HasProcess || agent.Busy || box.Lapsed(session.Id) || EndedOnApiError(session) || box.Waiting(session.Id))
+        {
+            keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+            trace?.Invoke($"claude sessions: keep-warm of {session.Id} skipped, it runs without an idle waiter to hand the message to");
+            return;
+        }
+        var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: false, scheduler.Now);
+        keepWarm!.Begin(call);
+        keepWarmInboxHad = false;
+        box.Deliver(session.Id, SessionBriefing.KeepWarm(plan.Candidate.TaskId)).Match(
+            () => Issued(plan, call, "through its waiter"),
+            error =>
+            {
+                keepWarm!.End();
+                keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+                trace?.Invoke($"claude sessions: keep-warm of {session.Id} not sent: {error}");
+            });
+    }
+
+    // A session that does not run: resumed with the message, plain (see the header).
+    void Resume(KeepWarmPlan plan)
+    {
+        var session = plan.Candidate.Session;
+        var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: true, scheduler.Now);
+        keepWarm!.Begin(call);
+        keepWarmInboxHad = inbox?.Waiting(session.Id) ?? false;
+        // As before every resume: a waiter orphaned by the session's ended process must not claim its inbox (task daeaa26c).
+        retireWaiter(session.Id);
+        Issued(plan, call, "by a resume");
+        OffThread(() => cli.Run(["--bg", "--resume", session.Id, SessionBriefing.KeepWarm(plan.Candidate.TaskId)], session.Folder, LaunchTimeout))
+            .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
+            .TakeUntil(stopping)
+            .Subscribe(resumed =>
+            {
+                keepWarmStarting = false;
+                if (resumed.IsFailure)
+                {
+                    // Nothing ran, so nothing was spent: the round's estimate comes off the budget again.
+                    keptRounds = keptRounds.RemoveAll(r => r.TaskId == call.TaskId && r.At == call.IssuedAt);
+                    keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+                    keepWarm!.End();
+                    trace?.Invoke($"claude sessions: keep-warm resume of {session.Id} failed: {resumed.Error}");
+                    return;
+                }
+                // A copy under a new id: the task follows it (NoteCopy), and the desk knows the copy's hooks. No wake goes in
+                // the wake ledger for it: a round is not a wake (it takes no slot), and WakeReason has no kind for it.
+                NoteCopy(call.TaskId, session, resumed, Maybe<(DateTimeOffset At, WakeReason Reason)>.None);
+                ClaudeAgents.ShortIdFromStart(resumed.Value)
+                    .Where(printed => !session.Id.StartsWith(printed, StringComparison.OrdinalIgnoreCase))
+                    .Tap(keepWarm!.LearnCopy);
+            });
+    }
+
+    // The round went: counted against the budget at its estimate until its reply is read.
+    void Issued(KeepWarmPlan plan, KeepWarmDesk.Call call, string how)
+    {
+        keptRounds = keptRounds.Add(new KeepWarmRound(call.TaskId, call.SessionId, call.IssuedAt, plan.RoundPoints));
+        trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} (task {call.TaskId}, {plan.Context} tokens) sent {how}");
+    }
+
+    // Step 3 (see the header): the round's Stop hook came, under `sessionId` (the session, or its copy).
+    void KeepWarmReplied(string sessionId)
+    {
+        if (keepWarm?.InFlight is not { HasValue: true } inFlight || !inFlight.Value.Names(sessionId)) return;
+        var call = inFlight.Value;
+        var replier = new TaskSession(sessionId, call.Folder, call.IssuedAt, Maybe<DateTimeOffset>.None);
+        OffThread(() => Task.FromResult(TranscriptOf(replier).Map(ReadTail).Bind(lines => ResumeCompaction.FirstCallAfter(lines, call.IssuedAt))))
+            .Catch((Exception e) => Observable.Return(Maybe<UsageCall>.None))
+            .TakeUntil(stopping)
+            .Subscribe(reply =>
+            {
+                Measured(call, sessionId, reply);
+                FinishRound(call, sessionId);
+            });
+    }
+
+    // The round's one trace line, its measurement, and a miss (see the header).
+    void Measured(KeepWarmDesk.Call call, string replier, Maybe<UsageCall> reply)
+    {
+        var ids = new[] { call.SessionId, replier }.Distinct().ToList();
+        if (reply.HasNoValue)
+        {
+            trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} replied, but its reply's call was not found in {replier}'s transcript");
+            ids.ForEach(id => keepWarmMeasured = keepWarmMeasured.SetItem(id, keepWarmMeasured.TryGetValue(id, out var known) ? known : KeepWarm.LaterRound));
+            return;
+        }
+        var used = reply.Value;
+        var missed = KeepWarm.Missed(used);
+        trace?.Invoke($"claude sessions: keep-warm of {call.SessionId}{(replier == call.SessionId ? "" : $" (copy {replier})")} task {call.TaskId}: "
+            + $"read {used.Read}, wrote {used.Written} of {used.Prompt} tokens{(missed ? ", a MISS: left cold until its next real turn" : "")}");
+        ids.ForEach(id => keepWarmMeasured = keepWarmMeasured.SetItem(id, used.Written));
+        if (missed) ids.ForEach(id => keepWarmMissed = keepWarmMissed.SetItem(id, scheduler.Now));
+        keptRounds = keptRounds.Select(r => r.TaskId == call.TaskId && r.At == call.IssuedAt ? r with { Points = KeepWarm.Points(used.Written) } : r)
+            .ToImmutableList();
+    }
+
+    // The round ends: a resumed session is stopped, unless real work began in it meanwhile (see the header).
+    void FinishRound(KeepWarmDesk.Call call, string replier)
+    {
+        // Once per round: a reply that comes while the timeout's stop runs, or a second Stop, finds it finishing already.
+        if (keepWarmFinishing == call.IssuedAt) return;
+        keepWarmFinishing = call.IssuedAt;
+        if (!call.Resumed)
+        {
+            keepWarm?.End();
+            return;
+        }
+        var realTurn = tasks.TurnsStarted.TryGetValue(replier, out var turn) && turn > call.IssuedAt;
+        var arrived = !keepWarmInboxHad && (inbox?.Waiting(replier) ?? false);
+        if (realTurn || arrived || Waking(call.SessionId) || Waking(replier))
+        {
+            trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} left {replier} running, real work reached it during the round");
+            keepWarm?.End();
+            return;
+        }
+        // A session's short id is the first eight characters of its id, also after a resume (measured).
+        OffThread(() => cli.Run(["stop", replier[..Math.Min(8, replier.Length)]], null, LaunchTimeout))
+            .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
+            .TakeUntil(stopping)
+            .Subscribe(stopped =>
+            {
+                stopped.TapError(e => trace?.Invoke($"claude sessions: keep-warm stop of {replier} failed: {e}"));
+                // Ended only now, so the list leaves the session out until it has really gone (KeepWarmView).
+                if (keepWarm?.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false) ?? false) keepWarm!.End();
+            });
+    }
+}

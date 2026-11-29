@@ -93,6 +93,8 @@ namespace Deskbar.App;
 //      thread says so. A stop is sent once; while the session is still listed it is not sent again for StopRetry, so a
 //      stop that fails is traced and retried now and then, never every poll. Going to the task resumes it (job 4).
 //
+//   6. KEEPING WAITING SESSIONS' CACHES WARM (task c7626c04, ClaudeSessions.KeepWarm.cs; the rules in Core's KeepWarm).
+//
 // NOTHING HERE OPENS A WINDOW OR A TERMINAL. Putting a window on a session is the caller's (ClaudeTaskActions, Task 9).
 public sealed partial class ClaudeSessions : IDisposable
 {
@@ -397,9 +399,15 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<TaskItem, bool>? windowOpen = null, string? managerFolder = null, Func<string, string>? longPath = null,
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
-        Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null)
+        Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
+        KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null)
     {
         this.recordWake = recordWake ?? (_ => { });
+        // Task c7626c04 (ClaudeSessions.KeepWarm.cs): the desk the hooks share, and the inbox a round reaches a live,
+        // idle session through. Without the desk no round is ever made, since the hooks could not stay out of its way.
+        this.keepWarm = keepWarm;
+        this.inbox = inbox;
+        if (keepWarm is not null) subscriptions.Add(keepWarm.Replied.ObserveOn(scheduler).Subscribe(KeepWarmReplied));
         this.throwaway = throwaway ?? (_ => false);
         this.windowInFront = windowInFront ?? (_ => false);
         this.reopenWindow = reopenWindow ?? ((_, _) => { });
@@ -1118,7 +1126,8 @@ public sealed partial class ClaudeSessions : IDisposable
         unreadable = false;
         listProblem.OnNext(Maybe<string>.None);
         // The usage probe's own session is never one of ours to count, keep, adopt or stop (WithoutProbes).
-        var listed = WithoutProbes(parsed.Value);
+        // Nor is a keep-warm round's (task c7626c04, KeepWarmView): it takes no slot, keeps no task busy and is not adopted.
+        var listed = KeepWarmView(WithoutProbes(parsed.Value));
         var now = scheduler.Now;
         // Ruling 18: a session the last good read listed and this one does not has been missing since now; one listed
         // again is no longer missing. Entries older than Settle say no more than the watch's start does, so they go.
@@ -1211,6 +1220,9 @@ public sealed partial class ClaudeSessions : IDisposable
         var busyNow = ClaudeRunning.Count(lastLive.ToList(), wokenAt, now, tasks.TurnsStarted, tasks.TurnsEnded);
         SampleBusy(now, busyNow);
         ReckonIfDue(now, busyNow > 0);
+        // Task c7626c04: waiting sessions' caches kept warm, after the meter (the budget reads its last reading) and after
+        // the queues and the wakes above, which say whose work the cap holds.
+        KeepWarmTick(now);
         // Task b0fd7957: what each task's sessions spent, kept on the task.
         ScanCostsIfDue(now);
         // Task 2eeb5589: windows a limit restart closed come back once their woken session is listed.
@@ -1539,6 +1551,8 @@ public sealed partial class ClaudeSessions : IDisposable
             .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId, sentNow: true)).GetValueOrDefault(false))
             .Take(free)
             .ToList();
+        // The wakes the cap holds back are work held for their sessions, which keep-warm may keep warm (task c7626c04).
+        wakesHeld = due.Select(wake => wake.SessionId).Except(sent.Select(wake => wake.SessionId)).ToImmutableHashSet();
         if (sent.Count == free && due.Count > sent.Count)
             Hold("cap:notes", $"claude sessions: {due.Count - sent.Count} sessions stopped on the usage limit wait for a free slot to be told to carry on, {Running()} task sessions are running, the cap is {Cap}");
         sent
@@ -1970,6 +1984,13 @@ public sealed partial class ClaudeSessions : IDisposable
         {
             draining = false;
             Hold("cap:resumes", $"claude sessions: {queue.Count()} queued resumes wait, {Running()} task sessions are running, the cap is {Cap}");
+            return;
+        }
+        // A keep-warm round is under way on the next session (task c7626c04): it waits for the next poll, by when the round
+        // is over. Issued now, its fresh list would show the session running and drop the resume, or start a copy.
+        if (!queue.IsEmpty && InKeepWarm(queue.Peek().Session.Id))
+        {
+            draining = false;
             return;
         }
         var next = NextWanted();

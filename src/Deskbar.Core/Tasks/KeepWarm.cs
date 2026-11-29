@@ -1,0 +1,194 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// KEEPING A WAITING SESSION'S PROMPT CACHE WARM (task c7626c04; design
+// docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md, its last section "The build comes first, the pace
+// takes over later", which is what this builds).
+//
+// WHY. A session idle for more than an hour has lost its prompt cache, and its next call writes the whole conversation
+// again: on 2026-11-29, 21 limit resumes of 100K to 500K sessions used 40% of a five-hour window. The cache lives an hour
+// and every call that reads it restarts the hour, and a plain resume inside the hour (no flags, same model) reads it: 74
+// of 75 measured did. So about 50 minutes after a waiting session's last call, Deskbar sends it one tiny turn ("reply OK")
+// that reads the conversation and writes only the new message, and the cache lives another hour.
+//
+// WHICH SESSIONS (Candidates). The latest session of an open task that is not Done, in one of two cases:
+//   * ASKED: the task waits on the user with an open question. The user (2026-11-29): "i want to answer every question
+//     or close the task". So the session stays a candidate until the question is answered or settled (his comment, a
+//     merge that settles it, an answer button, `task answered`) or the task is Done or closed, each of which takes the
+//     task out of Waiting on you and so out of this list at once; and then, his addition, "let the sessions that are
+//     waiting for longer than 24 hours or so lapse" (AskLapse), whichever comes first.
+//   * HELD: Deskbar holds work for it behind the cap on running sessions (a queued resume, a queued wake, a message held
+//     in its inbox).
+//
+// WHEN A SESSION IS WARM (Judge). Its last billed call is under WarmFor old and its cache is the 1-hour kind
+// (ResumeCompaction.CacheLifeOf reads which kind its newest writing call wrote). The round is due RoundAfter its last
+// call, which leaves WarmFor - RoundAfter for the one-at-a-time queue to reach it.
+//
+// WHETHER IT PAYS (Judge), in meter points: about PointsPerMillion of the five-hour window per million tokens written to
+// the cache, reads near free (the meter fit of task 2da30d5d). A round writes what is new, a cold reload the whole
+// context. So a session is kept warm only while what its rounds have cost since it began waiting, plus the next round,
+// stays within one reload of its context: past that, letting it go cold and reloading it once is cheaper. A round is
+// estimated at FirstRound tokens the first time for a session (resume 1 of the probe wrote 14.8K), and then at what
+// Deskbar measured for its last round.
+//
+// THE BUDGET (MayCall). Keep-warm writes at most Budget points per five-hour window, counted from Deskbar's own estimate
+// of each call, and none once the meter reads StopAt percent or more, or a window already refuses (a call then is refused
+// and the cache goes cold anyway). When the budget cannot cover every due round, the biggest reload goes first
+// (ByReload), since keeping it saves the most.
+//
+// A MISS (Missed). A model change, or Anthropic's cache rules changing, turns a round into a full reload. The reply says
+// so: one that read less than half of its prompt wrote most of it. Such a session is not kept warm again until its next
+// real turn.
+//
+// Pure: the board, the transcript's last call, the clock and the reading come in, verdicts go out. ClaudeSessions does the
+// reading, the call and the bookkeeping; KeepWarmDesk lets the hooks know a round is under way.
+public static class KeepWarm
+{
+    /// <summary>How long after its last call a session's 1-hour cache still counts as warm enough to keep.</summary>
+    public static readonly TimeSpan WarmFor = TimeSpan.FromMinutes(55);
+
+    /// <summary>When a round is due: this long after the session's last call.</summary>
+    public static readonly TimeSpan RoundAfter = TimeSpan.FromMinutes(50);
+
+    /// <summary>Meter points (percent of the five-hour window) per million tokens written to the cache (task 2da30d5d).</summary>
+    public const double PointsPerMillion = 9.7;
+
+    /// <summary>What a session's first round is assumed to write (resume 1 of the design's probe wrote 14.8K).</summary>
+    public const long FirstRound = 15_000;
+
+    /// <summary>What a later round is taken to write when its reply could not be read (resume 2 of the probe wrote 552).</summary>
+    public const long LaterRound = 2_000;
+
+    /// <summary>The most meter points keep-warm rounds may write in one five-hour window.</summary>
+    public const double Budget = 5;
+
+    /// <summary>No round once the five-hour window is used this much (percent): the user's own last turns come first.</summary>
+    public const int StopAt = 97;
+
+    /// <summary>
+    /// How long after its ask a session is kept warm at most, answered or not. The user, 2026-11-29: "let the sessions that
+    /// are waiting for longer than 24 hours or so lapse". A session that lapsed is reloaded cold when he answers, and a big
+    /// one is compacted first by the resume's own rule (ResumeCompaction).
+    /// </summary>
+    public static readonly TimeSpan AskLapse = TimeSpan.FromHours(24);
+
+    /// <summary>How long a round may wait for its reply before Deskbar gives up on it (and stops a resumed session).</summary>
+    public static readonly TimeSpan ReplyWithin = TimeSpan.FromMinutes(5);
+
+    /// <summary>How often the candidates' transcripts are read for their last call.</summary>
+    public static readonly TimeSpan ScanEvery = TimeSpan.FromMinutes(1);
+
+    static readonly TimeSpan FiveHours = TimeSpan.FromHours(5);
+
+    /// <summary>Meter points for writing this many tokens to the cache.</summary>
+    public static double Points(long tokens) => tokens * PointsPerMillion / 1_000_000;
+
+    /// <summary>
+    /// The sessions worth judging: each open, not Done task's latest session (one /clear did not replace) when the task
+    /// waits on the user with a question (since WaitingSince, or Raised for a file without it), or when
+    /// <paramref name="held"/> names that session (Deskbar holds work for it behind the cap; since when it was first
+    /// seen held, <paramref name="heldSince"/>). A task that is both counts as asked.
+    /// </summary>
+    public static IReadOnlyList<KeepWarmCandidate> Candidates(TaskBoard board, IReadOnlyDictionary<string, DateTimeOffset> heldSince) =>
+        board.Tasks
+            .Where(task => task.IsOpen && task.Status != TaskStatus.Done && task.IsClaudes)
+            .Select(task => (Task: task, Latest: task.Sessions.OrderByDescending(s => s.Joined).TryFirst()))
+            .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false })
+            .Select(pair => (pair.Task, Session: pair.Latest.Value,
+                Since: pair.Task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
+                    ? Maybe.From((At: pair.Task.WaitingSince.GetValueOrDefault(pair.Task.Raised), Asked: true))
+                    : heldSince.TryGetValue(pair.Latest.Value.Id, out var held) ? Maybe.From((At: held, Asked: false))
+                    : Maybe<(DateTimeOffset At, bool Asked)>.None))
+            .Where(item => item.Since.HasValue)
+            .Select(item => new KeepWarmCandidate(item.Task.Id, item.Task.Title, item.Session, item.Since.Value.At, item.Since.Value.Asked))
+            .ToList();
+
+    /// <summary>
+    /// Whether to keep this candidate warm, and when its next round is due; the failure says why not (for the trace and
+    /// `keep-warm status`). See the header for each rule.
+    /// </summary>
+    /// <param name="last">The session's last billed call (ResumeCompaction.LastCall), none when its transcript has none.</param>
+    /// <param name="cacheLife">How long its cache lives (ResumeCompaction.CacheLifeOf).</param>
+    /// <param name="measured">What its last round wrote, as measured; none before its first round.</param>
+    /// <param name="spentSince">The points its rounds have cost since the candidate's Since.</param>
+    /// <param name="missed">Its last round missed the cache and no real turn came since.</param>
+    public static Result<KeepWarmPlan> Judge(KeepWarmCandidate candidate, Maybe<UsageCall> last, TimeSpan cacheLife, Maybe<long> measured,
+        double spentSince, bool missed, DateTimeOffset now) =>
+        missed ? Result.Failure<KeepWarmPlan>("its last keep-warm missed the cache; it waits for its next real turn")
+        : last.HasNoValue ? Result.Failure<KeepWarmPlan>("its transcript has no billed call")
+        : cacheLife != ResumeCompaction.HourCache ? Result.Failure<KeepWarmPlan>("its cache is not the 1-hour kind")
+        : now - last.Value.At >= WarmFor ? Result.Failure<KeepWarmPlan>($"its cache is cold, its last call was {(now - last.Value.At).TotalMinutes:0} minutes ago")
+        : candidate.Asked && now - candidate.Since >= AskLapse ? Result.Failure<KeepWarmPlan>($"it asked over {AskLapse.TotalHours:0} hours ago, so it lapses")
+        : Worth(candidate, last.Value, measured, spentSince);
+
+    // The break-even (see the header): what the rounds cost since it began waiting, plus the next, within one reload.
+    static Result<KeepWarmPlan> Worth(KeepWarmCandidate candidate, UsageCall last, Maybe<long> measured, double spentSince)
+    {
+        var round = Points(RoundTokens(measured));
+        var reload = Points(last.Prompt);
+        return spentSince + round <= reload
+            ? new KeepWarmPlan(candidate, last.Prompt, last.At + RoundAfter, round, reload, spentSince)
+            : Result.Failure<KeepWarmPlan>($"not worth it: its rounds cost {spentSince:0.00} points so far, one more ({round:0.00}) passes a reload ({reload:0.00})");
+    }
+
+    /// <summary>What the session's next round is expected to write: FirstRound before any, else the last measured.</summary>
+    public static long RoundTokens(Maybe<long> measured) => measured.GetValueOrDefault(FirstRound);
+
+    /// <summary>
+    /// Whether a round estimated at <paramref name="round"/> points may go now: no window refuses, the five-hour window
+    /// is under StopAt, and the window's keep-warm spend plus this round stays within Budget.
+    /// </summary>
+    public static Result MayCall(UsageReading? reading, double spent, double round, DateTimeOffset now) =>
+        reading?.FiveHour is { } five && !five.ResetBy(now) && !five.Allows ? Result.Failure("the five-hour window is limited")
+        : reading?.SevenDay is { } week && !week.ResetBy(now) && !week.Allows ? Result.Failure("the weekly window is limited")
+        : reading?.FiveHour is { } used && !used.ResetBy(now) && used.Percent >= StopAt ? Result.Failure($"the five-hour window is at {used.Percent}%")
+        : spent + round > Budget ? Result.Failure($"the keep-warm budget of {Budget:0} points this window is spent ({spent:0.00})")
+        : Result.Success();
+
+    /// <summary>The due rounds in the order they go: the biggest reload first (see the header).</summary>
+    public static IReadOnlyList<KeepWarmPlan> ByReload(IEnumerable<KeepWarmPlan> due) =>
+        due.OrderByDescending(plan => plan.ReloadPoints).ToList();
+
+    /// <summary>
+    /// Where the current five-hour window began: five hours before the reading's reset while that is ahead, else five
+    /// hours ago (no reading, or one from a window that has reset since). The budget counts rounds since then.
+    /// </summary>
+    public static DateTimeOffset WindowStart(UsageReading? reading, DateTimeOffset now) =>
+        reading?.FiveHour is { } five && !five.ResetBy(now) ? five.ResetsAt - FiveHours : now - FiveHours;
+
+    /// <summary>The points the rounds at or after <paramref name="since"/> wrote.</summary>
+    public static double Spent(IEnumerable<KeepWarmRound> rounds, DateTimeOffset since) =>
+        rounds.Where(r => r.At >= since).Sum(r => r.Points);
+
+    /// <summary>
+    /// The points one task's rounds wrote since it began waiting: the per-session limit of Judge. Counted by task, not by
+    /// session id, since a round's resume can bring the conversation up under a new id (a copy) that the task follows.
+    /// </summary>
+    public static double SpentOn(IEnumerable<KeepWarmRound> rounds, KeepWarmCandidate candidate) =>
+        Spent(rounds.Where(r => r.TaskId == candidate.TaskId), candidate.Since);
+
+    /// <summary>Whether a round's reply missed the cache: it read less than half of its prompt (see the header).</summary>
+    public static bool Missed(UsageCall reply) => reply.Read * 2 < reply.Prompt;
+}
+
+/// <summary>
+/// A session that may be kept warm: its task, its latest session, and since when it waits (the ask's moment when
+/// <paramref name="Asked"/>, else when Deskbar first held work for it).
+/// </summary>
+public sealed record KeepWarmCandidate(Guid TaskId, string Title, TaskSession Session, DateTimeOffset Since, bool Asked);
+
+/// <summary>
+/// A session judged worth keeping warm: its context (the last call's whole prompt), when its next round is due, what one
+/// round is estimated to cost and what a reload would cost, in meter points, and what its rounds have cost so far.
+/// </summary>
+public sealed record KeepWarmPlan(KeepWarmCandidate Candidate, long Context, DateTimeOffset NextAt, double RoundPoints, double ReloadPoints, double SpentPoints)
+{
+    public bool Due(DateTimeOffset now) => now >= NextAt;
+}
+
+/// <summary>
+/// One keep-warm round Deskbar made: its task, the session it went to, when, and what it wrote in meter points (the
+/// estimate when it was issued, the measurement once its reply was read).
+/// </summary>
+public sealed record KeepWarmRound(Guid TaskId, string SessionId, DateTimeOffset At, double Points);

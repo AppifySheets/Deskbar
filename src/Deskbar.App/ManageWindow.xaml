@@ -112,6 +112,14 @@
                             <TextBlock Text="task sessions at once; the rest wait their turn" Margin="8,0,0,0" VerticalAlignment="Center"/>
                             <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyClaudeMaxSessions"/>
                         </StackPanel>
+                        <!-- Keeping waiting sessions' caches warm (AppState.ClaudeKeepWarm, task c7626c04; KeepWarm in
+                             Core, ClaudeSessions.KeepWarm.cs). A round resumes a session, so the box follows the resume
+                             box: greyed and unticked while that one is off. `keep-warm on|off|status` is its twin. -->
+                        <CheckBox x:Name="ClaudeKeepWarm" Margin="40,6,0,0" Checked="OnClaudeKeepWarmToggled" Unchecked="OnClaudeKeepWarmToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Keep waiting sessions' caches warm"/>
+                        </CheckBox>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="While a task asks you something, or its work waits behind the cap, its session gets one tiny turn about every 50 minutes, so your answer does not reload the whole conversation. At most 5% of a five-hour window, none past 97%."/>
                         <!-- Why Claude Code's list of sessions cannot be read (Ruling 20; ClaudeSessions.ListProblem):
                              `claude` missing from the PATH, or a read that failed or could not be parsed. Then nothing is
                              resumed or adopted, and without this line nothing in Deskbar would say so. Hidden while the

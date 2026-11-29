@@ -4792,6 +4792,13 @@ public sealed class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { NoClaudeResume = !on }));
 
+    // Whether waiting sessions' caches are kept warm (AppState.ClaudeKeepWarm, task c7626c04): Manage's box and
+    // `keep-warm on|off`. A no-op when unchanged; ClaudeSessions reads the setting before every round.
+    public Result SetClaudeKeepWarm(bool on) =>
+        State.ClaudeKeepWarm == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { NoClaudeKeepWarm = !on }));
+
     // Whether a background session's permission questions go on its task's page (AppState.ClaudePermissions): Manage's
     // box and `claude-permissions on|off`. A no-op when unchanged, like SetClaudeTasks.
     public Result SetClaudePermissions(bool on) =>
