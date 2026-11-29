@@ -1,0 +1,149 @@
+# Keep held sessions' caches warm until they can run
+
+Date: 2026-11-29. [Deskbar task c7626c04](https://deskbar.app/task#c7626c04-b073-43f8-8d31-512563e1fd12). Builds on
+the usage pacing design of task 10bde425,
+[Deskbar #755](https://github.com/AppifySheets/Deskbar/pull/755)
+(`docs/superpowers/specs/2026-11-29-usage-pacing-design.md`), and is meant as one more step of its plan. Related: task
+a7604100 (what used 64% of the window), c14566d4 (compact a big session before a cold resume), a5ec9e35 (show the
+usage limits).
+
+## Why
+
+Petre's words: "what if we stop all sessions when we're close to the limit and keep the cache alive until the reset?"
+
+This morning 21 limit resumes cost 40% of a fresh window, mostly because each first call rewrote a whole conversation
+(100K to 495K tokens) into a cold cache. The prompt cache lives one hour and every call that reads it restarts the hour.
+At the prices in `ClaudePrices` (Opus 5.5: cache read $0.20 a million, 1-hour write $8 a million) a 300K session costs
+$2.40 to reload cold and about $0.06 to read warm.
+
+## The probe: a resume within the hour reads the cache
+
+Measured 2026-11-29 with claude 2.1.332. A Haiku session started with `claude --bg` in a trusted temp folder, stopped
+with `claude stop`, then resumed twice with `claude --bg --resume <id> <message>`:
+
+| call | gap | read | written | session id |
+|---|---|---|---|---|
+| start | | 35,564 | 22,331 | 9acacb19 |
+| resume 1 | 2 min | 43,446 | 14,828 | 9acacb19 (same) |
+| resume 2 | 1 min | 57,923 | 552 | e2bf913f (a fork) |
+
+The 35,564 tokens read on the very first call are the system prompt and tools, shared by every session on the account.
+Resume 1 rewrote about 14K of the start's context, resume 2 nothing but its own new message. The id stayed on the first
+resume and changed on the second, as the keeper already knows (B5 in `ClaudeSessions.NoteCopy`).
+
+Across every transcript of the last three days (1,326 files, 256 distinct resumes after deduplicating forks):
+
+- same model, gap under an hour: 74 of 75 read the cache, median read about 150K, median write about 11K;
+- gap over an hour: 0 of 136 read it, each rewrote about 170K at the median;
+- model changed across the resume: 0 of 45 read it, at any gap;
+- every write is on the 1-hour lifetime, never the 5-minute one;
+- ordinary turns after a 6 to 60 minute pause, as a control: 708 of 708 read it.
+
+So a stop does not drop the cache, Deskbar's SessionStart hook does not break the prefix, and a plain resume (no flags,
+same model) inside the hour costs a read of the conversation plus a write of what is new, typically a few K to 15K.
+
+## Where this sits in the pacing design
+
+The pacing design already pauses: its effective cap drops to 0 inside the 15% reserve, held deliveries wait in Deskbar
+instead of an inbox, and its queue puts warm sessions before cold ones. It never stops a running turn. So the "stop all
+sessions near the limit" half is already there, and this design adds only the other half: while a session waits for a
+slot, keep its cache alive if that is cheaper than reloading it later.
+
+That holds whether the wait is the reserve's hold until the reset or an ordinary pace queue in the middle of a window,
+so the rule is about any held session, not only near the limit.
+
+## The design
+
+### Which sessions
+
+A session is kept warm while all of these hold:
+
+1. Deskbar holds work for it: a queued resume, a held delivery or a held wake, in the keeper's or the pace's queue. A
+   session idle and waiting on Petre, with nothing queued, is not kept warm: nobody knows when he will answer.
+2. Its cache is warm now: its last call, read from its transcript (pacing step 2 keeps it per session), is under 55
+   minutes old and wrote on the 1-hour lifetime.
+3. Keeping it warm is cheaper than reloading it once:
+
+   ```
+   round$  = context * read price + new * write price      (one keep-warm call)
+   rounds  = ceil(expected wait / 50 minutes)
+   reload$ = context * write price
+   keep warm while rounds * round$ < reload$
+   ```
+
+   The expected wait is the time to the window's reset while the pace is 0, and otherwise the queue position times the
+   pace's average turn length. `new` is what the call writes: 15K for a session's first keep-warm (resume 1 of the
+   probe) and 2K after (resume 2, with room to spare), until the trace lines below measure it. At Opus prices a 300K
+   session pays for itself up to about 13 rounds (11 hours); a 50K one for 3; under about 16K, never.
+4. The model has not changed since its last call. A resume never passes `--model` (any flag forks it, and a different
+   model misses the cache entirely).
+
+### The call
+
+About 50 minutes after the session's last call, Deskbar issues the plain resume it already uses,
+`claude --bg --resume <id> <message>`, with a fixed message opening with a new SessionBriefing marker, so the prompt
+hook treats it as Deskbar's own (as it does the comment opener):
+
+```
+Deskbar keep-warm: your prompt cache is being kept alive while Deskbar holds your work. Reply with the single word
+OK. Do not use tools and do not continue your work; Deskbar resumes you when there is room.
+```
+
+While a keep-warm call is in flight for a session id, the SessionStart and UserPromptSubmit hooks add no context for it,
+so each round adds a few hundred tokens to the conversation and not the task briefing again. When the Stop hook reports
+the reply, Deskbar runs `claude stop` on it, so the keep-warm never holds a process. If the resume came back under a new
+id, the copy is claimed as `NoteCopy` already does, and the next round resumes the copy.
+
+Keep-warm calls are not turns: they take no slot, run one at a time through their own small queue, and do not change
+the task's status line, its "waiting" state, the stalled-ask clock or the keeper's grace. They are counted in the pace's
+`left` like an admitted reload, so the meter stays honest.
+
+### The budget
+
+A keep-warm call refused at the limit is wasted and the cache goes cold anyway, so they need room. They spend from the
+pacing design's 15% reserve, which is otherwise kept for Petre, with two limits:
+
+- at most 8% of the window on keep-warm calls per window. Thirty 300K sessions kept for five rounds cost about $14.50
+  (about 8%, at the $1.84 a percent measured this morning) and save about $72 (39%) at the reset. When the budget
+  cannot cover every candidate, Deskbar drops the one with the worst `reload$ / (rounds * round$)` first;
+- none once the five-hour window is at 97% or more, so Petre's own last turns are never refused because of them.
+
+When the reset comes, the held sessions are admitted by the pace as designed, warm ones first, and their first call
+reads instead of rewrites.
+
+### Seam with compaction (task c14566d4)
+
+A warm session is never compacted before its resume: the warm read is cheaper than the compaction call. Compaction is
+for sessions that went cold anyway (the PC off over a reset, a wait too long to be worth keeping, a model change).
+
+### What Petre sees
+
+- The bar's usage line adds the count while any are kept warm: "5h 87% · resets 16:10 · pace 0 of 5 · 12 kept warm".
+  Its tooltip names the spend so far, "keep-warm $1.40 (0.8%), saves about $28 (15%) at the reset".
+- Manage, beside the pacing boxes: "Keep held sessions' caches warm" (on by default) and its budget percent.
+- `deskbar.cmd usage` lists the kept sessions with context size, next keep-warm time and the saving. Pipe commands
+  `usage-keep-warm on|off` and `usage-keep-warm-budget <percent>`, each with its ControlUsage line.
+- Every keep-warm call writes a trace line with the read and written tokens of its reply, so a miss shows at once.
+
+## What it cannot do
+
+- Nothing for a PC that is off or asleep over the reset: no calls can be made.
+- Nothing once the limit is already hit (every call is refused), which is why it rides on the pace's reserve rather than
+  reacting to a limit error.
+- Nothing for the weekly limit; it spends a little of it.
+
+## What is my call
+
+1. It is a step of the pacing work, after its step 4, not a second switch: the pause is the pace's hold.
+2. Only sessions with work held for them are kept warm, never ones waiting on Petre.
+3. The budget comes out of the reserve, capped at 8% and stopped at 97%.
+4. Deskbar stops the session after each keep-warm reply, so nothing stays resident.
+
+## The plan
+
+One pull request after pacing step 4, since it needs the meter, the held queue, the per-session last call and the
+reserve: the selection and cost rule in Core with tests (warm, cold, model change, the break-even, the budget and the
+97% stop, the drop order), the keep-warm queue and the call in ClaudeSessions, the hook silence for keep-warm resumes,
+the copy follow-up, the bar text, Manage box and pipe commands, and one live check in
+`docs/superpowers/notes/manual-test-script.md`: hold a small session with the pace at 0, watch two rounds read the
+cache in the trace.
