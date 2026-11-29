@@ -44,14 +44,43 @@ public static class ControlClient
     // second costs the app nothing it would notice.
     static readonly TimeSpan RetryInterval = TimeSpan.FromMilliseconds(500);
 
+    // THE COMMENT WAITER'S ONE CALL IS NOT IN FRONT OF ANYTHING, so it does not get the hooks' short waits (task 40820b17).
+    //
+    // `claude-wait` is what claude-wait-hook.cmd runs once after each turn to register the session's comment waiter. That
+    // hook entry is Claude Code's `asyncRewake`: it runs in the background and nobody waits for it, so the half second
+    // that protects a prompt from a busy Deskbar protects nothing here. What it cost instead, measured on 2026-11-29: a
+    // session's turn ended at 12:06:11.212, its claude-hook Stop was answered, and the waiter's claude-wait never reached
+    // Deskbar (no trace line, the gen file left at the previous waiter's 12:05:51.122). Another session's `task deployed`
+    // held the one pipe instance while the UI thread stalled for about a second (the 12:06:11.8 stats tick ran at
+    // 12:06:12.395, and that request was answered at 12:06:12.393), so the waiter gave up connecting after 500 ms, was told
+    // "not running", printed nothing and exited 0. The previous waiter had already fired to start that very turn, so the
+    // session was left with NO waiter, and two comments Petre posted three minutes later sat in its inbox unread while
+    // the session idled.
+    //
+    // So claude-wait connects with the ordinary 2 s, waits for its answer as long as any command does, and while Deskbar
+    // does not answer at all (the pipe busy past the connect wait, or missing while a new release restarts it) it asks
+    // again every WaiterRetryInterval for up to WaiterPatience. Only "not running" is asked again: a refusal (an older
+    // Deskbar that does not know the verb, a hook JSON that does not read) is an answer, and asking again cannot change it.
+    // Asking again is safe: each answer registers a newer generation, and the script waits on whichever it read last.
+    // A Deskbar that is really down costs each turn one background process trying for a minute, a 100 ms spin
+    // (PipeExistsAsync) every 2 s, which nobody waits for.
+    static readonly TimeSpan WaiterPatience = TimeSpan.FromSeconds(60);
+    static readonly TimeSpan WaiterRetryInterval = TimeSpan.FromSeconds(2);
+
     // The whole `ctl` command: strip --wait, then ask, re-asking on "nothing matched" until the wait runs
     // out. The last answer is the one returned, so a wait that expires reports what still did not match.
-    public static async Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args)
+    // Two parameters exactly, because Deskbar.Cli passes it as a method group to a two-argument Func.
+    public static Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args) => RunAsync(pipeName, args, WaiterPatience);
+
+    // `waiterPatience` is a seam for the tests: how long claude-wait keeps asking a Deskbar that does not answer.
+    public static async Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, TimeSpan waiterPatience)
     {
         var split = ControlArguments.SplitWait(args);
         if (split.IsFailure) return ControlReply.Fail(split.Error);
 
         var (forwarded, wait) = split.Value;
+        if (ControlArguments.IsClaudeWait(forwarded)) return await RegisterWaiterAsync(pipeName, forwarded, waiterPatience).ConfigureAwait(false);
+
         var deadline = DateTime.UtcNow + wait;
         var hook = ControlArguments.IsClaudeHook(forwarded);
         var (connectTimeout, replyTimeout) = hook ? (HookConnectTimeout, HookReplyTimeout) : (ConnectTimeout, ReplyTimeout);
@@ -60,6 +89,26 @@ public static class ControlClient
         {
             await Task.Delay(RetryInterval).ConfigureAwait(false);
             reply = await SendAsync(pipeName, forwarded, connectTimeout, replyTimeout).ConfigureAwait(false);
+        }
+        return reply;
+    }
+
+    // claude-wait's road (see WaiterPatience): the ordinary waits, and "not running" asked again until `patience` runs out.
+    // The last answer is the one returned, so a Deskbar down for the whole minute still ends in "not running", which the
+    // script turns into no waiter, as before.
+    // Every ask carries `--asked`, the moment of the FIRST one, so Deskbar can refuse an ask that arrives after a newer
+    // waiter registered (CommentInbox.Register; review of the branch: a late retry from a process that has since ended
+    // would otherwise take the inbox from the resumed session's live waiter). An older Deskbar skips the option it does
+    // not know (ControlArguments.HookOptions) and registers as before.
+    static async Task<ControlReply> RegisterWaiterAsync(string pipeName, IReadOnlyList<string> args, TimeSpan patience)
+    {
+        IReadOnlyList<string> forwarded = [.. args, "--asked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        var deadline = DateTime.UtcNow + patience;
+        var reply = await SendAsync(pipeName, forwarded, ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
+        while (reply.ExitCode == ControlReply.NotRunning && DateTime.UtcNow + WaiterRetryInterval < deadline)
+        {
+            await Task.Delay(WaiterRetryInterval).ConfigureAwait(false);
+            reply = await SendAsync(pipeName, forwarded, ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
         }
         return reply;
     }

@@ -212,7 +212,10 @@ static class ClaudeSkill
     //      takes the client's LF line endings as well as CRLF (`set /p` does not: the final review's C1, measured). No
     //      answer (Deskbar not running, a headless session, the task events off) ends it. It never asks Deskbar again, so
     //      a Deskbar restarted while it waits (every release restarts it) does not disturb it, and it never holds the
-    //      control pipe, which serves one client at a time.
+    //      control pipe, which serves one client at a time. That one ask is patient (task 40820b17): the client gives
+    //      claude-wait the ordinary 2 s connect wait and asks a silent Deskbar again for up to a minute
+    //      (ControlClient.WaiterPatience), because a waiter that gave up on a busy pipe left its session with no waiter
+    //      and the user's comments unread.
     //   2. Builds the session's two paths ITSELF, in claude-inbox beside the shim (%~dp0, the state folder, where
     //      CommentInbox keeps them): a path read back through a file would reach cmd garbled when the profile has a letter
     //      outside ASCII (I2, measured), and cmd fills in %~dp0 in whatever letters it has. The answer is ASCII only.

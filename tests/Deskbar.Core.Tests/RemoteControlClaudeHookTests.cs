@@ -1693,6 +1693,29 @@ public class RemoteControlClaudeHookTests
         new RemoteControl(manager, tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow))
             .Execute(["claude-wait", "--entry", "claude-vscode", "--attended", attended, "--from", Repo, "--json", HookOf("Stop", session, null)]);
 
+    // Task 40820b17: the waiter's client stamps --asked with its first ask. An ask older than the waiter registered since
+    // gets no answer (the script then exits 0 and the newer waiter keeps the inbox); a fresh one registers as usual.
+    [Fact]
+    public void Claude_wait_refuses_an_ask_older_than_the_last_waiter()
+    {
+        try
+        {
+            var before = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds().ToString();
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow));
+            ControlReply Ask(string asked) =>
+                control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null), "--asked", asked]);
+
+            var first = Ask(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+            var gen = File.ReadAllText(Path.Combine(InboxFolder, "s1.gen")).Trim();
+            var late = Ask(before);
+
+            Assert.StartsWith("s1 ", first.Output);
+            Assert.Equal(string.Empty, late.Output.Trim());
+            Assert.Equal(gen, File.ReadAllText(Path.Combine(InboxFolder, "s1.gen")).Trim());
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // The waiter script reads three lines: the inbox it watches, the gen file it checks, and its own generation.
     [Fact]
     // Final review, C1 and I2: ONE line of ASCII, the session id and the generation. The script builds the two paths

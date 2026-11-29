@@ -106,6 +106,51 @@ public class ControlPipeTests
         Assert.True(waited >= TimeSpan.FromMilliseconds(300), $"waited only {waited.TotalMilliseconds:0} ms");
     }
 
+    // Task 40820b17: the comment waiter's claude-wait runs in the background (an asyncRewake hook), so the half second
+    // above is not its wait. A Deskbar busy for well over that (here 2.5 s, longer than one 2 s connect wait, so the ask
+    // must also be repeated) still gets the waiter registered: on 2026-11-29 a waiter that gave up after 500 ms left a
+    // session with no waiter, and the user's comments never reached it.
+    [Fact]
+    public async Task The_comment_waiter_outlasts_a_busy_deskbar()
+    {
+        var pipe = UniquePipe();
+        using var release = new ManualResetEventSlim();
+        IReadOnlyList<string>? registered = null;
+        using var server = TestPipes.Serving(pipe, async args =>
+        {
+            if (args is ["stuck"]) await Task.Run(() => release.Wait(TimeSpan.FromSeconds(10)));
+            else registered = args;
+            return new ControlReply(ControlReply.Ok, "session 42");
+        });
+        var stuck = ControlClient.SendAsync(pipe, ["stuck"], Patience);
+        await Task.Delay(200);
+        _ = Task.Delay(2500).ContinueWith(_ => release.Set());
+
+        var waiter = await ControlClient.RunAsync(pipe, ["claude-wait", "--json", "{}"], waiterPatience: TimeSpan.FromSeconds(10));
+        await stuck;
+
+        Assert.Equal(ControlReply.Ok, waiter.ExitCode);
+        Assert.Equal("session 42", waiter.Output);
+        // The ask carries when it was first made, so Deskbar can refuse it if a newer waiter registered meanwhile.
+        Assert.NotNull(registered);
+        Assert.Equal(["claude-wait", "--json", "{}", "--asked"], registered!.Take(4));
+        Assert.True(long.TryParse(registered[4], out var asked) && asked <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1500,
+            $"--asked {registered[4]} should be the first ask's moment, well before the retry got through");
+    }
+
+    // ...and a Deskbar that never answers still ends it, in "not running", once its patience is spent, so the script
+    // exits with no waiter rather than hanging on.
+    [Fact]
+    public async Task The_comment_waiter_gives_up_on_a_deskbar_that_never_answers()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var waiter = await ControlClient.RunAsync(UniquePipe(), ["claude-wait", "--json", "{}"], waiterPatience: TimeSpan.FromSeconds(3));
+
+        Assert.Equal(ControlReply.NotRunning, waiter.ExitCode);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(6), $"took {clock.ElapsedMilliseconds} ms");
+    }
+
     // Review of Task 7, I-1: a client that gives up before its answer (claude-hook's 5 s reply timeout, scaled down here)
     // makes the server's write fail. The server used to dispose its only pipe instance and wait a second before making
     // another, so for that second the pipe NAME was missing and the next client heard "Deskbar is not running" (measured:
