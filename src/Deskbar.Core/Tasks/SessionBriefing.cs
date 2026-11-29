@@ -374,6 +374,40 @@ public static class SessionBriefing
         $"{WatchNudgeOpening}{task.Id.ToString()[..8]}: {text}\n"
         + "This is Deskbar, not the user: it settles no question and needs no comment back. Act on it, then go on.\n";
 
+    // How much of a folded task's description its host's session is given: the whole brief of most notes, yet bounded,
+    // since a resumed session gets this on a command line. `task show` has the rest.
+    const int FoldedDescriptionLength = 1500;
+
+    /// <summary>
+    /// What the session of a task STILL BEING BUILT reads when another task was closed as its duplicate by that task's own
+    /// session (Deskbar task c82d2d6c, design docs/superpowers/specs/2026-11-28-fold-into-design.md, approach B). Petre:
+    /// "when new tasks are added, check if something is already being built that could accomodate a new task and then add
+    /// the new task to that one to avoid overtesting and many small prs". A new task's session that finds its work fits a
+    /// pull request still open closes its task as a duplicate of that one; this is how the brief gets to the session that
+    /// will build it, since a closed duplicate would otherwise be read only at that session's next start. It is the text
+    /// of a watch nudge (WatchNudge wraps it), so it travels a comment's roads and leaves no thread line.
+    /// The way out is in the text too, and it is three commands, not one: a reopened task lands in the backlog with no
+    /// session running (the one that closed it was stopped, and the keeper's bare resume gives it no turn; review of this
+    /// change), so the builder reopens it, says why in its thread, and starts a session on it. The comment is what stops
+    /// that new session folding it straight back.
+    /// The pictures come after the sentence about the close, since their clause ends in an instruction of its own.
+    /// </summary>
+    public static string FoldedIn(TaskItem duplicate, Func<string, string> expand)
+    {
+        var id = duplicate.Id.ToString()[..8];
+        var description = TaskImages.Split(duplicate.Description).Text is { Length: > 0 } text
+            ? $", the user's description: \"{Cut(text, FoldedDescriptionLength)}\""
+            : "";
+        var images = Images(duplicate.Description, expand) is { Length: > 0 } pictures ? $"It has pictures{pictures}. " : "";
+        return $"task {id} \"{Cut(duplicate.Title, FoldedDescriptionLength)}\"{description} "
+            + "was closed as a duplicate of yours by its own session, which judged that it is your work or fits into what you are building. "
+            + images
+            + $"Read it ({Shim} task show {id}). Whatever it asks that your work does not do yet, build into your pull request: "
+            + "give it a line in the release notes, and name it and what to try for it in your merge question. "
+            + "If it does not fit (other code, or it would double what the user tests), hand it back with three commands: "
+            + $"{Shim} task reopen {id}, then {Shim} task comment {id} - (why it is built on its own, on stdin), then {Shim} task start {id}";
+    }
+
     const string RegenerateOpening = "Deskbar: your task ";
 
     /// <summary>
@@ -767,9 +801,15 @@ public static class SessionBriefing
         // examine what's related to it"). Task 64cb52ab asked for a button that a merged PR had shipped that morning; the
         // session only found out because Petre said "see if something like this has already been done". So every session
         // looks first, links what it finds, and closes its own task as a duplicate rather than redoing finished work.
-        $"Before you start, look through {Shim} task list and {Shim} task list --closed for tasks about the same or related work, and read what their sessions did. Link what you find:",
+        // FOLDING (Deskbar task c82d2d6c, design docs/superpowers/specs/2026-11-28-fold-into-design.md, approach B; Petre:
+        // "check if something is already being built that could accomodate a new task and then add the new task to that
+        // one to avoid overtesting and many small prs"). The duplicate-of line now also covers a small task that fits a
+        // pull request still open: it closes as that task's duplicate, and Deskbar gives its brief to the session building
+        // it (TaskService.TellTheBuilder). The rule for judging the fit is long, so it lives in the skill's related-tasks
+        // section (ClaudeSkill), which has no cap; this line only had room for the words it gained.
+        $"Before you start, look through {Shim} task list and {Shim} task list --closed for the same or related work, and read what their sessions did. Link it:",
         $"  {Shim} task relate <id> --session {sessionId}   (sessions on both tasks see it; task unrelate <id> removes it)",
-        $"  {Shim} task duplicate-of <id> --session {sessionId}   (your task is the same work as <id>, done or under way: it closes as its duplicate and you do not redo it)",
+        $"  {Shim} task duplicate-of <id> --session {sessionId}   (your task is the same work as <id>, or a small change to what <id> still builds: it closes as its duplicate, <id>'s session is told)",
         "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one short phrase, under about 60 characters, saying where it stands. Comments are rare: only for what needs the user's attention or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
         "Never close or delete a task, and leave the user's own notes alone unless they ask.",
     ];

@@ -84,7 +84,8 @@ public static class ControlUsage
                 "every task with a cost recorded, open and closed, costliest first, for analysis: the totals of cost\n"
                 + "      per task as JSON, or with --csv one line per task (no thread, no split by model or day)"),
             new("task", "overview", "one line per open task, for a quick look: id, status, flags, workspace, title, status line,\n"
-                + "      question and whether a Claude is working, idle or done; subtasks indented, snoozed ones counted"),
+                + "      question, whether a Claude is working, idle or done, and its pull requests with their state (open, merged,\n"
+                + "      closed, unknown); subtasks indented, snoozed ones counted"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
             new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"

@@ -183,7 +183,7 @@ public class RemoteControlTaskLinksTests
         var text = SessionBriefing.Start(new ClaudeHookEvent("SessionStart", "s9", Repo, Maybe<string>.None, false),
             Maybe<TaskItem>.None, []);
 
-        Assert.Contains("task list --closed for tasks about the same or related work", text);
+        Assert.Contains("task list --closed for the same or related work", text);
         Assert.Contains("task relate <id> --session s9", text);
         Assert.Contains("task duplicate-of <id> --session s9", text);
     }

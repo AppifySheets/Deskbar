@@ -311,6 +311,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         runningBuild.Map(build => RunningChanges.Of(task, build, arrivals, unreachable, blind)).GetValueOrDefault(TaskDelivery.None);
 
     /// <summary>
+    /// What Deskbar's GitHub watch last heard about one pull request (arrivals), or none when it has not heard of it
+    /// (not asked yet, or every look failed). `task overview` prints it on each task's line (task c82d2d6c).
+    /// </summary>
+    public Maybe<PullRequestState> StateOf(PullRequestLink link) =>
+        arrivals.TryGetValue(link.Key, out var arrival) ? arrival.State : Maybe<PullRequestState>.None;
+
+    /// <summary>
     /// Whether "Mark deployed" belongs on the task's menu (task 8470d176, phase 2): its change is merged but not running
     /// (DeliveryStage.Merged), and at least one of its recorded pull requests is outside this build's repository and not
     /// reported yet, the only kind a report can fill. A Deskbar change waits for the running build, which no report
@@ -382,7 +389,28 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Closes a task as a duplicate of another (TaskBoard.MarkDuplicate). `stoppingClaude` is the session's own form: the
     /// session asking is the one working, and it is done.
     /// </summary>
-    public Result MarkDuplicate(Guid id, Guid of, bool stoppingClaude = false) => ApplyIfChanged(Board.MarkDuplicate(id, of, now(), stoppingClaude));
+    public Result MarkDuplicate(Guid id, Guid of, bool stoppingClaude = false) =>
+        ApplyIfChanged(Board.MarkDuplicate(id, of, now(), stoppingClaude)).Tap(() => { if (stoppingClaude) TellTheBuilder(id); });
+
+    // A NEW TASK FOLDED INTO WORK STILL BEING BUILT (Deskbar task c82d2d6c, design
+    // docs/superpowers/specs/2026-11-28-fold-into-design.md, approach B; Petre: "add the new task to that one to avoid
+    // overtesting and many small prs"). A session that closes its own task as a duplicate of a task another session is
+    // still building has, in effect, handed that session more work, and nothing else would tell it: a duplicate is read
+    // from the links block only at a session's start. So the original's session gets the duplicate's brief as a watch
+    // nudge (quiet, on a comment's roads: inbox while it runs, a resume while it does not).
+    // Only the session's own form does this (`stoppingClaude`): Petre's menu and `task duplicate` are his filing, and he
+    // can say what he wants in a comment. And only while the original is being built: In progress, with a session, not a
+    // recurring task between runs (a nudge there would start an unscheduled run, CommentWake's FreshRun). A task that
+    // waits on Petre is left alone on purpose: he may be testing its pull request, and a nudge would have its session
+    // push more commits under him. A backlog task he took over is not woken with work either (review of this change).
+    // A duplicate of finished work stays what it always was, a close with a link. The original is read back from the
+    // closed task, because MarkDuplicate follows a chain of duplicates to the task that is not one.
+    void TellTheBuilder(Guid duplicate) =>
+        Board.Tasks.TryFirst(t => t.Id == duplicate)
+            .Bind(folded => folded.DuplicateOf.Bind(of => Board.Tasks.TryFirst(t => t.Id == of))
+                .Where(original => original.Status == TaskStatus.InProgress && original.IsClaudes && !original.IsBetweenRuns)
+                .Map(original => new WatchNudge(original.Id, SessionBriefing.FoldedIn(folded, ExpandImages))))
+            .Tap(SendWatchNudge);
 
     public Result Relate(Guid id, Guid other) => ApplyIfChanged(Board.Relate(id, other, now()));
 
