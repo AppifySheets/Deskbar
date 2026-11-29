@@ -2107,3 +2107,11 @@ KB3. Left and Right walk the tabs (Needs you, Claude, Notes, All) and stop at th
 KB4. Select a line and press the menu key (or Shift+F10): its ... menu opens under its line, and the arrows and Enter pick an item. W opens the workspace menu, P opens the pull request (a menu when there are several), R rechecks a Claude task.
 KB5. On a page, Alt+P, Alt+W and Alt+R do the same while the keyboard is in the comment box, and plain letters are typed into the box. Page Up and Page Down scroll the page.
 KB6. Press ? (or F1): a card lists the keys of the view you are in; on a page it lists the page's keys. ?, F1, Esc or a click elsewhere closes it; so does Ctrl+2. The "? keys" button at the panel's foot opens it too.
+
+### Changing the offered folders (Deskbar task fe32c1a1)
+
+OF1. On a workspace with no folder whose tasks' sessions ran in two repos, right-click a task with no session, Start Claude on this: the pick list shows both. Hover a folder: its tooltip says right-click. Right-click it: the same menu turns into the folder's name, greyed, over Always start here and Don't offer this, and no session starts.
+OF2. Choose Don't offer this: the menu stays open and shows the list again without that folder. Start Claude on another task of that workspace: the hidden folder is still gone.
+OF3. Right-click a folder, Always start here: a session starts there. Start Claude on another new task of that workspace: it starts in that folder at once, with no pick list. The row's right-click menu now reads "Folder: <name>".
+OF4. Right-click the row, open Folder: <name>: the set folder is ticked, the other guesses follow, then Choose a folder… and "Offer hidden folders again (1)". A guess opens Always start here and Don't offer this; the ticked folder opens Clear folder.
+OF5. Offer hidden folders again: the hidden folder is back in the submenu and the pick list. Clear folder: the pick list returns on the next start.

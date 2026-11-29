@@ -2305,6 +2305,11 @@ public partial class App : Application
                 WorkspaceFolder = workspace => workspace.Or(manager.CurrentWorkspaceId)
                     .Bind(id => manager.State.Workspaces.TryFirst(w => w.Id == id))
                     .Bind(w => Maybe.From(w.Folder)),
+                // The folders "Don't offer this" hid on that same workspace (Deskbar task fe32c1a1).
+                HiddenFolders = workspace => workspace.Or(manager.CurrentWorkspaceId)
+                    .Bind(id => manager.State.Workspaces.TryFirst(w => w.Id == id))
+                    .Map(w => (IReadOnlyCollection<string>)w.HiddenFolders)
+                    .GetValueOrDefault([]),
                 // A task titled "/<skill>" starts in a folder that has the skill (task 3a872301).
                 SkillsKept = skillCatalog.Kept,
                 OfferTrustTerminal = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes,
@@ -2602,6 +2607,10 @@ public partial class App : Application
                 // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store, trust, and a
                 // terminal running claude there.
                 ChooseClaudeFolder = id => claudeActions?.ChooseWorkspaceFolder(id),
+                // The row menu's Folders submenu (Deskbar task fe32c1a1): the folders a task there could be offered, and
+                // "Always start here", which stores one as the workspace's folder and trusts it.
+                OfferedClaudeFolders = id => claudeActions?.OfferedFolders(id) ?? [],
+                KeepClaudeFolder = (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder),
                 FolderChosen = (id, folder) => claudeActions?.SetUpFolder(id, folder),
                 // The add box's "/" list (task 3a872301): the skills Claude Code lists in the folders a task on the chip's
                 // workspace would start in (ClaudeTaskActions.NewTaskFolders), through the catalog. Empty while the
