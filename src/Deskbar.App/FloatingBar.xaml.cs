@@ -2697,37 +2697,44 @@ public partial class FloatingBar : Window
             if (overview.OtherDesktops.Any(d => d.DesktopId == Guid.Empty && d.Windows.Count > 0))
                 Dispatcher.BeginInvoke(manager.DropDeadWindows);
 
-            // Decided ONCE per rebuild, across every row, so the whole bar agrees. A machine
-            // with one display needs no marker at all -- there is no "which monitor" to answer
-            // -- and deciding per row instead would let a workspace whose windows happen to
-            // share a screen drop its markers while its neighbour kept them, which reads as a
-            // rendering fault rather than as information.
-            showMonitorMarkers = overview.Pinned
+            var allRows = overview.Pinned
                 .Concat(overview.Workspaces.SelectMany(w => w.Running))
                 .Concat(overview.OtherDesktops.SelectMany(d => d.Windows))
-                .Select(r => r.Monitor)
-                .Where(m => m.HasValue)
-                .Select(m => m.Value)
-                .Distinct()
-                .Skip(1)
-                .Any();
+                .ToList();
 
-            // Rank -> display number, for #89's drop targeting. The ranks come from the overview,
-            // which computes them over the displays that actually hold windows (OverviewBuilder), so
-            // this is a map of the screens the bar can show anything about, in reading order.
-            //
-            // Needed for one case only: a row that starts on a later screen draws an empty half in
-            // front of its first group, and a drop in that empty half means the screen the row has
-            // nothing on. Rank 0 is that screen, which is exactly right on two monitors. With three
-            // or more the empty half stands in for every earlier screen at once and rank 0 is a
-            // choice among them rather than the answer, which is a limit of the LAYOUT rather than
-            // of this lookup: there is one empty half however many screens are missing from the row.
-            monitorByRank = overview.Pinned
-                .Concat(overview.Workspaces.SelectMany(w => w.Running))
-                .Concat(overview.OtherDesktops.SelectMany(d => d.Windows))
+            // Rank -> display number: the bar's lanes, one per screen, in reading order, and #89's drop
+            // targeting. The ranks come from the overview, which numbers EVERY attached screen in reading
+            // order (OverviewBuilder), so a screen with no windows keeps its lane. A window can only report
+            // the rank of a screen it is on, though, so an idle screen is filled in from Overview.Screens
+            // at the same position the builder gave it: its index in MonitorArrangement.ReadingOrder.
+            // Without that, all windows on the right screen meant one lane, and the right screen's icons
+            // started at the row's left edge (Petre: "beeper is on the right screen, workspace shows on
+            // the left"). With no screen layout (compatibility mode, the older tests) only the windows'
+            // own ranks are known, which is what this was before.
+            var fromWindows = allRows
                 .Where(r => r.Monitor.HasValue && r.MonitorRank.HasValue)
                 .GroupBy(r => r.MonitorRank!.Value)
                 .ToDictionary(g => g.Key, g => g.First().Monitor!.Value);
+            var fromScreens = overview.Screens is { Count: > 0 } screens
+                ? MonitorArrangement.ReadingOrder(screens).Select((monitor, rank) => (Monitor: monitor, Rank: rank))
+                : [];
+            monitorByRank = fromScreens
+                .Where(s => !fromWindows.ContainsKey(s.Rank))
+                .Select(s => KeyValuePair.Create(s.Rank, s.Monitor))
+                .Concat(fromWindows)
+                .ToDictionary(x => x.Key, x => x.Value);
+
+            // Lanes and markers are decided ONCE per rebuild, across every row, so the whole bar agrees:
+            // deciding per row would let a workspace whose windows share a screen drop its lanes while its
+            // neighbour kept them, which reads as a rendering fault. A machine with one display needs no
+            // marker at all: there is no "which monitor" to answer.
+            // Two or more attached screens always get them, even when every window happens to sit on one
+            // screen: dropping them then is what put a right-screen window at the left of its row.
+            showMonitorMarkers = monitorByRank.Values
+                .Concat(allRows.Where(r => r.Monitor.HasValue).Select(r => r.Monitor!.Value))
+                .Distinct()
+                .Skip(1)
+                .Any();
 
             // Task 11 fix round 5 (Petre: "the rows are indistinguishable... i want to
             // tell which workspace i'm going to"): build the rows into a list first

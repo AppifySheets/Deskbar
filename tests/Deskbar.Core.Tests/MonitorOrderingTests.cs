@@ -367,6 +367,25 @@ public class MonitorOrderingTests
         Assert.Equal([2, 1, 3, 4], order);
     }
 
+    // Petre: "beeper is on the right screen, workspace shows on the left". Every window on the bar sat
+    // on the right screen, so ranking only the screens holding windows made the right screen rank 0,
+    // the bar drew one lane, and Beeper's icon started at the row's left edge. Every attached screen
+    // is ranked now, so the idle left screen keeps rank 0 and the right screen's window keeps rank 1.
+    [Fact]
+    public void A_screen_with_no_windows_keeps_its_rank()
+    {
+        var facts = new ScreenFacts(
+            new Dictionary<WindowHandle, int> { [A.Handle] = 2 },
+            new HashSet<WindowHandle>(),
+            new Dictionary<WindowHandle, int>(),
+            2,
+            new Dictionary<int, MonitorBounds> { [1] = Left, [2] = Right });
+
+        var rows = Rows([A], facts);
+
+        Assert.Equal(1, rows.Single().MonitorRank.Value);
+    }
+
     static readonly MonitorBounds Left = new(-2560, 0, 0, 1440);
     static readonly MonitorBounds Right = new(0, 0, 2560, 1440);
 
