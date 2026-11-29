@@ -24,7 +24,8 @@ at all. The two sessions agreed this seam:
 
 - A task with a live recipe is left out of `DeployWaits.WaitsOnDeploy`, so no round ever sees it.
 - A recipe that breaks (no answer for an hour, no commit in the body, no match after 24 hours) is dropped and leaves a
-  persisted reason on the task. The task then falls back into DeployWaits, and so into the next round. It never goes
+  persisted reason on the task (`TaskItem.DeployRecipe`, State `Dropped(At, Reason)`). A dropped recipe makes the task
+  wait in DeployWaits even with no deploy question, its slots counted from the drop. The task then falls back into DeployWaits, and so into the next round. It never goes
   straight to its own session.
 - Only a round wakes a task's own session, and only when the round reports a problem.
 
