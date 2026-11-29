@@ -611,6 +611,39 @@ public class ClaudeChatTests
         Assert.Equal("Looking again", Message(chat[^1]).Text);
     }
 
+    // Review finding 1: another session's message is written isMeta, and it starts a new turn all the same.
+    [Fact]
+    public void Another_sessions_message_after_a_round_has_its_answer_shown()
+    {
+        const string peer = """{"type":"user","uuid":"p9","isMeta":true,"origin":{"kind":"peer","from":"uds:y"},"message":{"role":"user","content":"Another Claude session sent a message:\n<cross-session-message from=\"uds:y\" from-name=\"Manager\">\nStatus please.\n</cross-session-message>"}}""";
+        var chat = ClaudeChat.Parse([NotifiedRound("k1"), Said("OK", "m2", "a-ok"), peer, Said("Waiting on the merge", "m3")]);
+
+        Assert.Equal(["Status please.", "Waiting on the merge"], chat.OfType<ChatMessage>().Select(m => m.Text));
+    }
+
+    // Review finding 2: a prompt that only quotes the message, or a background task's report that prints it, is not a round.
+    [Fact]
+    public void A_prompt_quoting_the_message_is_the_owners_words()
+    {
+        var quoting = ClaudeChat.Parse([Human("why did my session get this? " + RoundMessage, "q1"), Said("That is a keep-warm round", "m6")]);
+        const string report = """{"type":"user","uuid":"bg1","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<summary>grep finished</summary>\n</task-notification>\nStop hook blocking error from command \"Stop\": Deskbar keep-warm, for your task 2c3b4c5c: x"}}""";
+        var background = ClaudeChat.Parse([report, Said("Found it", "m7")]);
+
+        Assert.DoesNotContain(quoting, item => item is ChatMarker);
+        Assert.Equal("That is a keep-warm round", Message(quoting[^1]).Text);
+        Assert.DoesNotContain(background, item => item is ChatMarker);
+        Assert.Equal("Found it", Message(background[^1]).Text);
+    }
+
+    // A resumed round may carry Claude Code's injected blocks ahead of the message.
+    [Fact]
+    public void A_resumed_round_behind_a_system_reminder_is_still_a_round()
+    {
+        var chat = ClaudeChat.Parse([Human("<system-reminder>a note</system-reminder>\n" + RoundMessage, "k4"), Said("OK", "m8", "a-ok4")]);
+
+        Assert.Equal(ChatMarkerKind.KeptWarm, Assert.IsType<ChatMarker>(Assert.Single(chat)).Kind);
+    }
+
     // An API error during a round still says why the session stopped.
     [Fact]
     public void An_api_error_in_a_round_is_still_shown()

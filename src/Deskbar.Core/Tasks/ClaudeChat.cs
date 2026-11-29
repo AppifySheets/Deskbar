@@ -366,19 +366,22 @@ public static class ClaudeChat
             // word OK, delivered by a waiter (a task-notification line wrapping the Stop hook's text) or by a resume (a
             // human prompt). It becomes one small KeptWarm marker, and Claude's "OK" after it is swallowed (Lane.InRound),
             // so the chat no longer fills with OK bubbles every fifty minutes. Taken before every origin rule, because the
-            // two shapes have different origins. A prompt that carries other work too is not a round (OnlyKeepWarm).
-            // A compaction's summary or a note of Claude Code's own may quote the message; those are never a round.
-            if (!ClaudeTranscript.IsTrue(root, "isMeta") && !ClaudeTranscript.IsTrue(root, "isCompactSummary")
-                && PromptText(content) is { } prompt && SessionBriefing.OnlyKeepWarm(prompt))
+            // two shapes have different origins. A prompt that carries other work too is not a round (OnlyKeepWarm), and
+            // only the two exact shapes count (IsRound): a prompt that merely QUOTES the message is the owner's words.
+            var origin = root.TryGetProperty("origin", out var o) ? o : default;
+            if (IsRound(root, origin, content))
             {
                 lane.AddRound(IdOf(root, lane), ClaudeTranscript.TimestampOf(root));
                 return;
             }
 
-            var origin = root.TryGetProperty("origin", out var o) ? o : default;
             // Any other prompt (the owner, another session, a task-notification) ends a round; a tool's result and
-            // Claude Code's own isMeta notes do not, as they are part of the turn and not a new one.
-            if (!ClaudeTranscript.IsTrue(root, "isMeta") && !OnlyToolResults(content)) lane.EndRound();
+            // Claude Code's own isMeta notes do not, as they are part of the turn and not a new one. Two isMeta kinds do
+            // start a new turn and so end it too: another session's message (written isMeta, see the file's comment) and
+            // a Stop hook's feedback (a nudge that blocked the stop, should one ever reach a round's turn).
+            var meta = ClaudeTranscript.IsTrue(root, "isMeta");
+            if ((!meta && !OnlyToolResults(content)) || IsPeer(origin) || (meta && PromptText(content)?.Contains("Stop hook", StringComparison.Ordinal) == true))
+                lane.EndRound();
             // Another session's message is written isMeta (see the file's comment), so it is taken before that rule.
             if (IsPeer(origin))
             {
@@ -389,6 +392,29 @@ public static class ClaudeChat
             if (!IsHuman(origin)) return;
             AddHumanText(lane, IdOf(root, lane), content, ClaudeTranscript.TimestampOf(root));
         }
+
+        // A keep-warm round's prompt, in one of the two shapes Deskbar writes it and no other (the review of task 86b48f4a:
+        // matching the opening anywhere hid a prompt that quoted it, or a background task's report that printed it):
+        //   * resumed: a human prompt (origin human or absent) whose own words, Claude Code's injected blocks taken off,
+        //     START with the opening;
+        //   * handed over by a waiter: a task-notification line that is Deskbar's wake (<summary>Deskbar</summary>) and
+        //     carries the Stop hook's text with the opening right after its prefix (the measured shape, 2026-11-29).
+        // Never isMeta, a compaction's summary or another session's message. Either way the words must be the round
+        // alone (SessionBriefing.OnlyKeepWarm), as a round joined by a comment is work.
+        static bool IsRound(JsonElement root, JsonElement origin, JsonElement content)
+        {
+            if (ClaudeTranscript.IsTrue(root, "isMeta") || ClaudeTranscript.IsTrue(root, "isCompactSummary") || IsPeer(origin)) return false;
+            if (PromptText(content) is not { } text || !SessionBriefing.OnlyKeepWarm(text)) return false;
+            return IsHuman(origin)
+                ? InjectedBlock.Replace(text, "").TrimStart().StartsWith(SessionBriefing.KeepWarmOpening, StringComparison.Ordinal)
+                : Str(origin, "kind") == "task-notification"
+                    && text.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal)
+                    && text.Contains("<summary>Deskbar</summary>", StringComparison.Ordinal)
+                    && text.Contains(StopHookPrefix + SessionBriefing.KeepWarmOpening, StringComparison.Ordinal);
+        }
+
+        // How Claude Code words a Stop hook's blocking reason when it hands it to the model (measured 2026-11-29).
+        const string StopHookPrefix = "Stop hook blocking error from command \"Stop\": ";
 
         // A user line's words: the string, or its text blocks joined. Null when it has none (only tool results, images).
         static string? PromptText(JsonElement content) =>
