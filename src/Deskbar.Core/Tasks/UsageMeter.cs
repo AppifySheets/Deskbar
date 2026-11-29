@@ -29,13 +29,17 @@ namespace Deskbar.Core.Tasks;
 // while there is something to know it for:
 //   * once when Deskbar starts;
 //   * every 3 minutes while work waits for a slot (a queued start or resume);
-//   * every 10 minutes while any Claude session runs, the manager included;
-//   * while the five-hour window is high but still allows requests (and something runs or waits), faster the higher it
-//     is (HighTiers; a refused window is on the limit, and the limit-wait probe below sets that pace): every
-//     3 minutes above 60%, every minute above 80%, every 20 seconds above 85%. Petre, 2026-11-29 (task a7604100),
-//     after the window ran from 75% to 99% between two readings: "read every 1 minute after 80 and every 20 seconds
-//     after 85". Due is asked on ClaudeSessions' 15-second poll, so the 20 seconds land every second poll, about
-//     every 30 seconds. At about $0.0006 a reading, the fastest tier costs about $0.07 an hour;
+//   * every minute while any Claude session runs, the manager included. It was 10 minutes until 2026-11-29, when the
+//     window climbed about a point a minute (75% to 88% in 14 minutes) and Petre asked to read more often even when
+//     usage is low, "just so it doesn't run away", then "read every minute": a 10-minute gap could hide 10 points.
+//     About 60 readings an hour, under 4 cents;
+//   * while the five-hour window is above 85% but still allows requests (and something runs or waits), every 20
+//     seconds (HighTiers; a refused window is on the limit, and the limit-wait probe below sets that pace). Petre,
+//     2026-11-29 (task a7604100), after the window ran from 75% to 99% between two readings: "read every 1 minute
+//     after 80 and every 20 seconds after 85". Due is asked on ClaudeSessions' 15-second poll, so the 20 seconds land
+//     every second poll, about every 30 seconds, about $0.07 an hour at $0.0006 a reading. The table held a 1-minute
+//     tier above 80% and a 3-minute one above 60% until the running pace became a minute the same day: the window
+//     only climbs while something runs, and then the meter reads every minute anyway;
 //   * right after a window's reset time passes (and something runs or waits);
 //   * every 5 minutes while a limit-stopped session waits for a lift, whether or not anything runs (the probe's old job,
 //     UsageLimitProbe.ProbeEvery).
@@ -115,14 +119,11 @@ public sealed record UsageSchedule(DateTimeOffset Now, Maybe<DateTimeOffset> Las
 
 public static class UsageMeter
 {
-    /// <summary>How often the meter reads while work waits for a slot, or while the five-hour window is above HighAbove.</summary>
+    /// <summary>How often the meter reads while work waits for a slot.</summary>
     public static readonly TimeSpan WhileWaiting = TimeSpan.FromMinutes(3);
 
-    /// <summary>How often the meter reads while a session runs.</summary>
-    public static readonly TimeSpan WhileRunning = TimeSpan.FromMinutes(10);
-
-    /// <summary>Above this share of the five-hour window used, the meter reads faster (the lowest of HighTiers).</summary>
-    public const double HighAbove = 0.60;
+    /// <summary>How often the meter reads while a session runs (see the header for why it is a minute, not 10).</summary>
+    public static readonly TimeSpan WhileRunning = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// How often the meter reads while the five-hour window is above each share, highest share first: the first tier
@@ -131,8 +132,6 @@ public static class UsageMeter
     public static readonly IReadOnlyList<(double Above, TimeSpan Every)> HighTiers =
     [
         (0.85, TimeSpan.FromSeconds(20)),
-        (0.80, TimeSpan.FromMinutes(1)),
-        (HighAbove, WhileWaiting),
     ];
 
     /// <summary>How long after a window's reset time the meter reads, so the server has rolled the window over.</summary>

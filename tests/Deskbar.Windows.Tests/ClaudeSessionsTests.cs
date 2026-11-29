@@ -2228,17 +2228,18 @@ public class ClaudeSessionsTests
         """;
 
     // THE USAGE METER (usage pacing step 1, UsageMeter.Due). The probe is also the meter now: it reads once when Deskbar
-    // starts, then every ten minutes while a session works, and not at all while nothing runs or waits (a request at a
-    // quiet moment would start the next five-hour window early, for nothing).
+    // starts, then every minute while a session works (every ten until 2026-11-29), and not at all while nothing runs or
+    // waits (a request at a quiet moment would start the next five-hour window early, for nothing). Two and a half
+    // minutes hold the start and two more.
     [Fact]
-    public void The_meter_reads_at_start_and_every_ten_minutes_while_a_session_works()
+    public void The_meter_reads_at_start_and_every_minute_while_a_session_works()
     {
         using var rig = new Rig();
         var (_, sessionId) = rig.Running("working");
         rig.Cli.Busy.Add(sessionId);
         rig.Begin();
 
-        rig.RunTo(TimeSpan.FromMinutes(25));
+        rig.RunTo(TimeSpan.FromSeconds(150));
 
         Assert.Equal(3, rig.Cli.Probes.Count);
     }

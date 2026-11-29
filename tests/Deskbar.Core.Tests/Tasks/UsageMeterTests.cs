@@ -123,11 +123,14 @@ public class UsageMeterTests
     public void Nothing_running_nor_waiting_means_no_reading() =>
         Assert.True(Due(TimeSpan.FromHours(3), last: Read(fiveHour: 0.9)).HasNoValue);
 
+    // Every minute, not every 10, since 2026-11-29: the window climbed about a point a minute that afternoon, so a
+    // 10-minute gap could hide 10 points even from a low reading (Petre: "just so it doesn't run away", then "read every
+    // minute").
     [Theory]
-    [InlineData(9, false)]
-    [InlineData(10, true)]
-    public void Sessions_running_read_every_ten_minutes(int minutes, bool due) =>
-        Assert.Equal(due, Due(TimeSpan.FromMinutes(minutes), runs: true, last: Read()).HasValue);
+    [InlineData(59, false)]
+    [InlineData(60, true)]
+    public void Sessions_running_read_every_minute(int seconds, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromSeconds(seconds), runs: true, last: Read()).HasValue);
 
     [Theory]
     [InlineData(2, false)]
@@ -135,22 +138,13 @@ public class UsageMeterTests
     public void Work_waiting_reads_every_three_minutes(int minutes, bool due) =>
         Assert.Equal(due, Due(TimeSpan.FromMinutes(minutes), waits: true, last: Read()).HasValue);
 
+    // Task a7604100 (Petre, 2026-11-29): "every 20 seconds after 85". The window had run from 75% to 99% between two
+    // three-minute readings.
     [Theory]
-    [InlineData(0.60, false)]
-    [InlineData(0.61, true)]
-    public void Above_sixty_percent_sessions_running_read_every_three_minutes(double used, bool due) =>
-        Assert.Equal(due, Due(TimeSpan.FromMinutes(3), runs: true, last: Read(fiveHour: used)).HasValue);
-
-    // Task a7604100 (Petre, 2026-11-29): "read every 1 minute after 80 and every 20 seconds after 85". The window had run
-    // from 75% to 99% between two three-minute readings.
-    [Theory]
-    [InlineData(0.80, 60, false)]   // at 80% exactly it is still the three-minute tier, so a minute is not enough
-    [InlineData(0.81, 59, false)]
-    [InlineData(0.81, 60, true)]
-    [InlineData(0.85, 20, false)]   // at 85% exactly it is still the one-minute tier, so 20 seconds is not enough
+    [InlineData(0.85, 20, false)]   // at 85% exactly only the one-minute running pace applies
     [InlineData(0.86, 19, false)]
     [InlineData(0.86, 20, true)]
-    public void Near_the_limit_it_reads_every_minute_above_eighty_and_every_twenty_seconds_above_eighty_five(double used, int seconds, bool due) =>
+    public void Above_eighty_five_percent_it_reads_every_twenty_seconds(double used, int seconds, bool due) =>
         Assert.Equal(due, Due(TimeSpan.FromSeconds(seconds), runs: true, last: Read(fiveHour: used)).HasValue);
 
     [Fact]
@@ -158,12 +152,11 @@ public class UsageMeterTests
         Assert.Equal("the five-hour window is above 85%", Due(TimeSpan.FromSeconds(20), runs: true, last: Read(fiveHour: 0.9)).Value);
 
     // A refused window is parsed as 1.0 used with its reset still ahead. It is on the limit, not near it, so no tier
-    // applies: during the hold only the ten-minute running rule (and the limit-wait probe, the reset rule) read.
+    // applies: during the hold only the one-minute running rule (and the limit-wait probe, the reset rule) read.
     [Theory]
     [InlineData(20, false)]
-    [InlineData(60, false)]
-    [InlineData(180, false)]
-    [InlineData(600, true)]   // the ten-minute rule for running sessions still applies
+    [InlineData(59, false)]
+    [InlineData(60, true)]   // the one-minute rule for running sessions still applies
     public void A_refused_window_does_not_read_at_the_near_limit_pace(int seconds, bool due) =>
         Assert.Equal(due, Due(TimeSpan.FromSeconds(seconds), runs: true, last: Read(fiveHour: 1.0, status: "rejected")).HasValue);
 
