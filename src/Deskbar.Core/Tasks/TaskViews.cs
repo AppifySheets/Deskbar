@@ -347,14 +347,21 @@ public static class TaskViews
     /// both are shown (<see cref="NestsUnder"/> says which pairs). A group the move empties is left out. <c>Moved</c> is
     /// the subtasks drawn under their parent, whose line then needs no parent's name. The Matrix keeps each task in its
     /// own quadrant's cell.
+    /// <para>
+    /// <paramref name="pins"/>: the groups are drawn by the Inbox with its tabs, the one place a pin shows, so a parent
+    /// pinned to the top of the Inbox takes every subtask, whatever block it is in (task c3cceeb0). The List has no pins
+    /// and leaves it false.
+    /// </para>
     /// </summary>
-    public static (IReadOnlyList<TaskGroup> Groups, IReadOnlySet<Guid> Moved) UnderParents(IReadOnlyList<TaskGroup> groups)
+    public static (IReadOnlyList<TaskGroup> Groups, IReadOnlySet<Guid> Moved) UnderParents(IReadOnlyList<TaskGroup> groups, bool pins = false)
     {
         var flat = groups.SelectMany(g => g.Tasks.Select(t => (Task: t, g.Kind))).ToArray();
         // GroupBy: a duplicate id (a hand-edited file) must not throw here (review of #467, finding 5).
         var kindOf = flat.GroupBy(x => x.Task.Id).ToDictionary(g => g.Key, g => g.First().Kind);
+        // The parents pinned to the top of the Inbox (task c3cceeb0): they take every subtask, whatever block it is in.
+        var pinned = pins ? PinnedIds(flat.Select(x => x.Task)) : new HashSet<Guid>();
         bool Movable((TaskItem Task, TaskGroupKind Kind) x) =>
-            x.Task.ParentId.Map(p => kindOf.TryGetValue(p, out var k) && NestsUnder(x.Kind, k)).GetValueOrDefault(false);
+            x.Task.ParentId.Map(p => kindOf.TryGetValue(p, out var k) && NestsUnder(x.Kind, k, pinned.Contains(p))).GetValueOrDefault(false);
         var moved = SubtaskOrder.Nested(flat, x => x.Task.Id, x => x.Task.ParentId, Movable);
         var ordered = SubtaskOrder.UnderParents(flat, x => x.Task.Id, x => x.Task.ParentId, Movable);
         // A moved subtask belongs to its parent's group; every other task to its own.
@@ -374,10 +381,17 @@ public static class TaskViews
     /// its subtasks the same way: one Claude is at work on stays in the block unless its parent is in the block too, and in
     /// the same part of it, working or idle (task 10b49554): under a parent in the other part it would sit on the wrong
     /// side of the divider.
+    /// <para>
+    /// A parent pinned to the top of the Inbox (<paramref name="parentPinned"/>, TaskItem.PinnedOnTop) lifts both
+    /// exceptions but the Closed one (task c3cceeb0, Petre with a screenshot of a pinned Done parent whose running
+    /// subtasks were missing from under it: "parent should always show its subtasks, regardless of their state"). Pinning
+    /// is his own choice for that one task, so it outranks the blocks' general rule: a subtask Claude is working on, idle,
+    /// or waiting on him is drawn under the pinned parent, at the top of the Inbox, and its own mark still says its state.
+    /// </para>
     /// </summary>
-    public static bool NestsUnder(TaskGroupKind own, TaskGroupKind parent) =>
+    public static bool NestsUnder(TaskGroupKind own, TaskGroupKind parent, bool parentPinned = false) =>
         own != TaskGroupKind.Closed && parent != TaskGroupKind.Closed
-        && (own is not (TaskGroupKind.WaitingOnYou or TaskGroupKind.ClaudeWorking or TaskGroupKind.ClaudeIdle) || parent == own);
+        && (parentPinned || own is not (TaskGroupKind.WaitingOnYou or TaskGroupKind.ClaudeWorking or TaskGroupKind.ClaudeIdle) || parent == own);
 
     // --- subtasks folded into their parent (task 173ef268, the tasks panel's "Subtasks" checkbox) ----------------------
     //
@@ -416,6 +430,10 @@ public static class TaskViews
     /// stays (TasksWindow.InboxFollowsSelection), so <paramref name="keep"/> alone let a subtask's page fold into its
     /// parent, and a page with no line to draw from goes back to the list (TasksWindow.DrawInboxPage).
     /// </para>
+    /// <para>
+    /// Nor, while <paramref name="pins"/> (the Inbox with its tabs, as for UnderParents), does a subtask of a parent pinned
+    /// to the top of the Inbox (task c3cceeb0, <see cref="UnderPinnedParent"/>).
+    /// </para>
     //
     // CLAUDE'S SUBTASKS NEVER FOLD (task 4a5143ba, Petre with a screenshot of a working parent alone under "Working now":
     // "task with subtasks hides the subtasks if the parent is working"). NestsUnder keeps a subtask Claude is at work on
@@ -427,13 +445,15 @@ public static class TaskViews
     // keeps its line as well; a subtask with no live session (a backlog note) folds as before. The Matrix keeps its own
     // rule: it has no Claude block, so a parent's state never decided there whether a subtask showed.
     public static IReadOnlyList<TaskGroup> FoldSubtasks(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> nested, Maybe<Guid> keep = default,
-        IReadOnlySet<Guid>? snoozedFamily = null, Maybe<Guid> page = default)
+        IReadOnlySet<Guid>? snoozedFamily = null, Maybe<Guid> page = default, bool pins = false)
     {
         var finished = FinishedIds(groups.SelectMany(g => g.Tasks));
+        var pinned = pins ? PinnedIds(groups.SelectMany(g => g.Tasks)) : new HashSet<Guid>();
         return groups.Select(g => g with
             {
                 Tasks = g.Tasks.Where(t => !(nested.Contains(t.Id) || FamilyFolds(snoozedFamily, t))
-                    || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || Kept(page, t) || BlocksFinishedParent(finished, t) || AtWork(t)).ToArray(),
+                    || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || Kept(page, t) || BlocksFinishedParent(finished, t) || AtWork(t)
+                    || UnderPinnedParent(pinned, t)).ToArray(),
             })
             .Where(g => g.Tasks.Count > 0)
             .ToArray();
@@ -552,6 +572,26 @@ public static class TaskViews
     /// </summary>
     public static bool BlocksFinishedParent(IReadOnlySet<Guid> finished, TaskItem task) =>
         task.IsOpen && task.ParentId is { HasValue: true } p && p.Value != task.Id && finished.Contains(p.Value);
+
+    // A PINNED PARENT SHOWS ITS SUBTASKS (task c3cceeb0, Petre: "parent should always show its subtasks, regardless of
+    // their state"). Pinning a task to the top of the Inbox says he wants that task, and so its family, in sight. The
+    // Subtasks box is his general choice for every parent; the pin is the specific one for this parent, so it wins: with
+    // the box unticked a pinned parent's subtasks keep their lines under it (NestsUnder draws every one of them there,
+    // whatever block it is in). Only while the Inbox shows with its tabs, the one place a pin is drawn: the List has no
+    // Pinned section, so there a pinned parent nests and folds like any other. Each such subtask still counts in the tab
+    // its own state gives it (InboxTabs.Split's ownKinds). The bar has no pins and keeps its own rule (task 4c01747c);
+    // the Matrix draws no subtask under its parent and has no Pinned section, so it folds as before.
+
+    // The ids of the tasks among those listed that are pinned to the top of the Inbox.
+    static IReadOnlySet<Guid> PinnedIds(IEnumerable<TaskItem> listed) =>
+        listed.Where(t => t.PinnedOnTop).Select(t => t.Id).ToHashSet();
+
+    /// <summary>
+    /// Whether <paramref name="task"/> is a subtask of a pinned task in <paramref name="pinned"/>, so it keeps its own line
+    /// under that parent when subtasks fold (task c3cceeb0).
+    /// </summary>
+    public static bool UnderPinnedParent(IReadOnlySet<Guid> pinned, TaskItem task) =>
+        task.ParentId is { HasValue: true } p && p.Value != task.Id && pinned.Contains(p.Value);
 
     // THE SNOOZED PARENT (task 4c01747c, Petre with a screenshot: "unselected subtasks still shows subtasks in the main
     // bar"). He had snoozed the Warehouse parent until the next morning, which takes it off the bar and off the panel's

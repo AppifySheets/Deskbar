@@ -856,6 +856,13 @@ S16d. A working parent's working subtasks (task 4a5143ba). With the Subtasks box
     backlog subtask is still folded (the parent's subtask count says it is there). When the subtask's session finishes
     its turn its line moves to Idle; when the parent's does too, the subtask is under it again, in Idle.
 
+S16e. A pinned parent's subtasks (task c3cceeb0). With the Subtasks box unticked, give a Done parent three subtasks: one
+    a Claude session is working on, one waiting on you and one plain note. Pin the parent to top. In the Inbox all three
+    are drawn under it in the Pinned section, on every tab, each with its own mark (working square, "?" bubble, empty
+    box); none is left in the Claude tab's Working now. The working one still counts in the Claude tab's number, the
+    question in Needs you's. Switch to the List: there the working subtask is back in Working now and the plain one
+    folds, as for any parent. Back in the Inbox, unpin it: the working subtask goes back to Working now, as before.
+
 S17. A subtask's way to its parent (task 54b39c4c). Give a note three subtasks. In the tasks panel open the last
     subtask's thread: it starts with "↑ Subtask of <the note>". Click it: the note is picked, its thread opens and the
     list scrolls to it. Right-click a subtask's line in the panel: **Open parent** follows **Add subtask…** and does the

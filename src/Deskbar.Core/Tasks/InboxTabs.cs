@@ -47,7 +47,10 @@ namespace Deskbar.Core.Tasks;
 // each tab holds of its own and a pinned question still counts under Needs you; only In and TabToShow see the pinned
 // line in every tab. Its mark still says its state, so a pinned task that asks shows the "?" bubble at the top. Its
 // block (its subtasks drawn under it) comes with it, as a block always does; a subtask drawn under its parent follows the
-// parent, pinned or not, so its own pin only shows while it has a line of its own. The pin needs the tabs: a search, a
+// parent, pinned or not, so its own pin only shows while it has a line of its own. A pinned parent's block holds EVERY
+// subtask the List lists, in whatever block its state would put it (task c3cceeb0, TaskViews.NestsUnder): one Claude is
+// working on comes up from the Claude tab to sit under it, and still counts in the Claude tab (Split's ownKinds), as every
+// line in the Pinned section counts in the tab its own state gives it. The pin needs the tabs: a search, a
 // search by id, Closed or Snoozed list the matches as before. And the filters still decide what is listed: a pinned task
 // in another workspace shows under "Everywhere", not under "This workspace", since the Inbox only places what the List
 // lists (see THE INPUT above).
@@ -188,10 +191,20 @@ public static class InboxTabs
     /// <param name="asksPermission">Whether a session of the task has a permission question on show (PermissionDesk).</param>
     /// <param name="unchecked">Whether the task's delivery is DeliveryStage.Unchecked (task 485ba96b, TaskDelivery.Unchecked).</param>
     /// <param name="waitsForSlot">Whether the task's resume or start waits for a free slot under the cap (task f9b7a6cc).</param>
+    /// <param name="ownKinds">The List group each task was in before TaskViews.UnderParents moved it under its parent: a
+    /// line in the Pinned section counts in the tab of that group, not its parent's (task c3cceeb0).</param>
     public static InboxView Split(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, TaskBoard board,
         Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, bool tabbed = true,
-        Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null)
+        Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
+        IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null)
     {
+        // The tab a line under a pinned parent counts in: the one its own state gives it, from the group it was in before it
+        // was moved (a working subtask counts under Claude, though drawn under its pinned parent). Elsewhere a line under
+        // its parent counts with the parent's block, as before.
+        InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
+            section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
+                ? TabOf(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark))
+                : TabOf(own);
         var lines = new List<InboxLine>();
         foreach (var group in listed)
         {
@@ -210,7 +223,7 @@ public static class InboxTabs
                     own = ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark);
                     section = PinnedOnTop(task, own) ? InboxSection.Pinned : own;
                 }
-                lines.Add(new InboxLine(task.Id, TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
+                lines.Add(new InboxLine(task.Id, under ? TabUnder(task, section, own, mark) : TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
                     board.Links(task.Id).Map(l => !l.IsEmpty).GetValueOrDefault(false)));
             }
         }

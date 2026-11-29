@@ -1482,7 +1482,13 @@ public sealed partial class TasksBoard : IDisposable
         // The Done tasks show the full discs first, then the hollow rings, in the List and in the Matrix alike (task
         // a1debf34, TaskBoard.Pinned): whether a tick is a ring is the running build's fact, so it comes from the service.
         bool Hollow(TaskItem t) => tasks.DeliveryOf(t).Shipping;
-        var (underParents, nested) = TaskViews.UnderParents(foundById.Match(found => TaskViews.Everywhere(found, Hollow), () =>TaskViews.Grouped(board, filter, shown, assigneeFilter, split, Hollow)));
+        var grouped = foundById.Match(found => TaskViews.Everywhere(found, Hollow), () => TaskViews.Grouped(board, filter, shown, assigneeFilter, split, Hollow));
+        // A PINNED PARENT TAKES EVERY SUBTASK (task c3cceeb0): only while the Inbox shows with its tabs, the one place a
+        // pin is drawn; the List keeps its own nesting. ownKinds is each task's group before the move, so a subtask drawn
+        // under its pinned parent still counts in the Inbox tab its own state gives it.
+        var pins = InboxShown && InboxTabs.TabsApply(filter, search.IsBlank, foundById.HasValue);
+        var ownKinds = grouped.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
+        var (underParents, nested) = TaskViews.UnderParents(grouped, pins);
         // The "Subtasks" checkbox unticked (task 173ef268): the lines drawn under a parent are left out, and the parent's
         // own "· N subtasks" says they are there. Read from the saved state, as OpenFresh reads CurrentWorkspace.
         // A search by id never folds (task 6e4dc116): the subtask asked for by its id would vanish under its parent.
@@ -1505,7 +1511,7 @@ public sealed partial class TasksBoard : IDisposable
         // the Inbox shows a page whose thread the board still has open: back, Close and Delete fold it, and those do leave.
         var openPage = InboxShown && window.InboxPageToKeep is { } paged && expanded.Contains(paged) ? Maybe<Guid>.From(paged) : Maybe<Guid>.None;
         var listed = TaskViews.WithOpenPage(TaskViews.IntoOpenThreads(
-            showsSubtasks ? underParents : TaskViews.FoldSubtasks(underParents, nested, selection.Current, snoozedFamily, openPage),
+            showsSubtasks ? underParents : TaskViews.FoldSubtasks(underParents, nested, selection.Current, snoozedFamily, openPage, pins),
             nested, expanded), whole, openPage, expanded, split, Hollow);
         // A SUBTASK SHOWS ONCE (task 0eb943d8, Petre: "it shows up twice", "clicking the one above takes me to the one
         // below"). A parent's open thread lists its subtasks, so one folded away (Subtasks unticked) or hidden by a filter
@@ -1589,7 +1595,7 @@ public sealed partial class TasksBoard : IDisposable
             // shows (spec 2026-11-25-task-stats-design.md, "What it shows"). Made only while it shows.
             Stats = statsShown ? TaskStats.Of(tasks.Board, now(), TimeZoneInfo.Local, TaskStats.DaysToShow(tasks.Board, now(), TimeZoneInfo.Local)) : null,
             Columns = PanelState.ColumnWidths,
-        }, listed, nested, foundById.HasValue);
+        }, listed, nested, foundById.HasValue, ownKinds);
     }
 
     // What an empty list says: under a search or the Claude switch, that THEY found nothing, since "Nothing open" would be
