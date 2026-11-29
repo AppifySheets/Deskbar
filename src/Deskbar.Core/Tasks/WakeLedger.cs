@@ -80,6 +80,12 @@ public enum WakeReason
     UsageAlert,
     /// <summary>Added for the reserve stop (task 543e147b): a session stopped at the usage reserve told to carry on after it.</summary>
     ReserveResume,
+    /// <summary>
+    /// Added for task de3fbdb6: the manager's comment that relays the user's own words ("The user says:",
+    /// ManagerSession.RelaysUser). It goes past the pace as the user's comment would, so the reserve stop counts it as
+    /// the user's own work (ReserveStop.OwnReasons) and does not stop the turn it starts.
+    /// </summary>
+    ManagerRelay,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -120,6 +126,7 @@ public static class WakeLedger
         [WakeReason.UsageInvestigation] = "usage-investigation",
         [WakeReason.UsageAlert] = "usage-alert",
         [WakeReason.ReserveResume] = "reserve-resume",
+        [WakeReason.ManagerRelay] = "manager-relay",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

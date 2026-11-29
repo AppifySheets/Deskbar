@@ -117,6 +117,8 @@ public sealed class ReserveStopTests
         Assert.DoesNotContain(WakeReason.WatchNudge, ReserveStop.OwnReasons);
         Assert.DoesNotContain(WakeReason.ManagerComment, ReserveStop.OwnReasons);
         Assert.DoesNotContain(WakeReason.ReserveResume, ReserveStop.OwnReasons);
+        // Task de3fbdb6: the manager relaying his own words skips the pace, so the reserve stop must leave its turn running.
+        Assert.Contains(WakeReason.ManagerRelay, ReserveStop.OwnReasons);
     }
 
     static WakeEntry Wake(int minutes, WakeReason reason, string session = "s1") =>

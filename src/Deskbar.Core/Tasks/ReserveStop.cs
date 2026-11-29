@@ -94,6 +94,9 @@ public static class ReserveStop
     public static readonly ImmutableHashSet<WakeReason> OwnReasons =
     [
         WakeReason.UserComment, WakeReason.UserStart, WakeReason.UserOpen, WakeReason.Reevaluate, WakeReason.UserMessage,
+        // The manager relaying the user's own words (task de3fbdb6): it skips the pace as his comment does, so a turn it
+        // starts inside the reserve must not be stopped on the next poll.
+        WakeReason.ManagerRelay,
     ];
 
     /// <summary>
