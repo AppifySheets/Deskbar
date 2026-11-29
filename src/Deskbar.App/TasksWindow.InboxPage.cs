@@ -21,8 +21,8 @@ namespace Deskbar.App;
 //               (Thread): its row of buttons (every one: no List line stands above it here to take some away), sessions,
 //               subtasks, links, the comments as a chat (ChatThread) and the comment box. It opens scrolled to its end,
 //               where the newest comments and the box are, and keeps its place through every redraw;
-//   the bottom  for a finished task, "Close task" and "Not done yet…" (the keyboard to the comment box); none while a
-//               subtask is open, since that close is refused (task d73038e1).
+//   the bottom  for a finished task, "Close task" and "Not done yet…" (the keyboard to the comment box); no "Close
+//               task" while a subtask is open, since that close is refused (task d73038e1).
 //
 // THE PAGE STAYS UNTIL IT IS LEFT (the PM's ruling on 2026-11-26): the arrow or Esc, opening another task, closing or
 // deleting its task (the close folds its thread, TasksBoard.Close), or another view. A terminal window coming to the front
@@ -314,9 +314,8 @@ public partial class TasksWindow
         var top = PageTop(row, mark);
         DockPanel.SetDock(top, Dock.Top);
         dock.Children.Add(top);
-        // No "Close task" row while a subtask is open (task d73038e1): the board refuses that close, so the page does not
-        // offer it. The subtasks it waits on are in the header's shelf, and the comment box still takes a "not done yet".
-        if (mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked && !row.Closing && row.SubtaskCount == 0)
+        // While a subtask is open the row has no "Close task" (task d73038e1, FinishedRow), only "Not done yet…".
+        if (mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked && !row.Closing)
         {
             var bottom = FinishedRow(row);
             DockPanel.SetDock(bottom, Dock.Bottom);
@@ -899,7 +898,10 @@ public partial class TasksWindow
         notYet.ToolTip = "Say what is missing in a comment: the session reads it";
         notYet.Margin = new Thickness(8, 0, 0, 0);
         var row2 = new StackPanel { Orientation = Orientation.Horizontal };
-        row2.Children.Add(close);
+        // NO CLOSE WHILE A SUBTASK IS OPEN (task d73038e1): the board refuses that close, so the row does not offer it.
+        // The subtasks it waits on are in the header's shelf; "Not done yet…" stays, with no gap before it.
+        if (row.SubtaskCount == 0) row2.Children.Add(close);
+        else notYet.Margin = new Thickness(0);
         row2.Children.Add(notYet);
         return new Border
         {

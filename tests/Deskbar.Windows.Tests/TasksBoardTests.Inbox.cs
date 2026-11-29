@@ -987,6 +987,7 @@ public partial class TasksBoardTests
         Assert.False(HasButtonNamed(LineOf(t.Window, parent), TasksWindow.CloseTaskText));
         t.Controller.ShowTask(parent);
         Assert.False(HasButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskPageText));
+        Assert.True(HasButtonNamed(t.Window.InboxPageContent!, TasksWindow.NotDoneYetText));
         Assert.Contains(Inside(t.Window.InboxPageContent!).OfType<TextBlock>(), b => b.Text == "Finished. Waits for its open subtask");
 
         Assert.True(t.Tasks.Close(child).IsSuccess);

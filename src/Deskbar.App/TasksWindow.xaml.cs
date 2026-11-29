@@ -3659,7 +3659,8 @@ public partial class TasksWindow : Window
 
     // The menu's Close on a parent with open subtasks (task d73038e1): greyed out, since the board refuses that close
     // (TaskBoard.Close, task 842e1ba4), with the refusal's words on hover, which a disabled item shows only when asked to.
-    static MenuItem HeldCloseItem(int openSubtasks)
+    // The task window's own line menu (TaskDetailWindow) uses it too.
+    internal static MenuItem HeldCloseItem(int openSubtasks)
     {
         var item = Item("Close").WithIcon(TaskMenuIcons.Close);
         item.IsEnabled = false;
