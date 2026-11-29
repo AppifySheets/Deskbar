@@ -46,7 +46,7 @@ public partial class FloatingBar
 
     // THE USAGE LINE (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; task a5ec9e35, "Show current
     // usage limits"). One faint line at the top of the footer, above its buttons: the five-hour window on the left
-    // ("5h 44% · reset 11:10, 27m ago · resets 16:10") and the week on the right ("week 7%"), the words UsageMeter.Line makes from the reading
+    // ("5h 44% · resets in 4h33m") and the week on the right ("week 7%"), the words UsageMeter.Line makes from the reading
     // state.json keeps, its tooltip saying both in full and when they were read. It shows only in the Inbox look, as the
     // footer does, and only once a reading exists. The App hands in UsageLine and calls RepaintUsage when its words may
     // have changed (a new reading, or a window's reset passing). Step 3 of the design adds "pace 3 of 5" to it.
@@ -382,7 +382,7 @@ public partial class FloatingBar
     internal (string Words, Brush? Ink, FontWeight Weight) InboxUsageFigure =>
         (inboxUsageFigure?.Text ?? "", inboxUsageFigure?.Foreground, inboxUsageFigure?.FontWeight ?? FontWeights.Normal);
 
-    /// <summary>For the tests: the usage line's words as shown ("5h 44% · resets 16:10 | week 7%"), "" while it does not show.</summary>
+    /// <summary>For the tests: the usage line's words as shown ("5h 44% · resets in 4h33m | week 7%"), "" while it does not show.</summary>
     internal string InboxUsageWords =>
         inboxFooter is { Visibility: Visibility.Visible } && inboxUsage is { Visibility: Visibility.Visible }
             ? $"{inboxUsageFigure?.Text}{inboxUsageRest?.Text} | {inboxUsageRight?.Text}"
