@@ -31,6 +31,8 @@ namespace Deskbar.Core.Control;
 //   task goal <id> <goal-id>|none     (the goals planner; needs the goal service, RemoteControl.Goals.cs)
 //   task snooze <id> 1h|3h|tomorrow|monday|<n>m|<n>h|<n>d   (task 6da8d7eb: the tasks panel's snooze menu, TaskSnooze)
 //   task wake <id>                    (its "Wake now")
+//   task pin <id>                     (task be98c892: the line menu's "Pin to top", the task atop every Inbox tab)
+//   task unpin <id>                   (its "Unpin")
 //   task duplicate <id> <of-id>       (task links: close <id> as a duplicate of <of-id>)
 //   task relate <id> <other-id>       (task links: related, read both ways)
 //   task unrelate <id> <other-id>
@@ -215,6 +217,10 @@ public sealed partial class RemoteControl
             ["snooze", var id, var length] => TaskSnooze.Parse(length, service.Now.ToLocalTime(), TimeZoneInfo.Local.GetUtcOffset)
                 .Match(until => TaskChange(service, id, t => service.Snooze(t.Id, until)), ControlReply.Fail),
             ["wake", var id] => TaskChange(service, id, t => service.Wake(t.Id)),
+            // Pinned to the top of the Inbox (task be98c892, TaskBoard.PinOnTop): the twins of the line menu's "Pin to top"
+            // and "Unpin". Pinning a closed task is refused; unpinning one is not, so a stale pin can still come off.
+            ["pin", var id] => TaskChange(service, id, t => service.PinOnTop(t.Id, on: true)),
+            ["unpin", var id] => TaskChange(service, id, t => service.PinOnTop(t.Id, on: false)),
             // Reevaluate (task 3dd07539): the twin of the line's Reevaluate button. The task's session is asked to check
             // where the task stands and fix its question, status and status line; a task no session worked on refuses.
             ["reevaluate", var id] => TaskChange(service, id, t => service.Reevaluate(t.Id)),
@@ -513,6 +519,8 @@ public sealed partial class RemoteControl
         // Snoozing (task 6da8d7eb): when a snoozed task comes back, or null while it is awake. `list` keeps listing a
         // snoozed task, so a session still sees the work; only the bar and the tasks panel hide it.
         snoozedUntil = task.SnoozedUntil.HasValue ? (DateTimeOffset?)task.SnoozedUntil.Value : null,
+        // Pinned to the top of the Inbox (task be98c892, TaskItem.PinnedOnTop).
+        pinnedOnTop = task.PinnedOnTop,
         // The pull requests its sessions opened (task e7aa49b1), as URLs, oldest first.
         pullRequests = task.PullRequests.Select(p => p.Url).ToArray(),
         // Its deploy pull requests (task 1565789d), as URLs, oldest first, and the keys of those whose end the session was told.

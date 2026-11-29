@@ -214,7 +214,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // call is dropped; the next transcript scan fills them again while the transcripts last. Still version 2: an older build drops it on its next save, and the scan writes it back while the
         // transcripts last, so what a downgrade costs is the cost of tasks whose transcripts are already gone.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantCostConverter))]
-        CostDto? Cost = null);
+        CostDto? Cost = null,
+        // TaskItem.PinnedOnTop (task be98c892, pinned tasks at the top of the Inbox). Written only when true, so a task
+        // nobody pinned is written as before, and read tolerantly like the other flags. Still version 2: an older build
+        // drops it on its next save, which unpins the task and never costs one.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? PinnedOnTop = null);
 
     // TaskItem.Cost as stored: one part per session. Read through TolerantCostConverter.
     sealed record CostDto(IReadOnlyList<SessionCostDto?>? Sessions);
@@ -350,7 +355,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.QuestionIsDeploy ? true : null,
             t.DeployUnknown.HasValue ? t.DeployUnknown.Value.Reason : null,
             t.DeployUnknown.HasValue ? t.DeployUnknown.Value.At.ToUniversalTime() : null,
-            t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null);
+            t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null,
+            t.PinnedOnTop ? true : null);
 
     static CostDto CostDtoOf(TaskCost c) =>
         new(c.Sessions.Select(s => new SessionCostDto(s.Session, s.Input, s.Written, s.Read, s.Output, s.Dollars, s.Calls,
@@ -430,6 +436,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 ? Maybe<DeployUnknownReport>.None
                 : new DeployUnknownReport((d.DeployUnknownAt ?? d.UpdatedAt).ToUniversalTime(), d.DeployUnknown.Trim()),
             Cost = CostOf(d.Cost),
+            // Pinned to the top of the Inbox (task be98c892); absent, or anything but true, reads as not pinned.
+            PinnedOnTop = d.PinnedOnTop == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

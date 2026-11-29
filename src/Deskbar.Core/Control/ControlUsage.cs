@@ -231,6 +231,11 @@ public static class ControlUsage
                 + "      itself, or sooner when a session asks or finishes or its status changes; task list shows snoozedUntil"),
             new("task", "wake <id>",
                 "bring a snoozed task back now, as \"Wake now\" does"),
+            new("task", "pin <id>",
+                "pin a task to the top of the Inbox, as a line's \"Pin to top\" does: its line shows above the lines of\n"
+                + "      every tab until unpinned; task list shows pinnedOnTop"),
+            new("task", "unpin <id>",
+                "take a task's pin off, as \"Unpin\" does: its line goes back to its own tab and section"),
             // Recurring tasks (docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e).
             new("task", "repeat <id> <schedule>|off [--model <model>] [--folder <path>]",
                 "make a task recurring: a background Claude session starts on it at each time, in a folder (the task's\n"

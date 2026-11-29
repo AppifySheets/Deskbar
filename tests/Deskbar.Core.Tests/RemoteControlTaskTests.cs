@@ -973,6 +973,29 @@ public class RemoteControlTaskTests
         Assert.Equal(JsonValueKind.Null, Json(woken).GetProperty("snoozedUntil").ValueKind);
     }
 
+    // Task be98c892: the twins of the line menu's "Pin to top" and "Unpin". `list` says whether a task is pinned; pinning a
+    // closed task is refused with the board unchanged.
+    [Fact]
+    public void Pin_and_unpin_put_a_task_on_top_of_the_inbox_and_take_it_off()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+
+        var pinned = Run(manager, "task", "pin", id);
+        Assert.Equal(ControlReply.Ok, pinned.ExitCode);
+        Assert.True(Only.PinnedOnTop);
+        Assert.True(Json(pinned).GetProperty("pinnedOnTop").GetBoolean());
+
+        var unpinned = Run(manager, "task", "unpin", id);
+        Assert.Equal(ControlReply.Ok, unpinned.ExitCode);
+        Assert.False(Only.PinnedOnTop);
+        Assert.False(Json(unpinned).GetProperty("pinnedOnTop").GetBoolean());
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "close", id).ExitCode);
+        var before = tasks.Board;
+        AssertRefusedAndUnchanged(Run(manager, "task", "pin", id), before);
+    }
+
     // Task 3dd07539: the Reevaluate button's twin. `task reevaluate` on a task a session worked on announces it for the
     // session (Reevaluations, which the app's CommentWaker delivers) and writes Deskbar's line in the thread; a note no
     // session ever had has no one to ask and is refused with the board unchanged, and so is a closed task.
@@ -1201,6 +1224,8 @@ public class RemoteControlTaskTests
              "goal <id> <goal-id>|none",
              // Task 6da8d7eb: the snooze button's twins.
              "snooze <id> 1h|3h|tomorrow|monday|<n>m|<n>h|<n>d", "wake <id>",
+             // Task be98c892: pinned to the top of the Inbox.
+             "pin <id>", "unpin <id>",
              "repeat <id> <schedule>|off [--model <model>] [--folder <path>]",
              // Task 3dd07539: the Reevaluate button's twin.
              "reevaluate <id>",

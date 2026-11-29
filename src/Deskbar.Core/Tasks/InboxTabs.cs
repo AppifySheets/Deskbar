@@ -38,6 +38,18 @@ namespace Deskbar.Core.Tasks;
 // which part a line is in. The List's order (WaitingOnYou, Claude working, the quadrants, Done last) was the other
 // candidate; it was not taken because it would part a tab's sections (Finished would go to the end, away from the
 // questions) and the captions would no longer match any tab's. All is declared last: its card is the row's last.
+//
+// PINNED (task be98c892, "add pinned tasks, which will always show at the top of the inbox"). A task Petre pinned
+// (TaskItem.PinnedOnTop) is drawn in a Pinned section above the other sections, and on EVERY tab, All included: "always at
+// the top" is read as "whatever tab is on show", since a pin that showed only on its own tab would be gone as soon as he
+// looked at another. Its line keeps its own Tab (the one its state gives it), so the tab counts still say how many lines
+// each tab holds of its own and a pinned question still counts under Needs you; only In and TabToShow see the pinned
+// line in every tab. Its mark still says its state, so a pinned task that asks shows the "?" bubble at the top. Its
+// block (its subtasks drawn under it) comes with it, as a block always does; a subtask drawn under its parent follows the
+// parent, pinned or not, so its own pin only shows while it has a line of its own. The pin needs the tabs: a search, a
+// search by id, Closed or Snoozed list the matches as before. And the filters still decide what is listed: a pinned task
+// in another workspace shows under "Everywhere", not under "This workspace", since the Inbox only places what the List
+// lists (see THE INPUT above).
 public enum InboxTab { NeedsYou, Claude, Notes, All }
 
 /// <summary>
@@ -53,7 +65,9 @@ public enum InboxTab { NeedsYou, Claude, Notes, All }
 // do until the deploy, and the deploy has no deadline the way a question has. A question ("A or B?") or a quiet session
 // stops work until he answers, so those come first. Sections are compared by declaration order (Split's OrderBy), and
 // none is stored or traced as a number (the Inbox's signature writes names), so adding one in the middle is safe.
-public enum InboxSection { Permissions, Questions, WentQuiet, Deploys, Finished, WorkingNow, Idle, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
+// Pinned (task be98c892) is first, above the permission questions: the user put it there, and a pinned task that asks
+// for permission is still at the top. Declared first, so Split's OrderBy puts it on top in every tab.
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, Finished, WorkingNow, Idle, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -85,8 +99,11 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
 {
     public static readonly InboxView Empty = new(true, []);
 
-    /// <summary>How many lines a tab shows: its button's count. All counts every line, each once.</summary>
-    public int Count(InboxTab tab) => Lines.Count(l => Holds(tab, l));
+    /// <summary>
+    /// A tab's count on its button: the lines whose own tab it is. All counts every line, each once. A pinned line is
+    /// shown in every tab (<see cref="In"/>) but counted only in its own, so a pinned note does not make Needs you say 1.
+    /// </summary>
+    public int Count(InboxTab tab) => Lines.Count(l => tab == InboxTab.All || l.Tab == tab);
 
     /// <summary>
     /// A tab's lines, in the order they are drawn. All's are every line in the order Split left them: by tab, then by
@@ -106,7 +123,8 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     public Maybe<InboxTab> TabToShow(Guid id, InboxTab onShow) =>
         Lines.TryFirst(l => l.Id == id).Map(l => Holds(onShow, l) ? onShow : l.Tab);
 
-    static bool Holds(InboxTab tab, InboxLine line) => tab == InboxTab.All || line.Tab == tab;
+    // A pinned line (task be98c892) is held by every tab, on top; any other by its own tab and by All.
+    static bool Holds(InboxTab tab, InboxLine line) => tab == InboxTab.All || line.Tab == tab || line.Section == InboxSection.Pinned;
 }
 
 public static class InboxTabs
@@ -116,6 +134,8 @@ public static class InboxTabs
     {
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Deploys or InboxSection.Finished => InboxTab.NeedsYou,
         InboxSection.WorkingNow or InboxSection.Idle or InboxSection.UsageLimit => InboxTab.Claude,
+        // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
+        // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
     };
 
@@ -125,6 +145,7 @@ public static class InboxTabs
     /// </summary>
     public static (string Caption, string Words) CaptionOf(InboxSection section) => section switch
     {
+        InboxSection.Pinned => ("Pinned", "kept on top"),
         InboxSection.Permissions => ("Asks permission", "a yes or a no"),
         InboxSection.Questions => ("Questions", ""),
         InboxSection.WentQuiet => ("Went quiet", "no update for a while"),
@@ -166,15 +187,22 @@ public static class InboxTabs
         var lines = new List<InboxLine>();
         foreach (var group in listed)
         {
+            // `section` is where the block is drawn, `own` the section its state gives it, whose tab is the line's own: the
+            // two differ only for a pinned block (task be98c892), drawn under Pinned and counted in its own tab.
             var section = InboxSection.Matches;
+            var own = InboxSection.Matches;
             foreach (var task in group.Tasks)
             {
                 // A line drawn under its parent goes where its parent went; a parent (or a line with no parent above it in
                 // this group, which only a hand-edited file could make) is placed by its own state.
                 var under = nested.Contains(task.Id) && lines.Count > 0 && section != InboxSection.Matches;
                 var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked);
-                if (!under) section = ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission), mark);
-                lines.Add(new InboxLine(task.Id, TabOf(section), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
+                if (!under)
+                {
+                    own = ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission), mark);
+                    section = PinnedOnTop(task, own) ? InboxSection.Pinned : own;
+                }
+                lines.Add(new InboxLine(task.Id, TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
                     board.Links(task.Id).Map(l => !l.IsEmpty).GetValueOrDefault(false)));
             }
         }
@@ -202,6 +230,10 @@ public static class InboxTabs
             TaskGroupKind.III => InboxSection.QuickOnes,
             _ => InboxSection.Someday,
         };
+
+    // Pinned to the top (task be98c892): a pinned task's block goes to the Pinned section, unless it is among the matches
+    // (a closed or snoozed task under its own filter), where no section applies.
+    static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own != InboxSection.Matches;
 
     // A question whose mark says it only waits for his deploy moves from Questions to Deploys (task 1f6ae26e, see the
     // section's comment). Asked of the mark, so the section can never disagree with the ring the line shows: a merged task asking

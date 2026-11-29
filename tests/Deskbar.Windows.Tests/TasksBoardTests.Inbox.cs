@@ -251,6 +251,44 @@ public partial class TasksBoardTests
         Assert.Equal([k.Note], DrawnInboxLines(t));
     });
 
+    // Task be98c892: "Pin to top" on a line's menu puts the task under a Pinned caption on top of every tab, while the
+    // tab counts stay each tab's own; "Unpin" on the same menu puts it back.
+    [Fact]
+    public void Pin_to_top_shows_the_task_on_top_of_every_tab_and_Unpin_puts_it_back() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: task => task.Title == "Review the diff" ? 1 : 0);
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        // The pin items run once their menu has closed (a BeginInvoke at Input priority), so each menu is clicked, shut,
+        // and the dispatcher run, which runs the pin and its redraw, before the view is read.
+        void Pick(Guid id, string text)
+        {
+            var menu = t.Window.OpenMenuFor(id);
+            menu.Items.OfType<MenuItem>().Single(i => i.Header is TextBlock b && b.Text == text)
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.IsOpen = false;
+            t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            t.Window.UpdateLayout();
+        }
+
+        Pick(k.Note, TasksWindow.PinToTopText);
+
+        Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == k.Note).PinnedOnTop);
+        Assert.Equal([k.Note, k.Asking, k.Done], DrawnInboxLines(t));
+        Assert.Equal(["Pinned", "Questions", "Finished"], t.Window.Headers);
+        Assert.Equal("Needs you: 2", ButtonNamed(t.Window.InboxHeaderShown!, "Needs you").ToolTip);
+        Assert.Equal("Notes: 1", ButtonNamed(t.Window.InboxHeaderShown!, "Notes").ToolTip);
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Claude"));
+        Assert.Equal([k.Note, k.Working, k.Idle], DrawnInboxLines(t));
+
+        Pick(k.Note, TasksWindow.UnpinText);
+
+        Assert.False(t.Tasks.Board.Tasks.Single(x => x.Id == k.Note).PinnedOnTop);
+        Assert.Equal([k.Working, k.Idle], DrawnInboxLines(t));
+        Assert.Equal(["Working now", "Idle"], t.Window.Headers);
+    });
+
     // The All tab, the row's last card: its count is the other three's added up, and it draws every line of theirs, Needs
     // you's first, then Claude's, then Notes', under their own captions. F2 reaches any of them (Keys are its lines).
     [Fact]

@@ -387,6 +387,8 @@ public sealed partial class TasksBoard : IDisposable
             NestTargets = id => tasks.Board.ParentCandidates(id).Select(t => t.Id).ToHashSet(),
             Snooze = (id, choice) => Snooze(id, choice),
             Wake = id => Wake(id),
+            // "Pin to top" and "Unpin" in the line's "⋯" menu (task be98c892; PinOnTop).
+            PinOnTop = (id, on) => PinOnTop(id, on),
             // The "Repeat" submenu of both "⋯" menus (task 0b78269e; Repeat).
             Repeat = (id, words) => Repeat(id, words),
             ShowSubtasks = ShowSubtasks,
@@ -1216,6 +1218,11 @@ public sealed partial class TasksBoard : IDisposable
             ? Report(Moving(() => run(id)), id)
             : Report(Moving(() => tasks.Wake(id)), id);
 
+    // PIN TO TOP (task be98c892; TaskBoard.PinOnTop): the line menu's "Pin to top" and "Unpin". One of Petre's own moves,
+    // so a held list redraws with the line in its new place at once (Moving). A refusal (pinning a closed task) shows on
+    // the problem line like any other.
+    public Result PinOnTop(Guid id, bool on) => Report(Moving(() => tasks.PinOnTop(id, on)), id);
+
     /// <summary>
     /// The "Repeat" submenu's one entry point (task 0b78269e): <paramref name="words"/> are what `task repeat &lt;id&gt;`
     /// takes, a schedule text, Custom…'s line (with `--model`, `--folder`) or "off". Parsed by the same parser as the
@@ -1712,6 +1719,7 @@ public sealed partial class TasksBoard : IDisposable
         Important = task.Important,
         Urgent = task.Urgent,
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
+        PinnedOnTop = task.PinnedOnTop,
         // The repeat (task 0b78269e): the schedule's text (the menu's tick) and words (the line's mark, Task 9), and when
         // the next run is due.
         RepeatText = task.Repeat.Map(r => r.Schedule.Text).GetValueOrDefault(),
@@ -2064,6 +2072,9 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>When a snoozed task comes back (task 6da8d7eb), or null while it is awake: the snooze button's lit state.</summary>
     public DateTimeOffset? SnoozedUntil { get; init; }
+
+    /// <summary>Whether the task is pinned to the top of the Inbox (task be98c892): the menu's "Pin to top" or "Unpin".</summary>
+    public bool PinnedOnTop { get; init; }
 
     /// <summary>The task's repeat (task 0b78269e) as `task repeat` takes it ("daily 09:00"), or null: the "Repeat" menu's tick.</summary>
     public string? RepeatText { get; init; }
@@ -2469,6 +2480,11 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>"Wake now" on a snoozed task; on a recurring one between runs it runs it.</summary>
     public Action<Guid>? Wake { get; init; }
+
+    /// <summary>
+    /// Pins a task to the top of the Inbox (true) or unpins it (task be98c892, TasksBoard.PinOnTop). None, no menu item.
+    /// </summary>
+    public Action<Guid, bool>? PinOnTop { get; init; }
 
     /// <summary>
     /// The "Repeat" submenu (task 0b78269e): a schedule text, Custom…'s words or "off" for a task (TasksBoard.Repeat). None,

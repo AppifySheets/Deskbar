@@ -2612,6 +2612,11 @@ public partial class TasksWindow : Window
 
     /// <summary>The menus' "Mark deployed" (task 8470d176, phase 2), the panel's and the bar's alike.</summary>
     internal const string MarkDeployedText = "Mark deployed";
+
+    /// <summary>The line menu's pin items (task be98c892): pin to the top of the Inbox, or take the pin off.</summary>
+    internal const string PinToTopText = "Pin to top";
+
+    internal const string UnpinText = "Unpin";
     /// <summary>
     /// A Claude task's menu item, on the bar and in this window, that goes to its session without opening the task first
     /// (task 7f61af2e): what a double-click on the line does, minus the click that opens it.
@@ -3379,6 +3384,22 @@ public partial class TasksWindow : Window
             SnoozeItems(id).ForEach(item => snooze.Items.Add(item));
             menu.Items.Add(snooze);
         }
+        // PIN TO TOP (task be98c892; Petre: "add pinned tasks, which will always show at the top of the inbox"): the line
+        // goes to the Pinned section above every Inbox tab's lines (InboxTabs.Split). Beside Snooze, its opposite: one
+        // keeps a task in sight, the other hides it. An open line shows "Pin to top"; a pinned line shows "Unpin", a closed
+        // one too, so a pin left from before it closed can come off. `task pin` and `task unpin` are the remote twins.
+        // Run once this menu has closed, as "Close anyway" is: the pin moves the line to another section, and a redraw
+        // asked for while the menu is open waits for it (MustWait), which a test window on a hidden desktop measured
+        // never coming for a menu hung from a drawn line's "⋯" (the line stayed where it was).
+        // In the List's and the Matrix's menus too, though they draw no Pinned section: the Inbox line's menu IS the List's,
+        // every item (the Inbox's criterion 4, The_dots_and_a_right_click_open_the_lists_whole_menu), and a pin set from
+        // the List shows the next time the Inbox, the panel's default view, is on show.
+        if (Actions?.PinOnTop is { } pin && !row.Closing && (row.PinnedOnTop || row.Status != TaskStatus.Closed))
+            menu.Items.Add(row.PinnedOnTop
+                ? Item(UnpinText, () => Dispatcher.BeginInvoke(() => pin(id, false), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.Unpin)
+                : Item(PinToTopText, () => Dispatcher.BeginInvoke(() => pin(id, true), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.PinToTop));
         // Repeat (task 0b78269e, RepeatMenu): the five schedules, Custom… and, while it repeats, Off. Open lines only.
         if (Actions?.Repeat is { } repeat && row.Status != TaskStatus.Closed && !row.Closing)
         {
