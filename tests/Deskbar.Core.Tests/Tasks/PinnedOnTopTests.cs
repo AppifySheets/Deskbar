@@ -44,10 +44,14 @@ public sealed class PinnedOnTopTests : IDisposable
 
     TaskItem Task(Guid id) => board.Tasks.Single(t => t.Id == id);
 
+    // As TasksBoard.View hands the Inbox over: the pins apply while the tabs do, and each task's group before the nesting
+    // goes along for the tab a line under a pinned parent counts in (task c3cceeb0).
     InboxView Inbox(TaskFilter filter = TaskFilter.Open, bool tabbed = true)
     {
-        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, filter, TaskWorkspaceFilter.All));
-        return InboxTabs.Split(listed, nested, board, _ => false, tabbed: tabbed);
+        var grouped = TaskViews.Grouped(board, filter, TaskWorkspaceFilter.All);
+        var ownKinds = grouped.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).ToDictionary(x => x.Id, x => x.Kind);
+        var (listed, nested) = TaskViews.UnderParents(grouped, pins: tabbed);
+        return InboxTabs.Split(listed, nested, board, _ => false, tabbed: tabbed, ownKinds: ownKinds);
     }
 
     // --- the board -------------------------------------------------------------------------------------------------------
@@ -162,6 +166,42 @@ public sealed class PinnedOnTopTests : IDisposable
         Assert.Equal([(parent, InboxSection.Pinned), (child, InboxSection.Pinned)],
             view.In(InboxTab.Claude).Select(l => (l.Id, l.Section)));
         Assert.True(view.Lines.Single(l => l.Id == child).Nested);
+    }
+
+    // Task c3cceeb0: a subtask Claude is working on comes up from the Claude block to sit under its pinned parent, on
+    // every tab, and still counts in the Claude tab, the one its own state gives it, not in its parent's Notes.
+    [Fact]
+    public void A_pinned_parent_takes_a_working_subtask_which_counts_in_its_own_tab()
+    {
+        var parent = Note("Launch");
+        var working = Claudes("Write the notes", "s1");
+        Change(b => b.SetParent(working, parent, clock));
+        Change(b => b.PinOnTop(parent, true, clock));
+
+        var view = Inbox();
+
+        Assert.All(Enum.GetValues<InboxTab>(), tab =>
+            Assert.Equal([(parent, InboxSection.Pinned), (working, InboxSection.Pinned)], view.In(tab).Take(2).Select(l => (l.Id, l.Section))));
+        var line = view.Lines.Single(l => l.Id == working);
+        Assert.True(line.Nested);
+        Assert.Equal(InboxTab.Claude, line.Tab);
+        Assert.Equal(1, view.Count(InboxTab.Claude));
+        Assert.Equal(1, view.Count(InboxTab.Notes));
+        // Drawn once: under its parent, not again in the Claude tab's own sections.
+        Assert.Single(view.In(InboxTab.Claude), l => l.Id == working);
+    }
+
+    // Without the tabs (a search, Closed, Snoozed) there is no Pinned section, and so no pin to gather the family: the
+    // working subtask stays in the Claude block as in the List.
+    [Fact]
+    public void Without_the_tabs_a_pinned_parent_leaves_a_working_subtask_where_it_was()
+    {
+        var parent = Note("Launch");
+        var working = Claudes("Write the notes", "s1");
+        Change(b => b.SetParent(working, parent, clock));
+        Change(b => b.PinOnTop(parent, true, clock));
+
+        Assert.False(Inbox(tabbed: false).Lines.Single(l => l.Id == working).Nested);
     }
 
     [Fact]

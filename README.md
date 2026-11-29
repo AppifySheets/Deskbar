@@ -639,8 +639,9 @@ first, which brings it back at once. A script does the same with `deskbar.cmd ta
 `task wake <id>`.
 
 The opposite of a snooze is a pin. "Pin to top" on a task's menu in the tasks panel keeps it under a "Pinned" caption at
-the top of the Inbox, on every tab, with its usual state mark, until "Unpin" on the same menu puts it back. The tab counts
-still count it only in its own tab, and the panel's filters still apply to it. A script does the same with
+the top of the Inbox, on every tab, with its usual state mark, until "Unpin" on the same menu puts it back. Every one of its
+subtasks is drawn under it, working, waiting or not, and none folds away while the Subtasks box is unticked. The tab counts
+still count each of them only in its own tab, and the panel's filters still apply to it. A script does the same with
 `deskbar.cmd task pin <id>` and `task unpin <id>`.
 
 A task can repeat. In the tasks panel, "Repeat" on a line's "⋯" menu (the task window's "⋯" menu has it too) offers

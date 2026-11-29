@@ -140,6 +140,59 @@ public class SubtaskOrderTests
         Assert.Empty(moved);
     }
 
+    // Task c3cceeb0 (a pinned Done parent with its running subtasks missing from under it): a parent pinned to the top of
+    // the Inbox takes every subtask, from the Claude working block (working and idle) and from the waiting block alike,
+    // whatever block the parent itself is in. A closed one still stays in the Closed group, which is history.
+    [Fact]
+    public void In_the_panel_a_pinned_parent_takes_its_subtasks_from_every_block()
+    {
+        var parent = Task("Parent", status: TaskStatus.Done) with { PinnedOnTop = true };
+        var working = Task("Working", parent.Id, TaskStatus.InProgress);
+        var idle = Task("Idle", parent.Id, TaskStatus.InProgress);
+        var asking = Task("Asking", parent.Id, TaskStatus.WaitingOnYou);
+        var closed = Task("Closed", parent.Id, TaskStatus.Closed);
+        var groups = new[]
+        {
+            new TaskGroup(TaskGroupKind.WaitingOnYou, [asking, parent]),
+            new TaskGroup(TaskGroupKind.ClaudeWorking, [working]),
+            new TaskGroup(TaskGroupKind.ClaudeIdle, [idle]),
+            new TaskGroup(TaskGroupKind.Closed, [closed]),
+        };
+
+        var (nested, moved) = TaskViews.UnderParents(groups, pins: true);
+
+        Assert.Equal(["Parent", "Asking", "Working", "Idle"], Titles(nested.Single(g => g.Kind == TaskGroupKind.WaitingOnYou).Tasks));
+        Assert.Equal([TaskGroupKind.WaitingOnYou, TaskGroupKind.Closed], nested.Select(g => g.Kind));
+        Assert.Equal(new[] { asking.Id, working.Id, idle.Id }.ToHashSet(), moved);
+    }
+
+    // The List has no Pinned section, so without `pins` a pinned parent nests like any other: its working subtask stays
+    // in the Claude block.
+    [Fact]
+    public void In_the_list_a_pinned_parent_leaves_a_working_subtask_in_the_claude_block()
+    {
+        var parent = Task("Parent", status: TaskStatus.Done) with { PinnedOnTop = true };
+        var working = Task("Working", parent.Id, TaskStatus.InProgress);
+        var groups = new[] { new TaskGroup(TaskGroupKind.WaitingOnYou, [parent]), new TaskGroup(TaskGroupKind.ClaudeWorking, [working]) };
+
+        var (_, moved) = TaskViews.UnderParents(groups);
+
+        Assert.Empty(moved);
+    }
+
+    // The same blocks under a parent that is not pinned keep their own subtasks (task 93fa0b9b's rule stands).
+    [Fact]
+    public void In_the_panel_an_unpinned_parent_leaves_a_working_subtask_in_the_claude_block()
+    {
+        var parent = Task("Parent", status: TaskStatus.Done);
+        var working = Task("Working", parent.Id, TaskStatus.InProgress);
+        var groups = new[] { new TaskGroup(TaskGroupKind.WaitingOnYou, [parent]), new TaskGroup(TaskGroupKind.ClaudeWorking, [working]) };
+
+        var (_, moved) = TaskViews.UnderParents(groups);
+
+        Assert.Empty(moved);
+    }
+
     [Fact]
     public void A_group_emptied_by_the_move_is_left_out()
     {
@@ -191,6 +244,49 @@ public class SubtaskOrderTests
         var folded = TaskViews.FoldSubtasks(under, nested);
 
         Assert.Equal(["Parent", "Asking"], Titles(Assert.Single(folded).Tasks));
+    }
+
+    // Task c3cceeb0: with the box unticked, a pinned parent's subtasks keep their lines under it; an unpinned parent's
+    // plain subtask in the same list still folds.
+    [Fact]
+    public void Unticked_the_subtasks_of_a_pinned_parent_stay_on_show()
+    {
+        var pinned = Task("Pinned") with { PinnedOnTop = true };
+        var plain = Task("Plain child", pinned.Id);
+        var working = Task("Working child", pinned.Id, TaskStatus.InProgress);
+        var other = Task("Other");
+        var otherChild = Task("Other child", other.Id);
+        var groups = new[]
+        {
+            new TaskGroup(TaskGroupKind.ClaudeWorking, [working]),
+            new TaskGroup(TaskGroupKind.IV, [pinned, plain, other, otherChild]),
+        };
+        var (under, nested) = TaskViews.UnderParents(groups, pins: true);
+
+        var folded = TaskViews.FoldSubtasks(under, nested, pins: true);
+
+        Assert.Equal(["Pinned", "Working child", "Plain child", "Other"], Titles(Assert.Single(folded).Tasks));
+    }
+
+    // In the List (no pins) the same family folds as any other: the plain child goes, the working one keeps its own block.
+    [Fact]
+    public void Unticked_in_the_list_a_pinned_parent_folds_as_any_other()
+    {
+        var pinned = Task("Pinned") with { PinnedOnTop = true };
+        var plain = Task("Plain child", pinned.Id);
+        var working = Task("Working child", pinned.Id, TaskStatus.InProgress);
+        var groups = new[]
+        {
+            new TaskGroup(TaskGroupKind.ClaudeWorking, [working]),
+            new TaskGroup(TaskGroupKind.IV, [pinned, plain]),
+        };
+        var (under, nested) = TaskViews.UnderParents(groups);
+
+        var folded = TaskViews.FoldSubtasks(under, nested);
+
+        Assert.Equal([TaskGroupKind.ClaudeWorking, TaskGroupKind.IV], folded.Select(g => g.Kind));
+        Assert.Equal(["Working child"], Titles(folded[0].Tasks));
+        Assert.Equal(["Pinned"], Titles(folded[1].Tasks));
     }
 
     // The Matrix draws no subtask under its parent, so the rule is said in its own terms: an open subtask whose parent is
