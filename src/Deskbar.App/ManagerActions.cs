@@ -454,13 +454,16 @@ public sealed class ManagerActions : IDisposable
     //   2. A fresh list (the tick's can be fifteen seconds old, and a phone message over remote control makes the manager
     //      busy without Deskbar knowing): busy, unreadable or gone from today's record, and nothing is done.
     //   3. Running (listed with a process, idle): `claude stop`, then wait until the list no longer shows it, since a run of
-    //      claude against a session that is still listed starts a forked copy (probe notes). Still listed: nothing more.
+    //      claude against a session that is still listed starts a forked copy (probe notes). Still listed: no compaction,
+    //      straight to step 6.
     //   4. Its comment waiter retired, as before every resume (ResumeRetiringWaiter): the compaction takes no turn, so no
     //      Stop starts a new one, and the next message takes the stop-and-resume road (CommentWake.PlanFor).
     //   5. `claude -p --resume <id> /compact --model sonnet` (ClaudeSessions.CompactNow).
     //   6. Running before: the briefing written and a BARE resume (ManagerSession.ResumeArguments), which takes no turn and
     //      costs nothing, so the session runs again with its saved options, remote control included (the phone).
-    //      Whether the compaction worked or not: the manager was running and must run again.
+    //      Whether the compaction worked or not: the manager was running and must run again. Only once the list no longer
+    //      shows it (Restored), and the bare resume keeps the session's own model: the keeper's Sonnet compactions were
+    //      followed by calls on the session's Opus or Fable (measured over every compacted transcript on 2026-11-29).
     void CompactIfCold(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
     {
         if (scheduler.Now < nextCompactCheck) return;
@@ -471,13 +474,12 @@ public sealed class ManagerActions : IDisposable
             windowOpen, sessions.HeldByLimit(session), lastResume, compactTried);
         if (planned.HasNoValue) return;
         var step = planned.Value;
-        compactTried = ManagerCompaction.KeyOf(step.SessionId, step.LastCall);
         pending = compacting = true;
         trace?.Invoke($"manager: compacting {step.SessionId}, its last call {step.LastCall.Prompt} tokens at {step.LastCall.At:O}");
         compactingDown.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(fresh => fresh.IsFailure
                 ? Observable.Return(Result.Failure($"the list could not be read: {fresh.Error}"))
-                : Compacted(record, session, fresh.Value))
+                : Compacted(record, session, ManagerCompaction.KeyOf(step.SessionId, step.LastCall), fresh.Value))
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(done =>
             {
@@ -487,8 +489,10 @@ public sealed class ManagerActions : IDisposable
             });
     }
 
-    // Steps 2 to 6 above, on a fresh list.
-    IObservable<Result> Compacted(ManagerRecord record, TaskSession session, IReadOnlyList<ClaudeAgent> fresh)
+    // Steps 2 to 6 above, on a fresh list. `key` (ManagerCompaction.KeyOf) is recorded as tried only once the compaction
+    // itself runs (review of task a9ca4329): a pass that stopped earlier, on a busy row or a slow stop, has tried nothing,
+    // so the next check may try again.
+    IObservable<Result> Compacted(ManagerRecord record, TaskSession session, string key, IReadOnlyList<ClaudeAgent> fresh)
     {
         if (manager.State.Manager is not { } current || current.SessionId != record.SessionId)
             return Observable.Return(Result.Failure("another manager is today's now"));
@@ -499,9 +503,15 @@ public sealed class ManagerActions : IDisposable
         return StopFirst(row)
             .SelectMany(_ => running ? Gone(record.SessionId, ResumeChecks) : Observable.Return(true))
             .SelectMany(gone => !gone
-                ? Observable.Return(Result.Failure("it was still listed after the stop, so it was left running"))
+                // A stop slower than the checks (review of task a9ca4329): no compaction, since a run of claude against a
+                // listed session forks it, but the manager was stopped and must come back, so Restored still runs; it waits
+                // longer for the list to let go, and resumes only then.
+                ? Observable.Return(Unit.Default)
+                    .Do(_ => trace?.Invoke($"manager: {record.SessionId} still listed after its stop, not compacted"))
+                    .SelectMany(_ => Restored(record.SessionId))
                 : Observable.Defer(() =>
                     {
+                        compactTried = key;
                         inbox?.Retire(record.SessionId);
                         return OnScheduler(() => sessions.CompactNow(session));
                     })
@@ -514,13 +524,24 @@ public sealed class ManagerActions : IDisposable
     }
 
     // The manager running again after its compaction (step 6): a bare resume, no turn.
+    //
+    // ONLY ONCE A FRESH LIST SAYS IT IS GONE (review of task a9ca4329), for the reason ResumedWith gives: the `-p` run of the
+    // compaction, or a stop that took its time, can leave the session listed for a moment, and a resume then starts a forked
+    // copy. RestoreChecks is longer than ResumeChecks because nobody waits on this one and giving up leaves the manager
+    // stopped (the phone loses it until the next wake or click resumes it).
     IObservable<Result> Restored(string sessionId) =>
-        Observable.Defer(() =>
-        {
-            WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
-            return OnScheduler(() => ResumeRetiringWaiter(sessionId, ManagerSession.ResumeArguments(sessionId)));
-        })
-        .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not running again after its compaction: {found.Error}"));
+        Gone(sessionId, RestoreChecks)
+            .SelectMany(gone => gone
+                ? Observable.Defer(() =>
+                    {
+                        WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
+                        return OnScheduler(() => ResumeRetiringWaiter(sessionId, ManagerSession.ResumeArguments(sessionId)));
+                    })
+                    .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not running again after its compaction: {found.Error}"))
+                : Observable.Return(Result.Failure("still listed after its compaction, so not resumed (a resume would fork it)")));
+
+    /// <summary>How many fresh reads of the list, ResumePause apart, the restore after a compaction makes before it resumes.</summary>
+    public const int RestoreChecks = 30;
 
     // The wake delivered by the comment roads (CommentWake.PlanFor over the manager's one session), then the record stored.
     void Wake(ManagerRecord record, string message, ManagerRecord after, IReadOnlyCollection<ClaudeAgent> listed)

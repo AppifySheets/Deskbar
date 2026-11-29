@@ -20,7 +20,7 @@ public sealed record ManagerCompactionStep(string SessionId, UsageCall LastCall,
 //
 // THE ARITHMETIC, for a manager whose last prompt was P tokens. Without: the next cold call writes P at $16/M. With: Sonnet
 // reads P at about $2/M, then the cold call writes what is kept, about 35K of system prompt and tools plus a 10K to 15K
-// summary, about 50K, at $16/M. It pays from about 60K; BigPrompt is 80K to leave a margin. At 100K it saves about $0.70 per
+// summary, about 50K, at $16/M. It pays from about 60K; BigPrompt is 80K to leave a margin. At 100K it saves about $0.60 per
 // cold wake. Since PR 765 the manager also runs with --autocompact 100000, so this keeps it between 80K and 100K small.
 //
 // THE RULE (Plan, pure): today's manager (yesterday's is never resumed again), its transcript's last call big, on a dear
