@@ -440,7 +440,9 @@ public partial class TasksBoardTests
     [Fact]
     public void A_finished_tasks_tick_closes_it_with_undo() => StaThread.Run(() =>
     {
-        using var t = Build(workingOf: _ => 1);
+        // Every session busy but the Done task's: a Done task whose session is busy shows Claude working and has no tick
+        // (task 9b7ac449, the test below).
+        using var t = Build(workingOf: x => x.Status == TaskStatus.Done ? 0 : 1);
         var k = InboxTasks(t);
         t.Controller.Show();
         ChooseInbox(t);
@@ -451,6 +453,31 @@ public partial class TasksBoardTests
         Assert.Null(t.Window.InboxPageContent);
         Click(ButtonNamed(LineOf(t.Window, k.Done), "Undo"));
         Assert.Equal(TaskStatus.Done, t.Tasks.Board.Tasks.Single(x => x.Id == k.Done).Status);
+    });
+
+    // Task 9b7ac449: a Done task whose live session is busy right now shows Claude working, on its line and on its page,
+    // in place of the done tick and "Finished. Check it and close". It stays Done, and its tick comes back when the
+    // session goes idle.
+    [Fact]
+    public void A_done_task_whose_session_is_busy_shows_claude_working() => StaThread.Run(() =>
+    {
+        var busy = true;
+        using var t = Build(workingOf: _ => busy ? 1 : 0);
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        Assert.False(HasButtonNamed(LineOf(t.Window, k.Done), "Close"));
+        Click(LineOf(t.Window, k.Done));
+        var words = Inside(t.Window.InboxPageContent!).OfType<TextBlock>().Select(b => b.Text).ToList();
+        Assert.Contains("Claude is working", words);
+        Assert.DoesNotContain("Finished. Check it and close", words);
+        Assert.Equal(TaskStatus.Done, t.Tasks.Board.Tasks.Single(x => x.Id == k.Done).Status);
+
+        Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.InboxPageBackText));
+        busy = false;
+        t.Controller.Refresh();
+        Assert.True(HasButtonNamed(LineOf(t.Window, k.Done), "Close"));
     });
 
     // Criterion 6: the chip opens the move menu, under the chip.
