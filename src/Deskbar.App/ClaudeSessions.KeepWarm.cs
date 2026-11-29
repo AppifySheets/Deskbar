@@ -322,6 +322,10 @@ public sealed partial class ClaudeSessions
         keepWarmFinishing = call.IssuedAt;
         if (!call.Resumed)
         {
+            // A round that timed out with its message still unread takes it back (review of the branch), so it never rides
+            // the session's next wake with real work. After a reply the inbox is empty and this does nothing.
+            if (inbox?.TakeKeepWarm(call.SessionId) == true)
+                trace?.Invoke($"claude sessions: keep-warm message to {call.SessionId} taken back unread");
             keepWarm?.End();
             return;
         }

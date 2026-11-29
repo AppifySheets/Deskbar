@@ -63,14 +63,33 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             .GetValueOrDefault(true);
 
     /// <summary>The message added to the session's inbox (after any already waiting there, a blank line between).</summary>
+    // A KEEP-WARM ROUND NEVER RIDES WITH WORK (task c7626c04, review of the branch). Its message tells the session to reply
+    // OK and not continue, so joined in one wake with a comment it would contradict it. A round's message still waiting
+    // unread is dropped when another message arrives: that message's turn reads the cache anyway.
     public Result Deliver(string sessionId, string message) =>
         Named(sessionId).Bind(name => Result.Try(() =>
         {
             Directory.CreateDirectory(folder);
             var path = InboxPath(name);
+            if (!SessionBriefing.OnlyKeepWarm(message) && File.Exists(path) && SessionBriefing.OnlyKeepWarm(File.ReadAllText(path))) File.Delete(path);
             // Each message ends in a newline, so one more makes the blank line between two.
             File.AppendAllText(path, (File.Exists(path) && new FileInfo(path).Length > 0 ? "\n" : "") + message.Trim() + "\n");
         }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
+
+    /// <summary>
+    /// A keep-warm round's message taken back while still unread (task c7626c04): the round timed out or another wake takes
+    /// its place. Only when the inbox holds nothing but that message; whatever else waits there is left alone. True when
+    /// it was taken.
+    /// </summary>
+    public bool TakeKeepWarm(string sessionId) =>
+        Named(sessionId).Map(name => Result.Try(() =>
+            {
+                var path = InboxPath(name);
+                if (!File.Exists(path) || !SessionBriefing.OnlyKeepWarm(File.ReadAllText(path))) return false;
+                File.Delete(path);
+                return true;
+            }).GetValueOrDefault(false))
+        .GetValueOrDefault(false);
 
     /// <summary>Whether a message waits in the session's inbox (task 777a8519, CommentWaker's stranded comments).</summary>
     public bool Waiting(string sessionId) =>
