@@ -419,6 +419,9 @@ public partial class TasksWindow
         // Only a merge asked (task b99e5596, AskedPullRequests.AsksMerge): the merge glyph, as the task's Inbox line has.
         : row.AsksMerge ? InboxMark.ReadyToMerge
         : row.Status == TaskStatus.WaitingOnYou ? InboxMark.Asks
+        // A Done task with a session at work right now shows Claude working (task 9b7ac449, InboxTabs.DoneAtWork).
+        // WorkingCount comes from the session list, so it is 0 without one and the task stays finished.
+        : row.Status == TaskStatus.Done && row.LiveCount > 0 && row.WorkingCount > 0 ? InboxMark.Working
         // Its session cannot check the deploy (task 485ba96b): the dashed ring, as the task's Inbox line has.
         : row.Status == TaskStatus.Done ? row.Delivery.Shipping ? row.Delivery.Unchecked ? InboxMark.DeployUnchecked : InboxMark.FinishedNotRunning : InboxMark.Finished
         : !row.Claudes ? InboxMark.Note
