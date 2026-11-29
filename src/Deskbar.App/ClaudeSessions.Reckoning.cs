@@ -1,0 +1,148 @@
+using System.Collections.Immutable;
+using System.IO;
+using System.Reactive.Linq;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// DEAD RECKONING BETWEEN READINGS (step 2 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; the arithmetic and
+// the measurement behind its unit are in UsageReckoning's header). This half does the reading:
+//
+//   * Every ReckonEvery while a Claude session runs (the manager and Petre's own included, the usage probe left out), and
+//     once right after Deskbar starts, every transcript in Claude Code's project folders written since the look-back
+//     (UsageReckoning.LookBack: the five-hour window's start, or an hour back for the burn) is read incrementally by a
+//     UsageReader of its own, off the UI thread. Its own reader, not the cost scan's: that one lets go of every file no
+//     due task needs, and the reckoning needs the manager's and untasked sessions' files too. Calls older than the
+//     look-back are dropped after each sum, so a long transcript's history is not held. Nothing is saved: no
+//     tasks.json write, no redraw. The 5-minute task cost scan is unchanged.
+//   * A session's subagents' calls count toward the sum (CallsOf) but not toward its last call (OwnCallsOf): a resume
+//     reloads the session's own context.
+//   * Each poll takes one busy sample (ClaudeRunning.Count over the list, the manager included), kept for an hour, for
+//     the burn and perBusy.
+//   * Each five-hour reading the meter takes (NoteUsage) joins the window's readings; a reading of a new window (another
+//     reset moment) starts the list again, and the rate the old one taught is kept as "the window before". The reading
+//     is also queued for its trace line, which is written once the next sum has read the transcripts past it, so the
+//     line's "reckoned" figure (what the reckoning said just before the reading) counts every call made before it.
+//
+// In memory only: after a restart the rate starts from the default until a window teaches one again. A subagent's file
+// counts only while its parent transcript was written within the look-back, which a session running a subagent is.
+public sealed partial class ClaudeSessions
+{
+    /// <summary>How often the transcripts are summed while sessions run (the design's 30 seconds).</summary>
+    public static readonly TimeSpan ReckonEvery = TimeSpan.FromSeconds(30);
+
+    readonly UsageReader reckoner = new();
+    bool reckoning;
+    Maybe<DateTimeOffset> lastReckoned = Maybe<DateTimeOffset>.None;
+
+    // The five-hour readings of the latest reading's window, oldest first; the rate the window before taught; the
+    // readings not traced yet; and an hour of busy samples.
+    ImmutableList<UsageWindow> windowReadings = ImmutableList<UsageWindow>.Empty;
+    Maybe<ReckoningRate> rateBefore = Maybe<ReckoningRate>.None;
+    ImmutableList<UsageWindow> untraced = ImmutableList<UsageWindow>.Empty;
+    ImmutableList<BusySample> busySamples = ImmutableList<BusySample>.Empty;
+
+    /// <summary>
+    /// The latest dead reckoning (UsageEstimate): the five-hour window's estimated share now, the rate, the burn, perBusy
+    /// and each session's last call. Null until the first sum after Deskbar started. Read on the UI thread.
+    /// </summary>
+    public UsageEstimate? Estimate { get; private set; }
+
+    // A fresh five-hour reading from the meter (NoteUsage), the reading's own window, not the merged one.
+    void NoteReckoningReading(UsageWindow? fiveHour)
+    {
+        if (fiveHour is null) return;
+        if (windowReadings.LastOrDefault() is { } last && !UsageReckoning.SameWindowAs(last, fiveHour))
+        {
+            // A new window: what the old one taught carries over, and its readings go. The ledger still holds the old
+            // window's calls until the next sum, so the rate is learned from it now.
+            rateBefore = UsageReckoning.Learn(windowReadings, lastLedger).Or(rateBefore);
+            windowReadings = ImmutableList<UsageWindow>.Empty;
+        }
+        windowReadings = windowReadings.Add(fiveHour);
+        untraced = untraced.Add(fiveHour);
+    }
+
+    // The ledger of the last sum, kept for the window change above.
+    UsageLedger lastLedger = UsageLedger.Empty;
+
+    // One busy sample a poll, an hour of them kept.
+    void SampleBusy(DateTimeOffset now, int busy) =>
+        busySamples = UsageReckoning.Recent(busySamples.Add(new BusySample(now, busy)), now).ToImmutableList();
+
+    // Sums the transcripts when due (see the header): the first time after a start, then every ReckonEvery while a
+    // session runs, and sooner when a reading waits for its trace line and the last sum is older than it.
+    void ReckonIfDue(DateTimeOffset now, bool runs)
+    {
+        if (reckoning) return;
+        var due = lastReckoned.Match(
+            at => (runs && now - at >= ReckonEvery) || untraced.Any(reading => reading.ReadAt >= at),
+            () => true);
+        if (!due) return;
+        reckoning = true;
+        lastReckoned = now;
+        var fiveHour = manager.State.Usage?.FiveHour;
+        var lookBack = UsageReckoning.LookBack(fiveHour, now);
+        OffThread(() => Task.FromResult(SumTranscripts(lookBack)))
+            .Subscribe(
+                summed =>
+                {
+                    reckoning = false;
+                    Reckoned(summed.Ledger, summed.Sessions);
+                },
+                error =>
+                {
+                    reckoning = false;
+                    trace?.Invoke($"claude sessions: usage reckoning not summed: {error.Message}");
+                });
+    }
+
+    // Back on the UI thread with a fresh sum: the estimate, then the trace line of every reading the sum has read past.
+    void Reckoned(UsageLedger ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> sessions)
+    {
+        var now = scheduler.Now;
+        lastLedger = ledger;
+        var estimate = UsageReckoning.Reckon(now, manager.State.Usage?.FiveHour, windowReadings, rateBefore, ledger,
+            busySamples, sessions);
+        Estimate = estimate;
+        // A reading taken while this sum ran waits for the next one, whose files are read after it.
+        var ready = untraced.Where(reading => reading.ReadAt <= lastReckoned.GetValueOrDefault(now)).ToArray();
+        ready.ToList().ForEach(reading => trace?.Invoke(UsageReckoning.TraceLine(reading,
+            windowReadings.Where(earlier => earlier.ReadAt < reading.ReadAt && UsageReckoning.SameWindowAs(earlier, reading)).ToArray(),
+            rateBefore, ledger, estimate, TimeZoneInfo.Local)));
+        untraced = untraced.RemoveRange(ready);
+    }
+
+    // Off the UI thread: every call in the transcripts written since the look-back, and each session's own calls.
+    (UsageLedger Ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> Sessions) SumTranscripts(DateTimeOffset lookBack)
+    {
+        var after = lookBack.UtcDateTime - TimeSpan.FromMinutes(1);
+        var transcripts = ProjectFolders()
+            .SelectMany(folder =>
+            {
+                try
+                {
+                    return new DirectoryInfo(folder).EnumerateFiles("*.jsonl")
+                        .Where(file => file.LastWriteTimeUtc >= after).Select(file => file.FullName).ToList();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    return [];
+                }
+            })
+            .ToArray();
+        var calls = transcripts.SelectMany(reckoner.CallsOf).Where(call => call.At >= lookBack).ToArray();
+        var sessions = transcripts
+            .Select(path => (Id: Path.GetFileNameWithoutExtension(path), Calls: reckoner.OwnCallsOf(path)))
+            .Where(session => session.Calls.Count > 0)
+            .GroupBy(session => session.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<UsageCall>)group.SelectMany(session => session.Calls).ToArray(),
+                StringComparer.OrdinalIgnoreCase);
+        // Only what the next sum needs stays in memory: the files still written within the look-back, and their calls
+        // since it.
+        reckoner.Retain(transcripts.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        reckoner.ForgetBefore(lookBack);
+        return (new UsageLedger(calls), sessions);
+    }
+}

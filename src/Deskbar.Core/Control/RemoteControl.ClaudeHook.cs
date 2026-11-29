@@ -899,11 +899,15 @@ public sealed partial class RemoteControl
     // `usage` (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md): the usage meter's last reading as
     // state.json keeps it (AppState.Usage, UsageMeter), never a new request; ClaudeSessions reads the meter on its own
     // schedule (UsageMeter.Due). The summary is the bar's usage line in words with the reading's age; each window then
-    // in full, null while it was never read. The pace, the estimate and the burn rate join it in the design's later steps.
+    // in full, null while it was never read. Step 2 adds the dead reckoning (UsageReckoning): the estimated share now, the
+    // rate (dollars without cache reads a point) and where it came from, the burn and perBusy, in a line of words and in
+    // full; null before the first sum. The pace joins it in step 3.
     ControlReply Usage()
     {
         var now = DateTimeOffset.Now;
         var reading = manager.State.Usage;
+        var estimate = usageEstimate?.Invoke();
+        static double? Round(double? value) => value is { } v ? Math.Round(v, 1) : null;
         object? Window(Tasks.UsageWindow? window) => window is null ? null : new
         {
             percent = window.Percent,
@@ -917,6 +921,20 @@ public sealed partial class RemoteControl
             usage = Tasks.UsageMeter.Summary(reading, now, TimeZoneInfo.Local),
             fiveHour = Window(reading?.FiveHour),
             week = Window(reading?.SevenDay),
+            reckoning = estimate is null ? null : Tasks.UsageReckoning.Summary(estimate, now),
+            estimate = estimate is null ? null : new
+            {
+                percent = Round(estimate.Percent),
+                dollarsPerPoint = Math.Round(estimate.Rate.DollarsPerPoint, 2),
+                rate = estimate.Rate.Source,
+                burnPerHour = Round(estimate.BurnPerHour),
+                averageBusy = Round(estimate.AverageBusy),
+                busyMinutes = (int)estimate.BusySpan.TotalMinutes,
+                perBusy = Round(estimate.PerBusy),
+                calls = estimate.Calls,
+                sessions = estimate.Sessions.Count,
+                summedAt = estimate.At.ToLocalTime(),
+            },
         });
     }
 }

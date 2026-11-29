@@ -108,7 +108,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // THE WAKE LEDGER (WakeLog in the app; Deskbar task ec5efb52, section 1 of
     // docs/superpowers/specs/2026-11-29-usage-watch-design.md): a Stop's nudge (set-aside or parked, Nudge in
     // RemoteControl.ClaudeHook.cs) is recorded here once it was sent. Left null, nothing is recorded.
-    Action<WakeEntry>? recordWake = null)
+    Action<WakeEntry>? recordWake = null,
+    // `usage`'s dead reckoning (usage pacing step 2, UsageReckoning): the estimate ClaudeSessions keeps in memory, read
+    // when the command arrives. Left null, or null before the first sum, `usage` reports the reading alone.
+    Func<Tasks.UsageEstimate?>? usageEstimate = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.

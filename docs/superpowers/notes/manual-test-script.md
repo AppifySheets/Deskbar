@@ -586,6 +586,14 @@ Manage ticked. Use a throwaway folder Claude Code already trusts, not a real rep
     task and never holds one of the cap's slots. On the next limit hit, the
     trace carries "usage event as printed: ..." with the refused event as Claude printed it: copy that line into the
     usage pacing task, since that shape was not measured when this was built.
+86h. Dead reckoning (usage pacing step 2). With `trace.on` set and sessions working, `deskbar.cmd usage` has a
+    "reckoning" line, "reckoned N.N% now; $1.18 a point without cache reads (the default); ...", and an `estimate`
+    block. Its percent sits within a point or two of the five-hour reading and climbs between readings while sessions
+    work. After ten minutes of work the line gives the burn ("burning N.N points an hour over K min") and perBusy.
+    Each meter reading is followed, within 30 seconds, by a trace line "usage reckoning: read N% at HH:mm:ss ...;
+    reckoned N.N% (off by +N.N); ... without reads ... by model ...; rate ...". Once a window has two readings 30
+    minutes and 5 points apart the rate says "learned over K min and N points". Collect these lines over three windows
+    for the design's step 0.
 87. Untick the resume box and stop a task's session: the task shows the session ended and nothing resumes it; start a
     new `claude --bg` in another folder and it still gets a task. Tick the box again: the ended session is resumed at
     the next poll (once it has been gone two minutes).
