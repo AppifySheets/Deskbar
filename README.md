@@ -928,7 +928,11 @@ Every session Deskbar starts on a task names its model, so it does not follow wh
 settings hold that day: Opus until you choose another with `deskbar.cmd claude-model <name>` (an alias such as
 `sonnet` or `fable`, or a model's full name; without a name it says what is set), and
 `deskbar.cmd task start <id> --model <name>` picks one for a single session. A session keeps the model it
-started with when it is resumed. The briefing each task session gets also tells it to hand test runs, searches
+started with when it is resumed. Every session Deskbar starts on a task also compacts its conversation once it
+reaches 200K tokens rather than near the 1M models' full window, which keeps each call from re-reading a long
+conversation: replayed over three days of sessions, it would have cut their use by about 15%. The manager compacts at 100K, since it reads the
+board afresh every turn. A session that grows past its window pauses for about 20 seconds while it compacts.
+Sessions you start yourself are not affected. The briefing each task session gets also tells it to hand test runs, searches
 and rebases to a subagent on a cheaper model, and to have its strongest model review the diff before it opens
 a pull request.
 The window opens in Deskbar's own "Deskbar Claude" Windows Terminal profile (Dark Modern colours, Claude's
