@@ -160,7 +160,12 @@ public sealed class SessionBriefingTests
         Assert.Contains("If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done.", text);
         Assert.Contains("In Deskbar's own repository done follows the release.", text);
         // A task with no pull request (research, an answer) still has a rule for done; a merged change waits for the order.
-        Assert.Contains("(when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above;", text);
+        // "; only the user closes a task" went to pay for the deploy-check line (task 30a1e404): the "Never close or delete
+        // a task" line says it.
+        Assert.Contains("(when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)", text);
+        Assert.Contains("Never close or delete a task", text);
+        // Task 30a1e404: a page that shows the running commit is handed to Deskbar, which checks it with no session.
+        Assert.Contains("If the app shows its commit at a URL, Deskbar checks it: task deploy-check <url> (after any ask), then stop.", text);
         Assert.Contains("the code that needs judgement for yourself", text);
         // The two old rules, each of which read as complete, are gone.
         Assert.DoesNotContain("the task is done", text);

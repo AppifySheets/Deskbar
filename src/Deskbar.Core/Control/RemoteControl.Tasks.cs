@@ -214,6 +214,12 @@ public sealed partial class RemoteControl
             ["deployed", var id, var reason, "--unknown"] => TaskChange(service, id, t => service.MarkDeployUnknown(t.Id, reason)),
             ["deployed", var id, "--unknown", var reason] => TaskChange(service, id, t => service.MarkDeployUnknown(t.Id, reason)),
             ["deployed", var id, var note] => TaskChange(service, id, t => service.MarkDeployed(t.Id, note)),
+            // A deploy recipe by the task's id (Deskbar task 30a1e404): the manager's way to hand a task's deploy check to
+            // Deskbar. A page named where the id belongs is the session's form typed without its --session.
+            [ControlArguments.DeployCheckVerb, var first, ..] when ControlArguments.IsWebAddress(first) => ControlReply.Fail(
+                "task deploy-check <url> is a session's form and needs --session <id>; for a task by its id it is task deploy-check <id> <url> [<url>...] [--repo owner/name]"),
+            [ControlArguments.DeployCheckVerb, var id, .. var pages] => DeployRecipes.Words(pages)
+                .Match(words => TaskChange(service, id, t => service.SetDeployRecipe(t.Id, words.Urls, words.Repository)), ControlReply.Fail),
             ["describe", var id, var markdown] => TaskChange(service, id, t => service.Describe(t.Id, markdown)),
             ["comment-edit", var comment, var markdown] => TaskCommentEdit(service, comment, markdown),
             ["assign", var id, var who] => ParseAssignee(who)
@@ -549,6 +555,19 @@ public sealed partial class RemoteControl
         // next run is due or null; neither is there for a task that does not repeat.
         repeat = task.Repeat.Match(r => (object?)new { schedule = r.Schedule.Text, label = r.Schedule.Label, model = r.Model, folder = r.Folder }, () => null),
         nextRun = task.NextRun.Match(n => (DateTimeOffset?)n, () => null),
+        // The deploy recipe (Deskbar task 30a1e404, `task deploy-check`) as {urls, repository, setAt, state, at, evidence,
+        // reason}, or null: state is live, matched or dropped; at, evidence (a match) and reason (a drop) are null while
+        // live. A round session reads the reason here to tell its checker why Deskbar gave up.
+        deployRecipe = task.DeployRecipe.Match(r => (object?)new
+        {
+            urls = r.Urls,
+            repository = r.Repository,
+            setAt = r.SetAt,
+            state = r.State switch { DeployRecipeState.Matched => "matched", DeployRecipeState.Dropped => "dropped", _ => "live" },
+            at = r.State switch { DeployRecipeState.Matched m => (DateTimeOffset?)m.At, DeployRecipeState.Dropped d => d.At, _ => null },
+            evidence = r.State is DeployRecipeState.Matched matched ? matched.Evidence : null,
+            reason = r.State is DeployRecipeState.Dropped dropped ? dropped.Reason : null,
+        }, () => null),
     };
 
     // Markdown as a session reads it: image paths absolute, through the task service (as stored without one).

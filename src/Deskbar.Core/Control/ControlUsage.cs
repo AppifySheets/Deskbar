@@ -186,6 +186,12 @@ public static class ControlUsage
                 "the session cannot tell whether its own task's change was deployed: the reason says what it has no\n"
                 + "      access to (the server's logs, its health page). The task shows \"Can't check the deploy\" with the\n"
                 + "      reason instead of a question, and you may finish with task done; a later deploy report replaces it"),
+            // Deskbar task 30a1e404: a session hands its deploy check to Deskbar (DeployRecipes, DeployRecipeWatch).
+            new("task", "deploy-check <url> [<url>...] [--repo owner/name] --session <session>",
+                "hand the deploy check of the session's own task to Deskbar, then stop: each page must show the commit\n"
+                + "      the deployed app runs (a version page, a health page's JSON). This client reads each page first and\n"
+                + "      refuses one with no commit. Deskbar then checks every 5 minutes whether that commit holds the\n"
+                + "      task's merged pull requests, reports the deploy and marks the task done, waking no session"),
             new("task", "family --session <session>",
                 "the parent, the siblings, the linked tasks and their sessions (with transcript files) of the session's own\n"
                 + "      task, as the task join reply gives them; read it again when they may have moved on"),
@@ -258,6 +264,9 @@ public static class ControlUsage
                 + "      the note says how you know. Needs a pull request recorded on the task (task pr)"),
             new("task", "deployed <id> <reason>|- --unknown",
                 "record that a task's session cannot tell whether its change was deployed, and why"),
+            new("task", "deploy-check <id> <url> [<url>...] [--repo owner/name]",
+                "hand a task's deploy check to Deskbar: it reads each page's commit every 5 minutes and reports the\n"
+                + "      deploy once the commit holds the task's merged pull requests (the session's form, by the task's id)"),
         ]),
         new("Goals", [
             new("goal", "list [--week [<date>] | --month [<date>] | --all]",

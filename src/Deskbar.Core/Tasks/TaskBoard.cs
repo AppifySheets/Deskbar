@@ -283,6 +283,49 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                         UpdatedAt = now,
                     }, now))));
 
+    // DEPLOY RECIPES (Deskbar task 30a1e404, DeployRecipe.cs; spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md).
+    // The recipe itself is checked by DeployRecipes.Make before it gets here; these three only put it on the task, each
+    // with Deskbar's own line in the thread (TaskComment.DeskbarAuthor), which wakes no session: TaskService announces
+    // only the user's and the manager's comments (TaskService.Comment). Raised does not move: nothing is asked of Petre.
+
+    /// <summary>
+    /// The task's deploy is checked by Deskbar from now on (`task deploy-check`): <paramref name="recipe"/> replaces any
+    /// recipe the task had, and <paramref name="line"/> goes into the thread. Refused on a closed task, which the watch
+    /// never looks at.
+    /// </summary>
+    public Result<TaskBoard> SetDeployRecipe(Guid id, DeployRecipe recipe, string line, DateTimeOffset now, Guid lineId) =>
+        ChangeOpen(id, t => t with
+        {
+            DeployRecipe = recipe,
+            Comments = [.. t.Comments, new TaskComment(lineId, TaskComment.DeskbarAuthor, now, line)],
+            UpdatedAt = now,
+        });
+
+    /// <summary>
+    /// The live recipe handed over at <paramref name="setAt"/> matched: its state becomes Matched with the evidence, and
+    /// <paramref name="line"/> goes into the thread. A task whose recipe is no longer that live one (replaced, matched or
+    /// dropped meanwhile, or the task closed) returns this same board, so a late look changes nothing.
+    /// </summary>
+    public TaskBoard RecipeMatched(Guid id, DateTimeOffset setAt, string evidence, string line, DateTimeOffset now, Guid lineId) =>
+        RecipeEnded(id, setAt, new DeployRecipeState.Matched(now, evidence), line, now, lineId);
+
+    /// <summary>
+    /// Deskbar stopped checking the live recipe handed over at <paramref name="setAt"/>, for <paramref name="reason"/>: its
+    /// state becomes Dropped, and <paramref name="line"/> goes into the thread. The same board for a recipe no longer live.
+    /// </summary>
+    public TaskBoard RecipeDropped(Guid id, DateTimeOffset setAt, string reason, string line, DateTimeOffset now, Guid lineId) =>
+        RecipeEnded(id, setAt, new DeployRecipeState.Dropped(now, reason), line, now, lineId);
+
+    TaskBoard RecipeEnded(Guid id, DateTimeOffset setAt, DeployRecipeState state, string line, DateTimeOffset now, Guid lineId) =>
+        Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, HasLiveRecipe: true } task && task.DeployRecipe.Value.SetAt == setAt
+            ? Replaced(task with
+            {
+                DeployRecipe = task.DeployRecipe.Value with { State = state },
+                Comments = [.. task.Comments, new TaskComment(lineId, TaskComment.DeskbarAuthor, now, line)],
+                UpdatedAt = now,
+            })
+            : this;
+
     /// <summary>Why MarkDeployUnknown refuses a task whose every pull request is reported deployed already.</summary>
     public const string AlreadyReportedDeployed = "Every pull request on this task is reported deployed already, so its deploy is known";
 

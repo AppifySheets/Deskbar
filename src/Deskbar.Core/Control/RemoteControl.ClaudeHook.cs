@@ -589,6 +589,10 @@ public sealed partial class RemoteControl
     //   task deployed <reason> --unknown --session <sid>
     //                                           the session cannot tell whether its change was deployed, the reason what it
     //                                           has no access to (task 485ba96b; TaskBoard.MarkDeployUnknown)
+    //   task deploy-check <url> [<url>...] [--repo owner/name] --session <sid>
+    //                                           Deskbar checks the session's own task's deploy itself from now on: each page
+    //                                           must report a commit holding the task's merged pull requests (task 30a1e404,
+    //                                           DeployRecipes; the client read every page before it sent this)
     //   task duplicate-of <id> --session <sid>  the session's own task closes as a duplicate of <id> (task links spec)
     //   task relate <id> --session <sid>        links the session's own task to <id> as related
     //   task unrelate <id> --session <sid>      removes that link
@@ -702,7 +706,14 @@ public sealed partial class RemoteControl
             ["deployed", var reason, "--unknown"] => Changed(Own().Bind(t => service.MarkDeployUnknown(t.Id, reason).Map(() => t))),
             ["deployed", "--unknown", var reason] => Changed(Own().Bind(t => service.MarkDeployUnknown(t.Id, reason).Map(() => t))),
             ["deployed", var note] => Changed(Own().Bind(t => service.MarkDeployed(t.Id, note).Map(() => t))),
-            _ => ControlReply.Fail($"Wrong arguments for a session's task form.\n{TaskUsage()}"),
+            // A DEPLOY RECIPE (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md): the
+            // session names the pages its app reports its commit on and stops; Deskbar checks the deploy every 5 minutes
+            // with no session (DeployRecipeWatch). The client has already read each page and refused one with no commit
+            // (DeployPages.Precheck); here only the words, the URLs' syntax and the repository rules are checked
+            // (DeployRecipes.Make). The reply is the task, which carries the recipe.
+            [ControlArguments.DeployCheckVerb, .. var rest] => DeployRecipes.Words(rest)
+                .Match(words => Changed(Own().Bind(t => service.SetDeployRecipe(t.Id, words.Urls, words.Repository).Map(() => t))), ControlReply.Fail),
+            _ =>ControlReply.Fail($"Wrong arguments for a session's task form.\n{TaskUsage()}"),
         };
     }
 

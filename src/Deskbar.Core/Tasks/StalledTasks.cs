@@ -95,7 +95,13 @@ public static class StalledTasks
         IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false)
     {
         var held = limitHeld ?? new HashSet<string>();
-        var followed = following ?? new HashSet<Guid>();
+        // Quiet on purpose, so neither asked nor handed back: a task whose merge the repository watch follows, and one whose
+        // deploy Deskbar checks itself with a live recipe (Deskbar task 30a1e404, DeployRecipe.cs): its session handed the
+        // check over and stopped, and asking it whether it waits on the user would wake it for nothing. Read from the
+        // board, so a recipe that matches or is dropped puts the task back under the usual rule at once.
+        var followed = (following ?? new HashSet<Guid>())
+            .Union(board.Tasks.Where(t => t.IsOpen && t.HasLiveRecipe).Select(t => t.Id))
+            .ToHashSet();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
         var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();
         // The tasks waiting for the usage limit (see limitHeld): their latest session is held by it.

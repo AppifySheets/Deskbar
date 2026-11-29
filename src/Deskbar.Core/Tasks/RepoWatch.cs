@@ -255,7 +255,13 @@ public static class RepoWatch
     /// <see cref="RepoWatchState.Following"/>) with a nudge when a run failed, when every run finished, when no run
     /// started within ten minutes, or after three hours; otherwise nothing changes.
     /// </summary>
-    public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now)
+    /// <param name="usedBefore">
+    /// The pages deploy recipes have named for the merge's repository, on any task open or closed (DeployRecipes.UsedBefore;
+    /// Deskbar task 30a1e404): the green nudge offers them, so the session can hand the deploy check to Deskbar
+    /// (`task deploy-check`) without hunting for the page. None or empty adds nothing.
+    /// </param>
+    public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
+        IReadOnlyList<string>? usedBefore = null)
     {
         var label = merge.Link.Label;
         FollowStep Ends(string text, params RedRun[] red) => EndsFollow(state, merge, text, red);
@@ -269,7 +275,8 @@ public static class RepoWatch
         if (runs.Count > 0 && runs.All(r => r.Finished))
             return Ends($"The runs on the merge commit of {label} finished: "
                 + string.Join(", ", runs.Select(r => $"{r.Name} ({Describe(r.Conclusion)})"))
-                + ". Carry on in the briefing's order: released, deployed, done.");
+                + ". Carry on in the briefing's order: released, deployed, done."
+                + (usedBefore is { Count: > 0 } pages ? $" Used before in this repository: {string.Join(", ", pages)}." : ""));
         // No runs after ten minutes: a repository without workflows on its main branch is normal, so this is information.
         if (runs.Count == 0 && now - merge.Since >= NoRunsAfter)
             return Ends($"{label} merged and no workflow runs started on its merge commit; carry on as the briefing says.");
