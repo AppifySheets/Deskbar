@@ -24,6 +24,12 @@ namespace Deskbar.App;
 // A click on a row picks it. The rows take no keyboard focus, so the caret stays in the box.
 //
 // Everything else is the box's: a space after the name, or any text that is not "/name", closes the list.
+//
+// THE "@" LIST (task 3c321bab, "let @browser and maybe other @ commands be available in the chat"). A box given `mentions`
+// (the comment boxes) also lists, while "@" and the start of a name is typed anywhere in it (ClaudeMentions.Query), what
+// a comment can mention: @browser and the subagents Claude Code lists where the task's session works. Same popup, same
+// keys; a pick puts "@name " in place of what was typed. `mode` says which list is showing, and moving from one to the
+// other reopens the list with the other's choices.
 sealed class SkillCompletion
 {
     /// <summary>The colours and size the list is drawn in, the box's own.</summary>
@@ -35,11 +41,19 @@ sealed class SkillCompletion
     /// <summary>A comment box's words when the session's repo has no skills, or the task has no session.</summary>
     public const string CommentNone = "No skills here: this task's session repo has none in .claude/skills";
 
+    // The "@" list's words while Claude Code is asked, and when the task has no session to mention anything to.
+    const string MentionsAsking = "Asking Claude Code for this task's subagents…";
+    const string MentionsNone = "Nothing to mention: this task has no Claude session";
+
     // Rows shown before the list scrolls.
     const int VisibleRows = 10;
 
     readonly TextBox box;
     readonly Func<Task<IReadOnlyList<SkillChoice>>> source;
+    // The "@" list's choices (task 3c321bab); none, "@" opens nothing.
+    readonly Func<Task<IReadOnlyList<SkillChoice>>>? mentions;
+    // Which list is showing: '/' for skills, '@' for mentions.
+    char mode = '/';
     readonly Func<bool> enabled;
     readonly Look look;
     readonly Popup popup;
@@ -62,8 +76,10 @@ sealed class SkillCompletion
 
     public SkillCompletion(TextBox box, Func<Task<IReadOnlyList<SkillChoice>>> source, Func<bool> enabled, Look look,
         string asking = "Asking Claude Code for this workspace's skills…",
-        string none = "No skills of this workspace's own repos (their .claude/skills)")
+        string none = "No skills of this workspace's own repos (their .claude/skills)",
+        Func<Task<IReadOnlyList<SkillChoice>>>? mentions = null)
     {
+        this.mentions = mentions;
         this.asking = asking;
         this.none = none;
         this.box = box;
@@ -108,8 +124,17 @@ sealed class SkillCompletion
     /// <summary>Whether the list is showing (for the tests).</summary>
     public bool IsOpen => popup.IsOpen;
 
-    /// <summary>The skill names the list shows, in order (for the tests).</summary>
+    /// <summary>The names the list shows, in order, without their "/" or "@" (for the tests).</summary>
     public IReadOnlyList<string> Shown => shown.Select(s => s.Name).ToList();
+
+    // What is typed at the caret, and in which list: a skill's "/name" at the start of the box first, else a mention's
+    // "@name" anywhere, when this box has mentions. None, neither is being typed.
+    Maybe<(char Mode, string Query)> Typed() =>
+        ClaudeSkills.Query(box.Text, box.CaretIndex).Map(q => ('/', q)) is { HasValue: true } skill
+            ? skill
+            : mentions is null
+                ? Maybe<(char, string)>.None
+                : ClaudeMentions.Query(box.Text, box.CaretIndex).Map(q => ('@', q));
 
     /// <summary>Closes the list as Esc does, keeping the text; whether it was open (the tasks panel's own Esc asks first).</summary>
     public bool Dismiss()
@@ -123,18 +148,20 @@ sealed class SkillCompletion
     void Refresh()
     {
         if (dismissed is not null && box.Text != dismissed) dismissed = null;
-        var query = ClaudeSkills.Query(box.Text, box.CaretIndex);
-        if (query.HasNoValue || dismissed is not null || !enabled() || !box.IsKeyboardFocusWithin)
+        var typed = Typed();
+        if (typed.HasNoValue || dismissed is not null || !enabled() || !box.IsKeyboardFocusWithin)
         {
             Close();
             return;
         }
-        if (!popup.IsOpen) Open();
-        Paint(query.Value);
+        // Moving from a "/" name to an "@" one (or back) shows the other list, asked afresh.
+        if (!popup.IsOpen || typed.Value.Mode != mode) Open(typed.Value.Mode);
+        Paint(typed.Value.Query);
     }
 
-    void Open()
+    void Open(char kind)
     {
+        mode = kind;
         all = null;
         var mine = ++opening;
         popup.MinWidth = box.ActualWidth;
@@ -148,7 +175,7 @@ sealed class SkillCompletion
         IReadOnlyList<SkillChoice> answer;
         try
         {
-            answer = await source();
+            answer = await (mode == '@' && mentions is not null ? mentions() : source());
         }
         catch (Exception e)
         {
@@ -159,7 +186,7 @@ sealed class SkillCompletion
         // The await came back on the box's dispatcher (it was started there). A later opening owns the list now.
         if (mine != opening || !popup.IsOpen) return;
         all = answer;
-        ClaudeSkills.Query(box.Text, box.CaretIndex).Tap(Paint);
+        Typed().Where(t => t.Mode == mode).Tap(t => Paint(t.Query));
     }
 
     void Close()
@@ -176,7 +203,7 @@ sealed class SkillCompletion
         if (all is null)
         {
             shown = [];
-            rows.Children.Add(Note(asking));
+            rows.Children.Add(Note(mode == '@' ? MentionsAsking : asking));
             return;
         }
         var before = shown.ElementAtOrDefault(picked)?.Name;
@@ -185,7 +212,9 @@ sealed class SkillCompletion
         picked = Math.Max(0, shown.Select(s => s.Name).ToList().IndexOf(before ?? ""));
         if (shown.Count == 0)
         {
-            rows.Children.Add(Note(all.Count == 0 ? none : $"No skill matches /{query}"));
+            rows.Children.Add(Note(mode == '@'
+                ? all.Count == 0 ? MentionsNone : $"Nothing to mention matches @{query}"
+                : all.Count == 0 ? none : $"No skill matches /{query}"));
             return;
         }
         shown.Select(Row).ToList().ForEach(row => rows.Children.Add(row));
@@ -203,11 +232,11 @@ sealed class SkillCompletion
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
-    // A row: "/name", then, for a project's skill, the repos that have it, dimmed.
+    // A row: "/name" (or "@name" in the mention list), then, for a project's skill, the repos that have it, dimmed.
     Border Row(SkillChoice skill, int index)
     {
         var text = new TextBlock { FontSize = box.FontSize, TextTrimming = TextTrimming.CharacterEllipsis };
-        text.Inlines.Add(new System.Windows.Documents.Run("/" + skill.Name) { Foreground = look.Ink });
+        text.Inlines.Add(new System.Windows.Documents.Run(mode + skill.Name) { Foreground = look.Ink });
         if (skill.Folders.Count > 0)
             text.Inlines.Add(new System.Windows.Documents.Run("  " + string.Join(", ", skill.Folders.Select(Leaf)))
                 { Foreground = look.DimInk });
@@ -273,7 +302,9 @@ sealed class SkillCompletion
     void Pick()
     {
         if (shown.ElementAtOrDefault(picked) is not { } skill) return;
-        var (text, caret) = ClaudeSkills.Complete(box.Text, box.CaretIndex, skill.Name);
+        var (text, caret) = mode == '@'
+            ? ClaudeMentions.Complete(box.Text, box.CaretIndex, skill.Name)
+            : ClaudeSkills.Complete(box.Text, box.CaretIndex, skill.Name);
         Close();
         box.Text = text;
         box.CaretIndex = caret;

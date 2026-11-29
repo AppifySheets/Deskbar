@@ -2138,6 +2138,15 @@ public class ClaudeSessionsTests
         File.WriteAllLines(path, lines);
     }
 
+    // Task 3c321bab: a comment that mentions @browser resumes its session with --chrome, which gives it Claude in
+    // Chrome's tools (measured on claude 2.1.332: --bg --chrome --resume parses and resumes); any other comment does not.
+    [Fact]
+    public void A_browser_comment_resumes_with_chrome()
+    {
+        Assert.Equal(["--bg", "--chrome", "--resume", "s1", "hi"], ClaudeSessions.MessageArguments("s1", "hi", chrome: true));
+        Assert.Equal(["--bg", "--resume", "s1", "hi"], ClaudeSessions.MessageArguments("s1", "hi", chrome: false));
+    }
+
     static string Release(DateTimeOffset at) =>
         "{\"type\":\"user\",\"isMeta\":true,\"usageLimitNote\":\"release\",\"timestamp\":\"" + at.ToString("O")
         + "\",\"message\":{\"role\":\"user\",\"content\":\"[Earlier usage-limit notes no longer apply.]\"}}";

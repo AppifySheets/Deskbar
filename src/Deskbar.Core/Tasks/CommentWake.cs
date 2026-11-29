@@ -65,20 +65,26 @@ public abstract record WakePlan
 // the limit again and writes two more lines on the task; or, for such a message, every session while the cap on running
 // sessions is reached. The woken session reads its inbox at its first Stop, once the keeper resumes it. The user's own
 // comment never gets this: his comment is his act, and it resumes as before.
+//
+// A COMMENT THAT MENTIONS @browser (`chrome`, task 3c321bab, ClaudeMentions) asks for the user's own Chrome, which a CLI
+// session has only when it started with --chrome. So an idle background session is stopped and resumed with the comment
+// (and --chrome, ClaudeSessions.ResumeWith) even while its waiter is alive, as a lapsed one is. A busy one is never
+// stopped (it would lose its turn), and a terminal or VS Code session cannot be restarted from outside: both get the
+// inbox, and the comment's note tells the session to fall back to the Playwright browser.
 public static class CommentWake
 {
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
-        Func<TaskSession, bool>? toInbox = null) =>
+        Func<TaskSession, bool>? toInbox = null, bool chrome = false) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
-            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox);
+            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome);
 
     /// <summary>
     /// The same roads for sessions that belong to no task: the manager's one session, which Deskbar's event wakes reach
     /// this way (ManagerActions.Tick; docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md).
     /// </summary>
     public static WakePlan PlanFor(IReadOnlyList<TaskSession> sessions, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
-        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null) =>
+        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false) =>
         sessions.Where(s => !s.Replaced && hasTranscript(s))
                 .OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).TryFirst() is not { HasValue: true } chosen
             ? new WakePlan.Nothing("No session of this task can be resumed, so the comment was not sent to Claude.")
@@ -92,7 +98,8 @@ public static class CommentWake
                         : new WakePlan.Resume(chosen.Value)
                 // Never a busy one (final review, I3): stopping it would kill the turn it is in; the waiter its turn's Stop starts
                 // finds the inbox at once.
-                : waiterLapsed(chosen.Value.Id) && running.Value is { Background: true, Busy: false, ShortId: { HasValue: true } shortId }
+                // A comment with @browser restarts an idle background session even with a live waiter (`chrome` above).
+                : (waiterLapsed(chosen.Value.Id) || chrome) && running.Value is { Background: true, Busy: false, ShortId: { HasValue: true } shortId }
                     ? new WakePlan.StopThenResume(chosen.Value, shortId.Value)
                     : new WakePlan.Inbox(chosen.Value.Id);
 }

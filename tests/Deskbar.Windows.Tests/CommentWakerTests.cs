@@ -19,6 +19,8 @@ public sealed class CommentWakerTests : IDisposable
     readonly ReplaySubject<IReadOnlyCollection<ClaudeAgent>> live = new(1);
     readonly List<(Guid Task, string Session, string Message)> resumed = [];
     readonly List<string> stopped = [];
+    // Each resume's --chrome (task 3c321bab), in order.
+    readonly List<bool> chromes = [];
     readonly CommentInbox inbox;
 
     Func<string, Result> resumeAnswer = _ => Result.Success();
@@ -54,9 +56,10 @@ public sealed class CommentWakerTests : IDisposable
     }
 
     CommentWaker Waker() => new(tasks, () => enabled, live, _ => transcripts, _ => endedOnApiError, inbox,
-        (task, session, message) =>
+        (task, session, message, chrome) =>
         {
             resumed.Add((task, session.Id, message));
+            chromes.Add(chrome);
             return Task.FromResult(resumeAnswer(session.Id));
         },
         shortId =>
@@ -227,6 +230,23 @@ public sealed class CommentWakerTests : IDisposable
         var (task, session, message) = Assert.Single(resumed);
         Assert.Equal((id, "aaaaaaaa-1"), (task, session));
         Assert.Contains("wake up", message);
+    }
+
+    // Task 3c321bab: @browser needs --chrome, so an idle background session is restarted for it even with a live waiter,
+    // and told what the mention asks for.
+    [Fact]
+    public void A_browser_comment_restarts_its_session_with_chrome()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "@browser check the login page");
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        Assert.Equal([true], chromes);
+        Assert.Contains("mcp__claude-in-chrome__", resumed.Single().Message);
     }
 
     // Idle past its waiter's month: a background session is stopped, then resumed with the comment.

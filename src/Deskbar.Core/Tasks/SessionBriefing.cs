@@ -234,6 +234,9 @@ public static class SessionBriefing
                 $"\nThe comment opens with /{name}, one of your Claude Code skills: run it now with your Skill tool (skill \"{name}\"), "
                 + $"passing the rest of the comment after /{name} as its arguments, just as if the user had typed it in your terminal.\n")
             .GetValueOrDefault("")
+        // "@browser" and "@agent-<name>" in the comment (task 3c321bab): nothing expanded them on the way here, so the
+        // session is told what each asks for (ClaudeMentions has why and the measurement).
+        + ClaudeMentions.Notes(expandedMarkdown)
         // An expanded image line is `![image](<C:\...>)` (TaskImages.Expand); its angle brackets are how it is told apart.
         + (System.Text.RegularExpressions.Regex.IsMatch(expandedMarkdown, @"!\[[^\]\n]*\]\(<[^>\n]+>\)")
             ? "\nRead each image path above with your Read tool.\n" : "")

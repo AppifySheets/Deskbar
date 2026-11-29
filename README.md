@@ -541,6 +541,12 @@ with every task, its comments, and a Matrix view of the four quadrants side by s
 A task's open thread is never taller than the list less the task's own line, so the task stays in sight while you
 read: the comments scroll inside the thread, starting at the latest, with its row of buttons above them and the
 comment box below. Opening a thread scrolls the list just enough to show the line and the thread together.
+In a comment box, "/" at the start lists the skills of the repo the task's session works in, and "@" anywhere lists
+what a comment can mention: `@browser` and the session's subagents (`@agent-Explore`, `@agent-Plan` and the repo's
+own). Up and Down pick, Tab or Enter fills it in. A comment with `@browser` restarts its session's idle background
+process with Claude in Chrome turned on (`--chrome`), so Claude works in your own Chrome, signed in as you; a busy
+session or one in a terminal can't be restarted from outside, so it uses its Playwright browser instead. A comment
+with `@agent-<name>` asks the session to hand that part of the work to the subagent.
 A command in a comment or a chat message copies with one click: point at anything in `backticks`, a code
 block or words in double quotes, and "Click to copy" shows; a click puts the whole command on the clipboard, however
 it wraps, and a small "Copied" note shows under the pointer for a moment.

@@ -66,6 +66,17 @@ sealed class SkillCatalog
     }
 
     /// <summary>
+    /// What a comment box lists after "@" for these folders (task 3c321bab, ClaudeMentions.Choices): @browser, then the
+    /// subagents Claude Code lists in any of them, from the same init lines as the skills (asked once, kept, refreshed).
+    /// All of them, Claude Code's own (Explore, Plan) as well as a repo's: unlike skills, a built-in subagent is worth naming.
+    /// </summary>
+    public async Task<IReadOnlyList<SkillChoice>> MentionsFor(IReadOnlyList<string> folders) =>
+        ClaudeMentions.Choices((await Task.WhenAll(folders.Select(Of)))
+            .Where(init => init.HasValue)
+            .SelectMany(init => init.Value.Agents)
+            .ToList());
+
+    /// <summary>
     /// The skills kept for a folder, if it has been asked; nothing is started. Built-in commands are never among them
     /// (ClaudeInit.Known), so a title such as "/logout ..." is not taken for a skill.
     /// </summary>
