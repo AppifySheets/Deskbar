@@ -287,6 +287,31 @@ public class KeepWarmTests
         Assert.True(KeepWarm.Missed(Call(0, 300_000, written: 290_000)));
     }
 
+    // --- the road -------------------------------------------------------------------------------------------------
+
+    static ClaudeAgent Listed(bool background = true, bool busy = false) => new("s1", "s1", @"E:\repos\X", background, busy, "");
+
+    [Fact]
+    public void A_session_not_listed_is_resumed_for_its_round() =>
+        Assert.Equal(KeepWarmRoad.Resume, KeepWarm.RoadOf(Maybe<ClaudeAgent>.None, () => false, () => false).Value);
+
+    [Fact]
+    public void An_idle_background_session_with_a_live_waiter_and_an_empty_inbox_is_reached_through_it() =>
+        Assert.Equal(KeepWarmRoad.Inbox, KeepWarm.RoadOf(Listed(), () => true, () => true).Value);
+
+    // Review of the branch: an interactive session (a VS Code panel, a terminal) is never kept warm, the user would see it.
+    [Fact]
+    public void An_interactive_session_gets_no_round() =>
+        Assert.Contains("window", KeepWarm.RoadOf(Listed(background: false), () => true, () => true).Error);
+
+    [Fact]
+    public void A_busy_session_a_lapsed_waiter_or_a_waiting_inbox_gets_no_round()
+    {
+        Assert.True(KeepWarm.RoadOf(Listed(busy: true), () => true, () => true).IsFailure);
+        Assert.True(KeepWarm.RoadOf(Listed(), () => false, () => true).IsFailure);
+        Assert.True(KeepWarm.RoadOf(Listed(), () => true, () => false).IsFailure);
+    }
+
     // --- the marked message ---------------------------------------------------------------------------------------
 
     [Fact]
