@@ -207,7 +207,7 @@ sealed class SkillCompletion
             return;
         }
         var before = shown.ElementAtOrDefault(picked)?.Name;
-        shown = ClaudeSkills.Match(all, query);
+        shown = mode == '@' ? ClaudeMentions.Match(all, query) : ClaudeSkills.Match(all, query);
         // The pick stays on the same skill while it still matches, else goes to the best match.
         picked = Math.Max(0, shown.Select(s => s.Name).ToList().IndexOf(before ?? ""));
         if (shown.Count == 0)

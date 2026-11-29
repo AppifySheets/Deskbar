@@ -71,6 +71,13 @@ public static class ClaudeMentions
             .Select(name => new SkillChoice(name, []))
             .ToList();
 
+    /// <summary>
+    /// The choices that match what is typed, as ClaudeSkills.Match ranks them, but with @browser first whenever it
+    /// matches, so "@" then Enter picks it rather than the alphabetically first subagent.
+    /// </summary>
+    public static IReadOnlyList<SkillChoice> Match(IEnumerable<SkillChoice> choices, string query) =>
+        ClaudeSkills.Match(choices, query).OrderBy(c => c.Name == Browser ? 0 : 1).ToList();
+
     static readonly Regex Name = new(@"^[A-Za-z0-9][A-Za-z0-9_.:\-]*\z", RegexOptions.Compiled);
 
     static bool IsName(string name) => Name.IsMatch(name);

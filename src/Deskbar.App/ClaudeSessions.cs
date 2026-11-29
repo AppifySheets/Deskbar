@@ -726,6 +726,8 @@ public sealed class ClaudeSessions : IDisposable
             .SelectMany(answer =>
             {
                 wakingNow = wakingNow.Remove(session.Id);
+                // Whether the process this resume started has Claude in Chrome (task 3c321bab, RunsWithChrome).
+                if (answer.Result.IsSuccess) Chromed(session.Id, chrome);
                 // From this answer on, the session is left alone for Grace, as after the queue's own resume (Settled).
                 var now = scheduler.Now;
                 answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
@@ -1856,6 +1858,8 @@ public sealed class ClaudeSessions : IDisposable
                 {
                     // The queue is freed BEFORE the answer is acted on, so nothing Answered does can leave it stuck.
                     Settled(session.Id);
+                    // The keeper's resume carries no --chrome, so the process it starts has no Claude in Chrome.
+                    if (result.IsSuccess) Chromed(session.Id, false);
                     if (result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
                     Answered(resume.TaskId, session.Id, cutOff, result, resume.AfterLimit, compacted: compaction.Sizes);
                     NoteCopy(resume.TaskId, session, result);
@@ -2018,6 +2022,20 @@ public sealed class ClaudeSessions : IDisposable
     // A session stopped on the usage limit is told the limit is over (SessionKeeper.LimitContinueMessage, task e948b383).
     // Either message ends naming the task (SessionKeeper.Continue, B1 of the limit-resume fix), so a copy the resume starts
     // under a new id joins the task at its first prompt (RemoteControl.Prompted).
+    // SESSIONS RUNNING WITH --chrome (task 3c321bab, review item 4). A comment with @browser restarts an idle background
+    // session with --chrome (CommentWake.Plan's `chrome`), which ends whatever ran in the background of its turn (a PR
+    // watch, a build). A session Deskbar itself last resumed with --chrome has the tools already, so CommentWaker asks
+    // here and leaves it running. Every resume Deskbar makes updates it; a restart Deskbar did not make (the user's own
+    // `claude --resume`) is not seen, and then the comment's note tells the session to fall back to Playwright.
+    // Touched on `scheduler` (WakeNow's answer, the queue's resume) and read on the UI thread: one immutable set, swapped.
+    ImmutableHashSet<string> withChrome = ImmutableHashSet<string>.Empty;
+
+    void Chromed(string sessionId, bool chrome) =>
+        withChrome = chrome ? withChrome.Add(sessionId) : withChrome.Remove(sessionId);
+
+    /// <summary>Whether Deskbar's last resume of this session started it with --chrome (task 3c321bab).</summary>
+    public bool RunsWithChrome(string sessionId) => withChrome.Contains(sessionId);
+
     // A resume that carries a message (a comment, ResumeWith), with --chrome when the comment mentions @browser.
     internal static IReadOnlyList<string> MessageArguments(string sessionId, string message, bool chrome) =>
         chrome ? ["--bg", "--chrome", "--resume", sessionId, message] : ["--bg", "--resume", sessionId, message];
