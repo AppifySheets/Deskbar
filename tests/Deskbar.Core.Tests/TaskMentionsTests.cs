@@ -40,6 +40,10 @@ public class TaskMentionsTests
     }
 
     [Fact]
+    public void An_id_ending_a_sentence_is_still_one() =>
+        Assert.Equal(Second, Assert.Single(In("It waits on 30a1e404.")).Task.Id);
+
+    [Fact]
     public void Takes_upper_case_too() =>
         Assert.Equal(First, Assert.Single(In("task C423DA8B")).Task.Id);
 
@@ -51,6 +55,10 @@ public class TaskMentionsTests
     [InlineData("commit c423da8b9f0 is longer")]
     [InlineData("guid c423da8b-0000-4000-8000-000000000000 is no task")]
     [InlineData("path tasks/c423da8b here")]
+    [InlineData("path c423da8b/plan.md here")]
+    [InlineData(@"C:\Deskbar\task-images\c423da8b-1111-4222-8333-444455556666\x.png")]
+    [InlineData(@"inbox\c423da8b-1111-4222-8333-444455556666.gen")]
+    [InlineData("file c423da8b.png here")]
     [InlineData("anchor #c423da8b here")]
     [InlineData("word xc423da8b here")]
     [InlineData("")]
