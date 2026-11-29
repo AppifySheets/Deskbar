@@ -45,6 +45,10 @@ public static class IconCache
     static readonly Dictionary<nint, ImageSource?> byIconHandle = [];
     // The exe fallback, unchanged from the original implementation.
     static readonly Dictionary<string, ImageSource?> byExePath = new(StringComparer.OrdinalIgnoreCase);
+    // The byWindow entries that are the window's OWN icon (WM_GETICON or the window class's own), not a store app's
+    // shell answer and not the provisional class or exe icon a window keeps after the probe deadline. Only these are
+    // something an App bookmark chip should copy (OwnIconOf). Same keys as byWindow, so it grows exactly as that does.
+    static readonly HashSet<(nint Hwnd, string Path)> ownKeys = [];
 
     // The shell, for a store app's icon (AskHostedApp). A seam for the tests, like the bar's pins.
     internal static ITaskbarPins Shell { get; set; } = new ShellTaskbarPins();
@@ -107,6 +111,16 @@ public static class IconCache
         probing.Keys.ToList()
             .Select(key => { Lookup(new WindowHandle(key.Hwnd), key.Path.Length == 0 ? null : key.Path, mayProbe: true); return key; })
             .Count(key => !probing.ContainsKey(key));
+
+    // The icon this window drew itself, once the bar has read it; null while it is still being asked, and for a window
+    // whose picture came from anywhere else (a store app's shell answer, which is already what its bookmark chip shows,
+    // or the exe icon a window is left with when it never answers). For App bookmark chips, which copy their app's
+    // window (BookmarkIcons.Learn, task 99f335a6). Cache only: no Win32 call, so a rebuild can ask it for every window.
+    internal static ImageSource? OwnIconOf(WindowHandle window, string? processPath)
+    {
+        var key = (window.Value, processPath ?? "");
+        return ownKeys.Contains(key) ? byWindow.GetValueOrDefault(key) : null;
+    }
 
     // Whether this window is still being asked for an icon of its own. For the tests.
     internal static bool IsPending(WindowHandle window, string? processPath) => probing.ContainsKey((window.Value, processPath ?? ""));
@@ -260,6 +274,7 @@ public static class IconCache
             if (own is not null)
             {
                 byWindow[key] = own;
+                ownKeys.Add(key);
                 probing.Remove(key);
                 Trace(window, processPath, own, "own");
                 return own;

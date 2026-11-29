@@ -943,6 +943,87 @@ public sealed class BookmarkIconsTests : IDisposable
         Assert.Equal(0, arrived);
         Assert.IsType<DrawingImage>(icons.For(Calc, () => arrived++));
     });
+
+    // --- Task 99f335a6: an App chip draws the icon its app's window drew itself (BookmarkIcons.Learn) -------------------
+
+    // A frozen 4 px picture of one colour, standing in for a window's own icon (WhatsApp's green outline).
+    static BitmapSource WindowIcon(byte b, byte g, byte r)
+    {
+        var pixels = Enumerable.Range(0, 16).SelectMany(_ => new byte[] { b, g, r, 0xFF }).ToArray();
+        var bitmap = BitmapSource.Create(4, 4, 96, 96, PixelFormats.Bgra32, null, pixels, 16);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    static string? Print(ImageSource picture) => IconCache.Fingerprint((BitmapSource)picture);
+
+    [Fact]
+    public void A_window_icon_replaces_the_shell_picture_and_is_drawn_after_a_restart_without_asking_the_shell() => StaThread.Run(() =>
+    {
+        var green = WindowIcon(0x66, 0xD3, 0x25);
+        var icons = new BookmarkIcons(toUi: posted.Add, appImage: _ => Opaque, appStore: new AppIconStore(folder));
+        icons.For(Calc, () => { });
+        Assert.True(posted.TryTake(out var work, TimeSpan.FromSeconds(10)));
+        work!();
+        Assert.NotEqual(Print(green), Print(icons.For(Calc, () => { })));
+
+        Assert.True(icons.Learn(Calc.Target, green));
+        Assert.Equal(Print(green), Print(icons.For(Calc, () => { })));
+
+        // The next start: the stored picture is drawn at once, and the shell is never asked.
+        var asks = 0;
+        var restarted = new BookmarkIcons(toUi: posted.Add, appImage: _ => { Interlocked.Increment(ref asks); return Opaque; },
+            appStore: new AppIconStore(folder));
+        Assert.Equal(Print(green), Print(restarted.For(Calc, () => { })));
+        Assert.False(posted.TryTake(out _, TimeSpan.FromMilliseconds(200)));
+        Assert.Equal(0, asks);
+    });
+
+    [Fact]
+    public void A_window_teaches_its_chip_once_a_run_and_an_unchanged_picture_is_not_learnt_again() => StaThread.Run(() =>
+    {
+        var green = WindowIcon(0x66, 0xD3, 0x25);
+        var icons = new BookmarkIcons(toUi: posted.Add, appImage: _ => Opaque, appStore: new AppIconStore(folder));
+
+        Assert.True(icons.Learn(Calc.Target, green));
+        // A second window of the app with another icon (a badge, say) does not flip the chip within the run.
+        Assert.False(icons.Learn(Calc.Target, WindowIcon(0x00, 0x00, 0xFF)));
+        Assert.Equal(Print(green), Print(icons.For(Calc, () => { })));
+
+        // After a restart with the app open, the same picture changes nothing, so nothing is written or redrawn.
+        var file = Directory.EnumerateFiles(folder, "app_*.png").Single();
+        var written = File.GetLastWriteTimeUtc(file);
+        var restarted = new BookmarkIcons(toUi: posted.Add, appImage: _ => Opaque, appStore: new AppIconStore(folder));
+        Assert.False(restarted.Learn(Calc.Target, WindowIcon(0x66, 0xD3, 0x25)));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(file));
+    });
+
+    [Fact]
+    public void A_blank_window_icon_is_not_learnt_and_does_not_use_up_the_run() => StaThread.Run(() =>
+    {
+        var icons = new BookmarkIcons(toUi: posted.Add, appImage: _ => Opaque);
+        var blank = BitmapSource.Create(4, 4, 96, 96, PixelFormats.Bgra32, null, new byte[64], 16);
+        blank.Freeze();
+
+        Assert.False(icons.Learn(Calc.Target, blank));
+        Assert.True(icons.Learn(Calc.Target, WindowIcon(0x66, 0xD3, 0x25)));
+    });
+
+    [Fact]
+    public void A_shell_answer_arriving_after_the_window_taught_the_chip_does_not_replace_it() => StaThread.Run(() =>
+    {
+        var green = WindowIcon(0x66, 0xD3, 0x25);
+        var arrived = 0;
+        var icons = new BookmarkIcons(toUi: posted.Add, appImage: _ => Opaque);
+
+        icons.For(Calc, () => arrived++);
+        Assert.True(icons.Learn(Calc.Target, green));
+        Assert.True(posted.TryTake(out var work, TimeSpan.FromSeconds(10)));
+        work!();
+
+        Assert.Equal(0, arrived);
+        Assert.Equal(Print(green), Print(icons.For(Calc, () => arrived++)));
+    });
 }
 
 // Which app ids, read for windows after a rebuild, redraw the rows (FloatingBar.HidesAnAppChip): only an id no window

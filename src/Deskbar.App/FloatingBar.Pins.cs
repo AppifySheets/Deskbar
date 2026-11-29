@@ -318,6 +318,8 @@ public partial class FloatingBar
         windowAppIds.Keys.Where(h => !present.Contains(h)).ToList().ForEach(h => windowAppIds.Remove(h));
         noAppIdUntil.Keys.Where(h => !present.Contains(h)).ToList().ForEach(h => noAppIdUntil.Remove(h));
         AskAppIds(everyWindow);
+        // App bookmark chips take the icon their app's window draws, from the ids and icons already known.
+        TeachAppChips(everyWindow);
         if (shownPins.Count == 0) return;
 
         // The IDs some pin claims outright, so a window carrying one of them is never also claimed by a pin

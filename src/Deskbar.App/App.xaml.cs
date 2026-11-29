@@ -2531,9 +2531,12 @@ public partial class App : Application
                 // so DESKBAR_APPDATA is honoured). BookmarkIcons is made here, on the UI thread, whose dispatcher it posts to.
                 // Neither redraws the rows when set: TimeToday's init, further down this initializer, makes the one redraw
                 // that first draws the chips with the opener (hiding running programs) and these icons. Keep them above it.
+                // The same folder also keeps the icons App bookmarks learnt from their apps' windows (AppIconStore), so a
+                // chip looks like its app's window after a restart too (task 99f335a6).
                 BookmarkIcons = new BookmarkIcons(
                     new Windows.Shell.FaviconStore(Path.Combine(AppPaths.NewStateDir, "bookmark-icons")),
-                    new Windows.Shell.FaviconFetcher()),
+                    new Windows.Shell.FaviconFetcher(),
+                    appStore: new Windows.Shell.AppIconStore(Path.Combine(AppPaths.NewStateDir, "bookmark-icons"))),
                 BookmarkSources = new Windows.Shell.ShellBookmarkSources(),
                 BookmarkOpener = bookmarkOpener,
                 Tabs = new BrowserTabs(),
