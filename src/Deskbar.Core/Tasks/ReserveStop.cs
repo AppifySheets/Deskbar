@@ -11,9 +11,10 @@ namespace Deskbar.Core.Tasks;
 //     10% of the week by default), so none of Deskbar's own starts, resumes, nudges or manager event wakes go. Nothing
 //     here adds to that.
 //   * RUNNING WORK is what the pace by design left alone ("it never stops a running turn"), and what this class adds: while
-//     the pace is inside a reserve, the turn of every BACKGROUND task session that is working is stopped, the way the Stop
-//     button stops it (`claude stop`, then a bare resume that leaves the session idle with its conversation kept). Its task
-//     says so in its status line (Line) and its thread.
+//     the pace is inside a reserve, the turn of every BACKGROUND task session that is working is stopped with `claude
+//     stop`, its conversation kept. The session is left ended (not resumed idle, as the Stop button does), so keep-warm can
+//     keep its cache warm while it waits and nothing of its own wakes it. Its task says so in its status line (Line) and
+//     its thread, and the keeper leaves it alone while the line stands.
 //   * PETRE'S OWN WORK keeps the reserve, as the pace design promised: a session whose latest recorded wake inside the
 //     current five-hour window was his own (OwnReasons: his comment, click, Reevaluate) is left running, and so is any
 //     interactive session (a VS Code panel or a terminal he types in), which Deskbar cannot stop anyway. The manager is

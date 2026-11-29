@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -11,19 +13,20 @@ namespace Deskbar.App;
 //     in a turn or not, the task's status line, and when Petre's own action last woke it (the wake ledger). A session
 //     inside a keep-warm round is left out: its turn is the round's ping (task c7626c04), and ending the round is the
 //     keep-warm code's business.
-//   * Stop: the Stop button's road (StopTurn: `claude stop`, then a bare resume that leaves the session idle). On success
-//     the task carries ReserveStop.Line with the reset time and its thread says why. On failure the trace says so and the
-//     next poll tries again, since the session is still working.
+//   * Stop: `claude stop`, the first half of the Stop button's road (StopForReserve says why without its bare resume). On
+//     success the task carries ReserveStop.Line with the reset time and its thread says why; while it does, the keeper
+//     leaves the session alone (LeftForReserve) and keep-warm counts it as held work, so its cache is kept warm within
+//     keep-warm's own budget and rules. On failure the trace says so and the next poll tries again.
 //   * CarryOn: a watch nudge with WakeReason.ReserveResume. It is Deskbar's own delivery, so the pace holds it in
 //     CommentWaker until a slot is free (usage pacing step 3). The line becomes ReserveStop.CarryOnLine.
 //   * ClearLine: the line is taken back, so the session's own status line shows again.
 //
-// `stopping` keeps a session out of the plan while its stop is in flight, and `reserveStopped` for StoppedGrace after it;
-// `carriedOn` remembers when this run of Deskbar
-// handed out each carry-on, so it is neither sent twice nor left waiting once the ledger shows it delivered.
+// `reserveStopping` keeps a session out of the plan while its stop is in flight, and `reserveStopped` for StoppedGrace
+// after it; `carriedOn` remembers when this run of Deskbar handed out each carry-on, so it is neither sent twice nor left
+// waiting once the ledger shows it delivered.
 public sealed partial class ClaudeSessions
 {
-    ImmutableHashSet<string> stopping = ImmutableHashSet<string>.Empty;
+    ImmutableHashSet<string> reserveStopping = ImmutableHashSet<string>.Empty;
     ImmutableDictionary<string, DateTimeOffset> reserveStopped = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
     /// <summary>How long a session the reserve stopped is left out of the plan, while the list catches up with the stop.</summary>
@@ -55,7 +58,7 @@ public sealed partial class ClaudeSessions
             .ToList();
         // Only a running session can need a stop and only a marked task needs anything else, so most polls end here.
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
-        ReserveStop.Plan(inReserve, !decision.Stops, windowStart, candidates, stopping.Union(reserveStopped.Keys))
+        ReserveStop.Plan(inReserve, !decision.Stops, windowStart, candidates, reserveStopping.Union(reserveStopped.Keys))
             .ToList()
             .ForEach(step => TakeReserveStep(step, listed, decision, usage, now));
         // A session whose task no longer carries the carry-on line is forgotten.
@@ -113,18 +116,18 @@ public sealed partial class ClaudeSessions
         var resetsAt = week ? usage?.SevenDay?.ResetsAt : usage?.FiveHour?.ResetsAt;
         var when = resetsAt is { } at ? Clock(at) : "the reset";
         var line = 100 - (week ? manager.State.PaceSettings.WeekReserve : manager.State.PaceSettings.Reserve);
-        stopping = stopping.Add(stop.SessionId);
+        reserveStopping = reserveStopping.Add(stop.SessionId);
         trace?.Invoke($"claude sessions: {stop.SessionId} (task {stop.TaskId}) works inside the usage reserve ({decision.Why}), stopping its turn");
         _ = StopAndMark(stop, session.Value, agent.Value.ShortId.Value, ReserveStop.StoppedNote(line, week, when), ReserveStop.Line + when);
     }
 
-    // StopTurn's task completes on the UI thread (its contract), so the line and the note are written there too. The
-    // session stays out of the plan for StoppedGrace after the stop, so a list read before the stop landed cannot stop it
-    // a second time.
+    // The stop completes on the UI thread, so the line and the note are written there too, before the keeper's next poll
+    // could see the session missing (it waits SessionKeeper.Settle first). The session stays out of the plan for
+    // StoppedGrace after the stop, so a list read before the stop landed cannot stop it a second time.
     async Task StopAndMark(ReserveStep.Stop stop, TaskSession session, string shortId, string note, string line)
     {
-        var result = await StopTurn(stop.TaskId, session, shortId);
-        stopping = stopping.Remove(stop.SessionId);
+        var result = await StopForReserve(stop.TaskId, session, shortId);
+        reserveStopping = reserveStopping.Remove(stop.SessionId);
         if (result.IsFailure)
         {
             trace?.Invoke($"claude sessions: the reserve stop of {stop.SessionId} failed, tried again next poll: {result.Error}");
@@ -135,4 +138,55 @@ public sealed partial class ClaudeSessions
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {stop.TaskId}: {e}"));
         Say(stop.TaskId, note);
     }
+
+    // THE STOP ITSELF: the first half of the Stop button's road (StopTurnNow), `claude stop`, WITHOUT the bare resume
+    // after it. The session is left ended, not idle, for three reasons:
+    //   * keep-warm (task c7626c04) keeps an ended session warm by resuming it with its round's message and stopping it
+    //     after the reply; a listed idle session with no comment waiter is one it cannot reach (its header, step 2);
+    //   * the carry-on after the reserve reaches an ended session as a resume with the message (CommentWaker), paced;
+    //   * an ended session runs nothing: a Monitor or a build of its own ends with the process, so nothing wakes it inside
+    //     the reserve.
+    // The keeper would resume an open task's missing session; LeftForReserve keeps it away while the task carries
+    // ReserveStop.Line. The stopped turn is saved (TaskService.TurnStopped) as the Stop button saves it, so a later
+    // resume reads it as finished and never sends a second "continue" beside the carry-on.
+    Task<Result> StopForReserve(Guid taskId, TaskSession session, string shortId)
+    {
+        if (Waking(session.Id))
+            return Task.FromResult(Result.Failure("Deskbar is resuming this session right now"));
+        // Out of the queue, so the queue does not wake it after the stop.
+        queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
+        return OffThread(async () =>
+            {
+                var stopped = await cli.Run(["stop", shortId], null, LaunchTimeout);
+                if (stopped.IsFailure) return (Stop: Result.Failure(stopped.Error), Turn: Maybe<string>.None);
+                // Read once the process is gone, so the transcript's last turn is the one that was stopped (StopTurnNow).
+                var turn = LastTurnIdOf(session);
+                retireWaiter(session.Id);
+                return (Stop: Result.Success(), Turn: turn);
+            })
+            .Catch((Exception e) => Observable.Return((Stop: Result.Failure(e.Message), Turn: Maybe<string>.None)))
+            .Select(answer =>
+            {
+                answer.Turn.Tap(turn => tasks.TurnStopped(session.Id, turn));
+                return answer.Stop;
+            })
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure("Deskbar closed before the turn was stopped."))
+            .ToTask();
+    }
+
+    /// <summary>
+    /// Whether the keeper leaves the task's session alone: it was stopped at the usage reserve and has not been told to
+    /// carry on yet (ReserveStop.Line). The carry-on, or Petre's own comment, brings it back instead.
+    /// </summary>
+    bool LeftForReserve(Guid taskId) =>
+        tasks.Board.Tasks.Any(task => task.Id == taskId && task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal));
+
+    /// <summary>The latest sessions of open tasks stopped at the reserve, which keep-warm counts as held work.</summary>
+    IEnumerable<string> ReserveStoppedSessions() =>
+        tasks.Board.Tasks
+            .Where(task => task.IsOpen && task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal))
+            .Select(LatestSession)
+            .Where(session => session.HasValue)
+            .Select(session => session.Value.Id);
 }
