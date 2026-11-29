@@ -78,7 +78,9 @@ A session is kept warm while all of these hold:
    what the rounds leave behind: each adds a prompt and an "OK" (about 150 tokens) that every later turn of the
    session rereads. Small, but counted, as the pacing session pointed out.
 4. The model has not changed since its last call. A resume never passes `--model` (any flag forks it, and a different
-   model misses the cache entirely).
+   model misses the cache entirely). Deskbar cannot always tell in advance which model a resume runs on, so the reply
+   settles it: a keep-warm call that wrote most of its context instead of reading it was a miss, and that session is
+   not kept warm again until its next real turn.
 
 ### The call
 
