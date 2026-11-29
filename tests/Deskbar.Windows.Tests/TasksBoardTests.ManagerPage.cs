@@ -89,6 +89,34 @@ public partial class TasksBoardTests
         Assert.True(PageSays(t, "what is stuck?"));
     });
 
+    // Task d6317e51, the owner: "i can't paste images in manager's chat". The manager's box takes a pasted picture as a
+    // task's comment box does: pending under the box, then sent with the text as an image line saved under PageId.
+    [Fact]
+    public void A_picture_pasted_in_the_box_goes_to_the_manager_with_the_text() => StaThread.Run(() =>
+    {
+        var root = ScratchRoot();
+        try
+        {
+            var fake = new ManagerFake();
+            using var t = Build(stateDir: root, sendToManager: fake.Send, openManagerTerminal: fake.Terminal, openManager: () => Result.Success());
+            fake.Board = t;
+            t.Harness.Manager.SetManagerSession(new ManagerRecord("5a1e0c2b-1111-4222-8333-944455556666", DateOnly.FromDateTime(Start.Date)));
+            t.Controller.ShowManager();
+
+            Assert.True(t.Window.PasteImages(ManagerSession.PageId, BitmapData()));
+            Assert.Single(t.Window.PendingImages(ManagerSession.PageId));
+            Assert.True(t.Window.TypeComment(ManagerSession.PageId, "what is wrong here?", Key.Enter));
+
+            var parts = TaskImages.Split(Assert.Single(fake.Sent).Text);
+            Assert.Equal("what is wrong here?", parts.Text);
+            var picture = Assert.Single(parts.Images);
+            Assert.StartsWith($"{TaskImages.Folder}/{ManagerSession.PageId}/", picture);
+            Assert.True(File.Exists(TaskImages.Resolve(picture, root).Value));
+            Assert.Empty(t.Window.PendingImages(ManagerSession.PageId));
+        }
+        finally { Directory.Delete(root, true); }
+    });
+
     [Fact]
     public void A_refused_send_keeps_the_text() => StaThread.Run(() =>
     {

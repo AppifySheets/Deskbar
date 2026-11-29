@@ -101,10 +101,10 @@ public sealed class ManagerPageTests : IDisposable
     [Fact]
     public void StartArguments_end_with_the_given_first_message()
     {
-        var args = ManagerSession.StartArguments("b.md", "C:/x/deskbar.cmd", "hi there");
+        var args = ManagerSession.StartArguments("b.md", "C:/x/deskbar.cmd", "C:/state/task-images", "hi there");
 
         Assert.Equal(["--", "hi there"], args.TakeLast(2));
-        Assert.Equal(ManagerSession.FirstMessage, ManagerSession.StartArguments("b.md", "C:/x/deskbar.cmd").Last());
+        Assert.Equal(ManagerSession.FirstMessage, ManagerSession.StartArguments("b.md", "C:/x/deskbar.cmd", "C:/state/task-images").Last());
     }
 
     [Fact]

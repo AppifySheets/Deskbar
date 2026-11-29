@@ -96,6 +96,11 @@ public sealed class ManagerActions : IDisposable
     readonly string folder;
     readonly string shim;
 
+    // The state folder, for the pictures (task d6317e51): a page message's image lines are stored relative to it and
+    // reach the manager expanded to full paths (Send), and its task-images folder is the one place the manager may Read
+    // (ManagerSession.StartArguments).
+    readonly string stateDir;
+
     // From a click until its window is attached or its failure told (see the header), and from a wake until it is
     // delivered. Touched only on `scheduler`.
     bool pending;
@@ -142,6 +147,7 @@ public sealed class ManagerActions : IDisposable
         this.scheduler = scheduler;
         this.today = today ?? (() => DateOnly.FromDateTime(DateTime.Now));
         this.trace = trace;
+        this.stateDir = stateDir;
         folder = ManagerSession.FolderIn(stateDir);
         shim = ShimCommand(shimPath, shortPath ?? Deskbar.Windows.Control.ShortPath.Of);
     }
@@ -232,7 +238,9 @@ public sealed class ManagerActions : IDisposable
         if (inbox is null) return Result.Failure("The manager cannot be written to in this copy.");
         if (string.IsNullOrWhiteSpace(text)) return Result.Success();
         var words = text.Trim();
-        var delivered = ManagerSession.PageMessage(words, ManagerSession.OpenTaskLine(Maybe.From(words), openTask));
+        // Pictures pasted on the page (task d6317e51) are stored as image lines relative to the state folder, which is what
+        // the page's bubble draws from; the manager gets them with full paths, which its Read rule allows.
+        var delivered = ManagerSession.PageMessage(TaskImages.Expand(words, stateDir), ManagerSession.OpenTaskLine(Maybe.From(words), openTask));
         var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words);
         // Today's record takes it now. With none (the first message of the day, the page opened before midnight) the
         // record the start makes takes it (Started).
@@ -361,7 +369,7 @@ public sealed class ManagerActions : IDisposable
     // The page messages of a record of the SAME day are carried onto the new one (its manager's transcript was gone, so a
     // new one started): the user's side of the day's chat stays on the page.
     IObservable<Result<ClaudeAgent>> Started(DateOnly day, string? firstMessage = null) =>
-        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, firstMessage), folder))
+        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, PicturesDir, firstMessage), folder))
             // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
             .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
             {
@@ -384,6 +392,9 @@ public sealed class ManagerActions : IDisposable
     // be written starts nothing, since the manager would run without its rules.
     IObservable<Result<ClaudeAgent>> Briefed(Func<string, IObservable<Result<ClaudeAgent>>> next) =>
         WriteBriefing().Match(next, error => Observable.Return(Result.Failure<ClaudeAgent>(error)));
+
+    /// <summary>The folder of every task's pictures, the one place the manager may Read (ManagerSession.PicturesRule).</summary>
+    internal string PicturesDir => Path.Combine(stateDir, TaskImages.Folder);
 
     Result<string> WriteBriefing()
     {

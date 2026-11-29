@@ -156,7 +156,7 @@ public class ManagerSessionTests
     [Fact]
     public void StartArguments_run_fable_in_the_background_with_the_briefing()
     {
-        var args = ManagerSession.StartArguments(@"C:\state\manager-briefing.md", @"C:\Users\me\AppData\Roaming\Deskbar\deskbar.cmd").ToList();
+        var args = ManagerSession.StartArguments(@"C:\state\manager-briefing.md", @"C:\Users\me\AppData\Roaming\Deskbar\deskbar.cmd", "C:/state/task-images").ToList();
 
         Assert.Equal("--bg", args[0]);
         Assert.Equal("fable", args[args.IndexOf("--model") + 1]);
@@ -181,14 +181,44 @@ public class ManagerSessionTests
     [Fact]
     public void StartArguments_disallow_every_tool_the_manager_must_not_use()
     {
-        var args = ManagerSession.StartArguments("b.md", Shim).ToList();
+        var args = ManagerSession.StartArguments("b.md", Shim, "C:/state/task-images").ToList();
         var from = args.IndexOf("--disallowedTools") + 1;
         var disallowed = args.Skip(from).Take(args.IndexOf("--") - from).ToList();
 
         Assert.Equal(
-            ["Read", "Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
+            ["Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
              "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger", "SendMessage"],
             disallowed);
+    }
+
+    // Task d6317e51: the manager may Read its task-images folder and nothing else. The rule is the third allow rule, in
+    // the POSIX form Claude Code matches on Windows, and Read is not disallowed (a deny would beat the scoped allow).
+    [Fact]
+    public void StartArguments_allow_Read_on_the_pictures_folder_only()
+    {
+        var args = ManagerSession.StartArguments("b.md", Shim, @"C:\Users\me\AppData\Roaming\Deskbar\task-images").ToList();
+
+        Assert.Equal("Read(//c/Users/me/AppData/Roaming/Deskbar/task-images/**)", args[args.IndexOf("--allowedTools") + 3]);
+        Assert.Equal("--disallowedTools", args[args.IndexOf("--allowedTools") + 4]);
+        Assert.DoesNotContain("Read", args);
+    }
+
+    [Theory]
+    [InlineData(@"C:\state\task-images", "Read(//c/state/task-images/**)")]
+    [InlineData(@"D:\Deskbar dev\task-images\", "Read(//d/Deskbar dev/task-images/**)")]
+    [InlineData("E:/x/task-images", "Read(//e/x/task-images/**)")]
+    [InlineData(@"\\server\share\task-images", "Read(//server/share/task-images/**)")]
+    public void PicturesRule_is_the_posix_form_of_the_folder(string folder, string rule) =>
+        Assert.Equal(rule, ManagerSession.PicturesRule(folder));
+
+    [Fact]
+    public void Briefing_tells_the_manager_it_may_Read_pictures()
+    {
+        var text = ManagerSession.Briefing(Shim);
+
+        Assert.Contains("![image](<path>) is a picture the user pasted: Read it", text);
+        Assert.DoesNotContain("file reading", text);
+        Assert.True(text.Split('\n').Length < 40);
     }
 
     [Fact]

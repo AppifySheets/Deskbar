@@ -289,6 +289,13 @@ public static class ManagerSession
     //  * --allowedTools: only the shim's `task` verbs and its `report` (task c28ed674; two rules after one flag, which
     //    takes a list), by its FULL path with forward slashes. The short `deskbar.cmd`
     //    form matches but is not on Git Bash's PATH, and a `$APPDATA` spelling hits a permission prompt.
+    //  * a third --allowedTools rule, Read on Deskbar's task-images folder and nothing else (task d6317e51, the owner:
+    //    "i can't paste images in manager's chat"). A picture pasted on the manager's page is saved there and reaches the
+    //    manager as an image line with its full path (ManagerActions.Send expands it), so the manager can Read what the
+    //    user showed it, and task screenshots too. Read is therefore NOT in --disallowedTools: a deny rule beats every
+    //    allow rule, so a disallowed Read could never be scoped. Under dontAsk a Read of any other path has no allow rule
+    //    and is refused without a prompt (measured 2026-11-29 with `claude -p`: a picture inside the ruled folder read, a
+    //    text file beside it refused). The rule's path is PicturesRule's form, the one Claude Code matches on Windows.
     //  * --disallowedTools: no file, web, agent or timer tools; PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
     //    RemoteTrigger) and Workflow because nothing of the manager's runs on a timer or in the background; EnterWorktree
@@ -306,20 +313,37 @@ public static class ManagerSession
     // is the form ManagerActions.ShimCommand chose, so a path with a space arrives as its 8.3 short form, or quoted.
     // `firstMessage`: the first prompt; FirstMessage (the overview) unless the start came from a message the user wrote on
     // the manager's page (task 6c4c067f), which then is the first prompt, since the user asked something of their own.
-    public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string? firstMessage = null) =>
+    // `picturesDir`: the state folder's task-images folder (TaskImages.Folder), the one place the manager may Read.
+    public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string picturesDir, string? firstMessage = null) =>
     [
         "--bg", "--model", "fable", "-n", Name, "--remote-control", Name, "--strict-mcp-config",
         "--permission-mode", "dontAsk",
         "--append-system-prompt-file", briefingPath,
         "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)",
+        PicturesRule(picturesDir),
         "--disallowedTools", .. DisallowedTools,
         "--", firstMessage ?? FirstMessage
     ];
 
-    /// <summary>The tools the manager is started without (StartArguments has the reasons).</summary>
+    /// <summary>
+    /// The allow rule that lets the manager Read the pictures under <paramref name="picturesDir"/> and nothing else. Claude
+    /// Code matches a Windows path in its POSIX form, and an absolute rule path starts with "//": C:\a\b becomes
+    /// Read(//c/a/b/**), the drive letter lower case (the form the 2026-11-29 probe allowed). A path with no drive letter
+    /// keeps its own text with forward slashes after the "//".
+    /// </summary>
+    public static string PicturesRule(string picturesDir)
+    {
+        var path = picturesDir.Replace('\\', '/').TrimEnd('/');
+        var posix = path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0])
+            ? "/" + char.ToLowerInvariant(path[0]) + path[2..]
+            : "/" + path.TrimStart('/');
+        return $"Read(/{posix}/**)";
+    }
+
+    /// <summary>The tools the manager is started without (StartArguments has the reasons; Read is scoped instead).</summary>
     public static readonly IReadOnlyList<string> DisallowedTools =
     [
-        "Read", "Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
+        "Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
         "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger", "SendMessage",
     ];
 
@@ -348,8 +372,8 @@ public static class ManagerSession
         "You are the Deskbar manager. You coordinate the user's task board; you do not do the tasks.",
         $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable or $APPDATA: {shim}",
         "Allowed:",
-        $"- {shim} task overview : the whole board, once per question.",
-        $"- {shim} task show <id> : one task in full.",
+        // One line since task d6317e51, to make room for the pictures line under the 40 line cap.
+        $"- {shim} task overview : the whole board, once per question; {shim} task show <id> : one task in full.",
         $"- {shim} task comment <id> - : post a comment; the text goes on stdin.",
         // Task 61e4d143 (ManagerQuestion): the manager's one road to the user that does not wait for them to open it.
         $"- {shim} task ask - : your own question to the user, on stdin. It shows above every task's question; a new one replaces the last.",
@@ -389,7 +413,11 @@ public static class ManagerSession
         "  on stdin, in the user's words, then what you saw. It sends at once with a debug dump; a window on their screen shows the result.",
         // Task fcdf47f1: the two lines below were one pair before, joined to make room for the "current task" line under
         // the 40 line cap. The user's message carries OpenTaskLine when a task's page was open in the Inbox.
-        "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups, subagents, file reading or transcript reading.",
+        // Task d6317e51: the manager may Read pictures and nothing else (StartArguments' PicturesRule). A pasted picture
+        // reaches it as an image line with a full path (ManagerActions.Send); a task made from that message keeps the line
+        // in its description, so the task's session sees the screenshot too.
+        "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups, subagents or transcript reading.",
+        "A line ![image](<path>) is a picture the user pasted: Read it (you may Read pictures, nothing else); a task made from it keeps that line in its description.",
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
         "On a Deskbar wake:",
