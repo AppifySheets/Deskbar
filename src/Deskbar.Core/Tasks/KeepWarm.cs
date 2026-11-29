@@ -124,6 +124,14 @@ public static class KeepWarm
                     : Maybe<(DateTimeOffset At, bool Asked)>.None))
             .Where(item => item.Since.HasValue)
             .Select(item => new KeepWarmCandidate(item.Task.Id, item.Task.Title, item.Session, item.Since.Value.At, item.Since.Value.Asked))
+            // ONE CANDIDATE PER SESSION (review of the branch): a session that moved to another task can be the latest of
+            // two open tasks, and two candidates for it would send it two rounds and break the caller's lookup by session.
+            // The task it is on now wins (TaskBoard.TaskOf, else the one it joined last), as everywhere else a session's
+            // task is asked.
+            .GroupBy(candidate => candidate.Session.Id)
+            .Select(same => board.TaskOf(same.Key).Or(() => board.LastTaskOf(same.Key))
+                .Bind(own => same.TryFirst(candidate => candidate.TaskId == own.Id))
+                .GetValueOrDefault(same.First()))
             .ToList();
 
     /// <summary>

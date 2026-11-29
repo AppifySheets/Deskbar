@@ -88,6 +88,18 @@ public class KeepWarmTests
         Assert.Empty(KeepWarm.Candidates(new TaskBoard([cleared]), NoneHeld));
     }
 
+    // Review of the branch: a session that moved is the latest of two open tasks; one candidate, the task it is on now.
+    [Fact]
+    public void A_session_on_two_tasks_is_one_candidate_of_the_task_it_is_on()
+    {
+        var left = Asking(Now.AddHours(-2)) with { Sessions = [Session("s1", 600) with { Ended = Now.AddMinutes(-300) }] };
+        var now = Asking(Now.AddHours(-1)) with { Sessions = [Session("s1", 200)] };
+
+        var candidate = Assert.Single(KeepWarm.Candidates(new TaskBoard([left, now]), NoneHeld));
+
+        Assert.Equal(now.Id, candidate.TaskId);
+    }
+
     // --- warm or cold ---------------------------------------------------------------------------------------------
 
     [Fact]

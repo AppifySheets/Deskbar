@@ -152,7 +152,9 @@ public sealed partial class ClaudeSessions
     void Judged(IReadOnlyList<(KeepWarmCandidate Candidate, Result<KeepWarmPlan> Verdict)> verdicts)
     {
         keepWarmPlans = verdicts.Where(v => v.Verdict.IsSuccess).Select(v => v.Verdict.Value).ToList();
-        var said = verdicts.ToImmutableDictionary(v => v.Candidate.Session.Id, v => v.Verdict.IsSuccess ? "kept warm" : v.Verdict.Error);
+        // KeepWarm.Candidates gives one candidate per session; the first wins should that ever change, never a throw.
+        var said = verdicts.DistinctBy(v => v.Candidate.Session.Id)
+            .ToImmutableDictionary(v => v.Candidate.Session.Id, v => v.Verdict.IsSuccess ? "kept warm" : v.Verdict.Error);
         said.Where(pair => !keepWarmVerdicts.TryGetValue(pair.Key, out var before) || before != pair.Value).ToList()
             .ForEach(pair => trace?.Invoke($"claude sessions: keep-warm of {pair.Key}: {pair.Value}"));
         keepWarmVerdicts = said;
