@@ -2310,6 +2310,154 @@ public class ClaudeSessionsTests
         Assert.Equal(["--bg", "--resume", "s1", "hi"], ClaudeSessions.MessageArguments("s1", "hi", chrome: false));
     }
 
+    // Task 3cd6deba, the Compact button on a RUNNING idle session: stop it, read the list until it is gone, compact it in its
+    // folder, then resume it bare (no message, so no model call). The order matters: a compaction run against a session
+    // still listed would fork a copy, and a resume before the compaction would compact nothing.
+    [Fact]
+    public async Task Compact_on_a_running_session_stops_compacts_then_resumes_it_bare()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Dead("Running, compacted by the button");
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "running"));
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var answer = rig.Sessions!.CompactSession(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        var done = (await answer).Value;
+        Assert.True(done.Resumed);
+        Assert.Equal((300_000L, 20_000L), done.Sizes.Value);
+        var stop = Assert.Single(rig.Cli.Stops);
+        Assert.Equal(["stop", sessionId[..8]], stop.Arguments);
+        var compaction = Assert.Single(rig.Cli.Compactions);
+        Assert.Equal(["-p", "--resume", sessionId, "/compact", "--model", "sonnet"], compaction.Arguments);
+        Assert.Equal(@"E:\repos\Work", compaction.Folder);
+        var resume = Assert.Single(rig.Cli.Resumes);
+        Assert.Equal(["--bg", "--resume", sessionId], resume.Arguments);
+        // A fresh read first (it decides running or not), then stop, a read until it is gone, the compaction, a read until
+        // it is gone again, then the resume.
+        var calls = rig.Cli.Calls;
+        Assert.True(calls.IndexOf(stop) < calls.IndexOf(compaction) && calls.IndexOf(compaction) < calls.IndexOf(resume));
+        Assert.Contains(calls.Skip(calls.IndexOf(stop)).TakeWhile(c => c != compaction), c => c.Arguments is ["agents", "--json"]);
+        Assert.Contains(calls.Skip(calls.IndexOf(compaction)).TakeWhile(c => c != resume), c => c.Arguments is ["agents", "--json"]);
+        Assert.Contains(calls.Take(calls.IndexOf(stop)).Skip(1), c => c.Arguments is ["agents", "--json"]);
+    }
+
+    // A session that is working (busy, state working) is refused after the fresh read: nothing is stopped, compacted or
+    // resumed, and its turn is not lost.
+    [Fact]
+    public async Task Compact_on_a_working_session_is_refused_and_touches_nothing()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Dead("Working, compact refused");
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "running"));
+        rig.Cli.Busy.Add(sessionId);
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var answer = rig.Sessions!.CompactSession(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        Assert.True((await answer).IsFailure);
+        Assert.Empty(rig.Cli.Stops);
+        Assert.Empty(rig.Cli.Compactions);
+        Assert.Empty(rig.Cli.Resumes);
+    }
+
+    // An ENDED session is only compacted: nothing to stop, and it stays ended (no resume), costing nothing until a comment
+    // or a click resumes it small.
+    [Fact]
+    public async Task Compact_on_an_ended_session_runs_only_the_compaction()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Dead("Ended, compacted by the button");
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 150_000, 9_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var answer = rig.Sessions!.CompactSession(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        var done = (await answer).Value;
+        Assert.False(done.Resumed);
+        Assert.Equal((150_000L, 9_000L), done.Sizes.Value);
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Empty(rig.Cli.Stops);
+        Assert.Empty(rig.Cli.Resumes);
+    }
+
+    // A compaction that fails must still bring a running session back: it was stopped for it, and must not stay down.
+    [Fact]
+    public async Task A_failed_compact_on_a_running_session_still_resumes_it()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Dead("Running, compaction fails");
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "running"));
+        rig.Cli.Compact = (_, _) => Result.Failure<string>("claude exited with 1: boom");
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var answer = rig.Sessions!.CompactSession(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        Assert.True((await answer).IsFailure);
+        Assert.Single(rig.Cli.Resumes);
+    }
+
+    // Task 3cd6deba, the Clear button's stop: every listed session of the task is stopped, and the answer is success once
+    // each has left the list.
+    [Fact]
+    public async Task Stop_task_sessions_stops_every_listed_session_of_the_task()
+    {
+        using var rig = new Rig();
+        var (taskId, first) = rig.Dead("Two sessions");
+        var second = Guid.NewGuid().ToString();
+        Assert.True(rig.Tasks.Join(taskId, rig.Tasks.NewSession(second, @"E:\repos\Work")).IsSuccess);
+        rig.Cli.Listed.Add(new Row(first, @"E:\repos\Work", "one"));
+        rig.Cli.Listed.Add(new Row(second, @"E:\repos\Work", "two"));
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var answer = rig.Sessions!.StopTaskSessions(taskId);
+        rig.Run(Seconds(15));
+
+        Assert.True((await answer).IsSuccess);
+        Assert.Equal(new[] { first[..8], second[..8] }.Order(), rig.Cli.Stops.Select(c => c.Arguments[1]).Order());
+        Assert.Empty(rig.Cli.Listed);
+    }
+
+    // A session of the task that is working makes the whole stop refuse, so no session is stopped half way.
+    [Fact]
+    public async Task Stop_task_sessions_is_refused_while_one_is_working()
+    {
+        using var rig = new Rig();
+        var (taskId, first) = rig.Dead("One idle, one working");
+        var second = Guid.NewGuid().ToString();
+        Assert.True(rig.Tasks.Join(taskId, rig.Tasks.NewSession(second, @"E:\repos\Work")).IsSuccess);
+        rig.Cli.Listed.Add(new Row(first, @"E:\repos\Work", "one"));
+        rig.Cli.Listed.Add(new Row(second, @"E:\repos\Work", "two"));
+        rig.Cli.Busy.Add(second);
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var answer = rig.Sessions!.StopTaskSessions(taskId);
+        rig.Run(Seconds(15));
+
+        Assert.True((await answer).IsFailure);
+        Assert.Empty(rig.Cli.Stops);
+        Assert.Equal(2, rig.Cli.Listed.Count);
+    }
+
     static string Release(DateTimeOffset at) =>
         "{\"type\":\"user\",\"isMeta\":true,\"usageLimitNote\":\"release\",\"timestamp\":\"" + at.ToString("O")
         + "\",\"message\":{\"role\":\"user\",\"content\":\"[Earlier usage-limit notes no longer apply.]\"}}";

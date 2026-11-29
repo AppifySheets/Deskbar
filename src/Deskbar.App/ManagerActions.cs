@@ -142,6 +142,10 @@ public sealed class ManagerActions : IDisposable
     DateTimeOffset nextCompactCheck = DateTimeOffset.MinValue;
     readonly SerialDisposable compactingDown = new();
 
+    // The page's Clear (task 3cd6deba): holds `pending` from the click until the new manager is listed or the start failed.
+    bool clearing;
+    readonly SerialDisposable clearingDown = new();
+
     /// <summary>How often a tick looks at whether the manager is worth compacting.</summary>
     public static readonly TimeSpan CompactCheckEvery = TimeSpan.FromMinutes(5);
 
@@ -208,7 +212,7 @@ public sealed class ManagerActions : IDisposable
         {
             // A wake is being delivered: the click runs right after it, so it never resumes the manager alongside it. A
             // terminal asked for wins over a page-only open asked for in the same wait.
-            if (waking || delivering || compacting || attach && !openingAttaches)
+            if (waking || delivering || compacting || clearing || attach && !openingAttaches)
             {
                 openAfterWake = true;
                 openAfterWakeAttaches |= attach;
@@ -409,24 +413,26 @@ public sealed class ManagerActions : IDisposable
     // with the day of the click, so the next click that day attaches or resumes it rather than starting another.
     // `firstMessage`: a page message that made the start (task 6c4c067f), its first prompt in place of the overview.
     // The page messages of a record of the SAME day are carried onto the new one (its manager's transcript was gone, so a
-    // new one started): the user's side of the day's chat stays on the page.
-    IObservable<Result<ClaudeAgent>> Started(DateOnly day, string? firstMessage = null) =>
+    // new one started): the user's side of the day's chat stays on the page. Not after the page's Clear (keepMessages
+    // false, task 3cd6deba): a cleared manager starts with an empty chat.
+    IObservable<Result<ClaudeAgent>> Started(DateOnly day, string? firstMessage = null, bool keepMessages = true) =>
         Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, PicturesDir, firstMessage), folder))
             // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
             .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
             {
-                Messages = manager.State.Manager is { } before && before.Day == day ? before.Messages : null,
+                Messages = keepMessages && manager.State.Manager is { } before && before.Day == day ? before.Messages : null,
             }))));
 
     // Yesterday's idle manager is stopped before today's starts, so two managers never run side by side. `claude stop`
     // returns once the process is gone (measured). A stop that fails (the session ended in the second since the list was
     // read, say) does not hold today's manager back; it is traced. A fault the CLI did not turn into a Result is such a
     // failure too, not the end of the click.
-    IObservable<Unit> StopFirst(Maybe<ClaudeAgent> stale) =>
+    // `which` names it in the trace: yesterday's for a new day's start, today's for the page's Clear (task 3cd6deba).
+    IObservable<Unit> StopFirst(Maybe<ClaudeAgent> stale, string which = "yesterday's") =>
         stale.HasValue
             ? OnScheduler(() => sessions.StopNow(ShortIdOf(stale.Value)))
                 .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
-                .Do(stopped => stopped.TapError(e => trace?.Invoke($"manager: yesterday's {stale.Value.SessionId} not stopped: {e}")))
+                .Do(stopped => stopped.TapError(e => trace?.Invoke($"manager: {which} {stale.Value.SessionId} not stopped: {e}")))
                 .Select(_ => Unit.Default)
             : Observable.Return(Unit.Default);
 
@@ -548,8 +554,107 @@ public sealed class ManagerActions : IDisposable
                             s => $"manager: compacted {record.SessionId}, {s.Before} to {s.After} tokens",
                             () => $"manager: compaction of {record.SessionId} wrote no boundary"),
                         error => $"manager: compaction of {record.SessionId} failed: {error}")))
-                    .SelectMany(compacted => running ? Restored(record.SessionId) : Observable.Return(Result.Success())));
+                    // The compaction's own outcome is kept beside the restore's (task 3cd6deba): the page's Compact button
+                    // tells the user when it failed, where the cold compaction only traced it.
+                    .SelectMany(compacted => (running ? Restored(record.SessionId) : Observable.Return(Result.Success()))
+                        .Select(restored => Result.Combine(
+                            compacted.IsSuccess ? Result.Success() : Result.Failure($"the compaction failed: {compacted.Error}"), restored))));
     }
+
+    // --- the page's Compact and Clear buttons (task 3cd6deba) --------------------------------------------------------
+    //
+    // THE OWNER: "add the clear and compact buttons to the sessions, including the manager". The manager's page has the
+    // two buttons a task's session line has (ClaudeTaskActions.CompactSession and ClearSession), done the manager's way:
+    //
+    //   Compact  today's manager compacted NOW, whatever its size or cache: the cold compaction's own steps (Compacted:
+    //            a fresh list, stop if it runs, waiter retired, `claude -p --resume <id> /compact --model sonnet`, a bare
+    //            resume once the list lets go), without its rule (ManagerCompaction.Plan), since the user asked. Refused
+    //            while the manager is in a turn (Compacted refuses a busy row), and when no manager runs today.
+    //   Clear    a NEW manager for today in place of the old one: every manager session listed in its folder stopped
+    //            (busy or not: with no Stop button on the manager, Clear is also the way out of a runaway turn), the old
+    //            one's waiter retired, and the start the first click of a day makes (Started), whose first turn reads the
+    //            board afresh. Today's page messages are NOT carried onto the new record, unlike a start that replaces a
+    //            lost transcript: a cleared manager starts with an empty chat, as /clear leaves an empty screen.
+    //
+    // Both hold `pending` like a wake, so a click, a wake or a page message that comes meanwhile waits and runs after
+    // (Settled). A failure is told as the manager's other failures are (Failed: a message, since it has no thread).
+
+    /// <summary>The manager page's Compact (see above). Answers at once; a failure later is told.</summary>
+    public Result Compact()
+    {
+        if (!manager.State.ClaudeTasksInEffect) return Result.Failure(ClaudeTaskActions.FeatureOff);
+        if (pending) return Result.Failure(ManagerOccupied);
+        if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("No manager runs today, so there is nothing to compact.");
+        var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        if (!sessions.TranscriptExists(session)) return Result.Failure("Today's manager has no conversation left to compact.");
+        // The stop would close its terminal window and nothing opens it again (review of this change); the cold compaction
+        // leaves an open window alone for the same reason (ManagerCompaction.Plan).
+        if (manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title)))
+            return Result.Failure("The manager's window is open, and compacting would close it: close the window first, or type /compact in it.");
+        // The cold compaction's "tried" key for this last call, so its own check does not compact the same call again.
+        var key = ResumeCompaction.LastCall(sessions.TranscriptTail(session))
+            .Map(call => ManagerCompaction.KeyOf(record.SessionId, call))
+            .GetValueOrDefault($"{record.SessionId}@button");
+        pending = compacting = true;
+        trace?.Invoke($"manager: compacting {record.SessionId}, the page's Compact button");
+        compactingDown.Disposable = OnScheduler(sessions.ListNow)
+            .SelectMany(fresh => fresh.IsFailure
+                ? Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read: {fresh.Error}"))
+                : Compacted(record, session, key, fresh.Value))
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
+            .Subscribe(done =>
+            {
+                pending = compacting = false;
+                done.TapError(e => actions.Tell($"Deskbar could not compact the manager: {e}."));
+                Settled();
+            });
+        return Result.Success();
+    }
+
+    /// <summary>The manager page's Clear (see above). Answers at once; a failure later is told.</summary>
+    public Result Clear()
+    {
+        if (!manager.State.ClaudeTasksInEffect) return Result.Failure(ClaudeTaskActions.FeatureOff);
+        if (pending) return Result.Failure(ManagerOccupied);
+        pending = clearing = true;
+        var day = today();
+        var old = manager.State.Manager?.SessionId;
+        trace?.Invoke($"manager: clearing {old ?? "(none)"}, the page's Clear button");
+        clearingDown.Disposable = OnScheduler(sessions.ListNow)
+            .SelectMany(listed => listed.Match(
+                list => Cleared(list.Where(agent => agent.SessionId == old || ManagerSession.IsManager(agent.Folder, folder, longPath)).ToList(), old, day),
+                error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read, so the manager was not cleared:\n\n{error}"))))
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
+            .Subscribe(done =>
+            {
+                pending = clearing = false;
+                done.TapError(Failed);
+                Settled();
+            });
+        return Result.Success();
+    }
+
+    // Clear's steps on a fresh list: the listed managers (`olds`) stopped, then every one of them gone from a fresh list
+    // before the new one starts (review of this change). StopFirst only traces a stop that failed, and an old manager left
+    // running would never be stopped by anything once the record points at the new one, so the Clear fails instead. With
+    // none listed, the new one starts at once.
+    IObservable<Result> Cleared(IReadOnlyList<ClaudeAgent> olds, string? old, DateOnly day) =>
+        olds.Select(agent => StopFirst(Maybe.From(agent), "today's"))
+            .Concat()
+            .DefaultIfEmpty(Unit.Default)
+            .LastAsync()
+            .SelectMany(_ => olds.Select(agent => Gone(agent.SessionId, RestoreChecks)).Concat().All(gone => gone))
+            .SelectMany(allGone => !allGone
+                ? Observable.Return(Result.Failure("The old manager is still running after its stop, so no new one was started. Try again in a moment."))
+                : Observable.Defer(() =>
+                    {
+                        if (old is not null) inbox?.Retire(old);
+                        return Started(day, keepMessages: false);
+                    })
+                    .Select(found => found.IsSuccess ? Result.Success() : Result.Failure(found.Error)));
+
+    /// <summary>The refusal of Compact and Clear while a click, a wake, a message or a compaction holds the manager.</summary>
+    internal const string ManagerOccupied = "The manager is busy with another step right now (a wake, a message or a compaction). Try again in a moment.";
 
     // The manager running again after its compaction (step 6): a bare resume, no turn.
     //
@@ -704,6 +809,7 @@ public sealed class ManagerActions : IDisposable
     {
         sending.Dispose();
         compactingDown.Dispose();
+        clearingDown.Dispose();
         ticks.Dispose();
         opening.Dispose();
         wakingUp.Dispose();

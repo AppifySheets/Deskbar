@@ -103,7 +103,8 @@ public partial class TasksBoardTests
         Func<Result<WindowShot.Shot>>? shootWindow = null,
         Func<string, Maybe<TaskItem>, Result>? sendToManager = null, Func<Result>? openManagerTerminal = null,
         Func<ChatSource>? managerChat = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
-        Func<Maybe<ClaudeSlots>>? claudeSlots = null)
+        Func<Maybe<ClaudeSlots>>? claudeSlots = null, Func<TaskItem, string, Result>? compactSession = null,
+        Func<TaskItem, string, Result>? clearSession = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -137,7 +138,7 @@ public partial class TasksBoardTests
             sessionsOf: sessionsOf, startClaude: startClaude, openSession: openSession, sessionsChanged: sessionsChanged,
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, shootWindow: shootWindow,
-            enterStartsClaude: enterStartsClaude, claudeSlots: claudeSlots)
+            enterStartsClaude: enterStartsClaude, claudeSlots: claudeSlots, compactSession: compactSession, clearSession: clearSession)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
@@ -5431,6 +5432,68 @@ public partial class TasksBoardTests
         changed.OnNext(System.Reactive.Unit.Default);
         var redrawn = Inside(t.Window).OfType<DockPanel>().First(d => "session-line".Equals(d.Tag));
         Assert.Contains(Inside(redrawn).OfType<TextBlock>(), b => b.Text.EndsWith("· ended", StringComparison.Ordinal));
+    });
+
+    // Task 3cd6deba: an idle or ended session line has Compact and Clear buttons (named by the session's short id) that call
+    // the board's commands with the task and the session; a working session has neither (its turn would be lost), and
+    // with the commands not wired (the tests' default, a copy without them) no line has them.
+    [Fact]
+    public void Session_lines_show_Compact_and_Clear_only_when_idle_or_ended_and_wired() => StaThread.Run(() =>
+    {
+        var compacted = new List<(Guid Task, string Session)>();
+        var cleared = new List<(Guid Task, string Session)>();
+        var states = new Dictionary<string, SessionState> { ["aaaaaaaa-1"] = SessionState.Working, ["bbbbbbbb-2"] = SessionState.Ended, ["cccccccc-3"] = SessionState.Idle };
+        using var t = Build(
+            sessionsOf: task => TaskViews.SessionList(task, Maybe<IReadOnlyCollection<ClaudeAgent>>.None, _ => true)
+                .Select(v => v with { State = states[v.Id] }).ToList(),
+            openSession: (_, _) => Result.Success(),
+            compactSession: (task, session) =>
+            {
+                compacted.Add((task.Id, session));
+                return Result.Success();
+            },
+            clearSession: (task, session) =>
+            {
+                cleared.Add((task.Id, session));
+                return Result.Success();
+            });
+        var id = t.Tasks.Create("Fix the bar", t.Gepha, new TaskSession("aaaaaaaa-1", @"C:\repos\Deskbar", Start, Maybe<DateTimeOffset>.None)).Value.Id;
+        t.Tasks.Join(id, new TaskSession("bbbbbbbb-2", @"C:\repos\Deskbar", Start.AddMinutes(5), Maybe<DateTimeOffset>.None));
+        t.Tasks.Join(id, new TaskSession("cccccccc-3", @"C:\repos\Deskbar", Start.AddMinutes(10), Maybe<DateTimeOffset>.None));
+        t.Controller.Show();
+        t.Controller.ToggleThread(id);
+
+        var lines = Inside(t.Window).OfType<DockPanel>().Where(d => "session-line".Equals(d.Tag)).ToList();
+        // Newest first: idle, ended, working. Compact is on every idle or ended line; Clear only on the NEWEST session
+        // (it starts a fresh one beside it, so it belongs to the task's latest), and neither on the working one.
+        Assert.True(HasButton(lines[0], "Compact session cccccccc"));
+        Assert.True(HasButton(lines[0], "Clear session cccccccc"));
+        Assert.True(HasButton(lines[1], "Compact session bbbbbbbb"));
+        Assert.False(HasButton(lines[1], "Clear session bbbbbbbb"));
+        Assert.False(HasButton(lines[2], "Compact session aaaaaaaa"));
+        Assert.False(HasButton(lines[2], "Clear session aaaaaaaa"));
+
+        Click(ButtonNamed(lines[1], "Compact session bbbbbbbb"));
+        Click(ButtonNamed(lines[0], "Clear session cccccccc"));
+        Assert.Equal([(id, "bbbbbbbb-2")], compacted);
+        Assert.Equal([(id, "cccccccc-3")], cleared);
+    });
+
+    // Without the commands wired, an idle session line shows neither button.
+    [Fact]
+    public void Session_lines_have_no_Compact_or_Clear_when_not_wired() => StaThread.Run(() =>
+    {
+        using var t = Build(
+            sessionsOf: task => TaskViews.SessionList(task, Maybe<IReadOnlyCollection<ClaudeAgent>>.None, _ => true)
+                .Select(v => v with { State = SessionState.Idle }).ToList(),
+            openSession: (_, _) => Result.Success());
+        var id = t.Tasks.Create("Fix the bar", t.Gepha, new TaskSession("aaaaaaaa-1", @"C:\repos\Deskbar", Start, Maybe<DateTimeOffset>.None)).Value.Id;
+        t.Controller.Show();
+        t.Controller.ToggleThread(id);
+
+        var line = Inside(t.Window).OfType<DockPanel>().Single(d => "session-line".Equals(d.Tag));
+        Assert.False(HasButtonNamed(line, "Compact session aaaaaaaa"));
+        Assert.False(HasButtonNamed(line, "Clear session aaaaaaaa"));
     });
 
     // Task 1c17b7d6 (Petre: "open a window, open claude and add subtasks to be buttons at the top"): an open thread starts

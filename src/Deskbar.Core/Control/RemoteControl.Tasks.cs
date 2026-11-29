@@ -273,6 +273,13 @@ public sealed partial class RemoteControl
             // The bar's Manager button's twin (manager session design, "The button"): the App's one Manager command,
             // which answers at once; the window comes once today's manager is attached, started or resumed.
             ["manager"] => WithSessions(c => Reply(c.Manager(), () => new { opening = true })),
+            // The manager page's Compact and Clear (task 3cd6deba): /compact on today's manager, or a new manager in its
+            // place. Both answer at once; a later failure is told in a message, as the page's buttons do.
+            ["manager", "compact"] => WithSessions(c => Reply(c.CompactManager(), () => new { compacting = true })),
+            ["manager", "clear"] => WithSessions(c => Reply(c.ClearManager(), () => new { clearing = true })),
+            // A session line's Compact and Clear (task 3cd6deba), named by the session's full or short id as open-session.
+            ["compact-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.CompactSession)),
+            ["clear-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.ClearSession)),
             _ => ControlReply.Fail($"Wrong arguments for task.\n{TaskUsage()}"),
         };
     }
@@ -791,11 +798,16 @@ public sealed partial class RemoteControl
     // The session by its full id or any unique start of it (its eight-character short id is what `claude agents`
     // shows), among the task's own sessions only.
     ControlReply TaskOpenSession(TaskService service, TaskSessionCommands commands, string id, string session) =>
+        TaskSessionStep(service, id, session, commands.OpenSession);
+
+    // One of the task's sessions, named by its full id or a prefix of it (the short id), handed to `step` with the task:
+    // open-session, compact-session and clear-session (task 3cd6deba).
+    ControlReply TaskSessionStep(TaskService service, string id, string session, Func<TaskItem, string, Result> step) =>
         TaskChange(service, id, task => task.Sessions
             .Where(s => s.Id.StartsWith(session.Trim(), StringComparison.OrdinalIgnoreCase))
             .ToList() switch
             {
-                [var one] when session.Trim().Length > 0 => commands.OpenSession(task, one.Id),
+                [var one] when session.Trim().Length > 0 => step(task, one.Id),
                 [] or [_] => Result.Failure($"The task has no session {session}"),
                 _ => Result.Failure($"{session} names several of the task's sessions; give more of its id"),
             });
@@ -847,6 +859,24 @@ public sealed record TaskSessionCommands(
     /// property for the same reason as Transcript; the default refuses.
     /// </summary>
     public Func<Result> Manager { get; init; } = () => Result.Failure("The manager is not available");
+
+    /// <summary>`task manager compact` (task 3cd6deba), the manager page's Compact (ManagerActions.Compact). The default refuses.</summary>
+    public Func<Result> CompactManager { get; init; } = () => Result.Failure("The manager is not available");
+
+    /// <summary>`task manager clear` (task 3cd6deba), the manager page's Clear (ManagerActions.Clear). The default refuses.</summary>
+    public Func<Result> ClearManager { get; init; } = () => Result.Failure("The manager is not available");
+
+    /// <summary>
+    /// `task compact-session &lt;id&gt; &lt;session&gt;` (task 3cd6deba), a session line's Compact
+    /// (ClaudeTaskActions.CompactSession): /compact on that session. The default refuses.
+    /// </summary>
+    public Func<TaskItem, string, Result> CompactSession { get; init; } = (_, _) => Result.Failure("Claude sessions cannot be compacted in this copy of Deskbar");
+
+    /// <summary>
+    /// `task clear-session &lt;id&gt; &lt;session&gt;` (task 3cd6deba), a session line's Clear
+    /// (ClaudeTaskActions.ClearSession): a fresh session on the task in that session's folder. The default refuses.
+    /// </summary>
+    public Func<TaskItem, string, Result> ClearSession { get; init; } = (_, _) => Result.Failure("Claude sessions cannot be cleared in this copy of Deskbar");
 
     /// <summary>
     /// `task close <id> --stop-claude` (task 37cd7081): closes a task Claude is still working on and stops its background

@@ -145,6 +145,10 @@ public sealed partial class TasksBoard : IDisposable
     // .CanStopTurn and .StopTurn). None (the tests): no Stop button anywhere.
     readonly Func<TaskItem, bool> stopsClaude;
     readonly Func<TaskItem, Result>? stopClaude;
+    // A session line's Compact and Clear (task 3cd6deba): the App's ClaudeTaskActions.CompactSession and ClearSession,
+    // given the task and the session's id. None (the tests): no Compact or Clear buttons.
+    readonly Func<TaskItem, string, Result>? compactSession;
+    readonly Func<TaskItem, string, Result>? clearSession;
     readonly IDisposable subscriptions;
 
     // The lines closed in this window and still in their undo window: the status each had, and its timer.
@@ -225,6 +229,12 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>The manager's transcript for its page: today's stored manager, its folder, running or not. UI thread, cheap.</summary>
     internal Func<ChatSource>? ManagerChat { get; init; }
 
+    /// <summary>The manager page's Compact (task 3cd6deba, ManagerActions.Compact). None: no Compact button on the page.</summary>
+    internal Func<Result>? CompactManager { get; init; }
+
+    /// <summary>The manager page's Clear (task 3cd6deba, ManagerActions.Clear). None: no Clear button on the page.</summary>
+    internal Func<Result>? ClearManager { get; init; }
+
     /// <summary>
     /// What finally opens a link once OpenLink has gone to the task's workspace: MarkdownBlocks.Open, the default browser
     /// for a web address and FileLink's plan for a file. The tests replace it, so a run never starts a browser.
@@ -291,8 +301,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
         Func<Maybe<ClaudeSlots>>? claudeSlots = null,
-        Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null)
+        Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
+        Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null)
     {
+        this.compactSession = compactSession;
+        this.clearSession = clearSession;
         this.claudeSlots = claudeSlots ?? (() => Maybe<ClaudeSlots>.None);
         this.stopClaude = stopClaude;
         this.stopsClaude = stopClaude is null ? _ => false : stopsClaude ?? (_ => true);
@@ -389,6 +402,14 @@ public sealed partial class TasksBoard : IDisposable
             StopClaudeAndClose = id => Close(id, stopClaude: true),
             CloseAnyway = id => Close(id, anyway: true),
             OpenSession = openSession is null ? null : (id, session) => OpenSession(id, session),
+            // A session line's Compact and Clear (task 3cd6deba): a refusal (Claude working, a terminal session) shows on
+            // the task's line; how it went lands in the thread.
+            CompactSession = compactSession is null ? null : (id, session) => SessionStep(id, session, compactSession),
+            ClearSession = clearSession is null ? null : (id, session) => SessionStep(id, session, clearSession),
+            // The manager page's Compact and Clear (task 3cd6deba), read when pressed, as OpenManagerTerminal is, since the
+            // App sets them after this constructor. A refusal shows on the page.
+            CompactManager = () => ReportManager(CompactManager?.Invoke() ?? Result.Failure("The manager is not available.")),
+            ClearManager = () => ReportManager(ClearManager?.Invoke() ?? Result.Failure("The manager is not available.")),
             // The transcript the task's Inbox page reads Claude's messages and steps from (TasksWindow.Transcript.cs).
             TranscriptOf = transcriptOf is null ? null : ChatSourceOf,
             SubtaskParent = id => tasks.Board.SubtaskParentFor(id)
@@ -1132,6 +1153,11 @@ public sealed partial class TasksBoard : IDisposable
         selection.Select(id);
         return Report(openSession(task.Value, sessionId), id);
     }
+
+    // A session line's Compact or Clear (task 3cd6deba): the task as the board has it now, the step, a refusal reported
+    // on the task's line. The task is not picked: the button sits inside its open thread, which is picked already.
+    Result SessionStep(Guid id, string sessionId, Func<TaskItem, string, Result> step) =>
+        Report(tasks.Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task with id {id}").Bind(task => step(task, sessionId)), id);
 
     /// <summary>
     /// Closes the task at once, keeping its line in place with Undo for the undo window (see the header). A task Claude is
@@ -2491,6 +2517,18 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>A session's Open in the thread (Task 9): the task's id and the session's. None, no Open buttons.</summary>
     public Action<Guid, string>? OpenSession { get; init; }
+
+    /// <summary>A session line's Compact (task 3cd6deba): the task's id and the session's. None, no Compact buttons.</summary>
+    public Action<Guid, string>? CompactSession { get; init; }
+
+    /// <summary>A session line's Clear (task 3cd6deba): the task's id and the session's. None, no Clear buttons.</summary>
+    public Action<Guid, string>? ClearSession { get; init; }
+
+    /// <summary>The manager page's Compact (task 3cd6deba). None, no Compact button on the page.</summary>
+    public Action? CompactManager { get; init; }
+
+    /// <summary>The manager page's Clear (task 3cd6deba). None, no Clear button on the page.</summary>
+    public Action? ClearManager { get; init; }
 
     /// <summary>
     /// The transcript a task's Inbox page follows for Claude's messages and steps (ClaudeChatSource.Choose over the task's

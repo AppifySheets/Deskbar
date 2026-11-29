@@ -2392,7 +2392,9 @@ public partial class TasksWindow : Window
         // more, each line keeps its Open, since Open Claude goes to one of them only (TaskViews.SessionToGoTo: live first,
         // then the newest), and that one may be an expired session with nothing to open (review of this change).
         var onlySession = hasOpenClaude && row.SessionList.Count == 1;
-        row.SessionList.ToList().ForEach(session => panel.Children.Add(SessionLine(row.Id, session, withOpen: !onlySession)));
+        // Clear acts on the whole task (ClaudeTaskActions.ClearSession), so only its newest session's line offers it.
+        var newest = NewestSession(row.SessionList);
+        row.SessionList.ToList().ForEach(session => panel.Children.Add(SessionLine(row.Id, session, withOpen: !onlySession, clears: session.Id == newest)));
         // SUBTASKS IN THE THREAD (follow-up: Petre's screenshot of an open parent that said "2 subtasks" and showed none).
         // Each is a full line (task 249a1e8a, Line with inThreadOf) whose click opens or folds that subtask's own thread
         // right under it, in place (task 0eb943d8). One with a line of its own elsewhere in the view keeps the short
@@ -2735,7 +2737,7 @@ public partial class TasksWindow : Window
     // One session of the thread (Task 9, the spec's "Task history"): its short id, when it joined and where it stands,
     // and Open, which does what going to that session does. An expired one has nothing left to open, so no button. Nor
     // has a line whose Open would repeat the Open Claude at the thread's top (withOpen false, task 1c17b7d6; see Thread).
-    UIElement SessionLine(Guid taskId, SessionView session, bool withOpen = true)
+    UIElement SessionLine(Guid taskId, SessionView session, bool withOpen = true, bool clears = true)
     {
         var shortId = session.Id[..Math.Min(8, session.Id.Length)];
         var line = new DockPanel { Tag = "session-line", Margin = new Thickness(0, 0, 0, 4), LastChildFill = true };
@@ -2746,6 +2748,20 @@ public partial class TasksWindow : Window
             DockPanel.SetDock(button, Dock.Right);
             line.Children.Add(button);
         }
+        // CLEAR AND COMPACT (task 3cd6deba; the owner: "add the clear and compact buttons to the sessions, including the
+        // manager"): Claude Code's /clear and /compact for a session nobody can type into, left of Open (docked right, so
+        // added after it). Only on a session that is idle or ended: a working one would lose its turn (Stop first), an
+        // expired one has nothing left. What each does, and its refusals (a VS Code or terminal session), is
+        // ClaudeTaskActions' (CompactSession, ClearSession); the outcome lands in this thread. Clear only on the task's
+        // newest session (`clears`): it stops every session of the task and starts one fresh one, so it is the task's
+        // button, and offering it on an old line beside a newer one would read as clearing only that old one.
+        if (session.State is SessionState.Idle or SessionState.Ended)
+        {
+            if (clears && Actions?.ClearSession is { } clear)
+                AddRight(line, Small(ClearSessionText, $"{ClearSessionText} session {shortId}", () => clear(taskId, session.Id), ClearSessionTip));
+            if (Actions?.CompactSession is { } compact)
+                AddRight(line, Small(CompactSessionText, $"{CompactSessionText} session {shortId}", () => compact(taskId, session.Id), CompactSessionTip));
+        }
         line.Children.Add(new TextBlock
         {
             Text = $"Session {shortId} · joined {When(session.Joined)} · {StateWords(session.State)}",
@@ -2755,6 +2771,28 @@ public partial class TasksWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         });
         return line;
+    }
+
+    /// <summary>The words of a session line's Compact button and the manager page's (task 3cd6deba).</summary>
+    internal const string CompactSessionText = "Compact";
+
+    /// <summary>The words of a session line's Clear button and the manager page's (task 3cd6deba).</summary>
+    internal const string ClearSessionText = "Clear";
+
+    internal const string CompactSessionTip =
+        "Compact: summarise this session's conversation and go on from the summary, as /compact does, so its next turn reads far fewer tokens. A job it still runs, such as a watch, ends with it";
+
+    internal const string ClearSessionTip =
+        "Clear: start a fresh session on this task, briefed with the task, as /clear does. The task's running sessions are stopped first and stay in the list, so they can still be opened";
+
+    /// <summary>The id of the session that joined last, the one a session line's Clear is offered on; none without sessions.</summary>
+    internal static string? NewestSession(IReadOnlyList<SessionView> sessions) => sessions.MaxBy(s => s.Joined)?.Id;
+
+    // One button docked at the right of a session line; its own padding spaces it from the next, as Open's does.
+    static void AddRight(DockPanel line, Button button)
+    {
+        DockPanel.SetDock(button, Dock.Right);
+        line.Children.Add(button);
     }
 
     // Today as "11:42", another day as "22 Nov 11:42", the way a comment's time reads.

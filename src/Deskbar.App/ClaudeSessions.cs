@@ -818,6 +818,189 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToTask();
     }
 
+    /// <summary>
+    /// THE COMPACT BUTTON (task 3cd6deba; the owner: "add the clear and compact buttons to the sessions, including the
+    /// manager"). Does what typing /compact in the session's own terminal does: the conversation is summarised and the
+    /// session goes on from the summary, under the same id. Called on the UI thread; the returned task completes there,
+    /// with the sizes before and after (none when Claude Code wrote no boundary: nothing to compact), or the reason.
+    ///
+    /// A background session cannot be typed into (StopTurn has the measurement), so it is done with the two commands the
+    /// keeper's compaction already uses (task c14566d4, ResumeCompaction):
+    ///   1. A FRESH LIST, never the poll's (review of this change: a poll can be fifteen seconds old, and a `-p` run against
+    ///      a session that is listed starts a forked copy, the manager's probe notes). Listed in a VS Code or terminal
+    ///      window, or in a turn (ClaudeAgent.TurnOver false), or a list that cannot be read: refused, nothing done.
+    ///   2. RUNNING (listed, in the background, its turn over): `claude stop`, then fresh lists until it no longer shows
+    ///      the session (Gone, RestoreChecks reads). Still listed: nothing is compacted and nothing resumed, the session
+    ///      is evidently still there. A background job of its own (a watch, a build) ends with the stop.
+    ///   3. Its comment waiter retired, as before every resume: the compaction takes no turn, so no Stop hook registers a
+    ///      new one, and the next comment takes the stop-and-resume road (CommentWake.PlanFor).
+    ///   4. `claude -p --resume &lt;id&gt; /compact --model sonnet` in the session's folder, the boundary read back.
+    ///   5. RUNNING before: once a fresh list no longer shows it (the `-p` run can linger a moment, or someone opened the
+    ///      session by hand meanwhile, and then it is left as it is), the bare `claude --bg --resume &lt;id&gt;`, no message
+    ///      and no model call, so it is idle again with every option it was started with, as the Stop button leaves it. A
+    ///      Deskbar window attached to it, which the stop closed, opens again once it is listed (the reopen bookkeeping,
+    ///      as after StopTurn). An ENDED session stays ended: it costs nothing as it is, and the next comment or click
+    ///      resumes it from the summary.
+    ///
+    /// From the click until the answer EVERY session of the task is held as "being woken" (wakingNow), so the keeper, a
+    /// comment's wake, a click and the Stop button all leave them alone, as they do for StopTurn. The task's other
+    /// sessions are held too because the keeper resumes a task's latest session whenever none of its sessions is listed,
+    /// which is the case while this one is stopped (review of this change). Refused while a resume of it is in flight or
+    /// within the grace after one, which may not be in any list yet.
+    /// </summary>
+    public Task<Result<SessionCompaction>> CompactSession(Guid taskId, TaskSession session)
+    {
+        if (Waking(session.Id) || AnsweredWithinGrace(session.Id))
+            return Task.FromResult(Result.Failure<SessionCompaction>("Deskbar is resuming this session right now, or did a moment ago. Try again in a minute."));
+        var held = Hold(taskId, session.Id);
+        var at = scheduler.Now;
+        // Counted as running for the cap until the list shows it again (ClaudeRunning), as every wake is.
+        Woke(session.Id);
+        // Asked now, on the UI thread before a stop closes it (as StopTurn does); used only when it was running.
+        var hadWindow = WindowOpenOn(taskId);
+        Say(taskId, $"Compacting session {session.Id[..Math.Min(8, session.Id.Length)]}'s conversation, as /compact does. It takes from twenty seconds to a few minutes.");
+        trace?.Invoke($"claude sessions: compacting {session.Id} for task {taskId}, the Compact button");
+        return OffThread(async () =>
+            {
+                var listed = (await cli.Run(AgentsArguments, null, ReadTimeout)).Bind(ClaudeAgents.Parse);
+                if (listed.IsFailure) return Refused($"Claude Code's list of sessions could not be read: {listed.Error}");
+                var row = listed.Value.TryFirst(agent => agent.SessionId == session.Id);
+                if (row.HasValue && !row.Value.Background) return Refused("this session runs in a VS Code or terminal window: type /compact there");
+                if (row.HasValue && !row.Value.TurnOver) return Refused("Claude is working in this session: press Stop first, or wait for its turn to end");
+                var running = row.HasValue;
+                if (running)
+                {
+                    var stopped = await cli.Run(["stop", row.Value.ShortId.GetValueOrDefault(session.Id[..Math.Min(8, session.Id.Length)])], null, LaunchTimeout);
+                    if (stopped.IsFailure) return Refused($"the session could not be stopped first: {stopped.Error}");
+                    if (!await Gone(session.Id, RestoreChecks))
+                        return Refused("the session was still listed after its stop, so it was neither compacted nor resumed (a run against it would fork a copy)");
+                }
+                retireWaiter(session.Id);
+                var ran = await cli.Run(ResumeCompaction.Arguments(session.Id), session.Folder, ResumeCompaction.Timeout);
+                var compacted = ran.Map(_ => TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at)));
+                // Whether the compaction worked or not, a session that was running must run again (step 5), but only once
+                // no list shows it; still listed, it runs already (opened by hand), and a resume would fork it.
+                var resume = running && await Gone(session.Id, RestoreChecks)
+                    ? Maybe.From(await cli.Run(["--bg", "--resume", session.Id], session.Folder, LaunchTimeout))
+                    : Maybe<Result<string>>.None;
+                return (Compacted: compacted, Running: running, Resume: resume);
+            })
+            // A fault the CLI did not turn into a Result is a failure like any other, never a dispatcher crash.
+            .Catch((Exception e) => Observable.Return(Refused(e.Message)))
+            .Select(answer =>
+            {
+                wakingNow = wakingNow.Except(held);
+                var now = scheduler.Now;
+                trace?.Invoke($"claude sessions: {session.Id} " + answer.Compacted.Match(
+                    sizes => sizes.Match(s => $"compacted by the button, {s.Item1} to {s.Item2} tokens", () => "compaction by the button wrote no boundary"),
+                    error => $"not compacted by the button: {error}"));
+                if (answer.Resume.HasValue)
+                {
+                    // Resumed by Deskbar: counted as a resume for the loop guard, and left alone for the grace (WakeNow).
+                    ledger = ledger.Record(session.Id, now);
+                    answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(session.Id, now);
+                    var resume = answer.Resume.Value;
+                    if (resume.IsFailure)
+                    {
+                        // Stopped but not back: kept for a click within the grace, as StopTurn keeps it; the keeper resumes
+                        // it bare after the grace.
+                        failedWith = failedWith.SetItem(session.Id, resume.Error);
+                        return answer.Compacted.IsSuccess
+                            ? Result.Failure<SessionCompaction>($"The conversation was compacted, but the session could not be resumed: {resume.Error}")
+                            : Result.Failure<SessionCompaction>($"The conversation was not compacted ({answer.Compacted.Error}), and the session could not be resumed: {resume.Error}");
+                    }
+                    failedWith = failedWith.Remove(session.Id);
+                    Chromed(session.Id, false);
+                    NoteCopy(taskId, session, resume);
+                    if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, now));
+                }
+                return answer.Compacted.IsSuccess
+                    ? Result.Success(new SessionCompaction(answer.Compacted.Value, answer.Resume.HasValue))
+                    : Result.Failure<SessionCompaction>($"The conversation could not be compacted: {answer.Compacted.Error}");
+            })
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure<SessionCompaction>("Deskbar closed before the session was compacted."))
+            .ToTask();
+    }
+
+    // A refusal from inside CompactSession's off-thread steps, in the shape its answer takes.
+    static (Result<Maybe<(long, long)>> Compacted, bool Running, Maybe<Result<string>> Resume) Refused(string why) =>
+        (Result.Failure<Maybe<(long, long)>>(why), false, Maybe<Result<string>>.None);
+
+    // Every session of the task (and `sessionId`) held as being woken, and out of the queue, from a Compact's or a Clear's
+    // click until its answer (see CompactSession). Answers the ids it added, which the answer takes out again: one already
+    // held by another wake stays that wake's to release.
+    ImmutableHashSet<string> Hold(Guid taskId, string sessionId)
+    {
+        var ids = Current(taskId).Map(task => task.Sessions.Select(s => s.Id)).GetValueOrDefault([]).Append(sessionId).ToHashSet();
+        queue = ImmutableQueue.CreateRange(queue.Where(r => !ids.Contains(r.Session.Id)));
+        var held = ids.Where(id => !wakingNow.Contains(id)).ToImmutableHashSet();
+        wakingNow = wakingNow.Union(held);
+        return held;
+    }
+
+    /// <summary>
+    /// THE CLEAR BUTTON's stop (task 3cd6deba, ClaudeTaskActions.ClearSession): before a fresh session starts on the task,
+    /// every one of its sessions a FRESH list shows is stopped, and the list is read until none is shown, so the fresh
+    /// session never works beside an old one (review of this change: a stale poll, a stop refused, or a resume in flight
+    /// each left two sessions on the task). Refused, and nothing stopped, while Deskbar is resuming one of them or did
+    /// within the grace, when one runs in a VS Code or terminal window or is in a turn, or when the list cannot be read.
+    /// A failure means the caller must NOT start the fresh session. Called on the UI thread; completes there.
+    /// </summary>
+    public Task<Result> StopTaskSessions(Guid taskId)
+    {
+        var ids = Current(taskId).Map(task => task.Sessions.Select(s => s.Id).ToList()).GetValueOrDefault([]);
+        if (ids.Any(id => Queued(id) || AnsweredWithinGrace(id)))
+            return Task.FromResult(Result.Failure("Deskbar is resuming a session of this task right now, or did a moment ago. Try again in a minute."));
+        var held = ids.Count == 0 ? ImmutableHashSet<string>.Empty : Hold(taskId, ids[0]);
+        trace?.Invoke($"claude sessions: stopping the sessions of task {taskId} for the Clear button");
+        return OffThread(async () =>
+            {
+                var listed = (await cli.Run(AgentsArguments, null, ReadTimeout)).Bind(ClaudeAgents.Parse);
+                if (listed.IsFailure) return Result.Failure($"Claude Code's list of sessions could not be read: {listed.Error}");
+                var rows = listed.Value.Where(agent => ids.Contains(agent.SessionId)).ToList();
+                if (rows.Any(agent => !agent.Background)) return Result.Failure("A session of this task runs in a VS Code or terminal window: type /clear there.");
+                if (rows.Any(agent => !agent.TurnOver)) return Result.Failure("Claude is working on this task: press Stop first, or wait for its turn to end.");
+                foreach (var agent in rows)
+                {
+                    var stopped = await cli.Run(["stop", agent.ShortId.GetValueOrDefault(agent.SessionId[..Math.Min(8, agent.SessionId.Length)])], null, LaunchTimeout);
+                    if (stopped.IsFailure) return Result.Failure($"Session {agent.SessionId[..Math.Min(8, agent.SessionId.Length)]} could not be stopped: {stopped.Error}");
+                }
+                foreach (var agent in rows)
+                    if (!await Gone(agent.SessionId, RestoreChecks))
+                        return Result.Failure($"Session {agent.SessionId[..Math.Min(8, agent.SessionId.Length)]} was still listed after its stop.");
+                rows.ForEach(agent => retireWaiter(agent.SessionId));
+                return Result.Success();
+            })
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
+            .Select(answer =>
+            {
+                wakingNow = wakingNow.Except(held);
+                return answer;
+            })
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure("Deskbar closed before the sessions were stopped."))
+            .ToTask();
+    }
+
+    /// <summary>How many fresh reads of the list, GonePause apart, the Compact and Clear buttons wait for a stopped session to leave it.</summary>
+    public const int RestoreChecks = 30;
+
+    static readonly TimeSpan GonePause = TimeSpan.FromSeconds(1);
+
+    // Whether a fresh `claude agents --json` no longer lists the session, read up to `checks` times (off the UI thread).
+    // A list that cannot be read is "cannot tell", which compacts nothing. Right after `claude stop` a session stays
+    // listed for about a second (measured, the manager's probe notes "dontAsk probes").
+    async Task<bool> Gone(string sessionId, int checks)
+    {
+        var listed = (await cli.Run(AgentsArguments, null, ReadTimeout)).Bind(ClaudeAgents.Parse);
+        if (listed.IsFailure) return false;
+        if (listed.Value.All(agent => agent.SessionId != sessionId)) return true;
+        if (checks <= 1) return false;
+        await Task.Delay(GonePause);
+        return await Gone(sessionId, checks - 1);
+    }
+
     // The turns the Stop button ended (TaskSession.StoppedTurn), from every session on the board, not only the one being
     // resumed: a resume can bring a conversation back under a NEW session id (NoteCopy), and that copy's transcript ends
     // on the same entry. Read on `scheduler`.
@@ -2675,3 +2858,10 @@ public sealed partial class ClaudeSessions : IDisposable
     IObservable<T> OffThread<T>(Func<Task<T>> work) =>
         Observable.FromAsync(work).SubscribeOn(background).ObserveOn(scheduler);
 }
+
+/// <summary>
+/// What the Compact button did (task 3cd6deba, ClaudeSessions.CompactSession): the conversation's size before and after
+/// (none when Claude Code wrote no boundary: nothing to compact), and whether the session was resumed idle after it (it
+/// was running) or left ended.
+/// </summary>
+public sealed record SessionCompaction(Maybe<(long Before, long After)> Sizes, bool Resumed);

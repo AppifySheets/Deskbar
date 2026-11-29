@@ -128,10 +128,21 @@ public static class ControlUsage
                 + "      --model names the model for this one session, otherwise it is the one claude-model holds"),
             new("task", "open-session <id> <session>",
                 "open one of the task's sessions (its full id or short id) as its thread's Open button does"),
+            new("task", "compact-session <id> <session>",
+                "compact one of the task's sessions, as /compact does: an idle background one is stopped, compacted and\n"
+                + "      resumed idle, an ended one is compacted and stays ended; refused while Claude works in it"),
+            new("task", "clear-session <id> <session>",
+                "clear one of the task's sessions, as /clear does: it is stopped if it runs in the background, and a fresh\n"
+                + "      session starts on the task in its folder; the old one stays in the list"),
             // The manager session (docs/superpowers/specs/2026-11-25-manager-session-design.md, "The button").
             new("task", "manager",
                 "open today's manager session, a Claude that coordinates your task board, as the bar's Manager button\n"
                 + "      does: its window is brought forward, an ended one is resumed, and a new day starts a new one"),
+            new("task", "manager compact",
+                "compact today's manager session, as /compact does and the manager page's Compact button"),
+            new("task", "manager clear",
+                "replace today's manager with a new one, as /clear does and the manager page's Clear button: the old one\n"
+                + "      is stopped and the new one reads the board afresh"),
             // A Claude Code session's own forms (RemoteControl.ClaudeHook.cs). --session is the session's id, which the
             // hooks' briefing hands it; every form but join, new and later acts on that session's own task. `-` in a
             // text's place reads the text from stdin (ControlArguments.WithTextInput): free text on cmd's command line

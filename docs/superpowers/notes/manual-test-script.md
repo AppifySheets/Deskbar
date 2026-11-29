@@ -2219,3 +2219,17 @@ KW4. A second round comes about 50 minutes after the first, and its trace line s
 KW5. Answer the question (a comment, an answer button, or merge the pull request it asked about): the session leaves `keep-warm status` within a minute and gets no more rounds. Done or Close the task: the same.
 KW6. `deskbar.cmd keep-warm off`: no round goes and status lists nothing; `keep-warm on` brings them back at the next scan.
 KW7. A trace line ending "a MISS: left cold until its next real turn" means the round wrote most of its context (a model change, or the cache rules changed); that session gets no more rounds until it takes a real turn.
+
+## Compact and Clear on sessions and on the manager
+
+([Deskbar task 3cd6deba](https://deskbar.app/task#3cd6deba-6b86-4b4b-8b92-f18132c7f1ba).) Needs Claude sessions on, a task with a background session that has done a few turns, and today's manager.
+
+CL1. Open the task's thread while its session works: its session line shows Open only. Once the turn ends (idle), the line reads "Compact Clear Open" at its right. On a task with two sessions, only the newest line has Clear; both have Compact. A session in a VS Code window shows them too, and a click says "This session runs in a VS Code or terminal window: type /compact there." on the task's line.
+CL2. Press Compact on the idle background session: the thread says "Compacting session <short id>'s conversation…", and within a minute or two "Compacted session <short id>: its conversation went from NK to MK tokens, and it is idle again." `claude agents` lists it idle under the same id, and the Inbox page's chat shows the compaction marker. A Deskbar window attached to it closes and opens again.
+CL3. Stop the session from outside (`claude stop <short id>`) so its line says ended, then press Compact: it is compacted and stays ended (no "idle again"). Post a comment: it wakes on the summary, and the thread does not say it is compacted again first.
+CL4. Press Clear on an idle background session: the thread says it was stopped and a fresh session starts in the same folder, the "started in the background" card shows, and the thread lists a second session, live, beside the first, now ended. The new session reads the task from scratch. Open on the old line still resumes the old conversation. Press Clear again straight away: the line says the task was cleared a moment ago, and no third session starts.
+CL4a. Give a session a pull request watch (a Monitor) so it stays busy after its turn: Compact and Clear both work on it and the watch ends with the stop.
+CL5. While a session works, `$ts task compact-session <id> <short id>` is refused with "Claude is working in this session: press Stop first…". `$ts task clear-session <id> <short id>` on an idle one does what CL4 did.
+CL6. Open the manager's page with a manager that has run today: Compact and Clear sit at the right of "Manager", left of ×. With no manager yet today they are not there.
+CL7. Press Compact while the manager is idle: after a minute or so its chat shows the compaction marker and the manager still answers a message under the same session. Press it while the manager is replying: a message says it is busy.
+CL8. Press Clear: the page's chat empties, a new manager starts and reads the board, and `claude agents` lists one manager only. `$ts task manager clear` does the same; `$ts task manager compact` does what CL7 did.

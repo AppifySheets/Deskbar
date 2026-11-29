@@ -634,6 +634,132 @@ public sealed class ClaudeTaskActions : IDisposable
                 error => Note(taskId, $"Claude's turn could not be stopped: {error.Message}"));
     }
 
+    // --- the session line's Compact and Clear (task 3cd6deba) ------------------------------------------------------
+    //
+    // THE OWNER: "add the clear and compact buttons to the sessions, including the manager". Claude Code's /compact and
+    // /clear, offered on each session line of a task's thread (and on the manager's page, ManagerActions), because a
+    // background session has no prompt to type them into, and a session typed into by hand bypasses Deskbar.
+    //
+    //   Compact  the session's conversation summarised, the session kept (same id), as /compact does. A running idle
+    //            background session is stopped, compacted and resumed idle; an ended one is compacted and stays ended,
+    //            so the next comment or click resumes it small (ClaudeSessions.CompactSession has the steps).
+    //   Clear    a fresh conversation on the task, as /clear does, but briefed: /clear in a terminal leaves a session that
+    //            no longer knows its task, while the task here carries its own state (the description, the thread, the
+    //            status line), so Clear stops the session if it runs in the background and starts a NEW background session
+    //            on the task in the same folder, with the task as its first message (Start, the "Start Claude on this"
+    //            road). The old session stays in the thread's list as ended and can still be opened (its line's Open),
+    //            so nothing is lost and no confirmation is asked.
+    //
+    // Both refuse, with the reason on the task's line, a session Claude is in a turn in (Stop first: neither kills a turn
+    // in flight) and one in a VS Code or terminal window (Deskbar does not know its process: /compact or /clear there).
+    // "In a turn" is ClaudeAgent.TurnOver's rule, the halo's and the Stop button's (review of this change): a session busy
+    // only on a background job of its own, such as a pull request watch, has its turn over and shows no Stop, so it is
+    // NOT refused; that job ends with the stop. ClaudeSessions checks again on a fresh list, since the poll can be fifteen
+    // seconds old. The outcome lands in the task's thread, like the Stop button's.
+    //
+    // CLEAR IS PER TASK, ON ITS LATEST SESSION (review of this change). The button is drawn on the task's newest session
+    // line only (TasksWindow.SessionLine), and the click stops EVERY listed session of the task before the fresh one
+    // starts (ClaudeSessions.StopTaskSessions); a stop that fails starts nothing. A second Clear within ClearHold of the
+    // first is refused, so a double click cannot start two fresh sessions before the first has joined.
+
+    /// <summary>How long after a Clear another Clear on the same task is refused (see above).</summary>
+    public static readonly TimeSpan ClearHold = TimeSpan.FromMinutes(2);
+
+    // When each task was last cleared (ClearHold), on the UI thread.
+    ImmutableDictionary<Guid, DateTimeOffset> clearedAt = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+
+    /// <summary>
+    /// The session line's Compact (see above): refused with the reason, or started; ClaudeSessions says in the thread that
+    /// it started, and how it went lands there once `claude` has answered, twenty seconds to a few minutes on.
+    /// </summary>
+    public Result CompactSession(TaskItem task, string sessionId) =>
+        Reachable(task, sessionId, "/compact").Bind(found =>
+        {
+            var shortId = ShortOf(sessionId);
+            trace?.Invoke($"claude actions: the Compact button on task {task.Id}, session {sessionId}");
+            Observable.FromAsync(() => seams.Compact(task.Id, found.Session))
+                .ObserveOn(scheduler)
+                .Subscribe(
+                    compacted => Note(task.Id, compacted.Match(
+                        done => done.Sizes.Match(
+                            s => $"Compacted session {shortId}: its conversation went from {Thousands(s.Before)} to {Thousands(s.After)} tokens"
+                                 + (done.Resumed ? ", and it is idle again." : "."),
+                            () => $"Session {shortId} had nothing to compact."),
+                        error => error)),
+                    error => Note(task.Id, $"The conversation could not be compacted: {error.Message}"));
+            return Result.Success();
+        });
+
+    /// <summary>
+    /// The session line's Clear (see above): every listed session of the task stopped, then a new background session
+    /// started on the task in this session's folder. Refused with the reason; the start's own failures are told as a
+    /// "Start Claude on this" click's are.
+    /// </summary>
+    public Result ClearSession(TaskItem task, string sessionId)
+    {
+        if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
+        if (!Current(task.Id).GetValueOrDefault(task).IsOpen) return Result.Failure(RemoteControl.ClosedTaskRefusal);
+        var now = scheduler.Now;
+        if (clearedAt.TryGetValue(task.Id, out var at) && now - at < ClearHold)
+            return Result.Failure("This task was cleared a moment ago; its fresh session is starting.");
+        return Reachable(task, sessionId, "/clear", needsTranscript: false)
+            .Ensure(found => System.IO.Directory.Exists(found.Session.Folder),
+                "The session's folder is gone, so a fresh session cannot start there. Use Start Claude on this to pick a folder.")
+            .Bind(found =>
+            {
+                var shortId = ShortOf(sessionId);
+                clearedAt = clearedAt.Where(pair => now - pair.Value < ClearHold).ToImmutableDictionary().SetItem(task.Id, now);
+                trace?.Invoke($"claude actions: the Clear button on task {task.Id}, session {sessionId}");
+                Observable.FromAsync(() => seams.StopTaskSessions(task.Id))
+                    .ObserveOn(scheduler)
+                    .Subscribe(
+                        stopped =>
+                        {
+                            if (stopped.IsFailure)
+                            {
+                                // Nothing started, so the hold goes and another Clear may try once the reason is dealt with.
+                                clearedAt = clearedAt.Remove(task.Id);
+                                Note(task.Id, $"Not cleared: {stopped.Error}");
+                                return;
+                            }
+                            Note(task.Id, $"Cleared: session {shortId} stays in the list, ended, and a fresh session starts on the task in {found.Session.Folder}.");
+                            Current(task.Id).Tap(t => Start(t, found.Session.Folder, background: true, clicked: true)
+                                .TapError(e => Note(task.Id, $"No fresh session started: {e}")));
+                        },
+                        error =>
+                        {
+                            clearedAt = clearedAt.Remove(task.Id);
+                            Note(task.Id, $"Not cleared: {error.Message}");
+                        });
+                return Result.Success();
+            });
+    }
+
+    // The session a Compact or Clear acts on, with its listed row when it runs in the background, or why it cannot be
+    // reached: no list to tell by, a turn in flight, a VS Code or terminal window, a session with no transcript left.
+    Result<(TaskSession Session, Maybe<ClaudeAgent> Agent)> Reachable(TaskItem task, string sessionId, string command, bool needsTranscript = true)
+    {
+        if (task.Sessions.TryFirst(s => s.Id == sessionId) is not { HasValue: true } found)
+            return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>($"The task has no session {sessionId}");
+        if (Latest.GetValueOrDefault() is not { } list)
+            return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>("Deskbar cannot read Claude Code's list of sessions right now, so it cannot tell whether the session is working.");
+        var agent = list.TryFirst(a => a.SessionId == sessionId);
+        if (agent.HasValue && (!agent.Value.TurnOver || activity.Working.Contains(sessionId)))
+            return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>("Claude is working in this session: press Stop first, or wait for its turn to end.");
+        if (agent.HasValue && !agent.Value.Background)
+            return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>($"This session runs in a VS Code or terminal window: type {command} there.");
+        if (needsTranscript && !agent.HasValue && !seams.TranscriptExists(found.Value))
+            return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>("This session's conversation has expired: there is nothing left to compact.");
+        return (found.Value, agent);
+    }
+
+    static string ShortOf(string sessionId) => sessionId[..Math.Min(8, sessionId.Length)];
+
+    // A background session's short id is the first eight characters of its id when the list does not give it (measured).
+    static string ShortIdOf(ClaudeAgent agent) => agent.ShortId.GetValueOrDefault(ShortOf(agent.SessionId));
+
+    static string Thousands(long tokens) => $"{Math.Round(tokens / 1000.0):0}K";
+
     void Note(Guid taskId, string markdown) =>
         tasks.Note(taskId, markdown).TapError(e => trace?.Invoke($"claude sessions: no comment on {taskId}: {e}"));
 
@@ -1051,6 +1177,20 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<Guid, TaskSession, string, Task<Result>> StopTurn { get; init; } =
         (_, _, _) => Task.FromResult(Result.Failure("No way to stop a turn"));
+
+    /// <summary>
+    /// The Compact button (task 3cd6deba, ClaudeSessions.CompactSession): `/compact` on one session of the task, stopped
+    /// first and resumed idle after when it runs in the background. Answers the sizes before and after and whether it was
+    /// resumed. Refused by default, so a test that does not hand one in compacts nothing.
+    /// </summary>
+    public Func<Guid, TaskSession, Task<Result<SessionCompaction>>> Compact { get; init; } =
+        (_, _) => Task.FromResult(Result.Failure<SessionCompaction>("No way to compact a session"));
+
+    /// <summary>
+    /// The Clear button's stop (task 3cd6deba, ClaudeSessions.StopTaskSessions): every listed session of the task stopped
+    /// and gone from the list, or the reason the fresh session must not start. Refused by default.
+    /// </summary>
+    public Func<Guid, Task<Result>> StopTaskSessions { get; init; } = _ => Task.FromResult(Result.Failure("No way to stop the task's sessions"));
 
     /// <summary>A refusal or a failure said to Petre at once (the feature is off, `claude` or `wt` missing).</summary>
     public Action<string> Tell { get; init; } = _ => { };

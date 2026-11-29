@@ -196,6 +196,8 @@ Tell the manager to report a problem with Deskbar, from the desk or the phone, a
 
 There is one manager a day. A click opens a window on it and brings that window forward when it is already open. The window docks in a full-height column just inside the tasks panel, or just inside the bar while the panel is closed, and other windows keep clear of it as they do of the panel. It is pinned to every desktop, so it follows you from workspace to workspace and sits in the bar's pinned row. Drag its inner edge to change its width, which is remembered; dragged by its title bar it goes back to its place, and closing it gives the space back. It has Claude's icon in violet, where a task's session has the plain one, a violet ring while it has focus, and its icon glows while the manager's question waits on you. When it has ended, the click resumes it. The next day a click stops yesterday's (unless it is still in the middle of a reply) and starts a new one. It runs in a folder of its own, `%APPDATA%\Deskbar\manager`, so it never counts as a task's session and is never adopted as one. The first start on a machine finds that folder untrusted, and Deskbar offers a terminal there for you to accept Claude Code's trust prompt; click **Manager** again once you have. Like **Start Claude on this**, it needs **Claude Code sessions keep their tasks in the task list**.
 
+The manager's page has **Compact** and **Clear** at the right of its title once today's manager has a conversation, as a task's session lines do. **Compact** summarises the manager's conversation and lets it carry on from the summary, so its next wake reads far fewer tokens. A running manager is stopped, compacted and resumed. It is refused while the manager is in the middle of a reply, and while the manager's window is open, since the stop would close it (type `/compact` there instead). **Clear** stops today's manager and starts a new one in its place, which reads the board afresh, and the page's chat starts empty. It works even while the manager is replying, so it is also the way out of a reply that runs on. If the old manager is still running after its stop, no new one starts. A failure says why in a message. Deskbar already compacts a big manager on its own once it has sat unused for an hour; **Compact** does it now, whatever its size.
+
 ## From a script
 
 A session that has just set up a git worktree can give it a workspace and move the editor there:
@@ -225,12 +227,16 @@ The double-click, "Start Claude on this" and a thread's Open have script forms t
 & $ts task go <id>
 & $ts task start <id> --folder C:\src\login
 & $ts task open-session <id> <session id or short id>
+& $ts task compact-session <id> <session id or short id>   # a session line's Compact
+& $ts task clear-session <id> <session id or short id>     # a session line's Clear
 ```
 
 The [manager session](#the-manager-session) has a script form too, and so does its view of the board:
 
 ```powershell
 & $ts task manager          # what the Manager button does
+& $ts task manager compact  # what the manager page's Compact does
+& $ts task manager clear    # what the manager page's Clear does
 & $ts task overview         # one line per open task
 & $ts task show <id>        # one task in full, thread included
 ```
