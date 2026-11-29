@@ -4843,6 +4843,13 @@ public sealed class WorkspaceManager(
             ? Result.Failure($"The investigations a day must be 0 or more, not {perDay}")
             : Result.Success().Tap(() => Persist(State with { UsageInvestigationsPerDay = perDay == 0 ? -1 : perDay }));
 
+    // One usage alarm threshold (AppState.UsageAlarm; step 1 of the usage watch): `usage-alarm <signal> <value>|off|default`,
+    // checked by UsageAlarm.Set (a known signal, a number above 0, early-limit at most 100). Read by the next 30-second check.
+    public Result SetUsageAlarm(string signal, string value) =>
+        Tasks.UsageAlarm.Set(State.UsageAlarm, signal, value)
+            .Tap(settings => Persist(State with { UsageAlarm = settings }))
+            .Match(_ => Result.Success(), Result.Failure);
+
     // The investigations of the last two days (AppState.UsageInvestigations), rewritten whole by UsageInvestigations' App
     // half as one starts, finds its session, alerts or is stopped. Older ones are dropped on each write.
     public void SetUsageInvestigations(IReadOnlyList<Tasks.UsageInvestigation> investigations, DateTimeOffset now) =>

@@ -116,7 +116,22 @@ Deskbar reads the meter with one tiny Haiku request (about $0.0006, no session k
 
 If nothing looks wrong, the investigator writes what it found and marks the task done. If something does, it asks you on the task, with at most three choices (stop the session that loops, say), and tells the manager, which wakes even within its usual 30-minute gap and puts the alert to you. With no manager running today, the task is marked urgent instead. Once its question is up and it has been idle for a minute, Deskbar stops the investigator. Your answer on the task brings it back.
 
-Only one investigation is open at a time: asking again while one is open adds a line to it. After one closes, the same kind waits an hour and another kind a quarter of an hour, unless you ask by hand. No more than four investigator sessions start a day (`deskbar.cmd usage-investigations-per-day`; 0 gives the digest and no session), and `deskbar.cmd usage-investigator-model` picks another model. For now you start an investigation yourself; a later version starts one when usage climbs too fast.
+Only one investigation is open at a time: asking again while one is open adds a line to it. After one closes, the same kind waits an hour and another kind a quarter of an hour, unless you ask by hand. No more than four investigator sessions start a day (`deskbar.cmd usage-investigations-per-day`; 0 gives the digest and no session), and `deskbar.cmd usage-investigator-model` picks another model. You can start an investigation yourself, and the usage alarm starts one when usage climbs too fast.
+
+#### The usage alarm
+
+Every 30 seconds while a Claude session works, when Deskbar works out your usage from this computer's transcripts, it also checks six signs that something is spending it too fast. When one of them goes over its threshold, Deskbar hands it to the usage investigator, which opens an investigation (or adds a line to the open one, or waits out its gap). A sign that stays over its threshold trips once, and can trip again after it has dropped back.
+
+| Sign | Trips at | What it counts |
+|---|---|---|
+| `fast-burn` | 15 | points of the five-hour window spent in the last 15 minutes |
+| `reload-storm` | 5 | calls in the last 10 minutes that wrote a whole conversation of 100K tokens or more to the cache |
+| `runaway` | 6 | points the most expensive session (its subagents included) spent in the last 15 minutes |
+| `empty-wakes` | 3 | Deskbar's own wakes in the last 30 minutes that ended within 7 calls and still cost a point or more |
+| `early-limit` | 95 | the five-hour reading (100 when the limit refuses), while more than 90 minutes are left to the reset |
+| `spent-elsewhere` | 10 | points the meter rose between its last two readings beyond what this computer's sessions spent |
+
+`deskbar.cmd usage-alarm` prints each sign's value now, its threshold and whether it is tripped. `deskbar.cmd usage-alarm fast-burn 20` changes a threshold, `off` turns a sign off, and `default` puts the threshold above back. `deskbar.cmd usage-alarm test runaway` trips a sign by hand, to see what the investigator does with it. The thresholds are first guesses; with tracing on, the trace log has every sign's value every five minutes and whenever one trips or clears, to move them by.
 
 ## Recurring tasks
 

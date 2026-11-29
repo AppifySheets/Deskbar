@@ -952,4 +952,19 @@ public sealed record TaskSessionCommands(
     /// Transcript; the default has no manager.
     /// </summary>
     public Func<string, Result> ManagerAlert { get; init; } = _ => Result.Failure("there is no manager session today");
+
+    /// <summary>
+    /// The usage alarm's latest check (UsageAlarm.Check, ClaudeSessions.AlarmChecks in the app; step 1 of
+    /// docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2): every signal's value and threshold, empty before
+    /// the first 30-second sum after a start. Read when `usage-alarm` arrives. An init property for the same reason as
+    /// Transcript; the default has no checks.
+    /// </summary>
+    public Func<IReadOnlyList<AlarmCheck>> UsageAlarmChecks { get; init; } = () => [];
+
+    /// <summary>
+    /// `usage-alarm test <signal>`: the trip that signal makes, handed to the usage investigator as a real one would be
+    /// (UsageInvestigationActions.Trip in the app, which applies its cooldown and day's cap), so the live check needs no
+    /// burst. An init property for the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<UsageSignal, Result<string>> UsageAlarmTest { get; init; } = _ => Result.Failure<string>("The usage alarm is not available in this copy of Deskbar");
 }

@@ -94,7 +94,7 @@ public sealed partial class ClaudeSessions
                 summed =>
                 {
                     reckoning = false;
-                    Reckoned(summed.Ledger, summed.Sessions);
+                    Reckoned(summed.Ledger, summed.Sessions, summed.Turns);
                 },
                 error =>
                 {
@@ -103,8 +103,10 @@ public sealed partial class ClaudeSessions
                 });
     }
 
-    // Back on the UI thread with a fresh sum: the estimate, then the trace line of every reading the sum has read past.
-    void Reckoned(UsageLedger ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> sessions)
+    // Back on the UI thread with a fresh sum: the estimate, then the trace line of every reading the sum has read past, then
+    // the usage alarm (ClaudeSessions.Alarm.cs) at the rate the estimate used.
+    void Reckoned(UsageLedger ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> sessions,
+        IReadOnlyDictionary<string, SessionTurns> turns)
     {
         var now = scheduler.Now;
         if (windowReadings.LastOrDefault() is { } latest && !latest.ResetBy(now))
@@ -119,10 +121,13 @@ public sealed partial class ClaudeSessions
                 .Where(earlier => earlier.ReadAt < reading.ReadAt && UsageReckoning.SameWindowAs(earlier, reading)).ToArray(),
             rateBefore, ledger, estimate, TimeZoneInfo.Local)));
         untraced = untraced.RemoveRange(ready);
+        CheckAlarm(now, ledger, turns, estimate.Rate);
     }
 
-    // Off the UI thread: every call in the transcripts written since the look-back, and each session's own calls.
-    (UsageLedger Ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> Sessions) SumTranscripts(DateTimeOffset lookBack)
+    // Off the UI thread: every call in the transcripts written since the look-back, each session's own calls, and for the
+    // alarm each session's calls (its subagents' included) with its turn starts.
+    (UsageLedger Ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> Sessions, IReadOnlyDictionary<string, SessionTurns> Turns)
+        SumTranscripts(DateTimeOffset lookBack)
     {
         var after = lookBack.UtcDateTime - TimeSpan.FromMinutes(1);
         var transcripts = ProjectFolders()
@@ -139,7 +144,21 @@ public sealed partial class ClaudeSessions
                 }
             })
             .ToArray();
-        var calls = transcripts.SelectMany(reckoner.CallsOf).Where(call => call.At >= lookBack).ToArray();
+        // Each transcript's calls, its subagents' included, read once; the ledger is all of them.
+        var perTranscript = transcripts
+            .Select(path => (Path: path, Calls: reckoner.CallsOf(path).Where(call => call.At >= lookBack).ToArray()))
+            .ToArray();
+        var calls = perTranscript.SelectMany(transcript => transcript.Calls).ToArray();
+        // The alarm's view: each session's calls and when its turns began. Two files of one id (the same session in two
+        // project folders) merge, as the sessions below do.
+        var turns = perTranscript
+            .Where(transcript => transcript.Calls.Length > 0)
+            .GroupBy(transcript => Path.GetFileNameWithoutExtension(transcript.Path), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key,
+                group => new SessionTurns(
+                    group.SelectMany(transcript => transcript.Calls).OrderBy(call => call.At).ToArray(),
+                    group.SelectMany(transcript => reckoner.TurnStartsOf(transcript.Path)).Order().ToArray()),
+                StringComparer.OrdinalIgnoreCase);
         var sessions = transcripts
             .Select(path => (Id: Path.GetFileNameWithoutExtension(path), Calls: reckoner.OwnCallsOf(path)))
             .Where(session => session.Calls.Count > 0)
@@ -150,6 +169,6 @@ public sealed partial class ClaudeSessions
         // since it.
         reckoner.Retain(transcripts.ToHashSet(StringComparer.OrdinalIgnoreCase));
         reckoner.ForgetBefore(lookBack);
-        return (new UsageLedger(calls), sessions);
+        return (new UsageLedger(calls), sessions, turns);
     }
 }

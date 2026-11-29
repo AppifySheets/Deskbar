@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Collections.Concurrent;
 using System.Text;
 
@@ -18,27 +19,50 @@ namespace Deskbar.Core.Tasks;
 /// </remarks>
 public sealed class UsageReader
 {
-    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls);
+    // A file read so far: whose session it belongs to, how far it was read, the calls found, and the user lines' promptIds
+    // and times (ClaudeTurns.PromptsOf), from which the usage alarm tells when each of the session's turns began.
+    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<(string PromptId, DateTimeOffset At)> Prompts);
 
     readonly ConcurrentDictionary<string, Seen> files = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The calls of a session: its transcript's and its subagents', each once.</summary>
     public IReadOnlyList<UsageCall> CallsOf(string transcript) =>
-        FilesOf(transcript).SelectMany(file => Read(transcript, file)).DistinctBy(call => call.Key).ToArray();
+        FilesOf(transcript).SelectMany(file => Read(transcript, file).Calls).DistinctBy(call => call.Key).ToArray();
 
     /// <summary>
     /// The calls of the transcript file alone, its subagents' left out: what the session's own context holds, which is
     /// what a resume reloads (a subagent's cache is its own). Usage pacing step 2 keeps each session's last call from it.
     /// </summary>
-    public IReadOnlyList<UsageCall> OwnCallsOf(string transcript) => Read(transcript, transcript);
+    public IReadOnlyList<UsageCall> OwnCallsOf(string transcript) => Read(transcript, transcript).Calls;
+
+    /// <summary>
+    /// When each of the session's turns began, from its transcript file (a subagent's lines are not its turns), as far as
+    /// it has been read: what the wake ledger's attribution (WakeLedger.Attribute) takes to tie a call to the wake that
+    /// started its turn. Usage watch step 1's alarm, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 2.
+    /// </summary>
+    public IReadOnlyList<DateTimeOffset> TurnStartsOf(string transcript) => ClaudeTurns.StartsOf(Read(transcript, transcript).Prompts);
 
     /// <summary>
     /// Lets go of every call made before <paramref name="cutoff"/>, keeping each file's read position, so a reader that
     /// only ever needs the recent hours (the usage pacing's dead reckoning) does not hold a long transcript's whole history.
+    /// Of the prompts before it, the last prompt's lines stay: a call after the cutoff may belong to a turn that began
+    /// before it, and attribution needs that turn's start.
     /// </summary>
     public void ForgetBefore(DateTimeOffset cutoff) =>
-        files.Where(entry => entry.Value.Calls.Any(call => call.At < cutoff)).ToList()
-            .ForEach(entry => files[entry.Key] = entry.Value with { Calls = entry.Value.Calls.Where(call => call.At >= cutoff).ToArray() });
+        files.Where(entry => entry.Value.Calls.Any(call => call.At < cutoff) || entry.Value.Prompts.Any(p => p.At < cutoff)).ToList()
+            .ForEach(entry => files[entry.Key] = entry.Value with
+            {
+                Calls = entry.Value.Calls.Where(call => call.At >= cutoff).ToArray(),
+                Prompts = KeptPrompts(entry.Value.Prompts, cutoff),
+            });
+
+    // The prompts at or after the cutoff, and every line of the last prompt that began before it.
+    static IReadOnlyList<(string PromptId, DateTimeOffset At)> KeptPrompts(IReadOnlyList<(string PromptId, DateTimeOffset At)> prompts,
+        DateTimeOffset cutoff) =>
+        prompts.Where(p => p.At < cutoff).OrderBy(p => p.At).TryLast()
+            .Match(
+                last => prompts.Where(p => p.At >= cutoff || p.PromptId == last.PromptId).ToArray(),
+                () => prompts.ToArray());
 
     /// <summary>Forgets every file that does not belong to one of these transcripts.</summary>
     public void Retain(IReadOnlySet<string> transcripts) =>
@@ -68,17 +92,18 @@ public sealed class UsageReader
 
     // The file's calls: the ones read before plus those in the whole lines appended since. A file that is gone keeps what
     // was read from it, which still counts for its session (the stored cost never shrinks anyway, TaskBoard.RecordCosts).
-    IReadOnlyList<UsageCall> Read(string transcript, string file)
+    Seen Read(string transcript, string file)
     {
-        var had = files.TryGetValue(file, out var seen) ? seen : new Seen(transcript, 0, []);
+        var had = files.TryGetValue(file, out var seen) ? seen : new Seen(transcript, 0, [], []);
         var length = File.Exists(file) ? new FileInfo(file).Length : had.Offset;
-        var from = length < had.Offset ? new Seen(transcript, 0, []) : had;
+        var from = length < had.Offset ? new Seen(transcript, 0, [], []) : had;
         if (length == from.Offset)
-            return from.Calls;
+            return from;
         var (lines, read) = WholeLinesFrom(file, from.Offset);
-        var now = new Seen(transcript, from.Offset + read, [.. from.Calls, .. ClaudeUsage.CallsOf(lines)]);
+        var now = new Seen(transcript, from.Offset + read, [.. from.Calls, .. ClaudeUsage.CallsOf(lines)],
+            [.. from.Prompts, .. ClaudeTurns.PromptsOf(lines)]);
         files[file] = now;
-        return now.Calls;
+        return now;
     }
 
     // The whole lines past offset, and how many bytes they take. Opened with every share flag: the session is writing
