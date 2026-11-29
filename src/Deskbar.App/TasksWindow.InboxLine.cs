@@ -10,8 +10,8 @@ using Deskbar.Core.Tasks;
 namespace Deskbar.App;
 
 // ONE LINE OF THE INBOX (Deskbar task 740a2231, slice 1; spec "A line"; the mockup's .cv). From the left: the state mark in
-// a 36 DIP rounded square, then the title (two rows at most, whole in the tooltip) with the workspace chip at the end of
-// its first row, then one line of text, and at the right the time with the small marks under it.
+// a 36 DIP rounded square, then the title (two rows at most, whole in the tooltip), then one line of text with the
+// workspace chip at its right end, and at the right the time with the small marks under it.
 //
 //   the mark     one shape per state (InboxMarks). A note's mark IS its tick box, and so is a finished task's tick: a
 //                click closes it, with the six seconds of Undo the List gives (TickOf's Undo sits in its place
@@ -19,7 +19,7 @@ namespace Deskbar.App;
 //   the title    13.5, bold when the task needs you or is important, italic when urgent (Ruling 59), struck through in
 //                its undo window. A subtask drawn under its parent is indented and starts with "↳".
 //   the chip     the workspace's full name with a dot in its colour; a click opens the same move menu as the List's chip
-//                (OpenMoveMenu).
+//                (OpenMoveMenu). It ends the line under the title, not the title's own row (KeepChipClearOfButtons).
 //   the text     the question while it waits, else the status line (three dots in front while Claude works), else the
 //                description's first line; "no live session" as the List says it (the row's Detail).
 //   the time     how long the state has lasted, in the panel's short form ("34m", "2h3m"; TaskAge), amber when the task
@@ -37,7 +37,8 @@ public partial class TasksWindow
 {
     // The lines on show: the line, its mark's square and its buttons, so the selection is painted in place
     // (PaintInboxSelection); and each line's time, rewritten once a minute.
-    // Fit puts the chip beside the buttons, or back at the end, after the buttons' visibility is set (KeepChipBesideButtons).
+    // Fit keeps the chip clear of the buttons, or puts it back at the end, after the buttons' visibility is set
+    // (KeepChipClearOfButtons).
     readonly Dictionary<Guid, (Button Line, Border Tile, FrameworkElement Buttons, Action Fit)> inboxLines = [];
     readonly Dictionary<Guid, (TextBlock Text, DateTimeOffset Since)> inboxTimes = [];
 
@@ -62,13 +63,19 @@ public partial class TasksWindow
         grid.Children.Add(tile);
 
         var middle = new StackPanel { Margin = new Thickness(11, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center };
-        var first = new DockPanel { LastChildFill = true };
-        var chip = InboxChip(row);
+        // The title has a row of its own, the whole width of the middle: the chip is not on it, so the buttons coming out
+        // over the line's right end never make it wrap differently (task a5d67887, "hovering over the task wraps text").
+        middle.Children.Add(renaming == row.Id ? TextOf(row).Title : InboxTitle(row, needsYou));
+        // The next row: the one line of text, with the chip at its right end. A line with no text still has the row, the
+        // chip alone at its right end. With a one-row title, title and chip fit in the mark's 36 DIP; a two-row title
+        // with no text (a long note) is a row taller than it was, the price of a title that never moves on hover.
+        var text = InboxText(row, line);
+        var chipRow = new DockPanel { LastChildFill = text is not null };
+        var chip = (FrameworkElement)InboxChip(row);
         DockPanel.SetDock(chip, Dock.Right);
-        first.Children.Add(chip);
-        first.Children.Add(renaming == row.Id ? TextOf(row).Title : InboxTitle(row, needsYou));
-        middle.Children.Add(first);
-        if (InboxText(row, line) is { } text) middle.Children.Add(text);
+        chipRow.Children.Add(chip);
+        if (text is not null) chipRow.Children.Add(text);
+        middle.Children.Add(chipRow);
         if (row.Problem is { Length: > 0 } problem) middle.Children.Add(ProblemOf(problem));
         Grid.SetColumn(middle, 1);
         grid.Children.Add(middle);
@@ -94,9 +101,8 @@ public partial class TasksWindow
         Grid.SetColumn(buttons, 1);
         Grid.SetColumnSpan(buttons, 2);
         grid.Children.Add(buttons);
-        // A line being renamed keeps its editor where it is: its boxes are not texts that can be held to a height, and a
-        // pointer crossing the line would resize them under the user's typing.
-        var fit = renaming == row.Id ? () => { } : KeepChipBesideButtons(grid, middle, (FrameworkElement)chip, right, buttons);
+        // A line being renamed is fitted too: only the chip's row moves, never the title's editor above it.
+        var fit = KeepChipClearOfButtons(grid, middle, chipRow, chip, buttons);
 
         // A line in its undo window is quiet, all but its Undo.
         if (row.Closing) grid.Children.OfType<UIElement>().Where(part => !ReferenceEquals(part, tile)).ToList().ForEach(part => part.Opacity = 0.45);
@@ -250,13 +256,15 @@ public partial class TasksWindow
                 Width = 7, Height = 7, Fill = row.Place.Colour ?? InboxLook.Ink3, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
             });
         pill.Children.Add(Text(named ? row.Place.Name : "no workspace", 12, named ? InboxLook.Ink2 : InboxLook.Ink3));
+        // The chip sits on the row of text under the title (InboxLineOf), centred on it. Its pill has no vertical padding,
+        // so it is about as tall as that text (18 DIP against 17.6) and never reaches up over the title's descenders.
         if (row.Closing)
-            return new Border { Child = pill, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            return new Border { Child = pill, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         Button? chip = null;
-        chip = InboxButton(pill, PlaceChipName, () => OpenMoveMenu(row.Id, row.Place.Workspace, chip), new Thickness(7, 1, 8, 1),
+        chip = InboxButton(pill, PlaceChipName, () => OpenMoveMenu(row.Id, row.Place.Workspace, chip), new Thickness(7, 0, 8, 0),
             InboxLook.Surface, 10, InboxLook.StrongLine, ClickIgnored);
         chip.Margin = new Thickness(8, 0, 0, 0);
-        chip.VerticalAlignment = VerticalAlignment.Top;
+        chip.VerticalAlignment = VerticalAlignment.Center;
         chip.ToolTip = $"{row.Place.Name}: move it to another workspace";
         return chip;
     }
@@ -363,66 +371,53 @@ public partial class TasksWindow
         };
     }
 
-    // THE BUTTONS NEVER COVER THE CHIP (task 9966ab91, "buttons cover the workspace"). The buttons are drawn over the line's
-    // right end, which is where the workspace chip ends the title's first row, so the hover that brought the buttons out
-    // also hid the chip, and the chip could never be clicked. While the buttons show, the middle column (title, chip, text)
-    // ends where they begin, a small gap before them, so the chip sits just left of the buttons and keeps its move menu.
+    // THE BUTTONS NEVER COVER THE CHIP, AND THE TITLE NEVER MOVES FOR THEM (task 9966ab91, then task a5d67887). The buttons
+    // are drawn over the line's right end. The chip once ended the title's first row there, so the hover that brought the
+    // buttons out hid it; the first fix narrowed the whole middle column while they showed, which kept the chip in sight
+    // but made the title wrap anew on every hover (Petre: "hovering over the task wraps text, shouldn't. put the chip on
+    // the next line so it's not covered by that overlay"). So the chip now ends the line UNDER the title (InboxLineOf),
+    // and nothing here touches the title.
     //
-    // THE LINE KEEPS ITS HEIGHT. A narrower title could wrap to a second row and grow the line under the pointer, which
-    // moves every line below it on each hover. So each wrapping text in the middle is held to the height it had before
-    // and ends in "…" sooner instead; it gets its own height back when the buttons go.
-    //
-    // THE TITLE KEEPS A FLOOR. On a narrow panel the buttons are wider than the room the title and chip share, and moving
-    // the chip all the way would leave the title no width at all. So the title always keeps TitleFloor; past that the chip
-    // stops moving and the buttons overlap its right end, as they did everywhere before.
+    // The buttons are about 30 DIP tall from just above the line's top, so they reach down into the second row only when
+    // the title is one row: a two-row title puts the chip below them, and the hover then changes nothing at all. When
+    // they do reach the chip's row, that row alone (the one line of text and the chip) ends a small gap before them: the
+    // text, which never wraps, ends in "…" sooner, and the chip sits just left of the buttons and keeps its move menu.
+    // Nothing changes height, so the lines below never move under the pointer. On a panel so narrow that the buttons are
+    // wider than the whole row, the chip stops at the row's left edge and the buttons overlap it, as before.
     //
     // It is run (the Action returned) wherever the buttons' visibility is set: the pointer entering and leaving the line,
     // and the selection (PaintInboxSelection). It is not hung on IsVisibleChanged, because a visibility set while the panel
     // is hidden raises nothing there, and the line would stay narrowed with its buttons gone. It also follows the sizes of
-    // the buttons, the chip and the time column, since all are known only after layout and the time's width changes once a
-    // minute.
-    const double TitleFloor = 48;
-
-    static Action KeepChipBesideButtons(Grid grid, StackPanel middle, FrameworkElement chip, FrameworkElement right, FrameworkElement buttons)
+    // the buttons, the chip, the middle column and the line, since all are known only after layout, and the title's height
+    // (one row or two) decides whether the buttons reach the chip at all.
+    static Action KeepChipClearOfButtons(Grid grid, FrameworkElement middle, FrameworkElement chipRow, FrameworkElement chip, FrameworkElement buttons)
     {
-        var rest = middle.Margin;
-        // Each wrapping text's own height cap and trimming, to give back (the title's is two rows, a problem line has none).
-        var wraps = middle.Children.OfType<FrameworkElement>()
-            .SelectMany(part => part is DockPanel row ? row.Children.OfType<TextBlock>() : new[] { part }.OfType<TextBlock>())
-            .Where(text => text.TextWrapping == TextWrapping.Wrap)
-            .Select(text => (Text: text, text.MaxHeight, text.TextTrimming))
-            .ToList();
-        var held = false;
+        var rest = chipRow.Margin;
         void Fit()
         {
-            var shown = buttons.Visibility == Visibility.Visible && buttons.ActualWidth > 0;
-            // The buttons' left edge, measured from the grid's right edge (their margin pulls them 4 DIP outside it), less
-            // the room the time column and the middle's own right margin already leave; 6 DIP of air before the buttons.
-            var wanted = shown ? Math.Max(0, buttons.ActualWidth + buttons.Margin.Right + 6 - right.ActualWidth - rest.Right) : 0;
-            // The middle's width with no room taken (the grid less the mark's 36 DIP column, the time column and the
-            // middle's own margins), less the chip and TitleFloor: the most the chip may move.
-            var whole = grid.ActualWidth - grid.ColumnDefinitions[0].ActualWidth - right.ActualWidth - rest.Left - rest.Right;
-            var needed = Math.Max(0, Math.Min(wanted, whole - chip.ActualWidth - chip.Margin.Left - TitleFloor));
-            // A text not laid out yet has no height to hold (0 would hide it), so it is left free.
-            if (needed > 0 && !held)
-                wraps.Where(wrap => wrap.Text.ActualHeight > 0).ToList().ForEach(wrap =>
+            // Not laid out yet (no size): nothing to measure, so the row goes back to its own width.
+            var shown = buttons.Visibility == Visibility.Visible && buttons.ActualWidth > 0 && chip.ActualHeight > 0 && middle.ActualWidth > 0;
+            var needed = 0.0;
+            if (shown)
+            {
+                var buttonsTopLeft = buttons.TranslatePoint(new Point(0, 0), grid);
+                // The chip's top edge: a pill that only grazes the buttons' bottom still counts as under them.
+                var chipTop = chip.TranslatePoint(new Point(0, 0), grid).Y;
+                if (chipTop < buttonsTopLeft.Y + buttons.ActualHeight)
                 {
-                    wrap.Text.MaxHeight = Math.Min(wrap.MaxHeight, wrap.Text.ActualHeight);
-                    wrap.Text.TextTrimming = TextTrimming.CharacterEllipsis;
-                });
-            else if (needed == 0 && held)
-                wraps.ForEach(wrap =>
-                {
-                    wrap.Text.MaxHeight = wrap.MaxHeight;
-                    wrap.Text.TextTrimming = wrap.TextTrimming;
-                });
-            held = needed > 0;
+                    // The middle column's right edge, which the row reaches with no room taken, against the buttons' left
+                    // edge less 6 DIP of air. The middle's own width never changes here, so this cannot feed back on itself.
+                    var middleRight = middle.TranslatePoint(new Point(middle.ActualWidth, 0), grid).X;
+                    var wanted = Math.Max(0, middleRight - (buttonsTopLeft.X - 6));
+                    needed = Math.Min(wanted, Math.Max(0, middle.ActualWidth - chip.ActualWidth - chip.Margin.Left));
+                }
+            }
             var margin = new Thickness(rest.Left, rest.Top, rest.Right + needed, rest.Bottom);
-            if (middle.Margin != margin) middle.Margin = margin;
+            if (chipRow.Margin != margin) chipRow.Margin = margin;
         }
         buttons.SizeChanged += (_, _) => Fit();
         chip.SizeChanged += (_, _) => Fit();
-        right.SizeChanged += (_, _) => Fit();
+        middle.SizeChanged += (_, _) => Fit();
         grid.SizeChanged += (_, _) => Fit();
         return Fit;
     }

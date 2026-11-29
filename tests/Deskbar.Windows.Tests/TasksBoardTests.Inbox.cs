@@ -471,17 +471,17 @@ public partial class TasksBoardTests
         Assert.Equal(t.Sparrow, t.Tasks.Board.Tasks.Single(x => x.Id == k.Asking).WorkspaceId.Value);
     });
 
-    // Task 9966ab91 ("buttons cover the workspace"): the line's buttons come out over its right end, where the chip ends the
-    // title's first row, so the hover that showed them used to hide the chip. With the buttons out (the selected line shows
-    // them, as the pointer does), the chip sits wholly left of them, and the line is no taller than before: the title
-    // ends in "…" sooner rather than wrapping to a new row.
+    // Task 9966ab91 ("buttons cover the workspace"), then task a5d67887 ("hovering over the task wraps text, shouldn't. put
+    // the chip on the next line"): the line's buttons come out over its right end, so the chip ends the line UNDER the
+    // title. With the buttons out (the selected line shows them, as the pointer does), the chip sits wholly left of them,
+    // the title keeps the very width and height it had (it does not wrap anew), and the line is no taller than before.
     [Fact]
-    public void The_buttons_never_cover_the_chip_and_the_line_keeps_its_height() => StaThread.Run(() =>
+    public void The_buttons_never_cover_the_chip_and_the_title_does_not_move() => StaThread.Run(() =>
     {
         var selection = new TaskSelection();
         using var t = Build(selection: selection);
-        // A title that fits one row on the whole line but would need a second once the chip moves in beside the buttons,
-        // so the height check below has something to catch (both halves are asserted, not assumed).
+        // A one-row title nearly the line's width: one row is the case where the buttons reach down into the chip's row
+        // (asserted below, not assumed), and a title this long would have wrapped had it been narrowed for them.
         const string words = "Clicking on those chips should open that, the two items that are high risk or need your attention today before the lunch break";
         var id = t.Tasks.Create(words, t.Gepha, Session("s1")).Value.Id;
         t.Controller.Show();
@@ -495,6 +495,11 @@ public partial class TasksBoardTests
         var oneRow = new TextBlock { Text = words, FontSize = title.FontSize, FontWeight = title.FontWeight, FontFamily = title.FontFamily };
         oneRow.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Assert.True(oneRow.DesiredSize.Width <= title.ActualWidth, $"the title needs {oneRow.DesiredSize.Width} but has {title.ActualWidth}: it is not one row to start with");
+        var (titleWidth, titleHeight) = (title.ActualWidth, title.ActualHeight);
+        // The chip is on the next row, under the title, not at the end of the title's row.
+        var chip = ButtonNamed(line, TasksWindow.PlaceChipName);
+        var titleBottom = title.TranslatePoint(new Point(0, title.ActualHeight), line).Y;
+        Assert.True(chip.TranslatePoint(new Point(0, chip.ActualHeight / 2), line).Y > titleBottom, "the chip is not under the title");
 
         selection.Select(id);
         t.Controller.Reveal();
@@ -502,14 +507,61 @@ public partial class TasksBoardTests
         line = t.Window.InboxLineButton(id)!;
         title = InboxDescendants(line).OfType<TextBlock>().Single(e => Equals(e.Tag, "task-title"));
         var buttons = InboxDescendants(line).OfType<FrameworkElement>().Single(e => Equals(e.Tag, TasksWindow.InboxButtonsTag));
-        var chip = ButtonNamed(line, TasksWindow.PlaceChipName);
+        chip = ButtonNamed(line, TasksWindow.PlaceChipName);
 
         Assert.Equal(Visibility.Visible, buttons.Visibility);
+        var buttonsBottom = buttons.TranslatePoint(new Point(0, buttons.ActualHeight), line).Y;
+        Assert.True(chip.TranslatePoint(new Point(0, 0), line).Y < buttonsBottom, "the buttons do not reach the chip's row, so the check below proves nothing");
         var chipRight = chip.TranslatePoint(new Point(chip.ActualWidth, 0), line).X;
         var buttonsLeft = buttons.TranslatePoint(new Point(0, 0), line).X;
         Assert.True(chipRight <= buttonsLeft, $"the chip ends at {chipRight}, under the buttons that start at {buttonsLeft}");
-        Assert.True(oneRow.DesiredSize.Width > title.ActualWidth, $"the title needs {oneRow.DesiredSize.Width} and still has {title.ActualWidth}: it would not wrap, so the height check proves nothing");
+        Assert.Equal(titleWidth, title.ActualWidth, 0.5);
+        Assert.Equal(titleHeight, title.ActualHeight, 0.5);
         Assert.Equal(height, line.ActualHeight, 0.5);
+
+        // The buttons go (the selection moves off): the chip is back at the row's right end.
+        selection.Clear();
+        t.Window.UpdateLayout();
+        line = t.Window.InboxLineButton(id)!;
+        chip = ButtonNamed(line, TasksWindow.PlaceChipName);
+        Assert.True(chip.TranslatePoint(new Point(chip.ActualWidth, 0), line).X > buttonsLeft, "the chip did not go back to the row's right end");
+    });
+
+    // Task a5d67887, the other half: a two-row title puts the chip's row below the buttons, so their coming out moves
+    // nothing at all, the chip included.
+    [Fact]
+    public void Under_a_two_row_title_the_buttons_move_nothing() => StaThread.Run(() =>
+    {
+        var selection = new TaskSelection();
+        using var t = Build(selection: selection);
+        const string words = "Clicking on those chips should open that, the two items that are high risk or need your attention today before the lunch break, "
+            + "and the three after it that wait on the deploy and on the answer from the other team about the release notes";
+        var id = t.Tasks.Create(words, t.Gepha, Session("s1")).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.All);
+        t.Window.UpdateLayout();
+        var line = t.Window.InboxLineButton(id)!;
+        var title = InboxDescendants(line).OfType<TextBlock>().Single(e => Equals(e.Tag, "task-title"));
+        Assert.True(title.ActualHeight > title.LineHeight * 1.5, $"the title is {title.ActualHeight} tall: not two rows, so this proves nothing");
+        var chip = ButtonNamed(line, TasksWindow.PlaceChipName);
+        var before = (Chip: chip.TranslatePoint(new Point(0, 0), line), TitleWidth: title.ActualWidth, TitleHeight: title.ActualHeight, Line: line.ActualHeight);
+
+        selection.Select(id);
+        t.Controller.Reveal();
+        t.Window.UpdateLayout();
+        line = t.Window.InboxLineButton(id)!;
+        title = InboxDescendants(line).OfType<TextBlock>().Single(e => Equals(e.Tag, "task-title"));
+        chip = ButtonNamed(line, TasksWindow.PlaceChipName);
+        var buttons = InboxDescendants(line).OfType<FrameworkElement>().Single(e => Equals(e.Tag, TasksWindow.InboxButtonsTag));
+
+        Assert.Equal(Visibility.Visible, buttons.Visibility);
+        Assert.True(chip.TranslatePoint(new Point(0, 0), line).Y >= buttons.TranslatePoint(new Point(0, buttons.ActualHeight), line).Y,
+            "the chip's row is not below the buttons");
+        Assert.Equal(before.Chip.X, chip.TranslatePoint(new Point(0, 0), line).X, 0.5);
+        Assert.Equal(before.TitleWidth, title.ActualWidth, 0.5);
+        Assert.Equal(before.TitleHeight, title.ActualHeight, 0.5);
+        Assert.Equal(before.Line, line.ActualHeight, 0.5);
     });
 
     static IEnumerable<DependencyObject> InboxDescendants(DependencyObject node) =>
