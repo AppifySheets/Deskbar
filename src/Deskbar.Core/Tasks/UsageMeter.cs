@@ -48,8 +48,36 @@ namespace Deskbar.Core.Tasks;
 // time: nothing has been read since, and nothing on this machine ran (or the meter would have read right after the
 // reset), so 0% is what is known.
 //
+// THE LINE'S COLOUR (Level, task a80cf9fd, option A of its mockup). Only the five-hour figure ("5h 72%") is coloured,
+// and bold: true yellow from 70%, red from 85%, the faint ink below. Petre: "yellow at 70 and red at 85", "yellow and
+// red bold". The levels go by the PERCENT SHOWN, not the raw fraction, so 69.6% (shown as 70%) is yellow and the colour
+// never disagrees with the number beside it. A refused window reads 100% and is red. A window past its reset shows 0%
+// and is calm. The week figure is never coloured: it is the five-hour window that stops a session within the hour.
+//
 // A PURE CLASS: text, readings and "now" in, readings, reasons and words out. ClaudeSessions runs the probe and keeps
 // the merged reading in state.json (AppState.Usage); RemoteControl's `usage` and the bar read it from there.
+
+/// <summary>How loud the bar's five-hour figure is (see THE LINE'S COLOUR).</summary>
+public enum UsageLevel
+{
+    /// <summary>Below 70%, or no five-hour window: the faint ink, normal weight.</summary>
+    Calm,
+    /// <summary>70% to 84%: bold yellow.</summary>
+    High,
+    /// <summary>85% and up, a refused window included: bold red.</summary>
+    Near,
+}
+
+/// <summary>
+/// The bar's usage line. The left side is <see cref="Figure"/> ("5h 72%", the part that is coloured) followed by
+/// <see cref="Rest"/> (" · resets 16:10"); <see cref="Right"/> is the week ("week 7%"). A record, so two lines with the
+/// same words and level are equal and the App repaints only when one of them changes.
+/// </summary>
+public sealed record UsageLine(string Figure, string Rest, string Right, string Tip, UsageLevel Level)
+{
+    /// <summary>The whole left side as shown: "5h 72% · resets 16:10".</summary>
+    public string Left => Figure + Rest;
+}
 
 /// <summary>One window of the usage limit as a reading found it.</summary>
 /// <param name="Utilization">The fraction of the window used, 0 to 1 (one percent resolution).</param>
@@ -164,21 +192,35 @@ public static class UsageMeter
     public static UsageReading Merge(UsageReading? last, UsageReading next) =>
         new(next.FiveHour ?? last?.FiveHour, next.SevenDay ?? last?.SevenDay);
 
+    /// <summary>The five-hour figure is bold yellow from this share shown (see THE LINE'S COLOUR).</summary>
+    public const int HighFrom = 70;
+
+    /// <summary>The five-hour figure is bold red from this share shown.</summary>
+    public const int NearFrom = 85;
+
     /// <summary>
-    /// The bar's usage line: the five-hour window on the left ("5h 44% · resets 16:10"), the week on the right
-    /// ("week 7%"), and the tooltip that says both in full. None while nothing was ever read.
+    /// The bar's usage line: the five-hour window on the left ("5h 44%" and " · resets 16:10"), the week on the right
+    /// ("week 7%"), the tooltip that says both in full, and how loud the five-hour figure is. None while nothing was
+    /// ever read.
     /// </summary>
-    public static Maybe<(string Left, string Right, string Tip)> Line(UsageReading? reading, DateTimeOffset now, TimeZoneInfo zone)
+    public static Maybe<UsageLine> Line(UsageReading? reading, DateTimeOffset now, TimeZoneInfo zone)
     {
-        if (reading is null || (reading.FiveHour is null && reading.SevenDay is null)) return Maybe<(string, string, string)>.None;
-        var left = reading.FiveHour is { } five
-            ? five.ResetBy(now) ? "5h 0%" : $"5h {five.Percent}% · {(five.Allows ? "resets" : "limit until")} {Clock(five.ResetsAt, zone)}"
-            : "";
+        if (reading is null || (reading.FiveHour is null && reading.SevenDay is null)) return Maybe<UsageLine>.None;
+        // A window past its reset shows 0%, so it counts as nothing used for the colour as well.
+        var shown = reading.FiveHour is { } five && !five.ResetBy(now) ? Maybe<UsageWindow>.From(five) : Maybe<UsageWindow>.None;
+        var figure = reading.FiveHour is null ? "" : $"5h {shown.Map(w => w.Percent).GetValueOrDefault(0)}%";
+        var rest = shown.Map(w => $" · {(w.Allows ? "resets" : "limit until")} {Clock(w.ResetsAt, zone)}").GetValueOrDefault("");
         var right = reading.SevenDay is { } week ? week.ResetBy(now) ? "week 0%" : $"week {week.Percent}%{(week.Allows ? "" : " · limit")}" : "";
         var tip = $"Claude usage on this account, read at {Clock(reading.ReadAt, zone)}. It counts every use of the account, "
             + $"claude.ai and other computers included.\nFive-hour window: {Describe(reading.FiveHour, now, zone)}\nWeek: {Describe(reading.SevenDay, now, zone)}";
-        return (left, right, tip);
+        return new UsageLine(figure, rest, right, tip, LevelOf(shown.Map(w => w.Percent).GetValueOrDefault(0)));
     }
+
+    /// <summary>The level for a five-hour share shown in whole percent (see THE LINE'S COLOUR).</summary>
+    public static UsageLevel LevelOf(int percent) =>
+        percent >= NearFrom ? UsageLevel.Near
+        : percent >= HighFrom ? UsageLevel.High
+        : UsageLevel.Calm;
 
     /// <summary>`deskbar.cmd usage`'s one-line summary of the reading, the same words as the bar's line.</summary>
     public static string Summary(UsageReading? reading, DateTimeOffset now, TimeZoneInfo zone) =>

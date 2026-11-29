@@ -206,6 +206,44 @@ public class UsageMeterTests
     public void A_refused_window_says_until_when_the_limit_holds() =>
         Assert.Equal("5h 100% · limit until 16:10", UsageMeter.Line(Read(fiveHour: 1, status: "rejected"), Now, Zone).Value.Left);
 
+    // The figure is split from the rest so the bar can colour it alone (THE LINE'S COLOUR, option A).
+    [Fact]
+    public void The_line_keeps_the_five_hour_figure_apart_from_its_reset()
+    {
+        var line = UsageMeter.Line(Read(fiveHour: 0.72, week: 0.07), Now, Zone).Value;
+
+        Assert.Equal(("5h 72%", " · resets 16:10"), (line.Figure, line.Rest));
+        Assert.Equal(UsageLevel.High, line.Level);
+    }
+
+    // The level goes by the percent shown, so 69.6% (shown as 70%) is already yellow and 84.4% (84%) is not yet red.
+    [Theory]
+    [InlineData(0.0, UsageLevel.Calm)]
+    [InlineData(0.69, UsageLevel.Calm)]
+    [InlineData(0.694, UsageLevel.Calm)]
+    [InlineData(0.696, UsageLevel.High)]
+    [InlineData(0.70, UsageLevel.High)]
+    [InlineData(0.84, UsageLevel.High)]
+    [InlineData(0.844, UsageLevel.High)]
+    [InlineData(0.85, UsageLevel.Near)]
+    [InlineData(0.99, UsageLevel.Near)]
+    public void The_five_hour_figure_turns_yellow_from_seventy_and_red_from_eighty_five(double used, UsageLevel level) =>
+        Assert.Equal(level, UsageMeter.Line(Read(fiveHour: used), Now, Zone).Value.Level);
+
+    [Fact]
+    public void A_refused_window_is_red() =>
+        Assert.Equal(UsageLevel.Near, UsageMeter.Line(Read(fiveHour: 1, status: "rejected"), Now, Zone).Value.Level);
+
+    // Past its reset the window shows 0%, and the colour agrees with the number.
+    [Fact]
+    public void A_window_past_its_reset_is_calm_however_full_it_was() =>
+        Assert.Equal(UsageLevel.Calm, UsageMeter.Line(Read(fiveHour: 0.95), FiveHourReset.AddMinutes(1), Zone).Value.Level);
+
+    // The week never colours the line: a full week with a quiet five-hour window stays calm.
+    [Fact]
+    public void Only_the_five_hour_window_sets_the_level() =>
+        Assert.Equal(UsageLevel.Calm, UsageMeter.Line(Read(fiveHour: 0.10, week: 0.95), Now, Zone).Value.Level);
+
     [Fact]
     public void No_reading_means_no_line() =>
         Assert.True(UsageMeter.Line(null, Now, Zone).HasNoValue);
