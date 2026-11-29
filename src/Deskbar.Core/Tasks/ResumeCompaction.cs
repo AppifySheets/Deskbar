@@ -33,8 +33,8 @@ namespace Deskbar.Core.Tasks;
 // Below about 100K, or on a Sonnet or Haiku session, the compaction costs about what it saves, and the session loses detail
 // for nothing; hence BigPrompt and CheaperModelOnly.
 //
-// THE RULE (Wanted): the session's last call, read from its transcript, is
-//   * cold: more than CacheLife (an hour, the 1-hour cache Claude Code writes) ago,
+// THE RULE (VerdictOf): the session's last call, read from its transcript, is
+//   * cold: older than the cache the session keeps (CacheLifeOf: an hour for the 1-hour kind Claude Code writes today),
 //   * big:  its whole prompt at least BigPrompt tokens,
 //   * on a model whose input costs at least twice CompactModel's (Opus and Fable today).
 // A transcript with no billed call in its tail is not compacted: nothing says it is big.
@@ -47,8 +47,33 @@ public static class ResumeCompaction
     /// <summary>The smallest prompt, in tokens, of a session's last call that makes it worth compacting (see the arithmetic).</summary>
     public const long BigPrompt = 150_000;
 
-    /// <summary>How long Claude Code's prompt cache lives: a session idle longer resends its whole conversation.</summary>
-    public static readonly TimeSpan CacheLife = TimeSpan.FromHours(1);
+    // HOW LONG THE CACHE LIVES IS READ, NOT ASSUMED (Petre, 2026-11-29: what if the 1-hour rule changes?). Every call's
+    // usage splits what it wrote to the cache by lifetime (cache_creation.ephemeral_1h_input_tokens and _5m_, parsed into
+    // UsageCall.Written1h and Written5m), so the session's newest call that wrote anything says which cache it keeps:
+    // an hour if it wrote the 1-hour kind, five minutes if only the 5-minute kind. Only a transcript that says neither
+    // falls back to the hour Claude Code wrote on 2026-11-29 (CacheLifeUnknown). And the guess is checked: a resume judged
+    // warm is watched until its first call, which shows whether the cache really was there (WasCold), so a change on
+    // Anthropic's side shows up in the trace instead of silently costing reloads (ClaudeSessions.CheckWarmGuesses).
+
+    /// <summary>The 1-hour cache's lifetime, which Claude Code wrote for every session on 2026-11-29.</summary>
+    public static readonly TimeSpan HourCache = TimeSpan.FromHours(1);
+
+    /// <summary>The 5-minute cache's lifetime.</summary>
+    public static readonly TimeSpan MinutesCache = TimeSpan.FromMinutes(5);
+
+    /// <summary>The lifetime assumed when no call in the transcript's tail says what it wrote.</summary>
+    public static readonly TimeSpan CacheLifeUnknown = HourCache;
+
+    /// <summary>
+    /// How long this session's prompt cache lives, from the newest call among these lines that wrote to the cache (see
+    /// the comment above): <see cref="HourCache"/> for the 1-hour kind, <see cref="MinutesCache"/> for only the 5-minute
+    /// kind, else <see cref="CacheLifeUnknown"/>.
+    /// </summary>
+    public static TimeSpan CacheLifeOf(IReadOnlyList<string> lines) =>
+        lines.Reverse().Select(ClaudeUsage.CallOf)
+            .Where(call => call.HasValue && call.Value.Written > 0)
+            .Select(call => call.Value.Written1h > 0 ? HourCache : MinutesCache)
+            .FirstOrDefault(CacheLifeUnknown);
 
     /// <summary>The model the compaction runs on, by Claude Code's alias; its price is <see cref="CompactModelId"/>'s.</summary>
     public const string CompactModel = "sonnet";
@@ -77,10 +102,33 @@ public static class ResumeCompaction
             .FirstOrDefault(seen => seen.Boundary || seen.Call.HasValue, (Boundary: false, Call: Maybe<UsageCall>.None))
             .Call;
 
-    /// <summary>Whether a session whose last call was <paramref name="last"/> is compacted before a resume at <paramref name="now"/>.</summary>
-    public static bool Wanted(Maybe<UsageCall> last, DateTimeOffset now) =>
-        last.Map(call => now - call.At > CacheLife && call.Prompt >= BigPrompt && CheaperModelOnly(call.Model))
-            .GetValueOrDefault(false);
+    /// <summary>What to do before a resume: compact, or not and watch whether the "warm" guess was right, or neither.</summary>
+    public enum Verdict { Leave, Compact, WatchWarm }
+
+    /// <summary>
+    /// The verdict for a resume at <paramref name="now"/> of a session whose transcript tail is <paramref name="lines"/>:
+    /// <see cref="Verdict.Compact"/> when its last call was big, on a dear model and older than its cache's life
+    /// (CacheLifeOf); <see cref="Verdict.WatchWarm"/> when big and dear but judged still warm, so the resume's first call
+    /// is checked (WasCold); else <see cref="Verdict.Leave"/>.
+    /// </summary>
+    public static Verdict VerdictOf(IReadOnlyList<string> lines, DateTimeOffset now) =>
+        LastCall(lines) is { HasValue: true } last && last.Value.Prompt >= BigPrompt && CheaperModelOnly(last.Value.Model)
+            ? now - last.Value.At > CacheLifeOf(lines) ? Verdict.Compact : Verdict.WatchWarm
+            : Verdict.Leave;
+
+    /// <summary>The first billed call among these lines made after <paramref name="since"/>: a resume's first call.</summary>
+    public static Maybe<UsageCall> FirstCallAfter(IReadOnlyList<string> lines, DateTimeOffset since) =>
+        lines.Select(ClaudeUsage.CallOf).FirstOrDefault(call => call.HasValue && call.Value.At > since, Maybe<UsageCall>.None);
+
+    /// <summary>
+    /// Whether a resume's first call found the cache gone: it wrote more of its prompt than it read. A warm one reads
+    /// nearly all of it; a cold one writes nearly all of it, reading at most the system prompt and tools other sessions
+    /// keep cached.
+    /// </summary>
+    public static bool WasCold(UsageCall first) => first.Written > first.Read;
+
+    /// <summary>How long a resume judged warm is watched for its first call before the check is given up.</summary>
+    public static readonly TimeSpan WatchWarmFor = TimeSpan.FromMinutes(30);
 
     // Compacting on Sonnet pays only when the session's own model costs at least twice as much per input token: for a
     // Sonnet or Haiku session the compaction costs about what the resume would (see the arithmetic above).

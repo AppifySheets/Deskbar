@@ -555,6 +555,35 @@ public class ClaudeSessionsTests
         Assert.Empty(rig.Cli.Resumes);
     }
 
+    // A big session judged warm is resumed without compacting, and its first call checks the guess: one that found no
+    // cache (wrote its prompt instead of reading it) is traced, so a change to the cache's lifetime shows in the log.
+    [Fact]
+    public void A_warm_guess_that_was_cold_is_traced()
+    {
+        using var rig = new Rig();
+        var warm = rig.Dead("Judged warm", transcript: false);
+        BigTranscript(rig, warm.SessionId, 300_000, Origin - TimeSpan.FromMinutes(20));
+        rig.Cli.Resume = id =>
+        {
+            // The woken session's first call wrote nearly all of its prompt: the cache was gone after all.
+            File.AppendAllLines(ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", id),
+            [
+                "{\"type\":\"assistant\",\"timestamp\":\"" + (rig.Clock.Now + Seconds(5)).ToString("O") + "\",\"requestId\":\"req_2\",\"message\":{\"id\":\"msg_2\","
+                    + "\"model\":\"claude-opus-5-5\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":290000,"
+                    + "\"cache_read_input_tokens\":10000,\"output_tokens\":300}}}",
+            ]);
+            rig.Cli.Listed.Add(new Row(id, @"E:\repos\Work", "resumed"));
+            return Result.Success($"backgrounded · {id[..8]} · resumed");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + TimeSpan.FromMinutes(3));
+
+        Assert.Empty(rig.Cli.Compactions);
+        Assert.Single(rig.Cli.Resumes);
+        Assert.Single(rig.Traces, line => line.Contains("was guessed warm and was cold", StringComparison.Ordinal));
+    }
+
     // A compaction that fails (or times out, which ClaudeCli reports the same way) does not cost the session its wake.
     [Fact]
     public void A_failed_compaction_still_resumes_the_session()

@@ -889,6 +889,7 @@ public sealed class ClaudeSessions : IDisposable
         holdsTraced = holdsNow;
         holdsNow = ImmutableHashSet<string>.Empty;
         CheckCanary(now);
+        CheckWarmGuesses(now);
 
         // With the resume off, the keeper is still asked (for its adoptions), but told every transcript exists, so it
         // reads no files for steps nobody will take.
@@ -1762,6 +1763,7 @@ public sealed class ClaudeSessions : IDisposable
                     if (result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
                     Answered(resume.TaskId, session.Id, cutOff, result, resume.AfterLimit, compacted: compaction.Sizes);
                     NoteCopy(resume.TaskId, session, result);
+                    if (result.IsSuccess && compaction.WatchWarm) warmGuesses = warmGuesses.SetItem(session.Id, (session, scheduler.Now));
                     Drain();
                 },
                 error => WakeThrew(session.Id, error));
@@ -1783,10 +1785,12 @@ public sealed class ClaudeSessions : IDisposable
 
     // What the compaction before a resume did: whether `claude -p ... /compact` ran at all (then the resume is re-checked
     // first, PrepareDone), the conversation's size before and after (none when it did not run or wrote no boundary), and a
-    // line for the trace (empty when it was not wanted, so a quiet resume adds nothing).
-    sealed record Compaction(bool Ran, Maybe<(long Before, long After)> Sizes, string Trace);
+    // line for the trace (empty when it was not wanted, so a quiet resume adds nothing). WatchWarm: not compacted because
+    // judged still warm, so the resume's first call is checked for that guess (CheckWarmGuesses).
+    sealed record Compaction(bool Ran, Maybe<(long Before, long After)> Sizes, string Trace, bool WatchWarm = false);
 
     static readonly Compaction NoCompaction = new(false, Maybe<(long, long)>.None, "");
+    static readonly Compaction WarmGuess = NoCompaction with { WatchWarm = true };
 
     // Runs OFF the UI thread, inside the queue's slot (Wake), so it touches no field: it reads the transcript, maybe runs
     // `claude -p --resume <id> /compact`, and reads the transcript again for the boundary it wrote. `at` is when the resume
@@ -1796,9 +1800,10 @@ public sealed class ClaudeSessions : IDisposable
     async Task<Compaction> Compact(TaskSession session, DateTimeOffset at)
     {
         if (TranscriptOf(session).GetValueOrDefault() is not { } path) return NoCompaction;
-        var last = ResumeCompaction.LastCall(ReadTail(path));
-        if (!ResumeCompaction.Wanted(last, at)) return NoCompaction;
-        var prompt = last.Map(call => call.Prompt).GetValueOrDefault();
+        var tail = ReadTail(path);
+        var verdict = ResumeCompaction.VerdictOf(tail, at);
+        if (verdict != ResumeCompaction.Verdict.Compact) return verdict == ResumeCompaction.Verdict.WatchWarm ? WarmGuess : NoCompaction;
+        var prompt = ResumeCompaction.LastCall(tail).Map(call => call.Prompt).GetValueOrDefault();
         var ran = await cli.Run(ResumeCompaction.Arguments(session.Id), session.Folder, ResumeCompaction.Timeout);
         if (ran.IsFailure) return new(true, Maybe<(long, long)>.None, $"was not compacted before its resume ({prompt} tokens): {ran.Error}");
         var sizes = TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at));
@@ -1806,6 +1811,27 @@ public sealed class ClaudeSessions : IDisposable
             ? $"compacted before its resume, {sizes.Value.Before} to {sizes.Value.After} tokens"
             : $"compaction before its resume wrote no boundary ({prompt} tokens), claude said: {ran.Value}");
     }
+
+    // RESUMES JUDGED WARM, CHECKED (task c14566d4, Petre: what if the 1-hour cache rule changes?). A big session resumed
+    // without compacting because its cache was judged still alive is watched, per session id, from the resume's answer
+    // until its first call shows whether the cache really was there (ResumeCompaction.WasCold), or WatchWarmFor passes
+    // (a copy under a new id writes its calls elsewhere). Only a wrong guess is traced, once, so a change on Anthropic's
+    // side shows in the log instead of silently costing reloads.
+    ImmutableDictionary<string, (TaskSession Session, DateTimeOffset At)> warmGuesses =
+        ImmutableDictionary<string, (TaskSession, DateTimeOffset)>.Empty;
+
+    // Every poll, on the UI thread, like CheckCanary: one tail read per watched resume, and there are few.
+    void CheckWarmGuesses(DateTimeOffset now) =>
+        warmGuesses.ToList().ForEach(entry =>
+        {
+            var (session, at) = entry.Value;
+            var first = TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.FirstCallAfter(lines, at));
+            if (first.HasNoValue && now - at < ResumeCompaction.WatchWarmFor) return;
+            warmGuesses = warmGuesses.Remove(entry.Key);
+            if (first.HasValue && ResumeCompaction.WasCold(first.Value))
+                trace?.Invoke($"claude sessions: {entry.Key} was guessed warm and was cold: its resume's first call wrote "
+                    + $"{first.Value.Written} tokens and read {first.Value.Read}; the cache lifetime ResumeCompaction reads may be wrong");
+        });
 
     // The resume in flight has answered (or failed): the next may go, and for Grace from NOW the session is left alone.
     // `claude --bg --resume` can take up to its timeout, longer than the keeper's grace counted from the ISSUE, and a
