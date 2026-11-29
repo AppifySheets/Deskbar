@@ -2207,3 +2207,15 @@ WL5. Let the manager be woken by an event: `manager-wake` with `-` for the task.
 WL6. With tracing on, each line also shows in `%TEMP%\deskbar-trace.log` as `wakes: <reason> <session> on <task> issued at HH:mm:ss`.
 WL7. Add a line dated eight days ago and a line of nonsense to the file, then restart Deskbar. Both are gone from the file and the other lines are kept.
 WL8. Comment on a big, cold session that Deskbar compacts before resuming (the thread says it was compacted): two lines with the same reason, the first stamped as the comment was sent (the compaction's turn), the second a little later (the resumed turn). If the trace says the resume "started a copy", the second line carries the copy's id and is written when the copy joins the task; only the compaction's line carries the old id.
+
+## Waiting sessions' caches kept warm
+
+(Task c7626c04, spec `docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md`, last section.) Needs trace.on, Manage's "Keep waiting sessions' caches warm" ticked (`deskbar.cmd keep-warm status` says on and in effect), and a background task session of 50K tokens or more that runs `task ask` and then sits idle.
+
+KW1. About a minute after the ask, `deskbar.cmd keep-warm status` lists the session: its task, its context, `nextAt` about 50 minutes after its last call, 0 rounds, "asks the user".
+KW2. At `nextAt` the trace says "keep-warm of <id> (task ..., N tokens) sent by a resume" (or "through its waiter" for a session still listed idle), then within a minute "keep-warm of <id> task ...: read R, wrote W of P tokens", with R close to P and W a few thousand at most. A resumed session leaves `claude agents` again a moment later.
+KW3. The task does not move: still Waiting on you with the same question, no "Resumed" line in its thread, no status line change, no blink of its workspace, and the Claude card's running count does not go up during the round.
+KW4. A second round comes about 50 minutes after the first, and its trace line shows W in the hundreds: the first round's write is now the estimate.
+KW5. Answer the question (a comment, an answer button, or merge the pull request it asked about): the session leaves `keep-warm status` within a minute and gets no more rounds. Done or Close the task: the same.
+KW6. `deskbar.cmd keep-warm off`: no round goes and status lists nothing; `keep-warm on` brings them back at the next scan.
+KW7. A trace line ending "a MISS: left cold until its next real turn" means the round wrote most of its context (a model change, or the cache rules changed); that session gets no more rounds until it takes a real turn.

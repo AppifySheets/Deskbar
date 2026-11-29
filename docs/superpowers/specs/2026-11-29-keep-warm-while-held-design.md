@@ -204,15 +204,30 @@ per-session calls `UsageReader` parses from transcripts.
 
 ### Which sessions, for now
 
-1. A session whose task asked Petre something (`task ask`) less than 3 hours ago and still waits on him, the task not
-   done. Measured from tasks.json since 15 November (the 64% task's session): of 653 asks, 298 drew a comment from
-   Petre, 191 within the hour (already warm, free), 37 in one to three hours, 55 in three to twelve, 15 later. A 3-hour
-   window costs about 3 points of the five-hour window a day and saves about 8; a 12-hour one costs more than it saves.
-   Done tasks stay out: 544 stopped at done and only 3 drew a comment more than an hour later.
-2. A session with work the cap holds for it: a queued resume, a queued wake or a held delivery.
+1. A session whose task has an open question (`task ask`, a dialog's question, a deploy hand-over): the task waits on
+   Petre, not done or closed. It stays a candidate until the question is answered or settled (his comment, a merge
+   that settles it, an answer button, `task answered`) or the task is done or closed, each of which takes it out at
+   once; and at most 24 clock hours after the ask (`KeepWarm.AskLapse`), whichever comes first.
+2. A session with work the cap holds for it: a queued resume, a queued wake or a held delivery, counted from when the
+   hold began.
 
 Both still need a warm cache now (last call under 55 minutes ago, on the 1-hour lifetime) and the cost rule below.
 The manager waits for the pace's hold; its cold side is compacted by task a9ca4329.
+
+#### Why the ask rule changed on the day it was built
+
+The first draft kept an asking session warm for 3 hours after the ask, from the reply times in tasks.json since 15
+November: of 653 asks, 298 drew a comment from Petre, 191 within the hour, 37 in one to three hours, 55 in three to
+twelve, 15 later. Petre asked "why not until I respond?", and pointed out that asks made while he sleeps get answered
+ten hours later, so a window in clock hours lets exactly those go cold. Then: "i want to answer every question or close
+the task". The 355 asks that drew no comment overstated how many go unanswered: the count saw comments only, while a
+merge, an answer button or closing the task answers a question too. So the 3-hour window went, and a session is kept
+until its question is settled, limited by its own cost (below). His last word on it, "let the sessions that are waiting
+for longer than 24 hours or so lapse", is the 24-hour stop. A session that lapses is reloaded cold when he answers; if
+it is big, the resume compacts it first (`ResumeCompaction`, task c14566d4). That holds for an idle background session
+with a live waiter too: `CommentWake.Plan` stops and resumes it with the message when `ClaudeSessions.CompactsFirst`
+says so (task 9368d342), so no stop at the lapse is needed. Only a session in a VS Code panel or a terminal keeps the
+inbox road and reloads uncompacted, since stopping it would close Petre's window.
 
 ### Cost in meter points, not dollars
 
@@ -220,22 +235,27 @@ The meter fit on task 2da30d5d: about 9.7% of the five-hour window per million t
 near zero. So a round costs what it writes and a cold reload what it rewrites:
 
 ```
-round%  = written by one keep-warm call * 9.7 per million   (15K the first time, then what the trace measured, 2K until then)
+round%  = written by one keep-warm call * 9.7 per million   (15K the first time for a session, then what its last round wrote)
 reload% = context * 9.7 per million
-keep warm while rounds left * round% < reload%
+keep warm while (round% of its rounds since the ask, or since its hold began) + round% <= reload%
 ```
 
-A 300K session's reload is about 2.9 points; a round about 0.15 the first time and 0.02 after.
+A 300K session's reload is about 2.9 points; a round about 0.15 the first time and 0.02 after, so it could be kept for
+about 150 rounds, longer than the 24-hour lapse. A session under about 15K never pays for its first round. Once its
+rounds would cost more than one reload, letting it go cold and reloading it once is cheaper.
 
 ### The budget, for now
 
 In place of the pace's `left`: keep-warm writes at most a fixed 5 points per five-hour window (the meter's window,
-counted from Deskbar's own estimate of each call), and none while the meter reads 97% or more, or the window is
-already limited (a call then is refused and the cache goes cold anyway).
+counted from Deskbar's own estimate of each call, replaced by the measured write once the reply is read), and none
+while the meter reads 97% or more, or a window is already limited (a call then is refused and the cache goes cold
+anyway). When the budget cannot cover every due round, the biggest reload goes first. A round whose reply read less
+than half of its prompt was a miss, and that session gets no more rounds until its next real turn.
 
 ### Mechanics, unchanged from above
 
 The marked message; hooks that add no context and deliver nothing on that turn; no slot, not counted as running; no
 change to the task's status line, waiting state, question or stalled-ask clock; `claude stop` after a resumed session
 replies; a copy claimed as `NoteCopy` does. A session still alive and idle with Deskbar's waiter gets the keep-warm
-message the way a comment reaches it, not a second `--resume`, which would fork it.
+message the way a comment reaches it, not a second `--resume`, which would fork it. A round never compacts: it goes to
+a warm session only, and neither road passes through the compacting wakes.
