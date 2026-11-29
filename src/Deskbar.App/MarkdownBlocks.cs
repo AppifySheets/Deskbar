@@ -38,7 +38,11 @@ namespace Deskbar.App;
 // TASK IDS (task 1789d0e3, Petre: "should give me clickable links"). Where the caller hands in the board's lookup
 // (taskOf), a task named in plain text by its eight-character id, or its whole id, becomes a link that opens that task
 // in its own window, so the page or chat it was read on stays where it is. Only ids the board knows exactly one task
-// by; TaskMentions in Core has the rules. Ids in code, in a link's text or in an address are left alone.
+// by; TaskMentions in Core has the rules. Ids in a link's text or in an address are left alone, and so are ids inside a
+// longer code span (`deskbar task show 30a1e404` is a command to copy). A code span that is ONLY a task's id, `30a1e404`,
+// is the task's link like a bare one (task 82a48eb6, Petre, with a manager reply listing tasks as `2fc63639` in
+// backticks, none clickable: "always include links when referencing deskbar tasks"). Sessions put ids in backticks
+// often, and the backticks were what kept 1789d0e3's links away from them.
 //
 // Anything else (quotes, an unclosed **) shows as the text it is, in a paragraph: a comment is never lost to a
 // construct this does not know.
@@ -430,6 +434,14 @@ internal static class MarkdownBlocks
         if (at < text.Length) yield return new Run(text[at..]);
     }
 
+    // The task a code span's whole text names, with the id as written; null when the span holds anything besides one id,
+    // the id names no task or several, there is no lookup, or the span sits in a link's text (no link inside a link).
+    static (string Written, TaskItem Task)? TaskNamedWhole(string text, Reading open) =>
+        open.TaskOf is { } taskOf && !open.InLink
+        && TaskMentions.In(text, taskOf) is [{ Start: 0 } found] && found.Length == text.Length
+            ? (text, found.Task)
+            : null;
+
     // A task id as a link: the id as written, the task's web link behind it (TaskLink.Web, which every opener reads as
     // "open this task in its own window", TasksBoard.OpenLink), and the task's title on hover, so Petre sees which task
     // it is before he clicks. Tagged, for the tests.
@@ -445,6 +457,9 @@ internal static class MarkdownBlocks
     {
         if (match.Groups["code"].Success)
         {
+            // A code span that is nothing but a task's id is that task's link, drawn like a bare id (task 82a48eb6, see
+            // "Task ids" in the header). Anything more in the span, a command naming an id, stays code to copy.
+            if (TaskNamedWhole(match.Value[1..^1].Trim(), open) is { } named) return TaskLinkOf(named.Written, named.Task, open.Open);
             var code = new Run(match.Value[1..^1]) { Tag = CodeTag, FontFamily = CodeFont, Background = CodeFill };
             if (open.Copy is { } copy) Copyable(code, code.Text, copy);
             return code;
