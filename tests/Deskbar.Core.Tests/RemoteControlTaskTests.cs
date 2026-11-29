@@ -1197,8 +1197,10 @@ public class RemoteControlTaskTests
              "go <id>", "open <id>",
              // Task 5016d533: "Copy link"'s twin.
              "link <id>", "start <id> [--folder <path>] [--model <model>]", "open-session <id> <session>",
+             // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
+             "compact-session <id> <session>", "clear-session <id> <session>",
              // The manager session: the bar's Manager button's twin.
-             "manager",
+             "manager", "manager compact", "manager clear",
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.
              "join <id> --session <session>", "new <title>|- --session <session>", "status-line <text>|- --session <session>",
              "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "answered --session <session>",
@@ -1266,6 +1268,11 @@ public class RemoteControlTaskTests
             StopAndClose = t => (Tasks?.Close(t.Id, stoppingClaude: true) ?? Result.Success()).Bind(() => Done($"stop-and-close:{t.Title}")),
             // `task stop-claude` (task e58a63c4): the fake records the stop, or refuses as the app does with no turn running.
             StopTurn = t => StopRefusal is { } refusal ? Result.Failure(refusal) : Done($"stop-turn:{t.Title}"),
+            // The session line's and the manager page's Compact and Clear (task 3cd6deba): each records its call.
+            CompactSession = (t, session) => Done($"compact:{t.Title}:{session}"),
+            ClearSession = (t, session) => Done($"clear:{t.Title}:{session}"),
+            CompactManager = () => Done("manager-compact"),
+            ClearManager = () => Done("manager-clear"),
         };
 
         // What the fake's StopTurn refuses with, as ClaudeTaskActions.StopTurn does when nothing is working; null, it stops.
@@ -1280,6 +1287,40 @@ public class RemoteControlTaskTests
 
     ControlReply RunWith(WorkspaceManager manager, FakeSessionCommands commands, params string[] args) =>
         new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: commands.Commands).Execute(args);
+
+    // Task 3cd6deba: `task compact-session` and `task clear-session` name the session by its full id or a prefix, as
+    // open-session does, and reach the App's commands with the task; a session that is not the task's is refused and
+    // calls nothing. `task manager compact|clear` reach the manager page's functions. All four are in ControlUsage.
+    [Fact]
+    public void Task_compact_and_clear_session_and_manager_compact_and_clear_dispatch()
+    {
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "compact-session <id> <session>");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "clear-session <id> <session>");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "manager compact");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "manager clear");
+
+        var manager = Started();
+        var commands = new FakeSessionCommands();
+        const string session = "884c127f-9633-40eb-bed7-593800bca40f";
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None, new TaskSession(session, @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var prefix = id.ToString()[..6];
+
+        Ok(RunWith(manager, commands, "task", "compact-session", prefix, "884c127f"));
+        Ok(RunWith(manager, commands, "task", "clear-session", prefix, session));
+        Ok(RunWith(manager, commands, "task", "manager", "compact"));
+        Ok(RunWith(manager, commands, "task", "manager", "clear"));
+
+        Assert.Equal([$"compact:Fix the bar:{session}", $"clear:Fix the bar:{session}", "manager-compact", "manager-clear"], commands.Calls);
+
+        // A session that is not the task's: refused, nothing reaches the App.
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "compact-session", prefix, "deadbeef").ExitCode);
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "clear-session", prefix, "deadbeef").ExitCode);
+        Assert.Equal(4, commands.Calls.Count);
+
+        // A copy without the commands refuses them.
+        Assert.Equal(ControlReply.Failed, Run(manager, "task", "compact-session", prefix, "884c127f").ExitCode);
+        Assert.Equal(ControlReply.Failed, Run(manager, "task", "manager", "clear").ExitCode);
+    }
 
     // Task 37cd7081: a plain `task close` on a task Claude is still working on is refused, leaves it open and names the
     // flag; `--stop-claude` closes it through the app, which stops its sessions.

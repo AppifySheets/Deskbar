@@ -5,6 +5,7 @@ using CSharpFunctionalExtensions;
 using Deskbar.App;
 using Deskbar.Core;
 using Deskbar.Core.Control;
+using Deskbar.Core.Domain;
 using Deskbar.Core.Tasks;
 using Microsoft.Reactive.Testing;
 
@@ -71,6 +72,8 @@ public class ManagerActionsTests
                 ["--bg", "--resume", var id, "--", _] => Woken(id, workingDirectory),
                 ["--bg", "--model", ..] => Start?.Invoke() ?? Started(workingDirectory),
                 ["stop", var shortId] => Stop?.Invoke() ?? Stopped(shortId),
+                // The page's Compact (task 3cd6deba): `claude -p --resume <id> /compact` succeeds and writes no boundary.
+                ["-p", "--resume", _, "/compact", ..] => Result.Success(""),
                 _ => Result.Failure<string>($"unexpected claude call: {string.Join(" ", arguments)}"),
             });
         }
@@ -437,6 +440,102 @@ public class ManagerActionsTests
         Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         AssertAttachedOnTheWorkspaceInFront(rig, rig.Cli.NextId);
+    }
+
+    // Task 3cd6deba, the manager page's Compact on a running idle manager: stop, compaction in the manager folder, then a
+    // bare resume, in that order, and the stored record stays the same session.
+    [Fact]
+    public void Compact_stops_compacts_then_resumes_a_running_idle_manager()
+    {
+        using var rig = new Rig();
+        rig.Stored(Earlier, Today);
+        rig.WriteTranscript(Earlier);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        Assert.True(rig.Manager.Compact().IsSuccess);
+        rig.Settle();
+
+        Assert.Equal(3, rig.Cli.Acts.Count);
+        Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
+        Assert.Equal(["-p", "--resume", Earlier, "/compact", "--model", "sonnet"], rig.Cli.Acts[1].Arguments);
+        Assert.Equal(rig.Folder, rig.Cli.Acts[1].Folder);
+        Assert.Equal(["--bg", "--resume", Earlier], rig.Cli.Acts[2].Arguments);
+        Assert.Equal(Earlier, rig.Harness.Manager.State.Manager!.SessionId);
+        Assert.Empty(rig.Told);
+    }
+
+    // Compact would close the manager's attached window (the stop), so it is refused while that window is open.
+    [Fact]
+    public void Compact_is_refused_while_the_managers_window_is_open()
+    {
+        using var rig = new Rig();
+        rig.Stored(Earlier, Today);
+        rig.WriteTranscript(Earlier);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+        var window = new WindowInfo(new WindowHandle(0x7071), 71, "WindowsTerminal", @"C:\Program Files\WindowsApps\WindowsTerminal.exe", ManagerSession.WindowTitle, null);
+        rig.Harness.Desktops.Placements[window.Handle] = rig.Harness.Desktops.CurrentId;
+        rig.Harness.Monitor.Pump.OnNext(new WindowEvent(WindowEventKind.Appeared, window));
+
+        Assert.True(rig.Manager.Compact().IsFailure);
+        rig.Settle();
+
+        Assert.Empty(rig.Cli.Acts);
+    }
+
+    // Clear reads the list until the stopped manager is gone; one that stays listed (the stop did not take) fails it and
+    // starts NOTHING, so two managers never run. The checks wait on the test scheduler, so thirty of them are cheap.
+    [Fact]
+    public void Clear_starts_nothing_when_the_old_manager_stays_listed()
+    {
+        using var rig = new Rig();
+        rig.Stored(Earlier, Today);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+        // A stop that says it worked but leaves the session listed.
+        rig.Cli.Stop = () => Result.Success("stopped");
+
+        Assert.True(rig.Manager.Clear().IsSuccess);
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(2).Ticks);
+
+        Assert.All(rig.Cli.Acts, c => Assert.Equal(["stop", Earlier[..8]], c.Arguments));
+        Assert.Equal(Earlier, rig.Harness.Manager.State.Manager!.SessionId);
+        Assert.Contains(rig.Told, m => m.Contains("still running"));
+    }
+
+    // Compact is refused when no manager runs today, and a manager in a turn is told, not stopped mid-turn.
+    [Fact]
+    public void Compact_is_refused_without_a_manager_today_and_does_not_stop_a_busy_one()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.Compact().IsFailure);
+
+        rig.Stored(Earlier, Today);
+        rig.WriteTranscript(Earlier);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: true));
+        Assert.True(rig.Manager.Compact().IsSuccess);
+        rig.Settle();
+
+        Assert.Empty(rig.Cli.Acts);
+        Assert.Single(rig.Told);
+    }
+
+    // Task 3cd6deba, the manager page's Clear: the listed manager is stopped and a NEW one started in the manager folder,
+    // stored for today; the old page messages are not carried over, so the new record has an empty chat.
+    [Fact]
+    public void Clear_stops_the_manager_and_starts_a_new_one_without_the_old_messages()
+    {
+        using var rig = new Rig();
+        rig.Harness.Manager.SetManagerSession(new ManagerRecord(Earlier, Today, Messages: [new ManagerMessage(Guid.NewGuid(), Origin, "old words")]));
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        Assert.True(rig.Manager.Clear().IsSuccess);
+        rig.Settle();
+
+        Assert.Equal(2, rig.Cli.Acts.Count);
+        Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
+        Assert.Contains("--bg", rig.Cli.Acts[1].Arguments);
+        Assert.Equal(rig.Folder, rig.Cli.Acts[1].Folder);
+        AssertStoredToday(rig, rig.Cli.NextId);
+        Assert.True(rig.Harness.Manager.State.Manager!.Messages is null or { Count: 0 });
     }
 
     // Design, "Where it runs", the trust prompt: the manager folder is new on every machine, so the first start fails

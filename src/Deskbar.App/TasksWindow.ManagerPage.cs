@@ -93,6 +93,12 @@ public partial class TasksWindow
     internal const string ManagerClaudeTip = "Go to the manager's Claude session in its own window, starting it first if none runs today";
     internal const string NoManagerYetText = "No manager yet today: send a message to start it.";
 
+    internal const string ManagerCompactTip =
+        "Compact: summarise the manager's conversation and go on from the summary, as /compact does, so its next wake reads far fewer tokens";
+
+    internal const string ManagerClearTip =
+        "Clear: start a new manager for today in place of this one, as /clear does. It reads the board afresh, and this page's chat starts empty";
+
     /// <summary>Whether the manager's page is drawn right now (TasksBoard.ManagerPageInFront, the tests).</summary>
     internal bool ManagerPageShown => managerPage && InboxPage.Visibility == Visibility.Visible;
 
@@ -229,6 +235,17 @@ public partial class TasksWindow
             var back = GlyphButton("back", InboxPageBackText, BackFromManager, "Back (Esc)");
             DockPanel.SetDock(back, Dock.Left);
             first.Children.Add(back);
+        }
+        // CLEAR AND COMPACT (task 3cd6deba; the owner: "add the clear and compact buttons to the sessions, including the
+        // manager"): the two buttons a task's session line has, at the right of the title line (left of the docked
+        // window's ×), once today's manager has a conversation (its transcript is there, running or asleep). Compact is
+        // /compact on it; Clear starts a new manager for today in its place (ManagerActions.Compact and Clear have how).
+        if (transcript?.Source.Kind is ChatSourceKind.Live or ChatSourceKind.Ended)
+        {
+            if (Actions?.ClearManager is { } clear)
+                AddRight(first, Small(ClearSessionText, "Clear the manager", () => clear(), ManagerClearTip));
+            if (Actions?.CompactManager is { } compact)
+                AddRight(first, Small(CompactSessionText, "Compact the manager", () => compact(), ManagerCompactTip));
         }
         // The manager's violet tile, in the place a task's state mark has (ManagerLook: the colours of its line and window).
         var tile = new Border

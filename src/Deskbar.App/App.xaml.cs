@@ -2085,6 +2085,12 @@ public partial class App : Application
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
                 Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
+                // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the
+                // manager page's and a session line's Compact and Clear.
+                CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
+                ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
+                CompactSession = (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
+                ClearSession = (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task overview` tells working from idle by the latest list's busy flag (ClaudeTaskActions.Busy).
                 Busy = sessionId => claudeActions?.Busy(sessionId) ?? Maybe<bool>.None,
                 // Subtasks: the family text a session reads names each session's transcript file, found the way the
@@ -2389,6 +2395,10 @@ public partial class App : Application
                 Stop = claudeSessions.StopNow,
                 // The Stop button (task e58a63c4): `claude stop`, then the bare resume that brings the session back idle.
                 StopTurn = claudeSessions.StopTurn,
+                // The session line's Compact and Clear (task 3cd6deba): stop if running, /compact, resume idle; and every
+                // listed session of the task stopped before Clear starts a fresh one.
+                Compact = claudeSessions.CompactSession,
+                StopTaskSessions = claudeSessions.StopTaskSessions,
                 // claude.exe's full path for the terminal windows, looked up at each launch like ClaudeCli's own calls
                 // (task dbe25323); the bare name when it is nowhere, and wt then says so in its own window.
                 Claude = () => Deskbar.Windows.Claude.ClaudeLocator.Find().GetValueOrDefault("claude"),
@@ -3144,6 +3154,9 @@ public partial class App : Application
                 // The Stop button (task e58a63c4): shown while a background session of the task is in a turn, and what it does.
                 stopsClaude: task => claudeActions?.CanStopTurn(task) ?? false,
                 stopClaude: task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
+                compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
+                clearSession: (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it).
                 transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,
@@ -3190,6 +3203,9 @@ public partial class App : Application
                 // button's old click (Open with its window), and its chat reads today's manager's transcript.
                 SendToManager = (text, task) => managerActions?.Send(text, task) ?? Result.Failure(ClaudeActionsNotReady),
                 OpenManagerTerminal = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
+                // The page's Compact and Clear (task 3cd6deba): /compact on today's manager, or a new manager in its place.
+                CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
+                ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
                 ManagerChat = ManagerChatSource,
                 // Allow / Deny from a task's page: the questions on show, as cards on the page and the Inbox's mark.
                 Permissions = PermissionDesk,

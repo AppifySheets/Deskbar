@@ -54,6 +54,13 @@ public class ClaudeTaskActionsTests
         // The Stop button's seam (task e58a63c4, ClaudeSessions.StopTurn): each turn stopped, by session id and short id.
         public List<(string Session, string ShortId)> TurnsStopped { get; } = [];
         public Func<string, Result> StopTurnAnswer { get; set; } = _ => Result.Success();
+        // The Compact button's seam (task 3cd6deba, ClaudeSessions.CompactSession): each call's session id and the short id given
+        // (none for an ended session), and what it answers.
+        public List<string> Compacted { get; } = [];
+        public Func<Result<SessionCompaction>> CompactAnswer { get; set; } = () => Result.Success(new SessionCompaction(Maybe.From((Before: 180_000L, After: 12_000L)), true));
+        // The Clear button's seam (ClaudeSessions.StopTaskSessions): each call's task id, and what it answers.
+        public List<Guid> TaskStops { get; } = [];
+        public Func<Result> TaskStopAnswer { get; set; } = () => Result.Success();
         public Func<ProgramLaunch, Result<int?>> LaunchAnswer { get; set; } = _ => Result.Success<int?>(4321);
 
         public Func<TaskSession, Result<ClaudeAgent>> ResumeAnswer { get; set; } = s => Agent(s.Id, background: true);
@@ -127,6 +134,16 @@ public class ClaudeTaskActionsTests
                 {
                     TurnsStopped.Add((session.Id, shortId));
                     return System.Threading.Tasks.Task.FromResult(StopTurnAnswer(shortId));
+                },
+                Compact = (_, session) =>
+                {
+                    Compacted.Add(session.Id);
+                    return System.Threading.Tasks.Task.FromResult(CompactAnswer());
+                },
+                StopTaskSessions = taskId =>
+                {
+                    TaskStops.Add(taskId);
+                    return System.Threading.Tasks.Task.FromResult(TaskStopAnswer());
                 },
                 HasWindowsTerminal = () => HasTerminal,
                 OpenConsole = console =>
@@ -858,6 +875,214 @@ public class ClaudeTaskActionsTests
         Assert.Contains("press Esc there", rig.Actions.StopTurn(rig.TaskOf(task.Id)).Error);
         rig.Settle();
         Assert.Empty(rig.TurnsStopped);
+    });
+
+    // Task 3cd6deba, the Compact button: the session goes to the Compact seam (ClaudeSessions decides stop and resume from
+    // its own fresh read), and the thread says before and after, and "idle again" exactly when the seam says it resumed.
+    [Fact]
+    public void Compact_hands_the_session_to_the_seam_and_notes_the_sizes_and_the_resume() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true));
+
+        Assert.True(rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+        rig.Settle();
+
+        Assert.Equal([SessionId], rig.Compacted);
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.Contains("from 180K to 12K tokens") && c.Markdown.Contains("idle again"));
+    });
+
+    // An ended session was not resumed (the seam answers Resumed false), so the thread does not say it is idle again.
+    [Fact]
+    public void Compact_an_ended_session_does_not_say_it_is_idle_again() => StaThread.Run(() =>
+    {
+        using var rig = new Rig { CompactAnswer = () => Result.Success(new SessionCompaction(Maybe.From((Before: 150_000L, After: 9_000L)), false)) };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.True(rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+        rig.Settle();
+
+        Assert.Equal([SessionId], rig.Compacted);
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.Contains("from 150K to 9K tokens"));
+        Assert.DoesNotContain(rig.TaskOf(task.Id).Comments, c => c.Markdown.Contains("idle again"));
+    });
+
+    // A session whose list row says busy but whose state is done (it only waits on a job of its own) has its turn over,
+    // so Compact and Clear are NOT refused for it.
+    [Fact]
+    public void A_busy_session_whose_turn_is_over_is_not_refused() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true, busy: true) with { State = Maybe.From("done") });
+
+        Assert.True(rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+        rig.Settle();
+
+        Assert.Equal([SessionId], rig.Compacted);
+    });
+
+    // A compaction that fails says why in the thread.
+    [Fact]
+    public void A_failed_compact_is_said_in_the_thread() => StaThread.Run(() =>
+    {
+        using var rig = new Rig { CompactAnswer = () => Result.Failure<SessionCompaction>("still listed after the stop") };
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true));
+
+        Assert.True(rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+        rig.Settle();
+
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown == "still listed after the stop");
+    });
+
+    // Compact must not eat a turn in flight, nor act on a terminal session it does not own, nor on an expired one.
+    [Fact]
+    public void Compact_is_refused_for_a_working_a_terminal_and_an_expired_session() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+
+        rig.Listed(Agent(SessionId, background: false));
+        Assert.Contains("VS Code or terminal", rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).Error);
+
+        rig.Listed();
+        rig.Transcript = _ => false;
+        Assert.Contains("expired", rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).Error);
+
+        // Last: a session seen working stays "working" for a hold after its busy flag drops.
+        rig.ListedWorking(Agent(SessionId, background: true, busy: true));
+        Assert.Contains("working", rig.Actions.CompactSession(rig.TaskOf(task.Id), SessionId).Error);
+
+        rig.Settle();
+        Assert.Empty(rig.Compacted);
+    });
+
+    // Task 3cd6deba, the Clear button: the task's sessions are stopped through the StopTaskSessions seam, then a fresh
+    // background session starts on the task in the old session's folder (a real temp folder: Clear refuses a folder that
+    // is gone). The per-session `claude stop` seam is no longer used.
+    [Fact]
+    public void Clear_stops_the_task_sessions_then_starts_a_fresh_one_in_its_folder() => StaThread.Run(() =>
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("deskbar-clear-").FullName;
+        try
+        {
+            using var rig = new Rig();
+            var task = rig.Tasks.Create("Fix the bar", rig.Sparrow, new TaskSession(SessionId, folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).Value;
+            rig.Listed(Agent(SessionId, background: true));
+
+            Assert.True(rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+            rig.Settle();
+
+            Assert.Equal([task.Id], rig.TaskStops);
+            Assert.Empty(rig.Stopped);
+            Assert.Equal(("Fix the bar", folder), Assert.Single(rig.Starts));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    });
+
+    // Clear on an ended session still goes through the stop seam (the task's other sessions may run) and starts the fresh one.
+    [Fact]
+    public void Clear_an_ended_session_starts_a_fresh_one() => StaThread.Run(() =>
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("deskbar-clear-").FullName;
+        try
+        {
+            using var rig = new Rig();
+            var task = rig.Tasks.Create("Fix the bar", rig.Sparrow, new TaskSession(SessionId, folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).Value;
+            rig.Listed();
+
+            Assert.True(rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+            rig.Settle();
+
+            Assert.Empty(rig.Stopped);
+            Assert.Single(rig.Starts);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    });
+
+    // A stop that fails (a session of the task is working, still listed): the thread says "Not cleared: <why>" and NO
+    // fresh session starts. The double-click hold is released, so the user can try again and that start goes ahead.
+    [Fact]
+    public void A_failed_stop_clears_nothing_and_releases_the_hold() => StaThread.Run(() =>
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("deskbar-clear-").FullName;
+        try
+        {
+            using var rig = new Rig { TaskStopAnswer = () => Result.Failure("Claude is working on this task") };
+            var task = rig.Tasks.Create("Fix the bar", rig.Sparrow, new TaskSession(SessionId, folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).Value;
+            rig.Listed(Agent(SessionId, background: true));
+
+            Assert.True(rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+            rig.Settle();
+
+            Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown == "Not cleared: Claude is working on this task");
+            Assert.Empty(rig.Starts);
+
+            rig.TaskStopAnswer = () => Result.Success();
+            Assert.True(rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+            rig.Settle();
+            Assert.Single(rig.Starts);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    });
+
+    // A second Clear within the hold (ClearHold, on the scheduler clock) of the first is refused, so a double click does
+    // not start two fresh sessions; once the hold is over a new Clear is accepted.
+    [Fact]
+    public void A_second_clear_within_the_hold_is_refused() => StaThread.Run(() =>
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("deskbar-clear-").FullName;
+        try
+        {
+            using var rig = new Rig();
+            var task = rig.Tasks.Create("Fix the bar", rig.Sparrow, new TaskSession(SessionId, folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).Value;
+            rig.Listed(Agent(SessionId, background: true));
+
+            Assert.True(rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+            Assert.Contains("a moment ago", rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).Error);
+            rig.Settle();
+            Assert.Single(rig.TaskStops);
+            Assert.Single(rig.Starts);
+
+            rig.Clock.AdvanceBy((ClaudeTaskActions.ClearHold + TimeSpan.FromSeconds(1)).Ticks);
+            rig.Listed(Agent(SessionId, background: true));
+            Assert.True(rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).IsSuccess);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    });
+
+    // Clear refuses a working session (Stop first) and a session whose folder is gone, and starts nothing.
+    [Fact]
+    public void Clear_is_refused_for_a_working_session_and_for_a_missing_folder() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+
+        rig.Listed(Agent(SessionId, background: true));
+        Assert.Contains("folder is gone", rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).Error);
+
+        // Last: a session seen working stays "working" for a hold after its busy flag drops.
+        rig.ListedWorking(Agent(SessionId, background: true, busy: true));
+        Assert.Contains("working", rig.Actions.ClearSession(rig.TaskOf(task.Id), SessionId).Error);
+
+        rig.Settle();
+        Assert.Empty(rig.Stopped);
+        Assert.Empty(rig.Starts);
     });
 
     // A turn stop that fails says why in the thread.

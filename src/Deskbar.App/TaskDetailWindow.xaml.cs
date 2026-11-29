@@ -624,7 +624,8 @@ public partial class TaskDetailWindow : Window
         side.Children.Add(Section("Sessions"));
         if (row.SessionList.Count == 0)
             side.Children.Add(new TextBlock { Text = "No Claude session yet.", Foreground = HeaderInk, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 6) });
-        row.SessionList.ToList().ForEach(session => side.Children.Add(SessionLine(row.Id, session)));
+        var newest = TasksWindow.NewestSession(row.SessionList);
+        row.SessionList.ToList().ForEach(session => side.Children.Add(SessionLine(row.Id, session, clears: session.Id == newest)));
         // Not while a session of the task is running (task 9b6275bc, TaskRowView.HasOpenSession): Open on its line is the
         // way in. The "⋯" menu's item follows the same rule.
         if (Actions?.StartClaude is { } start && row.Status != TaskStatus.Closed && !row.Closing && !row.HasOpenSession)
@@ -718,7 +719,7 @@ public partial class TaskDetailWindow : Window
     };
 
     // One session: a square (blue while live), its short id, where it stands and when it joined, and Open.
-    UIElement SessionLine(Guid taskId, SessionView session)
+    UIElement SessionLine(Guid taskId, SessionView session, bool clears)
     {
         var line = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var live = session.State is SessionState.Working or SessionState.Idle;
@@ -728,6 +729,21 @@ public partial class TaskDetailWindow : Window
             DockPanel.SetDock(button, Dock.Right);
             line.Children.Add(button);
         }
+        // Clear and Compact (task 3cd6deba), as the panel's session line has them (TasksWindow.SessionLine): left of Open,
+        // only on a session that is idle or ended, and Clear only on the task's newest session.
+        if (session.State is SessionState.Idle or SessionState.Ended)
+            new[]
+                {
+                    (Action: clears ? Actions?.ClearSession : null, Text: TasksWindow.ClearSessionText, Tip: TasksWindow.ClearSessionTip),
+                    (Action: Actions?.CompactSession, Text: TasksWindow.CompactSessionText, Tip: TasksWindow.CompactSessionTip),
+                }
+                .Where(b => b.Action is not null).ToList()
+                .ForEach(b =>
+                {
+                    var button = Flat(b.Text, $"{b.Text} session", () => b.Action!(taskId, session.Id), new Thickness(8, 2, 8, 2), tip: b.Tip);
+                    DockPanel.SetDock(button, Dock.Right);
+                    line.Children.Add(button);
+                });
         var square = new Border
         {
             Width = 9, Height = 9, CornerRadius = new CornerRadius(2), Background = live ? LiveSession : EndedSession,
