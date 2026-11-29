@@ -2068,11 +2068,14 @@ MI6. Close the manager's session (`claude stop <id>`), then send a message from 
 
 A finished task's page names its open subtasks at the top, and a refused close says why there too ([Deskbar task 2106492b](https://deskbar.app/task#2106492b-8fb7-4fd1-ad56-e605c33099b6)). Two notes, one a subtask of the other, the parent marked done, the Inbox chosen.
 
-CB1. Open the parent's page from the Finished tab and give it enough comments to scroll: under the state line, in the header that does not scroll, an orange-edged block reads "OPEN SUBTASK" with "↳ <subtask> · <status>" under it.
-CB2. Click Close task: the task stays, and the block now starts with "Close its open subtask first: "<subtask>"" in orange. The list's line behind the page carries the same words, and the page's body does not repeat them.
-CB3. Click the subtask in the block: its own page opens, and Back returns to the parent's page.
-CB4. Give the parent four open subtasks: the block lists three and "and 1 more, in the thread below".
-CB5. Open the parent in its own window (Open in window) and press Close task there: the words show on the window's line above the page, once, and the subtasks under the state line.
+Since [Deskbar task f44b6ce4](https://deskbar.app/task#f44b6ce4-bbc2-4332-a44c-ecd773e60ade) the header lists every subtask on every parent's page, not only a finished one's, and the body lists none.
+
+CB1. Open the parent's page from the Finished tab and give it enough comments to scroll: under the state line, in the header that does not scroll, "SUBTASK" with "↳ <subtask> · <status>" under it.
+CB2. Click Close task: the task stays, and an orange-edged block above the subtask reads "Close its open subtask first: "<subtask>"". The list's line behind the page carries the same words, and the page's body does not repeat them.
+CB3. Click the subtask in the header: its own page opens, and Back returns to the parent's page.
+CB4. Reopen the parent and give it two more subtasks, one of them closed: the caption reads "3 SUBTASKS · 2 OPEN", the open ones first and the closed one last, dimmed and struck through. Scroll the chat to its top: no subtask line or link sits under the description or at the head of the thread.
+CB5. Give the parent eight subtasks: the header shows six and scrolls the rest in place; the chat below keeps its room.
+CB6. Open the parent in its own window (Open in window): the subtasks are under the state line from the start. Press Close task there: the words show on the window's line above the page, once.
 
 ## The manager in its own docked panel
 

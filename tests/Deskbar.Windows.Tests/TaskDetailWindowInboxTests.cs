@@ -519,11 +519,10 @@ public partial class TaskDetailWindowInboxTests
         Assert.DoesNotContain(Inside(window).OfType<TextBlock>(), b => b.Text == "That did not work" && b.Visibility == Visibility.Visible);
     });
 
-    // Task 2106492b, in a task window: a refused close on a parent that is not finished shows its words on the window's own
-    // line, once, and the page's header lists the open subtask under it, whatever the panel draws. Another refusal on the
-    // same parent brings no subtask list, and the list goes when the line clears.
+    // Task 2106492b, in a task window: a refused close on a parent shows its words on the window's own line, once. Since
+    // task f44b6ce4 the page's header lists the subtask from the start, whatever is refused or cleared, and only there.
     [Fact]
-    public void A_refused_close_in_a_window_lists_the_open_subtask_at_the_top() => StaThread.Run(() =>
+    public void A_task_windows_page_lists_its_subtask_at_the_top_and_a_refusal_once() => StaThread.Run(() =>
     {
         using var t = Build();
         var parent = t.Tasks.AddNote("Headplane logo", Maybe<Guid>.None).Value.Id;
@@ -531,7 +530,7 @@ public partial class TaskDetailWindowInboxTests
         Assert.True(t.Tasks.SetParent(child, Maybe.From(parent)).IsSuccess);
         var (window, _) = Open(t, parent);
         IEnumerable<Button> SubtaskLinks() => Inside(window).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag));
-        Assert.Empty(SubtaskLinks());
+        Assert.Equal(["Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
 
         window.ShowProblem(TaskViews.CloseSubtasksFirst(["Privacy page"]));
 
@@ -542,11 +541,8 @@ public partial class TaskDetailWindowInboxTests
         Assert.Single(Inside(window).OfType<TextBlock>(), b => b.Text == "Close its open subtask first: \"Privacy page\"" && b.IsVisible);
         Assert.DoesNotContain(Inside(window.PageRenderer!.InboxPageContent!).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.ProblemTag));
 
-        window.ShowProblem("That did not work");
-        Assert.Empty(SubtaskLinks());
-
         window.ShowProblem(null);
-        Assert.Empty(SubtaskLinks());
+        Assert.Equal(["Privacy page"], SubtaskLinks().Select(b => AutomationProperties.GetName(b)));
     });
 
     // Stats laid over the Inbox does not flip a window: the look follows the chosen view, not what is on top of it.
