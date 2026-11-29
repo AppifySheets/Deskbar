@@ -35,6 +35,58 @@ public class TaskOverviewTests
         return service.Board.Tasks.Single(t => t.Id == task.Id);
     }
 
+    // The pull requests part (task c82d2d6c): `states` plays the GitHub watch, by PullRequestLink.Key.
+    string PrText(IReadOnlyDictionary<string, PullRequestState> states) =>
+        TaskOverview.Text(service.Board, clock, _ => "Deskbar", _ => Maybe<bool>.None, null,
+            link => states.TryGetValue(link.Key, out var s) ? s : Maybe<PullRequestState>.None);
+
+    TaskItem WithPullRequests(string title, params PullRequestLink[] links)
+    {
+        var task = Note(title);
+        links.ToList().ForEach(l => Assert.True(service.AddPullRequest(task.Id, l).IsSuccess));
+        return task;
+    }
+
+    [Fact]
+    public void Pull_requests_in_one_repository_print_short_with_their_state()
+    {
+        var a = new PullRequestLink("o", "deskbar", 633);
+        var b = new PullRequestLink("o", "deskbar", 640);
+        WithPullRequests("Two prs", a, b);
+
+        var line = PrText(new Dictionary<string, PullRequestState> { [a.Key] = PullRequestState.Open, [b.Key] = PullRequestState.Merged });
+
+        Assert.EndsWith(" | claude: none | prs: #633 open, #640 merged", line);
+    }
+
+    [Fact]
+    public void Pull_requests_across_repositories_carry_the_repository_name()
+    {
+        var a = new PullRequestLink("o", "deskbar", 633);
+        var b = new PullRequestLink("o", "portal", 12);
+        WithPullRequests("Two repos", a, b);
+
+        var line = PrText(new Dictionary<string, PullRequestState> { [a.Key] = PullRequestState.Closed, [b.Key] = PullRequestState.Open });
+
+        Assert.EndsWith("prs: deskbar#633 closed, portal#12 open", line);
+    }
+
+    [Fact]
+    public void A_pull_request_the_watch_has_not_heard_of_is_unknown()
+    {
+        WithPullRequests("Unheard", new PullRequestLink("o", "deskbar", 7));
+
+        Assert.EndsWith("prs: #7 unknown", Text());
+    }
+
+    [Fact]
+    public void No_pull_requests_leaves_the_part_off()
+    {
+        Note("Plain");
+
+        Assert.DoesNotContain("prs:", Text());
+    }
+
     [Fact]
     public void One_line_per_open_task_in_pile_order()
     {

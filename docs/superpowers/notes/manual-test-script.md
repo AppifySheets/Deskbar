@@ -2115,3 +2115,12 @@ OF2. Choose Don't offer this: the menu stays open and shows the list again witho
 OF3. Right-click a folder, Always start here: a session starts there. Start Claude on another new task of that workspace: it starts in that folder at once, with no pick list. The row's right-click menu now reads "Folder: <name>".
 OF4. Right-click the row, open Folder: <name>: the set folder is ticked, the other guesses follow, then Choose a folder… and "Offer hidden folders again (1)". A guess opens Always start here and Don't offer this; the ticked folder opens Clear folder.
 OF5. Offer hidden folders again: the hidden folder is back in the submenu and the pick list. Clear folder: the pick list returns on the next start.
+
+## A new task folded into work being built
+
+(Task c82d2d6c.) Needs a task with a Claude session that is building a pull request (In progress, session running), and a second small task whose session works on something that fits it.
+
+FI1. Add a small task whose work fits the one being built and let its session run. It closes its own task with `task duplicate-of` onto the in-progress one: the folded task shows "Duplicate of ..." and is closed, and the building session wakes with a brief naming the folded task, its description and the way to hand it back. The building session then builds it into the same pull request.
+FI2. Do the same while the in-progress task waits on you (it has asked a question). The folded task closes as a duplicate the same way, but the building session is sent nothing and stays asleep.
+FI3. Wake the builder as in FI1 and tell it the folded task does not fit. It hands it back: `task reopen <id>`, `task comment <id> -` with the reason on stdin, `task start <id>`. The task comes out of Closed into the backlog, carries the comment, and a new session starts on it and does not fold it again.
+FI4. Run `deskbar.cmd task overview` with a task that has a pull request: its line shows `prs: #N open` while the pull request is open and `prs: #N merged` once it is merged.

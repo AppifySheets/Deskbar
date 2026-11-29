@@ -9,13 +9,15 @@ namespace Deskbar.Core.Tasks;
 //
 // A line reads, left to right:
 //
-//   bbf9a6ed  waiting      !*  Deskbar: Manager session | Design written | asks: Approve the design? | claude: idle
-//   id8       status       flags  workspace: title       | status line   | the open question         | sessions
+//   bbf9a6ed  waiting      !*  Deskbar: Manager session | Design written | asks: Approve the design? | claude: idle | prs: #633 open, #640 merged
+//   id8       status       flags  workspace: title       | status line   | the open question         | sessions     | pull requests and state
 //
 // The flags are "!" for important and "*" for urgent, blank when neither. The workspace is left off for a task on none.
 // The status line and the question are left off while empty. The sessions read "none" (no session ever joined),
 // "working" (a live session the latest `claude agents` list calls busy), "idle" (live, not busy, or busy unknown) or
-// "ended" (every session over).
+// "ended" (every session over). The pull requests part lists each as "#number state" (a repository prefix, "repo#12",
+// when they span several repositories), the state being "open", "merged" or "closed" as the GitHub watch last heard, or
+// "unknown" when it has not; the part is left off for a task with none.
 //
 // The order is the bar's (TaskBoard.Pile). A subtask sits right under its parent, indented two spaces a level; one whose
 // parent is not listed (closed, or snoozed) stands at the top level, so it is not lost. Snoozed tasks are left out of the
@@ -46,9 +48,11 @@ public static class TaskOverview
     /// <param name="workspaceName">A workspace's name by id, or none when it is gone.</param>
     /// <param name="busy">Whether a session is busy in the latest `claude agents` list, or none when it is not listed.</param>
     /// <param name="hollow">Whether a Done task's tick is the hollow ring: the Done tasks then list the full discs first, as the bar does (task a1debf34).</param>
+    /// <param name="stateOf">What the GitHub watch last heard about a pull request, or none when it has not heard; null means every state is unknown.</param>
     public static string Text(TaskBoard board, DateTimeOffset now, Func<Guid, string> workspaceName, Func<string, Maybe<bool>> busy,
-        Func<TaskItem, bool>? hollow = null)
+        Func<TaskItem, bool>? hollow = null, Func<PullRequestLink, Maybe<PullRequestState>>? stateOf = null)
     {
+        var known = stateOf ?? (_ => Maybe<PullRequestState>.None);
         var pile = board.Pile(hollow);
         var shown = pile.Where(t => !t.IsSnoozed).ToArray();
         var shownIds = shown.Select(t => t.Id).ToHashSet();
@@ -57,7 +61,7 @@ public static class TaskOverview
         var roots = shown.Where(t => !(t.ParentId.HasValue && shownIds.Contains(t.ParentId.Value)));
 
         IEnumerable<string> LinesOf(TaskItem task, int depth) =>
-            new[] { Line(task, depth, workspaceName, busy) }.Concat(children[task.Id].SelectMany(c => LinesOf(c, depth + 1)));
+            new[] { Line(task, depth, workspaceName, busy, known) }.Concat(children[task.Id].SelectMany(c => LinesOf(c, depth + 1)));
 
         var snoozed = pile.Count(t => t.IsSnoozed);
         var closing = snoozed > 0 ? new[] { $"+ {snoozed} snoozed" } : [];
@@ -65,7 +69,22 @@ public static class TaskOverview
         return lines.Length == 0 ? "No open tasks." : string.Join("\n", lines);
     }
 
-    static string Line(TaskItem task, int depth, Func<Guid, string> workspaceName, Func<string, Maybe<bool>> busy)
+    // The task's pull requests with their state, "#633 open, #640 merged" (task c82d2d6c, approved by Petre 2026-11-29:
+    // "put the pull request state on each overview line"). The manager matches a newly added task against tasks still being
+    // built and needs to see whether a candidate's pull request is still open, without one `task show` per task and without
+    // following links it cannot open. Short form "#n"; when the task's pull requests span more than one repository each
+    // carries its repository name, "repo#633", so two repositories' number 12 cannot be confused. Empty for none.
+    static string PullRequestsOf(TaskItem task, Func<PullRequestLink, Maybe<PullRequestState>> stateOf)
+    {
+        var several = task.PullRequests.Select(p => $"{p.Owner}/{p.Repo}".ToLowerInvariant()).Distinct().Count() > 1;
+        var shown = task.PullRequests
+            .Select(p => $"{(several ? p.Repo : "")}#{p.Number} {stateOf(p).Map(s => s.ToString().ToLowerInvariant()).GetValueOrDefault("unknown")}")
+            .ToArray();
+        return shown.Length == 0 ? "" : $"prs: {string.Join(", ", shown)}";
+    }
+
+    static string Line(TaskItem task, int depth, Func<Guid, string> workspaceName, Func<string, Maybe<bool>> busy,
+        Func<PullRequestLink, Maybe<PullRequestState>> stateOf)
     {
         var flags = (task.Important ? "!" : "") + (task.Urgent ? "*" : "");
         var title = Cut(OneLine(task.Title), TitleLimit);
@@ -77,6 +96,7 @@ public static class TaskOverview
                 task.StatusLine,
                 task.Question.Map(q => $"asks: {Cut(OneLine(q), NoteLimit)}").GetValueOrDefault(""),
                 $"claude: {SessionsOf(task, busy)}",
+                PullRequestsOf(task, stateOf),
                 // Recurring tasks (task 0b78269e): the manager sees which tasks run themselves, in the label the panel uses.
                 task.Repeat.Map(r => $"repeats {r.Schedule.Label}").GetValueOrDefault(""),
             }

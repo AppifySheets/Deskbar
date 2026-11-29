@@ -567,6 +567,20 @@ static class ClaudeSkill
           list the linked tasks with their sessions' transcripts. When your task is the same work as another, done or
           under way there, run `deskbar.cmd task duplicate-of <task id> --session <id>`: your task closes as its
           duplicate, the one close a session makes, and you do not redo the work.
+        - Folding into work still being built. The user tries every pull request by hand, so two pull requests on one
+          screen cost them two rounds of testing. Before you build, look for a task in your repository that a session
+          is still building: in progress, not waiting on the user, its pull request (if it has one yet) not merged.
+          Fold your task into it only when both hold. Overlap: your change lands in code or a screen its pull request
+          already touches (`gh pr diff <number> --name-only` lists its files), or it adjusts that feature before it
+          ships, so the user would check both in one sitting. Size: it fits as part of that pull request, needs no
+          design of its own and does not double what is tested. Then run `deskbar.cmd task duplicate-of <task id>
+          --session <id>` and stop: Deskbar gives your task's title, description and pictures to the session building
+          that task, which builds it into its pull request. Unclear on either point, build on your own and relate the
+          two. Never fold into a task that waits on the user: they may be testing its pull request. When Deskbar tells
+          you a task was folded into yours, build it in and name it in your release notes and merge question, or, when
+          it does not fit, hand it back: `deskbar.cmd task reopen <task id>`, a `deskbar.cmd task comment <task id> -`
+          saying why it is built on its own, then `deskbar.cmd task start <task id>`. Deskbar tells the other session
+          only while its task is in progress; a duplicate of a task that waits on the user or is done is a plain close.
         - Leave the user's own notes alone unless they ask you to change one.
         """;
 

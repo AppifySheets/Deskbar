@@ -153,7 +153,7 @@ public sealed partial class RemoteControl
             ["costs", "--csv"] => Said(CostsCsv(Costed(service))),
             // The manager session's cheap look at the board (TaskOverview): one line per open task, where `list` is JSON
             // with every thread. `show` is the other half: one task as `list` prints it, thread text included.
-            ["overview"] => Said(TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping)),
+            ["overview"] => Said(TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping, service.StateOf)),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
             ["add", .. var more] => TaskAdd(service, more, from),
             // A task Claude is still working on refuses a plain close (task 37cd7081, TaskBoard.Close), and the refusal

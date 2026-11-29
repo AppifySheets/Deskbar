@@ -4,6 +4,17 @@ Date: 2026-11-28. [Deskbar task c82d2d6c](https://deskbar.app/task#c82d2d6c-5dba
 task 64cb52ab (task links, `docs/superpowers/specs/2026-11-25-task-links-design.md`) and task c8e6967d (the repo watch,
 `docs/superpowers/specs/2026-11-27-repo-watcher-design.md`).
 
+## What shipped (2026-11-29)
+
+After reading this design and its plan, Petre asked whether it would be less effort for the AI, then chose the smaller
+road: "B first, A later", then "or b only, if it's simpler and does most saving". So **approach B shipped, not A**, and
+with no new command: a session folds its task by closing it as a duplicate (`task duplicate-of`) of a task that is in
+progress, and Deskbar gives the closed task's brief to that task's session (`TaskService.TellTheBuilder`,
+`SessionBriefing.FoldedIn`). The rule in "Who decides" is in the skill text (`ClaudeSkill`). The hand-back is
+`task reopen`, a comment saying why, and `task start`. The rest of this document, and the plan beside it, describe A,
+which is parked. The same day Petre asked for the manager to do the matching when a task is added (follow-up task
+35c5ad62); the manager's overview got each task's pull request state for that.
+
 ## Why
 
 Petre's words: "when new tasks are added, check if something is already being built that could accomodate a new task
