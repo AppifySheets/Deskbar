@@ -15,8 +15,8 @@ public sealed class ReserveStopTests
     const string Marked = ReserveStop.Line + "Sun 19:10";
 
     static ReserveCandidate Candidate(bool background = true, bool inTurn = true, string line = "working on it",
-        DateTimeOffset? ownWakeAt = null) =>
-        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None);
+        DateTimeOffset? ownWakeAt = null, bool sent = false, bool delivered = false) =>
+        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None, sent, delivered);
 
     static IReadOnlyList<ReserveStep> Plan(ReserveCandidate candidate, bool inReserve = true, bool mayResume = false,
         IReadOnlySet<string>? busy = null) =>
@@ -86,6 +86,28 @@ public sealed class ReserveStopTests
     [Fact]
     public void A_line_that_only_mentions_the_reserve_is_not_a_stop() =>
         Assert.Empty(Plan(Candidate(inTurn: false, line: "Waiting: stopped at the usage reserve until later"), inReserve: false, mayResume: true));
+
+    // The carry-on waits for a slot: sent once, not again on every poll.
+    [Fact]
+    public void A_carry_on_already_sent_is_not_sent_again() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: ReserveStop.CarryOnLine, sent: true), inReserve: false, mayResume: true));
+
+    // After a Deskbar restart the held carry-on is gone with the memory: it is sent again rather than lost.
+    [Fact]
+    public void A_carry_on_line_after_a_restart_is_sent_again() =>
+        Assert.Equal([new ReserveStep.CarryOn(TaskA, "s1")],
+            Plan(Candidate(inTurn: false, line: ReserveStop.CarryOnLine), inReserve: false, mayResume: true));
+
+    // Delivered, and its turn was over before a poll saw it working: the ledger's entry still takes the line back.
+    [Fact]
+    public void A_delivered_carry_on_takes_its_line_back() =>
+        Assert.Equal([new ReserveStep.ClearLine(TaskA, "s1")],
+            Plan(Candidate(inTurn: false, line: ReserveStop.CarryOnLine, sent: true, delivered: true), inReserve: false, mayResume: true));
+
+    [Fact]
+    public void A_carry_on_line_on_a_working_session_is_taken_back() =>
+        Assert.Equal([new ReserveStep.ClearLine(TaskA, "s1")],
+            Plan(Candidate(line: ReserveStop.CarryOnLine, sent: true), inReserve: false, mayResume: true));
 
     [Fact]
     public void Petres_own_reasons_are_his_clicks_comments_and_messages_only()
