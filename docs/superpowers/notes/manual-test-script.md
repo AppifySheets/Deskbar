@@ -2274,6 +2274,17 @@ UI8. With tracing on, each run is in the trace log as listed above, the stop's c
 
 (Task ec5efb52, section 2 of `docs/superpowers/specs/2026-11-29-usage-watch-design.md`.) Needs Claude sessions on, one session working, and `trace.on` for UA4 and UA5. The alarm's thresholds are in `state.json` under `UsageAlarm`; a sign not listed there runs at its default.
 
+## The session cap on the bar's usage line
+
+(Task c7e0f4d4.) Needs the Inbox look of the bar and Claude task sessions on.
+
+SC1. Right after a start, before the session list is read, the foot of the bar's task list has no "sessions" words. Within 15 seconds of the first read, "sessions R/C" shows between the five-hour words and the week, C being the cap Manage shows.
+SC2. Click plus: the words say C+1 at once, and Manage's "Run at most" box shows C+1 the next time Manage opens. Click minus twice quickly: both clicks count, and the cap is C-1.
+SC3. Step down to 1: minus greys out and a click on it does nothing. Plus brings it back.
+SC4. Hover the words: "R task sessions running; Deskbar runs at most C at once and the rest wait their turn" and the note that minus and plus change it.
+SC5. Run `deskbar.cmd claude-max-sessions 5`: the bar's line says "/5" within a moment.
+SC6. In Manage, click into the "Run at most" box and into the tile gap box: the number stays visible while you type, beside the theme's clear button.
+
 UA1. Right after Deskbar starts, before any session has worked, run `deskbar.cmd usage-alarm`: the six signs with their thresholds (`fast-burn: trips at 15` and so on) and the note "not summed yet since Deskbar started".
 UA2. Once a session has worked for half a minute, run it again: each sign has a value and a summary, for example `fast-burn: 2.4 points in 15 minutes (trips at 15)`, and none says TRIPPED on a quiet machine.
 UA3. Run `deskbar.cmd usage-alarm fast-burn 20`: the reply lists `fast-burn: trips at 20`. Then `usage-alarm runaway off` (runaway says off), `usage-alarm fast-burn default` (back to 15), `usage-alarm early-limit 120` (refused, at most 100) and `usage-alarm boo 3` (refused, naming the six signs).

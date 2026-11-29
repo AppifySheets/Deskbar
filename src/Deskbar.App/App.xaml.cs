@@ -2735,6 +2735,15 @@ public partial class App : Application
                 // ClaudeSessions kept in state.json, in words as of now. Repainted by the subscription after the bar is up.
                 // Step 3 adds the pace to it ("pace 3 of 5 · 4 wait", UsageLineNow).
                 UsageLine = UsageLineNow,
+                // ...and the session cap's stepper on that line (task c7e0f4d4): the running task sessions, counted by the same
+                // rule as the panel's Claude card (claudeSlots below), over the SETTING, AppState.ClaudeMaxSessions, which minus
+                // and plus change through the method Manage's box and `claude-max-sessions` use. Not over Slots().Cap: since
+                // pacing step 3 that is the usage pace under the setting, and stepping from it would turn a pace of 3 under a
+                // setting of 8 into a setting of 2 at one click on minus. The pace itself the line already says ("pace 3 of 8").
+                // Repainted by the subscription after the bar is up.
+                SessionSlots = () => claudeActions?.KnowsActivity == true && claudeSessions is { } capSessions
+                    ? Maybe.From(new ClaudeSlots(capSessions.Slots().Running, manager.State.ClaudeMaxSessionsInEffect)) : Maybe<ClaudeSlots>.None,
+                SetSessionCap = manager.SetClaudeMaxSessions,
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
                 ManagerAsks = () => ManagerAskOf(manager.State.Manager),
                 // ...and whether the panel is shown, for that line's "on" look: the relay the panel feeds once it exists.
@@ -2852,6 +2861,15 @@ public partial class App : Application
                 .Select(_ => UsageLineNow())
                 .DistinctUntilChanged()
                 .Subscribe(_ => floatingBar.Dispatcher.InvokeAsync(floatingBar.RepaintUsage));
+
+            // The session cap's stepper on the same line (task c7e0f4d4): its running count moves with each read of Claude
+            // Code's session list (ClaudeSessions.Live, every poll) and its cap with the state (a step, Manage's box, the
+            // pipe). The bar compares with what it shows and repaints only on a change (FloatingBar.RepaintSessionCap).
+            // The count also moves with the hooks' turn marks, which pulse neither, so a session that just ended its turn
+            // can read as running until the next poll, at most 15 seconds; the panel's Claude card reads the same count.
+            (claudeSessions?.Live.Select(_ => System.Reactive.Unit.Default) ?? Observable.Empty<System.Reactive.Unit>())
+                .Merge(manager.StateChanged.Select(_ => System.Reactive.Unit.Default))
+                .Subscribe(_ => floatingBar.Dispatcher.InvokeAsync(floatingBar.RepaintSessionCap));
 
             // The stats window the last session left detached comes back where it was.
             if (manager.State.DetachedStats is { Shown: true } detached) ShowDetachedStats(detached);

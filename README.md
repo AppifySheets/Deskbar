@@ -851,8 +851,8 @@ goes away again unless you have changed it (renamed, moved, flagged, linked to a
 assigned it, described it or commented on it). When the session of an open task is no longer running, after a reboot, a crash or a
 closed VS Code window, Deskbar resumes it in the background with `claude --bg --resume`, one session every
 five seconds and never more than ten working at once (the rest wait their turn, tasks waiting on you and
-important ones first; **Run at most ... task sessions at once** on Manage, or
-`deskbar.cmd claude-max-sessions 10`, changes the number), and says so in the task's thread. The same limit holds
+important ones first; the minus and plus beside `sessions 3/10` on the bar's usage line, **Run at most ... task
+sessions at once** on Manage, or `deskbar.cmd claude-max-sessions 10` change the number), and says so in the task's thread. The same limit holds
 back a session Deskbar starts by itself (a recurring run, a subtask), whose status line says it waits to start,
 and the messages Deskbar itself sends a session; what you click or write goes at once. A session Claude Code
 brings back under a new id stays on its task. A session whose last turn was cut off is told to continue,

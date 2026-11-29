@@ -406,6 +406,49 @@ public partial class FloatingBarTaskListTests
         Assert.Equal("5h 0% · resets 16:10 | week 7%", t.Bar.InboxUsageWords);
     });
 
+    // The session cap on the usage line (task c7e0f4d4, option A of its mockup): "sessions 3/8" between the five-hour words
+    // and the week once the App hands in a count, even with no usage reading; minus and plus set the cap one apart through
+    // SetSessionCap and the line shows the new number at once; minus is greyed at 1 and a click on it then sets nothing.
+    [Fact]
+    public void The_session_cap_stepper_shows_the_count_and_steps_the_cap() => StaThread.Run(() =>
+    {
+        var slots = Maybe<ClaudeSlots>.None;
+        var set = new List<int>();
+        using var t = Build(sessionSlots: () => slots, setSessionCap: max =>
+        {
+            set.Add(max);
+            slots = new ClaudeSlots(slots.Value.Running, max);
+            return Result.Success();
+        });
+        t.Tasks.AddNote("One", t.Gepha);
+        InboxLook(t);
+        Assert.Equal("", t.Bar.InboxSessionCapWords);
+
+        // A count arrives (the first session list read): the stepper shows, with no usage reading beside it.
+        slots = new ClaudeSlots(3, 8);
+        t.Bar.RepaintSessionCap();
+        Assert.Equal("sessions 3/8", t.Bar.InboxSessionCapWords);
+
+        t.Bar.ClickSessionCapStep(-1);
+        Assert.Equal("sessions 3/7", t.Bar.InboxSessionCapWords);
+        t.Bar.ClickSessionCapStep(+1);
+        t.Bar.ClickSessionCapStep(+1);
+        Assert.Equal("sessions 3/9", t.Bar.InboxSessionCapWords);
+        Assert.Equal([7, 8, 9], set);
+
+        // At a cap of 1 minus is greyed, and a click on it sets nothing.
+        slots = new ClaudeSlots(0, 1);
+        t.Bar.RepaintSessionCap();
+        Assert.False(t.Bar.SessionCapDownUsable);
+        t.Bar.ClickSessionCapStep(-1);
+        Assert.Equal([7, 8, 9], set);
+        Assert.Equal("sessions 0/1", t.Bar.InboxSessionCapWords);
+
+        // The old look has no foot, so no stepper.
+        InboxLook(t, on: false);
+        Assert.Equal("", t.Bar.InboxSessionCapWords);
+    });
+
     static Grid AddRow(ListBar t) => Inside(t.List).OfType<Grid>().Single(g => Equals(g.Tag, "task-add-row"));
 
     static bool ShowsIn(object scope, string name) =>

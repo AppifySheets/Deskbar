@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -66,6 +67,116 @@ public partial class FloatingBar
     /// <summary>The usage line's words may have changed: the footer is painted again.</summary>
     internal void RepaintUsage() => PaintInboxFooterLook();
 
+    // THE SESSION CAP ON THE USAGE LINE (task c7e0f4d4, option A of its mockup: "make this easily configurable from within
+    // the bar"). Between the five-hour window and the week sits "sessions 3/8": the task sessions running now as the cap
+    // counts them (ClaudeSessions.Slots, the same count the panel's Claude card shows) over the cap on running task sessions
+    // (the setting AppState.ClaudeMaxSessions, never the usage pace under it, which the line says itself as "pace 3 of 8"; until now set only in Manage's "Run at most ... task sessions at once" box and by
+    // `deskbar.cmd claude-max-sessions`). Two small round buttons after it, minus and plus, change the cap by one at once,
+    // through the same WorkspaceManager.SetClaudeMaxSessions Manage's box calls, so there is no Apply and nothing half-typed.
+    // The point is the moment the five-hour figure turns yellow: one click lowers the cap and queued resumes wait instead
+    // of spending the window. Minus stops at 1, the least SetClaudeMaxSessions takes, and greys there. The count can read past the cap
+    // (12/8): the user's own starts and comments are never held.
+    //
+    // It shows while the App hands in a count (SessionSlots: Claude task sessions on and a session list read), so the line
+    // can show with the cap and no usage reading, the five-hour words then left empty. The stepper's clicks carry no click
+    // guard (TaskClickIgnored): the footer does not move under the pointer, and a quick second click on plus is meant as
+    // a second step, never as the tail of a double click.
+    StackPanel? inboxCap;
+    TextBlock? inboxCapWords;
+    Button? inboxCapDown;
+    Button? inboxCapUp;
+
+    /// <summary>The task sessions running and the cap (ClaudeSessions.Slots), or none while there is no count; left null, no stepper.</summary>
+    internal Func<CSharpFunctionalExtensions.Maybe<ClaudeSlots>>? SessionSlots { get; init; }
+
+    /// <summary>Sets the cap on running task sessions (WorkspaceManager.SetClaudeMaxSessions); left null, the stepper's buttons do nothing.</summary>
+    internal Func<int, CSharpFunctionalExtensions.Result>? SetSessionCap { get; init; }
+
+    // What the stepper last painted, so a repaint on every session poll redraws the footer only when the numbers moved.
+    CSharpFunctionalExtensions.Maybe<ClaudeSlots> paintedSlots;
+
+    /// <summary>The running count or the cap may have changed (a session poll, a state change): the footer is painted
+    /// again, but only when the numbers differ from what it shows.</summary>
+    internal void RepaintSessionCap()
+    {
+        var slots = SessionSlots?.Invoke() ?? CSharpFunctionalExtensions.Maybe<ClaudeSlots>.None;
+        if (!slots.Equals(paintedSlots)) PaintInboxFooterLook();
+    }
+
+    // A step of the stepper: the cap moved by one, never below 1, then the footer painted with the new number. A refusal
+    // cannot come from a cap of 1 or more, but if one does it goes to the trace rather than a message box over the bar.
+    void StepSessionCap(int by) =>
+        (SessionSlots?.Invoke() ?? CSharpFunctionalExtensions.Maybe<ClaudeSlots>.None)
+            .Map(slots => slots.Cap + by)
+            .Bind(cap => cap >= 1 ? CSharpFunctionalExtensions.Maybe.From(cap) : CSharpFunctionalExtensions.Maybe<int>.None)
+            .Tap(cap => SetSessionCap?.Invoke(cap)
+                .TapError(error => ClickTrace.Write($"session cap step refused: {error}"))
+                .Tap(PaintInboxFooterLook));
+
+    // The stepper's round buttons: a quiet disc that lightens under the pointer, the footer buttons' colours.
+    static readonly ControlTemplate InboxCapStepTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+        """
+        <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="99">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="#FF2C323D" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+        """));
+
+    Button CapStep(string name, string glyph, int by)
+    {
+        var button = TaskButton(name, new TextBlock { Text = glyph, Foreground = InboxLook.Ink, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center },
+            () => StepSessionCap(by));
+        button.Template = InboxCapStepTemplate;
+        button.Background = InboxFooterFill;
+        button.Margin = new Thickness(3, 0, 0, 0);
+        return button;
+    }
+
+    // The stepper as the count says now; collapsed while there is none. Sizes follow the bar's text size like the usage words.
+    void PaintSessionCap(CSharpFunctionalExtensions.Maybe<ClaudeSlots> slots)
+    {
+        paintedSlots = slots;
+        if (inboxCap is null || inboxCapWords is null || inboxCapDown is null || inboxCapUp is null) return;
+        inboxCap.Visibility = slots.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (slots.HasNoValue) return;
+        var (running, cap) = (slots.Value.Running, slots.Value.Cap);
+        inboxCapWords.FontSize = Text(8);
+        inboxCapWords.Text = $"sessions {running}/{cap}";
+        var side = Math.Round(Text(8) * 1.6);
+        new[] { inboxCapDown, inboxCapUp }.ToList().ForEach(b =>
+        {
+            b.Width = b.Height = side;
+            ((TextBlock)b.Content).FontSize = Text(9);
+        });
+        // At a cap of 1 minus only LOOKS greyed: a disabled button passes its press on to the bar under it, so a quick
+        // extra click on the way down would land on the bar as a press nobody claimed (review). Kept enabled, its click
+        // reaches StepSessionCap, whose guard sets nothing below 1.
+        inboxCapDown.Opacity = cap > 1 ? 1 : 0.4;
+        inboxCap.ToolTip = $"{running} task {(running == 1 ? "session" : "sessions")} running; Deskbar runs at most {cap} at once and the rest wait their turn. "
+                           + "Minus and plus change the most. While the usage pace shows on this line, Deskbar runs fewer than that for its own work. "
+                           + "Your own starts and comments are never held, so the count can pass it.";
+    }
+
+    /// <summary>For the tests: the stepper's words as shown ("sessions 3/8"), "" while it does not show.</summary>
+    internal string InboxSessionCapWords =>
+        inboxFooter is { Visibility: Visibility.Visible } && inboxUsage is { Visibility: Visibility.Visible } && inboxCap is { Visibility: Visibility.Visible }
+            ? inboxCapWords?.Text ?? ""
+            : "";
+
+    /// <summary>For the tests: a click on the stepper's minus (-1) or plus (+1), as the button's own Click does.</summary>
+    internal void ClickSessionCapStep(int by) =>
+        (by < 0 ? inboxCapDown : inboxCapUp)?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    /// <summary>For the tests: whether the stepper's minus shows as usable (full ink) rather than greyed at a cap of 1.</summary>
+    internal bool SessionCapDownUsable => inboxCapDown?.Opacity == 1;
+
     // What the last PaintTaskMore found: how many open lines are out of sight, and how many of those wait on the user.
     int inboxFooterHidden;
     int inboxFooterWaiting;
@@ -129,11 +240,26 @@ public partial class FloatingBar
         inboxUsageLeft = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink3, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         inboxUsageLeft.Inlines.AddRange(new[] { inboxUsageFigure, inboxUsageRest });
         inboxUsageRight = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink3, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(inboxUsageRight, 1);
+        Grid.SetColumn(inboxUsageRight, 2);
+        // The session cap's stepper (THE SESSION CAP ON THE USAGE LINE above), between the five-hour words and the week.
+        inboxCapWords = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink2, VerticalAlignment = VerticalAlignment.Center };
+        inboxCapDown = CapStep("Fewer sessions at once", "−", -1);
+        inboxCapUp = CapStep("More sessions at once", "+", +1);
+        inboxCap = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(8, 0, 0, 0),
+            Background = Brushes.Transparent, // the tooltip over the gaps between the words and the buttons too
+            Children = { inboxCapWords, inboxCapDown, inboxCapUp },
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetName(inboxCap, "Claude sessions at once");
+        Grid.SetColumn(inboxCap, 1);
         inboxUsage = new Grid
         {
-            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
-            Children = { inboxUsageLeft, inboxUsageRight },
+            // The five-hour words take what the stepper and the week leave, so on a narrow bar they trim first.
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { inboxUsageLeft, inboxCap, inboxUsageRight },
             Margin = new Thickness(4, 0, 4, 5),
             Background = Brushes.Transparent, // so the tooltip shows over the gap between the two words too
             Visibility = Visibility.Collapsed,
@@ -182,9 +308,10 @@ public partial class FloatingBar
         var allShown = inboxFooterHidden > 0 || taskListExpanded || ToggleTasksPanel is not null;
         var managerShown = OpenManager is not null;
         var usage = UsageLine?.Invoke() ?? CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine>.None;
-        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || usage.HasValue) ? Visibility.Visible : Visibility.Collapsed;
+        var slots = SessionSlots?.Invoke() ?? CSharpFunctionalExtensions.Maybe<ClaudeSlots>.None;
+        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || usage.HasValue || slots.HasValue) ? Visibility.Visible : Visibility.Collapsed;
         inboxFooter.Child = InboxBarOn ? inboxFooterStack : null;
-        PaintUsage(usage);
+        PaintUsage(usage, slots);
         if (inboxFooterButtons is not null)
             inboxFooterButtons.Visibility = allShown || managerShown ? Visibility.Visible : Visibility.Collapsed;
         // The add box and its row follow the same switch (FloatingBar.InboxAdd.cs); this paint runs on every list paint.
@@ -220,11 +347,19 @@ public partial class FloatingBar
     // The usage line as UsageLine says it now (see THE USAGE LINE above); collapsed while there is no reading. Its size
     // follows the bar's text size like the buttons' words.
     // The figure takes its level's ink and weight; the rest of the line keeps the TextBlock's faint ink.
-    void PaintUsage(CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine> usage)
+    // The session cap's stepper shares the line (THE SESSION CAP ON THE USAGE LINE), so the line shows while either has
+    // something to say; with a count and no reading, the usage words are emptied and only the stepper shows.
+    void PaintUsage(CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine> usage, CSharpFunctionalExtensions.Maybe<ClaudeSlots> slots)
     {
         if (inboxUsage is null || inboxUsageLeft is null || inboxUsageRight is null || inboxUsageFigure is null || inboxUsageRest is null) return;
-        inboxUsage.Visibility = usage.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        if (usage.HasNoValue) return;
+        inboxUsage.Visibility = usage.HasValue || slots.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        PaintSessionCap(slots);
+        if (usage.HasNoValue)
+        {
+            inboxUsageFigure.Text = inboxUsageRest.Text = inboxUsageRight.Text = "";
+            inboxUsage.ToolTip = null;
+            return;
+        }
         var line = usage.Value;
         inboxUsageLeft.FontSize = inboxUsageRight.FontSize = Text(8);
         inboxUsageFigure.Text = line.Figure;
