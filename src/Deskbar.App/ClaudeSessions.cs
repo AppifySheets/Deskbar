@@ -1435,17 +1435,32 @@ public sealed class ClaudeSessions : IDisposable
                 {
                     probeRunning = false;
                     var text = output.Match(value => value, error => error);
-                    // Should the CLI ever run it under another id than the one asked for, the id its output names is left
-                    // out of the list too.
-                    UsageMeter.SessionId(text).Where(id => id != sessionId).Tap(id => probeIds = probeIds.SetItem(id, now));
-                    NoteUsage(UsageMeter.Parse(text, scheduler.Now), text, reason.Value);
+                    // The lift first, as the probe always did, so nothing the meter does below can lose it. Kept as a proof
+                    // only when the probe was sent for a waiting stop (review of the meter): an answer to a reading sent for
+                    // any other reason would otherwise sit in probeLifted until the next poll's limit scan cleared it, and
+                    // the keeper plans that poll before the scan. Such an answer proves nothing the keeper needs: a stop
+                    // after it is later than the proof, and a stop before it would have made limitWait true.
                     var answered = UsageLimitProbe.Answered(output);
-                    // The lift's lines only while a session waits for one; otherwise an answer is just a reading.
                     if (limitWait)
+                    {
                         trace?.Invoke(answered
                             ? $"claude sessions: the usage limit probe was answered, the limit is gone (sent {now:O})"
                             : $"claude sessions: the usage limit probe was not answered: {Clip(text)}".ReplaceLineEndings(" "));
-                    if (answered) probeLifted = now;
+                        if (answered) probeLifted = now;
+                    }
+                    // Should the CLI ever run it under another id than the one asked for, the id its output names is left
+                    // out of the list too.
+                    UsageMeter.SessionId(text).Where(id => id != sessionId).Tap(id => probeIds = probeIds.SetItem(id, now));
+                    // The reading. Guarded: the refused event's shape is not measured yet, and a throw here would be an
+                    // unhandled exception on the dispatcher.
+                    try
+                    {
+                        NoteUsage(UsageMeter.Parse(text, scheduler.Now), text, reason.Value);
+                    }
+                    catch (Exception ex)
+                    {
+                        trace?.Invoke($"claude sessions: usage reading threw {ex.GetType().Name}: {ex.Message}; output: {Clip(text)}".ReplaceLineEndings(" "));
+                    }
                 },
                 error =>
                 {
