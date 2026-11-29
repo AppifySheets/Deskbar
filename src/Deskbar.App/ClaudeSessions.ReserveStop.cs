@@ -51,14 +51,16 @@ public sealed partial class ClaudeSessions
                 item.Agent.Map(agent => agent.Background).GetValueOrDefault(false),
                 item.Agent.Map(agent => agent.HasProcess && !agent.TurnOver).GetValueOrDefault(false),
                 item.Task.StatusLine,
-                LatestWake(entries, item.Session.Id, entry => ReserveStop.OwnReasons.Contains(entry.Reason)),
+                // A Deskbar terminal attached to the session (`claude attach`) is where Petre types, and a prompt typed
+                // there leaves no wake in the ledger: an open window counts as his own work, now.
+                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id),
                 carriedOn.ContainsKey(item.Session.Id),
                 carriedOn.TryGetValue(item.Session.Id, out var sentAt)
                     && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue))
             .ToList();
         // Only a running session can need a stop and only a marked task needs anything else, so most polls end here.
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
-        ReserveStop.Plan(inReserve, !decision.Stops, windowStart, candidates, reserveStopping.Union(reserveStopped.Keys))
+        ReserveStop.Plan(inReserve, ReserveStop.MayCarryOn(decision.Pace, decision.Left), windowStart, candidates, reserveStopping.Union(reserveStopped.Keys))
             .ToList()
             .ForEach(step => TakeReserveStep(step, listed, decision, usage, now));
         // A session whose task no longer carries the carry-on line is forgotten.
@@ -95,7 +97,7 @@ public sealed partial class ClaudeSessions
                 tasks.Board.Tasks.TryFirst(task => task.Id == clear.TaskId)
                     .Where(task => task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
                         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal))
-                    .Execute(task => tasks.SetStatusLine(task.Id, "")
+                    .Tap(task => tasks.SetStatusLine(task.Id, "")
                         .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
                 break;
         }
@@ -115,15 +117,18 @@ public sealed partial class ClaudeSessions
         var week = decision.Mode == PaceMode.WeekReserve;
         var resetsAt = week ? usage?.SevenDay?.ResetsAt : usage?.FiveHour?.ResetsAt;
         var when = resetsAt is { } at ? Clock(at) : "the reset";
-        var line = 100 - (week ? manager.State.PaceSettings.WeekReserve : manager.State.PaceSettings.Reserve);
         reserveStopping = reserveStopping.Add(stop.SessionId);
         trace?.Invoke($"claude sessions: {stop.SessionId} (task {stop.TaskId}) works inside the usage reserve ({decision.Why}), stopping its turn");
-        _ = StopAndMark(stop, session.Value, agent.Value.ShortId.Value, ReserveStop.StoppedNote(line, week, when), ReserveStop.Line + when);
+        _ = StopAndMark(stop, session.Value, agent.Value.ShortId.Value, ReserveStop.StoppedNote(decision.Why, week, when), ReserveStop.Line + when);
     }
 
     // The stop completes on the UI thread, so the line and the note are written there too, before the keeper's next poll
     // could see the session missing (it waits SessionKeeper.Settle first). The session stays out of the plan for
     // StoppedGrace after the stop, so a list read before the stop landed cannot stop it a second time.
+    //
+    // A KNOWN GAP, a few seconds wide: a comment of Petre's delivered while `claude stop` runs goes into the inbox of the
+    // still-listed session, and is read only when the carry-on resumes it. A comment before the stop began is no problem:
+    // its delivery records his wake, which exempts the session from the stop (ExemptWakeAt).
     async Task StopAndMark(ReserveStep.Stop stop, TaskSession session, string shortId, string note, string line)
     {
         var result = await StopForReserve(stop.TaskId, session, shortId);
@@ -147,7 +152,7 @@ public sealed partial class ClaudeSessions
     //   * an ended session runs nothing: a Monitor or a build of its own ends with the process, so nothing wakes it inside
     //     the reserve.
     // The keeper would resume an open task's missing session; LeftForReserve keeps it away while the task carries
-    // ReserveStop.Line. The stopped turn is saved (TaskService.TurnStopped) as the Stop button saves it, so a later
+    // ReserveStop.Line or CarryOnLine. The stopped turn is saved (TaskService.TurnStopped) as the Stop button saves it, so a later
     // resume reads it as finished and never sends a second "continue" beside the carry-on.
     Task<Result> StopForReserve(Guid taskId, TaskSession session, string shortId)
     {
@@ -176,16 +181,24 @@ public sealed partial class ClaudeSessions
     }
 
     /// <summary>
-    /// Whether the keeper leaves the task's session alone: it was stopped at the usage reserve and has not been told to
-    /// carry on yet (ReserveStop.Line). The carry-on, or Petre's own comment, brings it back instead.
+    /// Whether the keeper leaves the task's session alone: it was stopped at the usage reserve and has not worked since
+    /// (ReserveStop.Line, or CarryOnLine while its carry-on waits for a slot). The carry-on, or Petre's own comment, is the
+    /// one road back. Covering CarryOnLine matters (review of the branch): a bare keeper resume would take the slot ahead
+    /// of the held carry-on, and the carry-on would then land in the inbox of an idle session no waiter reads.
     /// </summary>
-    bool LeftForReserve(Guid taskId) =>
-        tasks.Board.Tasks.Any(task => task.Id == taskId && task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal));
+    bool LeftForReserve(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && ReserveMarked(task));
 
-    /// <summary>The latest sessions of open tasks stopped at the reserve, which keep-warm counts as held work.</summary>
+    static bool ReserveMarked(TaskItem task) =>
+        task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
+        || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The latest sessions of open tasks stopped at the reserve and not working since: keep-warm counts them as held work,
+    /// and the stalled rules leave their tasks with Claude, since each waits for its carry-on.
+    /// </summary>
     IEnumerable<string> ReserveStoppedSessions() =>
         tasks.Board.Tasks
-            .Where(task => task.IsOpen && task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal))
+            .Where(task => task.IsOpen && ReserveMarked(task))
             .Select(LatestSession)
             .Where(session => session.HasValue)
             .Select(session => session.Value.Id);

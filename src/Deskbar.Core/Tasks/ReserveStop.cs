@@ -17,8 +17,13 @@ namespace Deskbar.Core.Tasks;
 //     its thread, and the keeper leaves it alone while the line stands.
 //   * PETRE'S OWN WORK keeps the reserve, as the pace design promised: a session whose latest recorded wake inside the
 //     current five-hour window was his own (OwnReasons: his comment, click, Reevaluate) is left running, and so is any
-//     interactive session (a VS Code panel or a terminal he types in), which Deskbar cannot stop anyway. The manager is
+//     interactive session (a VS Code panel or a terminal he types in), which Deskbar cannot stop anyway, and a background
+//     one with a Deskbar terminal attached (he may be typing in it, and a typed prompt leaves no wake in the ledger). The
+//     usage investigator's turns are exempt too (Exempt): it runs exactly when usage spikes, on purpose. The manager is
 //     not a task session and is never stopped; its automatic wakes already wait inside the reserve.
+//   * THE KEEPER, THE STALLED RULES AND KEEP-WARM: while a task carries Line or CarryOnLine the keeper does not resume its
+//     session (the carry-on is the one road back), the stalled rules do not hand it to Petre, and keep-warm counts it as
+//     held work (while it carries Line).
 //   * AFTER THE RESERVE (the window reset, or the reading fell back under the line), each task still carrying Line gets one
 //     "carry on" message (CarryOnMessage) as a watch nudge. It is Deskbar's own delivery, so the pace holds it until a slot
 //     is free, in the keeper's order: the stopped sessions come back paced, not in one crowd.
@@ -46,7 +51,7 @@ namespace Deskbar.Core.Tasks;
 /// <param name="Background">Whether the session runs in the background (`claude --bg`); an interactive one is never stopped.</param>
 /// <param name="InTurn">Whether the session is listed busy in a turn (ClaudeAgent.TurnOver false, with a process).</param>
 /// <param name="StatusLine">The task's status line, to tell a stop already made.</param>
-/// <param name="OwnWakeAt">When Petre's own action last woke the session (the wake ledger, OwnReasons), if ever.</param>
+/// <param name="OwnWakeAt">When the session's latest wake happened, if it was an exempt one (ExemptWakeAt), or now while Petre has a terminal on it.</param>
 /// <param name="CarryOnSent">Whether this run of Deskbar handed the session its carry-on (memory only).</param>
 /// <param name="CarryOnDelivered">Whether the wake ledger shows that carry-on delivered (a reserve-resume entry after it was sent).</param>
 public sealed record ReserveCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
@@ -92,6 +97,24 @@ public static class ReserveStop
     ];
 
     /// <summary>
+    /// The wakes whose turns the reserve leaves running: Petre's own, and the usage investigator's (task 5037cb22), which is
+    /// started on purpose exactly when usage spikes and must be able to finish looking.
+    /// </summary>
+    public static readonly ImmutableHashSet<WakeReason> Exempt = OwnReasons.Add(WakeReason.UsageInvestigation);
+
+    /// <summary>
+    /// When the session's LATEST recorded wake happened, if that wake was an exempt one; none when its latest wake was
+    /// Deskbar's own work, or it has none. Only the latest counts: Petre's start at 14:00 does not cover a watch nudge's
+    /// turn at 16:30 (review of the branch).
+    /// </summary>
+    public static Maybe<DateTimeOffset> ExemptWakeAt(IEnumerable<WakeEntry> entries, string sessionId) =>
+        entries.Where(entry => entry.SessionId == sessionId)
+            .OrderByDescending(entry => entry.At)
+            .TryFirst()
+            .Where(entry => Exempt.Contains(entry.Reason))
+            .Map(entry => entry.At);
+
+    /// <summary>
     /// The steps for this poll.
     /// </summary>
     /// <param name="inReserve">Whether the pace is inside a reserve now (PaceMode.Reserve or WeekReserve).</param>
@@ -124,9 +147,22 @@ public static class ReserveStop
         return Maybe<ReserveStep>.None;
     }
 
-    /// <summary>The thread's line for a stop: why, and when the session will be told to carry on.</summary>
-    public static string StoppedNote(int usedLine, bool week, string resetsAt) =>
+    /// <summary>
+    /// The thread's line for a stop: the pace's own reason (PaceDecision.Why, e.g. "the five-hour window is at 86%, inside
+    /// the 15% kept for you", which names a keep-warm set-aside too when there is one, so the figure is never claimed
+    /// wrong), and when the session will be told to carry on.
+    /// </summary>
+    public static string StoppedNote(string why, bool week, string resetsAt) =>
         week
-            ? $"Stopped at the weekly usage reserve: the week is past {usedLine}%, and the rest is kept for you. Deskbar tells it to carry on once the week resets ({resetsAt})."
-            : $"Stopped at the usage reserve: the five-hour window is past {usedLine}%, and the rest is kept for you. Deskbar tells it to carry on after the reset at {resetsAt}.";
+            ? $"Stopped at the weekly usage reserve: {why}. Deskbar tells it to carry on once the week resets ({resetsAt})."
+            : $"Stopped at the usage reserve: {why}. Deskbar tells it to carry on after the reset at {resetsAt}.";
+
+    /// <summary>
+    /// Points the five-hour window must have left above the reserve before a carry-on goes: a reading that dips just
+    /// under the line (the dead reckoning ran ahead of the meter) would otherwise give stop, carry-on, stop again.
+    /// </summary>
+    public const double CarryOnMargin = 5;
+
+    /// <summary>Whether carry-ons may go: Deskbar's own work goes at all (pace above 0) and the window has the margin left.</summary>
+    public static bool MayCarryOn(int pace, double? left) => pace > 0 && (left ?? CarryOnMargin) >= CarryOnMargin;
 }

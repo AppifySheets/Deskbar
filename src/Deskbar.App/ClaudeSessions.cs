@@ -1407,7 +1407,8 @@ public sealed partial class ClaudeSessions : IDisposable
             busy.Where(agent => now - firstSeen[agent.SessionId] >= StalledTasks.BusyGrace).Select(agent => agent.SessionId).ToHashSet(),
             // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
             // Task a7604100: nor is one the keeper still owes a wake after the limit (KeeperOwedSessions).
-            LimitHeldSessions().Union(KeeperOwedSessions(listed)).ToHashSet(),
+            // Task 543e147b: nor is one stopped at the usage reserve, which waits for its carry-on.
+            LimitHeldSessions().Union(KeeperOwedSessions(listed)).Union(ReserveStoppedSessions()).ToHashSet(),
             // C3: at the cap no stalled ask is sent, since its session could not get a slot to answer. Under the usage pace
             // that can last hours, so a quiet task goes straight back to Petre instead (usage pacing step 3, section 4).
             holdAsks: AtCap(),
