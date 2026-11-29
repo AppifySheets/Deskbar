@@ -46,6 +46,15 @@ public sealed class ClaudeMentionsTests
             ClaudeMentions.Choices(["Explore", "Plan", "Explore", "not a name"]).Select(c => c.Name));
 
     [Fact]
+    public void Browser_comes_first_whenever_it_matches()
+    {
+        var choices = ClaudeMentions.Choices(["claude", "Explore"]);
+
+        Assert.Equal(["browser", "agent-claude", "agent-Explore"], ClaudeMentions.Match(choices, "").Select(c => c.Name));
+        Assert.Equal(["agent-Explore"], ClaudeMentions.Match(choices, "agent-E").Select(c => c.Name));
+    }
+
+    [Fact]
     public void A_comment_names_its_mentions_once_each()
     {
         var mentioned = ClaudeMentions.Of("@browser open the page. Then @agent-Explore: find it, and ask @agent-Explore again.\nmail a@browser.com");

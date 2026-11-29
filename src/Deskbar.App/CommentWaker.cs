@@ -45,6 +45,15 @@ sealed class CommentWaker : IDisposable
     readonly Func<bool> atCap;
     // Tells the cap a session's waiter is about to wake it (ClaudeSessions.NoteWoken). None, nothing is told.
     readonly Action<string> woke;
+    // Whether Deskbar last resumed a session with --chrome (ClaudeSessions.RunsWithChrome; task 3c321bab). None, never.
+    readonly Func<string, bool> runsWithChrome;
+    // When each session's live waiter was last handed something (the Inbox road), so an @browser comment right after does
+    // not stop the turn that message is starting (review item 1 of task 3c321bab). UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> handed = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // How long after a hand-off to a live waiter a session counts as possibly busy, whatever the list says: the list is a
+    // replay of a poll up to about 15 s old (ClaudeSessions.Poll), so its Busy can lag the turn the waiter just woke.
+    static readonly TimeSpan HandedLately = TimeSpan.FromSeconds(60);
     readonly IDisposable subscription;
 
     // startRun: a run of a recurring task between runs, started now (RecurringRunner.RunNow in the App; task 0b78269e,
@@ -61,8 +70,10 @@ sealed class CommentWaker : IDisposable
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
-        Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null)
+        Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null,
+        Func<string, bool>? runsWithChrome = null)
     {
+        this.runsWithChrome = runsWithChrome ?? (_ => false);
         this.woke = woke ?? (_ => { });
         this.heldByLimit = heldByLimit ?? (_ => false);
         this.atCap = atCap ?? (() => false);
@@ -196,7 +207,8 @@ sealed class CommentWaker : IDisposable
         // never resumes a session held by the usage limit (A5 of the limit-resume fix): it goes to the inbox instead.
         public bool ByUser { get; init; }
         // Chrome: the comment mentions @browser (task 3c321bab, ClaudeMentions), so an idle background session is restarted
-        // for it, and every resume it gets carries --chrome, which gives the session Claude in Chrome's tools.
+        // for it, and the resume that delivers it (a retry's too, Stranded.Chrome) carries --chrome, which gives the session
+        // Claude in Chrome's tools. Later resumes by the keeper do not; a later @browser comment restarts it again.
         public bool Chrome { get; init; }
         // Retrying: set on a stranded comment's retry (Unstranded, task 777a8519), what Strand remembered, so a retry that
         // fails again keeps its first moment and counts one more attempt instead of starting over.
@@ -235,7 +247,7 @@ sealed class CommentWaker : IDisposable
         // "Stopped on the usage limit" on the task every time. The keeper's resume after the reset reads it at its first Stop.
         // C3: the same while the cap on running task sessions is reached; the session reads it once it next runs.
         bool ToInbox(TaskSession session) => !delivery.ByUser && (heldByLimit(session) || atCap());
-        switch (CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome))
+        switch (Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome), delivery, Lapsed))
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");
@@ -249,6 +261,8 @@ sealed class CommentWaker : IDisposable
                 // A live waiter wakes an idle listed session with it in a moment: counted as running for the cap until the
                 // list shows it busy (ClaudeSessions.NoteWoken, ClaudeRunning).
                 else if (listed.Any(agent => agent.SessionId == sessionId && !agent.Busy) && !Lapsed(sessionId)) woke(sessionId);
+                // Remembered for an @browser comment that follows (Restrained): the waiter may be starting a turn with it.
+                if (!Lapsed(sessionId)) handed = handed.SetItem(sessionId, DateTimeOffset.UtcNow);
                 // A stranded comment's retry that lands back in a lapsed inbox stays remembered (task 777a8519), or it would
                 // sit there unread again, which is the very thing the retry is for.
                 if (delivery.Retrying is not null && Lapsed(sessionId)) Strand(taskId, sessionId, message, delivery);
@@ -264,6 +278,11 @@ sealed class CommentWaker : IDisposable
                 try { stopped = await stop(shortId); }
                 catch (Exception e) { stopped = Result.Failure(e.Message); }
                 stopped.TapError(e => trace?.Invoke($"comment waker: stop of {shortId} failed: {e}"));
+                // The stopped process's waiter outlives it (CommentInbox.Retire). An @browser restart stops a session whose
+                // waiter is alive (review item 2 of task 3c321bab): were the resume refused, the comment would go to the
+                // inbox and that orphan would claim it for nobody. Retired here, the inbox waits for the next real waiter,
+                // and the session counts as lapsed, so a refused comment is retried (Strand, Retry).
+                if (stopped.IsSuccess) inbox.Retire(session.Id);
                 await Resumed(taskId, session, message, delivery);
                 break;
             case WakePlan.Nothing(var why):
@@ -282,6 +301,18 @@ sealed class CommentWaker : IDisposable
         }
         return System.Reactive.Unit.Default;
     }
+
+    // AN @browser RESTART HELD BACK (task 3c321bab). The plan stops a live session for an @browser comment only on the
+    // chrome road (its waiter is alive), and that road is turned back into the inbox when the restart would do harm or
+    // nothing: Deskbar last resumed the session with --chrome (it has the tools; a restart would only end its background
+    // work, review item 4), or its waiter was handed something lately or still holds something (the turn that message
+    // starts may not show as busy yet, and a stop would kill it, review item 1). A lapsed session keeps its restart.
+    WakePlan Restrained(WakePlan plan, Delivery delivery, Func<string, bool> lapsed) =>
+        plan is WakePlan.StopThenResume(var session, _) && delivery.Chrome && !lapsed(session.Id)
+        && (runsWithChrome(session.Id) || inbox.Waiting(session.Id)
+            || (handed.TryGetValue(session.Id, out var at) && DateTimeOffset.UtcNow - at < HandedLately))
+            ? new WakePlan.Inbox(session.Id)
+            : plan;
 
     // A resume that did not happen (the session runs after all, or Claude refused) leaves the comment in its inbox,
     // where the session's next waiter finds it.
@@ -315,9 +346,13 @@ sealed class CommentWaker : IDisposable
         if (!delivery.ByUser && delivery.Retrying is null) return;
         var parked = delivery.Retrying is { } retried
             ? retried with { Attempts = retried.Attempts + 1 }
-            : new Stranded(taskId, delivery.ByUser, DateTimeOffset.UtcNow, 0);
+            : new Stranded(taskId, delivery.ByUser, DateTimeOffset.UtcNow, 0) { Chrome = delivery.Chrome };
         stranded = stranded.SetItem(sessionId, stranded.TryGetValue(sessionId, out var known)
-            ? known with { ByUser = known.ByUser || parked.ByUser, Since = Min(known.Since, parked.Since), Attempts = Math.Max(known.Attempts, parked.Attempts) }
+            ? known with
+            {
+                ByUser = known.ByUser || parked.ByUser, Since = Min(known.Since, parked.Since), Attempts = Math.Max(known.Attempts, parked.Attempts),
+                Chrome = known.Chrome || parked.Chrome,
+            }
             : parked);
     }
 
@@ -326,7 +361,11 @@ sealed class CommentWaker : IDisposable
     // What Strand remembers per session: the task, whether any parked message was the user's own (his comment is not
     // held back by the cap or the limit, so neither is its retry), when the first was parked, and how many retries have
     // failed since. UI thread only (`live` emits on the scheduler, and Deliver's awaits come back to the dispatcher).
-    internal sealed record Stranded(Guid TaskId, bool ByUser, DateTimeOffset Since, int Attempts);
+    // Chrome: one of the parked messages mentions @browser (task 3c321bab), so the retry's resume carries --chrome too.
+    internal sealed record Stranded(Guid TaskId, bool ByUser, DateTimeOffset Since, int Attempts)
+    {
+        public bool Chrome { get; init; }
+    }
 
     ImmutableDictionary<string, Stranded> stranded = ImmutableDictionary<string, Stranded>.Empty;
 
@@ -368,6 +407,7 @@ sealed class CommentWaker : IDisposable
         return new Delivery(parked.TaskId, "a stranded comment", _ => "")
         {
             ByUser = parked.ByUser,
+            Chrome = parked.Chrome,
             Retrying = parked,
             Quiet = true,
             // Still lapsed and still waiting when its turn in the queue comes; otherwise the waiter has it or will.

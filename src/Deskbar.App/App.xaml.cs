@@ -2272,7 +2272,9 @@ public partial class App : Application
             heldByLimit: claudeSessions.HeldByLimit,
             // C3: at the cap on running task sessions, a message Deskbar wrote waits in its session's inbox too.
             atCap: claudeSessions.AtCap,
-            woke: claudeSessions.NoteWoken);
+            woke: claudeSessions.NoteWoken,
+            // An @browser comment does not restart a session Deskbar last resumed with --chrome (task 3c321bab).
+            runsWithChrome: claudeSessions.RunsWithChrome);
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect

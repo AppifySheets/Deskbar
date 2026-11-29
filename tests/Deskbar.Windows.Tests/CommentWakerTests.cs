@@ -21,6 +21,8 @@ public sealed class CommentWakerTests : IDisposable
     readonly List<string> stopped = [];
     // Each resume's --chrome (task 3c321bab), in order.
     readonly List<bool> chromes = [];
+    // The sessions Deskbar last resumed with --chrome (ClaudeSessions.RunsWithChrome).
+    readonly HashSet<string> withChrome = [];
     readonly CommentInbox inbox;
 
     Func<string, Result> resumeAnswer = _ => Result.Success();
@@ -75,7 +77,8 @@ public sealed class CommentWakerTests : IDisposable
         knowsSkill: (task, skill) => Task.FromResult(task.Sessions.Any(session => knownSkills.Contains((session.Folder, skill)))),
         heldByLimit: session => heldByLimit.Contains(session.Id),
         atCap: () => atCap,
-        woke: wokenAt.Add);
+        woke: wokenAt.Add,
+        runsWithChrome: withChrome.Contains);
 
     // The cap on running task sessions reached (ClaudeSessions.AtCap), and the sessions told to the cap as woken.
     bool atCap;
@@ -247,6 +250,40 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Equal(["aaaaaaaa"], stopped);
         Assert.Equal([true], chromes);
         Assert.Contains("mcp__claude-in-chrome__", resumed.Single().Message);
+    }
+
+    // Review item 1: a comment handed to the live waiter a moment ago may be starting a turn the list does not show yet,
+    // so an @browser comment right after it is not allowed to stop the session.
+    [Fact]
+    public void A_browser_comment_right_after_another_does_not_stop_the_session()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "first this");
+        inbox.Take("aaaaaaaa-1");
+        tasks.Comment(id, Maybe<string>.None, "@browser then this");
+
+        Assert.Empty(stopped);
+        Assert.Contains("@browser then this", InboxText("aaaaaaaa-1"));
+    }
+
+    // Review item 4: a session Deskbar last resumed with --chrome has the tools; it is not restarted again.
+    [Fact]
+    public void A_browser_comment_leaves_a_session_with_chrome_running()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        withChrome.Add("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "@browser look again");
+
+        Assert.Empty(stopped);
+        Assert.Contains("@browser look again", InboxText("aaaaaaaa-1"));
     }
 
     // Idle past its waiter's month: a background session is stopped, then resumed with the comment.
