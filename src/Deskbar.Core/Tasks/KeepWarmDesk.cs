@@ -87,6 +87,12 @@ public sealed class KeepWarmDesk
         turns = turns.SetItem(sessionId, resumed);
     }
 
+    /// <summary>
+    /// The session's current turn is a round, marked without its prompt: after a restart, for a session that was resumed
+    /// for a round still under way (KeepWarmSaved), so its Stop and waiter are the round's while Deskbar stops it.
+    /// </summary>
+    public void MarkTurn(string sessionId, bool resumed) => turns = turns.SetItem(sessionId, resumed);
+
     /// <summary>Any other prompt in this session: its turn is real work again.</summary>
     public void RealTurn(string sessionId) => turns = turns.Remove(sessionId);
 

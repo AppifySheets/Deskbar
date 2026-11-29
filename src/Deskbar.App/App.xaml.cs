@@ -2256,7 +2256,9 @@ public partial class App : Application
             // Task c7626c04: waiting sessions' caches kept warm, the desk shared with the hooks, and the inbox a round
             // reaches a live, idle session through.
             keepWarm: keepWarmDesk,
-            inbox: commentInbox);
+            inbox: commentInbox,
+            // Its state across a restart (KeepWarmSaved), beside state.json, so DESKBAR_APPDATA moves it too.
+            keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName));
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
