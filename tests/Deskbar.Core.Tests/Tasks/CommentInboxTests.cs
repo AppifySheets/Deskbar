@@ -125,4 +125,39 @@ public sealed class CommentInboxTests : IDisposable
         Assert.False(File.Exists(Path.Combine(folder, "s1.gen")));
         Assert.Contains("waiting comment", File.ReadAllText(Path.Combine(folder, "s1.md")));
     }
+
+    // Task c7626c04, review of the branch: a keep-warm round's message is never glued to real work in one wake.
+    [Fact]
+    public void A_message_arriving_drops_an_unread_keep_warm_round()
+    {
+        var round = SessionBriefing.KeepWarm(Guid.NewGuid());
+        Inbox().Deliver("s1", round);
+
+        Inbox().Deliver("s1", "a comment");
+
+        Assert.Equal("a comment", File.ReadAllText(Path.Combine(folder, "s1.md")).Trim());
+    }
+
+    [Fact]
+    public void An_unread_round_is_taken_back_and_nothing_else_is()
+    {
+        Inbox().Deliver("s1", SessionBriefing.KeepWarm(Guid.NewGuid()));
+        Inbox().Deliver("s2", "a comment");
+
+        Assert.True(Inbox().TakeKeepWarm("s1"));
+        Assert.False(Inbox().Waiting("s1"));
+        Assert.False(Inbox().TakeKeepWarm("s2"));
+        Assert.True(Inbox().Waiting("s2"));
+    }
+
+    [Fact]
+    public void A_round_is_not_only_a_round_beside_the_keepers_resume_or_a_regenerate_request()
+    {
+        var round = SessionBriefing.KeepWarm(Guid.NewGuid());
+
+        Assert.False(SessionBriefing.OnlyKeepWarm(round + "\n\n" + SessionKeeper.ContinueMessage));
+        Assert.False(SessionBriefing.OnlyKeepWarm(round + "\n\n" + SessionBriefing.Regenerate(new TaskItem(Guid.NewGuid(), "t",
+            CSharpFunctionalExtensions.Maybe<Guid>.None, Deskbar.Core.Tasks.TaskStatus.InProgress, "", CSharpFunctionalExtensions.Maybe<string>.None,
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, [], []))));
+    }
 }

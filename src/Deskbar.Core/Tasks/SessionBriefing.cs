@@ -108,7 +108,11 @@ public static class SessionBriefing
     /// </summary>
     public static bool OnlyKeepWarm(string prompt) =>
         prompt.Contains(KeepWarmOpening, StringComparison.Ordinal)
-        && !new[] { ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, StalledOpening, DeployOpening, WatchNudgeOpening, DeployCheckOpening, StopNudgeOpening }
+        && !new[]
+            {
+                ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, StalledOpening, DeployOpening, WatchNudgeOpening, DeployCheckOpening,
+                StopNudgeOpening, RegenerateOpening, SessionKeeper.ResumeOpening,
+            }
             .Any(opening => prompt.Contains(opening, StringComparison.Ordinal));
 
     // The first words of Deskbar's repository watch nudge (WatchNudge). Review finding on Deskbar task c8e6967d: the nudge
