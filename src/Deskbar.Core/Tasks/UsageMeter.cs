@@ -217,11 +217,15 @@ public static class UsageMeter
 
     // One window of unifiedWindows: all three fields, or none.
     static Maybe<UsageWindow> Window(JsonElement window, DateTimeOffset readAt) =>
-        Number(window, "utilization").HasValue && Number(window, "resetsAt").HasValue
-            ? new UsageWindow(Math.Clamp(Number(window, "utilization").Value, 0, 1),
-                DateTimeOffset.FromUnixTimeSeconds((long)Number(window, "resetsAt").Value),
+        Number(window, "utilization").HasValue && ResetOf(window).HasValue
+            ? new UsageWindow(Math.Clamp(Number(window, "utilization").Value, 0, 1), ResetOf(window).Value,
                 Text(window, "status") ?? "allowed", readAt)
             : Maybe<UsageWindow>.None;
+
+    // A resetsAt in unix seconds, or none for anything else (milliseconds, a negative, a number out of range), so an
+    // unmeasured shape gives no reading rather than an exception or a reset centuries away.
+    static Maybe<DateTimeOffset> ResetOf(JsonElement json) =>
+        Number(json, "resetsAt").Where(seconds => seconds is >= 1e9 and < 1e11).Map(seconds => DateTimeOffset.FromUnixTimeSeconds((long)seconds));
 
     // The event's top-level window, used only when it has no unifiedWindows: its own utilization if it carries one, a
     // refusal as 100%, and nothing from an "allowed" with no number (which says nothing about how much is used).
@@ -229,8 +233,8 @@ public static class UsageMeter
     {
         var status = Text(info, "status") ?? "";
         var used = Number(info, "utilization").Or(() => status.StartsWith("allowed", StringComparison.Ordinal) ? Maybe<double>.None : 1.0);
-        return Number(info, "resetsAt").HasValue && used.HasValue
-            ? new UsageWindow(Math.Clamp(used.Value, 0, 1), DateTimeOffset.FromUnixTimeSeconds((long)Number(info, "resetsAt").Value), status, readAt)
+        return ResetOf(info).HasValue && used.HasValue
+            ? new UsageWindow(Math.Clamp(used.Value, 0, 1), ResetOf(info).Value, status, readAt)
             : Maybe<UsageWindow>.None;
     }
 

@@ -67,6 +67,9 @@ public class UsageMeterTests
     [InlineData("You've hit your limit")]
     [InlineData("""{"type":"result","subtype":"success","is_error":false,"result":"OK"}""")]
     [InlineData("""{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"status":"allowed"}}}}""")]
+    // A reset in milliseconds, or none that could be a time, gives no reading rather than an exception.
+    [InlineData("""{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1795954200000,"status":"allowed"}}}}""")]
+    [InlineData("""{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":-5,"rateLimitType":"five_hour"}}""")]
     public void Output_without_a_readable_window_is_no_reading(string output) =>
         Assert.Equal(Maybe<UsageReading>.None, UsageMeter.Parse(output, Now));
 

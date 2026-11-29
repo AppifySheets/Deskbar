@@ -1659,7 +1659,8 @@ public class ClaudeSessionsTests
         Assert.Equal((taskId, ClaudeSessions.HeldNudge), (Assert.Single(nudges).TaskId, nudges[0].Text));
         Assert.Single(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown.StartsWith("It was waiting for the usage limit to reset", StringComparison.Ordinal));
         Assert.Empty(rig.Cli.Resumes);
-        Assert.Empty(rig.Cli.Probes);
+        // Only the usage meter's reading at start (UsageMeter.Due): the replies proved the limit gone, so none for it.
+        Assert.Single(rig.Cli.Probes);
     }
 
     // Second review, finding 2: after a Deskbar restart the session that was told already is not told again, though its

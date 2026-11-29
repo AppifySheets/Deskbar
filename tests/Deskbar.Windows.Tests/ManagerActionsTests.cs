@@ -53,8 +53,10 @@ public class ManagerActionsTests
         public Func<Result<string>>? Stop { get; set; }
         public bool StopThrows { get; set; }
 
-        // Every call but the list reads, in order.
-        public IReadOnlyList<Call> Acts => Calls.Where(c => c.Arguments is not ["agents", "--json"]).ToList();
+        // Every call but the list reads and the usage meter's probe, in order. The probe (`claude -p --model haiku ...`,
+        // UsageLimitProbe) is sent once when ClaudeSessions starts and on its own schedule after, whatever the manager does,
+        // so it is no act. Matched on its own first words, so a compaction (`claude -p --resume ...`) still counts.
+        public IReadOnlyList<Call> Acts => Calls.Where(c => c.Arguments is not (["agents", "--json"] or ["-p", "--model", "haiku", ..])).ToList();
 
         public Task<Result<string>> Run(IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan timeout)
         {
