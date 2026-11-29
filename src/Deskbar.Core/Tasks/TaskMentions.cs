@@ -13,9 +13,10 @@ namespace Deskbar.Core.Tasks;
 //
 // What counts as a mention:
 //   * eight hex digits standing alone, or a whole GUID (36 characters with its four hyphens). Standing alone means no
-//     letter, digit, hyphen, slash or # touching either end, so a commit hash's first eight characters inside a longer
-//     hash, a piece of a GUID, a path segment and a URL's #fragment are never read as one. Upper case is taken too,
-//     since TaskBoard.Find takes either.
+//     letter, digit, hyphen, slash, backslash or # touching either end, and no ".x" right after it, so a commit hash's
+//     first eight characters inside a longer hash, a piece of a GUID, a path segment (Deskbar's own folders are named
+//     by task id: task-images\<id>\, claude-inbox\<id>.gen) and a URL's #fragment are never read as one. A full stop
+//     ending a sentence is fine. Upper case is taken too, since TaskBoard.Find takes either.
 //   * AND the board knows exactly one task by it (`resolve`, TaskBoard.Find in the app). That is the guard against
 //     reading a date written as 20261129 or a short commit hash as a task: it would have to be the start of a real
 //     task's id, and with a few thousand tasks among four billion prefixes that is as good as never. An id matching
@@ -28,7 +29,7 @@ public static class TaskMentions
     // A whole GUID first, so its first eight characters are not taken as a short id with the rest left over; then
     // eight hex digits. The lookarounds are the "standing alone" rule above.
     static readonly Regex Mention = new(
-        @"(?<![0-9A-Za-z/#\-])(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8})(?![0-9A-Za-z\-])",
+        @"(?<![0-9A-Za-z/\\#\-])(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8})(?![0-9A-Za-z/\\#\-]|\.\w)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>One task named in a text: where its id stands (Start, Length) and the task the board knows by it.</summary>
