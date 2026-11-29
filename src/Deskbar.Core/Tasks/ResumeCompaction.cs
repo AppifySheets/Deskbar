@@ -168,6 +168,13 @@ public static class ResumeCompaction
         return new ConversationSize(start + grown, anchor.Call, model, anchor.Index >= 0);
     }
 
+    /// <summary>
+    /// Whether these lines hold the anchor SizeOf counts from (a billed call, or a compaction): the cheap half of SizeOf,
+    /// for a caller deciding whether to read further back (ClaudeSessions.ReadBack), which parses no other line.
+    /// </summary>
+    public static bool HasAnchor(IReadOnlyList<string> lines) =>
+        lines.Reverse().Any(line => IsBoundary(line) || ClaudeUsage.CallOf(line).HasValue);
+
     static bool IsBoundary(string line) => line.Contains("\"compact_boundary\"", StringComparison.Ordinal);
 
     // What SizeOf needs of one line after the anchor: whether it is part of the conversation the model reads (a user,
@@ -200,10 +207,19 @@ public static class ResumeCompaction
     // of the line's size and counted as ImageBytes instead.
     const int ImageBytes = 1_600 * BytesPerToken;
 
+    // NOR IS CLAUDE CODE'S OWN COPY OF A TOOL RESULT. A user line holding a tool result carries it twice: in
+    // message.content, which the model reads, and in a top-level toolUseResult, which only Claude Code reads (a picture a
+    // tool read sits there again as {"type":"image","file":{"base64":...}}, an edit's result with the whole originalFile;
+    // review of task d0f0c630, shape seen in a real transcript). So toolUseResult is not counted at all.
     static int BytesOf(string line, JsonElement root)
     {
-        var (data, images) = Base64Of(root);
-        return Math.Max(0, System.Text.Encoding.UTF8.GetByteCount(line) - data) + images * ImageBytes;
+        var copy = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("toolUseResult", out var result)
+            ? System.Text.Encoding.UTF8.GetByteCount(result.GetRawText())
+            : 0;
+        var (data, images) = root.EnumerateObject().Where(property => property.Name != "toolUseResult")
+            .Select(property => Base64Of(property.Value))
+            .Aggregate((Data: 0, Images: 0), (sum, next) => (sum.Data + next.Data, sum.Images + next.Images));
+        return Math.Max(0, System.Text.Encoding.UTF8.GetByteCount(line) - copy - data) + images * ImageBytes;
     }
 
     // The characters of base64 data in an element (each "source" object of type "base64" holding a "data" string), and
