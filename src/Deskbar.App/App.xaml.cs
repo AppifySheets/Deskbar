@@ -2202,6 +2202,11 @@ public partial class App : Application
             windowOpen: task => ClaudeTaskActions.HasWindow(manager, task),
             // The manager session is Petre's to start, resume and stop: the keeper leaves it alone.
             managerFolder: Core.Tasks.ManagerSession.FolderIn(AppPaths.NewStateDir),
+            // A probe in the temp folder or a job's tmp folder is never adopted (task 98a6378a), by the same rule the
+            // hooks use (RemoteControl's Throwaway above): since task a1ebbf15 a background session is adopted without
+            // its hooks' word, so the keeper asks the folder itself.
+            throwaway: folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
             // Every resume first retires the session's comment waiter, which can outlive the session's process and
             // swallow the next comment (task daeaa26c, CommentInbox.Retire).
             retireWaiter: commentInbox.Retire,

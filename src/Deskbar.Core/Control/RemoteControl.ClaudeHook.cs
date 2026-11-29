@@ -117,10 +117,11 @@ public sealed partial class RemoteControl
     };
 
     // SessionStart and UserPromptSubmit reach here only when the hook is not headless, so they also tell the task
-    // service a person is at the session (Ruling 17, TaskService.HeardAttended): only such sessions are adopted.
+    // service a person is at the session (Ruling 17, TaskService.HeardAttended): an interactive session is adopted only
+    // then. A running background session is adopted without it (task a1ebbf15, SessionKeeper.Adoptable).
     //
     // THE MANAGER SESSION IS LEFT OUT OF TASKS (manager session design, Task 6): a hook from the manager's own folder is
-    // answered before Attended runs, so the keeper never adopts it (HeardAttended is never called), SessionStart gets the
+    // answered before Attended runs (HeardAttended is never called; the keeper's KeeperView leaves it out), SessionStart gets the
     // two-line SessionBriefing.Manager instead of the offer to join or create a task, and a prompt gets nothing, so it
     // costs no tokens per message, except one line naming the task open in the Inbox while one is (task fcdf47f1,
     // ManagerPrompted). SessionEnd stays as for any session (it marks nothing for a session with no task).
@@ -252,7 +253,9 @@ public sealed partial class RemoteControl
     // A THROWAWAY SESSION IS LEFT OUT OF TASKS (task 98a6378a, ThrowawayFolder has the story): a session working in a temp
     // folder or a Claude job's tmp folder, that no task has ever held, is answered before Attended runs, as the manager is
     // above. So SessionStart offers it no task (it gets nothing at all, and makes none), a prompt gets no reminder line,
-    // and the keeper never adopts it (HeardAttended is never called). With no task, nothing resumes or nudges it either.
+    // and it is never marked attended (HeardAttended is never called). The keeper never adopts it either: since task
+    // a1ebbf15 it asks the folder itself (ClaudeSessions' throwaway, SessionKeeper.Adoptable), because a running background
+    // session is adopted without being marked attended. With no task, nothing resumes or nudges it either.
     // "Ever held" counts closed tasks too: a throwaway that made a task of its own (`task new`, a deliberate test of the
     // board) or was put on one keeps every task event from then on, its resume on a closed task included.
     // Only these two events: Notification and Stop blink as for any session (they act on no task), and the task-bound

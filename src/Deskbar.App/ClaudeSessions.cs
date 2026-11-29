@@ -50,7 +50,9 @@ namespace Deskbar.App;
 //      starts watching (built at Deskbar's start, or the feature turned on), and a session must have been missing from
 //      the good reads for that long before it is: VS Code brings sessions back by itself after a restart or a reload.
 //      A stranger is adopted only when its hooks have said since Deskbar started that a person is at it
-//      (TaskService.WasAttended), since the list shows a `claude -p` run as "interactive". When the list cannot be read
+//      (TaskService.WasAttended), since the list shows a `claude -p` run as "interactive", OR when it is a background
+//      session a process runs, which no scripted run can be (task a1ebbf15, SessionKeeper.Adoptable); never in a
+//      throwaway folder. When the list cannot be read
 //      at all, ListProblem says why, for Manage (Ruling 20).
 //
 //   3. STARTING A SESSION FROM A TASK (Start). `claude --bg "<first message>"` in the folder, the short id read from what
@@ -128,6 +130,11 @@ public sealed class ClaudeSessions : IDisposable
     readonly IScheduler background;
     readonly Func<string, Maybe<Guid>> workspaceOfFolder;
     readonly Func<TaskItem, bool> windowOpen;
+
+    // Whether a session's folder is a throwaway's (the temp folder or a job's tmp folder, ThrowawayFolder): such a session
+    // is never adopted (SessionKeeper.Adoptable). Until task a1ebbf15 the hooks alone kept probes out, by never marking
+    // them attended; now a background session is adopted without the hooks' word, so the keeper has to ask itself.
+    readonly Func<string, bool> throwaway;
 
     // TASK 2eeb5589 (Petre: "after the limit claude reaches, deskbar should auto resume all sessions that were stopped
     // due to the limit"). On 2026-11-27 the five-hour limit stopped a session whose Deskbar window was open, and it waited
@@ -356,12 +363,18 @@ public sealed class ClaudeSessions : IDisposable
     /// Opens the window on a task's background session again (ClaudeTaskActions.Reopen), after a limit restart closed it
     /// (task 2eeb5589). Left out, nothing is opened.
     /// </param>
+    /// <param name="throwaway">
+    /// Whether a session's folder is a throwaway's (ThrowawayFolder.Is, task 98a6378a); such a session is never adopted.
+    /// Left out, no folder is.
+    /// </param>
     public ClaudeSessions(TaskService tasks, WorkspaceManager manager, IClaudeCli cli, IScheduler scheduler,
         Func<string, Maybe<Guid>> workspaceOfFolder, string claudeHome, IScheduler? background = null, Action<string>? trace = null,
         Func<TaskItem, bool>? windowOpen = null, string? managerFolder = null, Func<string, string>? longPath = null,
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
-        Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null)
+        Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
+        Func<string, bool>? throwaway = null)
     {
+        this.throwaway = throwaway ?? (_ => false);
         this.windowInFront = windowInFront ?? (_ => false);
         this.reopenWindow = reopenWindow ?? ((_, _) => { });
         this.retireWaiter = retireWaiter ?? (_ => { });
@@ -961,9 +974,12 @@ public sealed class ClaudeSessions : IDisposable
         switch (step)
         {
             // Only a session listed for AdoptAfter: before that it may still join its own task (Ruling 11). And only one
-            // whose hooks have said, since Deskbar started, that a person is at it (Ruling 17): `claude agents` lists a
-            // `claude -p` run as "interactive" (measured 2026-11-23), so the list alone would adopt every scripted call.
-            case KeeperStep.Adopt adopt when ListedFor(adopt.Agent.SessionId) >= AdoptAfter && tasks.WasAttended(adopt.Agent.SessionId):
+            // SessionKeeper.Adoptable allows: whose hooks have said, since Deskbar started, that a person is at it (Ruling
+            // 17: `claude agents` lists a `claude -p` run as "interactive", so the list alone would adopt every scripted
+            // call), or a background session a process runs, whoever started it and whether or not Deskbar heard its
+            // hooks (task a1ebbf15). Never a throwaway's.
+            case KeeperStep.Adopt adopt when ListedFor(adopt.Agent.SessionId) >= AdoptAfter
+                && SessionKeeper.Adoptable(adopt.Agent, tasks.WasAttended(adopt.Agent.SessionId), throwaway(adopt.Agent.Folder)):
                 tasks.Adopt(adopt.Agent, workspaceOfFolder(adopt.Agent.Folder))
                     .TapError(e => trace?.Invoke($"claude sessions: {adopt.Agent.SessionId} not adopted: {e}"));
                 break;

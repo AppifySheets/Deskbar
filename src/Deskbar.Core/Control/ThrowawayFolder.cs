@@ -18,7 +18,8 @@ namespace Deskbar.Core.Control;
 //     Only the tmp folder: the job folder itself holds the job's own files, and no session works there.
 //
 // What a throwaway is spared is decided where the hook answers (RemoteControl.ClaudeHook, TaskEvent): no briefing
-// offering a task, no reminder line per prompt, and it is never marked attended, so the keeper never adopts it. Every
+// offering a task, no reminder line per prompt, and it is never marked attended. The keeper, which since task a1ebbf15
+// adopts a running background session without the hooks' word, asks this rule too (SessionKeeper.Adoptable). Every
 // resume and nudge Deskbar sends works on a task, so with no task none of them reaches it. A throwaway that makes a task
 // on its own (`task new`, a deliberate test of the task board) is treated like any other session from then on.
 public static class ThrowawayFolder

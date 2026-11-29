@@ -34,7 +34,9 @@ public class ClaudeSessionsTests
 
     sealed record Call(DateTimeOffset At, IReadOnlyList<string> Arguments, string? Folder);
 
-    sealed record Row(string SessionId, string Folder, string Name);
+    // Kind is the row's "kind" ("background" for a `claude --bg` job, "interactive" for a terminal or a `claude -p` run);
+    // Process says whether the row has a pid (ClaudeAgent.HasProcess). Every row so far was a running background job.
+    sealed record Row(string SessionId, string Folder, string Name, string Kind = "background", bool Process = true);
 
     // `claude` as the probes found it, driven by the test.
     sealed class FakeCli(TestScheduler clock) : IClaudeCli
@@ -105,12 +107,14 @@ public class ClaudeSessionsTests
             return Result.Success($"stopped {shortId}");
         }
 
+        // A row with no process gets "pid": null, which the parser reads as no process, the same as the CLI's finished
+        // background session with no "pid" at all (ClaudeAgentsTests covers that form).
         string Json() => JsonSerializer.Serialize(Listed.Select(row => new
         {
-            pid = 1,
+            pid = row.Process ? 1 : (int?)null,
             id = row.SessionId[..8],
             cwd = row.Folder,
-            kind = "background",
+            kind = row.Kind,
             sessionId = row.SessionId,
             name = row.Name,
             status = Busy.Contains(row.SessionId) ? "busy" : "idle",
@@ -136,6 +140,8 @@ public class ClaudeSessionsTests
         public List<string> Traces { get; } = [];
         // Folders that no longer exist (a removed worktree, task 0bdf74d0); every other made-up folder counts as there.
         public HashSet<string> GoneFolders { get; } = [];
+        // Folders that count as a throwaway's (the temp folder, a job's tmp folder; task 98a6378a); no other does.
+        public HashSet<string> ThrowawayFolders { get; } = [];
 
         // When Begin ran: the first read happens then.
         public DateTimeOffset T0 { get; private set; }
@@ -157,6 +163,7 @@ public class ClaudeSessionsTests
             T0 = Clock.Now;
             Sessions = new ClaudeSessions(Tasks, Manager, Cli, Clock, WorkspaceOfFolder, Home, background: Scheduler.Immediate, trace: Traces.Add,
                 windowOpen: task => WindowOpen(task), managerFolder: ManagerFolder, folderExists: folder => !GoneFolders.Contains(folder),
+                throwaway: folder => ThrowawayFolders.Contains(folder),
                 windowInFront: task => WindowInFront(task), reopenWindow: (task, agent) => Reopened.Add((task.Id, agent.SessionId, Clock.Now)));
             return Sessions;
         }
@@ -336,16 +343,17 @@ public class ClaudeSessionsTests
     }
 
     // Ruling 17: `claude agents` lists a `claude -p` run as "interactive", so the list cannot tell it from a person's
-    // session. Only a session whose hooks said a person is at it (TaskService.HeardAttended, from SessionStart or
-    // UserPromptSubmit) is adopted, still after its two minutes; one never heard from that way never is.
+    // session. Only an interactive session whose hooks said a person is at it (TaskService.HeardAttended, from
+    // SessionStart or UserPromptSubmit) is adopted, still after its two minutes; one never heard from that way never is.
+    // (A background session needs no such word since task a1ebbf15: the next test.)
     [Fact]
-    public void Only_a_session_heard_from_as_attended_is_adopted()
+    public void Only_an_interactive_session_heard_from_as_attended_is_adopted()
     {
         using var rig = new Rig();
         var person = Guid.NewGuid().ToString();
         var script = Guid.NewGuid().ToString();
-        rig.Cli.Listed.Add(new Row(person, @"E:\repos\Work", "Person"));
-        rig.Cli.Listed.Add(new Row(script, @"E:\repos\Work", "claude -p"));
+        rig.Cli.Listed.Add(new Row(person, @"E:\repos\Work", "Person", Kind: "interactive"));
+        rig.Cli.Listed.Add(new Row(script, @"E:\repos\Work", "claude -p", Kind: "interactive"));
         rig.Begin();
         // The person's next prompt comes a minute in, after Deskbar started.
         rig.Clock.Schedule(Seconds(60), () => rig.Tasks.HeardAttended(person));
@@ -358,6 +366,37 @@ public class ClaudeSessionsTests
         Assert.True(Adopted(person));
         rig.RunTo(TimeSpan.FromMinutes(10));
         Assert.False(Adopted(script));
+    }
+
+    // Task a1ebbf15 ("have deskbar pick up all background claude processes and put on the tasks, even if they were not
+    // started by deskbar"): a background session a process runs is adopted after its two minutes although its hooks never
+    // said a word to this Deskbar (it started while Deskbar was closed, or before an update restarted it). Not one the
+    // list shows with no process (finished work, listed for days), and not one in a throwaway folder (a probe).
+    [Fact]
+    public void A_running_background_session_is_adopted_unheard_unless_it_has_no_process_or_is_a_throwaway()
+    {
+        using var rig = new Rig();
+        var started = Guid.NewGuid().ToString();
+        var finished = Guid.NewGuid().ToString();
+        var probe = Guid.NewGuid().ToString();
+        rig.Cli.Listed.Add(new Row(started, @"E:\repos\Work", "Show usage limits"));
+        rig.Cli.Listed.Add(new Row(finished, @"E:\repos\Work", "Old work", Process: false));
+        rig.Cli.Listed.Add(new Row(probe, @"C:\Users\me\.claude\jobs\c4a2305e\tmp\probe", "Probe"));
+        rig.ThrowawayFolders.Add(@"C:\Users\me\.claude\jobs\c4a2305e\tmp\probe");
+        rig.Begin();
+
+        bool Adopted(string id) => rig.Tasks.Board.Tasks.Any(t => t.Sessions.Any(s => s.Id == id));
+
+        rig.RunTo(Seconds(105));
+        Assert.False(Adopted(started));
+        rig.RunTo(Seconds(120));
+        var task = Assert.Single(rig.Tasks.Board.Tasks, t => t.Sessions.Any(s => s.Id == started));
+        Assert.True(task.Adopted);
+        Assert.Equal("Show usage limits", task.Title);
+
+        rig.RunTo(TimeSpan.FromMinutes(10));
+        Assert.False(Adopted(finished));
+        Assert.False(Adopted(probe));
     }
 
     // --- resuming --------------------------------------------------------------------------------
