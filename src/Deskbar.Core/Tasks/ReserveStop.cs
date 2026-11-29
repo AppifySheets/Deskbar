@@ -23,9 +23,14 @@ namespace Deskbar.Core.Tasks;
 //     is free, in the keeper's order: the stopped sessions come back paced, not in one crowd.
 //
 // THE STATUS LINE IS THE RECORD. It lives in tasks.json, so a Deskbar restart while sessions are stopped still tells them
-// to carry on afterwards (held deliveries are in memory only). A stopped task whose session is seen working again (Petre
-// commented, or the carry-on was delivered) has the line taken back (ClearLine), and the session writes its own again.
-// Only a line still exactly starting with Line is ever touched, never the session's own.
+// to carry on afterwards (held deliveries are in memory only). Two lines, two states:
+//   * Line ("Stopped at the usage reserve until Sun 19:10"): stopped, nothing sent yet.
+//   * CarryOnLine: the carry-on was handed to the pace and may still wait for a slot. Once the wake ledger shows it
+//     delivered (a reserve-resume entry after it was sent), or the session is seen working, the line is taken back
+//     (ClearLine) and the session writes its own again. After a Deskbar restart nothing in memory says it was sent, so it
+//     is sent again: at worst one extra "carry on", never a session left stopped for good.
+// A task whose session is seen working while it carries either line (Petre commented, or the carry-on arrived) has it
+// taken back too. Only a line still exactly starting with one of the two is ever touched, never the session's own.
 //
 // WHY TURNS, NOT SESSIONS. An idle session costs nothing, so it is left as it is, and only sessions busy in a turn are
 // stopped. A session that a Monitor or a background job of its own wakes during the reserve is caught on the next poll,
@@ -41,8 +46,10 @@ namespace Deskbar.Core.Tasks;
 /// <param name="InTurn">Whether the session is listed busy in a turn (ClaudeAgent.TurnOver false, with a process).</param>
 /// <param name="StatusLine">The task's status line, to tell a stop already made.</param>
 /// <param name="OwnWakeAt">When Petre's own action last woke the session (the wake ledger, OwnReasons), if ever.</param>
+/// <param name="CarryOnSent">Whether this run of Deskbar handed the session its carry-on (memory only).</param>
+/// <param name="CarryOnDelivered">Whether the wake ledger shows that carry-on delivered (a reserve-resume entry after it was sent).</param>
 public sealed record ReserveCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
-    Maybe<DateTimeOffset> OwnWakeAt);
+    Maybe<DateTimeOffset> OwnWakeAt, bool CarryOnSent = false, bool CarryOnDelivered = false);
 
 /// <summary>What the reserve stop does to one task this poll.</summary>
 public abstract record ReserveStep(Guid TaskId, string SessionId)
@@ -50,7 +57,7 @@ public abstract record ReserveStep(Guid TaskId, string SessionId)
     /// <summary>Stop the session's running turn and mark its task with Line.</summary>
     public sealed record Stop(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
 
-    /// <summary>The reserve is over: tell the session to carry on (paced as Deskbar's own delivery).</summary>
+    /// <summary>The reserve is over: tell the session to carry on (paced as Deskbar's own delivery) and mark CarryOnLine.</summary>
     public sealed record CarryOn(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
 
     /// <summary>The session works again: take Line back, so the session's own status line shows.</summary>
@@ -64,6 +71,9 @@ public static class ReserveStop
     /// header), so it must not change between releases while a task might carry it.
     /// </summary>
     public const string Line = "Stopped at the usage reserve until ";
+
+    /// <summary>The status line while the carry-on waits to be delivered (see the header). A record too, like Line.</summary>
+    public const string CarryOnLine = "Told to carry on after the usage reserve";
 
     /// <summary>What a stopped session is told once the reserve is over (a watch nudge, WakeReason.ReserveResume).</summary>
     public const string CarryOnMessage =
@@ -99,14 +109,17 @@ public static class ReserveStop
 
     static Maybe<ReserveStep> Step(bool inReserve, bool mayResume, DateTimeOffset windowStart, ReserveCandidate c)
     {
-        var marked = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
+        var stopped = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
+        var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
         var own = c.OwnWakeAt.Map(at => at >= windowStart).GetValueOrDefault(false);
         // Working in the reserve without a wake of Petre's behind it: stopped (again, if something woke it after a stop).
         if (inReserve && c.Background && c.InTurn && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);
-        // Working again under its own steam (Petre's comment, or the carry-on delivered): the line is no longer true.
-        if (marked && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
-        // Stopped and idle, and the reserve is over: told to carry on. The pace paces the delivery.
-        if (marked && !inReserve && mayResume) return new ReserveStep.CarryOn(c.TaskId, c.SessionId);
+        // Working again (Petre's comment, or the carry-on arrived), or the carry-on is seen delivered: the line is done.
+        if ((stopped || told) && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
+        if (told && c.CarryOnSent && c.CarryOnDelivered) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
+        // Stopped and idle, and the reserve is over: told to carry on, the pace pacing the delivery. A CarryOnLine this run
+        // of Deskbar did not send (a restart in between) is sent again.
+        if ((stopped || (told && !c.CarryOnSent)) && !inReserve && mayResume) return new ReserveStep.CarryOn(c.TaskId, c.SessionId);
         return Maybe<ReserveStep>.None;
     }
 
