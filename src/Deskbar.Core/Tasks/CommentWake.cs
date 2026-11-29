@@ -71,20 +71,29 @@ public abstract record WakePlan
 // (and --chrome, ClaudeSessions.ResumeWith) even while its waiter is alive, as a lapsed one is. A busy one is never
 // stopped (it would lose its turn), and a terminal or VS Code session cannot be restarted from outside: both get the
 // inbox, and the comment's note tells the session to fall back to the Playwright browser.
+//
+// A BIG, COLD SESSION IS COMPACTED BEFORE A COMMENT WAKES IT (task 9368d342, after the 64% limit spike of 2026-11-29). A
+// session idle past its cache's life resends its whole conversation on its first call, about $4.80 of the limit's worth
+// for one question to a 300K Fable session. The resume roads compact such a session first (ClaudeSessions.ResumeWith, the
+// rule in ResumeCompaction), but the inbox road cannot: the session's live waiter hands it the comment as its next turn,
+// on the conversation as it is. So a listed, idle, BACKGROUND session that `compactFirst` names (ResumeCompaction.VerdictOf
+// says Compact) takes the lapsed waiter's road instead, a stop and a resume with the comment, and the resume compacts it
+// first. A terminal or VS Code session is left on the inbox road: stopping it would close Petre's window. Asked last, so
+// it never overrides `toInbox` (the cap and the usage limit), and only for the session the comment goes to anyway.
 public static class CommentWake
 {
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
-        Func<TaskSession, bool>? toInbox = null, bool chrome = false) =>
+        Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
-            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome);
+            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst);
 
     /// <summary>
     /// The same roads for sessions that belong to no task: the manager's one session, which Deskbar's event wakes reach
     /// this way (ManagerActions.Tick; docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md).
     /// </summary>
     public static WakePlan PlanFor(IReadOnlyList<TaskSession> sessions, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
-        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false) =>
+        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null) =>
         sessions.Where(s => !s.Replaced && hasTranscript(s))
                 .OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).TryFirst() is not { HasValue: true } chosen
             ? new WakePlan.Nothing("No session of this task can be resumed, so the comment was not sent to Claude.")
@@ -99,7 +108,10 @@ public static class CommentWake
                 // Never a busy one (final review, I3): stopping it would kill the turn it is in; the waiter its turn's Stop starts
                 // finds the inbox at once.
                 // A comment with @browser restarts an idle background session even with a live waiter (`chrome` above).
-                : (waiterLapsed(chosen.Value.Id) || chrome) && running.Value is { Background: true, Busy: false, ShortId: { HasValue: true } shortId }
+                // A big, cold one too (task 9368d342, see the header): its resume compacts it before the comment reaches it.
+                // compactFirst is asked last, since it reads the transcript's tail.
+                : running.Value is { Background: true, Busy: false, ShortId: { HasValue: true } shortId }
+                    && (waiterLapsed(chosen.Value.Id) || chrome || compactFirst?.Invoke(chosen.Value) == true)
                     ? new WakePlan.StopThenResume(chosen.Value, shortId.Value)
                     : new WakePlan.Inbox(chosen.Value.Id);
 }

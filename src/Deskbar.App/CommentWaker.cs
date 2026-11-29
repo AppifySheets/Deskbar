@@ -47,8 +47,13 @@ sealed class CommentWaker : IDisposable
     readonly Action<string> woke;
     // Whether Deskbar last resumed a session with --chrome (ClaudeSessions.RunsWithChrome; task 3c321bab). None, never.
     readonly Func<string, bool> runsWithChrome;
-    // When each session's live waiter was last handed something (the Inbox road), so an @browser comment right after does
-    // not stop the turn that message is starting (review item 1 of task 3c321bab). UI thread only.
+    // Whether a message waking this session would compact it first (ClaudeSessions.CompactsFirst, task 9368d342): a big
+    // conversation gone cold. Such a session, listed idle in the background with a live waiter, is stopped and resumed with
+    // the message (which compacts it first) instead of handed it by the waiter, which cannot compact. None, never.
+    readonly Func<TaskSession, bool> compactFirst;
+    // When each session's live waiter was last handed something (the Inbox road), so an @browser comment, or one that
+    // would compact the session, right after does not stop the turn that message is starting (review item 1 of task
+    // 3c321bab). UI thread only.
     ImmutableDictionary<string, DateTimeOffset> handed = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
     // How long after a hand-off to a live waiter a session counts as possibly busy, whatever the list says: the list is a
@@ -71,10 +76,11 @@ sealed class CommentWaker : IDisposable
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null,
-        Func<string, bool>? runsWithChrome = null)
+        Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null)
     {
         this.runsWithChrome = runsWithChrome ?? (_ => false);
         this.woke = woke ?? (_ => { });
+        this.compactFirst = compactFirst ?? (_ => false);
         this.heldByLimit = heldByLimit ?? (_ => false);
         this.atCap = atCap ?? (() => false);
         this.tasks = tasks;
@@ -247,7 +253,7 @@ sealed class CommentWaker : IDisposable
         // "Stopped on the usage limit" on the task every time. The keeper's resume after the reset reads it at its first Stop.
         // C3: the same while the cap on running task sessions is reached; the session reads it once it next runs.
         bool ToInbox(TaskSession session) => !delivery.ByUser && (heldByLimit(session) || atCap());
-        switch (Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome), delivery, Lapsed))
+        switch (Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed))
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");
@@ -274,6 +280,9 @@ sealed class CommentWaker : IDisposable
             case WakePlan.StopThenResume(var session, var shortId):
                 // A stop that throws is a stop that failed (review of task 777a8519's branch): the resume is still asked,
                 // and refuses, so the words go back to the inbox rather than out of the waker with the fault.
+                // Its waiter is retired before the stop (task 9368d342): on the compact-first road it is still alive, and
+                // a waiter outliving its process would claim the inbox and hand the words to nobody (task daeaa26c).
+                inbox.Retire(session.Id);
                 Result stopped;
                 try { stopped = await stop(shortId); }
                 catch (Exception e) { stopped = Result.Failure(e.Message); }
@@ -307,10 +316,14 @@ sealed class CommentWaker : IDisposable
     // nothing: Deskbar last resumed the session with --chrome (it has the tools; a restart would only end its background
     // work, review item 4), or its waiter was handed something lately or still holds something (the turn that message
     // starts may not show as busy yet, and a stop would kill it, review item 1). A lapsed session keeps its restart.
+    // The same stop is made for a session the message would compact first (task 9368d342, compactFirst), and the same
+    // guard holds it back: a turn its waiter may have just started is never killed to save tokens. "Already has Chrome"
+    // does not hold that restart back, since the compaction is still worth it.
     WakePlan Restrained(WakePlan plan, Delivery delivery, Func<string, bool> lapsed) =>
-        plan is WakePlan.StopThenResume(var session, _) && delivery.Chrome && !lapsed(session.Id)
-        && (runsWithChrome(session.Id) || inbox.Waiting(session.Id)
-            || (handed.TryGetValue(session.Id, out var at) && DateTimeOffset.UtcNow - at < HandedLately))
+        plan is WakePlan.StopThenResume(var session, _) && !lapsed(session.Id)
+        && (inbox.Waiting(session.Id)
+            || (handed.TryGetValue(session.Id, out var at) && DateTimeOffset.UtcNow - at < HandedLately)
+            || (delivery.Chrome && runsWithChrome(session.Id) && !compactFirst(session)))
             ? new WakePlan.Inbox(session.Id)
             : plan;
 

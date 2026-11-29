@@ -42,6 +42,15 @@ namespace Deskbar.Core.Tasks;
 // THE CALLER (ClaudeSessions.Wake) runs it inside the keeper's one queue slot, after the `claude stop` of a restart and
 // before the resume, so the cap on running sessions still holds and two runs of claude never touch one session at once.
 // A compaction that fails or times out changes nothing: the resume goes as it always did.
+//
+// A MESSAGE'S WAKE (task 9368d342): the same rule before a comment, or one of Deskbar's own messages, resumes a session
+// (ClaudeSessions.ResumeWith). That wake is not in the keeper's queue, so it holds the session as "being woken" across
+// the compaction instead, says in the thread before compacting why the reply is slow (Announcement), reads the list again
+// after it, and hands the message back to the inbox rather than resume a session that was brought back meanwhile. A
+// listed idle background session with a live waiter is stopped first for it (CommentWake.Plan, compactFirst). A CLICK'S
+// resume (ClaudeSessions.WakeNow) compacts the same way, announced with ClickAnnouncement; a session brought back during
+// it is not resumed but looked for, so the click still gets its window. Every Deskbar nudge (stalled ask, watch, deploy
+// check, deploy notice, Reevaluate, a question written afresh) rides the message's wake through CommentWaker.
 public static class ResumeCompaction
 {
     /// <summary>The smallest prompt, in tokens, of a session's last call that makes it worth compacting (see the arithmetic).</summary>
@@ -173,6 +182,26 @@ public static class ResumeCompaction
     /// <summary>The thread's words for a compaction from <paramref name="before"/> to <paramref name="after"/> tokens.</summary>
     public static string Note(long before, long after) =>
         $"Its conversation was compacted first, from {Thousands(before)} to {Thousands(after)} tokens, so the resume did not resend all of it.";
+
+    /// <summary>
+    /// The thread's words when a message (a comment, or one of Deskbar's) is about to wake a session of <paramref name="prompt"/>
+    /// tokens that is compacted first (task 9368d342): said BEFORE the compaction, so the wait before the reply is explained
+    /// while it passes, not after. "A minute or two": a 300K compaction on Sonnet was not timed, and Timeout allows more.
+    /// </summary>
+    public static string Announcement(long prompt) =>
+        $"The session's conversation is {Thousands(prompt)} tokens and has gone cold, so it is compacted before it reads this. "
+        + "The reply may take a minute or two longer.";
+
+    /// <summary>
+    /// The thread's words when a click (going to the task, `task go`, `task open-session`) resumes a session of
+    /// <paramref name="prompt"/> tokens that is compacted first (task 9368d342, Petre's comment: "any interaction i have
+    /// with the task that may cause it to spend a lot of tokens should go through the keeper"). A click's resume carries no
+    /// message, but the user opens the session to type in it, and that first message would read the whole cold
+    /// conversation. Said before the compaction, so the window that is slow to come is explained while it is awaited.
+    /// </summary>
+    public static string ClickAnnouncement(long prompt) =>
+        $"The session's conversation is {Thousands(prompt)} tokens and has gone cold, so it is compacted before it opens. "
+        + "Its window may take a minute or two longer to come.";
 
     static string Thousands(long tokens) => $"{Math.Round(tokens / 1000.0):0}K";
 }
