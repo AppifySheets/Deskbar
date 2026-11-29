@@ -263,12 +263,9 @@ static class ClaudeHooks
     /// case, forward slashes, then "/task-images/**". C:\Users\p\AppData\Roaming\Deskbar gives
     /// Read(//c/Users/p/AppData/Roaming/Deskbar/task-images/**), the form measured to work on 2026-11-24.
     /// </summary>
-    internal static string ImagesRule(string stateDir)
-    {
-        var full = Path.GetFullPath(stateDir).TrimEnd('\\', '/');
-        var posix = char.ToLowerInvariant(full[0]) + full[2..].Replace('\\', '/');
-        return $"Read(//{posix}/{Core.Tasks.TaskImages.Folder}/**)";
-    }
+    // The same rule the manager is started with (task d6317e51), so the two cannot drift apart.
+    internal static string ImagesRule(string stateDir) =>
+        Core.Tasks.ManagerSession.PicturesRule(Path.Combine(Path.GetFullPath(stateDir).TrimEnd('\\', '/'), Core.Tasks.TaskImages.Folder));
 
     // The images rule in permissions.allow: added once when wanted, any other rule of Deskbar's shape taken out, and an
     // allow list or permissions object left empty by taking ours out removed with it. A "permissions" that is not an

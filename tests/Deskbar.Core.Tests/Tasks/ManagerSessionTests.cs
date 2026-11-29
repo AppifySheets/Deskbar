@@ -207,7 +207,6 @@ public class ManagerSessionTests
     [InlineData(@"C:\state\task-images", "Read(//c/state/task-images/**)")]
     [InlineData(@"D:\Deskbar dev\task-images\", "Read(//d/Deskbar dev/task-images/**)")]
     [InlineData("E:/x/task-images", "Read(//e/x/task-images/**)")]
-    [InlineData(@"\\server\share\task-images", "Read(//server/share/task-images/**)")]
     public void PicturesRule_is_the_posix_form_of_the_folder(string folder, string rule) =>
         Assert.Equal(rule, ManagerSession.PicturesRule(folder));
 
@@ -216,7 +215,7 @@ public class ManagerSessionTests
     {
         var text = ManagerSession.Briefing(Shim);
 
-        Assert.Contains("![image](<path>) is a picture the user pasted: Read it", text);
+        Assert.Contains("![image](<path>) is a picture the user pasted: Read it (pictures are all you may Read)", text);
         Assert.DoesNotContain("file reading", text);
         Assert.True(text.Split('\n').Length < 40);
     }

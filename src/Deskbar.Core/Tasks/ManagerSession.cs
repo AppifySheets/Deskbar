@@ -414,10 +414,11 @@ public static class ManagerSession
         // Task fcdf47f1: the two lines below were one pair before, joined to make room for the "current task" line under
         // the 40 line cap. The user's message carries OpenTaskLine when a task's page was open in the Inbox.
         // Task d6317e51: the manager may Read pictures and nothing else (StartArguments' PicturesRule). A pasted picture
-        // reaches it as an image line with a full path (ManagerActions.Send); a task made from that message keeps the line
-        // in its description, so the task's session sees the screenshot too.
+        // reaches it as an image line with a full path (ManagerActions.Send). A task made from that message gets the line on
+        // a line of its own in its description, so the task's session can Read the screenshot too. The panel shows such a
+        // full-path line as text, not a thumbnail, until a full path is mapped back to the stored relative form.
         "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups, subagents or transcript reading.",
-        "A line ![image](<path>) is a picture the user pasted: Read it (you may Read pictures, nothing else); a task made from it keeps that line in its description.",
+        "A line ![image](<path>) is a picture the user pasted: Read it (pictures are all you may Read). A task made from it gets that line, on its own line, in its description.",
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
         "On a Deskbar wake:",
