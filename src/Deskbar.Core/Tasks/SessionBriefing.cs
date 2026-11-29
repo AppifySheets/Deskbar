@@ -337,6 +337,10 @@ public static class SessionBriefing
     public static string DeployCheck(TaskItem task) =>
         $"{DeployCheckOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\".\n\n"
         + (task.Question.HasValue ? $"Your question: \"{Cut(task.Question.Value, QuestionLength)}\"\n" : "")
+        // DEPLOY RECIPES (Deskbar task 30a1e404): a task whose recipe Deskbar dropped waits on this check even with no
+        // question (DeployWaits), so the session is told what it handed over and why Deskbar gave up, and may hand the
+        // check over again once the page works.
+        + DroppedRecipe(task)
         + "The user may have deployed since you asked, and nothing tells you when. Check now where your change runs (the app's logs, health page or deploy output), not from memory, then:\n"
         + $"- if it runs: {Shim} task answered --session <your session id>, then {Shim} task deployed - --session <your session id> with the evidence, then finish as your briefing says\n"
         // Answered first here too (review finding): a "nothing to deploy" report alone leaves the question standing, and
@@ -346,6 +350,13 @@ public static class SessionBriefing
         + $"- if you cannot see where it runs (no access to its logs, health page or deploy output): {Shim} task answered --session <your session id>, then {Shim} task deployed - --unknown --session <your session id> with what you lack, then finish as your briefing says\n"
         + "- if it does not run yet: change nothing on the task, do not comment or ask again, and end your turn. Deskbar checks back later, less often each time.\n"
         + "This is Deskbar, not the user: it settles no question by itself.\n";
+
+    // The deploy check's line about a recipe Deskbar dropped (DeployRecipes.DroppedUnreported), "" for any other task.
+    static string DroppedRecipe(TaskItem task) =>
+        DeployRecipes.DroppedUnreported(task).HasValue && task.DeployRecipe.Value.State is DeployRecipeState.Dropped dropped
+            ? $"You handed this check to Deskbar ({Shim} task deploy-check {string.Join(" ", task.DeployRecipe.Value.Urls)} --session <your session id>, for {task.DeployRecipe.Value.Repository}); "
+              + $"it stopped checking: {dropped.Reason.TrimEnd('.')}. If the page answers with the running commit again, hand it over again the same way and end your turn; otherwise check as below.\n"
+            : "";
 
     /// <summary>
     /// What a session reads when its task has been quiet for StalledTasks.After (task 8710ac09, StalledTasks' header):
@@ -759,7 +770,15 @@ public static class SessionBriefing
         // to logs or whatever else it needs"). "Or only they see the evidence" sent such a session to a hand-over, though
         // nobody had a deploy to make; now `task deployed - --unknown` (TaskItem.DeployUnknown) records what it lacks and
         // the session finishes. A hand-over is for a deploy a person makes, and its check may still end in --unknown.
-        $"After the merge, finish in this order: released (if the repository has a release step), deployed, done. Deployed: the running app's evidence shows the new version; report it with {Shim} task deployed - --session {sessionId}, or \"nothing to deploy\" for a change nothing runs (docs, a library). In Deskbar's own repository done follows the release. When Deskbar watches, it nudges you when your merge commit's runs finish. Never mark done before deployed. When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done. Do not ask the user to test it: put what to try in the status line; they close the task once it works.",
+        //
+        // A PAGE THAT SHOWS THE COMMIT IS DESKBAR'S TO CHECK (Deskbar task 30a1e404, DeployRecipes). A session waking to
+        // check a deploy resends its whole conversation, $2 to $4 a check; Deskbar reads such a page and asks GitHub's
+        // compare for nothing. So the line says: hand it over with `task deploy-check <url>` and stop, after the ask when
+        // a person deploys (a recipe on a deploy hand-over has no 24-hour limit). Paid for with "(docs, a library)" here,
+        // "; only the user closes a task" on the done line (the "Never close or delete a task" line says it), the reason in
+        // brackets on the "Keep your conversation short" line and words on the "Keep the task lean" line; every rule they
+        // stated is still stated.
+        $"After the merge, finish in this order: released (if the repository has a release step), deployed, done. Deployed: the running app's evidence shows the new version; report it with {Shim} task deployed - --session {sessionId}, or \"nothing to deploy\" for a change nothing runs. In Deskbar's own repository done follows the release. When Deskbar watches, it nudges you when your merge commit's runs finish. Never mark done before deployed. If the app shows its commit at a URL, Deskbar checks it: task deploy-check <url> (after any ask), then stop. When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done. Do not ask the user to test it: put what to try in the status line; they close the task once it works.",
         // AN OPEN PULL REQUEST STAYS ON TOP OF ITS BASE (task 6e4dc116, Petre: "still conflicting; you should keep rebasing
         // open prs", then "make that a deskbar level change"). Other sessions merge all day, so a pull request waiting on
         // the user falls behind its base or starts to conflict while it waits, and the merge he comes to do is blocked or
@@ -780,7 +799,7 @@ public static class SessionBriefing
         "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once it is resolved.",
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
-        $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above; only the user closes a task)",
+        $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
         $"  {Shim} task later - --session {sessionId}   (the title of a follow-up note on your workspace, linked to your task as related)",
         // Task 5016d533: the link for a pull request or issue, for a session that joined after its start briefing.
         // Task ba216ac9: and never in what shows in the task's own chat (LinkLine's comment).
@@ -795,7 +814,7 @@ public static class SessionBriefing
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
         // test runs, searches and rebases go to a subagent on a cheaper model, and only the outcome comes back. No
         // model is named, because which ones a person has depends on their plan.
-        "Keep your conversation short (all of it is read again each turn): give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, and take back only the outcome. Keep the design, decisions and the code that needs judgement for yourself.",
+        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, and take back only the outcome. Keep the design, decisions and the code that needs judgement for yourself.",
         // Petre: "can we also add a review step at the end by a smarter model?". A review reads the diff, not the
         // session, so it costs a fraction of the work it checks. It finds faults in the change; it does not rescue
         // a wrong approach, which is why a plan gets the same look before the code is written.
@@ -813,7 +832,7 @@ public static class SessionBriefing
         $"Before you start, look through {Shim} task list and {Shim} task list --closed for the same or related work, and read what their sessions did. Link it:",
         $"  {Shim} task relate <id> --session {sessionId}   (sessions on both tasks see it; task unrelate <id> removes it)",
         $"  {Shim} task duplicate-of <id> --session {sessionId}   (your task is the same work as <id>, or a small change to what <id> still builds: it closes as its duplicate, <id>'s session is told)",
-        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one short phrase, under about 60 characters, saying where it stands. Comments are rare: only for what needs the user's attention or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
+        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
         "Never close or delete a task, and leave the user's own notes alone unless they ask.",
     ];
 

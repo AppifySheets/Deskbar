@@ -1212,6 +1212,8 @@ public class RemoteControlTaskTests
              // Task 8470d176, phase 2: a session reports the deploy it checked.
              "deployed <note>|- --session <session>",
              "deployed <reason>|- --unknown --session <session>",
+             // Task 30a1e404: a session hands its deploy check to Deskbar.
+             "deploy-check <url> [<url>...] [--repo owner/name] --session <session>",
              "family --session <session>",
              // Task links: a session links its own task, or closes it as a duplicate.
              "duplicate-of <id> --session <session>", "relate <id> --session <session>", "unrelate <id> --session <session>",
@@ -1235,7 +1237,9 @@ public class RemoteControlTaskTests
              "pr <id> <url> --deploy",
              // Task 8470d176, phase 2: "Mark deployed"'s twin.
              "deployed <id> <note>|-",
-             "deployed <id> <reason>|- --unknown"],
+             "deployed <id> <reason>|- --unknown",
+             // Task 30a1e404: the same by the task's id, for the manager.
+             "deploy-check <id> <url> [<url>...] [--repo owner/name]"],
             ControlUsage.All.Where(c => c.Verb == "task").Select(c => c.Arguments));
 
     // --- Task 9: go, start, open-session ---------------------------------------------------------------------------

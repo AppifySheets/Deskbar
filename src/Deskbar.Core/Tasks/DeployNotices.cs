@@ -6,6 +6,12 @@ namespace Deskbar.Core.Tasks;
 /// </summary>
 public sealed record DeployNotice(Guid TaskId, IReadOnlyList<string> Repositories, Guid ReporterId, string ReporterTitle, string Evidence);
 
+/// <summary>
+/// A deploy report that made <see cref="Repositories"/> deployed (DeployNotices.Deployed), by the task
+/// <see cref="ReporterId"/>: what TaskService.DeployReported hands the deploy recipe watch (Deskbar task 30a1e404).
+/// </summary>
+public sealed record DeployReport(Guid ReporterId, IReadOnlyList<string> Repositories);
+
 // A DEPLOY REPORTED REACHES THE SESSIONS WAITING ON IT (task 43765c61; the user: "when a session learns that its PR has
 // been deployed, it should notify the manager and the manager should notify all sessions waiting for the deployment").
 //
@@ -35,6 +41,11 @@ public sealed record DeployNotice(Guid TaskId, IReadOnlyList<string> Repositorie
 // of Deskbar's own repository, which the running build decides (selfChecked). One deploy confirmed by several tasks in
 // turn tells each waiting task once an hour per repository (Quiet, NotToldRecently), not once per confirmation.
 //
+// A TASK WITH A LIVE DEPLOY RECIPE IS NOT TOLD (Deskbar task 30a1e404, DeployRecipe.cs): Deskbar checks its deploy itself,
+// and the whole point of a recipe is that its session is not woken for a check. Waits leaves it out, so no notice is
+// made for it and StillWaitsOnDeploy drops one that waited in the queue; instead TaskService.DeployReported tells
+// DeployRecipeWatch, which looks at the recipe on its next tick, for nothing (DeployRecipes.Hinted).
+//
 // Accepted gaps: GitHub's answers arrive in the minute or two after a Deskbar start, and a report made before a waiting
 // task's pull request is known merged tells nobody. A pull request merged after the deploy is still told, and its
 // session's check settles it.
@@ -61,23 +72,44 @@ public static class DeployNotices
         IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked)
     {
         if (after.Tasks.FirstOrDefault(t => t.Id == reporterId) is not { } reporter) return [];
-        var earlier = before.Tasks.FirstOrDefault(t => t.Id == reporterId)?.Deployed ?? [];
-        var fresh = reporter.Deployed.Where(d => !earlier.Contains(d)).ToList();
-        if (fresh.Count == 0 || fresh[0].Note.TrimStart().StartsWith(NothingToDeploy, StringComparison.OrdinalIgnoreCase)) return [];
-
-        // A report stamps every unreported pull request of the task, open ones too (TaskBoard.MarkDeployed). Only a MERGED
-        // one can have gone out, so only its repository counts as deployed: an open infra pull request beside the app's
-        // must not tell the infra repository's tasks that anything shipped there.
-        var repositories = fresh
-            .Select(d => reporter.PullRequests.FirstOrDefault(p => p.Key == d.Key))
-            .Where(link => link is not null && !selfChecked(link) && IsMerged(link, pullRequests))
-            .Select(link => RepositoryOf(link!.Key))
-            .Distinct().Order(StringComparer.Ordinal).ToList();
+        var repositories = Deployed(before, after, reporterId, pullRequests, selfChecked);
+        if (repositories.Count == 0) return [];
+        var fresh = Fresh(before, reporter);
         return after.Tasks
             .Where(t => t.Id != reporterId)
             .Select(t => new DeployNotice(t.Id, WaitingOn(t, repositories, pullRequests, selfChecked), reporter.Id, reporter.Title, fresh[0].Note))
             .Where(notice => notice.Repositories.Count > 0)
             .ToList();
+    }
+
+    /// <summary>
+    /// The repositories the report of <paramref name="reporterId"/> just made deployed: the repositories of the pull
+    /// requests stamped in <paramref name="after"/> and not in <paramref name="before"/> that are merged and not Deskbar's
+    /// own. None when nothing new was stamped or the report says nothing was deployed. TaskService.DeployReported hands
+    /// them to the recipe watch (see the header), DeployNotices.For to the waiting sessions.
+    /// </summary>
+    public static IReadOnlyList<string> Deployed(TaskBoard before, TaskBoard after, Guid reporterId,
+        IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked)
+    {
+        if (after.Tasks.FirstOrDefault(t => t.Id == reporterId) is not { } reporter) return [];
+        var fresh = Fresh(before, reporter);
+        if (fresh.Count == 0 || fresh[0].Note.TrimStart().StartsWith(NothingToDeploy, StringComparison.OrdinalIgnoreCase)) return [];
+
+        // A report stamps every unreported pull request of the task, open ones too (TaskBoard.MarkDeployed). Only a MERGED
+        // one can have gone out, so only its repository counts as deployed: an open infra pull request beside the app's
+        // must not tell the infra repository's tasks that anything shipped there.
+        return fresh
+            .Select(d => reporter.PullRequests.FirstOrDefault(p => p.Key == d.Key))
+            .Where(link => link is not null && !selfChecked(link) && IsMerged(link, pullRequests))
+            .Select(link => RepositoryOf(link!.Key))
+            .Distinct().Order(StringComparer.Ordinal).ToList();
+    }
+
+    // The reports the reporter has in its new state and did not have before.
+    static IReadOnlyList<DeployedPullRequest> Fresh(TaskBoard before, TaskItem reporter)
+    {
+        var earlier = before.Tasks.FirstOrDefault(t => t.Id == reporter.Id)?.Deployed ?? [];
+        return reporter.Deployed.Where(d => !earlier.Contains(d)).ToList();
     }
 
     /// <summary>
@@ -114,8 +146,10 @@ public static class DeployNotices
             .ToList();
 
     // Who can be waiting on a deploy at all (see WHO WAITS above).
+    // A task with a live deploy recipe is Deskbar's to check, never its session's (see the header).
     static bool Waits(TaskItem task) =>
-        task.Sessions.Count > 0 && task.Status is not (TaskStatus.Done or TaskStatus.Closed) && !task.IsSnoozed && !task.IsBetweenRuns;
+        task.Sessions.Count > 0 && task.Status is not (TaskStatus.Done or TaskStatus.Closed) && !task.IsSnoozed && !task.IsBetweenRuns
+        && !task.HasLiveRecipe;
 
     static bool IsMerged(PullRequestLink link, IReadOnlyDictionary<string, PullRequestArrival> pullRequests) =>
         pullRequests.TryGetValue(link.Key, out var arrival) && arrival.State == PullRequestState.Merged;

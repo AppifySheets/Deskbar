@@ -134,7 +134,9 @@ public sealed class RepoWatchPoll : IDisposable
                     try
                     {
                         x.Answer
-                            .Tap(runs => tasks.Followed(RepoWatch.Follow(tasks.Watch, x.Merge, runs, scheduler.Now)))
+                            // The pages deploy recipes named for this repository before (task 30a1e404), offered in the green nudge.
+                            .Tap(runs => tasks.Followed(RepoWatch.Follow(tasks.Watch, x.Merge, runs, scheduler.Now,
+                                DeployRecipes.UsedBefore(tasks.Board, $"{x.Merge.Link.Owner}/{x.Merge.Link.Repo}"))))
                             .Tap(() => failing.Remove(x.Merge.Link.Key))
                             .TapError(error =>
                             {

@@ -462,6 +462,19 @@ public sealed record TaskItem(
     public Maybe<DeployUnknownReport> DeployUnknown { get; init; }
 
     /// <summary>
+    /// How Deskbar checks this task's deploy by itself, with no session, or none (Deskbar task 30a1e404, DeployRecipe.cs;
+    /// spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md). Set by `task deploy-check` through
+    /// TaskBoard.SetDeployRecipe (a second one replaces the first), and moved to Matched or Dropped only by
+    /// DeployRecipeWatch through TaskBoard.RecipeMatched and RecipeDropped. Kept once matched or dropped, as the record.
+    /// While it is live the task costs no session wake: DeployWaits, DeployNotices and StalledTasks leave it alone, and a
+    /// question Deskbar settles on it wakes nobody (TaskService). Stored as an optional `deployRecipe` object.
+    /// </summary>
+    public Maybe<DeployRecipe> DeployRecipe { get; init; }
+
+    /// <summary>Whether Deskbar checks this task's deploy itself right now (<see cref="DeployRecipe"/> is live).</summary>
+    public bool HasLiveRecipe => DeployRecipe.HasValue && DeployRecipe.Value.IsLive;
+
+    /// <summary>
     /// The task this one duplicates, or none (task links, docs/superpowers/specs/2026-11-25-task-links-design.md; Petre:
     /// "introduce a duplicate status in tasks"). Set only together with Closed, by TaskBoard.MarkDuplicate: a duplicate is
     /// a kind of close, so every rule about closed tasks holds for it unchanged, and the views say "Duplicate" where they

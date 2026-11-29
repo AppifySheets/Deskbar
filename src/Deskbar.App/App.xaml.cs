@@ -119,6 +119,7 @@ public partial class App : Application
     // closed, without waiting for the session's `task answered`. Built beside claudeSessions; disposed with it.
     Core.Tasks.PullRequestWatch? pullRequestWatch;
     Core.Tasks.RunningChangeWatch? runningChangeWatch;
+    Core.Tasks.DeployRecipeWatch? deployRecipeWatch;
     Core.Tasks.RepoWatchPoll? repoWatchPoll;
 
     // Tiling (docs/superpowers/specs/2026-11-08-tiling-design.md): the Tiler decides, the surface does the
@@ -2250,6 +2251,18 @@ public partial class App : Application
         if (runningChangeWatch is null && ClickTrace.On)
             ClickTrace.Write($"running changes: no watch, the version {UpdateService.RunningVersion} names no commit");
 
+        // DESKBAR CHECKS A DEPLOY ITSELF (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md):
+        // a session that knows the page its app reports its commit on hands the check over (`task deploy-check`) and stops,
+        // and this watch reads the page every 5 minutes and asks GitHub's compare (the same GitHubCli.Arrival the watch
+        // above uses) whether that commit holds the task's merge, waking no session. Built always, like the watches around
+        // it: with no live recipe on the board it reads nothing. One HttpClient for the process (no cookies, 10 second
+        // timeout, "Deskbar/<version>" as UpdateService sends it).
+        var deployPageClient = Core.Tasks.DeployPages.NewClient(UpdateService.RunningVersion);
+        deployRecipeWatch = new Core.Tasks.DeployRecipeWatch(tasks!, url => Core.Tasks.DeployPages.ReadAsync(deployPageClient, url),
+            Deskbar.Windows.Claude.GitHubCli.Arrival,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            trace: ClickTrace.On ? ClickTrace.Write : null);
+
         // DESKBAR WATCHES THE PULL REQUESTS (task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md):
         // once a minute it asks GitHub about every repository with a task in flight and nudges the sessions through
         // CommentWaker (below). Like the other watches it is built always and asks nothing while no task is in flight; the
@@ -3313,6 +3326,7 @@ public partial class App : Application
             promptSettle?.Dispose();
             pullRequestWatch?.Dispose();
             runningChangeWatch?.Dispose();
+            deployRecipeWatch?.Dispose();
             repoWatchPoll?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
@@ -3840,6 +3854,7 @@ public partial class App : Application
         promptSettle?.Dispose();
         pullRequestWatch?.Dispose();
         runningChangeWatch?.Dispose();
+        deployRecipeWatch?.Dispose();
         repoWatchPoll?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();

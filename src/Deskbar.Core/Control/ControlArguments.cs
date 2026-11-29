@@ -276,6 +276,27 @@ public static class ControlArguments
 
     static bool TakesValue(string word) => IsOption(word) && !ValuelessFlags.Contains(word, StringComparer.Ordinal);
 
+    // `task deploy-check` (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md): a
+    // session hands Deskbar the pages its app reports its commit on, and Deskbar checks the deploy itself. The CLIENT
+    // reads every page before it sends the command (DeployPages.Precheck), so it has to know which words are the pages:
+    // every positional word of the form that is an absolute http(s) URL. Options and their values (--session <id>,
+    // --repo owner/name, --from <folder>) are not, and neither is the by-id form's task id. None for any other command,
+    // which the client then sends untouched. The server checks the same words again (DeployCheckWords) and refuses what
+    // is no URL, so a word missed here is refused there rather than sent unread.
+    public static Maybe<IReadOnlyList<string>> DeployCheckUrls(IReadOnlyList<string> args) =>
+        args.Count > 2 && args[0].Equals("task", StringComparison.OrdinalIgnoreCase) && args[1].Equals(DeployCheckVerb, StringComparison.OrdinalIgnoreCase)
+            ? Maybe<IReadOnlyList<string>>.From(Enumerable.Range(2, args.Count - 2)
+                .Where(i => !IsOption(args[i]) && !TakesValue(args[i - 1]) && IsWebAddress(args[i]))
+                .Select(i => args[i]).ToArray())
+            : Maybe<IReadOnlyList<string>>.None;
+
+    /// <summary>The verb of a deploy recipe's hand-over, `task deploy-check`.</summary>
+    public const string DeployCheckVerb = "deploy-check";
+
+    /// <summary>Whether the word is an absolute http or https URL with a host, the only kind of page a recipe reads.</summary>
+    public static bool IsWebAddress(string word) =>
+        Uri.TryCreate(word, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.Host.Length > 0;
+
     // What a hook's reply becomes before it is printed. A Deskbar that is not running is not the session's business: the
     // hook prints nothing and exits 0, so a Stop hook never tells Claude to keep going (exit 2 would) and a prompt goes
     // on with no context and no error. Any other reply is kept: a refusal still goes to stderr, which the script sends

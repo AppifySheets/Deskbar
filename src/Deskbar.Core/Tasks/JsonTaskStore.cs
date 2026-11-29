@@ -219,7 +219,20 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // nobody pinned is written as before, and read tolerantly like the other flags. Still version 2: an older build
         // drops it on its next save, which unpins the task and never costs one.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? PinnedOnTop = null);
+        bool? PinnedOnTop = null,
+        // TaskItem.DeployRecipe (Deskbar task 30a1e404, deploy recipes): `{"urls":[...],"repository":"owner/name",
+        // "setAt":..,"state":"live|matched|dropped","at":..,"note":..}`, `note` the evidence of a match or the reason of a
+        // drop. Left out while none and read tolerantly (TolerantRecipeConverter, then RecipeOf): anything that does not
+        // read as a whole recipe reads as none, never as a failed file. Still version 2: an older build drops it on its
+        // next save, which stops Deskbar checking that deploy (the task's session is then woken as before) and never
+        // costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantRecipeConverter))]
+        DeployRecipeDto? DeployRecipe = null);
+
+    // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
+    // RecipeOf decides whether that is a recipe.
+    sealed record DeployRecipeDto(IReadOnlyList<string>? Urls, string? Repository, DateTimeOffset? SetAt, string? State,
+        DateTimeOffset? At, string? Note);
 
     // TaskItem.Cost as stored: one part per session. Read through TolerantCostConverter.
     sealed record CostDto(IReadOnlyList<SessionCostDto?>? Sessions);
@@ -356,7 +369,31 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.DeployUnknown.HasValue ? t.DeployUnknown.Value.Reason : null,
             t.DeployUnknown.HasValue ? t.DeployUnknown.Value.At.ToUniversalTime() : null,
             t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null,
-            t.PinnedOnTop ? true : null);
+            t.PinnedOnTop ? true : null,
+            t.DeployRecipe.HasValue ? RecipeDtoOf(t.DeployRecipe.Value) : null);
+
+    // A recipe as stored: its state by name, with the time and note of a match or a drop.
+    static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
+        r.State switch
+        {
+            DeployRecipeState.Matched m => new(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "matched", m.At.ToUniversalTime(), m.Evidence),
+            DeployRecipeState.Dropped d => new(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "dropped", d.At.ToUniversalTime(), d.Reason),
+            _ => new(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "live", null, null),
+        };
+
+    // A stored recipe as a DeployRecipe, or none (Deskbar task 30a1e404). It needs at least one URL, a repository and a
+    // hand-over time; a matched or dropped one needs its time and note too. A state this build does not know (a newer
+    // build's) reads as none rather than as live, so this build never checks, or claims, what it cannot read.
+    static Maybe<DeployRecipe> RecipeOf(DeployRecipeDto? stored) =>
+        stored is { Urls: { Count: > 0 } urls, Repository: { } repository, SetAt: { } setAt } && !string.IsNullOrWhiteSpace(repository)
+            ? (stored.State?.ToLowerInvariant() switch
+            {
+                null or "live" => Maybe<DeployRecipeState>.From(new DeployRecipeState.Live()),
+                "matched" when stored is { At: { } at, Note: { } note } => new DeployRecipeState.Matched(at.ToUniversalTime(), note),
+                "dropped" when stored is { At: { } at, Note: { } note } => new DeployRecipeState.Dropped(at.ToUniversalTime(), note),
+                _ => Maybe<DeployRecipeState>.None,
+            }).Map(state => new DeployRecipe(urls.ToArray(), repository.Trim().ToLowerInvariant(), setAt.ToUniversalTime(), state))
+            : Maybe<DeployRecipe>.None;
 
     static CostDto CostDtoOf(TaskCost c) =>
         new(c.Sessions.Select(s => new SessionCostDto(s.Session, s.Input, s.Written, s.Read, s.Output, s.Dollars, s.Calls,
@@ -438,6 +475,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Cost = CostOf(d.Cost),
             // Pinned to the top of the Inbox (task be98c892); absent, or anything but true, reads as not pinned.
             PinnedOnTop = d.PinnedOnTop == true,
+            DeployRecipe = RecipeOf(d.DeployRecipe),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit
@@ -654,6 +692,56 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             writer.WriteString("schedule", value.Schedule);
             writer.WriteString("model", value.Model);
             writer.WriteString("folder", value.Folder);
+            writer.WriteEndObject();
+        }
+    }
+
+    // The `deployRecipe` object (Deskbar task 30a1e404, TaskItem.DeployRecipe): anything that is not an object reads as
+    // absent, and a part of the wrong type reads as missing (property names in any case), so RecipeOf, which judges the
+    // parts, sees null for it. One wrong-typed value never fails the whole file.
+    sealed class TolerantRecipeConverter : JsonConverter<DeployRecipeDto?>
+    {
+        public override DeployRecipeDto? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var document = JsonDocument.ParseValue(ref reader);
+            var root = document.RootElement;
+            return root.ValueKind != JsonValueKind.Object
+                ? null
+                : new DeployRecipeDto(Urls(root), Text(root, "repository"), Time(root, "setAt"), Text(root, "state"), Time(root, "at"), Text(root, "note"));
+        }
+
+        // The property by its name in any case, or none.
+        static JsonElement? Property(JsonElement entry, string name) =>
+            entry.EnumerateObject().Where(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(p => (JsonElement?)p.Value).FirstOrDefault();
+
+        static string? Text(JsonElement entry, string name) =>
+            Property(entry, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+        static DateTimeOffset? Time(JsonElement entry, string name) =>
+            Property(entry, name) is { ValueKind: JsonValueKind.String } value && value.TryGetDateTimeOffset(out var time) ? time : null;
+
+        // The string entries of the `urls` array; any other entry is skipped, and anything but an array reads as none.
+        static IReadOnlyList<string>? Urls(JsonElement entry) =>
+            Property(entry, "urls") is { ValueKind: JsonValueKind.Array } array
+                ? array.EnumerateArray().Where(u => u.ValueKind == JsonValueKind.String).Select(u => u.GetString()!).Where(u => u.Length > 0).ToArray()
+                : null;
+
+        public override void Write(Utf8JsonWriter writer, DeployRecipeDto? value, JsonSerializerOptions options)
+        {
+            if (value is null)
+            {
+                writer.WriteNullValue();
+                return;
+            }
+            writer.WriteStartObject();
+            writer.WriteStartArray("urls");
+            (value.Urls ?? []).ToList().ForEach(writer.WriteStringValue);
+            writer.WriteEndArray();
+            writer.WriteString("repository", value.Repository);
+            if (value.SetAt is { } setAt) writer.WriteString("setAt", setAt);
+            writer.WriteString("state", value.State);
+            if (value.At is { } at) writer.WriteString("at", at);
+            if (value.Note is { } note) writer.WriteString("note", note);
             writer.WriteEndObject();
         }
     }

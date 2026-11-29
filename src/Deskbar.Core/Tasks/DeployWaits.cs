@@ -33,6 +33,15 @@ namespace Deskbar.Core.Tasks;
 // one). A slot that passed before this Deskbar started is NOT taken: after a restart (a release restarts Deskbar several
 // times a day) every task waiting on a deploy would otherwise be woken at once. The next slot comes in two hours at most.
 //
+// DEPLOY RECIPES (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md, "The seam
+// with the round sessions"). A task with a LIVE recipe is left out: Deskbar reads the app's page and compares the commit
+// itself (DeployRecipeWatch), so no check here touches it, and its session costs nothing while it waits. A task whose
+// recipe Deskbar DROPPED (an hour of failures, or 24 hours with no match) comes back here, and with no deploy reported
+// since it waits on a check even with no deploy question: its session handed the check over and stopped, so nobody
+// else would ever look. Its slots count from the drop, not from an ask long gone, so the first check comes 15 minutes
+// after it and a drop does not wake the session at once for a slot long due. SessionBriefing.DeployCheck tells that
+// session what the recipe was and why Deskbar dropped it.
+//
 // A PURE FUNCTION: the board, the busy sessions, GitHub's answers, the clock, when Deskbar started and which slot was
 // last nudged per task come in; the tasks to nudge now and the next memory go out. TaskService keeps that memory in
 // memory only.
@@ -70,14 +79,28 @@ public static class DeployWaits
     /// </summary>
     public static bool WaitsOnDeploy(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> pullRequests,
         Func<PullRequestLink, bool> selfChecked) =>
-        task is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
-        // A deploy hand-over (`task ask --deploy`, task a87891ca) says so itself; the word stays for sessions that ask a
-        // deploy as a plain question (an older briefing, or one asked together with a merge).
-        && (task.QuestionIsDeploy || task.Question.Value.Contains("deploy", StringComparison.OrdinalIgnoreCase))
+        task.IsOpen
+        // A live recipe is Deskbar's own check (see DEPLOY RECIPES above); DeployNotices.WaitingOn leaves it out too.
+        && !task.HasLiveRecipe
+        && (AsksDeploy(task) || DeployRecipes.DroppedUnreported(task).HasValue)
         && task.Sessions.Any(s => s.IsLive)
         && DeployNotices.WaitingOn(task,
             task.PullRequests.Select(p => DeployNotices.RepositoryOf(p.Key)).Distinct().ToList(),
             pullRequests, selfChecked).Count > 0;
+
+    // The task waits on the user with a deploy question. A deploy hand-over (`task ask --deploy`, task a87891ca) says so
+    // itself; the word stays for sessions that ask a deploy as a plain question (an older briefing, or one asked together
+    // with a merge).
+    static bool AsksDeploy(TaskItem task) =>
+        task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
+        && (task.QuestionIsDeploy || task.Question.Value.Contains("deploy", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// When the task's check schedule starts: the drop of its recipe when one was dropped with no deploy reported since
+    /// (see DEPLOY RECIPES above), otherwise when its question began to stand (RepliedTasks.AskedAt).
+    /// </summary>
+    public static DateTimeOffset ScheduleFrom(TaskItem task) =>
+        DeployRecipes.DroppedUnreported(task).GetValueOrDefault(RepliedTasks.AskedAt(task));
 
     /// <param name="busy">Every session Claude Code lists busy now: a task with one of them is not woken this poll.</param>
     /// <param name="started">When this Deskbar started: a slot before it is not nudged (see the header).</param>
@@ -89,7 +112,7 @@ public static class DeployWaits
         var waiting = board.Tasks.Where(t => WaitsOnDeploy(t, pullRequests, selfChecked)).ToArray();
         var due = waiting
             .Where(t => !t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)))
-            .Select(t => (Task: t, Slot: LatestSlot(RepliedTasks.AskedAt(t), now)))
+            .Select(t => (Task: t, Slot: LatestSlot(ScheduleFrom(t), now)))
             .Where(x => x.Slot is { } slot && slot >= started && (!nudged.TryGetValue(x.Task.Id, out var last) || slot > last))
             .Select(x => (x.Task.Id, Slot: x.Slot!.Value))
             .ToArray();

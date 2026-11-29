@@ -160,6 +160,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Tap(() =>
             {
                 var at = now();
+                // A task with a live deploy recipe in a repository this report deployed is not noticed (DeployNotices.Waits);
+                // its recipe is looked at on the watch's next tick instead, which wakes nobody (task 30a1e404).
+                if (DeployNotices.Deployed(before, Board, id, arrivals, SelfChecked) is { Count: > 0 } deployed)
+                    deployReported.OnNext(new DeployReport(id, deployed));
                 DeployNotices.NotToldRecently(DeployNotices.For(before, Board, id, arrivals, SelfChecked), deployTold, at).ToList().ForEach(notice =>
                 {
                     deployTold = notice.Repositories.Aggregate(deployTold, (told, repository) => told.SetItem((notice.TaskId, repository), at));
@@ -193,6 +197,68 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     /// <summary>The note "Mark deployed" on a line's menu records (TaskService.MarkDeployed).</summary>
     public const string MarkedByHand = "Marked deployed by hand";
+
+    // DEPLOY RECIPES (Deskbar task 30a1e404, DeployRecipe.cs and DeployRecipes.cs; spec
+    // docs/superpowers/specs/2026-11-29-deploy-recipes-design.md). A session hands Deskbar the page its app reports its
+    // commit on, and DeployRecipeWatch checks the deploy every 5 minutes with no session. What happens here is the
+    // board's half, with this service's clock and ids.
+    //
+    // NO WAKES WHILE A RECIPE IS LIVE. The point of a recipe is that its session costs nothing while the deploy is awaited,
+    // so no road that wakes a session may lead to it: DeployWaits and StalledTasks leave the task out, DeployNotices does
+    // not notice it (DeployReported tells the watch instead), a question Deskbar settles on it by a merge or the running
+    // build sends no watch nudge (SettleQuestion, SettleRunning), and the thread lines below are Deskbar's own, which are
+    // never announced on Commented. A match settles a deploy hand-over on the board (TaskBoard.MarkDeployed) and marks the
+    // task done, which wakes nothing either.
+
+    /// <summary>
+    /// The task's deploy is checked by Deskbar from now on (`task deploy-check`): the recipe is checked by
+    /// DeployRecipes.Make against the task and the running build, put on the task (replacing any earlier one) and told in
+    /// the thread. A refusal changes nothing.
+    /// </summary>
+    public Result SetDeployRecipe(Guid id, IReadOnlyList<string> urls, Maybe<string> repository) =>
+        Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task with id {id}")
+            .Bind(task => DeployRecipes.Make(task, urls, repository, runningBuild, now()))
+            .Bind(recipe => Apply(Board.SetDeployRecipe(id, recipe, DeployRecipes.SetLine(recipe), recipe.SetAt, makeId())));
+
+    /// <summary>
+    /// The live recipe handed over at <paramref name="setAt"/> matched (DeployRecipeWatch): the recipe is marked Matched
+    /// with a thread line, the deploy is reported with the evidence (MarkDeployed, which also settles a deploy hand-over
+    /// and tells the other tasks waiting on that repository), and, when the task's open question is a deploy hand-over or
+    /// there is none (DeployRecipes.FinishesOnMatch), the task is marked done. No session is woken. A recipe that is no
+    /// longer that live one changes nothing.
+    /// </summary>
+    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence)
+    {
+        if (Board.Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true, HasLiveRecipe: true } task || task.DeployRecipe.Value.SetAt != setAt) return;
+        var finish = DeployRecipes.FinishesOnMatch(task);
+        trace?.Invoke($"deploy recipes: {Line(Board, id)} matched: {evidence}");
+        Commit(Board.RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish), now(), makeId()));
+        MarkDeployed(id, evidence).TapError(e => trace?.Invoke($"deploy recipes: the deploy of {Line(Board, id)} could not be reported: {e}"));
+        if (finish) MarkDone(id).TapError(e => trace?.Invoke($"deploy recipes: {Line(Board, id)} could not be marked done: {e}"));
+    }
+
+    /// <summary>
+    /// Deskbar stopped checking the live recipe handed over at <paramref name="setAt"/> (DeployRecipeWatch), for
+    /// <paramref name="reason"/>: the recipe is marked Dropped with a thread line saying why, which `task show` returns, and
+    /// the task waits on a deploy check again (DeployWaits). A recipe that is no longer that live one changes nothing.
+    /// </summary>
+    public void RecipeDropped(Guid id, DateTimeOffset setAt, string reason)
+    {
+        if (Board.Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true, HasLiveRecipe: true } task || task.DeployRecipe.Value.SetAt != setAt) return;
+        trace?.Invoke($"deploy recipes: dropped the recipe of {Line(Board, id)}: {reason}");
+        CommitIfChanged(Board.RecipeDropped(id, setAt, reason, DeployRecipes.DroppedLine(task.DeployRecipe.Value, reason), now(), makeId()));
+    }
+
+    // Whether the task has a live deploy recipe now: no watch nudge may wake its session (see NO WAKES above).
+    bool RecipeLive(Guid id) => Board.Tasks.Any(t => t.Id == id && t.HasLiveRecipe);
+
+    readonly Subject<DeployReport> deployReported = new();
+
+    /// <summary>
+    /// A deploy report that made repositories deployed (DeployNotices.Deployed), after it is saved: DeployRecipeWatch looks
+    /// at the live recipes of those repositories on its next tick (DeployRecipes.Hinted).
+    /// </summary>
+    public IObservable<DeployReport> DeployReported => deployReported;
 
     public Result MarkDone(Guid id) => Apply(Board.MarkDone(id, now(), Zone));
 
@@ -379,7 +445,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         trace?.Invoke($"running changes: settled the question of task {settlement.TaskId}: {settlement.Note}");
         Commit(settled);
         // After the commit, as SettleQuestion does: the session reads a board that already shows the question settled.
-        watchNudges.OnNext(new WatchNudge(settlement.TaskId, settlement.Wake));
+        // Not while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the recipe finishes it.
+        if (!RecipeLive(settlement.TaskId)) watchNudges.OnNext(new WatchNudge(settlement.TaskId, settlement.Wake));
     }
 
     /// <summary>Makes a task a subtask of another, or (none) a plain task again (TaskBoard.SetParent).</summary>
@@ -546,7 +613,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         watch = RepoWatch.SeenMerged(watch, untold.Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link)).Select(e => e.Link));
         Commit(recorded);
         // After the commit, as Watched does: the session reads a board that already shows the question settled.
-        if (untold.Length > 0)
+        // Not while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the question is settled on the
+        // board all the same, and the recipe reports the deploy and finishes the task once the merge runs.
+        if (untold.Length > 0 && !RecipeLive(settlement.TaskId))
             watchNudges.OnNext(new WatchNudge(settlement.TaskId, AskedPullRequests.WakeText(untold)));
     }
 
