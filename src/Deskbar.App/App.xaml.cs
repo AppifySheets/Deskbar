@@ -2274,7 +2274,10 @@ public partial class App : Application
             keepWarm: keepWarmDesk,
             inbox: commentInbox,
             // Its state across a restart (KeepWarmSaved), beside state.json, so DESKBAR_APPDATA moves it too.
-            keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName));
+            keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName),
+            // Usage watch step 2: a usage investigator Deskbar stopped while its question is up is not resumed by the
+            // keeper; Petre's answer resumes it (UsageInvestigations.Resting, UsageInvestigationActions' stop).
+            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId));
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,

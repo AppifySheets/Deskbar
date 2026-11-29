@@ -26,9 +26,16 @@ public sealed partial class RemoteControl
     // woken with ManagerWakes.UsageAlert (the App delivers it at the next sessions poll, into its inbox while it is busy,
     // exempt from the event wakes' 30-minute gap). With no manager today nothing is started for it: the task, which
     // already carries the investigator's question, is marked urgent instead, so it stands out on the bar.
-    ControlReply UsageAlert(string[] words)
+    //
+    // The caller's folder is checked first (review of the branch, risk 4): the client appends it last
+    // (ControlArguments.WithCallerFolder), and only the investigator's own folder may alert, so another session that read
+    // an investigator's id from a task cannot pass for it. A copy with no investigator folder accepts no alert at all.
+    ControlReply UsageAlert(string[] rest)
     {
         if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
+        var (words, from) = SplitFrom(rest);
+        if (!IsInvestigatorFolder(Folder(from)))
+            return ControlReply.Fail("usage alert is only for Deskbar's usage investigator session, run from its own folder");
         var (args, session) = SplitSession(words);
         var text = string.Join(' ', args).Trim();
         if (string.IsNullOrWhiteSpace(session) || text.Length == 0) return ControlReply.Fail(ControlUsage.LineFor("usage"));

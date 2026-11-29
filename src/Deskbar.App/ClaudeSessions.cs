@@ -145,6 +145,9 @@ public sealed partial class ClaudeSessions : IDisposable
     // is never adopted (SessionKeeper.Adoptable). Until task a1ebbf15 the hooks alone kept probes out, by never marking
     // them attended; now a background session is adopted without the hooks' word, so the keeper has to ask itself.
     readonly Func<string, bool> throwaway;
+
+    // Tasks the keeper's resumes leave alone (the constructor's `leaveAlone`): a usage investigator resting after its stop.
+    readonly Func<Guid, bool> leaveAlone;
     // THE WAKE LEDGER (WakeLog in the App; Deskbar task ec5efb52, section 1 of
     // docs/superpowers/specs/2026-11-29-usage-watch-design.md). The roads this class owns record here once their call went
     // out: the keeper's resume (limit-resume or keeper-resume), a click's or the pipe's resume (user-open, pipe-go), a
@@ -394,14 +397,21 @@ public sealed partial class ClaudeSessions : IDisposable
     /// Whether a session's folder is a throwaway's (ThrowawayFolder.Is, task 98a6378a); such a session is never adopted.
     /// Left out, no folder is.
     /// </param>
+    /// <param name="leaveAlone">
+    /// Tasks whose missing session the keeper must not resume (usage watch step 2, UsageInvestigations.Resting): a usage
+    /// investigator Deskbar stopped while its question is up waits for Petre's answer, which resumes it by the comment
+    /// roads. Without this the keeper resumed it two minutes after every stop. Left out, no task is.
+    /// </param>
     public ClaudeSessions(TaskService tasks, WorkspaceManager manager, IClaudeCli cli, IScheduler scheduler,
         Func<string, Maybe<Guid>> workspaceOfFolder, string claudeHome, IScheduler? background = null, Action<string>? trace = null,
         Func<TaskItem, bool>? windowOpen = null, string? managerFolder = null, Func<string, string>? longPath = null,
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
-        KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null)
+        KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
+        Func<Guid, bool>? leaveAlone = null)
     {
+        this.leaveAlone = leaveAlone ?? (_ => false);
         this.recordWake = recordWake ?? (_ => { });
         // Where keep-warm's state is kept across a restart (KeepWarmSaved); none keeps it in memory only.
         this.keepWarmFile = keepWarmFile;
@@ -1423,6 +1433,14 @@ public sealed partial class ClaudeSessions : IDisposable
                 resuming ? LimitError : null,
                 // Task e948b383: or sooner, once a transcript shows the API answering again after its error.
                 resuming ? LimitLifted : Maybe<DateTimeOffset>.None)
+            // A task the caller leaves alone (a resting usage investigator, `leaveAlone`) gets no resume, nor the give-up
+            // that only follows resumes.
+            .Where(step => step switch
+            {
+                KeeperStep.Resume resume => !leaveAlone(resume.TaskId),
+                KeeperStep.GiveUp giveUp => !leaveAlone(giveUp.TaskId),
+                _ => true,
+            })
             .ToList()
             .ForEach(step => Take(step, resuming));
         // The queue keeps the keeper's order across polls (C3): a resume queued now for a task waiting on the user goes
