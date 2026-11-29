@@ -30,7 +30,11 @@ namespace Deskbar.Core.Tasks;
 //   * once when Deskbar starts;
 //   * every 3 minutes while work waits for a slot (a queued start or resume);
 //   * every 10 minutes while any Claude session runs, the manager included;
-//   * every 3 minutes while the five-hour window is above 60% (and something runs or waits);
+//   * while the five-hour window is high (and something runs or waits), faster the higher it is (HighTiers): every
+//     3 minutes above 60%, every minute above 80%, every 20 seconds above 85%. Petre, 2026-11-29 (task a7604100),
+//     after the window ran from 75% to 99% between two readings: "read every 1 minute after 80 and every 20 seconds
+//     after 85". Due is asked on ClaudeSessions' 15-second poll, so the 20 seconds land every second poll, about
+//     every 30 seconds. At about $0.0006 a reading, the fastest tier costs about $0.07 an hour;
 //   * right after a window's reset time passes (and something runs or waits);
 //   * every 5 minutes while a limit-stopped session waits for a lift, whether or not anything runs (the probe's old job,
 //     UsageLimitProbe.ProbeEvery).
@@ -88,8 +92,19 @@ public static class UsageMeter
     /// <summary>How often the meter reads while a session runs.</summary>
     public static readonly TimeSpan WhileRunning = TimeSpan.FromMinutes(10);
 
-    /// <summary>Above this share of the five-hour window used, the meter reads every WhileWaiting.</summary>
+    /// <summary>Above this share of the five-hour window used, the meter reads faster (the lowest of HighTiers).</summary>
     public const double HighAbove = 0.60;
+
+    /// <summary>
+    /// How often the meter reads while the five-hour window is above each share, highest share first: the first tier
+    /// the window is above sets the pace (see the header).
+    /// </summary>
+    public static readonly IReadOnlyList<(double Above, TimeSpan Every)> HighTiers =
+    [
+        (0.85, TimeSpan.FromSeconds(20)),
+        (0.80, TimeSpan.FromMinutes(1)),
+        (HighAbove, WhileWaiting),
+    ];
 
     /// <summary>How long after a window's reset time the meter reads, so the server has rolled the window over.</summary>
     public static readonly TimeSpan AfterReset = TimeSpan.FromMinutes(1);
@@ -106,8 +121,12 @@ public static class UsageMeter
         if (!schedule.Runs && !schedule.Waits) return Maybe<string>.None;
         if (ResetPassed(schedule.Last?.FiveHour, schedule) || ResetPassed(schedule.Last?.SevenDay, schedule)) return "a window reset";
         if (schedule.Waits && since >= WhileWaiting) return "work waits for a slot";
-        if (schedule.Last?.FiveHour is { } fiveHour && !fiveHour.ResetBy(schedule.Now) && fiveHour.Utilization > HighAbove && since >= WhileWaiting)
-            return $"the five-hour window is above {HighAbove * 100:0}%";
+        // The fastest tier the five-hour window is above, if any (a window past its reset says nothing any more).
+        var tier = schedule.Last?.FiveHour is { } fiveHour && !fiveHour.ResetBy(schedule.Now)
+            ? HighTiers.TryFirst(t => fiveHour.Utilization > t.Above)
+            : Maybe<(double Above, TimeSpan Every)>.None;
+        if (tier.HasValue && since >= tier.Value.Every)
+            return $"the five-hour window is above {tier.Value.Above * 100:0}%";
         if (schedule.Runs && since >= WhileRunning) return "sessions run";
         return Maybe<string>.None;
     }
