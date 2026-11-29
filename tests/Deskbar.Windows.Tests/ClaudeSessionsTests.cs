@@ -87,7 +87,7 @@ public class ClaudeSessionsTests
             {
                 ["agents", "--json"] => Agents?.Invoke() ?? Result.Success(Json()),
                 ["--bg", "--resume", var id, ..] => Resume?.Invoke(id) ?? Woken(id, workingDirectory),
-                // The start, with its 200K auto-compaction window (task 1dd62279) and its --name=<task title> (task
+                // The start, with its 400K auto-compaction window (tasks 1dd62279, bb2edec8) and its --name=<task title> (task
                 // 3ed1c569) between the settings and the message.
                 ["--bg", "--model", _, "--autocompact", _, "--settings", _, .., var message] => Start?.Invoke(message, workingDirectory) ?? Result.Failure<string>("no start scripted"),
                 ["stop", var shortId] => Stop?.Invoke(shortId) ?? Stopped(shortId),

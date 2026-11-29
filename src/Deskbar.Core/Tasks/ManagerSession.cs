@@ -316,8 +316,8 @@ public static class ManagerSession
     // `picturesDir`: the state folder's task-images folder (TaskImages.Folder), the one place the manager may Read.
     public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string picturesDir, string? firstMessage = null) =>
     [
-        // Half a task session's auto-compaction window (AutoCompactWindow, below). A wake's bare resume keeps it, since
-        // the daemon saved it with the start.
+        // A quarter of a task session's auto-compaction window (AutoCompactWindow, below). A wake's bare resume keeps it,
+        // since the daemon saved it with the start.
         "--bg", "--model", "fable", "--autocompact", AutoCompactWindow, "-n", Name, "--remote-control", Name, "--strict-mcp-config",
         "--permission-mode", "dontAsk",
         "--append-system-prompt-file", briefingPath,
@@ -349,11 +349,12 @@ public static class ManagerSession
         "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger", "SendMessage",
     ];
 
-    // THE MANAGER COMPACTS AT 100K, HALF A TASK SESSION'S WINDOW (task 1dd62279; Petre on 2026-11-29: "manager can be
-    // compacted more often than not"). Task sessions compact at ClaudeStart.AutoCompactWindow, 200K, for the reasons
-    // given there. The manager reads the board afresh with the shim on every turn, so older turns cost it little when
-    // they go, and its conversations had reached 305K to 324K on Fable by 28 November. 100K is the least `--autocompact`
-    // takes: claude 2.1.332 ran with 100000 and refused 99999 ("at least 100k"), probed the same day.
+    // THE MANAGER COMPACTS AT 100K, A QUARTER OF A TASK SESSION'S WINDOW (task 1dd62279; Petre on 2026-11-29: "manager
+    // can be compacted more often than not"). Task sessions compact at ClaudeStart.AutoCompactWindow, 400K since task
+    // bb2edec8 (200K before), for the reasons given there; that task left the manager at 100K on purpose. The manager
+    // reads the board afresh with the shim on every turn, so older turns cost it little when they go, and its
+    // conversations had reached 305K to 324K on Fable by 28 November. 100K is the least `--autocompact` takes: claude
+    // 2.1.332 ran with 100000 and refused 99999 ("at least 100k"), probed the same day.
     public const string AutoCompactWindow = "100000";
 
     // A BARE resume and nothing else: it keeps every saved option (measured), while any flag on a resume starts a

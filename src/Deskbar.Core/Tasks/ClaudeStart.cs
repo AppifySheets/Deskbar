@@ -111,15 +111,32 @@ public static class ClaudeStart
     //    with Remote Control on keeps it until its task is finished; only new starts are covered.
     public const string RemoteControlOff = """{"remoteControlAtStartup":false}""";
 
-    // EVERY SESSION DESKBAR STARTS COMPACTS AT 200K (task 1dd62279, Petre's yes on 2026-11-29 after the 64% limit spike).
-    // On the 1M-window models Claude Code compacts on its own only near 967K tokens, so Deskbar's sessions sat at 200K to
-    // 495K uncompacted and every call re-read all of it. Measured over three days of transcripts (771 of them, by the
-    // compaction task c14566d4): a 200K window would have cost 431 compactions, about $328, and saved about $1,030 in
-    // cache reads and cold writes, about 15% net. 150K compacted twice as often for no more saving; 300K saved $405.
-    // The price Petre accepted: a session that grows past 200K pauses about 20 seconds mid-work while it compacts.
+    // EVERY SESSION DESKBAR STARTS COMPACTS AT 400K (task bb2edec8, 2026-11-29; it replaced the 200K of task 1dd62279).
+    // On the 1M-window models Claude Code compacts on its own only near 967K tokens, so before PR 765 Deskbar's sessions
+    // sat at 200K to 495K uncompacted. The first window, 200K, came from a replay of three days of transcripts priced in
+    // API dollars (task c14566d4), where a cache read costs a tenth of a write and a long conversation re-read on every
+    // call adds up. But the limit Petre runs into is the subscription's 5-hour meter, not dollars, and the meter does
+    // not price tokens the way the API does. Fitted against seven meter readings on 2026-11-29 (task 2da30d5d): the
+    // meter rises about 9.7% per million tokens WRITTEN to the cache, and cache reads fit at zero (66M reads moved it
+    // about 3%). Under that meter a large conversation costs little to carry and compaction is what costs: at 200K it
+    // fired near 167K and came back near 100K, so a busy session rewrote about 100K every 4 to 15 minutes, a fifth of
+    // all writes in the burst after the 13:18 reset. Running on to 400K replaces most of those rewrites with reads.
+    // What still costs at any window: a big session left idle past the cache's lifetime reloads its whole size on the
+    // next call, and that cold wake is handled separately, by compacting before the resume (ResumeCompaction, for an
+    // Opus or Fable session whose last call was at least 150K; ManagerCompaction for the manager), not by keeping the
+    // window small. A cold Sonnet or Haiku session is not compacted first (ResumeCompaction.CheaperModelOnly), so one
+    // that grew to 400K reloads up to 400K when it wakes; Opus is the default model, so that is the rare case. The
+    // 20-second pause while a session compacts now comes about half as often.
     //
-    // Why the flag, and only on a start (measured 2026-11-29 with claude 2.1.332, a probe session on haiku):
-    //  * `--autocompact 200000` reaches the session's own process: the daemon starts it with the same arguments.
+    // Why 400K fits (checked 2026-11-29 with claude 2.1.332): Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5 all have a
+    // 1M-token window, so 400K is well inside each and leaves room for the compaction call itself. `--autocompact`
+    // takes "auto, or at least 100k" with no upper bound (400000, 1000000 and 5000000 all ran), and a window larger
+    // than the model's is capped to the model's own limit (claude's own message: "capped to model limit of"), so a
+    // session someone starts on an older 200K model, such as Haiku 4.5, simply compacts at that model's usual point.
+    //
+    // Why the flag, and only on a start (measured 2026-11-29 with claude 2.1.332, a probe session on haiku, when the
+    // window was still 200K; the value does not change any of it):
+    //  * `--autocompact <window>` reaches the session's own process: the daemon starts it with the same arguments.
     //  * A bare `claude --bg --resume <id>` brings it back by itself: the daemon saves a start's options in
     //    ~/.claude/jobs/<short id>/state.json and the resumed process ran with `--autocompact 200000 --model haiku`. A
     //    resume that carries a message (a wake, `-- "reply ok"` in the probe) came back with it too, under the same id. So
@@ -131,13 +148,13 @@ public static class ClaudeStart
     // A constant rather than a Manage setting: the number came from a measurement and nobody is meant to tune it; the
     // Manage page grows only for a choice someone actually makes. The manager compacts sooner, at 100K
     // (ManagerSession.AutoCompactWindow), because it reads the board afresh every turn.
-    public const string AutoCompactWindow = "200000";
+    public const string AutoCompactWindow = "400000";
 
     /// <summary>The flag that sets <see cref="AutoCompactWindow"/> on a task session's start.</summary>
     public static IReadOnlyList<string> AutoCompact { get; } = ["--autocompact", AutoCompactWindow];
 
     /// <summary>
-    /// The arguments of `claude` that start a background session on the task: always with <c>--model</c>, the 200K
+    /// The arguments of `claude` that start a background session on the task: always with <c>--model</c>, the 400K
     /// auto-compaction window (<see cref="AutoCompact"/>), Remote Control held off (<see cref="RemoteControlOff"/>), the
     /// session named after the task (<see cref="SessionName"/>), then the first message. A plain `claude --bg --resume`
     /// keeps the model and the window the session started with (measured: it wakes "with its saved options"), so only the

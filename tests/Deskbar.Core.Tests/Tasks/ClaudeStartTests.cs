@@ -20,21 +20,21 @@ public class ClaudeStartTests
     {
         var task = Task(taskId, "Fix the bar", Maybe<Guid>.None);
 
-        Assert.Equal(["--bg", "--model", "sonnet", "--autocompact", "200000", "--settings", ClaudeStart.RemoteControlOff, "--name=Fix the bar", ClaudeStart.FirstMessage(task)],
+        Assert.Equal(["--bg", "--model", "sonnet", "--autocompact", "400000", "--settings", ClaudeStart.RemoteControlOff, "--name=Fix the bar", ClaudeStart.FirstMessage(task)],
             ClaudeStart.Arguments(task, "sonnet"));
         Assert.Equal("opus", ClaudeStart.DefaultModel);
     }
 
-    // Task 1dd62279: every start carries the 200K auto-compaction window, a recurring run's start (runsSkill) too, and
+    // Tasks 1dd62279 and bb2edec8: every start carries the 400K auto-compaction window, a recurring run's start (runsSkill) too, and
     // the resume does not: a bare resume keeps the start's options, and any flag on it would fork the session.
     [Fact]
-    public void Every_start_carries_the_200K_auto_compaction_window()
+    public void Every_start_carries_the_400K_auto_compaction_window()
     {
         var task = Task(taskId, "Fix the bar", Maybe<Guid>.None);
 
         new[] { ClaudeStart.Arguments(task, "opus"), ClaudeStart.Arguments(task, "fable", runsSkill: true) }
             .ToList()
-            .ForEach(arguments => Assert.Equal("200000", arguments[arguments.ToList().IndexOf("--autocompact") + 1]));
+            .ForEach(arguments => Assert.Equal("400000", arguments[arguments.ToList().IndexOf("--autocompact") + 1]));
         Assert.DoesNotContain("--autocompact", ManagerSession.ResumeArguments("abc"));
     }
 
