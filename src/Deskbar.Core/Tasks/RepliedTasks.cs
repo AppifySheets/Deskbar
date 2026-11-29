@@ -103,7 +103,17 @@ public static class RepliedTasks
     /// prompt in one of its live sessions, with no comment from a session after it.
     /// </summary>
     /// <param name="prompted">When each session last had a prompt submitted, by session id (TaskService.PromptTimes).</param>
-    public static bool LastWordIsYours(TaskItem task, ImmutableDictionary<string, DateTimeOffset> prompted)
+    // THE SESSION'S WORD is its comment, and also a turn of its that ran after the question was asked and has ended: a
+    // session answers in its reply, not with `task comment` (SessionBriefing.AnswerInReply), so "what does option B mean?"
+    // answered in the terminal in fifteen seconds leaves no comment, is too short for SetAside, and would otherwise keep
+    // the task under "Your reply" while the answer waits for him (review finding). Only a turn STARTED after the ask
+    // counts: the turn that asked goes on for a moment after the ask, and its end is not an answer to a reply that came
+    // in meanwhile. A turn still running (it started after its last end) is Claude at work, so his reply stays the last
+    // word. Both maps are TaskService's, in memory only; after a Deskbar restart they are empty and comments decide alone.
+    /// <param name="turnsStarted">When each session's turn last started (TaskService.TurnsStarted); none: comments only.</param>
+    /// <param name="turnsEnded">When each session's turn last ended (TaskService.TurnsEnded); none: comments only.</param>
+    public static bool LastWordIsYours(TaskItem task, IReadOnlyDictionary<string, DateTimeOffset> prompted,
+        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null)
     {
         if (task is not { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true } || SessionKeeper.GivenUp(task))
             return false;
@@ -113,8 +123,17 @@ public static class RepliedTasks
             .Select(s => prompted.TryGetValue(s.Id, out var at) ? at : DateTimeOffset.MinValue);
         var yours = task.Comments.Where(c => c.SessionId.HasNoValue).Select(c => c.At).Concat(prompts)
             .Where(at => at > since).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
-        // The session's latest comment (Deskbar's and the manager's are not the session talking).
-        var sessions = task.Comments.Where(c => c.BySession).Select(c => c.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        // The session's latest word: its comments (Deskbar's and the manager's are not the session talking), and the end of
+        // a turn it started after the ask (see THE SESSION'S WORD above).
+        var turns = task.Sessions.Select(s =>
+            turnsStarted is not null && turnsEnded is not null
+            && turnsStarted.TryGetValue(s.Id, out var started) && turnsEnded.TryGetValue(s.Id, out var ended)
+            && started > since && ended >= started
+                ? ended
+                : DateTimeOffset.MinValue);
+        var sessions = task.Comments.Where(c => c.BySession).Select(c => c.At).Concat(turns)
+            .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        // A tie goes to him: a session's word must come after his to answer it.
         return yours > since && yours >= sessions;
     }
 
