@@ -1230,6 +1230,54 @@ public class ClaudeSessionsTests
         ]);
     }
 
+    // TASK a7604100, 2026-11-29: the PC was off over the 04:10 reset and came on at 10:00. On Deskbar's first poll every
+    // limit-stopped session was past its reset, so the A4 hold (reset still ahead) no longer covered it, and its task had
+    // been quiet for nine hours: the stalled ask went out at once and woke three sessions itself, ahead of the keeper, outside
+    // the cap, and asking what they waited on instead of saying the limit was over. A session the keeper still owes a
+    // wake is held: no ask, and the keeper's resume with the limit's continue message is what wakes it.
+    [Fact]
+    public void A_session_past_its_limit_reset_when_Deskbar_starts_is_woken_by_the_keeper_not_asked_why_it_is_quiet()
+    {
+        using var rig = new Rig();
+        // Listed, idle, in the background, as Claude Code's daemon listed them that morning. (An unlisted session would not
+        // show the bug: the first poll marks it ended, which counts as news on the task and restarts its quiet clock.)
+        var (taskId, sessionId) = rig.Running("limits");
+        LimitedTranscript(rig, sessionId, Origin + TimeSpan.FromHours(3));
+        // Nine hours with the PC off: the reset is six hours behind, and the task has been quiet all that time.
+        rig.Run(TimeSpan.FromHours(9));
+        var asked = new List<Guid>();
+        using var asking = rig.Tasks.StalledNudges.Subscribe(asked.Add);
+        rig.Begin();
+
+        rig.RunTo(Settle + ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
+        Assert.Empty(asked);
+        // A listed session is stopped first (a bare resume of a listed one starts a copy), then resumed.
+        Assert.Single(rig.Cli.Stops);
+        var resume = Assert.Single(rig.Cli.Resumes);
+        Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit: true)], resume.Arguments);
+    }
+
+    // Review of task a7604100's branch: the hold above is only for a session the keeper WILL wake. A task whose older
+    // session is still listed while its latest one stopped on the limit gets no step from the keeper (it skips any task
+    // with a listed session), so holding it would keep it from ever being asked or handed back. It is asked as before.
+    [Fact]
+    public void A_limited_latest_session_beside_a_listed_older_one_is_still_asked_once_its_task_is_quiet()
+    {
+        using var rig = new Rig();
+        var (taskId, _) = rig.Running("two sessions");
+        var latest = Guid.NewGuid().ToString();
+        Assert.True(rig.Tasks.Join(taskId, rig.Tasks.NewSession(latest, @"E:\repos\Work")).IsSuccess);
+        LimitedTranscript(rig, latest, Origin + TimeSpan.FromHours(3));
+        rig.Run(TimeSpan.FromHours(9));
+        var asked = new List<Guid>();
+        using var asking = rig.Tasks.StalledNudges.Subscribe(asked.Add);
+        rig.Begin();
+
+        rig.RunTo(StalledTasks.After + ClaudeSessions.Poll + Seconds(1));
+        Assert.Contains(taskId, asked);
+        Assert.Empty(rig.Cli.Resumes);
+    }
+
     // With the window of Deskbar's on the task in front, Petre is in it and may be typing: `claude stop` would close it
     // under his hands, so the restart waits until he has left it (task 2eeb5589).
     [Fact]

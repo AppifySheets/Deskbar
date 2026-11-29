@@ -852,7 +852,8 @@ public sealed class ClaudeSessions : IDisposable
             busy.Select(agent => agent.SessionId).ToHashSet(),
             busy.Where(agent => now - firstSeen[agent.SessionId] >= StalledTasks.BusyGrace).Select(agent => agent.SessionId).ToHashSet(),
             // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
-            LimitHeldSessions(),
+            // Task a7604100: nor is one the keeper still owes a wake after the limit (KeeperOwedSessions).
+            LimitHeldSessions().Union(KeeperOwedSessions(listed)).ToHashSet(),
             // C3: at the cap no stalled ask is sent and nothing is handed back; an ask now would only wait unread.
             holdAsks: AtCap());
         // Held starts live in memory only: a "Waits to start" line no waiting start stands behind (left by a run before a
@@ -1072,6 +1073,43 @@ public sealed class ClaudeSessions : IDisposable
             .Where(session => session.HasValue && HeldByLimit(session.Value))
             .Select(session => session.Value.Id)
             .ToHashSet();
+
+    // THE STALLED ASK WAITS FOR THE KEEPER'S WAKE (task a7604100, 2026-11-29). LimitHeldSessions holds a task only while
+    // its limit's reset is still AHEAD. When the reset passes while Deskbar is not running (the PC was off over the 04:10
+    // reset and came on at 10:00), the first poll finds every limit-stopped session past its reset but not yet woken: the
+    // keeper has not queued it yet (a fresh watch waits SessionKeeper.Settle), and its task has been quiet for nine hours.
+    // The stalled ask then went out at once (05:59:04 UTC, measured in the transcripts of three sessions) and woke those
+    // sessions itself: before the keeper, outside the cap and its order (holdAsks only stops asks AT the cap, and nothing
+    // was running yet), and with "what are you waiting on?" instead of the message saying the limit is over.
+    //
+    // So a session is also held while the keeper still owes it a wake:
+    //   * its last turn still ends on a usage limit (LimitError), the automatic resume is on, and the keeper will act on
+    //     it, which is exactly two layouts (SessionKeeper.Plan): the latest session is listed as a BACKGROUND session (the
+    //     keeper stops and restarts it), or none of the task's sessions is listed at all (the keeper resumes it). An
+    //     interactive latest session (a VS Code panel, a terminal) is the user's window, which the keeper never restarts;
+    //     and a task with an OLDER session still listed while the latest is not gets no step from the keeper at all (its
+    //     resume path skips any task with a listed session). Holding either would keep its task from ever being asked or
+    //     handed back to the user (review of this branch), so both are left to the stalled ask as before;
+    //   * or its resume is waiting in the queue, being issued, or was answered within SessionKeeper.Grace.
+    // A held task's quiet clock is held at now (StalledTasks.Step), so the woken session gets a full StalledTasks.After
+    // from its resume before anyone asks it anything.
+    IReadOnlySet<string> KeeperOwedSessions(IReadOnlyList<ClaudeAgent> listed)
+    {
+        var resuming = manager.State.ClaudeResumeInEffect;
+        var listedIds = listed.Select(agent => agent.SessionId).ToHashSet();
+        var background = listed.Where(agent => agent.Background).Select(agent => agent.SessionId).ToHashSet();
+        // Whether the keeper will wake this task's latest session once the limit is behind it (see above).
+        bool KeeperWillWake(TaskItem task, TaskSession latest) =>
+            background.Contains(latest.Id) || !task.Sessions.Any(session => listedIds.Contains(session.Id));
+        return tasks.Board.Tasks
+            .Where(task => task.IsClaudes && task.IsOpen)
+            .Select(task => (Task: task, Latest: LatestSession(task)))
+            .Where(pair => pair.Latest.HasValue)
+            .Where(pair => Queued(pair.Latest.Value.Id) || AnsweredWithinGrace(pair.Latest.Value.Id)
+                || (resuming && KeeperWillWake(pair.Task, pair.Latest.Value) && LimitError(pair.Latest.Value).HasValue))
+            .Select(pair => pair.Latest.Value.Id)
+            .ToHashSet();
+    }
 
     Maybe<TaskSession> SessionById(string sessionId) =>
         tasks.Board.Tasks.SelectMany(t => t.Sessions).TryFirst(s => s.Id == sessionId);
