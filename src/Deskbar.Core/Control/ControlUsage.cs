@@ -426,6 +426,18 @@ public static class ControlUsage
                 + "      sessions run or wait; it counts every use of the account, claude.ai and other computers included.\n"
                 + "      Between readings it is reckoned from this computer's transcripts: the estimate now, the dollars a\n"
                 + "      point it was reckoned at, and how fast the window is being spent"),
+            new("usage", "investigate [<note>]",
+                "look into the last half hour's token use: Deskbar adds a task in the Deskbar workspace with a digest of\n"
+                + "      who spent what, and starts its usage investigator on it, which says whether it was waste and, if so,\n"
+                + "      asks you what to do and alerts the manager. While one is open, a line goes on its task instead"),
+            new("usage", "alert <text>|- --session <session>",
+                "for the usage investigator only, once per investigation: wake today's manager to put <text> to you (no\n"
+                + "      manager today: the investigation's task is marked urgent instead)"),
+            new("usage-investigator-model", "[<model>]",
+                "the model the usage investigator runs on, an alias (sonnet, haiku, opus) or a full name; sonnet until set"),
+            new("usage-investigations-per-day", "[<n>]",
+                "how many usage investigations a day may start a session for; past that a trip writes its digest only.\n"
+                + "      4 until set, 0 for digests only; `usage investigate` by hand is not counted against it"),
             new("focus-ring", "on|off",
                 "Outline the focused window in its workspace's colour, and the window in front on each other screen in dim white"),
             new("see-through", "on|off",

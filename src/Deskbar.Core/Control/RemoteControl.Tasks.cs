@@ -930,4 +930,26 @@ public sealed record TaskSessionCommands(
     /// test without it) makes every hook behave as before and `keep-warm status` lists nothing.
     /// </summary>
     public Deskbar.Core.Tasks.KeepWarmDesk? KeepWarm { get; init; }
+
+    /// <summary>
+    /// The usage investigator's folder (UsageInvestigator.FolderIn), which tells its SessionStart hook from a task session's
+    /// (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md): it gets its session id in one line instead of
+    /// the offer to join a task. An init property for the same reason as Transcript; "" means none, and matches no folder.
+    /// </summary>
+    public string InvestigatorFolder { get; init; } = "";
+
+    /// <summary>
+    /// `usage investigate [<note>]`, a usage trip by hand (UsageInvestigationActions.Investigate in the app): decides by the
+    /// cooldown, answers at once with what it decided, and does the slow half (the transcripts, the digest, the start) off
+    /// the pipe's thread. An init property for the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<string, Result<string>> UsageInvestigate { get; init; } = _ => Result.Failure<string>("The usage investigator is not available in this copy of Deskbar");
+
+    /// <summary>
+    /// Wakes today's manager with a usage alert's text (ManagerWakes.UsageAlert; ManagerActions.Alert in the app), at the next
+    /// sessions poll and outside the event wakes' gap. Fails when there is no manager today, and then RemoteControl marks the
+    /// investigation's task urgent instead; nothing starts a manager for an alert. An init property for the same reason as
+    /// Transcript; the default has no manager.
+    /// </summary>
+    public Func<string, Result> ManagerAlert { get; init; } = _ => Result.Failure("there is no manager session today");
 }

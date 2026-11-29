@@ -142,6 +142,10 @@ public sealed partial class RemoteControl
     ControlReply TaskEvent(TaskService service, ClaudeHookEvent hook, string? folder) => hook.Event switch
     {
         "SessionStart" when IsManagerFolder(folder) => Said(SessionBriefing.Manager(hook.SessionId)),
+        // The usage investigator (usage watch step 2) is started on its task by Deskbar and joined to it once found, so it
+        // is offered no task; it gets its own session id, which its `task` and `usage alert` commands carry. Its prompts,
+        // stops and ends go the usual way: they are its task's events.
+        "SessionStart" when IsInvestigatorFolder(folder) => Said(UsageInvestigator.SessionStartLine(hook.SessionId)),
         "UserPromptSubmit" when IsManagerFolder(folder) => ManagerPrompted(hook),
         // A throwaway's SessionStart is decided inside SessionStarted, after a /clear or a resume has had the chance to
         // put it back on its task (review of task 98a6378a's branch); its prompts are decided here.
@@ -261,6 +265,8 @@ public sealed partial class RemoteControl
 
     // The folder is already normalised (Folder), the same way the task forms read it (RemoteControl.Tasks).
     bool IsManagerFolder(string? folder) => ManagerSession.IsManager(folder, taskSessions?.ManagerFolder ?? "", LongPath);
+
+    bool IsInvestigatorFolder(string? folder) => UsageInvestigator.IsInvestigator(folder, taskSessions?.InvestigatorFolder ?? "", LongPath);
 
     // A THROWAWAY SESSION IS LEFT OUT OF TASKS (task 98a6378a, ThrowawayFolder has the story): a session working in a temp
     // folder or a Claude job's tmp folder, that no task has ever held, is answered before Attended runs, as the manager is

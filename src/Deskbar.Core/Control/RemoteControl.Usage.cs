@@ -1,0 +1,74 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Control;
+
+// THE USAGE INVESTIGATOR'S PIPE FORMS (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, sections 4 to 6;
+// Core's UsageInvestigations has the rules, the App's UsageInvestigationActions the session).
+//
+//   usage investigate [<note>]          a trip by hand: the digest on a new task, and an investigator session on it
+//   usage alert <text>|- --session <id> the investigator's one alert, which wakes the manager to put it to the user
+//   usage-investigator-model [<model>]  the investigator's model (sonnet until set)
+//   usage-investigations-per-day [<n>]  the sessions a day's trips may start (4 until set, 0 for digests only)
+//
+// The alarm that trips on its own is a later step of the design; until it exists, `usage investigate` is the trigger.
+public sealed partial class RemoteControl
+{
+    // `usage investigate`: the App decides by the cooldown (an open investigation gets a line, never a second session),
+    // answers at once with what it decided, and gathers the transcripts and starts the session off the pipe's thread.
+    ControlReply UsageInvestigate(string[] note) =>
+        WithSessions(c => c.UsageInvestigate(string.Join(' ', note).Trim())
+            .Match(said => Success(new { usage = said }), ControlReply.Fail));
+
+    // `usage alert <text>|- --session <id>` (section 4, "Telling the manager"; Petre: "if abnormality is found by the
+    // investigator, it should tell the manager to alert me"). Accepted only from the session of an open investigation that
+    // has not alerted yet (UsageInvestigations.AlertFrom), and marked as sent so a second is refused. Today's manager is
+    // woken with ManagerWakes.UsageAlert (the App delivers it at the next sessions poll, into its inbox while it is busy,
+    // exempt from the event wakes' 30-minute gap). With no manager today nothing is started for it: the task, which
+    // already carries the investigator's question, is marked urgent instead, so it stands out on the bar.
+    ControlReply UsageAlert(string[] words)
+    {
+        if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
+        var (args, session) = SplitSession(words);
+        var text = string.Join(' ', args).Trim();
+        if (string.IsNullOrWhiteSpace(session) || text.Length == 0) return ControlReply.Fail(ControlUsage.LineFor("usage"));
+        return WithSessions(c =>
+        {
+            var past = manager.State.UsageInvestigations ?? [];
+            return UsageInvestigations.AlertFrom(past, service.Board, session.Trim())
+                .Bind(investigation => service.Board.Tasks.TryFirst(t => t.Id == investigation.TaskId)
+                    .ToResult("this investigation's task is gone")
+                    .Map(task => (investigation, task)))
+                .Map(found =>
+                {
+                    var told = c.ManagerAlert(ManagerWakes.UsageAlert(text, found.task));
+                    if (told.IsFailure) service.SetFlag(found.task.Id, TaskFlag.Urgent, true);
+                    // Marked whichever way it went: the alert reached the user once, through the manager or the flag.
+                    manager.SetUsageInvestigations(
+                        past.Select(p => p == found.investigation ? p with { Alerted = true } : p).ToList(), service.Now);
+                    return told.IsSuccess
+                        ? "Deskbar wakes the manager with your alert. Now stop."
+                        : $"No manager to tell ({told.Error}), so your task is marked urgent for the user instead. Now stop.";
+                })
+                .Match(said => Success(new { usage = said }), ControlReply.Fail);
+        });
+    }
+
+    // The investigator's model (AppState.UsageInvestigatorModel), read or set like claude-model.
+    ControlReply UsageInvestigatorModel(Maybe<string> model) =>
+        model.Match(name => Reply(manager.SetUsageInvestigatorModel(name), DescribeUsageInvestigatorModel),
+            () => Success(DescribeUsageInvestigatorModel()));
+
+    object DescribeUsageInvestigatorModel() => new { usageInvestigatorModel = manager.State.UsageInvestigatorModelInEffect };
+
+    // How many investigator sessions a local day's trips may start (AppState.UsageInvestigationsPerDay), read or set like
+    // claude-max-sessions; 0 is allowed here (every trip then gets its digest and no session).
+    ControlReply UsageInvestigationsPerDay(Maybe<string> perDay) =>
+        perDay.Match(
+            text => int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+                ? Reply(manager.SetUsageInvestigationsPerDay(n), DescribeUsageInvestigationsPerDay)
+                : ControlReply.Fail(ControlUsage.LineFor("usage-investigations-per-day")),
+            () => Success(DescribeUsageInvestigationsPerDay()));
+
+    object DescribeUsageInvestigationsPerDay() => new { usageInvestigationsPerDay = manager.State.UsageInvestigationsPerDayInEffect };
+}
