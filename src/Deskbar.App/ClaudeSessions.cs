@@ -653,13 +653,15 @@ public sealed class ClaudeSessions : IDisposable
     /// message it wakes to, from its own folder. A session the fresh list shows, or one being resumed already or a moment
     /// ago, is NOT resumed (a copy would start, or the message would be lost to the resume in flight): that is a failure,
     /// and the caller (CommentWaker) puts the comment in its inbox instead. Called on the UI thread.
+    /// <paramref name="chrome"/>: the comment mentions @browser (task 3c321bab, ClaudeMentions), so the session is resumed
+    /// with --chrome, which gives it Claude in Chrome's tools (the user's own Chrome); a CLI session has them only then.
     /// </summary>
-    public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message) =>
+    public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message, bool chrome = false) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.Any(agent => agent.SessionId == session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
                     ? Observable.Return(Result.Failure("The session is running or being resumed already."))
-                    : WakeNow(taskId, session, message).Select(woken => woken.IsSuccess ? Result.Success() : Result.Failure(woken.Error)),
+                    : WakeNow(taskId, session, message, chrome).Select(woken => woken.IsSuccess ? Result.Success() : Result.Failure(woken.Error)),
                 error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read: {error}"))))
             // A fault the CLI did not turn into a Result is a failure (the caller then uses the inbox), never a crash.
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
@@ -686,7 +688,8 @@ public sealed class ClaudeSessions : IDisposable
 
     // Runs on `scheduler` (inside ResumeNow's SelectMany), so it may touch the state. `message`, when given, is what the
     // session wakes to instead of the usual (a comment, ResumeWith).
-    IObservable<Result<ClaudeAgent>> WakeNow(Guid taskId, TaskSession session, string? message = null)
+    // `chrome` adds --chrome to a resume with a message (ResumeWith, a comment that mentions @browser).
+    IObservable<Result<ClaudeAgent>> WakeNow(Guid taskId, TaskSession session, string? message = null, bool chrome = false)
     {
         // Another click is waking it right now: this one shares that wake and its answer, so it neither looks for the
         // session before the resume has answered (a look begun then could end first and call a good resume a failure)
@@ -716,7 +719,7 @@ public sealed class ClaudeSessions : IDisposable
                 // Read here, on `background`, for the reason given in Heard.
                 var cutOff = CutOff(session);
                 retireWaiter(session.Id);
-                return (CutOff: cutOff, Result: await cli.Run(message is null ? ResumeArguments(taskId, session.Id, cutOff) : ["--bg", "--resume", session.Id, message], session.Folder, LaunchTimeout));
+                return (CutOff: cutOff, Result: await cli.Run(message is null ? ResumeArguments(taskId, session.Id, cutOff) : MessageArguments(session.Id, message, chrome), session.Folder, LaunchTimeout));
             })
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
             .Catch((Exception e) => Observable.Return((CutOff: false, Result: Result.Failure<string>(e.Message))))
@@ -2015,6 +2018,10 @@ public sealed class ClaudeSessions : IDisposable
     // A session stopped on the usage limit is told the limit is over (SessionKeeper.LimitContinueMessage, task e948b383).
     // Either message ends naming the task (SessionKeeper.Continue, B1 of the limit-resume fix), so a copy the resume starts
     // under a new id joins the task at its first prompt (RemoteControl.Prompted).
+    // A resume that carries a message (a comment, ResumeWith), with --chrome when the comment mentions @browser.
+    internal static IReadOnlyList<string> MessageArguments(string sessionId, string message, bool chrome) =>
+        chrome ? ["--bg", "--chrome", "--resume", sessionId, message] : ["--bg", "--resume", sessionId, message];
+
     static IReadOnlyList<string> ResumeArguments(Guid taskId, string sessionId, bool cutOff, bool afterLimit = false) =>
         afterLimit || cutOff ? ["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit)] : ["--bg", "--resume", sessionId];
 

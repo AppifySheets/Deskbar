@@ -74,6 +74,13 @@ public static class ClaudeSkills
                     root.TryGetProperty("slash_commands", out var commands) && commands.ValueKind == JsonValueKind.Array
                         ? Names(commands)
                         : [])
+                {
+                    // The subagents "@agent-<name>" can name there (task 3c321bab, ClaudeMentions): Claude Code's own
+                    // (Explore, Plan, general-purpose) and the repo's and user's .claude/agents. Empty when not printed.
+                    Agents = root.TryGetProperty("agents", out var agents) && agents.ValueKind == JsonValueKind.Array
+                        ? Names(agents)
+                        : [],
+                }
                 : Maybe<ClaudeInit>.None;
         }
         catch (JsonException)
@@ -179,6 +186,13 @@ public static class ClaudeSkills
 /// </summary>
 public sealed record ClaudeInit(IReadOnlyList<string> Skills, IReadOnlyList<string> Commands)
 {
+    /// <summary>
+    /// The init line's "agents" array: the subagents a session there can hand work to, which a comment mentions as
+    /// "@agent-<name>" (task 3c321bab, ClaudeMentions). Measured 2026-11-29 on claude 2.1.332: claude, Explore,
+    /// general-purpose, Plan and statusline-setup in a repo with no agents of its own.
+    /// </summary>
+    public IReadOnlyList<string> Agents { get; init; } = [];
+
     /// <summary>Everything typing "/" can run in the folder: both lists, each name once. Built-ins included.</summary>
     public IReadOnlyList<string> All => Skills.Union(Commands, StringComparer.Ordinal).ToList();
 

@@ -113,7 +113,9 @@ public partial class TaskDetailWindow : Window
             () => Actions?.TaskSkills is { } skills && TaskId != Guid.Empty ? skills(TaskId) : Task.FromResult<IReadOnlyList<SkillChoice>>([]),
             () => Actions?.TaskSkills is not null,
             new SkillCompletion.Look(DetailFill, ThreadEdge, Ink, DimInk, Frozen(0x38, 0xFF, 0xFF, 0xFF)),
-            SkillCompletion.CommentAsking, SkillCompletion.CommentNone);
+            SkillCompletion.CommentAsking, SkillCompletion.CommentNone,
+            // The "@" list (task 3c321bab): @browser and the subagents where the task's session works (TaskMentions).
+            () => Actions?.TaskMentions is { } mentions && TaskId != Guid.Empty ? mentions(TaskId) : Task.FromResult<IReadOnlyList<SkillChoice>>([]));
         CommentBox.PreviewKeyDown += (_, e) =>
         {
             // Ctrl+Enter posts; a plain Enter is a new line, since a comment written here is often long.

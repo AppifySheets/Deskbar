@@ -3036,7 +3036,10 @@ public partial class TasksWindow : Window
             // Not in the manager's box: the manager runs only Deskbar's own commands, so it has no skills to list.
             () => Actions?.TaskSkills is not null && !toManager,
             new SkillCompletion.Look(Frozen(0xFF, 0x15, 0x16, 0x1A), PickedEdge, Ink, DimInk, SelectedFill),
-            SkillCompletion.CommentAsking, SkillCompletion.CommentNone);
+            SkillCompletion.CommentAsking, SkillCompletion.CommentNone,
+            // The "@" list (task 3c321bab): @browser and the subagents where the task's session works (TaskMentions).
+            // Not in the manager's box either (the enabled check above covers both lists).
+            () => Actions?.TaskMentions is { } mentions ? mentions(id) : Task.FromResult<IReadOnlyList<SkillChoice>>([]));
         box.PreviewKeyDown += (_, e) => e.Handled = PressInComment(id, e.Key, Keyboard.Modifiers) != KeyOutcome.Ignored;
         // Ctrl+V and drops of pictures (TasksWindow.Images.cs). After the handler above, which sets Handled for every key.
         // The manager's box too (task d6317e51, the owner: "i can't paste images in manager's chat"): its pictures are

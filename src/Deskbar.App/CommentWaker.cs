@@ -32,7 +32,7 @@ sealed class CommentWaker : IDisposable
     readonly Func<TaskSession, bool> hasTranscript;
     readonly Func<TaskSession, bool> endedOnApiError;
     readonly CommentInbox inbox;
-    readonly Func<Guid, TaskSession, string, Task<Result>> resumeWith;
+    readonly Func<Guid, TaskSession, string, bool, Task<Result>> resumeWith;
     readonly Func<string, Task<Result>> stop;
     readonly Action<string>? trace;
     readonly Func<Guid, Result>? startRun;
@@ -59,7 +59,7 @@ sealed class CommentWaker : IDisposable
     // with such a skill ("/iam-logs mails 14 and 15") is delivered with the request to run it (SessionBriefing.Commented,
     // skill). Without one, for any other skill, or when the ask fails, the comment goes as plain words, as it always did.
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
-        Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
+        Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<bool>? atCap = null, Action<string>? woke = null)
     {
@@ -89,6 +89,8 @@ sealed class CommentWaker : IDisposable
             task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager))
         {
             ByUser = !commented.Comment.ByManager,
+            // A comment that mentions @browser wakes its session with --chrome (task 3c321bab, ClaudeMentions).
+            Chrome = ClaudeMentions.WantsBrowser(commented.Comment.Markdown),
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
                 await KnownSkill(task, commented.Comment.Markdown)),
         });
@@ -193,6 +195,9 @@ sealed class CommentWaker : IDisposable
         // ByUser: the user's own act (his comment, his Reevaluate press). Everything else is a message Deskbar wrote, which
         // never resumes a session held by the usage limit (A5 of the limit-resume fix): it goes to the inbox instead.
         public bool ByUser { get; init; }
+        // Chrome: the comment mentions @browser (task 3c321bab, ClaudeMentions), so an idle background session is restarted
+        // for it, and every resume it gets carries --chrome, which gives the session Claude in Chrome's tools.
+        public bool Chrome { get; init; }
         // Retrying: set on a stranded comment's retry (Unstranded, task 777a8519), what Strand remembered, so a retry that
         // fails again keeps its first moment and counts one more attempt instead of starting over.
         public Stranded? Retrying { get; init; }
@@ -230,7 +235,7 @@ sealed class CommentWaker : IDisposable
         // "Stopped on the usage limit" on the task every time. The keeper's resume after the reset reads it at its first Stop.
         // C3: the same while the cap on running task sessions is reached; the session reads it once it next runs.
         bool ToInbox(TaskSession session) => !delivery.ByUser && (heldByLimit(session) || atCap());
-        switch (CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox))
+        switch (CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome))
         {
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && Lapsed(sessionId):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} only has a lapsed inbox");
@@ -284,7 +289,7 @@ sealed class CommentWaker : IDisposable
     {
         // A resume whose call threw is a resume that did not happen: the comment goes to the inbox like any other refusal.
         Result result;
-        try { result = await resumeWith(taskId, session, message); }
+        try { result = await resumeWith(taskId, session, message, delivery.Chrome); }
         catch (Exception e) { result = Result.Failure(e.Message); }
         trace?.Invoke($"comment waker: {session.Id} {(result.IsSuccess ? "resumed with the comment" : $"not resumed ({result.Error}), the comment waits in its inbox")}");
         if (result.IsFailure) Strand(taskId, session.Id, message, delivery);

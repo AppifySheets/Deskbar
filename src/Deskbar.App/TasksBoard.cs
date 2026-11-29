@@ -283,6 +283,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<Maybe<Guid>, Maybe<Guid>, Task<IReadOnlyList<SkillChoice>>>? workspaceSkills = null,
         Func<TaskItem, Action<string>, ContextMenu?>? pickFolder = null, Func<Guid, Result>? runNow = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null,
+        Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskMentions = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
         Func<Maybe<ClaudeSlots>>? claudeSlots = null)
@@ -353,6 +354,7 @@ public sealed partial class TasksBoard : IDisposable
             WorkspaceSkills = workspaceSkills,
             // A comment box's "/" list of Claude Code skills (task 29bdd158, SkillCompletion): none, no list.
             TaskSkills = taskSkills,
+            TaskMentions = taskMentions,
             // The add box's Start Claude button (task 3c40dec9): none, as StartClaude, while Claude cannot be started.
             // Since task 7b17a573 it starts in the background (`startClaudeInBackground`, no window, a "Claude started" card that takes no focus
             // notification) when the App gives that; the tests give only `startClaude`.
@@ -2403,6 +2405,12 @@ internal sealed partial record TasksWindowActions(
     /// Claude Code skills of the folder the task's comments reach (its latest session's). None, typing "/" lists nothing.
     /// </summary>
     public Func<Guid, Task<IReadOnlyList<SkillChoice>>>? TaskSkills { get; init; }
+
+    /// <summary>
+    /// A comment box's "@" list (task 3c321bab, SkillCompletion, ClaudeMentions): @browser and the subagents Claude Code
+    /// lists where the task's comments go. None, typing "@" lists nothing.
+    /// </summary>
+    public Func<Guid, Task<IReadOnlyList<SkillChoice>>>? TaskMentions { get; init; }
 
     /// <summary>
     /// The add box's Start Claude button and Enter (task 3c40dec9; Enter since task 64c9eb8f, Ctrl+Enter before):

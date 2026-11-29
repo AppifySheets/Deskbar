@@ -1175,6 +1175,13 @@ public partial class App : Application
             ? skillCatalog.For(repos)
             : Task.FromResult<IReadOnlyList<Deskbar.Core.Tasks.SkillChoice>>([]);
 
+    // A comment box's "@" list (task 3c321bab, ClaudeMentions): @browser and the subagents Claude Code lists where the
+    // task's sessions work. A task with no session lists nothing, for TaskSkillsOf's reason: the comment wakes no session.
+    Task<IReadOnlyList<Deskbar.Core.Tasks.SkillChoice>> TaskMentionsOf(Guid taskId) =>
+        tasks?.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task && SessionRepos(task) is { Count: > 0 } repos
+            ? skillCatalog.MentionsFor(repos)
+            : Task.FromResult<IReadOnlyList<Deskbar.Core.Tasks.SkillChoice>>([]);
+
     // The repos a task's sessions work in, latest session first, once each; a session with no folder is left out, as
     // ClaudeStart.Folders leaves it out.
     static IReadOnlyList<string> SessionRepos(Deskbar.Core.Tasks.TaskItem task) =>
@@ -3066,6 +3073,7 @@ public partial class App : Application
                 workspaceSkills: WorkspaceSkillsOf,
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
+                taskMentions: TaskMentionsOf,
                 // A tick on a task Claude is still working on (task 37cd7081): closed, then its sessions stopped.
                 stopClaudeAndClose: task => claudeActions?.StopAndClose(task) ?? Result.Failure(ClaudeActionsNotReady),
                 openSession: (task, session) => claudeActions?.OpenSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
