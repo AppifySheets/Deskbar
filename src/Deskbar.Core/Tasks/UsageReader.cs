@@ -26,6 +26,20 @@ public sealed class UsageReader
     public IReadOnlyList<UsageCall> CallsOf(string transcript) =>
         FilesOf(transcript).SelectMany(file => Read(transcript, file)).DistinctBy(call => call.Key).ToArray();
 
+    /// <summary>
+    /// The calls of the transcript file alone, its subagents' left out: what the session's own context holds, which is
+    /// what a resume reloads (a subagent's cache is its own). Usage pacing step 2 keeps each session's last call from it.
+    /// </summary>
+    public IReadOnlyList<UsageCall> OwnCallsOf(string transcript) => Read(transcript, transcript);
+
+    /// <summary>
+    /// Lets go of every call made before <paramref name="cutoff"/>, keeping each file's read position, so a reader that
+    /// only ever needs the recent hours (the usage pacing's dead reckoning) does not hold a long transcript's whole history.
+    /// </summary>
+    public void ForgetBefore(DateTimeOffset cutoff) =>
+        files.Where(entry => entry.Value.Calls.Any(call => call.At < cutoff)).ToList()
+            .ForEach(entry => files[entry.Key] = entry.Value with { Calls = entry.Value.Calls.Where(call => call.At >= cutoff).ToArray() });
+
     /// <summary>Forgets every file that does not belong to one of these transcripts.</summary>
     public void Retain(IReadOnlySet<string> transcripts) =>
         files.Where(entry => !transcripts.Contains(entry.Value.Transcript)).ToList()

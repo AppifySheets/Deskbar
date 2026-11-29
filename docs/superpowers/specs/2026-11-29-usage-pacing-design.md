@@ -119,6 +119,13 @@ touched in the current window, the manager's and untasked sessions' included, ev
 keeps the dollars in memory only. It does not save tasks.json or redraw the board, which stays on the 5-minute task
 cost scan.
 
+Built in step 2 with one change, measured on 2026-11-29 over that day's 61 readings: k is learned in API dollars
+WITHOUT cache reads. The meter barely counts reads (a fit put them at 0.02 points a million tokens, while 553M of them
+were a third of the day's plain dollars), and the unit then fits at 0.84 points a dollar with R² 0.91 against 0.52 and
+0.90 for plain dollars. Per dollar Opus and Fable agree (0.88 and 0.84); per written token they do not. So the default
+k is about $1.18 a point, and section 6's `reload$` for a warm session (a cache read) is close to nothing on the meter.
+The reasoning and the table are in `UsageReckoning`'s header.
+
 ### 3. The pace: a cap that follows the window
 
 `ClaudeMaxSessions` stays as the ceiling Petre sets. Under it Deskbar computes an effective cap, the number of sessions

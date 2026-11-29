@@ -178,11 +178,22 @@ public static class ClaudePrices
     /// <summary>What one call would cost on the API, in US dollars.</summary>
     public static decimal DollarsOf(UsageCall call)
     {
-        var rate = call.Model.Contains("haiku-5-5", StringComparison.OrdinalIgnoreCase) && call.Prompt > HaikuLongPrompt
-            ? HaikuLong
-            : RateOf(call.Model);
+        var rate = CallRate(call);
         var perMillion = call.Input * rate.Input + call.Written5m * rate.Input * 1.25m + call.Written1h * rate.Input * 2m
             + call.Read * rate.Read + call.Output * rate.Output;
         return perMillion / 1_000_000m * (call.Fast ? 2m : 1m);
     }
+
+    /// <summary>
+    /// The part of <see cref="DollarsOf"/> that paid for cache reads. The usage meter barely moves on reads (measured
+    /// 2026-11-29, UsageReckoning's header), so the dead reckoning leaves this part out.
+    /// </summary>
+    public static decimal ReadDollarsOf(UsageCall call) =>
+        call.Read * CallRate(call).Read / 1_000_000m * (call.Fast ? 2m : 1m);
+
+    // The rate one call is priced at: its model's, or Haiku 5.5's long-prompt rate past HaikuLongPrompt.
+    static Rate CallRate(UsageCall call) =>
+        call.Model.Contains("haiku-5-5", StringComparison.OrdinalIgnoreCase) && call.Prompt > HaikuLongPrompt
+            ? HaikuLong
+            : RateOf(call.Model);
 }

@@ -904,7 +904,10 @@ A faint line at the foot of the bar's task list (Inbox look) shows your Claude u
 `5h 44% · resets 16:10` and `week 7%`, from Claude's own meter for the account, so claude.ai and other computers
 count too. Deskbar reads it with the same one-word Haiku request, once when it starts and then only while sessions
 work or wait (every ten minutes, every three while work waits or the five-hour window is past 60%, and right after
-a reset), never when nothing runs. `deskbar.cmd usage` prints the last reading.
+a reset), never when nothing runs. `deskbar.cmd usage` prints the last reading. Between readings Deskbar also
+works the figure out from what this computer's Claude sessions spent since (their transcripts, every 30 seconds while
+one works), and `deskbar.cmd usage` prints that estimate too, with how fast the window is being spent. Nothing acts on
+it yet.
 
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the

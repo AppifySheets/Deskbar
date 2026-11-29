@@ -94,7 +94,7 @@ namespace Deskbar.App;
 //      stop that fails is traced and retried now and then, never every poll. Going to the task resumes it (job 4).
 //
 // NOTHING HERE OPENS A WINDOW OR A TERMINAL. Putting a window on a session is the caller's (ClaudeTaskActions, Task 9).
-public sealed class ClaudeSessions : IDisposable
+public sealed partial class ClaudeSessions : IDisposable
 {
     /// <summary>How often `claude agents --json` is read while the feature is on.</summary>
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(15);
@@ -1206,6 +1206,11 @@ public sealed class ClaudeSessions : IDisposable
         // The usage meter (step 1 of the usage pacing design): the probe, when the meter's schedule says a reading is due.
         // After the limit scan, which drops an old proof once no session is stopped on the limit.
         ReadUsageIfDue(now, resuming);
+        // Usage pacing step 2 (ClaudeSessions.Reckoning.cs): one busy sample a poll, the manager included, and the
+        // transcripts summed for the dead reckoning when due. Nothing decides on it yet.
+        var busyNow = ClaudeRunning.Count(lastLive.ToList(), wokenAt, now, tasks.TurnsStarted, tasks.TurnsEnded);
+        SampleBusy(now, busyNow);
+        ReckonIfDue(now, busyNow > 0);
         // Task b0fd7957: what each task's sessions spent, kept on the task.
         ScanCostsIfDue(now);
         // Task 2eeb5589: windows a limit restart closed come back once their woken session is listed.
@@ -1754,6 +1759,8 @@ public sealed class ClaudeSessions : IDisposable
             {
                 var kept = UsageMeter.Merge(manager.State.Usage, read);
                 manager.RecordUsage(kept);
+                // The dead reckoning's readings (ClaudeSessions.Reckoning.cs) take the fresh five-hour window only.
+                NoteReckoningReading(read.FiveHour);
                 trace?.Invoke($"claude sessions: usage read ({reason}): {UsageMeter.TraceText(kept, now, TimeZoneInfo.Local)}");
             },
             () => trace?.Invoke($"claude sessions: usage not read ({reason}): {(UsageMeter.EventLine(output).HasValue ? "the event named no window" : $"no rate_limit_event in: {Clip(output)}")}".ReplaceLineEndings(" ")));

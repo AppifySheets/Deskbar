@@ -2111,7 +2111,10 @@ public partial class App : Application
             // `report` (task c28ed674): Report a problem… filled in by the caller and sent at once (SendReport).
             fileReport: SendReport,
             // A Stop's set-aside or parked nudge, in the wake ledger (WakeLog above).
-            recordWake: wakes!.Record);
+            recordWake: wakes!.Record,
+            // `usage`'s dead reckoning (usage pacing step 2): read when the command arrives, since ClaudeSessions is
+            // built further down.
+            usageEstimate: () => claudeSessions?.Estimate);
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).

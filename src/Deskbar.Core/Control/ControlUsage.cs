@@ -407,7 +407,11 @@ public static class ControlUsage
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"
-                + "      sessions run or wait; it counts every use of the account, claude.ai and other computers included"),
+                + "      sessions run or wait; it counts every use of the account, claude.ai and other computers included.
+"
+                + "      Between readings it is reckoned from this computer's transcripts: the estimate now, the dollars a
+"
+                + "      point it was reckoned at, and how fast the window is being spent"),
             new("focus-ring", "on|off",
                 "Outline the focused window in its workspace's colour, and the window in front on each other screen in dim white"),
             new("see-through", "on|off",
