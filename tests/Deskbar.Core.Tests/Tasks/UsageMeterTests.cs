@@ -186,10 +186,32 @@ public class UsageMeterTests
     {
         var line = UsageMeter.Line(Read(fiveHour: 0.44, week: 0.07), Now, Zone).Value;
 
-        Assert.Equal(("5h 44% · resets 16:10", "week 7%"), (line.Left, line.Right));
+        Assert.Equal(("5h 44% · reset 11:10, 27m ago · resets 16:10", "week 7%"), (line.Left, line.Right));
         Assert.Contains("read at 11:37", line.Tip);
         Assert.Contains("Week: 7% used, resets Sat 5 Dec 03:00.", line.Tip);
     }
+
+    // WHEN THE WINDOW BEGAN (task c99f6e07): the reset at 16:10 means the window began at 11:10. From an hour in the age
+    // is hours to one decimal, rounded down, so a minute before the reset it is 4.9h, never 5.0h.
+    [Theory]
+    [InlineData(0, "27m")]
+    [InlineData(33, "1.0h")]
+    [InlineData(120, "2.4h")]
+    [InlineData(272, "4.9h")]
+    public void The_line_says_when_the_window_began_and_how_long_ago(int minutesLater, string ago) =>
+        Assert.Equal($"5h 44% · reset 11:10, {ago} ago · resets 16:10",
+            UsageMeter.Line(Read(fiveHour: 0.44), Now.AddMinutes(minutesLater), Zone).Value.Left);
+
+    // A clock a little behind the server's could put "now" before the start; the age then reads 0m, not a negative.
+    [Fact]
+    public void A_clock_behind_the_window_start_reads_zero_minutes() =>
+        Assert.Equal("5h 44% · reset 11:10, 0m ago · resets 16:10",
+            UsageMeter.Line(Read(fiveHour: 0.44), Now.AddMinutes(-30), Zone).Value.Left);
+
+    [Fact]
+    public void The_tip_says_when_the_window_began() =>
+        Assert.Contains("Five-hour window: 44% used, resets 16:10. It began at 11:10, 27m ago.",
+            UsageMeter.Line(Read(fiveHour: 0.44), Now, Zone).Value.Tip);
 
     [Fact]
     public void A_window_past_its_reset_reads_zero_with_no_reset_time() =>
@@ -197,7 +219,7 @@ public class UsageMeterTests
 
     [Fact]
     public void A_refused_window_says_until_when_the_limit_holds() =>
-        Assert.Equal("5h 100% · limit until 16:10", UsageMeter.Line(Read(fiveHour: 1, status: "rejected"), Now, Zone).Value.Left);
+        Assert.Equal("5h 100% · reset 11:10, 27m ago · limit until 16:10", UsageMeter.Line(Read(fiveHour: 1, status: "rejected"), Now, Zone).Value.Left);
 
     // The figure is split from the rest so the bar can colour it alone (THE LINE'S COLOUR, option A).
     [Fact]
@@ -205,7 +227,7 @@ public class UsageMeterTests
     {
         var line = UsageMeter.Line(Read(fiveHour: 0.72, week: 0.07), Now, Zone).Value;
 
-        Assert.Equal(("5h 72%", " · resets 16:10"), (line.Figure, line.Rest));
+        Assert.Equal(("5h 72%", " · reset 11:10, 27m ago · resets 16:10"), (line.Figure, line.Rest));
         Assert.Equal(UsageLevel.High, line.Level);
     }
 
@@ -243,6 +265,6 @@ public class UsageMeterTests
 
     [Fact]
     public void The_pipe_summary_is_the_line_with_its_age() =>
-        Assert.Equal("5h 44% · resets 16:10 · week 7% (read 4 min ago)",
+        Assert.Equal("5h 44% · reset 11:10, 31m ago · resets 16:10 · week 7% (read 4 min ago)",
             UsageMeter.Summary(Read(fiveHour: 0.44, week: 0.07), Now.AddMinutes(4), Zone));
 }
