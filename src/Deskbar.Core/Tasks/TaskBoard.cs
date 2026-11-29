@@ -955,6 +955,25 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
 
     static bool Due(TaskItem task, DateTimeOffset now) => task.SnoozedUntil.HasValue && task.SnoozedUntil.Value <= now;
 
+    // --- pinned to the top of the Inbox (task be98c892; TaskItem.PinnedOnTop) ------------------------------------------
+
+    /// <summary>
+    /// Petre pins a task to the top of the Inbox, or unpins it. Only the mark changes, so an unpinned task is back exactly
+    /// where it was. Pinning a pinned task (or unpinning one that is not) returns this same board, so nothing is saved.
+    /// Refused: pinning a closed task, which no tab shows. Unpinning one is allowed, so a pin left on a task that was
+    /// closed since can still be taken off (`task unpin`). An edit only Petre makes, so it clears the adopted mark
+    /// (Ruling 11b), as a snooze does.
+    /// UpdatedAt is left alone on purpose (review finding): a pin only changes where the line is drawn, not the work.
+    /// Moving it would count as progress, so a stall ask already standing on the task would be cancelled
+    /// (StalledTasks reads the last word against UpdatedAt) and a working or idle line's time would read "just now".
+    /// <paramref name="now"/> stays in the signature with every other edit's, for when a pin gets a time of its own.
+    /// </summary>
+    public Result<TaskBoard> PinOnTop(Guid id, bool on, DateTimeOffset now) =>
+        Lookup(id).Bind(task =>
+            task.PinnedOnTop == on ? Result.Success(this)
+            : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : Result.Success(Replaced(task with { PinnedOnTop = on, Adopted = false })));
+
     // --- recurring tasks (spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e, Task 3) ----------
     // A repeating task sleeps (snoozed) between runs and wakes by the same WakeDue timer as any snooze; NextRun is the
     // occurrence it sleeps until. Every NextRun is worked out from NOW, never caught up. Each rule that moves the status

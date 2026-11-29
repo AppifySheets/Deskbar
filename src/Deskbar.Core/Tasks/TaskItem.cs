@@ -346,6 +346,17 @@ public sealed record TaskItem(
     /// </summary>
     public Maybe<DateTimeOffset> SnoozedUntil { get; init; }
 
+    /// <summary>
+    /// Whether Petre pinned the task to the top of the Inbox (task be98c892, "add pinned tasks, which will always show at
+    /// the top of the inbox"). While set, the Inbox draws the task's line in a "Pinned" section above every tab's own
+    /// lines, on every tab, whatever state the task is in (InboxTabs.Split); its mark still says that state. Nothing else
+    /// about the task changes: status, flags, rank, place and sessions stay, so unpinning puts the line back exactly
+    /// where it would have been. Not the same thing as <see cref="Pin"/>, which is the task's order inside the List's
+    /// pinned block (waiting on you and Done); that block is the board's own, this pin is the user's. An init property
+    /// like the flags, stored as an optional `pinnedOnTop` written only when true.
+    /// </summary>
+    public bool PinnedOnTop { get; init; }
+
     /// <summary>Whether the task is snoozed (<see cref="SnoozedUntil"/>): hidden from the bar and the panel's usual views.</summary>
     public bool IsSnoozed => SnoozedUntil.HasValue;
 
