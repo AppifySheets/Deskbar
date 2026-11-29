@@ -35,6 +35,11 @@ namespace Deskbar.App;
 //                     the width by how much text each holds, since a FlowDocument table cannot size a column to its
 //                     content. Without the dashes row the lines are a paragraph, as on GitHub.
 //
+// TASK IDS (task 1789d0e3, Petre: "should give me clickable links"). Where the caller hands in the board's lookup
+// (taskOf), a task named in plain text by its eight-character id, or its whole id, becomes a link that opens that task
+// in its own window, so the page or chat it was read on stays where it is. Only ids the board knows exactly one task
+// by; TaskMentions in Core has the rules. Ids in code, in a link's text or in an address are left alone.
+//
 // Anything else (quotes, an unclosed **) shows as the text it is, in a paragraph: a comment is never lost to a
 // construct this does not know.
 //
@@ -81,6 +86,9 @@ internal static class MarkdownBlocks
 
     /// <summary>The Tag of a double-quoted run's words (the quote marks are runs of their own beside it).</summary>
     internal const string QuoteTag = "quote";
+
+    /// <summary>The Tag of a link made from a task id written in plain text (task 1789d0e3).</summary>
+    internal const string TaskLinkTag = "task-link";
 
     /// <summary>What a copyable run, quote or code block says on hover.</summary>
     internal const string CopyHint = "Click to copy";
@@ -145,13 +153,15 @@ internal static class MarkdownBlocks
     /// <remarks><paramref name="copy"/> is where a click on code or a quote puts its text (see the header); left null,
     /// the clipboard. <paramref name="note"/> is where the note that follows a copy goes ("Copied", or why not); left
     /// null, a small tooltip at the mouse pointer (see "The note at the pointer" in the header).</remarks>
+    /// <param name="taskOf">The board's lookup for a task named by its id in the plain text (task 1789d0e3, see "Task
+    /// ids" in the header): each id it knows becomes a link to that task. Left null, ids stay text.</param>
     public static FlowDocument Render(string markdown, Action<Uri>? open = null, Action<string>? copy = null,
-        Action<string>? note = null)
+        Action<string>? note = null, Func<string, Maybe<TaskItem>>? taskOf = null)
     {
         // A copy handed in by a caller (the tests) always succeeds; the clipboard can be busy (CopyToClipboard).
         var put = copy is null ? (Func<string, bool>)CopyToClipboard : text => { copy(text); return true; };
         var tell = note is null ? (Action<TextElement, string>)ShowNote : (_, text) => note(text);
-        var reading = new Reading(open ?? Open, new Copier(put, tell));
+        var reading = new Reading(open ?? Open, new Copier(put, tell), TaskOf: taskOf);
         var document = new FlowDocument { PagePadding = new Thickness(0), FontFamily = TextFont, TextAlignment = TextAlignment.Left };
         Blocks((markdown ?? "").Replace("\r\n", "\n").Split('\n'), reading).ToList().ForEach(document.Blocks.Add);
         return document;
@@ -165,14 +175,16 @@ internal static class MarkdownBlocks
     /// clickable"), where a session names the pull request to merge as [Deskbar #490](https://...) and the link has to
     /// be one click away. Links are web addresses and local files, as in a comment (see the header).
     /// </summary>
-    public static IReadOnlyList<Inline> InlinesOf(string text, Action<Uri>? open = null) =>
-        Inlines(text ?? "", new Reading(open ?? Open, null)).ToArray();
+    /// <remarks><paramref name="taskOf"/> turns task ids in the text into links, as in Render.</remarks>
+    public static IReadOnlyList<Inline> InlinesOf(string text, Action<Uri>? open = null, Func<string, Maybe<TaskItem>>? taskOf = null) =>
+        Inlines(text ?? "", new Reading(open ?? Open, null, TaskOf: taskOf)).ToArray();
 
     // What a reading hands down to every construct: where a link's click goes, and where a copy goes. Copy is null
     // where nothing copies: in a TextBlock (InlinesOf) and inside a link's text (see the header). InLink is set while a
     // link's own text is read: a bare address there stays text, because WPF throws when a Hyperlink is placed anywhere
-    // inside another one (task 7f151ba3, [https://...](https://...) closed the app).
-    sealed record Reading(Action<Uri> Open, Copier? Copy, bool InLink = false)
+    // inside another one (task 7f151ba3, [https://...](https://...) closed the app); a task id there stays text for the
+    // same reason. TaskOf is the board's lookup for a task id in plain text (task 1789d0e3); null, ids stay text.
+    sealed record Reading(Action<Uri> Open, Copier? Copy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null)
     {
         public Reading InsideLink => this with { Copy = null, InLink = true };
     }
@@ -391,11 +403,42 @@ internal static class MarkdownBlocks
         var at = 0;
         foreach (Match match in Inline.Matches(text))
         {
-            if (match.Index > at) yield return new Run(text[at..match.Index]);
+            if (match.Index > at) foreach (var plain in Plain(text[at..match.Index], open)) yield return plain;
             yield return Construct(match, open);
             at = match.Index + match.Length;
         }
+        if (at < text.Length) foreach (var plain in Plain(text[at..], open)) yield return plain;
+    }
+
+    // Plain text between the constructs: a run, except that a task named by its id becomes a link to it (task
+    // 1789d0e3, see "Task ids" in the header). Nothing is looked up inside a link's own text (a Hyperlink inside a
+    // Hyperlink throws) or when the caller gave no lookup.
+    static IEnumerable<Inline> Plain(string text, Reading open)
+    {
+        if (open.TaskOf is not { } taskOf || open.InLink)
+        {
+            yield return new Run(text);
+            yield break;
+        }
+        var at = 0;
+        foreach (var found in TaskMentions.In(text, taskOf))
+        {
+            if (found.Start > at) yield return new Run(text[at..found.Start]);
+            yield return TaskLinkOf(text.Substring(found.Start, found.Length), found.Task, open.Open);
+            at = found.Start + found.Length;
+        }
         if (at < text.Length) yield return new Run(text[at..]);
+    }
+
+    // A task id as a link: the id as written, the task's web link behind it (TaskLink.Web, which every opener reads as
+    // "open this task in its own window", TasksBoard.OpenLink), and the task's title on hover, so Petre sees which task
+    // it is before he clicks. Tagged, for the tests.
+    static Hyperlink TaskLinkOf(string written, TaskItem task, Action<Uri> open)
+    {
+        var link = Link([new Run(written)], new Uri(TaskLink.Web(task.Id)), open);
+        link.ToolTip = task.Title.Split('\n')[0].Trim();
+        link.Tag = TaskLinkTag;
+        return link;
     }
 
     static Inline Construct(Match match, Reading open)

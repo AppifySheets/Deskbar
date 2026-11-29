@@ -472,7 +472,7 @@ public partial class TaskDetailWindow : Window
         DetailText.Foreground = waits ? Orange : DimInk;
         DetailText.FontWeight = waits ? FontWeights.SemiBold : FontWeights.Normal;
         DetailText.Inlines.Clear();
-        MarkdownBlocks.InlinesOf(detail, OpenLink).ToList().ForEach(DetailText.Inlines.Add);
+        MarkdownBlocks.InlinesOf(detail, OpenLink, Actions?.TaskOf).ToList().ForEach(DetailText.Inlines.Add);
     }
 
     // The description: its text rendered, links clickable, then its pictures; a dim line when there is none.
@@ -501,7 +501,7 @@ public partial class TaskDetailWindow : Window
     // A read-only rendered markdown block whose links are clickable, with nothing drawn around it.
     RichTextBox Rendered(string markdown, double size, string? tag = null)
     {
-        var document = MarkdownBlocks.Render(markdown, OpenLink);
+        var document = MarkdownBlocks.Render(markdown, OpenLink, taskOf: Actions?.TaskOf);
         document.FontSize = size;
         document.Foreground = Ink;
         var box = new RichTextBox
@@ -1009,7 +1009,7 @@ public partial class TaskDetailWindow : Window
         PreviewField.Visibility = markdown ? Visibility.Collapsed : Visibility.Visible;
         if (!markdown)
         {
-            var document = MarkdownBlocks.Render(DescriptionBox.Text, OpenLink);
+            var document = MarkdownBlocks.Render(DescriptionBox.Text, OpenLink, taskOf: Actions?.TaskOf);
             document.FontSize = 13;
             document.Foreground = Ink;
             PreviewBox.Document = document;
