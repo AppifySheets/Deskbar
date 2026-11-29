@@ -2475,14 +2475,24 @@ public sealed partial class ClaudeSessions : IDisposable
     // THE TRANSCRIPT AS FAR BACK AS ITS SIZE NEEDS (task d0f0c630). The tail (TailBytes) is enough while it holds the last
     // billed call or a compaction, the anchor ResumeCompaction.SizeOf counts from. Refused wakes during a usage hold can
     // append more than that after the last call (51d42e54: 1.18 MB of hook output and request copies), and then the tail
-    // alone says nothing about the size. So then the whole file is read: only for a resume or a message's wake, and only
-    // for a transcript in that state, so the cost (a few MB, milliseconds) is rare. Nothing when it cannot be read.
+    // alone says nothing about the size. So the window grows from the end, four times larger each step, until it holds the
+    // anchor, reaches the file's start, or reaches ReadBackLimit. Measured over the 300 newest transcripts on 2026-11-29,
+    // 12% had no anchor in their tail, at 0.3 to 6.2 MB, so the steps keep the usual cost to a few MB. The limit matters
+    // because CompactsFirst runs on the UI thread (the comment waker), and transcripts of 134 MB exist: a window that
+    // reaches it with no anchor is a conversation that big, and SizeOf counts it as big, which it is. Nothing when the
+    // file cannot be read.
+    const long ReadBackLimit = 32L * 1024 * 1024;
+
     static IReadOnlyList<string> ReadBack(string path)
     {
         try
         {
-            var tail = Tail(path);
-            return ResumeCompaction.SizeOf(tail).Anchored ? tail : Whole(path);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            IReadOnlyList<string> From(long window) =>
+                Window(stream, window) is var lines && (window >= stream.Length || window >= ReadBackLimit || ResumeCompaction.HasAnchor(lines))
+                    ? lines
+                    : From(Math.Min(window * 4, ReadBackLimit));
+            return From(TailBytes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -2490,12 +2500,15 @@ public sealed partial class ClaudeSessions : IDisposable
         }
     }
 
-    // The whole file as lines, shared for reading and writing like Tail, since Claude Code may still hold it.
-    static IReadOnlyList<string> Whole(string path)
+    // The stream's last `bytes` as lines, the first piece dropped when the window starts inside the file (as Tail does).
+    // The stream stays open for the next, larger window.
+    static IReadOnlyList<string> Window(FileStream stream, long bytes)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().Split('\n');
+        var start = Math.Max(0, stream.Length - bytes);
+        stream.Seek(start, SeekOrigin.Begin);
+        using var reader = new StreamReader(stream, leaveOpen: true);
+        var lines = reader.ReadToEnd().Split('\n');
+        return start > 0 ? lines.Skip(1).ToList() : lines;
     }
 
     /// <summary>
@@ -2524,11 +2537,12 @@ public sealed partial class ClaudeSessions : IDisposable
     }
 
     /// <summary>
-    /// The session's transcript tail, or no lines when there is none or it cannot be read: for a rule that reads the
-    /// session's last call (the manager's compaction, task a9ca4329, ManagerCompaction.Plan).
+    /// The session's transcript tail, read further back when the tail holds no billed call or compaction (ReadBack, task
+    /// d0f0c630), or no lines when there is none or it cannot be read: for a rule that reads the session's last call (the
+    /// manager's compaction, task a9ca4329, ManagerCompaction.Plan).
     /// </summary>
     public IReadOnlyList<string> TranscriptTail(TaskSession session) =>
-        TranscriptOf(session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>());
+        TranscriptOf(session).Map(ReadBack).GetValueOrDefault(Array.Empty<string>());
 
     /// <summary>
     /// `claude -p --resume &lt;id&gt; /compact --model sonnet` now, for a STOPPED session outside the keeper's queue: the

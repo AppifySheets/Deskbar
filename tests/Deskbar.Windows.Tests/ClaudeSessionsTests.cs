@@ -540,6 +540,40 @@ public class ClaudeSessionsTests
         Assert.Single(rig.Cli.Resumes);
     }
 
+    // Task d0f0c630 (94d9e1ac): a session that never made a billed call, only wakes refused by the limit, each appending
+    // hook output and instructions. Its transcript is read back to the start, found big by its size, and compacted.
+    [Fact]
+    public void A_session_built_up_by_refused_wakes_alone_is_compacted()
+    {
+        using var rig = new Rig();
+        var big = rig.Dead("Never billed", transcript: false);
+        var path = ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", big.SessionId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllLines(path,
+        [
+            """{"type":"user","message":{"role":"user","content":"start"}}""",
+            """{"type":"api-request","id":"r","params":{"model":"claude-opus-5-5"}}""",
+            .. Enumerable.Range(0, 19).SelectMany(_ => new[]
+            {
+                "{\"type\":\"attachment\",\"attachment\":{\"type\":\"instructions\",\"content\":\"" + new string('x', 45_000) + "\"}}",
+                """{"type":"assistant","isApiErrorMessage":true,"message":{"id":"e","model":"<synthetic>","usage":{"input_tokens":0}}}""",
+            }),
+            // A finished turn last, as the other dead sessions here end, so the keeper's resume is the ordinary one.
+            """{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn"}}""",
+        ]);
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 178_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+
+        rig.RunTo(Settle + Seconds(10));
+
+        Assert.Single(rig.Cli.Compactions);
+        Assert.Single(rig.Cli.Resumes);
+    }
+
     // Small, warm, or on a cheap model: resumed as always, with no compaction.
     [Fact]
     public void A_small_warm_or_cheap_session_is_resumed_without_compacting()

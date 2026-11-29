@@ -223,6 +223,28 @@ public class ResumeCompactionTests
         Assert.False(Wanted(Call(Now - TimeSpan.FromHours(3), 100_000), picture));
     }
 
+    // A tool's result is in the line twice, once for the model and once as Claude Code's own toolUseResult (a picture a
+    // tool read as {"type":"image","file":{"base64":...}} there): only the model's copy counts.
+    [Fact]
+    public void Claude_Codes_own_copy_of_a_tool_result_is_not_counted()
+    {
+        var picture = new string('A', 1_000_000);
+        var result = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\""
+            + picture + "\"}}]}]},\"toolUseResult\":{\"type\":\"image\",\"file\":{\"base64\":\"" + picture + "\",\"type\":\"image/png\"}}}";
+        Assert.InRange(ResumeCompaction.SizeOf([Call(Now - TimeSpan.FromHours(3), 100_000), result]).Prompt, 101_600, 101_700);
+    }
+
+    // HasAnchor, the cheap check the caller reads further back by, agrees with SizeOf.
+    [Fact]
+    public void HasAnchor_agrees_with_SizeOf()
+    {
+        string[] none = [Prompt, .. Refusals(3, 1_000)];
+        string[] call = [Call(Now, 1_000), .. Refusals(3, 1_000)];
+        Assert.Equal(ResumeCompaction.SizeOf(none).Anchored, ResumeCompaction.HasAnchor(none));
+        Assert.Equal(ResumeCompaction.SizeOf(call).Anchored, ResumeCompaction.HasAnchor(call));
+        Assert.True(ResumeCompaction.HasAnchor([BoundaryLine(Now, 1, 1)]));
+    }
+
     // Anchored says whether the lines hold where the size starts, so the caller reads further back when they do not.
     [Fact]
     public void Anchored_says_whether_the_lines_hold_a_call_or_a_compaction()
