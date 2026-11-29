@@ -141,6 +141,22 @@ public class UsageMeterTests
     public void Above_sixty_percent_sessions_running_read_every_three_minutes(double used, bool due) =>
         Assert.Equal(due, Due(TimeSpan.FromMinutes(3), runs: true, last: Read(fiveHour: used)).HasValue);
 
+    // Task a7604100 (Petre, 2026-11-29): "read every 1 minute after 80 and every 20 seconds after 85". The window had run
+    // from 75% to 99% between two three-minute readings.
+    [Theory]
+    [InlineData(0.80, 59, false)]   // at 80% exactly it is still the three-minute tier
+    [InlineData(0.81, 59, false)]
+    [InlineData(0.81, 60, true)]
+    [InlineData(0.85, 60, true)]    // at 85% exactly, the one-minute tier
+    [InlineData(0.86, 19, false)]
+    [InlineData(0.86, 20, true)]
+    public void Near_the_limit_it_reads_every_minute_above_eighty_and_every_twenty_seconds_above_eighty_five(double used, int seconds, bool due) =>
+        Assert.Equal(due, Due(TimeSpan.FromSeconds(seconds), runs: true, last: Read(fiveHour: used)).HasValue);
+
+    [Fact]
+    public void Near_the_limit_names_the_tier_it_read_for() =>
+        Assert.Equal("the five-hour window is above 85%", Due(TimeSpan.FromSeconds(20), runs: true, last: Read(fiveHour: 0.9)).Value);
+
     // The probe's old job stays: every five minutes while a stopped session waits, whether or not anything runs.
     [Theory]
     [InlineData(4, false)]
