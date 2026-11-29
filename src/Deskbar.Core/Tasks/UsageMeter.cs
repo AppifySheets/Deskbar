@@ -52,6 +52,17 @@ namespace Deskbar.Core.Tasks;
 // time: nothing has been read since, and nothing on this machine ran (or the meter would have read right after the
 // reset), so 0% is what is known.
 //
+// WHEN THE WINDOW BEGAN (task c99f6e07, Petre: "add when it was reset, hours since"). The line also says when the current
+// five-hour window began and how long ago: "5h 54% · reset 14:10, 2.3h ago · resets 19:10". The event carries no start,
+// so it is worked out as the reset time less five hours (UsageReckoning.Window, which the reckoning already uses for the
+// same start): the window runs five hours from the request that opened it. That start is not measured; it is the
+// window's length taken back from the reset the server names. It is when THIS window began, which can be later than the
+// last window's reset when nothing ran in between (a request opens a window, see WHEN IT READS). Beside the percent it gives the pace at a glance: 54% two hours into five is fine, 54% half an hour in is not. Under an hour
+// the age is whole minutes ("27m ago"), from an hour on it is hours to one decimal, rounded down so a window never reads
+// "5.0h ago" before it has reset. The App works the line out again once a minute, so the age keeps moving between
+// readings. A refused window says the same ("reset 14:10, 2.3h ago · limit until 19:10"); a window past its reset says
+// neither, as before.
+//
 // THE LINE'S COLOUR (Level, task a80cf9fd, option A of its mockup). Only the five-hour figure ("5h 72%") is coloured,
 // and bold: true yellow from 70%, red from 85%, the faint ink below. Petre: "yellow at 70 and red at 85", "yellow and
 // red bold". The levels go by the PERCENT SHOWN, not the raw fraction, so 69.6% (shown as 70%) is yellow and the colour
@@ -74,12 +85,12 @@ public enum UsageLevel
 
 /// <summary>
 /// The bar's usage line. The left side is <see cref="Figure"/> ("5h 72%", the part that is coloured) followed by
-/// <see cref="Rest"/> (" · resets 16:10"); <see cref="Right"/> is the week ("week 7%"). A record, so two lines with the
+/// <see cref="Rest"/> (" · reset 11:10, 27m ago · resets 16:10"); <see cref="Right"/> is the week ("week 7%"). A record, so two lines with the
 /// same words and level are equal and the App repaints only when one of them changes.
 /// </summary>
 public sealed record UsageLine(string Figure, string Rest, string Right, string Tip, UsageLevel Level)
 {
-    /// <summary>The whole left side as shown: "5h 72% · resets 16:10".</summary>
+    /// <summary>The whole left side as shown: "5h 72% · reset 11:10, 27m ago · resets 16:10".</summary>
     public string Left => Figure + Rest;
 }
 
@@ -198,7 +209,7 @@ public static class UsageMeter
     public const int NearFrom = 85;
 
     /// <summary>
-    /// The bar's usage line: the five-hour window on the left ("5h 44%" and " · resets 16:10"), the week on the right
+    /// The bar's usage line: the five-hour window on the left ("5h 44%" and " · reset 11:10, 27m ago · resets 16:10"), the week on the right
     /// ("week 7%"), the tooltip that says both in full, and how loud the five-hour figure is. None while nothing was
     /// ever read.
     /// </summary>
@@ -208,10 +219,15 @@ public static class UsageMeter
         // A window past its reset shows 0%, so it counts as nothing used for the colour as well.
         var shown = reading.FiveHour is { } five && !five.ResetBy(now) ? Maybe<UsageWindow>.From(five) : Maybe<UsageWindow>.None;
         var figure = reading.FiveHour is null ? "" : $"5h {shown.Map(w => w.Percent).GetValueOrDefault(0)}%";
-        var rest = shown.Map(w => $" · {(w.Allows ? "resets" : "limit until")} {Clock(w.ResetsAt, zone)}").GetValueOrDefault("");
+        // " · reset 14:10, 2.3h ago · resets 19:10": when the window began and how long ago (WHEN THE WINDOW BEGAN), then
+        // when it ends.
+        var rest = shown.Map(w => $" · reset {Clock(StartOf(w), zone)}, {Since(now - StartOf(w))} ago"
+            + $" · {(w.Allows ? "resets" : "limit until")} {Clock(w.ResetsAt, zone)}").GetValueOrDefault("");
         var right = reading.SevenDay is { } week ? week.ResetBy(now) ? "week 0%" : $"week {week.Percent}%{(week.Allows ? "" : " · limit")}" : "";
         var tip = $"Claude usage on this account, read at {Clock(reading.ReadAt, zone)}. It counts every use of the account, "
-            + $"claude.ai and other computers included.\nFive-hour window: {Describe(reading.FiveHour, now, zone)}\nWeek: {Describe(reading.SevenDay, now, zone)}";
+            + $"claude.ai and other computers included.\nFive-hour window: {Describe(reading.FiveHour, now, zone)}"
+            + shown.Map(w => $" It began at {Clock(StartOf(w), zone)}, {Since(now - StartOf(w))} ago.").GetValueOrDefault("")
+            + $"\nWeek: {Describe(reading.SevenDay, now, zone)}";
         return new UsageLine(figure, rest, right, tip, LevelOf(shown.Map(w => w.Percent).GetValueOrDefault(0)));
     }
 
@@ -249,6 +265,19 @@ public static class UsageMeter
 
     static string Clock(DateTimeOffset at, TimeZoneInfo zone) =>
         TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// When a five-hour window began: its reset time less <see cref="UsageReckoning.Window"/>, the one place the five
+    /// hours are written down (see WHEN THE WINDOW BEGAN).
+    /// </summary>
+    public static DateTimeOffset StartOf(UsageWindow fiveHour) => fiveHour.ResetsAt - UsageReckoning.Window;
+
+    // How long since the window began, short: "27m" under an hour, "2.3h" from an hour on, rounded down (so never "5.0h"
+    // while the window is still open). A clock a little behind the server's could make it negative; that reads "0m".
+    static string Since(TimeSpan age) =>
+        age < TimeSpan.FromHours(1)
+            ? $"{(int)Math.Max(0, age.TotalMinutes)}m"
+            : (Math.Floor(age.TotalHours * 10) / 10).ToString("0.0", CultureInfo.InvariantCulture) + "h";
 
     static string Ago(TimeSpan age) =>
         age < TimeSpan.FromMinutes(1) ? "just now"
