@@ -739,7 +739,7 @@ public partial class TasksWindow : Window
     // The subtasks a page lists at its top (task f44b6ce4, PageSubtasks) come first, so a subtask renamed, moved on or
     // closed redraws it.
     static string SubtasksSignature(TaskRowView r) =>
-        string.Join('\u0004', r.PageSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}")) + "\u0005" +
+        string.Join('\u0004', r.PageSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}")) + "\u0005" +
         string.Join('\u0004', r.Subtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}{c.HasLine}{c.Closing}{c.TickTip}{c.Quadrant}" + (c.Row is { } open ? "{" + ListRowSignature(open) + "}" : "")));
 
     static string PlaceSignature(TaskPlaceChoice place) => $"{place.Workspace}{place.Name}{(place.Colour as SolidColorBrush)?.Color}";
@@ -2293,8 +2293,11 @@ public partial class TasksWindow : Window
           // the swap moves "Add subtask" beside them and must start the guard, or a click meant for it lands elsewhere. (On a
           // page the button is beside the docked box, task 625405cc, so there the guard is only a harmless extra.)
           + (row.OpensSession ? "opens" : "") + "/"
-          // A subtask open in place (task 0eb943d8) puts its whole thread inside this one.
-          + string.Join(',', row.Subtasks.Select(c => $"{c.Id}" + (c.Row is { } open ? "[" + ThreadLayoutKey(open) + "]" : ""))) + "/"
+          // A subtask open in place (task 0eb943d8) puts its whole thread inside this one. Not on the task's page, which
+          // draws no subtask thread (task f44b6ce4): there only the header's list of subtasks moves what is below it.
+          + (OnItsPage(row.Id)
+              ? string.Join(',', row.PageSubtasks.Select(c => c.Id))
+              : string.Join(',', row.Subtasks.Select(c => $"{c.Id}" + (c.Row is { } open ? "[" + ThreadLayoutKey(open) + "]" : "")))) + "/"
           // Task links: the link lines and an open picker sit above the comments, so each moves them.
           + string.Join(',', row.Links.Select(l => $"{l.Kind}{l.Id}")) + (linking is { } l && l.Task == row.Id ? $"picker{l.Duplicate}" : "")
           // The subtask box (task 0eb943d8) opens under the row of buttons, and Add subtask leaves the row meanwhile.

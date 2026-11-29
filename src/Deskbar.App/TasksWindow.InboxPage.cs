@@ -761,7 +761,8 @@ public partial class TasksWindow
         var parts = new DockPanel { LastChildFill = true };
         parts.Children.Add(arrow);
         parts.Children.Add(title);
-        var link = InboxButton(parts, sub.Title, () => OpenSubtaskPage(sub.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+        // Named "Subtask <title>", as the thread's subtask entries and lines are, so it reads the same to a screen reader.
+        var link = InboxButton(parts, $"Subtask {sub.Title}", () => OpenSubtaskPage(sub.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
         link.Tag = OpenSubtaskLinkTag;
         link.HorizontalAlignment = HorizontalAlignment.Stretch;
         link.HorizontalContentAlignment = HorizontalAlignment.Stretch;
