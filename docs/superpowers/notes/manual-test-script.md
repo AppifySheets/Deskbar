@@ -533,6 +533,11 @@ Manage ticked. Use a throwaway folder Claude Code already trusts, not a real rep
     Ask that session to join another task (`deskbar task join <id>`): the task Deskbar made for it disappears. Repeat
     with the made task renamed (or commented, flagged, moved, assigned to you, described) first: it stays, showing the
     session ended.
+83a. A background session Deskbar never heard from (task a1ebbf15). Exit Deskbar, then in a terminal in the throwaway
+    folder (one outside `%TEMP%`, which would count as a probe's) start `claude --bg "count to 600 slowly, one number every second"`. Start Deskbar again. Two minutes after
+    it starts, within 15 seconds more, a task named after the session appears with a live session, although its
+    SessionStart hook ran while Deskbar was closed. Repeat in a folder under `%TEMP%`: no task appears, even after ten
+    minutes. In `claude agents --json`, a background session with no `pid` that no task holds stays without a task.
 84. Note the task's session, then end it: `claude stop <short id>` (from `claude agents`). Nothing happens for two
     minutes (Ruling 18: VS Code might be bringing it back by itself); within 15 seconds after that the task's
     thread says "Resumed by Deskbar at HH:mm." and `claude agents` lists the session again with the SAME session id

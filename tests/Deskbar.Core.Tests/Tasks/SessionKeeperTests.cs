@@ -671,4 +671,28 @@ public class SessionKeeperTests
 
         Assert.Empty(Stops([recurring, open], [Background("s1")]));
     }
+
+    // Task a1ebbf15: which stranger may be made a task. A background session a process runs needs no word from its hooks;
+    // an interactive one does (Ruling 17, a `claude -p` run is listed as interactive); a background one listed with no
+    // process (finished, listed for days) does too; a throwaway never is, whatever was heard.
+    [Theory]
+    [InlineData(true, true, false, false, true)]    // running background job, unheard: adopted
+    [InlineData(true, false, false, false, false)]  // finished background job, unheard: not
+    [InlineData(true, false, true, false, true)]    // finished background job, heard from: adopted, as before
+    [InlineData(false, true, false, false, false)]  // interactive, unheard (maybe `claude -p`): not
+    [InlineData(false, true, true, false, true)]    // interactive, heard from: adopted, as before
+    [InlineData(true, true, false, true, false)]    // a probe in a throwaway folder: never
+    [InlineData(true, true, true, true, false)]     // ... even heard from
+    public void Adoptable_takes_running_background_sessions_without_the_hooks_word(bool background, bool process, bool heard, bool throwaway, bool adoptable) =>
+        Assert.Equal(adoptable, SessionKeeper.Adoptable(
+            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", background, false, "") { HasProcess = process }, heard, throwaway));
+
+    // A copy Deskbar's resume started is named after the message it was resumed with: unheard (a Deskbar restart in
+    // between), it is not adopted as a new task; heard from, it is, as before (it joins its task through its hooks first).
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void Adoptable_leaves_out_an_unheard_copy_named_after_a_Deskbar_prompt(bool heard, bool adoptable) =>
+        Assert.Equal(adoptable, SessionKeeper.Adoptable(
+            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", true, false, SessionKeeper.ResumeOpening), heard, false));
 }

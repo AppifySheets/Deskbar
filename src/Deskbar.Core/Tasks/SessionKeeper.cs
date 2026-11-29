@@ -76,6 +76,42 @@ namespace Deskbar.Core.Tasks;
 public static class SessionKeeper
 {
     /// <summary>
+    /// Whether a listed session no task knows may be made a task (the app's Adopt step, once it has been listed for
+    /// ClaudeSessions.AdoptAfter): not a throwaway, and either heard from as attended or a background session that a
+    /// process runs.
+    /// </summary>
+    // EVERY BACKGROUND CLAUDE GOES ON THE TASKS, WHOEVER STARTED IT (task a1ebbf15: "have deskbar pick up all background
+    // claude processes and put on the tasks, even if they were not started by deskbar").
+    //
+    // Before, only `heardAttended` counted (Ruling 17): the hooks' SessionStart or UserPromptSubmit since Deskbar started,
+    // kept in memory only (TaskService.HeardAttended). That ruling guards against `claude -p` runs, which `claude agents`
+    // listed as "interactive" (measured 2026-11-23), so the list alone would have adopted every scripted call. But it also
+    // left out every background session whose SessionStart Deskbar did not hear, and nothing asked again: measured
+    // 2026-11-29, session d60bfab8 "Deskbar: show usage limits", which the manager started while Deskbar was closed, ran
+    // for five hours after Deskbar came back and never got a task. A Deskbar update restarts the app on every merge, so any
+    // background session started by hand before one is in the same place.
+    //
+    // A BACKGROUND row cannot be a `claude -p` run: its kind is "background" only for a `claude --bg` job (a scripted run
+    // is "interactive", or not listed at all: a `claude -p --resume ... /compact` running on 2026-11-29 was not in the
+    // list). So a background row whose process runs (HasProcess, the row has a pid) is someone's background job and is
+    // adopted without the hooks' word. One with NO process is not: Claude Code goes on listing a finished background
+    // session for days (ClaudeAgent.HasProcess), and adopting those would raise old, finished work as new tasks, and the
+    // keeper would then resume them. An interactive row still needs the hooks' word, as before.
+    //
+    // A THROWAWAY (a session in the temp folder or a job's tmp folder, ThrowawayFolder; task 98a6378a) is never adopted,
+    // either way: probes are background sessions too. The manager never reaches here (ClaudeSessions.KeeperView).
+    //
+    // NOR, WITHOUT THE HOOKS' WORD, A SESSION NAMED AFTER ONE OF DESKBAR'S OWN PROMPTS (SessionBriefing.IsDeskbarPrompt;
+    // review of this change). Resuming a session that is still listed starts a COPY with a new id, named after the
+    // message it was resumed with, and that copy belongs to the task whose session was resumed, not to a new one. While
+    // Deskbar runs it hears the copy's hooks and the copy joins its task; across a Deskbar restart (every merge releases)
+    // those hooks went to nobody, and adopting the copy would raise a duplicate In progress task beside the real one.
+    // Such a session was started by Deskbar, so leaving it out is no loss for the rule above.
+    public static bool Adoptable(ClaudeAgent agent, bool heardAttended, bool throwaway) =>
+        !throwaway && (heardAttended
+            || agent is { Background: true, HasProcess: true } && !SessionBriefing.IsDeskbarPrompt(agent.Name));
+
+    /// <summary>
     /// The message a session whose last turn was cut off is resumed with, exactly (Global Constraints). It mirrors what
     /// Claude Code's own daemon sends a session it restarts after a crash (Task 1 note). Here in Core, not in the app's
     /// ClaudeSessions that sends it, so the prompt hook can tell it from Petre's own message (RepliedTasks, task 8bd18246).
