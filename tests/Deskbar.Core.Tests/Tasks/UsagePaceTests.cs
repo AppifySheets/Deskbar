@@ -275,11 +275,11 @@ public class UsagePaceTests
     // "usage pace" at 10% of a fresh window read as a bug; the pace was 1 because the window burned fast and three of
     // Petre's own sessions took that slot.
     [Fact]
-    public void A_queued_line_says_the_pace_and_how_many_run()
+    public void A_queued_line_says_the_pace()
     {
         var pace = UsagePace.Target(Input(Read(20), Reckoned(null, 5)));
 
-        Assert.Equal("pace 3 of 5, 4 running", UsagePace.QueuedReason(pace, 4, Maybe.From(Reset), Zone));
+        Assert.Equal("usage pace 3 of 5", UsagePace.QueuedReason(pace, Maybe.From(Reset), Zone));
     }
 
     [Fact]
@@ -289,8 +289,8 @@ public class UsagePaceTests
 
         Assert.Equal(PaceMode.Reserve, reserve.Mode);
         // The reset is 14:00 UTC, 18:00 in the test's zone.
-        Assert.Equal("usage reserve until the 18:00 reset", UsagePace.QueuedReason(reserve, 2, Maybe.From(Reset), Zone));
-        Assert.Equal("usage reserve", UsagePace.QueuedReason(reserve, 2, Maybe<DateTimeOffset>.None, Zone));
+        Assert.Equal("usage reserve until the 18:00 reset", UsagePace.QueuedReason(reserve, Maybe.From(Reset), Zone));
+        Assert.Equal("usage reserve", UsagePace.QueuedReason(reserve, Maybe<DateTimeOffset>.None, Zone));
     }
 
     [Fact]
@@ -300,7 +300,7 @@ public class UsagePaceTests
 
         Assert.Equal(PaceMode.WeekReserve, week.Mode);
         // Friday 22:00 UTC is Saturday 02:00 in the test's zone.
-        Assert.Equal("week reserve until Sat 02:00", UsagePace.QueuedReason(week, 0, Maybe.From(WeekReset), Zone));
+        Assert.Equal("week reserve until Sat 02:00", UsagePace.QueuedReason(week, Maybe.From(WeekReset), Zone));
     }
 
     [Fact]
@@ -308,7 +308,7 @@ public class UsagePaceTests
     {
         var held = UsagePace.Target(Input(Read(20), Reckoned(null, 5), hold: Maybe.From("the usage alarm holds Deskbar's own work (fast-burn)")));
 
-        Assert.Equal("usage held until 14:41", UsagePace.QueuedReason(held, 3, Maybe.From(T0.AddMinutes(41)), Zone));
+        Assert.Equal("usage held until 14:41", UsagePace.QueuedReason(held, Maybe.From(T0.AddMinutes(41)), Zone));
     }
 
     static (int, PaceMode) Shape(PaceDecision decision) => (decision.Pace, decision.Mode);

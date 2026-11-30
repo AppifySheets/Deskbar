@@ -1658,18 +1658,18 @@ public class ClaudeSessionsTests
     }
 
     // TASK baf83d68, 2026-11-30: the same race without a usage limit. Every claude process was killed at 23:15 the night
-    // before, Deskbar was off from 02:29 and came back at 09:54. Claude Code still listed the killed sessions, with no
-    // process; seventeen seconds into the run the stalled rule found their tasks quiet for seven hours and, the pace
-    // holding the slots, handed three of them to Petre under "Went quiet". Two minutes later the keeper queued their
-    // resumes, too late. A session the keeper will wake is owed that wake while its Settle runs: no ask, no hand-back.
+    // before, Deskbar was off from 02:29 and came back at 09:54. The killed sessions were no longer listed and the run
+    // before had already marked them ended, so the first poll brought no news to restart their tasks' quiet clocks:
+    // seventeen seconds into the run the stalled rule found them quiet for seven hours and, the pace holding the slots,
+    // handed three of them to Petre under "Went quiet". Two minutes later the keeper queued their resumes, too late. A
+    // session the keeper will wake is owed that wake while its Settle runs: no ask, no hand-back.
     [Fact]
-    public void A_killed_session_listed_without_a_process_when_Deskbar_starts_is_left_to_the_keeper_not_asked()
+    public void A_killed_session_ended_before_Deskbar_starts_is_left_to_the_keeper_not_asked()
     {
         using var rig = new Rig();
-        var (taskId, sessionId) = rig.Running("killed mid-turn");
-        // Listed with no pid, as the daemon lists an ended background session, and cut off mid-turn by the kill.
-        rig.Cli.Listed[0] = rig.Cli.Listed[0] with { Process = false };
-        rig.WriteTranscript(sessionId, @"E:\repos\Work", cutOff: true);
+        // Cut off mid-turn by the kill, unlisted, and marked ended by the run before.
+        var (taskId, sessionId) = rig.Dead("killed mid-turn", cutOff: true);
+        rig.Tasks.SessionEnded(sessionId);
         rig.Run(TimeSpan.FromHours(7));
         var asked = new List<Guid>();
         using var asking = rig.Tasks.StalledNudges.Subscribe(asked.Add);

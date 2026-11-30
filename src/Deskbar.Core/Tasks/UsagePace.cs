@@ -249,18 +249,20 @@ public static class UsagePace
     ///   * Reserve: "usage reserve until the 14:50 reset", the five-hour window's reset; no percentage, since the reserve
     ///     starts below 85% while keep-warm's set-aside is counted, and "past 85%" at 83% would read as a wrong sum.
     ///   * WeekReserve: "week reserve until Fri 03:00".
-    ///   * Even and WeekLine: "pace 1 of 6, 3 running", the slots the window affords and how many task sessions take them
-    ///     now (Petre's own included: they are never held, but they do fill the slots). Nothing gives a time here: the
-    ///     task goes when one of them ends or the burn slows enough for the pace to rise.
+    ///   * Even and WeekLine: "usage pace 1 of 6", the slots the window affords for Deskbar's own work. Nothing gives a time
+    ///     here: the task goes when a running session ends or the burn slows enough for the pace to rise. How many run
+    ///     now (Petre's own included: they are never held, but they fill the slots) is on the Inbox's Claude card, "3 / 1",
+    ///     NOT in the line: the line is stored on every waiting task, and a count that moves with every turn anywhere
+    ///     would rewrite them all (a save, a pulse and an UpdatedAt bump each) several times a minute for hours (review
+    ///     of the branch). The pace itself moves seldom (UsagePace.Next lets it rise one a minute at most).
     ///
     /// The status line is meant to stay short (about 60 characters), so the words are terse; the bar's tooltip and
     /// `deskbar.cmd usage` carry the full reason (Summary, WithPace).
     /// </summary>
     /// <param name="decision">The pace now.</param>
-    /// <param name="running">Task sessions running now, as the cap counts them (ClaudeRunning).</param>
     /// <param name="until">When the hold, the reserve or the week reserve ends, when known; ignored by the pace's words.</param>
     /// <param name="zone">The zone the times are shown in (Petre's local).</param>
-    public static string QueuedReason(PaceDecision decision, int running, Maybe<DateTimeOffset> until, TimeZoneInfo zone)
+    public static string QueuedReason(PaceDecision decision, Maybe<DateTimeOffset> until, TimeZoneInfo zone)
     {
         string At(string format) => until.Map(at => " " + string.Format(CultureInfo.InvariantCulture, format,
             TimeZoneInfo.ConvertTime(at, zone).ToString(decision.Mode == PaceMode.WeekReserve ? "ddd HH:mm" : "HH:mm", CultureInfo.InvariantCulture)))
@@ -270,7 +272,7 @@ public static class UsagePace
             PaceMode.Held => "usage held" + At("until {0}"),
             PaceMode.Reserve => "usage reserve" + At("until the {0} reset"),
             PaceMode.WeekReserve => "week reserve" + At("until {0}"),
-            _ => Inv($"pace {decision.Pace} of {decision.Max}, {running} running"),
+            _ => Inv($"usage pace {decision.Pace} of {decision.Max}"),
         };
     }
 
