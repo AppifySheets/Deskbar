@@ -1713,6 +1713,13 @@ AS3b. Make a start fail (a workspace whose one folder is untrusted): Enter still
 AS3c. Two notes added with Enter in a row: two task windows, the second a little down and right of the first. With two
      folders, pick one from the list: the task window opens after the pick, and the keyboard goes back to the window
      you were typing in. Esc on the list opens no window.
+AS3d. (Window for a started task, Inbox view.) Open the tasks panel's Filter sheet: "Window for a started task" sits
+     right after "Open in windows" and is ticked. Untick it. Add a note in the bar's box with Enter, Enter: no task
+     window opens, and the tasks panel comes forward on the new task's page, with Claude's messages coming in. No
+     "Claude started" card shows. Do the same from the panel's own add box and with the play button: the same. Tick
+     "Open in windows" as well: a started task still opens no window (the two boxes do not depend on each other). Close
+     and reopen the panel, then restart Deskbar: the box is still unticked. Tick it again: Enter, Enter opens the task
+     window as in AS1.
 AS4. In a workspace whose tasks know several folders (or none), the button adds the note and opens the folder pick
      list at the pointer, as "Start Claude on this" does. Esc on the list leaves a plain note.
 AS5a. (Task 3a872301.) Type `/` in the bar's box on a workspace whose tasks know this repo. A list opens under the box
