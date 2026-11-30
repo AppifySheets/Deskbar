@@ -101,7 +101,32 @@ public sealed class CommentWakerTests : IDisposable
         pending: pendingComments);
 
     // The queue's file (Deskbar task 42d9a932, PendingComments): what a restart must not lose.
-    PendingComments pendingComments => new(Path.Combine(folder, PendingComments.FileName));
+    // One instance, shared by every waker a test builds, as the app has one per run.
+    PendingComments pendingComments => queueFile ??= new(Path.Combine(folder, PendingComments.FileName));
+    PendingComments? queueFile;
+
+    // Review of the branch: a manager's comment held for a slot under the pace lives in memory, so its entry stays in the
+    // queue's file while it is held, and a restart sends it again once a slot is free, without a second "has not reached
+    // the session yet" line in the thread.
+    [Fact]
+    public void A_comment_held_for_a_slot_survives_a_restart_and_says_so_once()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        atCap = true;
+        var waker = Waker();
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "PR 653 conflicts with main; rebase it.");
+        Assert.Empty(resumed);
+        Assert.Single(pendingComments.Read());
+        waker.Dispose();
+
+        atCap = false;
+        using var restarted = Waker();
+
+        Assert.Contains("PR 653 conflicts", Assert.Single(resumed).Message);
+        Assert.Empty(pendingComments.Read());
+        Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.Markdown.Contains("has not reached the session yet"));
+    }
 
     // Tasks Petre held by hand (`task hold`, task baf83d68); the waker's endHold takes one out.
     readonly HashSet<Guid> heldByHand = [];
@@ -256,7 +281,7 @@ public sealed class CommentWakerTests : IDisposable
 
     // Deskbar task 42d9a932: a restart (a release's update) while comments wait their turn used to drop them, the user's
     // and the manager's alike. They are kept in the queue's file and go at the next start, the one whose resume the
-    // restart cut off as well; once delivered, the file is empty.
+    // restart cut off as well (at least once, see Finished); once delivered, the file is empty.
     [Fact]
     public void Comments_still_queued_when_Deskbar_closes_go_at_the_next_start()
     {
@@ -280,8 +305,9 @@ public sealed class CommentWakerTests : IDisposable
             using var restarted = Waker();
             Assert.True(home.RunUntil(() => resumed.Count == 3, TimeSpan.FromSeconds(10)));
 
-            Assert.Equal(["aaaaaaaa-1", "aaaaaaaa-1", "bbbbbbbb-2"], resumed.Select(r => r.Session));
-            Assert.Contains("audit again", resumed[2].Message);
+            // At the start the user's own goes first, then the manager's whose resume the restart cut off.
+            Assert.Equal(["aaaaaaaa-1", "bbbbbbbb-2", "aaaaaaaa-1"], resumed.Select(r => r.Session));
+            Assert.Contains("audit again", resumed[1].Message);
             Assert.Empty(pendingComments.Read());
         }
         finally

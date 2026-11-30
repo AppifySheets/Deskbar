@@ -34,16 +34,16 @@ namespace Deskbar.App;
 // task bb52a87a): it used to send its task straight back to Petre instead, unasked, and that is how 30 tasks with merged
 // pull requests ended up under "Went quiet" on 2026-11-30. Which tasks have a message held is reported to TaskService
 // (WaitingForSlot) on every change, so the stall rule takes them for waiting their turn rather than quiet, and the panel
-// shows them under "Waiting for a slot". Held messages live in memory only; closing Deskbar drops them, and the stall
-// rule's ask then comes again from the board.
+// shows them under "Waiting for a slot". Held messages live in memory; closing Deskbar drops them, except a held comment,
+// which the next start sends again (below). The stall rule's ask then comes again from the board.
 // A held manager's comment says so in the thread once (SaysHeld, HeldLine, task de3fbdb6), so it never looks delivered. The
 // manager's comment that relays the user's own words ("The user says:", ManagerSession.RelaysUser) is not held at all.
 //
 // ONE AT A TIME, THE USER'S OWN FIRST, AND KEPT ACROSS A RESTART (Deskbar task 42d9a932). Deliveries go one after another,
 // but the next one is picked when its turn comes: the user's own act ahead of everything else (Queue, Next). A comment,
-// the user's or the manager's, is written to comment-queue.json as it joins the queue and taken out when its turn is over
-// (PendingComments), and a start queues again whatever the last run left there (Replay). Deskbar's own messages are not
-// written down: their senders send them again, or they are not worth a wake that late.
+// the user's or the manager's, is written to comment-queue.json as it joins the queue and taken out once it has gone or
+// given up (PendingComments, Park, Finished), and a start queues again whatever the last run left there (Replay).
+// Deskbar's own messages are not written down: their senders send them again, or they are not worth a wake that late.
 //
 // A plain note (no session ever) is skipped without a word: Petre commenting on his own note is not asking Claude.
 // The message is SessionBriefing.Commented, with pasted pictures' paths made absolute (TaskService.ExpandImages).
@@ -273,10 +273,13 @@ sealed class CommentWaker : IDisposable
                         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} was not delivered: {e.Message} at {TopOf(e)}");
                         return Observable.Empty<System.Reactive.Unit>();
                     })
-                    // Its turn is over, whatever came of it: the comment leaves the queue's file (PendingComments). On
-                    // completion only, after the Catch, never on disposal: Deskbar closing mid-delivery (a resume under
-                    // way, "Deskbar closed before the session was resumed") leaves it there to go again at the next start.
-                    .Do(_ => { }, () => delivery.CommentId.Tap(commentId => this.pending?.Remove(commentId)))))
+                    // Its turn is over: the comment leaves the queue's file (PendingComments), unless the turn parked it
+                    // in memory to go later (Finished). On completion only, after the Catch, never on disposal: Deskbar
+                    // closing mid-delivery (a resume under way, "Deskbar closed before the session was resumed") leaves it
+                    // there to go again at the next start. AT LEAST ONCE, on purpose: that resume may already have
+                    // launched `claude` with the comment, and then the session reads it twice, which costs far less than
+                    // the comment the restart of 2026-11-30 dropped.
+                    .Do(_ => { }, () => delivery.CommentId.Tap(Finished))))
             .Concat()
             .Subscribe(_ => { }, error => trace?.Invoke($"comment waker: stopped by {error.Message}"));
         Replay();
@@ -292,17 +295,41 @@ sealed class CommentWaker : IDisposable
 
     void Queue(Delivery delivery)
     {
+        // Written down as it joins, so a restart before its turn does not lose it (PendingComments). Before it is queued,
+        // so its turn cannot be over (and its entry removed) before the entry exists. A comment queued again after a
+        // restart, or released from a hold, is already there, and keeps the moment it first joined (At), so it cannot
+        // outlive KeptFor by being carried from start to start.
+        if (delivery.CommentId.TryGetValue(out var commentId))
+            pending?.Add(new PendingComments.Entry(delivery.TaskId, commentId, delivery.At.GetValueOrDefault(DateTimeOffset.UtcNow)));
         lock (queueGate)
         {
             if (delivery.ByUser) queuedByUser = queuedByUser.Enqueue(delivery);
             else queuedRest = queuedRest.Enqueue(delivery);
         }
-        // Written down as it joins, so a restart before its turn does not lose it (PendingComments). A comment queued again
-        // after a restart is already there, and keeps the moment it first joined (At), so it cannot outlive KeptFor by
-        // being carried from start to start.
-        if (delivery.CommentId.TryGetValue(out var commentId))
-            pending?.Add(new PendingComments.Entry(delivery.TaskId, commentId, delivery.At.GetValueOrDefault(DateTimeOffset.UtcNow)));
     }
+
+    // COMMENTS PARKED IN MEMORY KEEP THEIR ENTRY (review of the branch). A turn can end with the comment still waiting
+    // here rather than delivered: held for a slot under the pace (Hold), or a typed skill waiting for its session to go
+    // idle (WaitTyped). Both lists live in memory, so their entry in the queue's file stays until the comment really goes
+    // (its later turn, from Released or TypedDue, ends without parking it) or gives up (WaitTyped, TypedDue). Park marks
+    // it during the turn; Finished, at the turn's end, keeps or removes the entry. Under `queueGate`.
+    ImmutableHashSet<Guid> parked = ImmutableHashSet<Guid>.Empty;
+
+    void Park(Delivery delivery) => delivery.CommentId.Tap(commentId => { lock (queueGate) parked = parked.Add(commentId); });
+
+    void Finished(Guid commentId)
+    {
+        bool kept;
+        lock (queueGate)
+        {
+            kept = parked.Contains(commentId);
+            parked = parked.Remove(commentId);
+        }
+        if (!kept) pending?.Remove(commentId);
+    }
+
+    // A parked comment that gave up for good leaves the file.
+    void GaveUp(Delivery delivery) => delivery.CommentId.Tap(commentId => pending?.Remove(commentId));
 
     // The delivery whose turn it is: the oldest of the user's own, else the oldest of the rest. None only if the queues are
     // empty, which one turn per arrival never leaves them at a turn.
@@ -326,27 +353,38 @@ sealed class CommentWaker : IDisposable
     readonly PendingComments? pending;
     readonly System.Reactive.Subjects.Subject<Delivery> replayed = new();
 
-    // At the start, every comment the last run queued and never finished with goes into the queue again, in the order they
-    // were posted: the user's comment as his, the manager's as the manager's, worded as a fresh delivery would be. Dropped,
+    // At the start, every comment the last run queued and never finished with goes into the queue again, the user's own
+    // first and each oldest first (the first one queued takes the first turn at once, before the rest are queued, so the
+    // order is set here as well as by Next): the user's comment as his, the manager's as the manager's, worded as a fresh
+    // delivery would be. It says nothing in the thread a second time: a held comment's line (SaysHeld) and a typed one's
+    // (TypedSince, set to when it first joined) were written by the run that queued it. Dropped,
     // with a trace line, are one older than PendingComments.KeptFor, one whose task is gone or closed, and one whose comment
     // was deleted. Its turn comes once the first list of sessions is read (AtHome's `live.Take(1)`), as for any comment.
     void Replay()
     {
         if (pending is null) return;
         var now = DateTimeOffset.UtcNow;
-        pending.Read().OrderBy(entry => entry.At).ToList().ForEach(entry =>
+        var found = pending.Read()
+            .Select(entry => (Entry: entry, Comment: tasks.Board.Tasks.FirstOrDefault(t => t.Id == entry.TaskId && t.IsOpen)?.Comments
+                .FirstOrDefault(c => c.Id == entry.CommentId)))
+            .ToList();
+        var dropped = found.Where(f => f.Comment is null || now - f.Entry.At > PendingComments.KeptFor).ToList();
+        dropped.ForEach(f =>
         {
-            var comment = tasks.Board.Tasks.FirstOrDefault(t => t.Id == entry.TaskId && t.IsOpen)?.Comments.FirstOrDefault(c => c.Id == entry.CommentId);
-            if (comment is null || now - entry.At > PendingComments.KeptFor)
-            {
-                trace?.Invoke($"comment waker: a comment on {entry.TaskId} queued before the restart is not sent again, "
-                    + (comment is null ? "its task or comment is gone" : "it is more than a day old"));
-                pending.Remove(entry.CommentId);
-                return;
-            }
-            trace?.Invoke($"comment waker: a comment on {entry.TaskId} queued before the restart goes again");
-            replayed.OnNext(CommentDelivery(entry.TaskId, comment) with { At = entry.At });
+            trace?.Invoke($"comment waker: a comment on {f.Entry.TaskId} queued before the restart is not sent again, "
+                + (f.Comment is null ? "its task or comment is gone" : "it is more than a day old"));
+            pending.Remove(f.Entry.CommentId);
         });
+        found.Except(dropped)
+            .OrderBy(f => f.Comment!.ByManager)
+            .ThenBy(f => f.Entry.At)
+            .Select(f => CommentDelivery(f.Entry.TaskId, f.Comment!) with { At = f.Entry.At, SaysHeld = false, TypedSince = f.Entry.At })
+            .ToList()
+            .ForEach(delivery =>
+            {
+                trace?.Invoke($"comment waker: a comment on {delivery.TaskId} queued before the restart goes again");
+                replayed.OnNext(delivery);
+            });
     }
 
     // A comment of the user's or the manager's as a delivery (TaskService.Commented, or Replay after a restart).
@@ -777,12 +815,15 @@ sealed class CommentWaker : IDisposable
         // Said in the thread the first time it is held (task de3fbdb6): the manager's comment held at 21:26 on 2026-11-29
         // showed in the thread like any delivered comment, so the user took it as sent and asked why it woke nothing.
         // Only for SaysHeld (the manager's comment), and not when a released message is held again in its old place
-        // (HeldAs already set). The words promise nothing: held messages live in memory, and a restart drops them.
+        // (HeldAs already set). The words promise no more than that: a restart drops a held nudge, though a held comment is
+        // sent again (Replay).
         // HELD FIRST, SAID AFTER (task 80d999cf). On 2026-11-30 the note went into the thread, then the board's redraw for it
         // threw (the delivery ran off the UI thread, see AtHome) before the message was held: the thread said "waits for a
         // free slot" while nothing waited, and the manager's comments on six tasks were never delivered.
         held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
         ReportHeld();
+        // Its entry in the queue's file stays while it is held (Park, Finished).
+        Park(delivery);
         if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
     }
@@ -928,6 +969,7 @@ sealed class CommentWaker : IDisposable
         if (DateTimeOffset.UtcNow - since >= TypedFor || delivery.TypedTries >= TypedMaxTries)
         {
             tasks.Note(delivery.TaskId, TypedGaveUpLine);
+            GaveUp(delivery);
             return;
         }
         // Said in the thread the first time it waits (review of the branch): a comment that used to reach a busy session
@@ -935,6 +977,8 @@ sealed class CommentWaker : IDisposable
         if (delivery.TypedSince is null) tasks.Note(delivery.TaskId, TypedWaitsLine);
         // Two typed comments on one task both wait, and go back into the queue in the order they came.
         typedWaits = typedWaits.Add(delivery with { TypedSince = since });
+        // Its entry in the queue's file stays while it waits (Park, Finished).
+        Park(delivery);
         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} is a typed skill and waits for its session to be idle");
     }
 
@@ -957,7 +1001,11 @@ sealed class CommentWaker : IDisposable
         var now = DateTimeOffset.UtcNow;
         typedWaits = typedWaits.Where(d => tasks.Board.Tasks.Any(t => t.Id == d.TaskId && t.IsOpen)).ToImmutableList();
         var expired = typedWaits.Where(d => now - (d.TypedSince ?? now) >= TypedFor).ToList();
-        expired.ForEach(d => tasks.Note(d.TaskId, TypedGaveUpLine));
+        expired.ForEach(d =>
+        {
+            tasks.Note(d.TaskId, TypedGaveUpLine);
+            GaveUp(d);
+        });
         typedWaits = typedWaits.RemoveRange(expired);
         bool Free(Guid taskId) =>
             tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
