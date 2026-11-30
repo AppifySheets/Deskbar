@@ -286,7 +286,13 @@ sealed class CommentWaker : IDisposable
                     // the comment the restart of 2026-11-30 dropped.
                     .Do(_ => { }, () => delivery.CommentId.Tap(Finished)))))
             .Concat()
-            .Subscribe(_ => { }, error => trace?.Invoke($"comment waker: stopped by {error.Message}"));
+            .Subscribe(_ => { }, error =>
+            {
+                // A stopped waker delivers nothing more, and what it had queued stays queued (review of task baf83d68's
+                // Queued): it reports no queue from now on, so `--anyway` does not count one that is no longer moving.
+                stopped = true;
+                trace?.Invoke($"comment waker: stopped by {error.Message}");
+            });
         Replay();
     }
 
@@ -361,6 +367,9 @@ sealed class CommentWaker : IDisposable
     // one by one, each cold session compacted first, and the board could not say so; the reply of `--anyway` now can.
     int underWay;
 
+    // Set once the waker has stopped on an error (the Subscribe above); Queued is then zero.
+    volatile bool stopped;
+
     // One turn that has a delivery, counted as under way until it completes, fails or is disposed.
     IObservable<T> Turn<T>(IObservable<T> turn) => Observable.Defer(() =>
     {
@@ -376,6 +385,7 @@ sealed class CommentWaker : IDisposable
     {
         get
         {
+            if (stopped) return 0;
             lock (queueGate) return queuedByUser.Count() + Volatile.Read(ref underWay);
         }
     }

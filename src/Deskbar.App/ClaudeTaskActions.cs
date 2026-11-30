@@ -1364,9 +1364,15 @@ public static class StartedAnywaySaid
 
     // Measured 2026-11-30 (trace, 20:09 to 20:15 local): a warm session takes a few seconds, and a cold one about 40
     // seconds, most of it the compaction Deskbar runs before resuming a long conversation.
-    public static string AskedToCarryOn(int ahead) => ahead == 0
-        ? "Its session is asked to carry on and is being brought up now."
-        : $"Its session is asked to carry on and comes up in turn: Deskbar brings sessions up one at a time, and {ahead} "
-          + $"{(ahead == 1 ? "is" : "are")} ahead of it. Each takes a few seconds, or about 40 seconds when its conversation "
-          + "is compacted first. Until then the board still shows the session ended.";
+    //
+    // Review of this change: it promises no more than is known when the reply is written. The request may still find no
+    // session to resume (the thread then says so), or land in the inbox of a terminal or VS Code session, and a session
+    // alive but idle shows idle on the board, not ended. So: asked, how many are ahead, and where a failure shows.
+    public static string AskedToCarryOn(int ahead) =>
+        (ahead == 0
+            ? "Its session is asked to carry on; nothing is ahead of it."
+            : $"Its session is asked to carry on and waits its turn: Deskbar brings sessions up one at a time, and {ahead} "
+              + $"{(ahead == 1 ? "is" : "are")} ahead of it. Each takes a few seconds, or about 40 seconds when its conversation "
+              + "is compacted first, and until then the board may still show the session ended.")
+        + " If no session can be reached, the task's thread says so.";
 }
