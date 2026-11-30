@@ -1546,9 +1546,11 @@ public sealed partial class ClaudeSessions : IDisposable
         RefuteLiftWakes();
         SessionKeeper.Plan(tasks.Board, keeperView, ledger,
                 resuming ? Resumable : _ => true,
-                // Whether a turn was cut off is read when the resume is ISSUED, off the UI thread (Issue), not here: a
-                // transcript can run to tens of MB and this runs on every poll for every session waiting in the queue.
-                _ => false,
+                // Task 5c939199: the keeper resumes only a session whose last turn was cut off (or stopped on a usage limit).
+                // Read here from the transcript's TAIL, cached until the file changes (LastTurnCutOff), as LimitError is.
+                // The continue message itself is still decided on the whole file when the resume is ISSUED, off the UI
+                // thread (Issue): a transcript can run to tens of MB and this runs on every poll.
+                resuming ? LastTurnCutOff : _ => true,
                 scheduler.Now,
                 // Ruling 18: no step for a session missing less than SessionKeeper.Settle.
                 AbsentSince,
@@ -2922,6 +2924,10 @@ public sealed partial class ClaudeSessions : IDisposable
 
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, Maybe<TurnError> Error)> turnErrors = new();
 
+    // LastTurnCutOff's answers per transcript (task 5c939199): whether the tail reads as cut off, and the last turn's id for
+    // the Stop button's check, until the file's length or write time changes.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, bool CutOff, Maybe<string> Turn)> cutOffs = new();
+
     public Maybe<TurnError> LastTurnError(TaskSession session)
     {
         try
@@ -2940,6 +2946,36 @@ public sealed partial class ClaudeSessions : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return Maybe<TurnError>.None;
+        }
+    }
+
+    // TASK 5c939199: whether the session's last turn was cut off (killed mid-work), for the keeper's Plan, which resumes only
+    // such a session. Read from the transcript's tail and cached until the file changes, as LastTurnError is, so a poll reads
+    // no file twice. A turn Petre stopped with the Stop button counts as finished (StoppedTurns, task e58a63c4), checked
+    // against the cached last turn's id on every call, since a stop changes the board, not the file. Two safe-side answers:
+    // a tail with no whole user or assistant entry in a file longer than the tail (one entry over TailBytes, a huge tool
+    // result) is taken as cut off, so a killed session is not left ended for want of a read; and an unreadable or missing
+    // transcript is not cut off, since there is nothing to continue.
+    bool LastTurnCutOff(TaskSession session)
+    {
+        try
+        {
+            if (TranscriptOf(session).GetValueOrDefault() is not { } path) return false;
+            // Length and write time BEFORE the content, as in LastTurnError (an append between the reads is read next time).
+            var file = new FileInfo(path);
+            var (length, written) = (file.Length, file.LastWriteTimeUtc);
+            if (!cutOffs.TryGetValue(path, out var known) || known.Length != length || known.Written != written)
+            {
+                var tail = Tail(path);
+                var turn = ClaudeTranscript.LastTurnId(tail);
+                known = (length, written, ClaudeTranscript.WasCutOff(tail) || (turn.HasNoValue && length > TailBytes), turn);
+                cutOffs[path] = known;
+            }
+            return known.CutOff && !known.Turn.Map(id => StoppedTurns().Contains(id)).GetValueOrDefault(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

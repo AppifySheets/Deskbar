@@ -184,8 +184,9 @@ public class ClaudeSessionsTests
         public TimeSpan Since(Call call) => TimeSpan.FromMilliseconds(Math.Round((call.At - T0).TotalMilliseconds));
 
         // A task whose session `claude agents` does not list: dead, with a transcript on disk (unless told otherwise).
-        // A second passes on the clock, so tasks made one after another have different times.
-        public (Guid TaskId, string SessionId) Dead(string title, string folder = @"E:\repos\Work", bool cutOff = false, bool transcript = true)
+        // A second passes on the clock, so tasks made one after another have different times. Cut off by default: since
+        // task 5c939199 the keeper resumes only a session killed mid-turn, and a finished one (cutOff: false) stays ended.
+        public (Guid TaskId, string SessionId) Dead(string title, string folder = @"E:\repos\Work", bool cutOff = true, bool transcript = true)
         {
             var id = Guid.NewGuid().ToString();
             var task = Tasks.Create(title, Maybe<Guid>.None, Tasks.NewSession(id, folder)).Value;
@@ -442,10 +443,11 @@ public class ClaudeSessionsTests
         Assert.Equal(there.SessionId, Assert.Single(rig.Cli.Resumes).Arguments[2]);
     }
 
-    // The continue message goes only to a session whose last turn was cut off; the arguments are exact, and the resume
-    // runs in the session's own folder (transcripts are filed per folder). Each resume says so in its task's thread.
+    // The keeper resumes only a session whose last turn was cut off, with the continue message; one that finished its turn
+    // stays ended (task 5c939199). The arguments are exact, and the resume runs in the session's own folder (transcripts are
+    // filed per folder). The resume says so in its task's thread.
     [Fact]
-    public void A_resume_passes_the_continue_message_only_for_a_cut_off_turn()
+    public void Only_a_cut_off_turn_is_resumed_and_with_the_continue_message()
     {
         using var rig = new Rig();
         var cut = rig.Dead("Cut off", folder: @"E:\repos\Cut", cutOff: true);
@@ -458,17 +460,16 @@ public class ClaudeSessionsTests
         // B1 of the limit-resume fix: the message ends naming its task by the full id.
         Assert.Equal(["--bg", "--resume", cut.SessionId, ContinueText + "\nYour Deskbar task is " + cut.TaskId + "."], byId[cut.SessionId].Arguments);
         Assert.Equal(@"E:\repos\Cut", byId[cut.SessionId].Folder);
-        Assert.Equal(["--bg", "--resume", done.SessionId], byId[done.SessionId].Arguments);
-        Assert.Equal(@"E:\repos\Done", byId[done.SessionId].Folder);
+        Assert.False(byId.ContainsKey(done.SessionId));
 
         Assert.Contains(rig.Task(cut.TaskId).Comments, c => c.ByDeskbar
             && c.Markdown == "Resumed. Its last turn was cut off, so it was told to continue.");
-        Assert.Contains(rig.Task(done.TaskId).Comments, c => c.ByDeskbar
-            && c.Markdown == "Resumed.");
+        Assert.DoesNotContain(rig.Task(done.TaskId).Comments, c => c.ByDeskbar);
     }
 
-    // Task c14566d4: a transcript whose last call sent `prompt` tokens at `at` (cut down from a 2026-11-29 line).
-    static void BigTranscript(Rig rig, string sessionId, long prompt, DateTimeOffset at, string model = "claude-opus-5-5")
+    // Task c14566d4: a transcript whose last call sent `prompt` tokens at `at` (cut down from a 2026-11-29 line). It ends on
+    // a prompt nothing answered (cut off) unless told otherwise, since the keeper resumes only such a session (task 5c939199).
+    static void BigTranscript(Rig rig, string sessionId, long prompt, DateTimeOffset at, string model = "claude-opus-5-5", bool cutOff = true)
     {
         var path = ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", sessionId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -478,6 +479,7 @@ public class ClaudeSessionsTests
             "{\"type\":\"assistant\",\"timestamp\":\"" + at.ToString("O") + "\",\"requestId\":\"req_1\",\"message\":{\"id\":\"msg_1\",\"model\":\""
                 + model + "\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":0,"
                 + "\"cache_read_input_tokens\":" + prompt + ",\"output_tokens\":300}}}",
+            .. cutOff ? ["""{"type":"user","message":{"role":"user","content":"and then"}}"""] : Array.Empty<string>(),
         ]);
     }
 
@@ -513,7 +515,7 @@ public class ClaudeSessionsTests
         Assert.Equal(big.SessionId, resume.Arguments[2]);
         Assert.True(rig.Cli.Calls.IndexOf(compaction) < rig.Cli.Calls.IndexOf(resume));
         Assert.Contains(rig.Task(big.TaskId).Comments, c => c.ByDeskbar
-            && c.Markdown == "Resumed. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
+            && c.Markdown == "Resumed. Its last turn was cut off, so it was told to continue. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
     }
 
     // Task d0f0c630 (51d42e54 on 2026-11-29): refused wakes during a usage hold appended more than the 256 KB tail after
@@ -657,7 +659,7 @@ public class ClaudeSessionsTests
 
         Assert.Single(rig.Cli.Compactions);
         Assert.Equal(big.SessionId, Assert.Single(rig.Cli.Resumes).Arguments[2]);
-        Assert.Contains(rig.Task(big.TaskId).Comments, c => c.ByDeskbar && c.Markdown == "Resumed.");
+        Assert.Contains(rig.Task(big.TaskId).Comments, c => c.ByDeskbar && c.Markdown == "Resumed. Its last turn was cut off, so it was told to continue.");
     }
 
     // Task 87f899ad (2026-11-24): a session that joined from the repo and then entered a worktree has its transcript
@@ -1020,7 +1022,8 @@ public class ClaudeSessionsTests
         using var rig = new Rig();
         Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
         var (taskId, sessionId) = rig.Dead("Big and cold, clicked", transcript: false);
-        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
+        // A finished turn: the click's resume then carries no continue message.
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3), cutOff: false);
         rig.Cli.ListedAfter = Seconds(3);
         var saidFirst = false;
         rig.Cli.Compact = (id, _) =>

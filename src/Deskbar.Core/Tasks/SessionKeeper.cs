@@ -10,6 +10,15 @@ namespace Deskbar.Core.Tasks;
 // mark the task as done". So a finished session on a task that is still open is not a finished task: until he says
 // Done, the task is meant to be running, and a session that has gone missing is woken.
 //
+// ONLY WORK THAT WAS CUT OFF (task 5c939199, 2026-11-30). The rule above woke every missing session, finished or not, with
+// a bare resume when its last turn had ended normally. Such a resume runs no turn: it only brings the session back idle
+// into Claude Code's daemon, about 350 MB each, where it waits for a reply that may be hours away (54 sessions listed, 7
+// busy, on 11-30). Petre: "it would be best to not have running sessions attached to 100 tasks". So now only a session
+// whose last turn was CUT OFF (killed mid-work) or stopped on a usage limit is resumed, with the continue message. One that
+// finished its turn (waiting on Petre, a merge, CI) stays ended, its task stays open where it is, and whatever needs the
+// session later wakes it then: Petre's comment, the merge or deploy watch, the stalled ask and the manager's comment all go
+// on the comment roads, which resume an ended session (CommentWake). Opening the task resumes it too (ClaudeTaskActions).
+//
 // WHY ONLY SESSIONS THE LIST DOES NOT SHOW. Claude Code's own daemon restarts a session that crashed mid-turn by itself
 // and sends it a continue (Task 1 note), so a session that is listed is either working, or idle and attachable, and
 // either way not ours to touch. Resuming a listed session would start a COPY with a new id (measured). What the daemon
@@ -34,7 +43,8 @@ namespace Deskbar.Core.Tasks;
 //     within ResumeLedger.LimitHitWithin is not a crash and does not count (ResumeLedger.Counted): the session waits for
 //     the new error's reset instead.
 //   * last turn died on a usage limit that has not reset yet (task daeaa26c): nothing yet, see LimitMargin.
-//   * otherwise a resume, with a continue message when the last turn was cut off.
+//   * last turn finished, not cut off and not on a usage limit (task 5c939199): nothing, see ONLY WORK THAT WAS CUT OFF.
+//   * otherwise a resume, with the continue message (or the limit's, after a usage limit).
 //
 // THE ONE CASE WHERE A LISTED SESSION IS TOUCHED (task daeaa26c, 2026-11-26). A session whose turn died on the usage
 // limit stays in the list, idle, and nothing ever wakes it: the daemon does not, since nothing crashed, and Deskbar's
@@ -423,11 +433,16 @@ public static class SessionKeeper
         // Woken before its usage limit resets, it only hits the limit again (and three of those in ten minutes would end
         // in a loop give-up). It waits, and the first poll after the reset wakes it.
         if (limit.Map(error => !MayWake(error, session, ledger, lifted, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
+        // ONLY WORK THAT WAS CUT OFF (task 5c939199, see the header): a session that finished its turn is left ended, and
+        // whatever needs it later (a comment, a watch's nudge, the manager) resumes it then. Asked after the limit, since a
+        // session stopped on a usage limit is woken after the reset whether or not its transcript reads as cut off. A session
+        // whose transcript cannot be read is not cut off (ClaudeTranscript), so it gets no step and no give-up either.
+        if (limit.HasNoValue && !cutOff(session)) return Maybe<KeeperStep>.None;
         // The loop guard counts only resumes the usage limit did not answer (ResumeLedger.Counted, A6).
         return string.IsNullOrEmpty(session.Folder) ? GiveUp(task, NoFolder)
             : !transcriptExists(session) ? GiveUp(task, TranscriptGone)
             : ledger.Counted(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
-            : new KeeperStep.Resume(task.Id, session, cutOff(session)) { AfterLimit = limit.HasValue };
+            : new KeeperStep.Resume(task.Id, session, SendContinue: true) { AfterLimit = limit.HasValue };
     }
 
     // The restart of a listed session stopped on a usage limit (see the header). Nothing for one not limited, or limited
