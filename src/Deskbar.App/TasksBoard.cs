@@ -571,7 +571,18 @@ public sealed partial class TasksBoard : IDisposable
     /// page id until the next open folds it) or while it draws a list rather than a page.
     /// </summary>
     public Maybe<Guid> OpenInboxPage =>
-        IsOpen && window.InboxPageContent is not null && window.InboxPageShown is { } id ? id : Maybe<Guid>.None;
+        PanelPageShown && window.InboxPageShown is { } id ? id
+            // With the Inbox's "Open in windows" ticked (task 2d8215a1) tasks are read in their own windows, not as pages,
+            // so the current task is the one whose window was used last, while it is still open. The manager's own
+            // window is the one in front as the user writes to it, so "in front" cannot be the test.
+            : OpensTasksInWindows && lastTaskWindow is { } last && taskWindows.ContainsKey(last) ? last
+            : Maybe<Guid>.None;
+
+    // Whether the panel is open and draws a task's page rather than its list.
+    bool PanelPageShown => IsOpen && window.InboxPageContent is not null && window.InboxPageShown is not null;
+
+    // The task whose window was activated last (task 2d8215a1), for OpenInboxPage. Cleared when that window closes.
+    Guid? lastTaskWindow;
 
     // The panel's saved state (AppState.TasksPanel), or the default for a file that never had one: closed, 460 DIP.
     TasksPanelState PanelState => manager.State.TasksPanel ?? TasksPanelState.Default;
@@ -792,11 +803,20 @@ public sealed partial class TasksBoard : IDisposable
             {
                 if (!OnTiledWorkspace(window.EnsureHandle())) _ = manager.SaveTaskWindow(place);
             };
-            shown.Leaving = () => taskWindows.Remove(id);
+            shown.Leaving = () =>
+            {
+                taskWindows.Remove(id);
+                if (lastTaskWindow == id) lastTaskWindow = null;
+            };
+            // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage).
+            shown.Activated += (_, _) => lastTaskWindow = id;
             shown.Present(DetailOf(task.Value));
             shown.Open(manager.State.TaskWindow, cascade: taskWindows.Count);
             taskWindows[id] = shown;
         }
+        // Opened or brought forward: the manager's "current task" while tasks open in windows (OpenInboxPage, task
+        // 2d8215a1), set here as well as on activation, since Windows may not activate it at once.
+        lastTaskWindow = id;
         if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle());
         else shown.ActivateHere();
         return Result.Success();
@@ -945,8 +965,11 @@ public sealed partial class TasksBoard : IDisposable
             ShowTask(id);
             return;
         }
-        // Picked, so its line is the lit one when the panel is looked at; the selection's Changed pulse repaints it.
+        // Picked, so its line is the lit one when the panel is looked at; the selection's Changed pulse repaints it. An
+        // open panel brings the line into view, its tab included, as a terminal in front does (Reveal); a closed one
+        // stays closed.
         selection.Select(id);
+        Reveal();
         // OpenWindow says an unknown task on the problem line itself.
         _ = OpenWindow(id);
     }
@@ -1080,9 +1103,15 @@ public sealed partial class TasksBoard : IDisposable
     /// parent easily"): the "Subtask of" link at the top of a subtask's open thread, and "Open parent" in the line's menu
     /// here and on the bar. The parent is shown the way a Stats line's task is (ShowTask): picked, scrolled
     /// to, its thread open, and let through any filter that would hide it, since Petre asked for that very task. With the
-    /// Inbox's "Open in windows" ticked (task 2d8215a1) the parent opens in its own window instead (OpenTask).
+    /// Inbox's "Open in windows" ticked (task 2d8215a1) the parent opens in its own window instead (OpenTask), unless
+    /// the panel shows a page right now (one opened by "Show in the tasks panel", or before the box was ticked): that
+    /// page's subtasks and links open as pages, so its parent does too, and back from it still pops the page stack.
     /// </summary>
-    public void OpenParent(Guid parentId) => OpenTask(parentId);
+    public void OpenParent(Guid parentId)
+    {
+        if (PanelPageShown) ShowTask(parentId);
+        else OpenTask(parentId);
+    }
 
     // A LINK IN A TASK'S TEXT (task 26f15d70, Petre: "when opening links from the tasks, they should be opened in the
     // task's workspace"). The panel shows the tasks of every workspace, so a link on a Services task clicked while Petre

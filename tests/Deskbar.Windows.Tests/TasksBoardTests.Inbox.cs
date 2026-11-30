@@ -826,6 +826,8 @@ public partial class TasksBoardTests
             Assert.True(t.Controller.HasWindow(k.Asking));
             Assert.Null(t.Window.InboxPageShown);
             Assert.Equal(k.Asking, selection.Current.GetValueOrDefault());
+            // The manager's "current task" is the task window used last, as no page is open (OpenInboxPage).
+            Assert.Equal(k.Asking, t.Controller.OpenInboxPage.GetValueOrDefault());
 
             // The bar's click and "Open parent": windows too, and the panel shows no page.
             t.Controller.OpenTask(k.Working);
@@ -849,6 +851,11 @@ public partial class TasksBoardTests
             // "Show in the tasks panel" asks for the panel by name: the page, as before.
             t.Controller.ShowTask(k.Working);
             Assert.Equal(k.Working, t.Window.InboxPageShown);
+            Assert.Equal(k.Working, t.Controller.OpenInboxPage.GetValueOrDefault());
+
+            // With a page in the panel, "Open parent" stays in the panel too, like the page's other links.
+            t.Controller.OpenParent(parent);
+            Assert.Equal(parent, t.Window.InboxPageShown);
         }
         finally
         {
