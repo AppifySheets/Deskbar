@@ -617,6 +617,17 @@ public class TaskBoardTests
         Assert.Equal("", Get(adopted.Rename(id2, "Mine now", clock).Value, id2).FirstWords);
     }
 
+    // "Picture" is the stand-in title of a task made of pictures alone (TaskImages.TitleFor), which he never typed.
+    [Fact]
+    public void Renaming_a_task_of_pictures_alone_keeps_no_stand_in_title_as_his_words()
+    {
+        var board = Note(TaskBoard.Empty, id1, ws, "Picture")
+            .Describe(id1, "![image](task-images/t/1.png)", clock).Value
+            .Join(id1, Session("s1"), clock).Value;
+
+        Assert.Equal("", Get(board.Rename(id1, "Bar overlaps the clock", clock).Value, id1).FirstWords);
+    }
+
     [Fact]
     public void Unknown_ids_fail()
     {

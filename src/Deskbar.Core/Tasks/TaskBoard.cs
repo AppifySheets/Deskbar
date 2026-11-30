@@ -949,13 +949,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // session is a note, and a rename of a note is a fixed typo, so it stores nothing. The words come from the task's own
     // title here and never from a transcript, which Deskbar only reads. An ADOPTED task (AdoptSession) has Deskbar's title,
     // the session's name or its folder, which he never typed, so it keeps nothing either.
+    // Nor does a task of pictures alone (TaskImages.HasStandInTitle): "Picture" is Deskbar's stand-in, not his words.
     public Result<TaskBoard> Rename(Guid id, string title, DateTimeOffset now) =>
         CleanTitle(title).Bind(clean => Change(id, t => t with
         {
             Title = clean,
             UpdatedAt = now,
             Adopted = false,
-            FirstWords = t.IsClaudes && !t.Adopted && t.FirstWords.Length == 0 && !string.Equals(t.Title, clean, StringComparison.Ordinal) ? t.Title : t.FirstWords,
+            FirstWords = t.IsClaudes && !t.Adopted && t.FirstWords.Length == 0 && !TaskImages.HasStandInTitle(t.Title, t.Description)
+                && !string.Equals(t.Title, clean, StringComparison.Ordinal) ? t.Title : t.FirstWords,
         }));
 
     public Result<TaskBoard> MoveTo(Guid id, Maybe<Guid> workspace, DateTimeOffset now) =>
