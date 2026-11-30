@@ -169,9 +169,6 @@ public sealed partial class TasksBoard
             // The "Claude lines on the bar" checkbox beside it (task a0dabf4c). Not in FiltersOn either: it changes the
             // bar, not which lines the panel shows.
             ShowsClaudeLinesOnBar = PanelState.ClaudeLinesOnBar,
-            // The Claude card's "8 / 10" (task f9b7a6cc): the sessions the cap counts as running, and the cap. Asked at
-            // each redraw; a new session list pulses sessionsChanged, which redraws, so the card follows every poll.
-            ClaudeSlots = claudeSlots(),
         };
     }
 
@@ -251,23 +248,16 @@ internal sealed partial record TasksView
     /// hides a task, and while the tabs do not apply (a search, Closed or Snoozed).
     /// </summary>
     public IReadOnlyDictionary<InboxTab, int>? InboxTotals { get; init; }
-
-    /// <summary>
-    /// The Claude card's numbers (task f9b7a6cc): how many task sessions the cap counts as running now (ClaudeRunning, the
-    /// count ClaudeSessions holds its own starts and wakes against) and the cap (AppState.ClaudeMaxSessions). None before
-    /// the first session list and while the feature is off; the card then shows its line count as the other cards do.
-    /// </summary>
-    public Maybe<ClaudeSlots> ClaudeSlots { get; init; }
 }
 
 /// <summary>A hiding filter's chip under the Inbox's header (task e11a8854): which filter, and the words it shows.</summary>
 public sealed record InboxFilterChip(InboxFilter Filter, string Label);
 
-/// <summary>Running task sessions as the cap counts them, and the cap (task f9b7a6cc). Running can pass the cap: the
-/// user's own starts and comments are not held.</summary>
+/// <summary>Running task sessions as the cap counts them, and the cap (task f9b7a6cc), for the bar's footer
+/// (FloatingBar.InboxFooter). Running can pass the cap: the user's own starts and comments are not held.</summary>
 /// <param name="Anyway">
-/// How many of the running were started past the pace with Start anyway (task 3206e543), counted apart on the footer and
-/// the Inbox card: "8/6 +6 anyway" where "14/6" read as the cap broken. Never more than Running.
+/// How many of the running were started past the pace with Start anyway (task 3206e543), counted apart on the footer:
+/// "8/6 +6 anyway" where "14/6" read as the cap broken. Never more than Running.
 /// </param>
 /// <param name="AnywayNames">Those tasks' titles, comma-separated, for the tooltip; a string so the record compares by value.</param>
 public sealed record ClaudeSlots(int Running, int Cap, int Anyway = 0, string AnywayNames = "")

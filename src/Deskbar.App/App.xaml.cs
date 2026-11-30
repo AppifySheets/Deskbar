@@ -2921,7 +2921,7 @@ public partial class App : Application
                 // Step 3 adds the pace to it ("pace 3 of 5 · 4 wait", UsageLineNow).
                 UsageLine = UsageLineNow,
                 // ...and the session cap's stepper on that line (task c7e0f4d4): the running task sessions, counted by the same
-                // rule as the panel's Claude card (claudeSlots below), over the SETTING, AppState.ClaudeMaxSessions, which minus
+                // rule as ClaudeSessions.Slots (the panel's Claude card used it until it counted working lines), over the SETTING, AppState.ClaudeMaxSessions, which minus
                 // and plus change through the method Manage's box and `claude-max-sessions` use. Not over Slots().Cap: since
                 // pacing step 3 that is the usage pace under the setting, and stepping from it would turn a pace of 3 under a
                 // setting of 8 into a setting of 2 at one click on minus. The pace itself the line already says ("pace 3 of 8").
@@ -3054,7 +3054,7 @@ public partial class App : Application
             // Code's session list (ClaudeSessions.Live, every poll) and its cap with the state (a step, Manage's box, the
             // pipe). The bar compares with what it shows and repaints only on a change (FloatingBar.RepaintSessionCap).
             // The count also moves with the hooks' turn marks, which pulse neither, so a session that just ended its turn
-            // can read as running until the next poll, at most 15 seconds; the panel's Claude card reads the same count.
+            // can read as running until the next poll, at most 15 seconds.
             (claudeSessions?.Live.Select(_ => System.Reactive.Unit.Default) ?? Observable.Empty<System.Reactive.Unit>())
                 .Merge(manager.StateChanged.Select(_ => System.Reactive.Unit.Default))
                 .Subscribe(_ => floatingBar.Dispatcher.InvokeAsync(floatingBar.RepaintSessionCap));
@@ -3472,10 +3472,6 @@ public partial class App : Application
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,
                 // and while the feature is off, the block stays whole rather than showing every task idle.
                 knowsActivity: () => claudeActions?.KnowsActivity ?? false,
-                // The Inbox's Claude card (task f9b7a6cc): the task sessions the cap counts as running, over the cap, once
-                // there is a session list to count from; until then the card shows its line count like the other cards.
-                claudeSlots: () => claudeActions?.KnowsActivity == true && claudeSessions is { } sessions
-                    ? Maybe.From(sessions.Slots()) : Maybe<ClaudeSlots>.None,
                 // Recurring tasks (task 0b78269e): a repeat's folder comes from the Start Claude folder pick, and "Wake now"
                 // on a task between runs runs it (RecurringRunner.RunNow). Both read through their fields, built after this.
                 pickFolder: (task, chosen) => claudeActions?.PickFolder(task, chosen),

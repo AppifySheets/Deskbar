@@ -78,7 +78,7 @@ public partial class FloatingBar
     // THE SESSION CAP ON THE USAGE LINE (task c7e0f4d4, option A of its mockup: "make this easily configurable from within
     // the bar"). Between the five-hour window and the week sits "3/8" (it read "sessions 3/8" until task d31fbcb1: the word
     // cost the five-hour words their countdown on a normal bar width, and the tooltip names it): the task sessions running now as the cap
-    // counts them (ClaudeSessions.Slots, the same count the panel's Claude card shows) over the cap on running task sessions
+    // counts them (ClaudeSessions.Slots) over the cap on running task sessions
     // (the setting AppState.ClaudeMaxSessions, never the usage pace under it, which the line says itself as "pace 3 of 8"; until now set only in Manage's "Run at most ... task sessions at once" box and by
     // `deskbar.cmd claude-max-sessions`). Two small round buttons after it, minus and plus, change the cap by one at once,
     // through the same WorkspaceManager.SetClaudeMaxSessions Manage's box calls, so there is no Apply and nothing half-typed.

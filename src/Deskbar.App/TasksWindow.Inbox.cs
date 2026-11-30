@@ -201,8 +201,6 @@ public partial class TasksWindow
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
-          // The Claude card's running count and cap (task f9b7a6cc): a session going idle changes no line, only the card.
-          + $"{view.ClaudeSlots.Map(s => $"{s.Running}/{s.Cap}+{s.Anyway}").GetValueOrDefault("")}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}"))
           + InboxPageSignature(view) + ManagerPageSignature();
@@ -302,10 +300,10 @@ public partial class TasksWindow
         order.Select((tab, i) => (tab, i)).ToList().ForEach(x =>
         {
             tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            // The Claude card shows the running sessions over the cap once there is a list to count from (task f9b7a6cc).
+            // The Claude card shows how many of its lines are working, not how many lines it holds (see TabButton).
             // "of N" (task e11a8854): the tab's count with every hiding filter cleared, while one is on.
             var total = view.InboxTotals is { } totals && totals.TryGetValue(x.tab, out var n) ? Maybe<int>.From(n) : Maybe<int>.None;
-            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? view.ClaudeSlots : Maybe<ClaudeSlots>.None, total);
+            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? Maybe.From(inbox.Working(x.tab)) : Maybe<int>.None, total);
             button.Margin = new Thickness(x.i == 0 ? 0 : 3, 0, x.i == order.Length - 1 ? 0 : 3, 0);
             Grid.SetColumn(button, x.i);
             tabs.Children.Add(button);
@@ -355,35 +353,36 @@ public partial class TasksWindow
 
     // A tab: its mark and count over its name. The chosen one is lighter, edged, with a 3 DIP bar along its bottom.
     //
-    // THE CLAUDE CARD COUNTS RUNNING SESSIONS, NOT LINES (task f9b7a6cc). Petre: "i have a limit of 10 parallel sessions in
-    // deskbar but there are 14 items in claude, why?". The card showed how many lines its tab holds: every task whose
-    // session has not ended, idle ones, ones stopped on the usage limit and ones whose resume waits behind the cap
-    // included. So it read as sessions running past the cap when nothing was. Given `slots`, it shows what the cap
-    // counts instead, "8 / 10": the running number large, the cap small and quieter after it. The number can pass the cap
-    // (the user's own starts are not held), and then says so. The tooltip carries both counts, so the line count is
-    // still a hover away, and the tab's lines are unchanged: the queued ones sit under their own "Waiting for a slot".
+    // THE CLAUDE CARD COUNTS THE LINES THAT ARE WORKING, NOT ALL ITS LINES. Its history, because each step had a reason:
+    //   1. It showed its line count, like the other cards. But the tab also holds idle tasks, ones stopped on the usage
+    //      limit and ones whose resume waits behind the cap on running sessions (task f9b7a6cc, an owner: "i have a limit of
+    //      10 parallel sessions in deskbar but there are 14 items in claude, why?"), so 14 lines read as 14 running
+    //      sessions past a cap of 10.
+    //   2. For that, it showed what the cap counts, "8/10": running sessions over the cap (ClaudeSessions.Slots). That
+    //      went wrong the other way. The cap is worked out again on every poll from the usage pace, so the small number
+    //      kept moving, and the big number follows the cap's own rules (ClaudeRunning leaves out a session that waits on a
+    //      background job and counts sessions that are not tasks) rather than the marks of the lines, so it could
+    //      disagree with the tab: "2/1" over a list with four lines spinning under "Working now".
+    //   3. Now it shows how many lines of its tab carry the working mark (InboxView.Working), the ones whose icon spins,
+    //      under the same scope and filters as the list: "if 2 sessions are working the number is 2, if 5 then 5". The
+    //      cap is not on the card. It stays on the bar's footer (FloatingBar.InboxFooter, PaintSessionCap), where it is
+    //      also set. A task with two working sessions is one line and counts once. The tooltip gives the line count too.
+    //      Sessions started anyway past the usage pace (task 3206e543) are counted apart on that footer only ("8/6 +6
+    //      anyway"); the card does not know them.
+    // The number is not a line count, so this card never says "of N" (below).
     //
     // "OF N" (task e11a8854): while a filter hides tasks, a card whose count it shrinks says what it would count with every
-    // hiding filter cleared, small and quiet after the number as the Claude card's cap is: "40 of 112". So a drop in a
-    // count says it is a filter's doing, with the filter's chip right under the header. Not on a card showing sessions
-    // over the cap: its number is not a line count.
-    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<ClaudeSlots> slots = default, Maybe<int> total = default)
+    // hiding filter cleared, small and quiet after the number: "40 of 112". So a drop in a count says it is a filter's
+    // doing, with the filter's chip right under the header. Not on the Claude card: its number is not a line count.
+    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<int> working = default, Maybe<int> total = default)
     {
         var chosen = tab == inboxTab && tabbed;
         var (name, mark, ink) = TabFace(tab);
         var numbers = Row(InboxMarks.Icon(mark, 18, ink, chosen ? InboxLook.Raised : InboxLook.Surface),
-            Text(slots.HasValue ? $"{slots.Value.Paced}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
-        if (slots.HasValue)
-        {
-            // Baseline-ish: the small "/10" sits low beside the large number rather than centred on it, 11 pt, no spaces.
-            // Started anyway counted apart after it (task 3206e543): "8/6 +6 anyway".
-            var cap = Text($"/{slots.Value.Cap}{slots.Value.AnywayWords}", 11, InboxLook.Ink2, FontWeights.Normal, new Thickness(2, 0, 0, 2));
-            cap.VerticalAlignment = VerticalAlignment.Bottom;
-            numbers.Children.Add(cap);
-        }
+            Text(working.HasValue ? $"{working.Value}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
         // Only when the filters really take lines from this card: an equal total says nothing, and a smaller one (the task
         // kept on show past the Claude switch while it is selected) would read as nonsense.
-        var hidden = slots.HasNoValue && total.HasValue && total.Value > count;
+        var hidden = working.HasNoValue && total.HasValue && total.Value > count;
         if (hidden)
         {
             var of = Text($"of {total.Value}", 11, InboxLook.Ink2, FontWeights.Normal, new Thickness(4, 0, 0, 2));
@@ -391,12 +390,11 @@ public partial class TasksWindow
             numbers.Children.Add(of);
         }
         var content = new StackPanel();
-        // A horizontal row neither wraps nor trims, so at the narrowest panel (360 DIP, about 65 DIP inside a card) a
-        // two-digit "12/10" was clipped by 6 DIP, cutting off the cap (measured by The_claude_cards_cap_fits_at_the_narrowest
-        // _panel). The Claude card's row therefore shrinks to fit when, and only when, it does not: a Viewbox that scales
-        // down, never up, so at every usual width it is drawn exactly as the other cards' rows are. A card with "of 112"
-        // (task e11a8854) is wider still and shrinks the same way.
-        content.Children.Add(slots.HasValue || hidden
+        // A horizontal row neither wraps nor trims, so at the narrowest panel (360 DIP, about 65 DIP inside a card) a card
+        // with "of 112" (task e11a8854) is wider than its face. Its row therefore shrinks to fit when, and only when, it
+        // does not: a Viewbox that scales down, never up, so at every usual width it is drawn exactly as the other cards'
+        // rows are.
+        content.Children.Add(hidden
             ? new Viewbox { Child = numbers, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }
             : numbers);
         var caption = Text(name, 12, chosen ? InboxLook.Ink : InboxLook.Ink2, chosen ? FontWeights.SemiBold : FontWeights.Normal, new Thickness(0, 3, 0, 0));
@@ -425,8 +423,8 @@ public partial class TasksWindow
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         // Dimmed while the tabs do not apply (a search, Closed or Snoozed): the list is the matches, whatever tab is chosen.
         button.Opacity = tabbed ? 1 : 0.45;
-        button.ToolTip = slots.HasValue
-            ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}{(slots.Value.Anyway > 0 ? "." + slots.Value.AnywayTip : "")}"
+        button.ToolTip = working.HasValue
+            ? $"{name}: {count}. {working.Value} working now"
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");

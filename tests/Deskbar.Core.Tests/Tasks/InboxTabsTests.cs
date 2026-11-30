@@ -110,6 +110,30 @@ public class InboxTabsTests
         Assert.All(Enum.GetValues<InboxTab>(), tab => Assert.Equal(view.In(tab).Count, view.Count(tab)));
     }
 
+    // The Claude card's number: the lines of the tab whose mark is Working. Idle and stopped-on-the-limit lines are in the
+    // tab (Count 6) but not in it, and a line that is not in the tab is not in its number.
+    [Fact]
+    public void A_tabs_working_number_counts_only_its_lines_with_the_working_mark()
+    {
+        EveryKind();
+        for (var i = 1; i <= 3; i++) Claudes($"Busy {i}", $"b{i}");
+
+        var view = Inbox(t => t.Title is "Review the diff" or "Busy 1" or "Busy 2" or "Busy 3");
+
+        Assert.Equal(6, view.Count(InboxTab.Claude));
+        Assert.Equal(4, view.Working(InboxTab.Claude));
+        Assert.Equal(0, view.Working(InboxTab.Notes));
+        Assert.Equal(view.Lines.Count(l => l.Mark == InboxMark.Working), view.Working(InboxTab.All));
+    }
+
+    [Fact]
+    public void A_tab_with_nothing_working_has_a_working_number_of_zero()
+    {
+        EveryKind();
+
+        Assert.Equal(0, Inbox(_ => false).Working(InboxTab.Claude));
+    }
+
     // The All tab (the owner: "let's add all tasks here as well"): every line of the other three, each once, Needs you's
     // first, then Claude's, then Notes', each in its own tab's order; its count is theirs added up. No line is sorted
     // INTO All: each line's own tab stays one of the three.
