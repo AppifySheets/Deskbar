@@ -2323,3 +2323,14 @@ RS6. With tracing on, the log has `claude sessions: <id> (task <id>) works insid
 RW1. Mark a task Done whose session is still live (`deskbar.cmd task done --session <id>`), then comment on it so its session runs a turn. While the turn runs, its Inbox line wears the turning working mark with the three dots, and its page says "Claude is working" with no "Close task" row. The line stays among the finished tasks.
 RW2. When the turn ends, the line and the page go back to the done tick and "Finished. Check it and close" (or "Finished. Waits for its N open subtasks" on a parent) within a session poll.
 RW3. A Done task whose session is live but idle keeps the done tick throughout. The bar's line keeps the done tick even mid-turn: the bar has no session list.
+
+## The task page's menu actions beside its dots
+
+([Deskbar task 36df8809](https://deskbar.app/task#36df8809-104f-4036-9ffc-94f3379b6cbf).) The panel in the Inbox look, a Claude task with an idle session and no subtasks.
+
+PB1. Open the task's page with the panel at its default width: the top row ends with icon buttons and then the ⋯. From the ⋯ leftwards: tick (Close task), moon (Snooze), pin (Pin to top), plus (Add subtask), arrow out of a box (Open in window), pencil (Edit), chain (Copy link). Each one's tooltip names it. Six or seven show, depending on the panel's width.
+PB2. Drag the panel to its narrowest: the buttons furthest from the ⋯ go first, the tick and the moon stay, and the title wraps instead of shrinking to a sliver. Scroll the chat to its top: the row of buttons above the first comment has Open in window and Add subtask, whichever the top row lost. Widen the panel again: they leave that row and the row goes.
+PB3. Click the pin: the task goes under Pinned on the list, and the button turns into Unpin. Click the moon: the snooze lengths open under it. Click the pencil: the title becomes its editor, as F2 does. Click the chain, paste somewhere: a markdown link to the task.
+PB4. Click the plus on a long chat: the page scrolls up to the subtask box, which has the keyboard. Add a subtask: the tick on the top row is dimmed, and pointing at it says the subtasks must be closed first.
+PB5. While Claude works on the task in the background, the square Stop and the Reevaluate arrow stand right after Open Claude at the comment box's left, and not in the row at the top of the thread. A note's page has neither.
+PB6. Open the task in its own window: the same buttons on its top row, without Open in window.

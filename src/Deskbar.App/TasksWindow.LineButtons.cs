@@ -338,6 +338,12 @@ internal sealed class FitStrip : Panel
     /// <summary>How many slots come before the menu's actions (a slim line's Reevaluate, task 3dd07539): 0 or 1.</summary>
     public int Lead { get; init; }
 
+    /// <summary>
+    /// Mirrored (task 36df8809, the task page's header): the first child stands right next to the last one and the rest
+    /// follow it leftwards, so the children given up as the strip narrows are the ones furthest from the last child.
+    /// </summary>
+    public bool FromRight { get; init; }
+
     /// <summary>How many of the leading children show now, and each change after.</summary>
     public IObservable<int> Fitted => fitted.DistinctUntilChanged();
 
@@ -377,9 +383,11 @@ internal sealed class FitStrip : Panel
     {
         var shown = SlotsIn(finalSize.Width);
         var last = Children.Count - 1;
-        // Shown: one slot each from the left. The last child: the slot after them. The rest: past the edge, clipped.
+        // Shown: one slot each from the left (mirrored: from the last child leftwards, the first child nearest it). The last
+        // child: the slot after them. The rest: past the edge, clipped.
+        double ShownAt(int i) => FromRight ? (shown - 1 - i) * slot : i * slot;
         Children.OfType<UIElement>().Select((child, i) => (child, i)).ToList().ForEach(c => c.child.Arrange(new Rect(
-            c.i == last ? shown * slot : c.i < shown ? c.i * slot : finalSize.Width + (c.i + 1) * slot, 0, slot, finalSize.Height)));
+            c.i == last ? shown * slot : c.i < shown ? ShownAt(c.i) : finalSize.Width + (c.i + 1) * slot, 0, slot, finalSize.Height)));
         if (shown != fitted.Value) fitted.OnNext(shown);
         return finalSize;
     }

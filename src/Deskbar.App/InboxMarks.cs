@@ -95,6 +95,11 @@ internal static class InboxMarks
         ["grid"] = [Box(2.25, 2.25, 4.75, 4.75, 1), Box(9, 2.25, 4.75, 4.75, 1), Box(2.25, 9, 4.75, 4.75, 1), Box(9, 9, 4.75, 4.75, 1)],
         ["link"] = [S("M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-.7.7"), S("M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l.7-.7")],
         ["refresh"] = [S("M13.5 8a5.5 5.5 0 1 1-1.7-4"), S("M12.4 1.7v2.7H9.6")],
+        // Pin to top and Unpin on a task page's header (task 36df8809, TasksWindow.PageButtons.cs): a push pin, its head a
+        // bar, its body narrowing to a collar, its point straight down; Unpin is the same pin struck through, as Segoe's
+        // Unpin is beside its Pin on the "⋯" menu.
+        ["pin"] = [S("M5.25 1.75h5.5"), S("M6.5 1.75v4L4.25 9h7.5L9.5 5.75v-4"), S("M8 9v5.25")],
+        ["unpin"] = [S("M5.25 1.75h5.5"), S("M6.5 1.75v4L4.25 9h7.5L9.5 5.75v-4"), S("M8 9v5.25"), S("M2.25 2.25l11.5 11.5")],
         ["stats"] = [S("M3 13.5V8.5M8 13.5V3M13 13.5V6.5")],
         ["inbox"] = [S("M1.75 9.5h3.5l1 2h3.5l1-2h3.5"), S("M3.5 3h9l1.75 6.5v3a1.25 1.25 0 0 1-1.25 1.25H3A1.25 1.25 0 0 1 1.75 12.5v-3z")],
         // The Inbox's All tab (every line of the other three): a stack of cards, a rounded card with the edges of two more
