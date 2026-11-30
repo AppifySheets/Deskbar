@@ -93,6 +93,16 @@ public static class ReserveStop
     /// <summary>The status line while the carry-on waits to be delivered (see the header). A record too, like Line.</summary>
     public const string CarryOnLine = "Told to carry on after the usage reserve";
 
+    /// <summary>
+    /// The status line of a task Petre held by hand (`task hold`, the line menu's Hold; task baf83d68, his "a verb to stop
+    /// the session too, to hold it rather"). The same machinery as the reserve stop holds it: its turn was stopped with
+    /// `claude stop` and left ended, the keeper does not resume it, the stalled rules leave it with Claude, keep-warm keeps
+    /// its cache warm, and Deskbar's own messages for it wait (CommentWaker). Unlike Line it is never followed by a
+    /// carry-on: it ends only when Petre (or the manager on his word) starts it again with `task start --anyway` or Start
+    /// anyway, or he comments on it, and the session working again takes the line back (ClearLine). A record like Line.
+    /// </summary>
+    public const string HeldLine = "Held by you: start it again to carry on";
+
     /// <summary>What a stopped session is told once the reserve is over (a watch nudge, WakeReason.ReserveResume).</summary>
     public const string CarryOnMessage =
         "Deskbar stopped your turn when the usage window reached the reserve kept for the user. The reserve is over now, so "
@@ -155,11 +165,14 @@ public static class ReserveStop
     {
         var stopped = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
+        // Held by Petre's own hand (HeldLine): never carried on below, only cleared once the session works again.
+        var held = c.StatusLine == HeldLine;
         var own = c.OwnWakeAt.Map(at => at >= ownSince).GetValueOrDefault(false);
         // Working in the reserve without a wake of Petre's made inside it: stopped (again, if something woke it after a stop).
         if (inReserve && c.Background && c.InTurn && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);
-        // Working again (Petre's comment, or the carry-on arrived), or the carry-on is seen delivered: the line is done.
-        if ((stopped || told) && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
+        // Working again (Petre's comment, the carry-on arrived, or he started a held task again), or the carry-on is seen
+        // delivered: the line is done.
+        if ((stopped || told || held) && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
         if (told && c.CarryOnSent && c.CarryOnDelivered) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
         // Stopped and idle, and the reserve is over: told to carry on, the pace pacing the delivery. A CarryOnLine this run
         // of Deskbar did not send (a restart in between) is sent again.

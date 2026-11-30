@@ -727,6 +727,9 @@ public partial class TasksWindow : Window
         $"{r.OpensSession}|" +
         // Whether the Stop button shows (task e58a63c4): it comes and goes with Claude's turn, nothing else on the line moving.
         $"{r.StopsClaude}|" +
+        // Whether the menu offers Start anyway and Hold (task baf83d68): the menu reads the drawn row, so a line whose
+        // session went to or came from a terminal is redrawn even when its text did not change.
+        $"{r.StartsAnyway}|{r.Holds}|" +
         // The ring or the disc, the chip's word and the tooltip line (task 8470d176): GitHub's answer changes nothing else.
         $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
         SubtasksSignature(r) + "|" +
@@ -3426,6 +3429,16 @@ public partial class TasksWindow : Window
             if (StopsClaude(row))
                 menu.Items.Add(Item(StopClaudeText, () => Dispatcher.BeginInvoke(() => Actions?.StopClaude?.Invoke(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.StopClaude));
+            // START ANYWAY AND HOLD (task baf83d68), the twins of `task start <id> --anyway` and `task hold <id>`, under
+            // the Claude items. Start anyway on a task Deskbar is holding back (his hold, the 85% reserve, the pace or the
+            // cap): it goes now, past all of them. Hold on a Claude task that is not held: its turn stops and it waits for
+            // Start anyway or his comment. Run once this menu has closed, as the items around them are.
+            if (row.StartsAnyway && Actions?.StartAnyway is { } startAnyway)
+                menu.Items.Add(Item(StartAnywayText, () => Dispatcher.BeginInvoke(() => startAnyway(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.StartAnyway));
+            if (row.Holds && Actions?.Hold is { } hold)
+                menu.Items.Add(Item(HoldText, () => Dispatcher.BeginInvoke(() => hold(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.Hold));
             // Subtasks (Petre's pick A): the add box with this line's task as the parent (a sibling on a subtask's line),
             // once this menu has closed so the box can take the keyboard.
             if (Actions?.SubtaskParent is not null)

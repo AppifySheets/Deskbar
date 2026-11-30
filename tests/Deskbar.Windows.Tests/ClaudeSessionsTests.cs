@@ -2186,7 +2186,8 @@ public class ClaudeSessionsTests
     }
 
     // Review of the fix: a "Waits to start" line no waiting start stands behind (one held before a Deskbar restart) is
-    // taken back at the first good poll.
+    // taken back at the first good poll. Since task baf83d68 (item 8) only when no single folder is known to start it in
+    // (FoldersOf, none in the rig by default); the thread then says the start was dropped.
     [Fact]
     public void A_waits_to_start_line_left_from_before_a_restart_is_taken_back()
     {
@@ -2198,6 +2199,142 @@ public class ClaudeSessionsTests
         rig.RunTo(Seconds(1));
 
         Assert.Equal("", rig.Task(note.Id).StatusLine);
+        Assert.Contains(rig.Task(note.Id).Comments, c => c.Markdown.Contains("was dropped", StringComparison.Ordinal));
+    }
+
+    // Task baf83d68, item 8: "a held start keeps its place over a Deskbar restart". The line left from before the restart,
+    // on a task with one folder to start in, puts the start back in the queue: it waits behind the cap, keeps its line, and
+    // goes once a slot frees.
+    [Fact]
+    public void A_waiting_start_left_from_before_a_restart_goes_back_in_the_queue()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Held before the restart", Maybe<Guid>.None).Value;
+        Assert.True(rig.Tasks.SetStatusLine(note.Id, ClaudeSessions.StartQueuedLine + "10 task sessions are running").IsSuccess);
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"7{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        sessions.FoldersOf = _ => [@"E:\repos\Work"];
+
+        rig.RunTo(Seconds(40));
+
+        Assert.Equal(0, starts);
+        Assert.StartsWith(ClaudeSessions.StartQueuedLine, rig.Task(note.Id).StatusLine);
+        Assert.True(sessions.WaitsToGo(rig.Task(note.Id)));
+
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+
+        Assert.Equal(1, starts);
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
+    // Task baf83d68, item 8: his own click on a task whose start waits takes that start's place, so the task gets one
+    // session, not a second once the queue lets the waiting one go.
+    [Fact]
+    public async Task A_click_on_a_task_whose_start_waits_takes_its_place()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"8{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var waiting = sessions.Start(note, @"E:\repos\Work");
+        var clicked = sessions.Start(rig.Task(note.Id), @"E:\repos\Work", capped: false);
+        rig.RunTo(Seconds(40));
+
+        Assert.True(clicked.IsCompleted);
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal((await clicked).Value, (await waiting).Value);
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+
+        Assert.Equal(1, starts);
+    }
+
+    // Task baf83d68, item 4: Start anyway on a task whose start waits behind the cap lets it go at once.
+    [Fact]
+    public void Start_anyway_lets_a_waiting_start_go_at_once()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"9{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+        var waiting = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(10));
+        Assert.Equal(0, starts);
+
+        var went = sessions.StartAnyway(note.Id);
+        rig.RunTo(Seconds(40));
+
+        Assert.True(went.IsSuccess && went.Value);
+        Assert.Equal(1, starts);
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
+    // Task baf83d68, item 5: Hold on a task whose start waits drops the start, marks the task held, and offers Start
+    // anyway, not Hold, on its menu. Its caller hears the start will not go.
+    [Fact]
+    public async Task Hold_drops_a_waiting_start_and_marks_the_task_held()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, _) => { starts++; return Result.Failure<string>("no start expected"); };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+        var waiting = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(10));
+        Assert.True(sessions.CanHold(rig.Task(note.Id)));
+
+        var held = sessions.Hold(note.Id);
+        rig.RunTo(Seconds(20));
+
+        Assert.True(held.IsSuccess);
+        Assert.True((await held.Value).IsSuccess);
+        Assert.True((await waiting).IsFailure);
+        Assert.Equal(ReserveStop.HeldLine, rig.Task(note.Id).StatusLine);
+        Assert.True(sessions.HeldByYou(note.Id));
+        Assert.True(sessions.WaitsToGo(rig.Task(note.Id)));
+        Assert.False(sessions.CanHold(rig.Task(note.Id)));
+
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+        Assert.Equal(0, starts);
     }
 
     // Review of the fix (A3 with a fork): the canary's resume came up as a copy under a new id, and the reply is in the

@@ -532,6 +532,20 @@ public sealed partial class ClaudeSessions : IDisposable
         if (capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } already)
             return already.Value.Done.Task;
         var reason = !capped ? WakeReason.UserStart : task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart;
+        // HIS CLICK TAKES A WAITING START'S PLACE (task baf83d68, item 8): with waiting starts now outliving a restart, his
+        // own start on a task whose start waits would otherwise put a second session on it once the queue let the first
+        // go. The waiting one leaves the queue and its line goes, and its caller, if any is still listening, hears how his
+        // start went, since that is the start it asked for.
+        if (!capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } waiting)
+        {
+            pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != task.Id));
+            ClearStartLine(task);
+            var went = Launch(task, folder, model, reason).ToTask();
+            went.ContinueWith(result => waiting.Value.Done.TrySetResult(result.IsCompletedSuccessfully
+                ? result.Result
+                : Result.Failure<string>("The start did not go.")), TaskContinuationOptions.ExecuteSynchronously);
+            return went;
+        }
         if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason).ToTask();
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason));
@@ -701,6 +715,38 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToList()
             .ForEach(task => tasks.SetStatusLine(task.Id, line)
                 .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}")));
+    }
+
+    /// <summary>
+    /// The folders a task's session may start in (the App's ClaudeTaskActions.Folders), for RequeueStart. None known (the
+    /// tests' default): a waiting start left over from before a restart cannot be put back, and its line is taken back.
+    /// </summary>
+    public Func<TaskItem, IReadOnlyList<string>> FoldersOf { get; set; } = _ => [];
+
+    // A WAITING START OUTLIVES A RESTART (task baf83d68, item 8). The task's "Waits to start" line, saved in tasks.json, is
+    // all that is left of a start that waited when Deskbar closed. With one folder to start in it goes back in the queue,
+    // as the start nobody clicked for it was (recurring for a repeating task, queued-start otherwise), and waits its turn
+    // behind the pace and the cap as before; ReleaseStarts lets it go. Nobody awaits it any more (the pipe's caller and
+    // RecurringRunner went with the old process), so a failure of it is said in the thread here, on `scheduler`, and not
+    // once Deskbar is closing. The model it was asked for was in memory only, so it starts on the default model. With
+    // several folders, or none, the start cannot be guessed: the line goes and the thread says so, so Petre can start it
+    // again.
+    void RequeueStart(TaskItem task)
+    {
+        if (FoldersOf(task) is not [var folder])
+        {
+            ClearStartLine(task);
+            Say(task.Id, "The start that waited for a slot when Deskbar closed was dropped: its folder is not known. Start it again.");
+            return;
+        }
+        var done = new TaskCompletionSource<Result<string>>();
+        done.Task.ToObservable()
+            .ObserveOn(scheduler)
+            .TakeUntil(stopping)
+            .Subscribe(went => went.TapError(error => Say(task.Id, $"The start that waited since before Deskbar restarted failed: {error}")));
+        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, Maybe<string>.None, done,
+            task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart));
+        trace?.Invoke($"claude sessions: the start of task {task.Id} waited when Deskbar closed, back in the queue for {folder}");
     }
 
     void ClearStartLine(TaskItem task)
@@ -1429,14 +1475,17 @@ public sealed partial class ClaudeSessions : IDisposable
             holdAsks: AtCap(),
             // ...and only when the pace, not the plain setting, holds the slots: with pacing off the old rule stands.
             handBackAtCap: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) });
-        // Held starts live in memory only: a "Waits to start" line no waiting start stands behind (left by a run before a
-        // Deskbar restart) is taken back, so the task does not claim a start that will never come.
+        // Held starts live in memory only, so a "Waits to start" line no waiting start stands behind was left by a run before
+        // a Deskbar restart (ReleaseStarts, StartAnyway and Hold all take the line back in the same step that takes the start
+        // out). Since task baf83d68 (item 8, "a held start keeps its place over a Deskbar restart") the line IS the record:
+        // RequeueStart puts the start back in the queue where its task has one folder to start in, and only a task with
+        // several or none loses its line, with a word in its thread, so it does not claim a start that will never come.
         tasks.Board.Tasks
             // Open tasks only, as in NoteQueuedResumes (task f9b7a6cc): a closed task's line cannot be set, and every poll
             // would trace the refusal again.
             .Where(task => task.IsOpen && task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && !pendingStarts.Any(p => p.TaskId == task.Id))
             .ToList()
-            .ForEach(ClearStartLine);
+            .ForEach(RequeueStart);
         ForgetAnswered();
         // A6: a resume the usage limit answered within two minutes is the limit holding, not a crash, so it leaves the
         // loop guard's count (ResumeLedger.ExcuseLimitHit). Asked of every session the ledger holds; LastTurnError is cached.

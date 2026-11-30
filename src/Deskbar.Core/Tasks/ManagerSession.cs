@@ -401,7 +401,11 @@ public static class ManagerSession
         "Ask rarely: only a call no task's session can make (two tasks that look like one job, which waiting thing comes first,",
         "  a hand-back nudging did not fix). Never relay a task's own question: it already reaches the user.",
         "The user's message to you clears your question. If it leaves the question open, ask again.",
-        $"The other task verbs are allowed too (start, flag, order, move, assign, add, rename, describe, and a subtask by add --parent); {shim} task prints them.",
+        // Task baf83d68: the user, "add that verb" and "a verb to stop the session too, to hold it rather". Both go past what
+        // Deskbar decides by itself (the usage pace, the 85% reserve, the alarm's hold), so only on the user's word. Joined
+        // onto this line, since the tests cap the briefing under 40 lines and it is at the cap.
+        $"The other task verbs are allowed too (start, flag, order, move, assign, add, rename, describe, and a subtask by add --parent); {shim} task prints them. "
+            + "Only when the user says so: task start <id> --anyway starts a task now, past the usage pace and holds; task hold <id> stops a task's session and holds it until start --anyway or the user's comment.",
         // Task 56b76f4a: "when asked to do the work, manager session should create a new task for it". "You do not do the
         // tasks" (the first line) told the manager what not to do, never what to do instead, so asked-for work stalled:
         // on 2026-11-25 the user's "manager doesn't have to tell me each merge" went into the manager's memory folder,

@@ -1196,7 +1196,7 @@ public class RemoteControlTaskTests
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
              "go <id>", "open <id>",
              // Task 5016d533: "Copy link"'s twin.
-             "link <id>", "start <id> [--folder <path>] [--model <model>]", "open-session <id> <session>",
+             "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway", "hold <id>", "open-session <id> <session>",
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
              "compact-session <id> <session>", "clear-session <id> <session>",
              // The manager session: the bar's Manager button's twin.
@@ -1273,6 +1273,9 @@ public class RemoteControlTaskTests
             ClearSession = (t, session) => Done($"clear:{t.Title}:{session}"),
             CompactManager = () => Done("manager-compact"),
             ClearManager = () => Done("manager-clear"),
+            // `task start <id> --anyway` and `task hold <id>` (task baf83d68): each records its call.
+            StartAnyway = t => Done($"start-anyway:{t.Title}"),
+            Hold = t => Done($"hold:{t.Title}"),
         };
 
         // What the fake's StopTurn refuses with, as ClaudeTaskActions.StopTurn does when nothing is working; null, it stops.
@@ -1365,6 +1368,30 @@ public class RemoteControlTaskTests
         Assert.NotEqual(0, refused.ExitCode);
         Assert.Contains("not working", refused.Output);
         Assert.Empty(idle.Calls);
+    }
+
+    // Task baf83d68 (items 4 and 5): `task start <id> --anyway` and `task hold <id>` reach the App's commands with the
+    // task, never the capped start; a closed task refuses both and calls nothing; a copy without the commands refuses them.
+    [Fact]
+    public void Task_start_anyway_and_hold_dispatch()
+    {
+        var manager = Started();
+        var commands = new FakeSessionCommands { Folders = [@"C:\repos\Deskbar"] };
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None,
+            new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var prefix = id.ToString()[..6];
+
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--anyway"));
+        Ok(RunWith(manager, commands, "task", "hold", prefix));
+        Assert.Equal(["start-anyway:Fix the bar", "hold:Fix the bar"], commands.Calls);
+
+        // Past the still-working refusal, as `close --stop-claude` closes: its session has not ended.
+        Assert.True(tasks.Close(id, stoppingClaude: true).IsSuccess);
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "start", prefix, "--anyway").ExitCode);
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "hold", prefix).ExitCode);
+        Assert.Equal(2, commands.Calls.Count);
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "task", "hold", prefix).ExitCode);
     }
 
     // Task 579f2e4c: a task waiting on Petre with a question and nothing merged refuses a plain `task close`, names

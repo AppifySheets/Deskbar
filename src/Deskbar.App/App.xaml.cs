@@ -2086,6 +2086,9 @@ public partial class App : Application
                 StopAndClose = task => claudeActions?.StopAndClose(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task stop-claude` (task e58a63c4), the twin of the Stop button: ends the turn, keeps the session.
                 StopTurn = task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
+                StartAnyway = task => claudeActions?.StartAnyway(task) ?? Result.Failure(ClaudeActionsNotReady),
+                Hold = task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,
                 // no message box.
@@ -2373,7 +2376,9 @@ public partial class App : Application
             // first, rather than handed the message by its waiter, which would reload the whole conversation uncached.
             compactFirst: claudeSessions.CompactsFirst,
             // Every message handed to a session, with why it was sent, in the wake ledger (WakeLog above).
-            recordWake: wakes!.Record);
+            recordWake: wakes!.Record,
+            // Task baf83d68: Deskbar's own messages for a task Petre held by hand (`task hold`) wait until he starts it again.
+            heldByYou: claudeSessions.HeldByYou);
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
@@ -2392,6 +2397,9 @@ public partial class App : Application
         // A task titled with a skill runs it only where Claude Code listed it (task 3a872301, review finding 1).
         claudeSessions.KnowsSkill = (folder, skill) =>
             skillCatalog.Kept(Deskbar.Core.Tasks.ClaudeStart.RepoOf(folder)).Map(skills => skills.Contains(skill)).GetValueOrDefault(false);
+        // A start that waited when Deskbar closed goes back in the queue in its task's one folder (task baf83d68, item 8,
+        // ClaudeSessions.RequeueStart). Read through the field, since claudeActions is made just below.
+        claudeSessions.FoldersOf = task => claudeActions?.Folders(task) ?? [];
         claudeActions = new ClaudeTaskActions(tasks!, manager, claudeSessions.Live, new ClaudeTaskSeams(
                 // Every start waits for a free slot under the cap on running task sessions (C3 of the limit-resume
                 // fix), except the user's own click below.
@@ -2442,6 +2450,9 @@ public partial class App : Application
                 Stop = claudeSessions.StopNow,
                 // The Stop button (task e58a63c4): `claude stop`, then the bare resume that brings the session back idle.
                 StopTurn = claudeSessions.StopTurn,
+                // Start anyway and Hold (task baf83d68, ClaudeSessions.Hold.cs).
+                StartAnyway = claudeSessions.StartAnyway,
+                Hold = claudeSessions.Hold,
                 // The session line's Compact and Clear (task 3cd6deba): stop if running, /compact, resume idle; and every
                 // listed session of the task stopped before Clear starts a fresh one.
                 Compact = claudeSessions.CompactSession,
@@ -3247,6 +3258,12 @@ public partial class App : Application
                 // The Stop button (task e58a63c4): shown while a background session of the task is in a turn, and what it does.
                 stopsClaude: task => claudeActions?.CanStopTurn(task) ?? false,
                 stopClaude: task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
+                // `task hold <id>`, each offered only where it would act.
+                startsAnyway: task => claudeSessions?.WaitsToGo(task) ?? false,
+                startAnyway: task => claudeActions?.StartAnyway(task) ?? Result.Failure(ClaudeActionsNotReady),
+                holds: task => claudeSessions?.CanHold(task) ?? false,
+                hold: task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 clearSession: (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),

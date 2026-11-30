@@ -73,6 +73,10 @@ public partial class TasksWindow
     /// <summary>The words of the Stop button and its menu items (ClaudeTaskActions.StopTurn).</summary>
     internal const string StopClaudeText = "Stop Claude";
 
+    // The line menu's Start anyway and Hold (task baf83d68; ClaudeTaskActions.StartAnyway and .Hold).
+    internal const string StartAnywayText = "Start anyway";
+    internal const string HoldText = "Hold";
+
     internal const string StopClaudeTip =
         "Stop Claude: end the turn it is working on, as Esc does in a terminal. The session stays, idle, and your next comment picks it up";
 

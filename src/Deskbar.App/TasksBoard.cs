@@ -146,6 +146,13 @@ public sealed partial class TasksBoard : IDisposable
     // .CanStopTurn and .StopTurn). None (the tests): no Stop button anywhere.
     readonly Func<TaskItem, bool> stopsClaude;
     readonly Func<TaskItem, Result>? stopClaude;
+    // "Start anyway" and "Hold" on a line's menu (task baf83d68): whether each applies (the App's ClaudeSessions.WaitsToGo
+    // and .CanHold) and the act itself (ClaudeTaskActions.StartAnyway and .Hold, the twins of `task start <id> --anyway`
+    // and `task hold <id>`). None (the tests): neither item.
+    readonly Func<TaskItem, bool> startsAnyway;
+    readonly Func<TaskItem, Result>? startAnyway;
+    readonly Func<TaskItem, bool> holds;
+    readonly Func<TaskItem, Result>? hold;
     // A session line's Compact and Clear (task 3cd6deba): the App's ClaudeTaskActions.CompactSession and ClearSession,
     // given the task and the session's id. None (the tests): no Compact or Clear buttons.
     readonly Func<TaskItem, string, Result>? compactSession;
@@ -303,8 +310,14 @@ public sealed partial class TasksBoard : IDisposable
         Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
         Func<Maybe<ClaudeSlots>>? claudeSlots = null,
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
-        Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null)
+        Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
+        Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
+        Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null)
     {
+        this.startAnyway = startAnyway;
+        this.startsAnyway = startAnyway is null ? _ => false : startsAnyway ?? (_ => false);
+        this.hold = hold;
+        this.holds = hold is null ? _ => false : holds ?? (_ => false);
         this.compactSession = compactSession;
         this.clearSession = clearSession;
         this.claudeSlots = claudeSlots ?? (() => Maybe<ClaudeSlots>.None);
@@ -457,6 +470,11 @@ public sealed partial class TasksBoard : IDisposable
             // terminal session) shows on the task's line, how the stop went lands in its thread.
             StopClaude = stopClaude is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(stopClaude), id),
+            // Start anyway and Hold (task baf83d68): a refusal shows on the task's line, how it went lands in its thread.
+            StartAnyway = startAnyway is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(startAnyway), id),
+            Hold = hold is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(hold), id),
             ShowInbox = ShowInbox,
             OpenPage = OpenPage,
             Select = Select,
@@ -1840,6 +1858,10 @@ public sealed partial class TasksBoard : IDisposable
         // Whether the Stop button shows (task e58a63c4): a working background session. Not asked of a closed task, nor of
         // one with nothing working, so the common line costs one count.
         StopsClaude = task.Status != TaskStatus.Closed && workingOf(task) > 0 && stopsClaude(task),
+        // Start anyway and Hold on the line's menu (task baf83d68): both read Deskbar's own status line and lists in
+        // memory, no disk, so every open line can ask.
+        StartsAnyway = task.Status != TaskStatus.Closed && startsAnyway(task),
+        Holds = task.Status != TaskStatus.Closed && holds(task),
         // Subtasks (Petre's pick A): the parent's title in front of a subtask's, and a parent's open subtasks' count.
         ParentTitle = tasks.Board.ParentOf(task).Map(p => (string?)FloatingBar.FirstLine(p.Title)).GetValueOrDefault(),
         // ...and the parent's id, for the subtask's way back to it (task 54b39c4c: "Subtask of" in the thread, "Open
@@ -2282,6 +2304,18 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public bool StopsClaude { get; init; }
 
     /// <summary>
+    /// Whether the line's menu offers "Start anyway" (task baf83d68): Deskbar is holding the task back, by Petre's hold, the
+    /// 85% reserve stop, or the pace or the cap (ClaudeSessions.WaitsToGo in the app).
+    /// </summary>
+    public bool StartsAnyway { get; init; }
+
+    /// <summary>
+    /// Whether the line's menu offers "Hold" (task baf83d68): an open Claude task with a session or a waiting start Deskbar
+    /// can hold, not held already (ClaudeSessions.CanHold in the app).
+    /// </summary>
+    public bool Holds { get; init; }
+
+    /// <summary>
     /// How many of the task's live sessions Claude is working in right now (tasks panel plan, Task 8): the first that many
     /// live squares on the line wear a halo. From the board's `workingOf`, 0 with none or before the first agents list.
     /// </summary>
@@ -2682,6 +2716,17 @@ internal sealed partial record TasksWindowActions(
     /// session idle (ClaudeTaskActions.StopTurn). None, no Stop button.
     /// </summary>
     public Action<Guid>? StopClaude { get; init; }
+
+    /// <summary>
+    /// "Start anyway" on a line's menu (task baf83d68): ClaudeTaskActions.StartAnyway, the twin of `task start <id>
+    /// --anyway`. None, no item.
+    /// </summary>
+    public Action<Guid>? StartAnyway { get; init; }
+
+    /// <summary>
+    /// "Hold" on a line's menu (task baf83d68): ClaudeTaskActions.Hold, the twin of `task hold <id>`. None, no item.
+    /// </summary>
+    public Action<Guid>? Hold { get; init; }
 
     /// <summary>
     /// "Reevaluate", the icon after a Claude task's Claude icon (task 3dd07539): TaskService.Reevaluate, which asks the task's

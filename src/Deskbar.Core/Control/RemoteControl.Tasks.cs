@@ -260,6 +260,10 @@ public sealed partial class RemoteControl
             // (TaskLink.Web), the one GitHub keeps; clicked, it opens the task in Deskbar through the deskbar: protocol.
             ["link", var id] => service.Board.Find(id).Match(t => Said(TaskLink.Markdown(t.Id)), ControlReply.Fail),
             ["start", var id] => WithSessions(c => TaskStart(service, c, id, Maybe<string>.None, Maybe<string>.None)),
+            // Task baf83d68: the task goes now, past the usage pace and every hold, as the user's own click (the line menu's
+            // Start anyway); and its session stopped and held until it is started again (the menu's Hold).
+            ["start", var id, "--anyway"] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.StartAnyway(t) : Result.Failure(ClosedTaskRefusal))),
+            ["hold", var id] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.Hold(t) : Result.Failure(ClosedTaskRefusal))),
             ["start", var id, "--folder", var folder] => WithSessions(c => TaskStart(service, c, id, Folder(folder) ?? folder, Maybe<string>.None)),
             ["start", var id, "--model", var model] => WithSessions(c => TaskStart(service, c, id, Maybe<string>.None, model)),
             ["start", var id, "--folder", var folder, "--model", var model] => WithSessions(c => TaskStart(service, c, id, Folder(folder) ?? folder, model)),
@@ -790,7 +794,8 @@ public sealed partial class RemoteControl
     /// <summary>Why Claude is not started on a closed task, said by `task start` and by the menu (ClaudeTaskActions).</summary>
     public const string ClosedTaskRefusal = "The task is closed. Reopen it to start Claude on it.";
 
-    static string FolderRefusal(IReadOnlyList<string> folders) =>
+    /// <summary>Why `task start` (and Start anyway, ClaudeTaskActions) needs --folder: none known, or several.</summary>
+    public static string FolderRefusal(IReadOnlyList<string> folders) =>
         folders.Count == 0
             ? "No folder is known for this task; pass --folder <path>"
             : $"Several folders could be meant: {string.Join("; ", folders)}. Pass --folder <path>";
@@ -891,6 +896,18 @@ public sealed record TaskSessionCommands(
     /// for the same reason as Transcript; the default refuses.
     /// </summary>
     public Func<TaskItem, Result> StopTurn { get; init; } = _ => Result.Failure("Claude sessions cannot be stopped in this copy of Deskbar");
+
+    /// <summary>
+    /// `task start &lt;id&gt; --anyway` (task baf83d68, ClaudeTaskActions.StartAnyway): the task starts or resumes now, past
+    /// the usage pace, the reserve, the alarm's hold and a hold of the user's own. The default refuses.
+    /// </summary>
+    public Func<TaskItem, Result> StartAnyway { get; init; } = _ => Result.Failure("Claude sessions cannot be started anyway in this copy of Deskbar");
+
+    /// <summary>
+    /// `task hold &lt;id&gt;` (task baf83d68, ClaudeTaskActions.Hold): the task's session is stopped and held until it is
+    /// started again (`task start &lt;id&gt; --anyway`) or the user comments on it. The default refuses.
+    /// </summary>
+    public Func<TaskItem, Result> Hold { get; init; } = _ => Result.Failure("Claude sessions cannot be held in this copy of Deskbar");
 
     /// <summary>
     /// A start nobody clicked for: a session's `task subtask` starting the subtask's own session (task fa056b2f,
