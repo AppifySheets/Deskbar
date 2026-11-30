@@ -237,7 +237,13 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // before this build) reads as unasked, so its session gets the one ask it never had. Still version 2: an older
         // build drops it on its next save, which costs at most one more ask per went-quiet task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? HandBackAsked = null);
+        bool? HandBackAsked = null,
+        // TaskItem.AnsweredInReply: when a session last ended a turn that answered the open question in its reply. Left out
+        // while none and read tolerantly like HandedBack, so a wrong-typed value reads as none. Still version 2: an older
+        // build drops it on its next save, which draws a question the session answered in its reply as idle again after a
+        // restart, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
+        DateTimeOffset? AnsweredInReply = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -382,7 +388,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null,
             t.PinnedOnTop ? true : null,
             t.DeployRecipe.HasValue ? RecipeDtoOf(t.DeployRecipe.Value) : null,
-            t.HandBackAsked ? true : null);
+            t.HandBackAsked ? true : null,
+            t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -491,6 +498,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             // Only beside a hand-back: the mark says how that hand-back came about, and means nothing without one.
             HandBackAsked = d.HandBackAsked == true && d.HandedBack is not null,
             DeployRecipe = RecipeOf(d.DeployRecipe),
+            AnsweredInReply = d.AnsweredInReply is { } answered ? answered.ToUniversalTime() : Maybe<DateTimeOffset>.None,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

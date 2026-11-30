@@ -178,6 +178,53 @@ public class InboxRepliedTests
         Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, started, ended));
     }
 
+    // The session's answer in its reply, stored on the task (TaskItem.AnsweredInReply), counts with the turn maps EMPTY, as
+    // they are after a Deskbar restart (seen 2026-11-30: a question answered in the reply drew as "Claude is idle").
+    [Fact]
+    public void A_stored_answer_after_his_reply_brings_the_question_back_with_the_turn_maps_empty()
+    {
+        var task = Asking();
+        Yours(task);
+        var answered = clock;
+        Assert.True(Replied(Task(task)));
+
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == task ? t with { AnsweredInReply = answered } : t).ToArray());
+
+        Assert.False(Replied(Task(task)));
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, new Dictionary<string, DateTimeOffset>(), new Dictionary<string, DateTimeOffset>()));
+        Assert.Equal(InboxSection.Questions, Line(task).Section);
+    }
+
+    [Fact]
+    public void A_reply_of_his_after_the_stored_answer_is_the_last_word()
+    {
+        var task = Asking();
+        var answered = clock;
+        Tick();
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == task ? t with { AnsweredInReply = answered } : t).ToArray());
+        Yours(task);
+        Assert.True(Replied(Task(task)));
+
+        // A tie goes to him, as for a comment of the session's.
+        var tied = Task(task).Comments.Single(c => c.SessionId.HasNoValue).At;
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == task ? t with { AnsweredInReply = tied } : t).ToArray());
+        Assert.True(Replied(Task(task)));
+    }
+
+    [Fact]
+    public void A_stored_answer_from_before_the_ask_is_ignored()
+    {
+        var task = Asking();
+        var asked = Task(task).WaitingSince.Value;
+        Yours(task);
+        // An answer to an older question, and one at the very moment of the ask: neither answers this one.
+        foreach (var old in new[] { asked.AddMinutes(-1), asked })
+        {
+            board = new TaskBoard(board.Tasks.Select(t => t.Id == task ? t with { AnsweredInReply = old } : t).ToArray());
+            Assert.True(Replied(Task(task)));
+        }
+    }
+
     [Fact]
     public void A_subtask_that_still_asks_keeps_its_replied_parent_among_the_questions()
     {

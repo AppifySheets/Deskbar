@@ -750,6 +750,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var at = now();
         ImmutableInterlocked.Update(ref turnsEnded, map => map.SetItem(sessionId, at));
+        // A turn that began after a waiting task's question was asked is the session's answer in its reply: stored on the
+        // task so a Deskbar restart does not forget it (TaskBoard.AnsweredInReply, RepliedTasks.LastWordIsYours). Saves only
+        // when such a task exists: a turn of a session whose task does not wait changes nothing. A session that keeps
+        // working while its question is open (watching its pull request, say) saves once per turn it ends.
+        if (turnsStarted.TryGetValue(sessionId, out var started))
+            CommitIfChanged(Board.AnsweredInReply(sessionId, started, at));
     }
 
     /// <summary>When each session's turn last ended (TurnEnded), for ClaudeRunning.</summary>
