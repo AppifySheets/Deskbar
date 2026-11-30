@@ -942,8 +942,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 {
                     // Stopped but not back. Said once, by the Stop button's note on the failure returned here (not also by
                     // Answered, which would put a second comment saying the same in the thread). Kept for a click within
-                    // the grace, as Answered keeps it (WakeNow). The keeper resumes it after the grace, bare, since the
-                    // stopped turn is saved; if that resume fails too, it goes through Answered and the task asks.
+                    // the grace, as Answered keeps it (WakeNow). The keeper does not resume it: the stopped turn counts as
+                    // finished (task 5c939199, only cut-off work is resumed), so it stays ended until a comment, a click or
+                    // a watch's nudge wakes it.
                     failedWith = failedWith.SetItem(session.Id, answer.Resume.Error);
                     return Result.Failure($"Claude's turn was stopped, but the session could not be resumed: {answer.Resume.Error}");
                 }
@@ -1043,8 +1044,9 @@ public sealed partial class ClaudeSessions : IDisposable
                     var resume = answer.Resume.Value;
                     if (resume.IsFailure)
                     {
-                        // Stopped but not back: kept for a click within the grace, as StopTurn keeps it; the keeper resumes
-                        // it bare after the grace.
+                        // Stopped but not back: kept for a click within the grace, as StopTurn keeps it. The keeper resumes
+                        // it only if its last turn reads as cut off (task 5c939199); an idle session's does not, so it stays
+                        // ended until something wakes it.
                         failedWith = failedWith.SetItem(session.Id, resume.Error);
                         return answer.Compacted.IsSuccess
                             ? Result.Failure<SessionCompaction>($"The conversation was compacted, but the session could not be resumed: {resume.Error}")
@@ -2453,18 +2455,32 @@ public sealed partial class ClaudeSessions : IDisposable
                 // Read here, on `background`, for the reason given in Heard. Before the compaction, which appends to the
                 // transcript and would hide how the last turn ended.
                 var cutOff = CutOff(session, stoppedTurns);
+                // Task 5c939199 (review of the branch): the keeper resumes only work that was cut off, and Plan judged that
+                // from the transcript's tail. The whole file can say otherwise (a turn the Stop button ended, whose last
+                // records outgrow the tail). Then the resume does not go, nothing is stopped or compacted (a paid /compact
+                // only to bring a session back idle), and the answer is cached for Plan (NoteFinished) so the next poll does
+                // not queue it again. A restart and a wake after a usage limit go regardless, as Plan decides them on the limit.
+                if (!cutOff && !resume.AfterLimit && resume.StopFirst.HasNoValue)
+                {
+                    NoteFinished(session);
+                    return (CutOff: cutOff, Stop: Result.Success(), Compaction: NoCompaction, Finished: true);
+                }
                 // A restart (task daeaa26c): the listed session is stopped first, since resuming one that runs starts a
                 // copy. A stop that fails is no resume either, for the same reason; the ledger already counts it, so the
                 // grace and the loop guard space out the next try.
                 if (resume.StopFirst.HasValue && await cli.Run(["stop", resume.StopFirst.Value], null, LaunchTimeout) is { IsFailure: true } stop)
-                    return (CutOff: cutOff, Stop: Result.Failure(stop.Error), Compaction: NoCompaction);
+                    return (CutOff: cutOff, Stop: Result.Failure(stop.Error), Compaction: NoCompaction, Finished: false);
                 retireWaiter(session.Id);
                 // Task c14566d4: after the stop (a session must not be running while it is compacted), before the resume.
                 return (CutOff: cutOff, Stop: Result.Success(), Compaction: await Compact(session, at,
-                    new WakeEntry(at, session.Id, Maybe.From(resume.TaskId), KeeperReason(resume))));
+                    new WakeEntry(at, session.Id, Maybe.From(resume.TaskId), KeeperReason(resume))), Finished: false);
             })
             .Subscribe(
-                prepared => PrepareDone(resume, at, hadWindow, prepared.CutOff, prepared.Stop, prepared.Compaction),
+                prepared =>
+                {
+                    if (prepared.Finished) Dropped(resume, "its last turn finished, so it stays ended", wholeQueue: false);
+                    else PrepareDone(resume, at, hadWindow, prepared.CutOff, prepared.Stop, prepared.Compaction);
+                },
                 error => WakeThrew(session.Id, error));
     }
 
@@ -2956,6 +2972,22 @@ public sealed partial class ClaudeSessions : IDisposable
     // a tail with no whole user or assistant entry in a file longer than the tail (one entry over TailBytes, a huge tool
     // result) is taken as cut off, so a killed session is not left ended for want of a read; and an unreadable or missing
     // transcript is not cut off, since there is nothing to continue.
+    // The whole file read at Issue said the last turn finished (task 5c939199): remembered for this length and write time,
+    // so Plan's tail answer agrees until the transcript changes. Off the UI thread; the dictionary is concurrent.
+    void NoteFinished(TaskSession session)
+    {
+        try
+        {
+            if (TranscriptOf(session).GetValueOrDefault() is not { } path) return;
+            var file = new FileInfo(path);
+            cutOffs[path] = (file.Length, file.LastWriteTimeUtc, false, Maybe<string>.None);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Not remembered: the next poll may queue it once more and this check drops it again.
+        }
+    }
+
     bool LastTurnCutOff(TaskSession session)
     {
         try
@@ -2968,7 +3000,9 @@ public sealed partial class ClaudeSessions : IDisposable
             {
                 var tail = Tail(path);
                 var turn = ClaudeTranscript.LastTurnId(tail);
-                known = (length, written, ClaudeTranscript.WasCutOff(tail) || (turn.HasNoValue && length > TailBytes), turn);
+                // The no-whole-entry fallback only for a session the Stop button never stopped: a stop mid-reply leaves the
+                // request's own records last, which can outgrow the tail (LastTurnIdOf), and that turn is finished.
+                known = (length, written, ClaudeTranscript.WasCutOff(tail) || (turn.HasNoValue && length > TailBytes && session.StoppedTurn.HasNoValue), turn);
                 cutOffs[path] = known;
             }
             return known.CutOff && !known.Turn.Map(id => StoppedTurns().Contains(id)).GetValueOrDefault(false);

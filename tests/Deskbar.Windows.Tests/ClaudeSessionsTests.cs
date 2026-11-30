@@ -560,8 +560,10 @@ public class ClaudeSessionsTests
                 "{\"type\":\"attachment\",\"attachment\":{\"type\":\"instructions\",\"content\":\"" + new string('x', 45_000) + "\"}}",
                 """{"type":"assistant","isApiErrorMessage":true,"message":{"id":"e","model":"<synthetic>","usage":{"input_tokens":0}}}""",
             }),
-            // A finished turn last, as the other dead sessions here end, so the keeper's resume is the ordinary one.
+            // A finished turn, then a prompt nothing answered: cut off, as the other dead sessions here end, since the
+            // keeper resumes only such a session (task 5c939199).
             """{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn"}}""",
+            """{"type":"user","message":{"role":"user","content":"and then"}}""",
         ]);
         rig.Cli.Compact = (id, _) =>
         {
