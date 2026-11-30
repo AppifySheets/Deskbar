@@ -1950,4 +1950,40 @@ public partial class TasksBoardTests
         var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Usage watch");
         Assert.Equal(Maybe.From(parent), added.ParentId);
     });
+
+    // A kind button on the bar (task a0dabf4c, TasksBoard.ShowKind): Stats drawn over the Inbox hides its list, so the
+    // press puts Stats away and lands on the kind's tab.
+    [Fact]
+    public void A_kind_button_pressed_over_stats_shows_the_inbox_on_the_needs_you_tab() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.Actions!.ShowStats!();
+        Assert.Null(t.Window.InboxShown);
+
+        t.Controller.ShowKind(BarKind.Finished);
+
+        Assert.False(t.Window.StatsShown);
+        Assert.NotNull(t.Window.InboxShown);
+        Assert.Equal(InboxTab.NeedsYou, t.Window.InboxTabShown);
+    });
+
+    // The bar counts tasks on every workspace, so the press lifts the saved "Current workspace" filter for this look only.
+    [Fact]
+    public void A_kind_button_lists_a_task_on_another_workspace_without_changing_the_saved_filter() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        SwitchTo(t, t.Gepha);
+        Assert.True(t.Harness.Manager.SaveTasksPanel((t.Harness.Manager.State.TasksPanel ?? TasksPanelState.Default) with { CurrentWorkspace = true, Inbox = true }).IsSuccess);
+        t.Controller.Show();
+        Assert.DoesNotContain(k.Done, t.Window.InboxShown!.Lines.Select(l => l.Id));
+
+        t.Controller.ShowKind(BarKind.Finished);
+
+        Assert.Contains(k.Done, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.True(t.Harness.Manager.State.TasksPanel!.CurrentWorkspace);
+    });
 }

@@ -78,4 +78,25 @@ public partial class FloatingBarTaskListTests
         Click(buttons[1]);
         Assert.Equal([BarKind.Questions, BarKind.Finished], opened);
     });
+
+    // A Claude task assigned to the user, in progress, with no live session is not at work: the panel lists it among the
+    // notes, so the bar keeps it as a line. One with a live session at work is counted as working and is not a line.
+    [Fact]
+    public void An_idle_claude_task_with_no_live_session_stays_a_line_and_a_working_one_is_counted() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        ClaudeLines(t, on: false);
+        var idle = t.Tasks.Create("Idle one", t.Gepha, Session("s1") with { Ended = Start }).Value.Id;
+        t.Tasks.SetStatus(idle, Deskbar.Core.Tasks.TaskStatus.InProgress);
+        var working = t.Tasks.Create("Working one", t.Gepha, Session("s2")).Value.Id;
+        t.Tasks.SetStatus(working, Deskbar.Core.Tasks.TaskStatus.InProgress);
+        // The bar lists only tasks assigned to the user (NeedsYou), so both are handed back to him.
+        t.Tasks.Assign(idle, Assignee.Me);
+        t.Tasks.Assign(working, Assignee.Me);
+        t.Bar.UpdateLayout();
+
+        Assert.Contains(t.Bar.TaskListLines, l => l.Id == idle);
+        Assert.DoesNotContain(t.Bar.TaskListLines, l => l.Id == working);
+        Assert.Equal(["1 working"], t.Bar.TaskKindTexts);
+    });
 }
