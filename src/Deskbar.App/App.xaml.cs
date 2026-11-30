@@ -2386,7 +2386,11 @@ public partial class App : Application
             // Task baf83d68: Deskbar's own messages for a task Petre held by hand (`task hold`) wait until he starts it again.
             heldByYou: claudeSessions.HeldByYou,
             // ...and his own comment, or the manager's relay of it, ends that hold as it goes.
-            endHold: claudeSessions.EndHold);
+            endHold: claudeSessions.EndHold,
+            // Task 42d9a932: comments waiting their turn are kept in comment-queue.json beside state.json (so DESKBAR_APPDATA
+            // moves it too), and the ones a restart cut off are queued again at this start.
+            pending: new Core.Tasks.PendingComments(Path.Combine(AppPaths.NewStateDir, Core.Tasks.PendingComments.FileName),
+                ClickTrace.On ? ClickTrace.Write : null));
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,

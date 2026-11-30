@@ -97,7 +97,11 @@ public sealed class CommentWakerTests : IDisposable
         compactFirst: session => compactFirst.Contains(session.Id),
         recordWake: wakes.Add,
         heldByYou: heldByHand.Contains,
-        endHold: id => heldByHand.Remove(id));
+        endHold: id => heldByHand.Remove(id),
+        pending: pendingComments);
+
+    // The queue's file (Deskbar task 42d9a932, PendingComments): what a restart must not lose.
+    PendingComments pendingComments => new(Path.Combine(folder, PendingComments.FileName));
 
     // Tasks Petre held by hand (`task hold`, task baf83d68); the waker's endHold takes one out.
     readonly HashSet<Guid> heldByHand = [];
@@ -209,6 +213,103 @@ public sealed class CommentWakerTests : IDisposable
         {
             SynchronizationContext.SetSynchronizationContext(before);
         }
+    }
+
+    // Deskbar task 42d9a932, measured 2026-11-30: the manager fanned one instruction out to about forty tasks, each
+    // delivery took about 40 seconds, and the user's own comment waited fourteenth in line. His comment now goes as soon
+    // as the delivery under way has finished, ahead of the manager's comments that came before it.
+    [Fact]
+    public void The_users_comment_goes_ahead_of_the_managers_queued_comments()
+    {
+        var first = ClaudeTask("aaaaaaaa-1");
+        var second = ClaudeTask("bbbbbbbb-2");
+        var third = ClaudeTask("cccccccc-3");
+        var his = ClaudeTask("dddddddd-4");
+        live.OnNext([]);
+        var before = SynchronizationContext.Current;
+        var home = new PumpContext();
+        SynchronizationContext.SetSynchronizationContext(home);
+        try
+        {
+            using var waker = Waker();
+            var gate = new TaskCompletionSource<Result>();
+            pendingResume = gate;
+
+            tasks.Comment(first, Maybe<string>.From(TaskComment.ManagerAuthor), "check your pull request, one");
+            tasks.Comment(second, Maybe<string>.From(TaskComment.ManagerAuthor), "check your pull request, two");
+            tasks.Comment(third, Maybe<string>.From(TaskComment.ManagerAuthor), "check your pull request, three");
+            tasks.Comment(his, Maybe<string>.None, "audit again");
+            Assert.Single(resumed);
+
+            var answer = new Thread(() => gate.SetResult(Result.Success()));
+            answer.Start();
+            answer.Join();
+            Assert.True(home.RunUntil(() => resumed.Count == 4, TimeSpan.FromSeconds(10)));
+
+            Assert.Equal(["aaaaaaaa-1", "dddddddd-4", "bbbbbbbb-2", "cccccccc-3"], resumed.Select(r => r.Session));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    // Deskbar task 42d9a932: a restart (a release's update) while comments wait their turn used to drop them, the user's
+    // and the manager's alike. They are kept in the queue's file and go at the next start, the one whose resume the
+    // restart cut off as well; once delivered, the file is empty.
+    [Fact]
+    public void Comments_still_queued_when_Deskbar_closes_go_at_the_next_start()
+    {
+        var first = ClaudeTask("aaaaaaaa-1");
+        var second = ClaudeTask("bbbbbbbb-2");
+        live.OnNext([]);
+        var before = SynchronizationContext.Current;
+        var home = new PumpContext();
+        SynchronizationContext.SetSynchronizationContext(home);
+        try
+        {
+            var waker = Waker();
+            pendingResume = new TaskCompletionSource<Result>();
+            tasks.Comment(first, Maybe<string>.From(TaskComment.ManagerAuthor), "The user says: wake up");
+            tasks.Comment(second, Maybe<string>.None, "audit again");
+            Assert.Single(resumed);
+            // Deskbar closes with the first resume under way and the second comment queued.
+            waker.Dispose();
+            Assert.Equal(2, pendingComments.Read().Count);
+
+            using var restarted = Waker();
+            Assert.True(home.RunUntil(() => resumed.Count == 3, TimeSpan.FromSeconds(10)));
+
+            Assert.Equal(["aaaaaaaa-1", "aaaaaaaa-1", "bbbbbbbb-2"], resumed.Select(r => r.Session));
+            Assert.Contains("audit again", resumed[2].Message);
+            Assert.Empty(pendingComments.Read());
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    // What the queue's file still names after a restart is not sent when its task was closed meanwhile, or when it is
+    // over a day old: either answers a situation that has moved on. Both leave the file.
+    [Fact]
+    public void A_queued_comment_on_a_closed_task_or_a_day_old_is_not_sent_after_a_restart()
+    {
+        var closed = ClaudeTask("aaaaaaaa-1");
+        var old = ClaudeTask("bbbbbbbb-2");
+        tasks.Comment(closed, Maybe<string>.None, "still wanted?");
+        tasks.Comment(old, Maybe<string>.None, "from yesterday");
+        var closedComment = tasks.Board.Tasks.Single(t => t.Id == closed).Comments.Last();
+        var oldComment = tasks.Board.Tasks.Single(t => t.Id == old).Comments.Last();
+        pendingComments.Add(new PendingComments.Entry(closed, closedComment.Id, DateTimeOffset.UtcNow));
+        pendingComments.Add(new PendingComments.Entry(old, oldComment.Id, DateTimeOffset.UtcNow - TimeSpan.FromDays(2)));
+        Assert.True(tasks.Close(closed, stoppingClaude: true, anyway: true).IsSuccess);
+        live.OnNext([]);
+
+        using var waker = Waker();
+
+        Assert.Empty(resumed);
+        Assert.Empty(pendingComments.Read());
     }
 
     // A synchronization context whose posts run only when the test pumps them, on the test's own thread: the stand-in for

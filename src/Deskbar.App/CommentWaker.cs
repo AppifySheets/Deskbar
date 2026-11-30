@@ -39,6 +39,12 @@ namespace Deskbar.App;
 // A held manager's comment says so in the thread once (SaysHeld, HeldLine, task de3fbdb6), so it never looks delivered. The
 // manager's comment that relays the user's own words ("The user says:", ManagerSession.RelaysUser) is not held at all.
 //
+// ONE AT A TIME, THE USER'S OWN FIRST, AND KEPT ACROSS A RESTART (Deskbar task 42d9a932). Deliveries go one after another,
+// but the next one is picked when its turn comes: the user's own act ahead of everything else (Queue, Next). A comment,
+// the user's or the manager's, is written to comment-queue.json as it joins the queue and taken out when its turn is over
+// (PendingComments), and a start queues again whatever the last run left there (Replay). Deskbar's own messages are not
+// written down: their senders send them again, or they are not worth a wake that late.
+//
 // A plain note (no session ever) is skipped without a word: Petre commenting on his own note is not asking Claude.
 // The message is SessionBriefing.Commented, with pasted pictures' paths made absolute (TaskService.ExpandImages).
 sealed class CommentWaker : IDisposable
@@ -116,8 +122,11 @@ sealed class CommentWaker : IDisposable
         Action<string>? trace = null, Func<Guid, bool, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
-        Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null)
+        Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
+        PendingComments? pending = null)
     {
+        // The queue's file (Deskbar task 42d9a932): comments waiting for their turn survive a restart. None, they do not.
+        this.pending = pending;
         this.userOnlySkill = userOnlySkill;
         this.heldByYou = heldByYou ?? (_ => false);
         this.endHold = endHold ?? (_ => { });
@@ -151,30 +160,9 @@ sealed class CommentWaker : IDisposable
         // as manager-relay, which the reserve stop leaves running. It is still not his act: a session stopped on a usage
         // limit gets it in its inbox (A5), where the keeper's resume after the reset reads it, and a refused resume is not
         // retried past the cap (Strand remembers only ByUser). The manager can fan one instruction out to many tasks.
-        var comments = tasks.Commented.Select(commented => new Delivery(commented.TaskId,
-            commented.Comment.ByManager ? "the manager's comment" : "a comment",
-            task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager))
-        {
-            ByUser = !commented.Comment.ByManager,
-            PastPace = commented.Comment.ByManager && ManagerSession.RelaysUser(commented.Comment.Markdown),
-            SaysHeld = commented.Comment.ByManager,
-            Reason = !commented.Comment.ByManager ? WakeReason.UserComment
-                : ManagerSession.RelaysUser(commented.Comment.Markdown) ? WakeReason.ManagerRelay
-                : WakeReason.ManagerComment,
-            // A comment that mentions @browser wakes its session with --chrome (task 3c321bab, ClaudeMentions).
-            Chrome = ClaudeMentions.WantsBrowser(commented.Comment.Markdown),
-            // A comment reaches a session in the middle of a turn at its next tool call (task 7bd78518, MidTurn).
-            MidTurn = true,
-            Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
-                await KnownSkill(task, commented.Comment.Markdown)),
-            // The user's own comment that opens with a skill Claude Code runs only when typed goes as the session's typed
-            // prompt (TYPED, below Deliver; Deskbar-reports #13). Not the manager's: it is not the user typing, and the flag
-            // is there to keep a model from starting the skill on its own.
-            Typing = commented.Comment.ByManager ? null : async task => (await UserOnlySkill(task, commented.Comment.Markdown))
-                .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(commented.Comment.Markdown))),
-            NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown),
-                skill: ClaudeSkills.SkillOf(commented.Comment.Markdown.TrimStart()), userOnly: true),
-        });
+        // Each comment is written to the queue's file as it joins the queue (PendingComments, QUEUED AGAIN AFTER A RESTART
+        // below), so a restart before its turn does not lose it.
+        var comments = tasks.Commented.Select(commented => CommentDelivery(commented.TaskId, commented.Comment));
         var reevaluations = tasks.Reevaluations.Select(taskId => new Delivery(taskId, "a reevaluate request", SessionBriefing.Reevaluate)
         {
             // A press of Reevaluate is the user's click, so it is his act like his comment.
@@ -262,21 +250,131 @@ sealed class CommentWaker : IDisposable
         var released = live.SelectMany(Released);
         // A typed comment whose session was busy goes once it is idle (Deskbar-reports #13, TypedDue), on every list.
         var typedRetries = live.SelectMany(TypedDue);
+        // THE USER'S OWN GO FIRST (Deskbar task 42d9a932). Everything still goes one at a time (Concat), so no two
+        // deliveries race into one session, but WHICH delivery goes next is chosen when the previous one has finished,
+        // not when it arrived: each arrival only puts its delivery in `queued` (Queue) and adds one turn to the Concat,
+        // and each turn takes the next delivery by Next's rule, the user's own act (his comment, his Reevaluate press, a
+        // retry of his stranded comment) ahead of everything Deskbar or the manager wrote, oldest first within each.
+        // Measured 2026-11-30: the manager fanned one instruction out to about forty tasks at 19:48:32, each delivery that
+        // compacted its session took about 40 seconds, and the user's comment at 19:48:54 waited fourteenth in line until
+        // a restart dropped it. One arrival, one turn, so every delivery still gets exactly one.
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
-            .Merge(retries).Merge(released).Merge(typedRetries)
+            .Merge(retries).Merge(released).Merge(typedRetries).Merge(replayed)
             .Where(_ => enabled())
-            .Select(delivery => AtHome(live.Take(1), delivery).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
-                // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is traced,
-                // and the comments after it still go. With the top of its stack (task 80d999cf), so the next fault names
-                // where it happened rather than only what it was.
-                .Catch((Exception e) =>
-                {
-                    trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} was not delivered: {e.Message} at {TopOf(e)}");
-                    return Observable.Empty<System.Reactive.Unit>();
-                }))
+            .Do(Queue)
+            .Select(_ => Observable.Defer(() => Next() is not { } delivery
+                ? Observable.Empty<System.Reactive.Unit>()
+                : AtHome(live.Take(1), delivery).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
+                    // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is
+                    // traced, and the comments after it still go. With the top of its stack (task 80d999cf), so the next
+                    // fault names where it happened rather than only what it was.
+                    .Catch((Exception e) =>
+                    {
+                        trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} was not delivered: {e.Message} at {TopOf(e)}");
+                        return Observable.Empty<System.Reactive.Unit>();
+                    })
+                    // Its turn is over, whatever came of it: the comment leaves the queue's file (PendingComments). On
+                    // completion only, after the Catch, never on disposal: Deskbar closing mid-delivery (a resume under
+                    // way, "Deskbar closed before the session was resumed") leaves it there to go again at the next start.
+                    .Do(_ => { }, () => delivery.CommentId.Tap(commentId => this.pending?.Remove(commentId)))))
             .Concat()
             .Subscribe(_ => { }, error => trace?.Invoke($"comment waker: stopped by {error.Message}"));
+        Replay();
     }
+
+    // --- the queue: the user's own first (THE USER'S OWN GO FIRST, above) --------------------------------------------
+
+    // Deliveries that have arrived and not yet had their turn, the user's own apart from the rest. Under `queueGate`:
+    // arrivals come on the UI thread, while Next can run where the previous delivery finished (AtHome's comment).
+    ImmutableQueue<Delivery> queuedByUser = ImmutableQueue<Delivery>.Empty;
+    ImmutableQueue<Delivery> queuedRest = ImmutableQueue<Delivery>.Empty;
+    readonly object queueGate = new();
+
+    void Queue(Delivery delivery)
+    {
+        lock (queueGate)
+        {
+            if (delivery.ByUser) queuedByUser = queuedByUser.Enqueue(delivery);
+            else queuedRest = queuedRest.Enqueue(delivery);
+        }
+        // Written down as it joins, so a restart before its turn does not lose it (PendingComments). A comment queued again
+        // after a restart is already there, and keeps the moment it first joined (At), so it cannot outlive KeptFor by
+        // being carried from start to start.
+        if (delivery.CommentId.TryGetValue(out var commentId))
+            pending?.Add(new PendingComments.Entry(delivery.TaskId, commentId, delivery.At.GetValueOrDefault(DateTimeOffset.UtcNow)));
+    }
+
+    // The delivery whose turn it is: the oldest of the user's own, else the oldest of the rest. None only if the queues are
+    // empty, which one turn per arrival never leaves them at a turn.
+    Delivery? Next()
+    {
+        lock (queueGate)
+        {
+            if (!queuedByUser.IsEmpty)
+            {
+                queuedByUser = queuedByUser.Dequeue(out var mine);
+                return mine;
+            }
+            if (queuedRest.IsEmpty) return null;
+            queuedRest = queuedRest.Dequeue(out var next);
+            return next;
+        }
+    }
+
+    // --- queued again after a restart (Deskbar task 42d9a932; PendingComments in Core has the measurement) -------------
+
+    readonly PendingComments? pending;
+    readonly System.Reactive.Subjects.Subject<Delivery> replayed = new();
+
+    // At the start, every comment the last run queued and never finished with goes into the queue again, in the order they
+    // were posted: the user's comment as his, the manager's as the manager's, worded as a fresh delivery would be. Dropped,
+    // with a trace line, are one older than PendingComments.KeptFor, one whose task is gone or closed, and one whose comment
+    // was deleted. Its turn comes once the first list of sessions is read (AtHome's `live.Take(1)`), as for any comment.
+    void Replay()
+    {
+        if (pending is null) return;
+        var now = DateTimeOffset.UtcNow;
+        pending.Read().OrderBy(entry => entry.At).ToList().ForEach(entry =>
+        {
+            var comment = tasks.Board.Tasks.FirstOrDefault(t => t.Id == entry.TaskId && t.IsOpen)?.Comments.FirstOrDefault(c => c.Id == entry.CommentId);
+            if (comment is null || now - entry.At > PendingComments.KeptFor)
+            {
+                trace?.Invoke($"comment waker: a comment on {entry.TaskId} queued before the restart is not sent again, "
+                    + (comment is null ? "its task or comment is gone" : "it is more than a day old"));
+                pending.Remove(entry.CommentId);
+                return;
+            }
+            trace?.Invoke($"comment waker: a comment on {entry.TaskId} queued before the restart goes again");
+            replayed.OnNext(CommentDelivery(entry.TaskId, comment) with { At = entry.At });
+        });
+    }
+
+    // A comment of the user's or the manager's as a delivery (TaskService.Commented, or Replay after a restart).
+    Delivery CommentDelivery(Guid taskId, TaskComment comment) =>
+        new(taskId, comment.ByManager ? "the manager's comment" : "a comment",
+            task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown), comment.ByManager))
+        {
+            CommentId = comment.Id,
+            ByUser = !comment.ByManager,
+            PastPace = comment.ByManager && ManagerSession.RelaysUser(comment.Markdown),
+            SaysHeld = comment.ByManager,
+            Reason = !comment.ByManager ? WakeReason.UserComment
+                : ManagerSession.RelaysUser(comment.Markdown) ? WakeReason.ManagerRelay
+                : WakeReason.ManagerComment,
+            // A comment that mentions @browser wakes its session with --chrome (task 3c321bab, ClaudeMentions).
+            Chrome = ClaudeMentions.WantsBrowser(comment.Markdown),
+            // A comment reaches a session in the middle of a turn at its next tool call (task 7bd78518, MidTurn).
+            MidTurn = true,
+            Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown), comment.ByManager,
+                await KnownSkill(task, comment.Markdown)),
+            // The user's own comment that opens with a skill Claude Code runs only when typed goes as the session's typed
+            // prompt (TYPED, below Deliver; Deskbar-reports #13). Not the manager's: it is not the user typing, and the flag
+            // is there to keep a model from starting the skill on its own.
+            Typing = comment.ByManager ? null : async task => (await UserOnlySkill(task, comment.Markdown))
+                .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(comment.Markdown))),
+            NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown),
+                skill: ClaudeSkills.SkillOf(comment.Markdown.TrimStart()), userOnly: true),
+        };
 
     // EVERY DELIVERY RUNS ON THE THREAD THE WAKER WAS BUILT ON, Deskbar's UI thread (task 80d999cf). Deliver touches the
     // task board, whose changes redraw WPF, so it must run there. The sources emit on the UI thread, and Deliver's own
@@ -364,6 +462,12 @@ sealed class CommentWaker : IDisposable
         public DateTimeOffset? TypedSince { get; init; }
         // TypedTries: how many of its resumes were refused, so a session that keeps refusing is not stopped all day.
         public int? TypedTries { get; init; }
+        // CommentId: set on a comment of the user's or the manager's (CommentDelivery), whose place in the queue is written
+        // to the queue's file until its turn is over, so a restart before then does not lose it (Deskbar task 42d9a932,
+        // PendingComments). None on everything else, which its sender sends again or which is not worth it.
+        // At: when such a comment first joined the queue, set only on one queued again after a restart (Replay).
+        public Maybe<Guid> CommentId { get; init; }
+        public Maybe<DateTimeOffset> At { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
         // Required, so a new kind of delivery cannot forget to say why it wakes a session.
         public required WakeReason Reason { get; init; }
