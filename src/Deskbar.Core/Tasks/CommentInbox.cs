@@ -15,6 +15,18 @@ namespace Deskbar.Core.Tasks;
 //                     starts a waiter, and every waiter but the newest exits 0 when it sees a number that is not its own,
 //                     so one session never has two waiters fighting over one inbox.
 //
+// And, for a session in the middle of a turn (task 7bd78518), a third:
+//
+//   <session id>.now.md  the user's comment that arrived while the session works (DeliverNow). The waiter never reads it;
+//                     the mail hook (claude-mail-hook.cmd, ClaudeSkill.MailScript) does, after the session's next tool
+//                     call, and hands it over as that call's context, the way typing in the terminal reaches a working
+//                     session. It has its own file so that the one reader the waiter is, and the many the mail hook is
+//                     (every tool call runs it), never take turns on one file. When the turn ends before another tool
+//                     call, the next waiter's registration folds it into <session id>.md (Register), and that waiter
+//                     hands it over as before. A turn that ends with no registration (an API error runs no Stop
+//                     hook) leaves it for the registration after the session's next turn, as such a turn always left
+//                     the inbox; it counts as waiting (Waiting), and a stranded retry's Take folds it in first.
+//
 // The gen file IS the registration, read back from disk, never kept in memory only: Deskbar restarts with every release,
 // and a waiter keeps running through that (it never calls Deskbar again after registering), so a restarted Deskbar must
 // still know the waiter is there. A waiter lapses when Claude Code's timeout for the hook ends it, a month after it
@@ -49,8 +61,10 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             .Bind(name => Result.Try(() =>
         {
             Directory.CreateDirectory(folder);
-            // A claim a killed mail script left behind goes back into the inbox first, so this waiter hands it over.
+            // The turn has ended: a claim a killed mail script left behind, then whatever still waits for a mid-turn
+            // hand-over, go into the inbox first (oldest first), so this waiter hands them over.
             RestoreClaims(name);
+            Fold(name);
             var gen = GenPath(name);
             var generation = Math.Max(now().ToUnixTimeMilliseconds(), GenerationOf(gen).GetValueOrDefault(0) + 1);
             File.WriteAllText(gen, generation.ToString());
@@ -74,9 +88,49 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             Directory.CreateDirectory(folder);
             var path = InboxPath(name);
             if (!SessionBriefing.OnlyKeepWarm(message) && File.Exists(path) && SessionBriefing.OnlyKeepWarm(File.ReadAllText(path))) File.Delete(path);
-            // Each message ends in a newline, so one more makes the blank line between two.
-            File.AppendAllText(path, (File.Exists(path) && new FileInfo(path).Length > 0 ? "\n" : "") + message.Trim() + "\n");
+            Append(path, message);
         }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
+
+    /// <summary>
+    /// The message for a session in the middle of a turn (task 7bd78518): into its mid-turn file, which the mail hook hands
+    /// over after the session's next tool call, or into its inbox like any other when a waiter registered at or after
+    /// <paramref name="turnBegan"/> (the turn has ended after all, and that waiter reads only the inbox).
+    /// </summary>
+    // The caller (CommentWaker) knows the turn from the hooks (TaskService.TurnsStarted and TurnsEnded); the gen file is the
+    // second witness, and the one that settles the race where the Stop's waiter registers before the Stop itself is told.
+    public Result DeliverNow(string sessionId, string message, DateTimeOffset turnBegan) =>
+        Named(sessionId).Bind(name => GenerationOf(GenPath(name)).GetValueOrDefault(0) >= turnBegan.ToUnixTimeMilliseconds()
+            ? Deliver(sessionId, message)
+            : Result.Try(() =>
+            {
+                Directory.CreateDirectory(folder);
+                Append(NowPath(name), message);
+            }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
+
+    // Each message ends in a newline, so one more makes the blank line between two.
+    static void Append(string path, string message) =>
+        File.AppendAllText(path, (File.Exists(path) && new FileInfo(path).Length > 0 ? "\n" : "") + message.Trim() + "\n");
+
+    // The mid-turn file's words moved to the end of the inbox, and the file gone. Renamed away first, as Take does, so a
+    // mail hook that claims it at the same moment and this can never both have it. A read or append that fails puts the
+    // file back (when nothing took its place), so its words are never stranded under the claimed name.
+    void Fold(string name) =>
+        Result.Try(() =>
+        {
+            var claimed = NowPath(name) + ".deskbar-" + Guid.NewGuid().ToString("N");
+            File.Move(NowPath(name), claimed);
+            try
+            {
+                var text = File.ReadAllText(claimed);
+                if (text.Trim().Length > 0) Append(InboxPath(name), text);
+                File.Delete(claimed);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (!File.Exists(NowPath(name))) File.Move(claimed, NowPath(name));
+                throw;
+            }
+        });
 
     /// <summary>
     /// A keep-warm round's message taken back while still unread (task c7626c04): the round timed out or another wake takes
@@ -93,53 +147,58 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             }).GetValueOrDefault(false))
         .GetValueOrDefault(false);
 
-    /// <summary>Whether a message waits in the session's inbox (task 777a8519, CommentWaker's stranded comments).</summary>
+    /// <summary>Whether a message waits in the session's inbox or its mid-turn file (task 777a8519, CommentWaker's stranded
+    /// comments).</summary>
     public bool Waiting(string sessionId) =>
-        Named(sessionId).Map(name => Result.Try(() => new FileInfo(InboxPath(name)) is { Exists: true, Length: > 0 }).GetValueOrDefault(false))
+        Named(sessionId).Map(name => Result.Try(() => new[] { InboxPath(name), NowPath(name) }.Any(path => new FileInfo(path) is { Exists: true, Length: > 0 }))
+                .GetValueOrDefault(false))
             .GetValueOrDefault(false);
 
     // A MESSAGE THE MAIL SCRIPT CLAIMED (task 7bd78518; ClaudeSkill.MailScript, RemoteControl.ClaudeMail). The script, not
-    // Deskbar, takes the inbox file, by renaming it to <session id>.mail-<n>-<n> (the waiter's rule: only one rename can
-    // win), and calls claude-mail with that name. Deskbar only READS it and answers; the script deletes it once it has an
-    // answer to print, and puts it back into the inbox when it has none (refused, Deskbar not running, the call timed
-    // out). So a comment is gone from disk only after its words are on their way to the session: when Deskbar took the
-    // file itself, a reply that never reached the script (Deskbar's thread stalled past the client's wait) lost it.
+    // Deskbar, takes the mid-turn file: it makes a folder of its own, <session id>.mail-<n>-<n>, with mkdir (only one
+    // mkdir of a name can win, so two tool calls' hooks never share one), moves the file into it as mail.md, and calls
+    // claude-mail with the folder's name. Deskbar only READS it and answers; the script removes the folder once it has an
+    // answer to print, and puts the words back into the mid-turn file when it has none (refused, Deskbar not running, the
+    // call timed out). So a comment is gone from disk only after its words are on their way to the session: when Deskbar
+    // took the file itself, a reply that never reached the script (Deskbar's thread stalled past the client's wait) lost it.
     static readonly Regex ClaimName = new(@"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}\.mail-\d{1,5}-\d{1,5}$", RegexOptions.Compiled);
 
-    /// <summary>A claimed message (see above): its words and when it was last written, or none when the name is not a claim
-    /// of this session's or the file is gone.</summary>
-    public Maybe<(string Text, DateTimeOffset Written)> ReadClaim(string sessionId, string claim) =>
+    /// <summary>The words of a claimed message (see above), or none when the name is not a claim of this session's or its
+    /// file is gone or empty.</summary>
+    public Maybe<string> ReadClaim(string sessionId, string claim) =>
         Named(sessionId)
             .Ensure(name => ClaimName.IsMatch(claim) && claim.StartsWith(name + ".mail-", StringComparison.Ordinal), "Not a claim of this session's.")
-            .Bind(name => Result.Try(() =>
-            {
-                var path = Path.Combine(folder, claim);
-                return (Text: File.ReadAllText(path), Written: (DateTimeOffset)File.GetLastWriteTimeUtc(path));
-            }))
+            .Bind(_ => Result.Try(() => File.ReadAllText(Path.Combine(folder, claim, ClaimedFile))))
             .Map(Maybe.From)
-            .GetValueOrDefault(Maybe<(string Text, DateTimeOffset Written)>.None)
-            .Where(found => found.Text.Trim().Length > 0);
+            .GetValueOrDefault(Maybe<string>.None)
+            .Where(text => text.Trim().Length > 0);
 
-    // A CLAIM LEFT BEHIND: Claude Code ended the mail script between its rename and its delete or put-back (an Esc in the
-    // middle of a tool call's hooks). Such a claim goes back into the inbox, after anything delivered since, when the
-    // session's next waiter registers (Register, at the end of every turn), so that waiter hands it over. No age is asked:
-    // a rename keeps the file's times, so they cannot tell a fresh claim from an old one, and none is needed, since the
-    // session's own tool calls, and their mail scripts, all finish before its turn can end. (A background subagent's tool
-    // call may still run one; claude-mail refuses a subagent, and the script's put-back then finds the claim gone and does
-    // nothing.) The script's reply files go too.
+    // The claimed words' file inside a claim folder, and the one the script keeps what arrived meanwhile in while it puts
+    // them back (MailScript). Their names are the script's too; change both together.
+    const string ClaimedFile = "mail.md";
+    const string LaterFile = "later.md";
+
+    // A CLAIM LEFT BEHIND: Claude Code ended the mail script between its claim and its removal or put-back (an Esc in the
+    // middle of a tool call's hooks), or a put-back could not write. Such a claim goes into the inbox when the session's
+    // next waiter registers (Register, at the end of every turn), so that waiter hands it over. Oldest first, by the
+    // folder's creation; the folder and anything else in it (the reply) go. None is too fresh to take: the session's own
+    // tool calls, and their mail scripts, all finish before its turn can end. (A background subagent's tool call may still
+    // run one; claude-mail refuses a subagent, and the script's put-back then finds the claim gone and does nothing.)
     void RestoreClaims(string name) =>
-        Directory.EnumerateFiles(folder, name + ".mail-*")
-            .OrderBy(File.GetLastWriteTimeUtc)
+        Directory.EnumerateDirectories(folder, name + ".mail-*")
+            .Where(path => ClaimName.IsMatch(Path.GetFileName(path)))
+            .OrderBy(Directory.GetCreationTimeUtc)
             .ToList()
             .ForEach(path => Result.Try(() =>
             {
-                if (path.EndsWith(".reply", StringComparison.Ordinal)) File.Delete(path);
-                else if (ClaimName.IsMatch(Path.GetFileName(path)))
-                {
-                    File.AppendAllText(InboxPath(name), (File.Exists(InboxPath(name)) && new FileInfo(InboxPath(name)).Length > 0 ? "\n" : "")
-                        + File.ReadAllText(path).Trim() + "\n");
-                    File.Delete(path);
-                }
+                new[] { ClaimedFile, LaterFile }
+                    .Select(file => Path.Combine(path, file))
+                    .Where(File.Exists)
+                    .Select(File.ReadAllText)
+                    .Where(text => text.Trim().Length > 0)
+                    .ToList()
+                    .ForEach(text => Append(InboxPath(name), text));
+                Directory.Delete(path, recursive: true);
             }));
 
     /// <summary>
@@ -148,9 +207,12 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
     /// inbox is empty or another reader won the rename. The claimed name is unique (a Guid), so a leftover never blocks
     /// the next take, and a read that fails moves the file back, so the words are never stranded under the claimed name.
     /// </summary>
+    // A mid-turn message is folded in first (task 7bd78518): Take serves a session with no live waiter, idle, so its turn
+    // ended without the registration that would have folded it (a turn that ends on an API error runs no Stop hook).
     public Maybe<string> Take(string sessionId) =>
         Named(sessionId).Map(name => Result.Try(() =>
             {
+                Fold(name);
                 var path = InboxPath(name);
                 var claimed = path + ".deskbar-" + Guid.NewGuid().ToString("N");
                 File.Move(path, claimed);
@@ -183,15 +245,23 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
     public void Retire(string sessionId) =>
         Named(sessionId).Tap(name => Result.Try(() => File.Delete(GenPath(name))));
 
-    /// <summary>A session that ended: its inbox and gen file go. A file that will not go (held open) is left.</summary>
+    /// <summary>A session that ended: its inbox, mid-turn file, gen file and any mail claims go. A file that will not go
+    /// (held open) is left.</summary>
     public void Forget(string sessionId) =>
         Named(sessionId).Tap(name =>
         {
             Result.Try(() => File.Delete(InboxPath(name)));
+            Result.Try(() => File.Delete(NowPath(name)));
             Result.Try(() => File.Delete(GenPath(name)));
+            Result.Try(() => Directory.EnumerateDirectories(folder, name + ".mail-*")
+                .Where(path => ClaimName.IsMatch(Path.GetFileName(path)))
+                .ToList()
+                .ForEach(path => Result.Try(() => Directory.Delete(path, recursive: true))));
         });
 
     string InboxPath(string name) => Path.Combine(folder, name + ".md");
+
+    string NowPath(string name) => Path.Combine(folder, name + ".now.md");
 
     string GenPath(string name) => Path.Combine(folder, name + ".gen");
 

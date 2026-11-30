@@ -113,16 +113,23 @@ public sealed partial class RemoteControl
     // until the turn ended, and the session wrote four lines in between that could not answer them. The user read that
     // as the session ignoring him. In a terminal, a message typed while Claude works is handed over at the next step.
     //
-    // So claude-mail-hook.cmd runs after every tool call (a PostToolUse entry with no matcher, ClaudeHooks). It looks for
-    // the session's inbox file itself (CLAUDE_CODE_SESSION_ID, which Claude Code sets in a hook's environment, names it;
-    // measured with a throwaway session, about 12 ms a call when nothing waits), CLAIMS it by renaming it, as the waiter
-    // does, so the two can never both hand it over, and calls this with the claim's name (--claimed). This only READS the
-    // claim and answers with it as the hook's additionalContext, which Claude Code gives the model right after the tool's
-    // result (measured: the text reached a throwaway session at that point, word for word). The script deletes the claim
-    // once it has the answer and puts it back into the inbox when the answer is empty; CommentInbox's claim section says
-    // why Deskbar never deletes it (a reply lost on the way lost the comment, review of the branch).
+    // So a comment for a session in the middle of a turn goes into a file of its own, <session id>.now.md
+    // (CommentInbox.DeliverNow; CommentWaker decides from the turn hooks), and claude-mail-hook.cmd runs after every tool
+    // call (a PostToolUse entry with no matcher, ClaudeHooks). It looks for that file itself (CLAUDE_CODE_SESSION_ID,
+    // which Claude Code sets in a hook's environment, names it; measured with a throwaway session, about 12 ms a call when
+    // nothing waits), CLAIMS it by moving it into a folder only it could make, and calls this with the folder's name
+    // (--claimed). This only READS the claim and answers with it as the hook's additionalContext, which Claude Code gives
+    // the model right after the tool's result (measured: the text reached a throwaway session at that point, word for
+    // word). The script removes the claim once it has the answer and puts it back when the answer is empty;
+    // CommentInbox's claim section says why Deskbar never deletes it (a reply lost on the way lost the comment, review of
+    // the branch). The waiter never sees that file, so the two never compete for one message; when the turn ends before
+    // another tool call, the next waiter's registration moves it into the inbox (CommentInbox.Register).
     //
-    // An EMPTY answer, so the script puts the message back for the waiter at the turn's end, when:
+    // Only comments (the user's, and the manager's to a task's session) go there, and only mid-turn, so nothing of an
+    // earlier turn's, a keep-warm round or a Stop nudge, ever rides into a turn's work this way (the review's finding on
+    // the first version, which read the waiter's inbox, where 68 such messages of earlier days sat on 2026-11-30).
+    //
+    // An EMPTY answer, so the script puts the message back for the next tool call or the waiter at the turn's end, when:
     //   * a SUBAGENT made the tool call (agent_id, of any shape): its context is not the session's, and the comment would
     //     be read by the helper and lost to the conversation the user is talking to. Claude Code gives a subagent's hook
     //     the parent's CLAUDE_CODE_SESSION_ID and no variable of its own (measured), so the script cannot tell; while a
@@ -130,14 +137,7 @@ public sealed partial class RemoteControl
     //   * the hook is headless, or sessions do not keep tasks: nobody delivers there (ClaudeWait's rule);
     //   * the session is the MANAGER: its page messages ask for a reply that begins by echoing them
     //     (ManagerSession.EchoRequest), which only makes sense as a reply of its own, so they wait for the manager's turn;
-    //   * a keep-warm round touches the session (KeepWarmDesk.Touches): that turn is a ping, not work;
-    //   * the message is only a keep-warm round's (SessionBriefing.OnlyKeepWarm, "reply OK and do not continue") or only a
-    //     Stop nudge (OnlyStopNudge, "... Then stop."): each is written for a turn of its own and would contradict the work;
-    //   * the message was written BEFORE this turn began (TaskService.TurnsStarted; a rename keeps the file's time): an
-    //     inbox left from earlier (CommentWaker gives up on a stranded one after a day, and this machine had 68 on
-    //     2026-11-30, most of them days-old stalled asks and watch nudges) is handed over by the waiter as a turn of its
-    //     own, as before, never pushed into the middle of a resumed turn's work. When Deskbar does not know the turn's
-    //     start (it restarted since), a message counts as this turn's while it is under FreshMail old.
+    //   * a keep-warm round touches the session (KeepWarmDesk.Touches): that turn is a ping, not work.
     // The JSON is written by System.Text.Json, which escapes every character outside ASCII, so the console's code page
     // cannot garble it on the way through cmd.
     ControlReply ClaudeMail(IReadOnlyList<string> rest) =>
@@ -148,20 +148,9 @@ public sealed partial class RemoteControl
                     && !IsManagerFolder(Folder(found.request.From) ?? Folder(found.hook.Folder))
                     && !(taskSessions?.KeepWarm?.Touches(found.hook.SessionId) ?? false)
                     && box.ReadClaim(found.hook.SessionId, claim) is { HasValue: true } mail
-                    && !SessionBriefing.OnlyKeepWarm(mail.Value.Text) && !SessionBriefing.OnlyStopNudge(mail.Value.Text)
-                    && WrittenThisTurn(found.hook.SessionId, mail.Value.Written)
-                    ? Said(MailContext(found.hook.Event, mail.Value.Text))
+                    ? Said(MailContext(found.hook.Event, mail.Value))
                     : Quiet,
                 ControlReply.Fail);
-
-    /// <summary>How old a message may be and still count as this turn's when Deskbar does not know the turn's start.</summary>
-    public static readonly TimeSpan FreshMail = TimeSpan.FromMinutes(15);
-
-    // Whether a message was written while the session's current turn runs (see ClaudeMail's last rule).
-    bool WrittenThisTurn(string sessionId, DateTimeOffset written) =>
-        tasks?.TurnsStarted.TryGetValue(sessionId, out var began) == true
-            ? written >= began
-            : DateTimeOffset.UtcNow - written <= FreshMail;
 
     /// <summary>The hook's JSON answer that adds <paramref name="text"/> to the session's context after the tool's result.</summary>
     public static string MailContext(string hookEvent, string text) =>
