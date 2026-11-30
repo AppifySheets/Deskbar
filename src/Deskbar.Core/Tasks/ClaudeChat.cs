@@ -87,6 +87,14 @@ public static class ClaudeChat
         return builder.Snapshot();
     }
 
+    /// <summary>The turn and the to-do list (ChatProgress) after a whole transcript's lines; the reader hands the same with each read.</summary>
+    public static ChatProgress ProgressOf(IEnumerable<string> jsonLines)
+    {
+        var builder = new ChatBuilder(DefaultMaxItems);
+        foreach (var line in jsonLines) builder.Add(line);
+        return builder.Progress();
+    }
+
     // ---- labels ----------------------------------------------------------------------------------------------------
 
     // The kind of a tool, from its name. A name this does not know is Other and its label is the name (never a guess),
@@ -312,7 +320,12 @@ public static class ClaudeChat
             }
         }
 
-        public IReadOnlyList<ChatItem> Snapshot() => main.Count > 0 || side.Count == 0 ? main.Snapshot() : side.Snapshot();
+        public IReadOnlyList<ChatItem> Snapshot() => Shown.Snapshot();
+
+        /// <summary>Whether Claude is in a turn, since when, its tokens and its to-do list (ChatProgress), from the lane Snapshot shows.</summary>
+        public ChatProgress Progress() => Shown.Progress();
+
+        Lane Shown => main.Count > 0 || side.Count == 0 ? main : side;
 
         static void AddAssistant(Lane lane, JsonElement root)
         {
@@ -345,10 +358,22 @@ public static class ClaudeChat
                         break;
                     case "tool_use" when Str(block, "name") is { Length: > 0 } name:
                         var input = block.TryGetProperty("input", out var i) ? i : default;
-                        lane.AddStep(Str(block, "id") ?? IdOf(root, lane), KindOf(name), LabelOf(name, input), at, IsHousekeeping(name, input));
+                        var stepId = Str(block, "id") ?? IdOf(root, lane);
+                        lane.AddStep(stepId, KindOf(name), LabelOf(name, input), at, IsHousekeeping(name, input), name,
+                            ChatStepResults.DetailOf(name, input, Str(root, "cwd")));
+                        lane.PlanStep(name, stepId, input);
                         break;
                 }
             }
+
+            // THE TURN (task e89c5fa8): what Claude has spent on it so far, and whether this line ends it. Claude Code writes
+            // `stop_reason` on an assistant line: "tool_use" while Claude goes on to a tool, "end_turn" on the line that ends
+            // the turn (measured 2026-11-30: every turn's last line), null on a line written before the reply's end was
+            // known. An API error ends the turn too: it is why the session stopped.
+            if (message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
+                && usage.TryGetProperty("output_tokens", out var output) && output.ValueKind == JsonValueKind.Number && output.TryGetInt64(out var tokens))
+                lane.Spent(messageId, tokens);
+            if (isError || Str(message, "stop_reason") is "end_turn" or "stop_sequence" or "refusal") lane.EndTurn();
         }
 
         static void AddUser(Lane lane, JsonElement root)
@@ -356,11 +381,26 @@ public static class ClaudeChat
             if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) return;
             if (!message.TryGetProperty("content", out var content)) return;
 
-            // A tool's outcome: mark its step, whoever wrote the rest of the line.
+            // A tool's outcome: mark its step, whoever wrote the rest of the line, with what it showed (ChatStepResults). The
+            // line's toolUseResult is that one result's structured copy, so it is read only when the line has one result.
+            // Claude always goes on after a result, so the turn is under way (also when the reader began mid-turn).
             if (content.ValueKind == JsonValueKind.Array)
-                foreach (var block in content.EnumerateArray())
-                    if (block.ValueKind == JsonValueKind.Object && Str(block, "type") == "tool_result" && Str(block, "tool_use_id") is { } toolId)
-                        lane.Finish(toolId, failed: ClaudeTranscript.IsTrue(block, "is_error"));
+            {
+                var results = content.EnumerateArray()
+                    .Where(block => block.ValueKind == JsonValueKind.Object && Str(block, "type") == "tool_result" && Str(block, "tool_use_id") is not null)
+                    .ToList();
+                var structured = results.Count == 1 && root.TryGetProperty("toolUseResult", out var r) ? r : default;
+                foreach (var block in results)
+                {
+                    var toolId = Str(block, "tool_use_id")!;
+                    var failed = ClaudeTranscript.IsTrue(block, "is_error");
+                    if (lane.ToolOf(toolId) is not { } tool) continue;
+                    lane.Finish(toolId, failed, ChatStepResults.OutcomeOf(tool, block, structured, failed));
+                    if (tool == "TaskCreate" && structured.ValueKind == JsonValueKind.Object && structured.TryGetProperty("task", out var task))
+                        lane.PlanCreated(toolId, Str(task, "id"));
+                }
+                if (results.Count > 0) lane.StartTurn(ClaudeTranscript.TimestampOf(root));
+            }
 
             // A KEEP-WARM ROUND (task 86b48f4a, the round itself task c7626c04): Deskbar's prompt asking for the single
             // word OK, delivered by a waiter (a task-notification line wrapping the Stop hook's text) or by a resume (a
@@ -372,6 +412,7 @@ public static class ClaudeChat
             if (IsRound(root, origin, content))
             {
                 lane.AddRound(IdOf(root, lane), ClaudeTranscript.TimestampOf(root));
+                lane.StartTurn(ClaudeTranscript.TimestampOf(root));
                 return;
             }
 
@@ -381,7 +422,15 @@ public static class ClaudeChat
             // a Stop hook's feedback (a nudge that blocked the stop, should one ever reach a round's turn).
             var meta = ClaudeTranscript.IsTrue(root, "isMeta");
             if ((!meta && !OnlyToolResults(content)) || IsPeer(origin) || (meta && PromptText(content)?.Contains("Stop hook", StringComparison.Ordinal) == true))
+            {
                 lane.EndRound();
+                // The same lines start a turn (task e89c5fa8), except two that are not work for Claude: an Esc, which ENDS
+                // the turn, and a slash command's own lines (/compact, /model ...), which no reply follows.
+                var words = PromptText(content)?.TrimStart() ?? "";
+                if (words.StartsWith("[Request interrupted by user", StringComparison.Ordinal)) lane.EndTurn();
+                else if (!ClaudeTranscript.LocalCommandPrefixes.Any(p => words.StartsWith(p, StringComparison.Ordinal)))
+                    lane.StartTurn(ClaudeTranscript.TimestampOf(root));
+            }
             // Another session's message is written isMeta (see the file's comment), so it is taken before that rule.
             if (IsPeer(origin))
             {
@@ -444,7 +493,11 @@ public static class ClaudeChat
             if (!attachment.TryGetProperty("prompt", out var prompt)) return;
             var origin = attachment.TryGetProperty("origin", out var o) ? o : default;
             // A queued prompt is a new turn's words, so a keep-warm round (were one ever under way) is over.
-            if (IsPeer(origin) || IsHuman(origin)) lane.EndRound();
+            if (IsPeer(origin) || IsHuman(origin))
+            {
+                lane.EndRound();
+                lane.StartTurn(ClaudeTranscript.TimestampOf(root));
+            }
             if (IsPeer(origin)) AddPeerText(lane, IdOf(root, lane), prompt, ClaudeTranscript.TimestampOf(root));
             else if (IsHuman(origin)) AddHumanText(lane, IdOf(root, lane), prompt, ClaudeTranscript.TimestampOf(root));
         }
@@ -626,22 +679,128 @@ public static class ClaudeChat
             Append(new Node { MessageId = messageId, Item = new ChatMessage(id, ChatRole.Claude, Cut(text.Trim()), 0, isError, at) });
         }
 
-        public void AddStep(string id, StepKind kind, string label, Maybe<DateTimeOffset> at, bool housekeeping)
+        public void AddStep(string id, StepKind kind, string label, Maybe<DateTimeOffset> at, bool housekeeping, string tool = "", string detail = "")
         {
             if (steps.ContainsKey(id)) return;
             if (nodes.Count == 0 || nodes[^1].Run is null) Append(new Node { Run = [], Id = id, At = at });
             var run = nodes[^1];
-            var step = new StepState(id, kind, label, at) { Housekeeping = housekeeping };
+            var step = new StepState(id, kind, label, at) { Housekeeping = housekeeping, Tool = tool, Detail = detail };
             run.Run!.Add(step);
             steps[id] = step;
         }
 
+        /// <summary>The tool a kept step called, so its result can be read by that tool's shape; null for a step not kept.</summary>
+        public string? ToolOf(string toolUseId) => steps.TryGetValue(toolUseId, out var step) ? step.Tool : null;
+
         // A result for a step that is not kept (trimmed, or from the other lane) changes nothing.
-        public void Finish(string toolUseId, bool failed)
+        public void Finish(string toolUseId, bool failed, ChatStepResults.Outcome? outcome = null)
         {
             if (!steps.TryGetValue(toolUseId, out var step)) return;
             step.Done = true;
             step.Failed = failed;
+            if (outcome is null) return;
+            step.Result = outcome.Result;
+            step.Output = outcome.Output;
+            step.More = outcome.More;
+        }
+
+        // ---- the turn (task e89c5fa8) ----------------------------------------------------------------------------------
+        //
+        // A TURN is Claude's work between a prompt and the line that ends it (ClaudeChat.ChatBuilder: a prompt, a queued
+        // prompt, another session's message, a background report, a Stop hook's nudge or a tool's result starts or
+        // continues one; "end_turn", an API error or an Esc ends it). The page draws "Working · 1 m 12 s" from it, and
+        // opens the turn's steps while it lasts. What the transcript cannot say is whether the PROCESS still runs: a
+        // session killed mid-turn has no end line. The page therefore shows a turn only for a live session.
+        bool working;
+        Maybe<DateTimeOffset> since;
+        // Output tokens per API message of the turn. One reply is several lines (one per block) carrying the same message's
+        // usage, so a message is counted once, at the last value written for it.
+        readonly Dictionary<string, long> spent = new(StringComparer.Ordinal);
+        long spentUnnamed;
+
+        public void StartTurn(Maybe<DateTimeOffset> at)
+        {
+            if (working) return;
+            working = true;
+            since = at;
+            spent.Clear();
+            spentUnnamed = 0;
+        }
+
+        public void EndTurn() => working = false;
+
+        public void Spent(string? messageId, long tokens)
+        {
+            if (!working || tokens < 0) return;
+            if (messageId is null) spentUnnamed += tokens;
+            else spent[messageId] = tokens;
+        }
+
+        // ---- the to-do list (task e89c5fa8) ----------------------------------------------------------------------------
+        //
+        // What the terminal draws under "Update Todos" and beside the spinner. Claude Code has had two tools for it, and
+        // both are read (measured 2026-11-30 on this machine's transcripts):
+        //   * TodoWrite {todos:[{content, status, activeForm}]}: each call is the WHOLE list, so it replaces what was kept;
+        //   * TaskCreate {subject, description, activeForm}, whose result names the new item ({task:{id, subject}}), then
+        //     TaskUpdate {taskId, status, subject?}: one item at a time, by that id. Status "deleted" takes it off.
+        // Status is "pending", "in_progress" or "completed". At most MaxPlan items are kept (a list longer than that is not
+        // a plan anyone reads on a page).
+        const int MaxPlan = 50;
+        readonly List<PlanEntry> plan = [];
+        readonly Dictionary<string, PlanEntry> planCreating = new(StringComparer.Ordinal);
+
+        public void PlanStep(string tool, string toolUseId, JsonElement input)
+        {
+            string? Str(JsonElement e, string name) =>
+                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            switch (tool)
+            {
+                case "TodoWrite" when input.ValueKind == JsonValueKind.Object && input.TryGetProperty("todos", out var todos) && todos.ValueKind == JsonValueKind.Array:
+                    plan.Clear();
+                    planCreating.Clear();
+                    plan.AddRange(todos.EnumerateArray()
+                        .Where(t => Str(t, "content") is { Length: > 0 })
+                        .Take(MaxPlan)
+                        .Select(t => new PlanEntry(null, Str(t, "content")!, StateOf(Str(t, "status")))));
+                    break;
+                case "TaskCreate" when Str(input, "subject") is { Length: > 0 } subject && plan.Count < MaxPlan:
+                    var entry = new PlanEntry(null, subject, PlanState.Pending);
+                    plan.Add(entry);
+                    planCreating[toolUseId] = entry;
+                    break;
+                case "TaskUpdate" when Str(input, "taskId") is { } taskId && plan.FirstOrDefault(p => p.TaskId == taskId) is { } item:
+                    if (Str(input, "status") == "deleted") plan.Remove(item);
+                    else
+                    {
+                        if (Str(input, "status") is { } status) item.State = StateOf(status);
+                        if (Str(input, "subject") is { Length: > 0 } renamed) item.Text = renamed;
+                    }
+                    break;
+            }
+        }
+
+        // A TaskCreate's result gives the item the id its later TaskUpdates name.
+        public void PlanCreated(string toolUseId, string? taskId)
+        {
+            if (taskId is null || !planCreating.Remove(toolUseId, out var entry)) return;
+            entry.TaskId = taskId;
+        }
+
+        static PlanState StateOf(string? status) => status switch
+        {
+            "completed" => PlanState.Done,
+            "in_progress" => PlanState.Active,
+            _ => PlanState.Pending,
+        };
+
+        public ChatProgress Progress() => new(working, since, spent.Values.Sum() + spentUnnamed,
+            plan.Select(p => new PlanItem(p.Text, p.State)).ToList());
+
+        sealed class PlanEntry(string? taskId, string text, PlanState state)
+        {
+            public string? TaskId { get; set; } = taskId;
+            public string Text { get; set; } = text;
+            public PlanState State { get; set; } = state;
         }
 
         void Append(Node node)
@@ -663,7 +822,10 @@ public static class ClaudeChat
 
         public IReadOnlyList<ChatItem> Snapshot() =>
             nodes.Skip(Math.Max(0, nodes.Count - max))
-                .Select(n => n.Item ?? new ChatSteps(n.Id!, n.Run!.Select(s => new ChatStep(s.Id, s.Kind, s.Label, s.Failed, s.Done, s.At) { Housekeeping = s.Housekeeping }).ToList(), n.At))
+                .Select(n => n.Item ?? new ChatSteps(n.Id!, n.Run!.Select(s => new ChatStep(s.Id, s.Kind, s.Label, s.Failed, s.Done, s.At)
+                {
+                    Housekeeping = s.Housekeeping, Tool = s.Tool, Detail = s.Detail, Result = s.Result, Output = s.Output, More = s.More,
+                }).ToList(), n.At))
                 .ToList();
 
         static string Cut(string text) => text.Length <= MaxTextLength ? text : text[..(MaxTextLength - 1)] + "…";
@@ -686,6 +848,11 @@ public static class ClaudeChat
             public bool Done;
             public bool Failed;
             public bool Housekeeping;
+            public string Tool = "";
+            public string Detail = "";
+            public string Result = "";
+            public string Output = "";
+            public int More;
         }
     }
 }
@@ -735,11 +902,52 @@ public sealed record ChatStep(string Id, StepKind Kind, string Label, bool Faile
 {
     /// <summary>A call of Deskbar's own shim (`deskbar.cmd task ...`), which the page leaves out (ClaudeChatStream, ClaudeChat.IsHousekeeping).</summary>
     public bool Housekeeping { get; init; }
+
+    /// <summary>The tool's own name as the transcript has it ("Bash", "Edit", "mcp__x__y"); empty for a hand-made step.</summary>
+    public string Tool { get; init; } = "";
+
+    /// <summary>The call as the terminal writes it inside Tool(...): a command's first line, a path, a pattern (ChatStepResults).</summary>
+    public string Detail { get; init; } = "";
+
+    /// <summary>What the step showed, in one short line ("260 lines", "+14 −3", an error); empty until it ends or when it said nothing.</summary>
+    public string Result { get; init; } = "";
+
+    /// <summary>The first lines it showed, joined by "\n" (a string, so two snapshots of one step compare equal by value).</summary>
+    public string Output { get; init; } = "";
+
+    /// <summary>How many lines it showed beyond <see cref="Output"/>.</summary>
+    public int More { get; init; }
+}
+
+/// <summary>Where an item of Claude's to-do list stands.</summary>
+public enum PlanState { Pending, Active, Done }
+
+/// <summary>One item of Claude's to-do list (TodoWrite, or TaskCreate and TaskUpdate).</summary>
+public sealed record PlanItem(string Text, PlanState State);
+
+/// <summary>
+/// Claude's progress as the transcript tells it (task e89c5fa8): whether a turn is under way and since when, the output
+/// tokens it has spent, and its to-do list. <see cref="Working"/> says nothing about the process: a session killed mid-turn
+/// still reads as working, so a page shows it only for a live session.
+/// </summary>
+public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, long OutputTokens, IReadOnlyList<PlanItem> Plan)
+{
+    public static readonly ChatProgress None = new(false, Maybe<DateTimeOffset>.None, 0, []);
+
+    // By value, the plan included: the page compares two polls' progress to know whether to draw again.
+    public bool Equals(ChatProgress? other) =>
+        other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan);
+
+    public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count);
 }
 
 /// <summary>What one <see cref="ClaudeChatReader.Read"/> found. <see cref="Items"/> is the chat as it is now (the last
 /// maxItems), <see cref="Changed"/> is false when the file held nothing new and the items are the ones last returned.</summary>
-public sealed record ChatUpdate(IReadOnlyList<ChatItem> Items, bool Changed, long Position);
+public sealed record ChatUpdate(IReadOnlyList<ChatItem> Items, bool Changed, long Position)
+{
+    /// <summary>The turn and the to-do list as the last line read left them.</summary>
+    public ChatProgress Progress { get; init; } = ChatProgress.None;
+}
 
 /// <summary>
 /// Reads a transcript that is still being written, a few lines per poll. A caller keeps one reader per task and calls
@@ -765,6 +973,7 @@ public sealed class ClaudeChatReader
     readonly long initialTailBytes;
     ClaudeChat.ChatBuilder builder;
     IReadOnlyList<ChatItem> items = [];
+    ChatProgress progress = ChatProgress.None;
 
     public ClaudeChatReader(int maxItems = ClaudeChat.DefaultMaxItems, long initialTailBytes = DefaultInitialTailBytes)
     {
@@ -789,8 +998,9 @@ public sealed class ClaudeChatReader
                 builder = new ClaudeChat.ChatBuilder(maxItems);
                 Position = 0;
                 items = [];
+                progress = ChatProgress.None;
             }
-            else if (length == Position) return new ChatUpdate(items, false, Position);
+            else if (length == Position) return new ChatUpdate(items, false, Position) { Progress = progress };
 
             var start = Position;
             var skipPartialFirstLine = start == 0 && length > initialTailBytes;
@@ -803,12 +1013,16 @@ public sealed class ClaudeChatReader
             var position = consumed == 0 && skipPartialFirstLine ? 0 : start + consumed;
             var changed = reset || position != before;
             Position = position;
-            if (changed) items = builder.Snapshot();
-            return new ChatUpdate(items, changed, Position);
+            if (changed)
+            {
+                items = builder.Snapshot();
+                progress = builder.Progress();
+            }
+            return new ChatUpdate(items, changed, Position) { Progress = progress };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return new ChatUpdate(items, false, Position);
+            return new ChatUpdate(items, false, Position) { Progress = progress };
         }
     }
 
