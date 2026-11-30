@@ -652,10 +652,29 @@ public sealed partial class TasksBoard : IDisposable
     /// (TasksWindow.ShowInboxSection). With List or Matrix chosen it only shows: those views have no tabs to turn to.
     /// Never hides the panel, as the Waiting on you group line never did: a press means "show me these".
     /// </summary>
+    // THE BUTTON'S NUMBER IS WHAT THE PANEL SHOWS (review of task a0dabf4c). The bar counts the tasks on every workspace,
+    // whatever the panel's filters say, so the press lifts every filter that hides lines (open tasks, every workspace, no
+    // Claude switch, goal or assignee, no search), for this look only: nothing is saved, and the next fresh open starts
+    // from the saved filters again (OpenFresh). Without this, "Current workspace" or the Claude switch (which takes the
+    // Done tasks out of Needs you, task e11a8854) made "58 finished" open on a section of 3, or on none. Stats drawn over
+    // the Inbox is put away too, as the manager's button does (ShowManagerInInbox): it hides the Inbox's list.
     public void ShowKind(BarKind kind)
     {
         Show();
-        if (PanelState.Inbox) window.ShowInboxSection(BarKinds.TabOf(kind), BarKinds.SectionsOf(kind));
+        if (!PanelState.Inbox) return;
+        statsShown = false;
+        filter = TaskFilter.Open;
+        where = TaskWorkspaceFilter.All;
+        claudeFilter = ClaudeSessionFilter.Off;
+        goalFilter = TaskGoalFilter.All;
+        assigneeFilter = TaskAssigneeFilter.All;
+        // The box empties with the search, as RevealPastSearch does: the controller's search first, so the TextChanged
+        // the box raises finds nothing to change.
+        var searching = search != TaskSearch.None;
+        search = TaskSearch.None;
+        if (searching) window.ClearSearch();
+        Refresh();
+        window.ShowInboxSection(BarKinds.TabOf(kind), BarKinds.SectionsOf(kind));
     }
 
     /// <summary>

@@ -1171,9 +1171,11 @@ public partial class FloatingBar
             .Where(NeedsYou).ToArray();
         // ONLY NOTES, UNLESS "Claude lines on the bar" IS TICKED (task a0dabf4c, FloatingBar.KindButtons.cs): the Claude
         // lines leave the list and are counted in the kind buttons above it. Everything below (subtasks, the fold, the
-        // slots, "+N more") then works on the notes alone, so "+N more" counts notes.
+        // slots, "+N more") then works on the notes alone, so "+N more" counts notes. A Claude line no button counts (an
+        // idle one the panel lists among the notes, KindLinesOf) keeps its line, so no task the bar listed goes missing.
         var claudeLines = ClaudeLinesOnBar ? [] : KindLinesOf(mine.Where(l => l.Claudes));
-        var flat = ClaudeLinesOnBar ? mine : mine.Where(l => !l.Claudes).ToArray();
+        var counted = claudeLines.Select(k => k.Line.Id).ToHashSet();
+        var flat = mine.Where(l => !counted.Contains(l.Id)).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
         // Warehouse parent and its subtasks under it: "same checkbox"). One setting, saved by the panel, so the bar and
         // the panel never disagree; a state pulse rebuilds the bar, and the rebuild repaints this list.
@@ -1233,8 +1235,9 @@ public partial class FloatingBar
         // of the key (review minor 3 of 187cf4a).
         // The manager line showing or going moves every task line down or up, so it is part of the key too.
         // The group line coming, going or moving moves the lines below it, so its place is part of the key as well.
-        // The kind buttons' row coming, going or gaining a button can move the lines too (task a0dabf4c).
-        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}|{shownKinds.Count}"));
+        // The kind buttons (task a0dabf4c) by kind and count: a button coming or going, one kind taking another's place, or
+        // a count that rewraps the row onto a second line moves the buttons or the lines under the pointer.
+        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}|{string.Join(',', shownKinds)}"));
         if (placesKey != taskLinePlaces)
         {
             taskLinePlaces = placesKey;

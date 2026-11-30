@@ -94,13 +94,19 @@ public partial class TasksWindow
     /// <summary>
     /// A kind button on the bar (task a0dabf4c, FloatingBar.KindButtons.cs): the Inbox's list (a task's page or the
     /// manager's left), on <paramref name="tab"/>, scrolled so the first of <paramref name="sections"/> on show is at the
-    /// top; the top of the list when none is (the panel's own filters can hide a kind's lines). The scroll waits for the
-    /// layout the tab's redraw starts, at Loaded priority, so the captions it looks for exist and have their places.
+    /// top; the top of the list when none is. The scroll waits for the layout the tab's redraw starts, at Loaded priority,
+    /// so the captions it looks for exist and have their places.
     /// </summary>
+    // A page is left the way Back leaves it (BackFromPage, step by step up a stack of subtask pages), so its task's thread
+    // is folded on the board as Back folds it, rather than staying open for the List to show later; then whatever is left
+    // (the manager's page) goes as LeaveInboxPage takes it. Pinned tasks sit above the Questions caption, so "questions"
+    // scrolls them out of view; the press asked for the questions, and the Pinned section is a scroll up.
     internal void ShowInboxSection(InboxTab tab, IReadOnlyList<InboxSection> sections)
     {
         if (latest?.Inbox is null) return;
-        if (inboxPage is not null || InboxPage.Visibility == Visibility.Visible) LeaveInboxPage();
+        while (inboxPage is not null) BackFromPage();
+        if (InboxPage.Visibility == Visibility.Visible) LeaveInboxPage();
+        inboxRevealPending = null;
         ChooseInboxTab(tab);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
