@@ -152,6 +152,8 @@ sealed class CommentWaker : IDisposable
                 : WakeReason.ManagerComment,
             // A comment that mentions @browser wakes its session with --chrome (task 3c321bab, ClaudeMentions).
             Chrome = ClaudeMentions.WantsBrowser(commented.Comment.Markdown),
+            // A comment reaches a session in the middle of a turn at its next tool call (task 7bd78518, MidTurn).
+            MidTurn = true,
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
                 await KnownSkill(task, commented.Comment.Markdown)),
         });
@@ -296,6 +298,11 @@ sealed class CommentWaker : IDisposable
         public bool SlotTaken { get; init; }
         // HeldAs: the place in the held queue of a message released and held again, so it keeps its turn.
         public long? HeldAs { get; init; }
+        // MidTurn: a comment (the user's or the manager's) that, on the Inbox road to a session whose turn is running,
+        // goes into its mid-turn file, which the mail hook hands over after the session's next tool call (task 7bd78518,
+        // CommentInbox.DeliverNow, RemoteControl.ClaudeMail). Deskbar's own messages are written for a turn of their own
+        // and keep waiting for the turn's end.
+        public bool MidTurn { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
         // Required, so a new kind of delivery cannot forget to say why it wakes a session.
         public required WakeReason Reason { get; init; }
@@ -388,7 +395,9 @@ sealed class CommentWaker : IDisposable
                 // sit there unread again, which is the very thing the retry is for.
                 if (delivery.Retrying is not null && Lapsed(sessionId)) Strand(taskId, sessionId, message, delivery);
                 // A retry's words were recorded when they first landed (Strand), so they are not recorded again.
-                else Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null);
+                else Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null,
+                    turnBegan: delivery.MidTurn && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: true })
+                        ? TurnRunning(sessionId) : Maybe<DateTimeOffset>.None);
                 break;
             case WakePlan.Resume(var session):
                 await Resumed(taskId, session, message, delivery);
@@ -644,14 +653,32 @@ sealed class CommentWaker : IDisposable
     // ledger's rule gives it to the turn that begins after this, not to the one running now. Stamped BEFORE the delivery,
     // since a live waiter may hand the words over and start that turn before Deliver returns. `recorded`: false for a
     // stranded retry's words landing again (Strand).
-    void Into(Guid taskId, string sessionId, string message, WakeReason reason, bool recorded = true)
+    // `turnBegan`, when the session's turn is running (TurnRunning; only for a MidTurn delivery to a session the list shows
+    // busy, with a live waiter, task 7bd78518): the message goes into its mid-turn file instead, for the mail hook. The
+    // live waiter is required because only its registration at the turn's end folds that file into the inbox when no tool
+    // call comes first. The list's Busy is the second witness, against a turn that ended with no Stop hook (an Esc, an API
+    // error): the hooks alone would call it running until the next prompt, and a comment would wait in the mid-turn file
+    // where the live waiter of a typed turn does not look. The list is up to about 15 s old, so a comment in the first
+    // seconds of a turn goes to the inbox, which is the old way, and one in the seconds after such an end still goes to
+    // the mid-turn file, read at the next turn's first tool call or at its end. The ledger records it as landing now, so
+    // the turn after it is charged to it as before; a mid-turn hand-over starts no turn of its own.
+    void Into(Guid taskId, string sessionId, string message, WakeReason reason, bool recorded = true, Maybe<DateTimeOffset> turnBegan = default)
     {
         var landed = DateTimeOffset.UtcNow;
-        inbox.Deliver(sessionId, message)
-            .Tap(() => trace?.Invoke($"comment waker: a comment is in {sessionId}'s inbox"))
+        (turnBegan.TryGetValue(out var began) ? inbox.DeliverNow(sessionId, message, began) : inbox.Deliver(sessionId, message))
+            .Tap(() => trace?.Invoke($"comment waker: a comment is in {sessionId}'s {(turnBegan.HasValue ? "mid-turn file" : "inbox")}"))
             .Tap(() => { if (recorded) recordWake(new WakeEntry(landed, sessionId, Maybe.From(taskId), reason)); })
             .TapError(e => tasks.Note(taskId, e));
     }
+
+    // When the session's running turn began, by its hooks: a prompt (TaskService.TurnsStarted, UserPromptSubmit) with no
+    // Stop after it (TurnsEnded). None when it is between turns, or Deskbar has seen no prompt of it since it started.
+    // Both are written on the UI thread, as this runs, so they agree with each other here.
+    Maybe<DateTimeOffset> TurnRunning(string sessionId) =>
+        tasks.TurnsStarted.TryGetValue(sessionId, out var began)
+        && !(tasks.TurnsEnded.TryGetValue(sessionId, out var ended) && ended >= began)
+            ? began
+            : Maybe<DateTimeOffset>.None;
 
     public void Dispose() => subscription.Dispose();
 }

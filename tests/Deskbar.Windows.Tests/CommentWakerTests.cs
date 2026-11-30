@@ -428,6 +428,58 @@ public sealed class CommentWakerTests : IDisposable
 
     string InboxText(string sessionId) => File.ReadAllText(Path.Combine(folder, sessionId + ".md"));
 
+    // The session's mid-turn file (task 7bd78518, CommentInbox.DeliverNow), which the mail hook reads after a tool call.
+    string NowPath(string sessionId) => Path.Combine(folder, sessionId + ".now.md");
+
+    // A session working on a turn its waiter did not start: its waiter registered at the last Stop, then a prompt came.
+    void MidTurn(string sessionId)
+    {
+        inbox.Register(sessionId);
+        clock = At + TimeSpan.FromMinutes(1);
+        tasks.TurnStarted(sessionId);
+        live.OnNext([Running(sessionId) with { Busy = true }]);
+    }
+
+    // The user's comment to a session in the middle of a turn goes into its mid-turn file, for the mail hook to hand over
+    // after its next tool call; Deskbar's own nudge at the same moment still waits in the inbox for the turn's end.
+    [Fact]
+    public void A_comment_to_a_session_mid_turn_goes_to_its_mid_turn_file()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "why did you continue?");
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        Assert.Contains("why did you continue?", File.ReadAllText(NowPath("aaaaaaaa-1")));
+        Assert.DoesNotContain("why did you continue?", InboxText("aaaaaaaa-1"));
+        Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
+        Assert.Equal(WakeReason.UserComment, wakes.First().Reason);
+    }
+
+    // Once the turn has ended by its hooks, or while the list shows the session idle, a comment goes into the inbox, where
+    // the live waiter reads it.
+    [Fact]
+    public void A_comment_between_turns_goes_into_the_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        tasks.TurnEnded("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "after the turn");
+        // A prompt by the hooks, but the list shows it idle (a turn ended by an Esc runs no Stop hook).
+        clock = At + TimeSpan.FromMinutes(2);
+        tasks.TurnStarted("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        tasks.Comment(id, Maybe<string>.None, "listed idle");
+
+        Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
+        Assert.Contains("after the turn", InboxText("aaaaaaaa-1"));
+        Assert.Contains("listed idle", InboxText("aaaaaaaa-1"));
+    }
+
     [Fact]
     public void A_running_sessions_comment_lands_in_its_inbox()
     {

@@ -1756,8 +1756,9 @@ public class RemoteControlClaudeHookTests
 
     // --- claude-mail: a comment reaches a working session at its next step (task 7bd78518) ----------------------------
     //
-    // The mail script claims the inbox file by renaming it (ClaudeSkill.MailScript) and calls claude-mail with the claim's
-    // name. These tests write the claim as the script leaves it: <session>.mail-<n>-<n> in the inbox folder.
+    // The mail script claims the session's mid-turn file by moving it into a folder of its own (ClaudeSkill.MailScript)
+    // and calls claude-mail with the folder's name. These tests write the claim as the script leaves it:
+    // <session>.mail-<n>-<n>\mail.md in the inbox folder.
 
     const string Claim = "s1.mail-12-34";
 
@@ -1769,13 +1770,12 @@ public class RemoteControlClaudeHookTests
 
     CommentInbox MailInbox() => new(InboxFolder, () => DateTimeOffset.UtcNow);
 
-    // A claim as the script leaves it, written `ago` before now (a rename keeps the file's time).
-    string Claimed(string text, TimeSpan? ago = null, string claim = Claim)
+    // A claim as the script leaves it: its folder, with the words in mail.md.
+    string Claimed(string text, string claim = Claim)
     {
-        Directory.CreateDirectory(InboxFolder);
-        var path = Path.Combine(InboxFolder, claim);
+        var folder = Directory.CreateDirectory(Path.Combine(InboxFolder, claim)).FullName;
+        var path = Path.Combine(folder, "mail.md");
         File.WriteAllText(path, text);
-        File.SetLastWriteTimeUtc(path, DateTime.UtcNow - (ago ?? TimeSpan.Zero));
         return path;
     }
 
@@ -1789,7 +1789,7 @@ public class RemoteControlClaudeHookTests
 
     // The claimed comments are printed as the hook's additionalContext, which Claude Code hands the model right after the
     // tool's result. Two comments posted in a row arrive together, as the waiter hands them. Deskbar leaves the claim on
-    // disk: the script deletes it once it has the answer, so a reply lost on the way never loses the comment.
+    // disk: the script removes it once it has the answer, so a reply lost on the way never loses the comment.
     [Fact]
     public void Claude_mail_hands_the_claimed_comments_over_as_additional_context()
     {
@@ -1822,16 +1822,19 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
-    // A claim that is gone, empty, or another session's: nothing printed, so the tool's result reaches the session as it is.
+    // A claim that is gone, empty, another session's, or a name that climbs out of the folder: nothing printed, so the
+    // tool's result reaches the session as it is.
     [Fact]
     public void Claude_mail_prints_nothing_for_a_missing_or_foreign_claim()
     {
         try
         {
             Assert.Equal("", Mailed(Started()).Output);
+            Claimed("   \n");
+            Assert.Equal("", Mailed(Started()).Output);
             Claimed("Deskbar: the user commented: hi", claim: "s2.mail-1-2");
             Assert.Equal("", Mailed(Started(), claim: "s2.mail-1-2").Output);
-            Assert.Equal("", Mailed(Started(), claim: "..\\s1.md").Output);
+            Assert.Equal("", Mailed(Started(), claim: "..\\s2.mail-1-2").Output);
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -1852,55 +1855,6 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
-    // A keep-warm round's message ("reply OK and do not continue") and a Stop nudge ("... Then stop.") are each written for
-    // a turn of their own: never handed into a turn of work.
-    [Fact]
-    public void Claude_mail_never_hands_a_keep_warm_round_or_a_stop_nudge_to_a_turn_of_work()
-    {
-        try
-        {
-            Claimed(SessionBriefing.KeepWarm(Guid.NewGuid()));
-            Assert.Equal("", Mailed(Started()).Output);
-
-            Claimed(SessionBriefing.ParkedNudge);
-            Assert.Equal("", Mailed(Started()).Output);
-        }
-        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
-    }
-
-    // A message written before the turn began (a stranded inbox from days ago, a resumed session's old mail) is left for
-    // the waiter, as a turn of its own; one written since is handed over.
-    [Fact]
-    public void Claude_mail_leaves_a_message_older_than_the_turn_for_the_waiter()
-    {
-        try
-        {
-            var manager = Started();
-            // The task service's clock reads 2026-11-22 12:00 UTC in these tests, so the claims are dated against it.
-            tasks.TurnStarted("s1");
-            var began = tasks.TurnsStarted["s1"].UtcDateTime;
-
-            File.SetLastWriteTimeUtc(Claimed("Deskbar: no session has worked on your task"), began.AddDays(-2));
-            Assert.Equal("", Mailed(manager).Output);
-
-            File.SetLastWriteTimeUtc(Claimed("Deskbar: the user commented: now"), began.AddSeconds(5));
-            Assert.Contains("now", ContextOf(Mailed(manager)));
-        }
-        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
-    }
-
-    // Without a known turn start (Deskbar restarted since), a message counts as this turn's while it is fresh.
-    [Fact]
-    public void Claude_mail_without_a_known_turn_takes_only_a_fresh_message()
-    {
-        try
-        {
-            Claimed("Deskbar: the user commented: old", ago: RemoteControl.FreshMail + TimeSpan.FromMinutes(1));
-            Assert.Equal("", Mailed(Started(), session: "s9", claim: Claim.Replace("s1", "s9")).Output);
-        }
-        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
-    }
-
     // A headless run: nothing, as claude-wait gives it nothing.
     [Fact]
     public void Claude_mail_prints_nothing_for_a_headless_session()
@@ -1914,24 +1868,85 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
-    // A claim a killed mail script left behind goes back into the inbox, after what arrived since, when the session's next
-    // waiter registers, so that waiter hands it over.
+    // A mid-turn comment goes into the session's mid-turn file, which the waiter never reads, while no waiter registered
+    // since the turn began; once one has (the turn ended), it goes into the inbox like any other.
     [Fact]
-    public void A_claim_left_behind_goes_back_into_the_inbox_at_the_next_waiter()
+    public void A_mid_turn_comment_goes_to_its_own_file_until_a_waiter_registers()
     {
         try
         {
+            var box = MailInbox();
+            var began = DateTimeOffset.UtcNow;
+
+            box.DeliverNow("s1", "Deskbar: the user commented: one", began);
+            box.DeliverNow("s1", "Deskbar: the user commented: two", began);
+
+            Assert.Equal("Deskbar: the user commented: one\n\nDeskbar: the user commented: two\n", File.ReadAllText(Path.Combine(InboxFolder, "s1.now.md")));
+            Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.md")));
+            Assert.True(box.Waiting("s1"));
+
+            box.Register("s1");
+            box.DeliverNow("s1", "Deskbar: the user commented: three", began);
+
+            Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.now.md")));
+            Assert.Equal("Deskbar: the user commented: one\n\nDeskbar: the user commented: two\n\nDeskbar: the user commented: three\n",
+                File.ReadAllText(Path.Combine(InboxFolder, "s1.md")));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // At the turn's end the next waiter's registration gathers everything into the inbox, oldest first: what was there,
+    // a claim a killed mail script left behind (its words and what it had moved in behind them), then the mid-turn file.
+    [Fact]
+    public void A_claim_left_behind_and_the_mid_turn_file_go_into_the_inbox_at_the_next_waiter()
+    {
+        try
+        {
+            var box = MailInbox();
+            box.Deliver("s1", "Deskbar: a watch nudge");
             Claimed("Deskbar: the user commented: first\n");
-            File.WriteAllText(Path.Combine(InboxFolder, Claim + ".reply"), "");
-            MailInbox().Deliver("s1", "Deskbar: the user commented: second");
+            File.WriteAllText(Path.Combine(InboxFolder, Claim, "later.md"), "Deskbar: the user commented: second\n");
+            File.WriteAllText(Path.Combine(InboxFolder, Claim, "reply.txt"), "");
+            box.DeliverNow("s1", "Deskbar: the user commented: third", DateTimeOffset.UtcNow);
 
             Waited(Started(), "s1");
 
-            var inbox = File.ReadAllText(Path.Combine(InboxFolder, "s1.md"));
-            Assert.Contains("first", inbox);
-            Assert.Contains("second", inbox);
-            Assert.False(File.Exists(Path.Combine(InboxFolder, Claim)));
-            Assert.False(File.Exists(Path.Combine(InboxFolder, Claim + ".reply")));
+            Assert.Equal("Deskbar: a watch nudge\n\nDeskbar: the user commented: first\n\nDeskbar: the user commented: second\n\nDeskbar: the user commented: third\n",
+                File.ReadAllText(Path.Combine(InboxFolder, "s1.md")));
+            Assert.False(Directory.Exists(Path.Combine(InboxFolder, Claim)));
+            Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.now.md")));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A stranded retry takes the mid-turn file with the inbox: its turn ended with no registration to fold it.
+    [Fact]
+    public void Take_folds_the_mid_turn_file_in_first()
+    {
+        try
+        {
+            var box = MailInbox();
+            box.DeliverNow("s1", "Deskbar: the user commented: one", DateTimeOffset.UtcNow);
+
+            Assert.Equal("Deskbar: the user commented: one\n", box.Take("s1").GetValueOrDefault(""));
+            Assert.False(box.Waiting("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A session that ends leaves no mid-turn file or claim behind.
+    [Fact]
+    public void Forget_takes_the_mid_turn_file_and_claims_too()
+    {
+        try
+        {
+            var box = MailInbox();
+            box.DeliverNow("s1", "Deskbar: the user commented: one", DateTimeOffset.UtcNow);
+            Claimed("Deskbar: the user commented: two");
+
+            box.Forget("s1");
+
+            Assert.Empty(Directory.EnumerateFileSystemEntries(InboxFolder));
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }

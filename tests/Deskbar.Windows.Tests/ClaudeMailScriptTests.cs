@@ -7,10 +7,10 @@ namespace Deskbar.Windows.Tests;
 
 // The mail hook's script, claude-mail-hook.cmd (ClaudeSkill.MailScript; task 7bd78518: a comment reaches a working session
 // at its next step), run for real by cmd in a scratch folder beside a stub deskbar.cmd. Claude Code runs it after EVERY
-// tool call, so the script must reach Deskbar only when the session's inbox file is there. When it is, the script claims
-// the file by renaming it, calls `claude-mail --claimed <name>`, prints the answer and deletes the claim, or, with no
-// answer, puts the claim back into the inbox. The stub writes down each call it gets and prints answer.txt (empty: no
-// answer, as when Deskbar refuses or is not running).
+// tool call, so the script must reach Deskbar only when the session's mid-turn file (<session>.now.md) is there. When it
+// is, the script claims the file by moving it into a folder of its own, calls `claude-mail --claimed <folder>`, prints the
+// answer and removes the folder, or, with no answer, puts the words back into the mid-turn file. The stub writes down
+// each call it gets and prints answer.txt (empty: no answer, as when Deskbar refuses or is not running).
 public sealed class ClaudeMailScriptTests : IDisposable
 {
     readonly string root = Directory.CreateTempSubdirectory("deskbar-mail-script-").FullName;
@@ -35,14 +35,19 @@ public sealed class ClaudeMailScriptTests : IDisposable
 
     static string Box(string script) => Path.Combine(Path.GetDirectoryName(script)!, "claude-inbox");
 
+    // The session's mid-turn file, the one the script reads (CommentInbox.DeliverNow writes it).
+    static string Now(string script, string session) => Path.Combine(Box(script), session + ".now.md");
+
+    // The waiter's inbox, which the script must leave alone.
     static string Inbox(string script, string session) => Path.Combine(Box(script), session + ".md");
 
     static string[] Calls(string script) =>
         Path.Combine(Path.GetDirectoryName(script)!, "calls.txt") is var file && File.Exists(file) ? File.ReadAllLines(file) : [];
 
-    // Whatever is in the inbox folder besides the session's inbox file: claims and reply files left behind.
+    // Whatever is in the inbox folder besides the sessions' .md files: claim folders and files left behind.
     static string[] Leftovers(string script) =>
-        Directory.GetFiles(Box(script)).Select(Path.GetFileName).Where(name => !name!.EndsWith(".md", StringComparison.Ordinal)).ToArray()!;
+        Directory.GetFileSystemEntries(Box(script)).Select(Path.GetFileName)
+            .Where(name => Directory.Exists(Path.Combine(Box(script), name!)) || !name!.EndsWith(".md", StringComparison.Ordinal)).ToArray()!;
 
     // Runs the script as Claude Code does: the hook's JSON on stdin, CLAUDE_CODE_SESSION_ID in its environment (null: unset).
     static (int ExitCode, string Stdout) Ran(string script, string? session)
@@ -84,13 +89,13 @@ public sealed class ClaudeMailScriptTests : IDisposable
         Assert.Empty(Calls(script));
     }
 
-    // A comment waits and Deskbar answers: the answer reaches stdout as it is, and the comment is gone from disk, claim and
-    // reply file included.
+    // A comment waits and Deskbar answers: the answer reaches stdout as it is, and the comment is gone from disk, claim
+    // folder and reply file included.
     [Fact]
     public void An_answered_comment_is_printed_and_its_claim_deleted()
     {
         var script = Prepared();
-        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
+        File.WriteAllText(Now(script, "s1"), "Deskbar: the user commented: hi\n");
 
         var (exit, stdout) = Ran(script, "s1");
 
@@ -99,38 +104,37 @@ public sealed class ClaudeMailScriptTests : IDisposable
         var call = Assert.Single(Calls(script));
         Assert.StartsWith("claude-mail --entry", call);
         Assert.Matches(@"--claimed ""s1\.mail-\d+-\d+""", call);
-        Assert.False(File.Exists(Inbox(script, "s1")));
+        Assert.False(File.Exists(Now(script, "s1")));
         Assert.Empty(Leftovers(script));
     }
 
-    // No answer (Deskbar refused, is not running, or did not answer in time): the comment goes back into the inbox, word
-    // for word, for the waiter at the turn's end, and nothing is printed.
+    // No answer (Deskbar refused, is not running, or did not answer in time): the comment goes back into the mid-turn file,
+    // word for word, for the next tool call or the waiter at the turn's end, and nothing is printed.
     [Fact]
-    public void An_unanswered_comment_goes_back_into_the_inbox()
+    public void An_unanswered_comment_goes_back_into_the_mid_turn_file()
     {
         var script = Prepared(answer: null);
-        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
+        File.WriteAllText(Now(script, "s1"), "Deskbar: the user commented: hi\n");
 
         var (exit, stdout) = Ran(script, "s1");
 
         Assert.Equal(0, exit);
         Assert.Equal("", stdout.Trim());
-        Assert.Equal("Deskbar: the user commented: hi\n", File.ReadAllText(Inbox(script, "s1")));
+        Assert.Equal("Deskbar: the user commented: hi\n", File.ReadAllText(Now(script, "s1")));
         Assert.Empty(Leftovers(script));
     }
 
-    // A comment that arrived during the call is kept beside the one put back.
+    // A comment that arrived during the call is kept behind the one put back, oldest first, a blank line between.
     [Fact]
-    public void A_comment_that_arrived_meanwhile_is_kept_with_the_one_put_back()
+    public void A_comment_that_arrived_meanwhile_is_kept_behind_the_one_put_back()
     {
-        var script = Prepared(answer: null, meanwhile: "@echo Deskbar: the user commented: second>> \"%~dp0claude-inbox\\s1.md\"\r\n");
-        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: first\n");
+        var script = Prepared(answer: null, meanwhile: "@echo Deskbar: the user commented: second>> \"%~dp0claude-inbox\\s1.now.md\"\r\n");
+        File.WriteAllText(Now(script, "s1"), "Deskbar: the user commented: first\n");
 
         Ran(script, "s1");
 
-        var inbox = File.ReadAllText(Inbox(script, "s1"));
-        Assert.Contains("first", inbox);
-        Assert.Contains("second", inbox);
+        var words = File.ReadAllText(Now(script, "s1")).ReplaceLineEndings("\n");
+        Assert.Equal("Deskbar: the user commented: first\n\nDeskbar: the user commented: second\n", words);
         Assert.Empty(Leftovers(script));
     }
 
@@ -139,12 +143,25 @@ public sealed class ClaudeMailScriptTests : IDisposable
     public void Another_sessions_inbox_does_not_call_deskbar()
     {
         var script = Prepared();
-        File.WriteAllText(Inbox(script, "s2"), "Deskbar: the user commented: hi\n");
+        File.WriteAllText(Now(script, "s2"), "Deskbar: the user commented: hi\n");
 
         Ran(script, "s1");
 
         Assert.Empty(Calls(script));
-        Assert.True(File.Exists(Inbox(script, "s2")));
+        Assert.True(File.Exists(Now(script, "s2")));
+    }
+
+    // The waiter's inbox is the waiter's: a message waiting there (written for a turn of its own) never calls Deskbar.
+    [Fact]
+    public void The_waiters_inbox_does_not_call_deskbar()
+    {
+        var script = Prepared();
+        File.WriteAllText(Inbox(script, "s1"), "Deskbar: a watch nudge\n");
+
+        Ran(script, "s1");
+
+        Assert.Empty(Calls(script));
+        Assert.Equal("Deskbar: a watch nudge\n", File.ReadAllText(Inbox(script, "s1")));
     }
 
     // No session id in the environment (an older Claude Code, or a hook run by hand): nothing.
@@ -152,7 +169,7 @@ public sealed class ClaudeMailScriptTests : IDisposable
     public void Without_a_session_id_nothing_happens()
     {
         var script = Prepared();
-        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
+        File.WriteAllText(Now(script, "s1"), "Deskbar: the user commented: hi\n");
 
         var (exit, _) = Ran(script, null);
 
@@ -165,13 +182,16 @@ public sealed class ClaudeMailScriptTests : IDisposable
     [InlineData("x\" & echo pwned > \"{0}\" & \"")]
     [InlineData("s1&echo pwned>\"{0}\"")]
     [InlineData(";s1&echo pwned>\"{0}\"")]
+    // A file name can hold these, so the look for the file passes; the check must stop it (a ";" once slipped past it).
+    [InlineData(";s1&echo pwned")]
+    [InlineData("s1;x&echo pwned")]
     public void A_session_id_with_cmd_characters_runs_nothing(string shape)
     {
         var script = Prepared();
         var marker = Path.Combine(root, "injected.txt");
         var session = string.Format(shape, marker);
         // An inbox file under the odd name too, where the file system allows one, so the look for it cannot stop the script.
-        try { File.WriteAllText(Inbox(script, session), "hi"); } catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException) { }
+        try { File.WriteAllText(Now(script, session), "hi"); } catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException) { }
 
         var (exit, _) = Ran(script, session);
 
@@ -185,7 +205,7 @@ public sealed class ClaudeMailScriptTests : IDisposable
     public void A_folder_with_a_bang_and_a_space_still_works()
     {
         var script = Prepared(folderName: "Desk bar!");
-        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
+        File.WriteAllText(Now(script, "s1"), "Deskbar: the user commented: hi\n");
 
         var (_, stdout) = Ran(script, "s1");
 
