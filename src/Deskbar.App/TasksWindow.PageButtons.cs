@@ -22,10 +22,11 @@ namespace Deskbar.App;
 // one page has no column for a button to keep its x in).
 //
 // THE THREAD'S ROW OF BUTTONS FOLLOWS THE HEADER (FollowPageButtons). The page's thread starts with a row of icon buttons
-// (ThreadActions: Open in window, Stop, Reevaluate, Add subtask), inside the scroller, which opens scrolled to its end, so
+// (ThreadActions: Open in window, Reevaluate, Add subtask), inside the scroller, which opens scrolled to its end, so
 // on most pages the row was out of sight. Open in window and Add subtask leave that row while the header shows them, the
-// way the List's thread row follows its line (FollowLine); on a page too narrow for them they stay in the row. Stop and
-// Reevaluate are Claude's buttons: they left the row for the docked bottom, beside Open Claude (DockBottom).
+// way the List's thread row follows its line (FollowLine); on a page too narrow for them they stay in the row. Reevaluate
+// is Claude's button: it left the row for the docked bottom, beside Open Claude (DockBottom). Stop left every thread's
+// row for the comment box, right before send (CommentBox, StopInBox; task e58a63c4).
 public partial class TasksWindow
 {
     /// <summary>Tagged for the tests: the strip of menu actions in a task page's title row, "⋯" last.</summary>
