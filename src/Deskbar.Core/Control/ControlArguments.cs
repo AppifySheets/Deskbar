@@ -55,7 +55,7 @@ public sealed record OpenRequest(string Url, string? From);
 // (ControlClient.RegisterWaiterAsync, task 40820b17), so an ask that arrives late cannot take over from a waiter that
 // registered after it (CommentInbox.Register).
 public sealed record ClaudeHookRequest(string? Entrypoint, string? Attended, string? From, string? Json, string? Job = null, string? Slot = null,
-    bool Fetch = false, long? Asked = null);
+    bool Fetch = false, long? Asked = null, string? Claimed = null);
 
 // The command line after `ctl`, with the parsing kept apart from the doing so both halves can be tested
 // without a pipe or a running app.
@@ -391,6 +391,8 @@ public static class ControlArguments
         // claude-wait only: when its client first asked, in milliseconds since 1970 (ClaudeHookRequest.Asked). A value that
         // is not a number is dropped, so the registration goes ahead as it did before the option existed.
         ["--asked", var value, .. var tail] => HookOptions(so with { Asked = long.TryParse(value, out var ms) ? ms : null }, tail),
+        // claude-mail only (task 7bd78518): the name the mail script gave the inbox file it claimed (CommentInbox.ReadClaim).
+        ["--claimed", var value, .. var tail] => HookOptions(so with { Claimed = value }, tail),
         // AN OPTION THIS COPY DOES NOT KNOW IS SKIPPED, with its value (final review, item 14). The hook scripts are
         // rewritten by whichever Deskbar starts last, so a newer script that passes one more variable can reach an
         // older Deskbar still running, and refusing it would silence every hook of every session until a restart.
@@ -401,7 +403,7 @@ public static class ControlArguments
         [var unknown, ..] => Result.Failure<ClaudeHookRequest>($"'{unknown}' is not an option of claude-hook, or it is missing its value."),
     };
 
-    static readonly IReadOnlyList<string> HookOptionNames = ["--entry", "--attended", "--job", "--from", "--json", "--slot", "--fetch", "--asked"];
+    static readonly IReadOnlyList<string> HookOptionNames = ["--entry", "--attended", "--job", "--from", "--json", "--slot", "--fetch", "--asked", "--claimed"];
 
     // `create <name> [--group <g> | --position <n> | --before <ws> | --after <ws>] [--folder <path>]`
     //

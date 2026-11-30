@@ -153,6 +153,13 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     /// </summary>
     public Maybe<string> AgentId { get; init; }
 
+    /// <summary>
+    /// Whether the hook carries an agent_id of any shape, so a subagent fired it (task 7bd78518, RemoteControl.ClaudeMail).
+    /// AgentId drops an id that is not safe as a file name; this does not, since a subagent's call must never take a
+    /// comment meant for the session whatever its id looks like.
+    /// </summary>
+    public bool FromSubagent { get; init; }
+
     static readonly System.Text.RegularExpressions.Regex SafeAgentId = new("^[A-Za-z0-9_-]{1,64}$");
 
     public static Result<ClaudeHookEvent> Parse(string json, string? entrypoint, string? attended, string? job = null)
@@ -207,6 +214,7 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                 Message = Text(root, "message"),
                 McpServer = Text(root, "mcp_server_name"),
                 AgentId = Text(root, "agent_id").Where(SafeAgentId.IsMatch),
+                FromSubagent = root.TryGetProperty("agent_id", out var agent) && agent.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined),
             };
         }
         catch (JsonException e)

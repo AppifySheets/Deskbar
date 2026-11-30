@@ -1755,34 +1755,53 @@ public class RemoteControlClaudeHookTests
     }
 
     // --- claude-mail: a comment reaches a working session at its next step (task 7bd78518) ----------------------------
+    //
+    // The mail script claims the inbox file by renaming it (ClaudeSkill.MailScript) and calls claude-mail with the claim's
+    // name. These tests write the claim as the script leaves it: <session>.mail-<n>-<n> in the inbox folder.
 
-    ControlReply Mailed(WorkspaceManager manager, string session, string attended = "1", string extra = "") =>
-        new RemoteControl(manager, tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow))
-            .Execute(["claude-mail", "--entry", "claude-vscode", "--attended", attended, "--from", Repo, "--json",
+    const string Claim = "s1.mail-12-34";
+
+    ControlReply Mailed(WorkspaceManager manager, string session = "s1", string attended = "1", string extra = "", string claim = Claim,
+        string from = Repo) =>
+        new RemoteControl(manager, tasks: tasks, longPath: LongPath, inbox: MailInbox())
+            .Execute(["claude-mail", "--entry", "claude-vscode", "--attended", attended, "--from", from, "--claimed", claim, "--json",
                 HookOf("PostToolUse", session, null, ",\"tool_name\":\"Bash\"" + extra)]);
 
     CommentInbox MailInbox() => new(InboxFolder, () => DateTimeOffset.UtcNow);
 
-    // The waiting comment is taken out of the inbox and printed as the hook's additionalContext, which Claude Code hands
-    // the model right after the tool's result. Two comments posted in a row arrive together, as the waiter hands them.
+    // A claim as the script leaves it, written `ago` before now (a rename keeps the file's time).
+    string Claimed(string text, TimeSpan? ago = null, string claim = Claim)
+    {
+        Directory.CreateDirectory(InboxFolder);
+        var path = Path.Combine(InboxFolder, claim);
+        File.WriteAllText(path, text);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow - (ago ?? TimeSpan.Zero));
+        return path;
+    }
+
+    static string ContextOf(ControlReply reply)
+    {
+        using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
+        var output = json.RootElement.GetProperty("hookSpecificOutput");
+        Assert.Equal("PostToolUse", output.GetProperty("hookEventName").GetString());
+        return output.GetProperty("additionalContext").GetString()!;
+    }
+
+    // The claimed comments are printed as the hook's additionalContext, which Claude Code hands the model right after the
+    // tool's result. Two comments posted in a row arrive together, as the waiter hands them. Deskbar leaves the claim on
+    // disk: the script deletes it once it has the answer, so a reply lost on the way never loses the comment.
     [Fact]
-    public void Claude_mail_hands_the_waiting_comment_over_as_additional_context()
+    public void Claude_mail_hands_the_claimed_comments_over_as_additional_context()
     {
         try
         {
-            Assert.True(MailInbox().Deliver("s1", "Deskbar: the user commented: why did you continue?").IsSuccess);
-            Assert.True(MailInbox().Deliver("s1", "Deskbar: the user commented: what did you choose?").IsSuccess);
+            var claim = Claimed("Deskbar: the user commented: why did you continue?\n\nDeskbar: the user commented: what did you choose?\n");
 
-            var reply = Mailed(Started(), "s1");
+            var context = ContextOf(Mailed(Started()));
 
-            using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
-            var output = json.RootElement.GetProperty("hookSpecificOutput");
-            Assert.Equal("PostToolUse", output.GetProperty("hookEventName").GetString());
-            var context = output.GetProperty("additionalContext").GetString()!;
             Assert.Contains("why did you continue?", context);
             Assert.Contains("what did you choose?", context);
-            // Taken: the waiter cannot hand it over a second time.
-            Assert.False(MailInbox().Waiting("s1"));
+            Assert.True(File.Exists(claim));
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -1793,51 +1812,91 @@ public class RemoteControlClaudeHookTests
     {
         try
         {
-            MailInbox().Deliver("s1", "Deskbar: the user commented: მირჩიე — ok");
+            Claimed("Deskbar: the user commented: მირჩიე — ok");
 
-            var reply = Mailed(Started(), "s1");
+            var reply = Mailed(Started());
 
             Assert.All(reply.Output, c => Assert.True(c < 128));
-            using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
-            Assert.Contains("მირჩიე — ok",
-                json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString());
+            Assert.Contains("მირჩიე — ok", ContextOf(reply));
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
-    // Nothing waiting: nothing printed, so the tool's result reaches the session as it is.
+    // A claim that is gone, empty, or another session's: nothing printed, so the tool's result reaches the session as it is.
     [Fact]
-    public void Claude_mail_prints_nothing_with_an_empty_inbox()
-    {
-        try { Assert.Equal("", Mailed(Started(), "s1").Output); }
-        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
-    }
-
-    // A subagent's tool call (agent_id) leaves the comment where it is: the helper's context is not the conversation the
-    // user talks to, so the comment would be read by the helper and lost to the session.
-    [Fact]
-    public void Claude_mail_leaves_the_comment_for_the_session_when_a_subagent_made_the_call()
+    public void Claude_mail_prints_nothing_for_a_missing_or_foreign_claim()
     {
         try
         {
-            MailInbox().Deliver("s1", "Deskbar: the user commented: stop");
-
-            Assert.Equal("", Mailed(Started(), "s1", extra: ",\"agent_id\":\"a2ec567146f0173aa\"").Output);
-            Assert.True(MailInbox().Waiting("s1"));
+            Assert.Equal("", Mailed(Started()).Output);
+            Claimed("Deskbar: the user commented: hi", claim: "s2.mail-1-2");
+            Assert.Equal("", Mailed(Started(), claim: "s2.mail-1-2").Output);
+            Assert.Equal("", Mailed(Started(), claim: "..\\s1.md").Output);
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
-    // A keep-warm round's own message says "reply OK and do not continue": never handed to a turn of work.
-    [Fact]
-    public void Claude_mail_never_hands_a_keep_warm_round_to_a_turn_of_work()
+    // A subagent's tool call (agent_id, of any shape) gets nothing: the helper's context is not the conversation the user
+    // talks to. The script then puts the comment back for the session.
+    [Theory]
+    [InlineData("a2ec567146f0173aa")]
+    [InlineData("not a file name/..")]
+    public void Claude_mail_gives_a_subagents_call_nothing(string agent)
     {
         try
         {
-            MailInbox().Deliver("s1", SessionBriefing.KeepWarm(Guid.NewGuid()));
+            Claimed("Deskbar: the user commented: stop");
 
-            Assert.Equal("", Mailed(Started(), "s1").Output);
-            Assert.True(MailInbox().Waiting("s1"));
+            Assert.Equal("", Mailed(Started(), extra: $",\"agent_id\":{System.Text.Json.JsonSerializer.Serialize(agent)}").Output);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A keep-warm round's message ("reply OK and do not continue") and a Stop nudge ("... Then stop.") are each written for
+    // a turn of their own: never handed into a turn of work.
+    [Fact]
+    public void Claude_mail_never_hands_a_keep_warm_round_or_a_stop_nudge_to_a_turn_of_work()
+    {
+        try
+        {
+            Claimed(SessionBriefing.KeepWarm(Guid.NewGuid()));
+            Assert.Equal("", Mailed(Started()).Output);
+
+            Claimed(SessionBriefing.ParkedNudge);
+            Assert.Equal("", Mailed(Started()).Output);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A message written before the turn began (a stranded inbox from days ago, a resumed session's old mail) is left for
+    // the waiter, as a turn of its own; one written since is handed over.
+    [Fact]
+    public void Claude_mail_leaves_a_message_older_than_the_turn_for_the_waiter()
+    {
+        try
+        {
+            var manager = Started();
+            // The task service's clock reads 2026-11-22 12:00 UTC in these tests, so the claims are dated against it.
+            tasks.TurnStarted("s1");
+            var began = tasks.TurnsStarted["s1"].UtcDateTime;
+
+            File.SetLastWriteTimeUtc(Claimed("Deskbar: no session has worked on your task"), began.AddDays(-2));
+            Assert.Equal("", Mailed(manager).Output);
+
+            File.SetLastWriteTimeUtc(Claimed("Deskbar: the user commented: now"), began.AddSeconds(5));
+            Assert.Contains("now", ContextOf(Mailed(manager)));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // Without a known turn start (Deskbar restarted since), a message counts as this turn's while it is fresh.
+    [Fact]
+    public void Claude_mail_without_a_known_turn_takes_only_a_fresh_message()
+    {
+        try
+        {
+            Claimed("Deskbar: the user commented: old", ago: RemoteControl.FreshMail + TimeSpan.FromMinutes(1));
+            Assert.Equal("", Mailed(Started(), session: "s9", claim: Claim.Replace("s1", "s9")).Output);
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -1848,10 +1907,31 @@ public class RemoteControlClaudeHookTests
     {
         try
         {
-            MailInbox().Deliver("s1", "Deskbar: the user commented: hi");
+            Claimed("Deskbar: the user commented: hi");
 
-            Assert.Equal("", Mailed(Started(), "s1", attended: "0").Output);
-            Assert.True(MailInbox().Waiting("s1"));
+            Assert.Equal("", Mailed(Started(), attended: "0").Output);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A claim a killed mail script left behind goes back into the inbox, after what arrived since, when the session's next
+    // waiter registers, so that waiter hands it over.
+    [Fact]
+    public void A_claim_left_behind_goes_back_into_the_inbox_at_the_next_waiter()
+    {
+        try
+        {
+            Claimed("Deskbar: the user commented: first\n");
+            File.WriteAllText(Path.Combine(InboxFolder, Claim + ".reply"), "");
+            MailInbox().Deliver("s1", "Deskbar: the user commented: second");
+
+            Waited(Started(), "s1");
+
+            var inbox = File.ReadAllText(Path.Combine(InboxFolder, "s1.md"));
+            Assert.Contains("first", inbox);
+            Assert.Contains("second", inbox);
+            Assert.False(File.Exists(Path.Combine(InboxFolder, Claim)));
+            Assert.False(File.Exists(Path.Combine(InboxFolder, Claim + ".reply")));
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
