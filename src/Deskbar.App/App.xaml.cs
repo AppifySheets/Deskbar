@@ -2380,7 +2380,9 @@ public partial class App : Application
             // Every message handed to a session, with why it was sent, in the wake ledger (WakeLog above).
             recordWake: wakes!.Record,
             // Task baf83d68: Deskbar's own messages for a task Petre held by hand (`task hold`) wait until he starts it again.
-            heldByYou: claudeSessions.HeldByYou);
+            heldByYou: claudeSessions.HeldByYou,
+            // ...and his own comment, or the manager's relay of it, ends that hold as it goes.
+            endHold: claudeSessions.EndHold);
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,

@@ -35,7 +35,7 @@ public sealed partial class ClaudeSessions
     public Result<Task<Result>> Hold(Guid taskId)
     {
         if (Current(taskId) is not { HasValue: true } found || !found.Value.IsOpen)
-            return Result.Failure<Task<Result>>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal);
+            return Result.Failure<Task<Result>>("The task is closed, so there is nothing to hold.");
         var task = found.Value;
         // A task with only a waiting start has no session yet (IsClaudes is false) but has a start to hold.
         if (!task.IsClaudes && !pendingStarts.Any(pending => pending.TaskId == taskId))
@@ -46,31 +46,67 @@ public sealed partial class ClaudeSessions
         // A session typed in a VS Code panel or a terminal is Petre's window; `claude stop` cannot reach it.
         if (agent is { HasValue: true, Value: { HasProcess: true, Background: false } })
             return Result.Failure<Task<Result>>("Its session runs in a VS Code panel or a terminal, which Deskbar cannot stop. Stop it there.");
+        // A WAKE IN FLIGHT (review of PR 2): a resume Deskbar has sent and the list does not show yet (the keeper's, a
+        // comment's) would come up after the hold, unstopped, and its turn would take the hold's line straight back while
+        // the thread said the turn was stopped. Refused for the few seconds until the list shows it; then Hold stops it.
+        if (latest.HasValue && Waking(latest.Value.Id))
+            return Result.Failure<Task<Result>>("Its session is being woken right now. Hold it again in a few seconds, once it shows as running.");
         return Result.Success(Holding(taskId, latest, agent));
     }
 
     // The hold itself, once Hold found nothing to refuse.
+    //
+    // THE LINE GOES ON FIRST (review of PR 2). The stop takes seconds, and the poll runs meanwhile: with the line written
+    // only after it, a poll in between saw a "Waits to start" line with no waiting start behind it and queued that start
+    // again (RequeueStart), on the task being held. So the waiting start, the keeper's resume and the line all change in
+    // this one step on the UI thread, and the stop follows. The reserve stop's grace (reserveStopped) is set before the
+    // stop too, so a poll that still lists the session in its turn does not take the new line straight back (ReserveStop's
+    // ClearLine). A stop that fails gives both back: the session works on, and the hold would only be a line that lies.
     async Task<Result> Holding(Guid taskId, Maybe<TaskSession> latest, Maybe<ClaudeAgent> agent)
     {
-        // A start still waiting for a slot is dropped: the hold says "not now". Its caller hears why.
-        pendingStarts.Where(pending => pending.TaskId == taskId).ToList()
-            .ForEach(pending => pending.Done.TrySetResult(Result.Failure<string>("The task was held before its start went.")));
+        // A start still waiting for a slot is dropped: the hold says "not now". Its caller hears why, a recurring run's
+        // never does (DropHeldStart).
+        pendingStarts.Where(pending => pending.TaskId == taskId).ToList().ForEach(DropHeldStart);
         pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != taskId));
         // Out of the keeper's queue, so a queued resume does not bring it back.
         queue = ImmutableQueue.CreateRange(queue.Where(resume => resume.TaskId != taskId));
+        var stops = latest.HasValue && agent is { HasValue: true, Value: { HasProcess: true, Background: true, ShortId.HasValue: true } };
+        if (stops) reserveStopped = reserveStopped.SetItem(latest.Value.Id, scheduler.Now);
+        var marked = tasks.SetStatusLine(taskId, ReserveStop.HeldLine);
+        if (marked.IsFailure)
+        {
+            if (stops) reserveStopped = reserveStopped.Remove(latest.Value.Id);
+            return marked;
+        }
         // A background session with a process is stopped and left ended (StopForReserve: `claude stop` without the Stop
         // button's bare resume). One already ended, or never listed, needs only the line.
-        if (latest.HasValue && agent is { HasValue: true, Value: { HasProcess: true, Background: true, ShortId: { HasValue: true } shortId } })
+        if (stops)
         {
             trace?.Invoke($"claude sessions: {latest.Value.Id} (task {taskId}) held by the user, stopping its turn");
-            var stopped = await StopForReserve(taskId, latest.Value, shortId.Value);
-            if (stopped.IsFailure) return Result.Failure($"The session could not be stopped: {stopped.Error}");
-            // Out of the reserve stop's plan for its grace, so a list read before the stop landed does not see it still in
-            // a turn and take the line straight back (ReserveStop's ClearLine).
-            reserveStopped = reserveStopped.SetItem(latest.Value.Id, scheduler.Now);
+            var stopped = await StopForReserve(taskId, latest.Value, agent.Value.ShortId.Value);
+            if (stopped.IsFailure)
+            {
+                reserveStopped = reserveStopped.Remove(latest.Value.Id);
+                EndHold(taskId);
+                return Result.Failure($"The session could not be stopped, so the task is not held: {stopped.Error}");
+            }
         }
-        return tasks.SetStatusLine(taskId, ReserveStop.HeldLine)
-            .Tap(() => Say(taskId, HeldNote(taskId)));
+        Say(taskId, HeldNote(taskId));
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Ends Petre's hold on a task (ReserveStop.HeldLine) when something of his goes to it (task baf83d68, review of PR 2):
+    /// his comment or the manager's relay of his words (CommentWaker, which lets those through a hold), or his own start
+    /// (Launch). Before this only the reserve stop's ClearLine took the line back, on seeing the session in a turn, so a
+    /// short turn between two polls, or one inside the stop's grace, left the task "held" for good: his comment had woken
+    /// it, yet Deskbar's own messages for it kept waiting. Only Deskbar's hold line; any other line is left alone.
+    /// </summary>
+    public void EndHold(Guid taskId)
+    {
+        if (!HeldByYou(taskId)) return;
+        trace?.Invoke($"claude sessions: the hold on task {taskId} ends, the user woke it");
+        tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: hold line not cleared on {taskId}: {e}"));
     }
 
     /// <summary>
@@ -115,26 +151,38 @@ public sealed partial class ClaudeSessions
         // A start waiting for a slot goes now, as Petre's own start (recorded as user-start, so the reserve leaves it).
         if (pendingStarts.TryFirst(pending => pending.TaskId == taskId) is { HasValue: true } waiting)
         {
+            // Its "Waits to start" line goes in Launch, which as his start (user-start) ends a hold too.
             pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != taskId));
-            ClearStartLine(task);
             trace?.Invoke($"claude sessions: the waiting start of task {taskId} goes now, started anyway");
             Launch(task, waiting.Value.Folder, waiting.Value.Model, WakeReason.UserStart)
                 .Subscribe(result => waiting.Value.Done.TrySetResult(result), error => waiting.Value.Done.TrySetResult(Result.Failure<string>(error.Message)));
             return Result.Success(true);
         }
-        // Deskbar's own lines about the wait go (held by hand, stopped at the reserve, waiting to resume): the session is
-        // coming back now, or a new one is about to start, and writes its own. A session's own line is left alone. First,
-        // so a task held before it ever had a session (Hold took its waiting start) loses its line too when the caller
-        // starts it fresh.
-        if (task.StatusLine == ReserveStop.HeldLine || ReserveMarked(task)
-            || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal))
-            tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {taskId}: {e}"));
+        // No session to bring back: the caller starts a new one, uncapped, and Launch ends the hold as it goes. Nothing is
+        // taken back here (review of PR 2), since the caller may still refuse (no single folder to start in), and the
+        // task would then have lost its hold for a start that never went.
         if (!task.IsClaudes || LatestSession(task) is not { HasValue: true } latest) return Result.Success(false);
-        // Already in a turn: nothing to start.
+        // Already in a turn: nothing to start, and nothing holds it any more.
         if (lastLive.TryFirst(agent => agent.SessionId == latest.Value.Id) is { HasValue: true, Value: { HasProcess: true, TurnOver: false } })
+        {
+            EndHold(taskId);
             return Result.Success(true);
+        }
         queue = ImmutableQueue.CreateRange(queue.Where(resume => resume.TaskId != taskId));
         trace?.Invoke($"claude sessions: task {taskId} started anyway, its session {latest.Value.Id} is asked to reevaluate it");
-        return tasks.Reevaluate(taskId).Map(() => true);
+        // Deskbar's own lines about the wait go once the reevaluation is on its way (held by hand, stopped at the reserve,
+        // waiting to resume): the session is coming back and writes its own. Not "Told to carry on" (CarryOnLine): its
+        // carry-on is already on its way through CommentWaker, and the session's turn takes that line back. A session's
+        // own line is left alone.
+        return tasks.Reevaluate(taskId)
+            .Tap(() =>
+            {
+                if (Current(taskId) is { HasValue: true } now
+                    && (now.Value.StatusLine == ReserveStop.HeldLine
+                        || now.Value.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
+                        || now.Value.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
+                    tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {taskId}: {e}"));
+            })
+            .Map(() => true);
     }
 }

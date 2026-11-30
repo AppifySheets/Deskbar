@@ -87,7 +87,38 @@ public sealed class CommentWakerTests : IDisposable
         woke: wokenAt.Add,
         runsWithChrome: withChrome.Contains,
         compactFirst: session => compactFirst.Contains(session.Id),
-        recordWake: wakes.Add);
+        recordWake: wakes.Add,
+        heldByYou: heldByHand.Contains,
+        endHold: id => heldByHand.Remove(id));
+
+    // Tasks Petre held by hand (`task hold`, task baf83d68); the waker's endHold takes one out.
+    readonly HashSet<Guid> heldByHand = [];
+
+    // Task baf83d68: Deskbar's own message for a task he held waits whatever the slots say, and is not counted among the
+    // messages waiting for a slot (HeldCount, which keeps the usage meter reading). His own comment goes, and ends the hold
+    // as it goes; the held message then goes once a list comes.
+    [Fact]
+    public void A_held_tasks_messages_wait_and_his_comment_ends_the_hold()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        heldByHand.Add(id);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+
+        Assert.Empty(resumed);
+        Assert.Equal(0, waker.HeldCount);
+
+        tasks.Comment(id, Maybe<string>.None, "carry on please");
+
+        Assert.Contains("carry on please", Assert.Single(resumed).Message);
+        Assert.DoesNotContain(id, heldByHand);
+
+        live.OnNext([]);
+        Assert.Contains("your merge's runs finished", resumed[1].Message);
+    }
 
     // The wake ledger's entries (WakeLedger, Deskbar task ec5efb52), in the order the waker recorded them.
     readonly List<WakeEntry> wakes = [];

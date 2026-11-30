@@ -532,14 +532,23 @@ public sealed partial class ClaudeSessions : IDisposable
         if (capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } already)
             return already.Value.Done.Task;
         var reason = !capped ? WakeReason.UserStart : task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart;
+        // A TASK HE HELD STARTS NOTHING OF DESKBAR'S (task baf83d68, review of PR 2): a capped start is a start nobody
+        // clicked for (a recurring run, a subtask's session, the manager's or a session's plain `task start`), and the
+        // hold says "not now" to all of them. Without this one launched at once on a free slot, or wrote "Waits to start"
+        // over the hold and launched later, and its turn then took the hold's line back. Refused with how to go past it;
+        // a recurring run is dropped quietly instead (HeldStartDropped), so RecurringRunner does not ask its start-failed
+        // question about a run that only waits for him. His own click (uncapped) goes on: it is his act.
+        if (capped && HeldByYou(task.Id))
+            return HeldStartDropped(reason, $"The task is held by you, so it does not start now. Start it with `task start {task.Id.ToString()[..8]} --anyway`, or comment on it.");
         // HIS CLICK TAKES A WAITING START'S PLACE (task baf83d68, item 8): with waiting starts now outliving a restart, his
         // own start on a task whose start waits would otherwise put a second session on it once the queue let the first
         // go. The waiting one leaves the queue and its line goes, and its caller, if any is still listening, hears how his
         // start went, since that is the start it asked for.
         if (!capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } waiting)
         {
+            // Its "Waits to start" line goes in Launch, read from the board then rather than from this snapshot, which a
+            // caller may have taken before the start was queued (a confirm dialog, a folder pick list).
             pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != task.Id));
-            ClearStartLine(task);
             var went = Launch(task, folder, model, reason).ToTask();
             went.ContinueWith(result => waiting.Value.Done.TrySetResult(result.IsCompletedSuccessfully
                 ? result.Result
@@ -558,9 +567,17 @@ public sealed partial class ClaudeSessions : IDisposable
     // The start itself: `claude --bg` in the folder, then the session found and joined (Launched). Counted as running from
     // the moment it goes (ClaudeRunning's "woken within the grace"), keyed by its task since its session id is not known yet.
     // `reason` and the moment it goes are carried to the join (StartClaim.Wake) for the wake ledger.
+    //
+    // A START THAT GOES TAKES BACK DESKBAR'S WAITING LINES (task baf83d68, review of PR 2). Every start, however it went
+    // (a slot was free, ReleaseStarts, his click, Start anyway), takes a "Waits to start" line back, read from the board
+    // as it is now: a line left over from before a restart would otherwise make RequeueStart queue a second start of a
+    // task that already has its session. His own start (user-start) takes his hold back too: starting the task is the
+    // "start it again" the hold's line asks for. Capped starts never reach a held task (Start refuses them).
     IObservable<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model, WakeReason reason) =>
         Observable.Defer(() =>
             {
+                Current(task.Id).Tap(ClearStartLine);
+                if (reason == WakeReason.UserStart) EndHold(task.Id);
                 Woke($"start:{task.Id}");
                 return Observable.Return((Arguments: ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
                     ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)), Issued: scheduler.Now));
@@ -594,6 +611,24 @@ public sealed partial class ClaudeSessions : IDisposable
 
     /// <summary>The status line a start waiting for a free slot puts on its task (see Start), before the reason.</summary>
     internal const string StartQueuedLine = "Waits to start: ";
+
+    // A START HE HELD, DROPPED (task baf83d68, review of PR 2). A recurring run's caller is RecurringRunner, which treats a
+    // failure as a start Claude could not make: it says "Could not start a scheduled run" and asks StartFailedQuestion,
+    // which stops the later runs. A run that only waits for his hold is not that, so it is never completed, as Dispose
+    // leaves its starts (the header's HELD STARTS LIVE IN MEMORY ONLY): the runner's StartingFor lapses and this
+    // occurrence is skipped, as one held across a restart is. Any other caller hears `why`.
+    static Task<Result<string>> HeldStartDropped(WakeReason reason, string why) =>
+        reason == WakeReason.Recurring
+            ? new TaskCompletionSource<Result<string>>().Task
+            : Task.FromResult(Result.Failure<string>(why));
+
+    // A waiting start of a task he held: its caller hears it as Start's refusal (HeldStartDropped), a recurring one not at
+    // all.
+    static void DropHeldStart(PendingStart pending)
+    {
+        if (pending.Reason != WakeReason.Recurring)
+            pending.Done.TrySetResult(Result.Failure<string>("The task was held before its start went."));
+    }
 
     // A capped start waiting for a free slot, with what Start was given and the task its caller awaits.
     sealed record PendingStart(Guid TaskId, string Folder, Maybe<string> Model, TaskCompletionSource<Result<string>> Done, WakeReason Reason);
@@ -660,6 +695,13 @@ public sealed partial class ClaudeSessions : IDisposable
             if (task.HasNoValue || !task.Value.IsOpen)
             {
                 next.Done.TrySetResult(Result.Failure<string>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal));
+                continue;
+            }
+            // Held by him since it was queued (task baf83d68): Hold takes its task's waiting start out, so this is only a
+            // safety net, and it ends the start as Start's refusal does.
+            if (HeldByYou(next.TaskId))
+            {
+                DropHeldStart(next);
                 continue;
             }
             trace?.Invoke($"claude sessions: the waiting start of task {next.TaskId} goes, a slot is free");

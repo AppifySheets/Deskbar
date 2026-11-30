@@ -65,6 +65,9 @@ sealed class CommentWaker : IDisposable
     // for such a task are held here whatever the slots say, and released only once the hold is gone; his own comment, and
     // the manager's relay of his words, still go and end the hold. None, no task is held.
     readonly Func<Guid, bool> heldByYou;
+    // Ends that hold (ClaudeSessions.EndHold; review of PR 2 of task baf83d68) when his comment or the manager's relay of
+    // his words goes to the task, so the hold does not outlast the very wake that ended it. None, nothing is ended.
+    readonly Action<Guid> endHold;
     // Tells the cap a session's waiter is about to wake it (ClaudeSessions.NoteWoken). None, nothing is told.
     readonly Action<string> woke;
     // Whether Deskbar last resumed a session with --chrome (ClaudeSessions.RunsWithChrome; task 3c321bab). None, never.
@@ -103,9 +106,10 @@ sealed class CommentWaker : IDisposable
         Action<string>? trace = null, Func<Guid, bool, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
-        Func<Guid, bool>? heldByYou = null)
+        Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null)
     {
         this.heldByYou = heldByYou ?? (_ => false);
+        this.endHold = endHold ?? (_ => { });
         this.recordWake = recordWake ?? (_ => { });
         this.runsWithChrome = runsWithChrome ?? (_ => false);
         this.woke = woke ?? (_ => { });
@@ -337,9 +341,15 @@ sealed class CommentWaker : IDisposable
         if (!delivery.ByUser && !delivery.PastPace && heldByYou(taskId))
         {
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} waits, the task is held by the user");
-            Hold(delivery);
+            // A manager's comment says so in the thread, in the hold's own words rather than the pace's (HeldByYouLine).
+            if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(taskId, HeldByYouLine(delivery.What));
+            Hold(delivery with { SaysHeld = false });
             return System.Reactive.Unit.Default;
         }
+        // HIS ROAD ENDS HIS HOLD (review of PR 2): the hold's note promises that his comment carries the task on, and it
+        // does go through above; the hold's line goes with it here, as it goes, and not only when a later poll happens to
+        // see the session in its turn (ReserveStop's ClearLine, which a short turn between two polls slips past).
+        if ((delivery.ByUser || delivery.PastPace) && heldByYou(taskId)) endHold(taskId);
         if (!delivery.ByUser && !delivery.PastPace && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
             if (delivery.HandBackAtCap)
@@ -543,7 +553,9 @@ sealed class CommentWaker : IDisposable
     long heldSequence;
 
     /// <summary>How many of Deskbar's own messages wait here for a slot (the bar's "4 wait", ClaudeSessions.Waiting).</summary>
-    public int HeldCount => held.Count;
+    // Not those of a task he held (review of PR 2): they wait for him, not for a slot, and a hold never ends by itself, so
+    // counting them kept the usage meter reading every few minutes, and the bar's "N wait" up, for as long as it lasted.
+    public int HeldCount => held.Count(h => !heldByYou(h.TaskId));
 
     void Hold(Delivery delivery)
     {
@@ -560,6 +572,10 @@ sealed class CommentWaker : IDisposable
         held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
     }
+
+    // The thread's line for a message held because he held its task (task baf83d68), from its What.
+    internal static string HeldByYouLine(string what) =>
+        $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the task is held by you, and it goes once you start it again or comment.";
 
     // The thread's line for a message held for a slot, from its What ("the manager's comment").
     internal static string HeldLine(string what) =>
