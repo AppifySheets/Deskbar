@@ -104,7 +104,9 @@ public partial class TasksBoardTests
         Func<string, Maybe<TaskItem>, Result>? sendToManager = null, Func<Result>? openManagerTerminal = null,
         Func<ChatSource>? managerChat = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
         Func<Maybe<ClaudeSlots>>? claudeSlots = null, Func<TaskItem, string, Result>? compactSession = null,
-        Func<TaskItem, string, Result>? clearSession = null)
+        Func<TaskItem, string, Result>? clearSession = null,
+        // The Stop button (task e58a63c4): whether a task has a turn to stop, and the stop itself. None: no Stop is drawn.
+        Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -138,7 +140,8 @@ public partial class TasksBoardTests
             sessionsOf: sessionsOf, startClaude: startClaude, openSession: openSession, sessionsChanged: sessionsChanged,
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, shootWindow: shootWindow,
-            enterStartsClaude: enterStartsClaude, claudeSlots: claudeSlots, compactSession: compactSession, clearSession: clearSession)
+            enterStartsClaude: enterStartsClaude, claudeSlots: claudeSlots, compactSession: compactSession, clearSession: clearSession,
+            stopsClaude: stopsClaude, stopClaude: stopClaude)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,

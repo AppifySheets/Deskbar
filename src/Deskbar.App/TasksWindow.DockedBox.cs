@@ -124,8 +124,8 @@ public partial class TasksWindow
     // keys on the box's rounded field, the first part of CommentBox's stack, and not on the whole stack, whose pictures
     // waiting to go with the comment sit under the field and would push the button below it.
     //
-    // `beside` (task 36df8809): more of Claude's buttons right after it, on the same line: a task page's Stop and Reevaluate,
-    // which used to sit in the row at the top of the thread, out of sight on a long chat. They stand in one row with the
+    // `beside` (task 36df8809): more of Claude's buttons right after it, on the same line: a task page's Reevaluate, which
+    // used to sit in the row at the top of the thread, out of sight on a long chat (Stop went inside the box, by send). They stand in one row with the
     // Claude button, and the row is levelled as the button alone was. With no Claude button they stand there alone.
     UIElement WithClaudeButton(ClaudeChoice? choice, UIElement box, IReadOnlyList<Button>? beside = null)
     {
@@ -156,17 +156,12 @@ public partial class TasksWindow
         return grid;
     }
 
-    // Claude's other buttons beside the docked box of a task's page (task 36df8809): Stop while Claude works on the task in
-    // the background (task e58a63c4), and Reevaluate where Open Claude is offered (task 3dd07539), the rules the thread's
-    // row applied to them before they moved here (ThreadActions leaves them out on a task's own page).
-    IReadOnlyList<Button> DockedClaudeExtras(TaskRowView row)
-    {
-        Button Make(string icon, string words, Action press, string tip) =>
-            GlyphButton(icon, words, press, tip, size: DockedClaudeSize, ignoredWhen: ClickIgnored);
-        var extras = new List<Button>();
-        if (StopsClaude(row)) extras.Add(Make("stop", StopClaudeText, () => Actions?.StopClaude?.Invoke(row.Id), StopClaudeTip));
-        if (Actions is not null && OpensClaude(row) && Reevaluates(row))
-            extras.Add(Make("refresh", ReevaluateText, () => Actions?.Reevaluate?.Invoke(row.Id), ReevaluateTip));
-        return extras;
-    }
+    // Claude's other button beside the docked box of a task's page (task 36df8809): Reevaluate where Open Claude is offered
+    // (task 3dd07539), the rule the thread's row applied to it before it moved here (ThreadActions leaves it out on a task's
+    // own page). Stop stood here too for a while; it is inside the box now, right before send (CommentBox, StopInBox), where
+    // the owner looked for it.
+    IReadOnlyList<Button> DockedClaudeExtras(TaskRowView row) =>
+        Actions is not null && OpensClaude(row) && Reevaluates(row)
+            ? [GlyphButton("refresh", ReevaluateText, () => Actions?.Reevaluate?.Invoke(row.Id), ReevaluateTip, size: DockedClaudeSize, ignoredWhen: ClickIgnored)]
+            : [];
 }
