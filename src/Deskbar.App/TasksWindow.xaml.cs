@@ -279,7 +279,7 @@ public partial class TasksWindow : Window
     // For the tests: whether the "Claude lines on the bar" checkbox was last drawn ticked (task a0dabf4c).
     internal bool ClaudeLinesOn { get; private set; }
 
-    // Whether the Inbox's "Window for a started task" checkbox is ticked, as last drawn (Deskbar task 2d3ccb8d), for the tests.
+    // Whether the Inbox's "Window for a started task" checkbox is ticked, as last drawn (Deskbar task bf20f870), for the tests.
     internal bool StartWindowOn { get; private set; } = true;
     internal bool AddBoxShown => AddRow.Visibility == Visibility.Visible;
     internal string? Problem => ProblemText.Visibility == Visibility.Visible ? ProblemText.Text : null;
@@ -705,7 +705,7 @@ public partial class TasksWindow : Window
             $"{view.OpensTasksInWindows}",
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c), which moves no line here either.
             $"{view.ShowsClaudeLinesOnBar}",
-            // The Inbox's "Window for a started task" checkbox (Deskbar task 2d3ccb8d), which moves no line either.
+            // The Inbox's "Window for a started task" checkbox (Deskbar task bf20f870), which moves no line either.
             $"{view.StartsInWindow}",
             // The manager's question (task 61e4d143): asked, replaced or cleared redraws its line. Its time too, so the same
             // text asked again counts its age from the new ask; the age itself is rewritten once a minute (RefreshAges).
@@ -904,7 +904,7 @@ public partial class TasksWindow : Window
             Filters.Children.Add(lines);
         }
         ClaudeLinesOn = view.ShowsClaudeLinesOnBar;
-        // "Window for a started task", right after "Open in windows" (Deskbar task 2d3ccb8d; a contributor did not want the
+        // "Window for a started task", right after "Open in windows" (Deskbar task bf20f870; a contributor did not want the
         // window an add box's start opens, Petre does, so it is a box and ticked by default). Ticked, Enter or the play
         // button in an add box opens the started task's own window, on top and without the keyboard; unticked, no window
         // opens and the panel comes forward on the task (TasksBoard.ShowStartedTask). Independent of "Open in windows",
