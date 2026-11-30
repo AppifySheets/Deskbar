@@ -74,9 +74,18 @@ public sealed partial class ClaudeSessions
             taskId => Current(taskId).Map(task => task.Sessions.Select(session => session.Id)).GetValueOrDefault([]),
             scheduler.Now);
 
-    // When the resume may go, none when it may go now (ReloadSpread.WaitsUntil).
+    // WHEN THE SPREAD APPLIES: while pacing is on and a usage reading is in, the pace's own rule (UsagePace: "pacing is
+    // off, so the cap is the setting", "no usage reading has arrived yet, so the cap is the setting"). The spread is part
+    // of usage pacing, so turning pacing off turns it off too, and without a reading Deskbar does not throttle beyond the
+    // setting at all. Admissions are still recorded meanwhile, so the count is right once a reading arrives.
+    bool SpreadsReloads() => manager.State.PaceSettings.On && manager.State.Usage?.FiveHour is not null;
+
+    // When the resume may go, none when it may go now (ReloadSpread.WaitsUntil), or always none while the spread does not
+    // apply (SpreadsReloads).
     Maybe<DateTimeOffset> SpreadHolds(KeeperStep.Resume resume) =>
-        ReloadSpread.WaitsUntil(reloads, ReloadOf(resume.Session.Id), scheduler.Now);
+        SpreadsReloads()
+            ? ReloadSpread.WaitsUntil(reloads, ReloadOf(resume.Session.Id), scheduler.Now)
+            : Maybe<DateTimeOffset>.None;
 
     // The words after "Waits to resume: " while the spread holds the head of the queue, and the tasks they belong on: the
     // queued cold ones, which wait for the spread; a warm one is never held by it. None while it does not hold.
