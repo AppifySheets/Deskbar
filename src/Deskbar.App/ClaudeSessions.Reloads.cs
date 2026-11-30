@@ -5,7 +5,7 @@ using Deskbar.Core.Tasks;
 namespace Deskbar.App;
 
 // WHAT A WAKE COSTS, AND WHO GOES FIRST (step 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md, section 6;
-// the estimate, the spread and the count against `left` are in Core's ReloadSpread). This half keeps the admitted reloads
+// the estimate, the spread and the count against the pace are in Core's ReloadSpread). This half keeps the admitted reloads
 // and hands the estimate to the keeper's resume queue:
 //
 //   * THE ORDER. Every poll the queue is sorted by SessionKeeper.QueueOrder with each resume's ReloadOf, so within a
@@ -20,7 +20,7 @@ namespace Deskbar.App;
 //     The cold tasks' "Waits to resume: " lines say why (NoteQueuedResumes, SpreadReason), and the trace says so once per
 //     held session (Hold).
 //   * THE COUNT. Wake admits the resume it issues (Admit): its estimated points count in the spread for Span, and come off
-//     the pace's `left` (PaceInputNow, ReloadsUnread) until the reckoning has seen a call of that task's sessions after it
+//     the pace's even sum (PaceInputNow, ReloadsUnread) until the reckoning has seen a call of that task's sessions after it
 //     (a copy the resume started included, ReloadSpread's header). A wake that turns out not to reload after all (its last
 //     turn had finished, or its restart's stop failed) is taken back (Unadmit). One whose resume threw keeps counting
 //     until Span has passed, as one that failed without calling does.
@@ -67,7 +67,7 @@ public sealed partial class ClaudeSessions
             scheduler.Now,
             Estimate?.Rate ?? UsageReckoning.Default);
 
-    // Points of the admitted reloads the reckoning has not seen yet: they come off the pace's `left` (PaceInputNow). Seen
+    // Points of the admitted reloads the reckoning has not seen yet: they come out of the pace's even sum (PaceInputNow). Seen
     // means a call from any of the task's sessions after the admission, the copy a resume may start included.
     double ReloadsUnread() =>
         ReloadSpread.Unread(reloads, KnownCalls(),
@@ -106,7 +106,7 @@ public sealed partial class ClaudeSessions
         return warm >= 0 ? Maybe.From(behind[warm]) : Maybe<KeeperStep.Resume>.None;
     }
 
-    // Wake has issued the resume: a cold one counts in the spread and against `left` from now (see the header).
+    // Wake has issued the resume: a cold one counts in the spread and against the pace from now (see the header).
     void Admit(string sessionId, Guid taskId, DateTimeOffset at)
     {
         var cost = ReloadOf(sessionId);

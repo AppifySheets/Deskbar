@@ -37,16 +37,18 @@ namespace Deskbar.Core.Tasks;
 // waits until enough of the oldest have aged out. One reload bigger than the whole Share still goes, alone, once nothing
 // else is in the window, or it would wait forever. Warm wakes and starts of new tasks reload nothing and are never held.
 //
-// THE COUNT AGAINST `left` (Unread). An admitted reload is spent before any reading or reckoning can show it, so a burst
-// could outrun the meter: the pace would keep admitting on a `used` that is minutes behind. So each admitted reload's
-// points come off the pace's `left` (PaceInput.Reloading) at once, until the reckoning has seen a call of that TASK'S
+// THE COUNT AGAINST THE PACE (Unread). An admitted reload is spent before any reading or reckoning can show it, so a
+// burst could outrun the meter: the pace would keep admitting on a `used` that is minutes behind. So each admitted
+// reload's points come out of what the pace's even sum spreads (PaceInput.Reloading, as keep-warm's set-aside does) at
+// once, until the reckoning has seen a call of that TASK'S
 // sessions after its admission (then the reckoning's `used` holds the real cost and counting the estimate as well would
 // count it twice), or until Span has passed (a resume that failed and never called). The task's, not only the resumed
 // session's: about half of `claude --bg --resume` calls bring the conversation back under a NEW session id (81 of 158
 // measured on 2026-11-28, ClaudeSessions.NoteCopy), and the reload's calls land in that copy's transcript, which the
 // poll claims for the same task. Keyed on the one id, such a reload would count twice for the whole Span (review of the
-// branch). The reserve stop does not see this count (UsagePace.Reserve): an estimate, high by design, must not end
-// running turns; it only holds back the next admissions.
+// branch). The reserve LINE does not move for this count (UsagePace's header, RELOADING): an estimate, high by design,
+// must not make the reserve stop end running turns; it only slows the next admissions, and the stop sees the reload
+// once the reckoning has it in `used`.
 //
 // THE QUEUE ORDER uses the same estimate (SessionKeeper.QueueOrder): a start before a resume, a warm session before a cold
 // one, a small context before a big one, all after the status and importance and before the most-recently-updated
