@@ -1394,6 +1394,35 @@ public class RemoteControlTaskTests
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "hold", prefix).ExitCode);
     }
 
+    // Task 80d999cf: a plain `task start` on a task Petre held is refused at once, out loud, with a failing exit code and
+    // the way past it, and nothing starts. Before, the quiet start answered 0 and its refusal reached only the thread, so
+    // the manager's start on two held tasks looked like it went. A line held before the new words still counts.
+    [Theory]
+    [InlineData(ReserveStop.HeldLine)]
+    [InlineData(ReserveStop.LegacyHeldLine)]
+    public void Task_start_on_a_held_task_refuses_and_names_anyway(string line)
+    {
+        var manager = Started();
+        var commands = new FakeSessionCommands { Folders = [@"C:\repos\Deskbar"] };
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None,
+            new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        Assert.True(tasks.SetStatusLine(id, line).IsSuccess);
+        var prefix = id.ToString()[..6];
+
+        var refused = RunWith(manager, commands, "task", "start", prefix);
+        Assert.Equal(ControlReply.Failed, refused.ExitCode);
+        Assert.Contains($"task start {id.ToString()[..8]} --anyway", refused.Output);
+        // With --model too: every plain start form goes through the same refusal.
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "start", prefix, "--model", "sonnet").ExitCode);
+        Assert.Empty(commands.Calls);
+
+        // --anyway still goes, and once the hold is gone a plain start goes as before.
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--anyway"));
+        Assert.True(tasks.SetStatusLine(id, "").IsSuccess);
+        Ok(RunWith(manager, commands, "task", "start", prefix));
+        Assert.Equal(2, commands.Calls.Count);
+    }
+
     // Task 579f2e4c: a task waiting on Petre with a question and nothing merged refuses a plain `task close`, names
     // `--anyway`, and closes with it. Once GitHub says its pull request merged (TaskService.Merged), a plain close works.
     [Fact]

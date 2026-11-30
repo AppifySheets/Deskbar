@@ -249,7 +249,8 @@ public static class UsagePace
     ///   * Reserve: "usage reserve until the 14:50 reset", the five-hour window's reset; no percentage, since the reserve
     ///     starts below 85% while keep-warm's set-aside is counted, and "past 85%" at 83% would read as a wrong sum.
     ///   * WeekReserve: "week reserve until Fri 03:00".
-    ///   * Even and WeekLine: "usage pace 1 of 6", the slots the window affords for Deskbar's own work. Nothing gives a time
+    ///   * Even and WeekLine: "usage pace allows 1 session now, 6 at most", the slots the window affords for Deskbar's
+    ///     own work under the setting's most (task 80d999cf: "usage pace 1 of 6" read as one of six slots taken). Nothing gives a time
     ///     here: the task goes when a running session ends or the burn slows enough for the pace to rise. How many run
     ///     now (Petre's own included: they are never held, but they fill the slots) is on the Inbox's Claude card, "3 / 1",
     ///     NOT in the line: the line is stored on every waiting task, and a count that moves with every turn anywhere
@@ -272,7 +273,9 @@ public static class UsagePace
             PaceMode.Held => "usage held" + At("until {0}"),
             PaceMode.Reserve => "usage reserve" + At("until the {0} reset"),
             PaceMode.WeekReserve => "week reserve" + At("until {0}"),
-            _ => Inv($"usage pace {decision.Pace} of {decision.Max}"),
+            // "allows 1 session now, 6 at most" (task 80d999cf): the bare "usage pace 1 of 6" read as "one of six slots is
+            // taken, so why wait?" to the manager on 2026-11-30, when the pace was 1 and one session already ran.
+            _ => Inv($"usage pace allows {decision.Pace} {(decision.Pace == 1 ? "session" : "sessions")} now, {decision.Max} at most"),
         };
     }
 

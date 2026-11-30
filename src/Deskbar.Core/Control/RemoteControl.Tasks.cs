@@ -747,9 +747,16 @@ public sealed partial class RemoteControl
     //
     // The start itself is the quiet one (task 43833985, see the header): no window, no message, a later failure in the
     // task's thread. A copy that hands in no StartQuietly falls back to Start, as SessionSubtask does.
+    //
+    // A TASK PETRE HELD IS REFUSED HERE, OUT LOUD (task 80d999cf). The start below is the quiet one: it answers "under way"
+    // at once and says a later refusal only in the task's thread. ClaudeSessions.Start does refuse a held task (a plain
+    // start is not his click), but that refusal came after this reply, so on 2026-11-30 the manager's `task start` on two
+    // held tasks exited 0 with the task unchanged and nothing to say why. Refused before anything starts, the caller gets
+    // the reason and the way past it (`--anyway`) with a failing exit code.
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         service.Board.Find(id)
             .Ensure(task => task.IsOpen, ClosedTaskRefusal)
+            .Ensure(task => !ReserveStop.IsHeld(task.StatusLine), task => ReserveStop.HeldStartRefusal(task.Id))
             .Bind(task => model.Match(name => ClaudeStart.Model(name).Map(Maybe.From), () => Maybe<string>.None)
                 .Bind(named => given.Or(() => commands.Folders(task) is [var only] ? only : Maybe<string>.None)
                     .ToResult(FolderRefusal(commands.Folders(task)))

@@ -40,7 +40,7 @@ public sealed partial class ClaudeSessions
         // A task with only a waiting start has no session yet (IsClaudes is false) but has a start to hold.
         if (!task.IsClaudes && !pendingStarts.Any(pending => pending.TaskId == taskId))
             return Result.Failure<Task<Result>>("No Claude session works on this task, so there is nothing to hold.");
-        if (task.StatusLine == ReserveStop.HeldLine) return Result.Success(Task.FromResult(Result.Success()));
+        if (ReserveStop.IsHeld(task.StatusLine)) return Result.Success(Task.FromResult(Result.Success()));
         var latest = LatestSession(task);
         var agent = latest.Bind(session => lastLive.TryFirst(a => a.SessionId == session.Id));
         // A session typed in a VS Code panel or a terminal is Petre's window; `claude stop` cannot reach it.
@@ -115,7 +115,7 @@ public sealed partial class ClaudeSessions
     /// where it would act.
     /// </summary>
     public bool CanHold(TaskItem task) =>
-        task.IsOpen && task.StatusLine != ReserveStop.HeldLine
+        task.IsOpen && !ReserveStop.IsHeld(task.StatusLine)
         && (pendingStarts.Any(pending => pending.TaskId == task.Id)
             || task.IsClaudes && LatestSession(task) is { HasValue: true } latest
                && !lastLive.Any(agent => agent.SessionId == latest.Value.Id && agent.HasProcess && !agent.Background));
@@ -127,7 +127,7 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public bool WaitsToGo(TaskItem task) =>
         task.IsOpen
-        && (task.StatusLine == ReserveStop.HeldLine
+        && (ReserveStop.IsHeld(task.StatusLine)
             || task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
             || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)
             || task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal)
@@ -135,8 +135,9 @@ public sealed partial class ClaudeSessions
 
     /// <summary>The thread's line for a hold: what holds it and the two ways back.</summary>
     internal static string HeldNote(Guid taskId) =>
-        "Held by you: the turn was stopped and nothing of Deskbar's wakes the session. It carries on when you start it again "
-        + $"(Start anyway on its menu, or `task start {taskId.ToString()[..8]} --anyway`) or comment on it.";
+        // Names Start anyway itself (task 80d999cf): "start it again" read as a plain `task start`, which a hold refuses.
+        "Held by you: the turn was stopped and nothing of Deskbar's wakes the session. It carries on when you choose Start "
+        + $"anyway on its menu (`task start {taskId.ToString()[..8]} --anyway`) or comment on it. A plain start does not lift it.";
 
     /// <summary>
     /// Starts or resumes the task now, past the pace and every hold (see the header). True when something went: a waiting
@@ -178,7 +179,7 @@ public sealed partial class ClaudeSessions
             .Tap(() =>
             {
                 if (Current(taskId) is { HasValue: true } now
-                    && (now.Value.StatusLine == ReserveStop.HeldLine
+                    && (ReserveStop.IsHeld(now.Value.StatusLine)
                         || now.Value.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
                         || now.Value.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
                     tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {taskId}: {e}"));

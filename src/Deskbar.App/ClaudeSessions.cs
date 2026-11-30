@@ -604,7 +604,7 @@ public sealed partial class ClaudeSessions : IDisposable
         // a recurring run is dropped quietly instead (HeldStartDropped), so RecurringRunner does not ask its start-failed
         // question about a run that only waits for him. His own click (uncapped) goes on: it is his act.
         if (capped && HeldByYou(task.Id))
-            return HeldStartDropped(reason, $"The task is held by you, so it does not start now. Start it with `task start {task.Id.ToString()[..8]} --anyway`, or comment on it.");
+            return HeldStartDropped(reason, ReserveStop.HeldStartRefusal(task.Id));
         // HIS CLICK TAKES A WAITING START'S PLACE (task baf83d68, item 8): with waiting starts now outliving a restart, his
         // own start on a task whose start waits would otherwise put a second session on it once the queue let the first
         // go. The waiting one leaves the queue and its line goes, and its caller, if any is still listening, hears how his
@@ -636,8 +636,9 @@ public sealed partial class ClaudeSessions : IDisposable
     // A START THAT GOES TAKES BACK DESKBAR'S WAITING LINES (task baf83d68, review of PR 2). Every start, however it went
     // (a slot was free, ReleaseStarts, his click, Start anyway), takes a "Waits to start" line back, read from the board
     // as it is now: a line left over from before a restart would otherwise make RequeueStart queue a second start of a
-    // task that already has its session. His own start (user-start) takes his hold back too: starting the task is the
-    // "start it again" the hold's line asks for. Capped starts never reach a held task (Start refuses them).
+    // task that already has its session. His own start (user-start) takes his hold back too: starting the task is what
+    // the hold's line asks for. Capped starts never reach a held task (Start refuses them, and the pipe's plain
+    // `task start` refuses before it gets here, RemoteControl.TaskStart).
     IObservable<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model, WakeReason reason) =>
         Observable.Defer(() =>
             {
