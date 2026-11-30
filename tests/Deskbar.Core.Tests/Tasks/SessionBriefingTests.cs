@@ -92,6 +92,8 @@ public sealed class SessionBriefingTests
         Assert.Contains("waiting for CI", text);
         Assert.Contains($"task status-line - --session {Sid}", text);
         Assert.Contains($"task ask - --session {Sid}", text);
+        // The page shows the session's reply and its ask in one column, so the reply must not say the ask again.
+        Assert.Contains("do not repeat it in your reply. Once they have done it", text);
         Assert.Contains($"task done --session {Sid}", text);
         Assert.DoesNotContain("task join <id>", text);
     }

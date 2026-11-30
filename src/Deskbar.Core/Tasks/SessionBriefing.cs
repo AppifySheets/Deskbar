@@ -806,7 +806,12 @@ public static class SessionBriefing
         // ONE ORDER FOR DONE (task 59d0aac1). The ask's follow-up used to end "(the pull request is merged), run task
         // answered, then task done", a third place saying merged means done. It now stops at `answered`: what comes after
         // a merge is the one ordered rule below, and a deploy a person has to make is named here as an ask like a merge.
-        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request to merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer it on the task, never in your terminal. Then end your turn: build nothing it decides. Once they have done it, run {Shim} task answered --session {sessionId})",
+        // THE ASK IS NOT SAID AGAIN IN THE REPLY. The task's page draws the session's own messages and the thread's comments
+        // in one column (ClaudeChatStream) and compares no text between them, so a session that closed its turn with a full
+        // report and then asked showed the owner the same instructions twice, in two bubbles with slightly different words
+        // (written one after the other, not copied). The line for a comment already says this about answers
+        // (AnswerInReply); this is its twin for an ask.
+        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request to merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer it on the task, never in your terminal. Then end your turn: build nothing it decides, do not repeat it in your reply. Once they have done it, run {Shim} task answered --session {sessionId})",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
@@ -880,9 +885,9 @@ public static class SessionBriefing
         // right before the merge (iam.ge's CLAUDE.md since 2026-11-08), and this line contradicted them with nothing to
         // say which wins. It now ends by saying: the repository's CLAUDE.md, where a session already looks for its rules.
         "While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base without being asked: watch the base until it is merged or closed, and as soon as the base moves or it conflicts, rebase it onto the latest base, resolve any conflict and push it straight away with --force-with-lease. A quick build may come before the push, a test run never does: let CI run the tests on what you pushed, and run them locally only when CI fails. If the base moves again while CI runs, rebase and push again at once. Where the repository's CLAUDE.md says otherwise (no CI, rebasing only before the merge), it wins.",
-        $"  {Shim} task answered --session {sessionId}   (when the user's reply or you settle your question; run it straight away; it also settles, that is folds away, your comments written since you asked)",
+        $"  {Shim} task answered --session {sessionId}   (when the user's reply or you settle your question; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
-        "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once it is resolved.",
+        "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
@@ -900,7 +905,7 @@ public static class SessionBriefing
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
         // test runs, searches and rebases go to a subagent on a cheaper model, and only the outcome comes back. No
         // model is named, because which ones a person has depends on their plan.
-        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, and take back only the outcome. Keep the design, decisions and the code that needs judgement for yourself.",
+        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, and take back the outcome. Keep the design, decisions and the code that needs judgement for yourself.",
         // Petre: "can we also add a review step at the end by a smarter model?". A review reads the diff, not the
         // session, so it costs a fraction of the work it checks. It finds faults in the change; it does not rescue
         // a wrong approach, which is why a plan gets the same look before the code is written.
