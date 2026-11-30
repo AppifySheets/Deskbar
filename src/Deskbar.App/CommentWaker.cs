@@ -243,17 +243,45 @@ sealed class CommentWaker : IDisposable
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
             .Merge(retries).Merge(released)
             .Where(_ => enabled())
-            .Select(delivery => live.Take(1).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
+            .Select(delivery => AtHome(live.Take(1), delivery).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
                 // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is traced,
-                // and the comments after it still go.
+                // and the comments after it still go. With the top of its stack (task 80d999cf), so the next fault names
+                // where it happened rather than only what it was.
                 .Catch((Exception e) =>
                 {
-                    trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} was not delivered: {e.Message}");
+                    trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} was not delivered: {e.Message} at {TopOf(e)}");
                     return Observable.Empty<System.Reactive.Unit>();
                 }))
             .Concat()
             .Subscribe(_ => { }, error => trace?.Invoke($"comment waker: stopped by {error.Message}"));
     }
+
+    // EVERY DELIVERY RUNS ON THE THREAD THE WAKER WAS BUILT ON, Deskbar's UI thread (task 80d999cf). Deliver touches the
+    // task board, whose changes redraw WPF, so it must run there. Each delivery normally does: the sources emit on the UI
+    // thread and Deliver's awaits come back to the dispatcher. But Concat starts the next delivery on whatever thread the
+    // previous one finished on, and `live` replays its last list at once on the subscribing thread. So one delivery that
+    // finished off the UI thread put every delivery queued behind it there too. Measured 2026-11-30 at 15:04:36: right
+    // after a reevaluate request resumed session 2280b891, the manager's six queued comments each failed with "The calling
+    // thread must be STA" and were lost (7bd78518, 1009ec15, 643193f1 among them). Which await let go of the dispatcher
+    // was not caught by the trace; the move back below makes it harmless, and its trace line names the thread it found.
+    //
+    // Nothing changes on the usual road: a delivery already on the home thread goes straight on, with no extra hop, and a
+    // waker built with no synchronization context (some tests) has nowhere to move back to.
+    readonly SynchronizationContext? home = SynchronizationContext.Current;
+    readonly int homeThread = Environment.CurrentManagedThreadId;
+
+    IObservable<T> AtHome<T>(IObservable<T> source, Delivery delivery) =>
+        Observable.Defer(() =>
+        {
+            if (home is null || Environment.CurrentManagedThreadId == homeThread) return source;
+            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} came up on thread {Environment.CurrentManagedThreadId}, "
+                + "not the UI thread, so it is moved back there");
+            return source.ObserveOn(home);
+        });
+
+    // The top three frames of an exception's stack, for the trace's line on a failed delivery.
+    static string TopOf(Exception e) =>
+        string.Join(" < ", (e.StackTrace ?? "").Split('\n').Select(frame => frame.Trim()).Where(frame => frame.Length > 0).Take(3));
 
     // What goes to a task's session: its task, what it is (for the trace) and its words, made from the task as it stands
     // when it is delivered.
