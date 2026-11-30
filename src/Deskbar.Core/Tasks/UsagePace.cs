@@ -206,9 +206,12 @@ public static class UsagePace
     /// reserve stop (ReserveStop, task 543e147b) would miss the very burst it exists for (found by the usage watch's
     /// session). The bar still says "held" with the alarm's reason; this only asks the reserve's question. Pacing turned
     /// off does not turn the reserve off either: Petre, "i want 85 to hold either way".
+    /// The admitted reloads not yet on the meter (Reloading, pacing step 4) are left out as well: they are an estimate,
+    /// high by design (ReloadSpread's header), and the stop would end running turns on it, the just-resumed session's
+    /// included, throwing away the reload already paid for. They hold back the next admissions through the pace only.
     /// </summary>
     public static Maybe<PaceDecision> Reserve(PaceInput input) =>
-        Target(input with { Hold = Maybe<string>.None, Settings = input.Settings with { On = true } })
+        Target(input with { Hold = Maybe<string>.None, Reloading = 0, Settings = input.Settings with { On = true } })
             is { Mode: PaceMode.Reserve or PaceMode.WeekReserve } inside
             ? Maybe.From(inside)
             : Maybe<PaceDecision>.None;

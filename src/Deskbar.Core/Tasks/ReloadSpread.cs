@@ -22,9 +22,9 @@ namespace Deskbar.Core.Tasks;
 // with the write price the session's model's input price times 1.25 (5-minute cache) or 2 (1-hour cache), as ClaudePrices
 // prices them, and k the reckoning's dollars a point (ReckoningRate). A warm wake reads its cache, and the reckoning
 // counts no cache reads (the meter barely moves on them, UsageReckoning's header), so a warm wake costs 0 points here.
-// A session the reckoning has not seen (no call in its look-back, about six hours) is certainly cold, but its size is
-// unknown: it is priced as ResumeCompaction.BigPrompt on Opus 5.5 at the hour's write price, about one point, and it sorts
-// after every session whose size is known.
+// A session with no known last call (ClaudeSessions remembers each one the reckonings listed for two days) is certainly
+// cold, but its size is unknown: it is priced as ResumeCompaction.BigPrompt on Opus 5.5 at the hour's write price, about
+// one point, and it sorts after every session whose size is known.
 //
 // What it leaves out, on purpose. A big cold session is compacted before its resume (ResumeCompaction, task c14566d4),
 // so its real cost is a Sonnet read of the conversation plus a small reload, often under half the estimate; the
@@ -39,9 +39,14 @@ namespace Deskbar.Core.Tasks;
 //
 // THE COUNT AGAINST `left` (Unread). An admitted reload is spent before any reading or reckoning can show it, so a burst
 // could outrun the meter: the pace would keep admitting on a `used` that is minutes behind. So each admitted reload's
-// points come off the pace's `left` (PaceInput.Reloading) at once, until the reckoning has seen a call of that session
-// after its admission (then the reckoning's `used` holds the real cost and counting the estimate as well would count it
-// twice), or until Span has passed (a resume that failed and never called).
+// points come off the pace's `left` (PaceInput.Reloading) at once, until the reckoning has seen a call of that TASK'S
+// sessions after its admission (then the reckoning's `used` holds the real cost and counting the estimate as well would
+// count it twice), or until Span has passed (a resume that failed and never called). The task's, not only the resumed
+// session's: about half of `claude --bg --resume` calls bring the conversation back under a NEW session id (81 of 158
+// measured on 2026-11-28, ClaudeSessions.NoteCopy), and the reload's calls land in that copy's transcript, which the
+// poll claims for the same task. Keyed on the one id, such a reload would count twice for the whole Span (review of the
+// branch). The reserve stop does not see this count (UsagePace.Reserve): an estimate, high by design, must not end
+// running turns; it only holds back the next admissions.
 //
 // THE QUEUE ORDER uses the same estimate (SessionKeeper.QueueOrder): a start before a resume, a warm session before a cold
 // one, a small context before a big one, all after the status and importance and before the most-recently-updated
@@ -69,8 +74,8 @@ public sealed record ReloadCost(bool IsStart, bool Cold, long? Prompt, double Po
     string Size => Prompt is { } tokens ? string.Create(CultureInfo.InvariantCulture, $"{tokens / 1000:0}K tokens") : "size unknown";
 }
 
-/// <summary>A cold reload Deskbar let go: whose, when, and its estimated cost in points.</summary>
-public sealed record AdmittedReload(string SessionId, DateTimeOffset At, double Points);
+/// <summary>A cold reload Deskbar let go: whose session, for which task, when, and its estimated cost in points.</summary>
+public sealed record AdmittedReload(string SessionId, Guid TaskId, DateTimeOffset At, double Points);
 
 public static class ReloadSpread
 {
@@ -140,11 +145,14 @@ public static class ReloadSpread
 
     /// <summary>
     /// Points of the admitted reloads that no reckoning has seen yet (see the header): each counts until the reckoning
-    /// shows a call of its session after its admission, or until <see cref="Span"/> has passed.
+    /// shows a call after its admission from its session or any other of its task's (<paramref name="sessionsOf"/>, a
+    /// copy the resume started included), or until <see cref="Span"/> has passed.
     /// </summary>
-    public static double Unread(IEnumerable<AdmittedReload> admitted, IReadOnlyDictionary<string, SessionLastCall> seen, DateTimeOffset now) =>
+    public static double Unread(IEnumerable<AdmittedReload> admitted, IReadOnlyDictionary<string, SessionLastCall> seen,
+        Func<Guid, IEnumerable<string>> sessionsOf, DateTimeOffset now) =>
         Recent(admitted, now)
-            .Where(reload => !(seen.TryGetValue(reload.SessionId, out var last) && last.At > reload.At))
+            .Where(reload => !sessionsOf(reload.TaskId).Append(reload.SessionId)
+                .Any(id => seen.TryGetValue(id, out var last) && last.At > reload.At))
             .Sum(reload => reload.Points);
 
     /// <summary>

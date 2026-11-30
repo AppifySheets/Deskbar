@@ -792,9 +792,11 @@ public sealed partial class ClaudeSessions : IDisposable
     void NoteQueuedResumes()
     {
         var queued = queue.Select(resume => resume.TaskId).ToHashSet();
-        // Pacing step 4: with a free slot, what holds the queue can be the reload spread (ClaudeSessions.Reloads.cs).
-        var spread = AtCap() ? Maybe<string>.None : SpreadReason();
-        var line = ResumeQueuedLine + spread.GetValueOrDefault(HeldBecause("runs"));
+        // Pacing step 4: with a free slot, what holds the queue can be the reload spread (ClaudeSessions.Reloads.cs); its
+        // line goes on the queued cold resumes' tasks only, since a warm one is never held by it.
+        var spread = AtCap() ? Maybe<(string Reason, IReadOnlySet<Guid> Tasks)>.None : SpreadReason();
+        var line = ResumeQueuedLine + spread.Map(held => held.Reason).GetValueOrDefault(HeldBecause("runs"));
+        var lined = spread.Map(held => held.Tasks).GetValueOrDefault(queued);
         tasks.Board.Tasks
             // Open tasks only: a closed task's line cannot be set (TaskService refuses it), and trying again on every poll
             // wrote "status line not cleared ... The task is closed." into the trace 74 times in twenty minutes (task
@@ -820,7 +822,7 @@ public sealed partial class ClaudeSessions : IDisposable
         }
         if (queue.IsEmpty || (!AtCap() && spread.HasNoValue)) return;
         tasks.Board.Tasks
-            .Where(task => queued.Contains(task.Id) && task.IsOpen && task.StatusLine != line
+            .Where(task => lined.Contains(task.Id) && task.IsOpen && task.StatusLine != line
                 && (task.StatusLine.Length == 0 || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
             .ToList()
             .ForEach(task => tasks.SetStatusLine(task.Id, line)
@@ -2528,7 +2530,7 @@ public sealed partial class ClaudeSessions : IDisposable
         ledger = ledger.Record(session.Id, at);
         lastIssued = at;
         // Pacing step 4: a cold reload counts in the spread and against the pace's `left` from its issue.
-        Admit(session.Id, at);
+        Admit(session.Id, resume.TaskId, at);
         inFlight = session.Id;
         Woke(session.Id);
         // The canary's clock starts at its ISSUE, not at the poll that chose it (A3, the field `canary`).
