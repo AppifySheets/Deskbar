@@ -1587,6 +1587,7 @@ public sealed partial class ClaudeSessions : IDisposable
             // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
             // Task a7604100: nor is one the keeper still owes a wake after the limit (KeeperOwedSessions).
             // Task 543e147b: nor is one stopped at the usage reserve, which waits for its carry-on.
+            // Task 5c939199: and a task of any of these three already handed back to the user goes back to Claude to wait its turn.
             LimitHeldSessions().Union(KeeperOwedSessions(listed)).Union(ReserveStoppedSessions()).ToHashSet(),
             // C3: at the cap no stalled ask is sent, since its session could not get a slot to answer. Under the usage pace
             // that can last hours, so a quiet task goes straight back to Petre instead (usage pacing step 3, section 4).

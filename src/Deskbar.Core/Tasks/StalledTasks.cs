@@ -27,6 +27,8 @@ namespace Deskbar.Core.Tasks;
 //   * asked, and nothing on the task has changed since (no status line, comment, ask or done; LastWord), no session
 //     working on it, and Answer has passed since the ask: handed back (TaskBoard.HandBack).
 //   * handed back, still Petre's, and working again: taken back (TaskBoard.TakeBack).
+//   * handed back, still Petre's, and its latest session held (limitHeld: the keeper owes it a resume, or it waits for
+//     the usage limit or the reserve): taken back too, to wait its turn (task 5c939199, below).
 // Everything else is left alone, and a step that changes nothing returns the SAME board, so the caller saves nothing.
 //
 // ASK THE SESSION BEFORE HANDING BACK (task 8710ac09). Petre, 2026-11-26: "i think what it should do is notify the session
@@ -40,6 +42,18 @@ namespace Deskbar.Core.Tasks;
 // waiting on Petre. Waking up and stopping without a word is not an answer: busy after the ask holds the hand-back off
 // while it lasts, and does not cancel it. A session that cannot be reached at all is handed back at once
 // (TaskService.NudgeUndelivered).
+//
+// A WENT-QUIET TASK WHOSE SESSION WAITS ITS TURN IS CLAUDE'S AGAIN (task 5c939199, 2026-11-30). Every claude process was
+// killed at 23:15 the night before; after two Deskbar restarts in the morning, 19 of the 24 tasks under "Went quiet" had
+// no live session, and the keeper had every one of them queued to resume while the usage pace let one session run. Petre:
+// "they probably went quiet because their sessions were killed", "deskbar can attach a session to a went quiet session
+// when it's the turn of that session", "so that not all tasks have sessions attached". The keeper already resumes a
+// handed-back task's session in its turn (SessionKeeper.Plan does not look at the assignee), and the rule above takes the
+// task back once that session works. What was wrong is where the task waited meanwhile: with Petre, under Went quiet, as
+// if he had to do something. So a handed-back task whose latest session is held (limitHeld, which the app fills with the
+// sessions the keeper owes a resume as well as those waiting for the usage limit or the reserve) is taken back at once:
+// it is Claude's, it sits under Claude's "Waiting for a slot", and the keeper resumes it in turn. Only the turn decides,
+// so no session is resumed sooner than before. If it goes quiet again after its resume, it is asked as any task is.
 //
 // THIS IS A PURE FUNCTION: the clocks (LastBusy, Nudged, Heard) come in, "now" comes in, the next clocks go out.
 // TaskService keeps them in memory between polls; nothing about them is written to disk, because UpdatedAt already stands
@@ -82,6 +96,7 @@ public static class StalledTasks
     /// is dropped, and its quiet clock is held at now, so it gets a fresh StalledTasks.After once the limit lifts and the
     /// keeper has woken it. Measured on 2026-11-28: the ask went to limit-stopped sessions every 15 minutes all through
     /// the limit, each refused resume wrote two lines on the task, and those lines restarted the clock for the next ask.
+    /// Such a task already handed back to Petre is taken back to wait its turn (task 5c939199, StalledStep.WaitsItsTurn).
     /// </param>
     /// <param name="holdAsks">
     /// The cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). No ask is sent and,
@@ -157,11 +172,19 @@ public static class StalledTasks
         var takeBack = watched
             .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
+        // A HANDED-BACK TASK WHOSE SESSION WAITS ITS TURN GOES BACK TO CLAUDE (task 5c939199, see the header). Its latest
+        // session is held (limitHeld: the keeper owes it a resume, or it waits for the usage limit or the reserve's
+        // carry-on), so it is not waiting on Petre: it is Claude's work that the keeper resumes when its turn comes, and it
+        // shows under "Waiting for a slot" instead of "Went quiet". Not one taken back above already (working again).
+        var waitsItsTurn = watched
+            .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && waitingForLimit.Contains(t.Id) && !settled.Contains(t.Id))
+            .Select(t => t.Id).ToArray();
         // The asks after this poll: those still waiting, less the tasks handed back now, plus the asks made now.
         var nextNudged = standing.RemoveRange(handBack).SetItems(nudge.Select(id => KeyValuePair.Create(id, now)));
 
-        var next = takeBack.Aggregate(handBack.Aggregate(board, (b, id) => b.HandBack(id, now)), (b, id) => b.TakeBack(id, now));
-        return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged);
+        var next = takeBack.Concat(waitsItsTurn)
+            .Aggregate(handBack.Aggregate(board, (b, id) => b.HandBack(id, now)), (b, id) => b.TakeBack(id, now));
+        return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged) { WaitsItsTurn = waitsItsTurn };
     }
 }
 
@@ -172,4 +195,11 @@ public static class StalledTasks
 /// </summary>
 public sealed record StalledStep(TaskBoard Board, ImmutableDictionary<Guid, DateTimeOffset> LastBusy,
     IReadOnlyList<Guid> HandedBack, IReadOnlyList<Guid> TakenBack, IReadOnlyList<Guid> Nudge,
-    ImmutableDictionary<Guid, DateTimeOffset> Nudged);
+    ImmutableDictionary<Guid, DateTimeOffset> Nudged)
+{
+    /// <summary>
+    /// The handed-back tasks given back to Claude because their session waits its turn (task 5c939199): the keeper owes it
+    /// a resume, or it waits for the usage limit or the reserve. Apart from <see cref="TakenBack"/> for the trace only.
+    /// </summary>
+    public IReadOnlyList<Guid> WaitsItsTurn { get; init; } = [];
+}
