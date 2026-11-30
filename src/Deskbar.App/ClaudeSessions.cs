@@ -679,6 +679,21 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToList()
             .ForEach(task => tasks.SetStatusLine(task.Id, "")
                 .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
+        // A WAITING START'S LINE FOLLOWS THE REASON TOO (task baf83d68, item 5). Start writes "Waits to start: " and the
+        // reason once, when it queues; since the reason names what holds it and how many run ("pace 1 of 6, 3 running",
+        // UsagePace.QueuedReason), a line written once would go stale for hours. So every poll each waiting start's line
+        // is written again when its words changed, as the resumes' below are. Only a line that is still Start's own.
+        if (!pendingStarts.IsEmpty)
+        {
+            var waiting = pendingStarts.Select(pending => pending.TaskId).ToHashSet();
+            var startLine = StartQueuedLine + HeldBecause("starts");
+            tasks.Board.Tasks
+                .Where(task => waiting.Contains(task.Id) && task.IsOpen && task.StatusLine != startLine
+                    && task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal))
+                .ToList()
+                .ForEach(task => tasks.SetStatusLine(task.Id, startLine)
+                    .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}")));
+        }
         if (queue.IsEmpty || !AtCap()) return;
         tasks.Board.Tasks
             .Where(task => queued.Contains(task.Id) && task.IsOpen && task.StatusLine != line
@@ -1691,12 +1706,29 @@ public sealed partial class ClaudeSessions : IDisposable
         // Whether the keeper will wake this task's latest session once the limit is behind it (see above).
         bool KeeperWillWake(TaskItem task, TaskSession latest) =>
             background.Contains(latest.Id) || !task.Sessions.Any(session => listedIds.Contains(session.Id));
+        // THE SAME RACE WITHOUT A LIMIT (task baf83d68, 2026-11-30). Deskbar was off from 02:29 to 09:54. At 09:54:51,
+        // seventeen seconds into the new run, the stalled rule found cfdf98dd, aa019e57 and 966be91e quiet for seven hours,
+        // their sessions ended and none of them listed, and since the pace held the slots it handed all three straight
+        // back to Petre ("not sent, no free slot, so the task goes to you"), under "Went quiet". Their last turns ended on
+        // the pace, not on a limit, so the rule above did not cover them, and the keeper had not queued their resumes yet
+        // because a fresh watch gives every missing session SessionKeeper.Settle first (Ruling 18). Two minutes later the
+        // keeper did queue them, but the tasks already sat with Petre. So a session the keeper will wake that no process
+        // runs (missing from the list, or listed without a pid, as Claude Code goes on listing an ended background session,
+        // ClaudeAgent.HasProcess) is also owed while it is inside Settle: since watching began for one listed or never
+        // listed (AbsentSince answers watchingSince), since it went missing for one that left the list. Once Settle is over
+        // the keeper has queued it (Queued above), issued it (AnsweredWithinGrace), or given it up, and then the stalled
+        // rule decides as before. A session a process runs is not owed anything: the keeper leaves it alone.
+        bool KeeperStillSettling(TaskItem task, TaskSession latest) =>
+            !listed.Any(agent => agent.SessionId == latest.Id && agent.HasProcess)
+            && KeeperWillWake(task, latest)
+            && scheduler.Now - AbsentSince(latest.Id) < SessionKeeper.Settle;
         return tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen)
             .Select(task => (Task: task, Latest: LatestSession(task)))
             .Where(pair => pair.Latest.HasValue)
             .Where(pair => Queued(pair.Latest.Value.Id) || AnsweredWithinGrace(pair.Latest.Value.Id)
-                || (resuming && KeeperWillWake(pair.Task, pair.Latest.Value) && LimitError(pair.Latest.Value).HasValue))
+                || (resuming && KeeperWillWake(pair.Task, pair.Latest.Value) && LimitError(pair.Latest.Value).HasValue)
+                || (resuming && KeeperStillSettling(pair.Task, pair.Latest.Value)))
             .Select(pair => pair.Latest.Value.Id)
             .ToHashSet();
     }

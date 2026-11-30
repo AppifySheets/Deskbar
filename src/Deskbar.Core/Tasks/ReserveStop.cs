@@ -15,8 +15,9 @@ namespace Deskbar.Core.Tasks;
 //     stop`, its conversation kept. The session is left ended (not resumed idle, as the Stop button does), so keep-warm can
 //     keep its cache warm while it waits and nothing of its own wakes it. Its task says so in its status line (Line) and
 //     its thread, and the keeper leaves it alone while the line stands.
-//   * PETRE'S OWN WORK keeps the reserve, as the pace design promised: a session whose latest recorded wake inside the
-//     current five-hour window was his own (OwnReasons: his comment, click, Reevaluate) is left running, and so is any
+//   * PETRE'S OWN WORK keeps the reserve, as the pace design promised: a session whose latest recorded wake was his own
+//     (OwnReasons: his comment, click, Reevaluate) AND CAME AFTER THE WINDOW ENTERED THE RESERVE is left running (see
+//     ONLY WHAT HE WAKES INSIDE THE RESERVE below), and so is any
 //     interactive session (a VS Code panel or a terminal he types in), which Deskbar cannot stop anyway, and a background
 //     one with a Deskbar terminal attached (he may be typing in it, and a typed prompt leaves no wake in the ledger). The
 //     usage investigator's turns are exempt too (Exempt): it runs exactly when usage spikes, on purpose. The manager is
@@ -41,6 +42,17 @@ namespace Deskbar.Core.Tasks;
 // WHY TURNS, NOT SESSIONS. An idle session costs nothing, so it is left as it is, and only sessions busy in a turn are
 // stopped. A session that a Monitor or a background job of its own wakes during the reserve is caught on the next poll,
 // since that turn has no wake of Petre's behind it.
+//
+// ONLY WHAT HE WAKES INSIDE THE RESERVE (Deskbar task baf83d68, Petre's pick "1a" on 2026-11-30). The first version
+// exempted every session whose latest wake was his own anywhere in the five-hour window. On 2026-11-29 between 22:53 and
+// 23:12 he answered a run of tasks waiting on him; each answer woke a large build, the window crossed 85% at about 23:11,
+// and the reserve stop never fired once (no "stopping its turn" line in the whole trace), because every busy session's
+// latest wake was one of those answers. Twelve to thirteen sessions ran from 84% to 94% until he killed every claude
+// process by hand. Now an own wake counts only when it came after the window entered the reserve (`ownSince`, which
+// ClaudeSessions.ReserveStop.cs keeps as the moment this run of Deskbar first saw the reserve): what he starts or answers
+// while already past the line is a choice made knowing the cost, and runs; what he woke before is stopped when the line
+// is crossed, like Deskbar's own work, and told to carry on after the reset. A Deskbar terminal attached to the session
+// and the usage investigator still count as "now" (ExemptWakeAt), so neither is ever stopped.
 //
 // A PURE CLASS: the pace's verdict, the window and the candidates in, the steps out. ClaudeSessions.ReserveStop.cs takes
 // the steps on the UI thread.
@@ -108,38 +120,43 @@ public static class ReserveStop
     /// <summary>
     /// When the session's LATEST recorded wake happened, if that wake was an exempt one; none when its latest wake was
     /// Deskbar's own work, or it has none. Only the latest counts: Petre's start at 14:00 does not cover a watch nudge's
-    /// turn at 16:30 (review of the branch).
+    /// turn at 16:30 (review of the branch). The usage investigator's wake answers <paramref name="now"/>: it is started
+    /// on purpose when usage spikes, usually just before the reserve, and must never be stopped by it (task baf83d68
+    /// moved the cut-off from the window's start to the reserve's, which would otherwise catch it).
     /// </summary>
-    public static Maybe<DateTimeOffset> ExemptWakeAt(IEnumerable<WakeEntry> entries, string sessionId) =>
+    public static Maybe<DateTimeOffset> ExemptWakeAt(IEnumerable<WakeEntry> entries, string sessionId, DateTimeOffset now) =>
         entries.Where(entry => entry.SessionId == sessionId)
             .OrderByDescending(entry => entry.At)
             .TryFirst()
             .Where(entry => Exempt.Contains(entry.Reason))
-            .Map(entry => entry.At);
+            .Map(entry => entry.Reason == WakeReason.UsageInvestigation ? now : entry.At);
 
     /// <summary>
     /// The steps for this poll.
     /// </summary>
     /// <param name="inReserve">Whether the pace is inside a reserve now (PaceMode.Reserve or WeekReserve).</param>
     /// <param name="mayResume">Whether Deskbar's own work may go at all now (the pace is above 0); carry-ons wait otherwise.</param>
-    /// <param name="windowStart">When the current five-hour window began: an own wake before it no longer counts.</param>
+    /// <param name="ownSince">
+    /// When the window entered the reserve (see ONLY WHAT HE WAKES INSIDE THE RESERVE): an own wake before it no longer
+    /// exempts a session from the stop. Outside the reserve nothing is stopped, so its value does not matter then.
+    /// </param>
     /// <param name="candidates">The latest session of every open Claude task.</param>
     /// <param name="busy">Sessions a stop or a carry-on is in flight for; nothing more is done to them this poll.</param>
-    public static IReadOnlyList<ReserveStep> Plan(bool inReserve, bool mayResume, DateTimeOffset windowStart,
+    public static IReadOnlyList<ReserveStep> Plan(bool inReserve, bool mayResume, DateTimeOffset ownSince,
         IEnumerable<ReserveCandidate> candidates, IReadOnlySet<string> busy) =>
         candidates
             .Where(c => !busy.Contains(c.SessionId))
-            .Select(c => Step(inReserve, mayResume, windowStart, c))
+            .Select(c => Step(inReserve, mayResume, ownSince, c))
             .Where(step => step.HasValue)
             .Select(step => step.Value)
             .ToList();
 
-    static Maybe<ReserveStep> Step(bool inReserve, bool mayResume, DateTimeOffset windowStart, ReserveCandidate c)
+    static Maybe<ReserveStep> Step(bool inReserve, bool mayResume, DateTimeOffset ownSince, ReserveCandidate c)
     {
         var stopped = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
-        var own = c.OwnWakeAt.Map(at => at >= windowStart).GetValueOrDefault(false);
-        // Working in the reserve without a wake of Petre's behind it: stopped (again, if something woke it after a stop).
+        var own = c.OwnWakeAt.Map(at => at >= ownSince).GetValueOrDefault(false);
+        // Working in the reserve without a wake of Petre's made inside it: stopped (again, if something woke it after a stop).
         if (inReserve && c.Background && c.InTurn && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);
         // Working again (Petre's comment, or the carry-on arrived), or the carry-on is seen delivered: the line is done.
         if ((stopped || told) && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);

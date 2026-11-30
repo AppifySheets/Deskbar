@@ -9,7 +9,9 @@ namespace Deskbar.Core.Tests.Tasks;
 // is over and Deskbar's own work may go, an idle stopped session is told to carry on.
 public sealed class ReserveStopTests
 {
+    // The moment the window entered the reserve (the Plan's ownSince); it began 14:10 UTC in the fixtures' story.
     static readonly DateTimeOffset WindowStart = new(2026, 11, 29, 14, 10, 0, TimeSpan.Zero);
+    static readonly DateTimeOffset Now = WindowStart.AddHours(4).AddMinutes(30);
     static readonly Guid TaskA = Guid.Parse("543e147b-c1da-48f3-a9b2-a3007d934051");
     static readonly IReadOnlySet<string> None = ImmutableHashSet<string>.Empty;
     const string Marked = ReserveStop.Line + "Sun 19:10";
@@ -30,14 +32,16 @@ public sealed class ReserveStopTests
     public void Nothing_is_stopped_outside_the_reserve() =>
         Assert.Empty(Plan(Candidate(), inReserve: false, mayResume: true));
 
-    // Petre's own work keeps the reserve: his comment woke it inside this window.
+    // Petre's own work keeps the reserve: his comment woke it after the window entered the reserve.
     [Fact]
-    public void A_session_Petre_woke_in_this_window_keeps_running() =>
+    public void A_session_Petre_woke_inside_the_reserve_keeps_running() =>
         Assert.Empty(Plan(Candidate(ownWakeAt: WindowStart.AddHours(4))));
 
-    // A wake of his from an earlier window no longer covers what the session does now (a Monitor woke it, say).
+    // Task baf83d68, Petre's "1a": a wake of his from before the window entered the reserve no longer covers the session.
+    // On 2026-11-29 his answers between 22:53 and 23:12 woke a dozen builds, the window crossed 85% at 23:11, and none
+    // was stopped because each one's latest wake was his. Now they are; what he wakes once past the line still runs.
     [Fact]
-    public void An_own_wake_before_the_window_does_not_count() =>
+    public void An_own_wake_before_the_reserve_began_does_not_count() =>
         Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], Plan(Candidate(ownWakeAt: WindowStart.AddMinutes(-1))));
 
     // Deskbar cannot stop a session typed in a VS Code panel or a terminal, and it is Petre's anyway.
@@ -127,21 +131,22 @@ public sealed class ReserveStopTests
     // Only the LATEST wake counts: Petre's start does not cover a later watch nudge's turn (review of the branch).
     [Fact]
     public void A_later_automatic_wake_takes_the_exemption_away() =>
-        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserStart), Wake(150, WakeReason.WatchNudge)], "s1").HasNoValue);
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserStart), Wake(150, WakeReason.WatchNudge)], "s1", Now).HasNoValue);
 
     [Fact]
     public void A_latest_own_wake_exempts_the_session() =>
         Assert.Equal(WindowStart.AddMinutes(150),
-            ReserveStop.ExemptWakeAt([Wake(10, WakeReason.WatchNudge), Wake(150, WakeReason.UserComment), Wake(200, WakeReason.Parked, "s2")], "s1").Value);
+            ReserveStop.ExemptWakeAt([Wake(10, WakeReason.WatchNudge), Wake(150, WakeReason.UserComment), Wake(200, WakeReason.Parked, "s2")], "s1", Now).Value);
 
-    // The usage investigator runs exactly when usage spikes, on purpose.
+    // The usage investigator runs exactly when usage spikes, on purpose: its wake counts as now, so a reserve that began
+    // after it was started (task baf83d68's "1a") still leaves it running.
     [Fact]
     public void The_usage_investigator_is_exempt() =>
-        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UsageInvestigation)], "s1").HasValue);
+        Assert.Equal(Now, ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UsageInvestigation)], "s1", Now).Value);
 
     [Fact]
     public void A_session_with_no_wake_is_not_exempt() =>
-        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserComment, "s2")], "s1").HasNoValue);
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserComment, "s2")], "s1", Now).HasNoValue);
 
     // A reading that dips just under the line must not give stop, carry-on, stop again.
     [Theory]

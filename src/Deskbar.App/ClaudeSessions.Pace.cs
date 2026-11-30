@@ -73,11 +73,23 @@ public sealed partial class ClaudeSessions
     public int FreeSlotsForMessages() => Math.Max(0, FreeSlots() - queue.Count() - pendingStarts.Count());
 
     // The words after "Waits to start: " or "Waits to resume: ", and in the cap's trace: the pace's when it, not the
-    // setting, holds the work (section 7), else the plain cap's as before.
+    // setting, holds the work (section 7), naming what holds it and until when (UsagePace.QueuedReason, task baf83d68),
+    // else the plain cap's as before.
     string HeldBecause(string verb) =>
         CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
-            ? UsagePace.QueuedReason
+            ? UsagePace.QueuedReason(decision, Running(), HeldUntil(decision.Mode), TimeZoneInfo.Local)
             : $"{Cap} task sessions are running, the most Deskbar {verb} at once";
+
+    // When what holds the work ends, for HeldBecause: the usage watch's hold its EndsAt (renewed by a new trip, so it can
+    // move later), the reserve the five-hour window's reset, the week reserve the week's. None for the pace's own sum,
+    // which has no end time, and when the reading lacks the window.
+    Maybe<DateTimeOffset> HeldUntil(PaceMode mode) => mode switch
+    {
+        PaceMode.Held => LiveHold(scheduler.Now).Map(hold => hold.EndsAt),
+        PaceMode.Reserve when manager.State.Usage?.FiveHour is { } five => Maybe.From(five.ResetsAt),
+        PaceMode.WeekReserve when manager.State.Usage?.SevenDay is { } week => Maybe.From(week.ResetsAt),
+        _ => Maybe<DateTimeOffset>.None,
+    };
 
     // `task go` and `task open-session` sent through the pipe (a session's or the manager's call, WakeReason.PipeGo) go
     // through the pace like the keeper's resumes (section 4): with no free slot the session is not resumed, since a

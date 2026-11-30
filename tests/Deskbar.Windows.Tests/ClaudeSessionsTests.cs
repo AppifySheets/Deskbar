@@ -1657,6 +1657,33 @@ public class ClaudeSessionsTests
         Assert.Equal(["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit: true)], resume.Arguments);
     }
 
+    // TASK baf83d68, 2026-11-30: the same race without a usage limit. Every claude process was killed at 23:15 the night
+    // before, Deskbar was off from 02:29 and came back at 09:54. Claude Code still listed the killed sessions, with no
+    // process; seventeen seconds into the run the stalled rule found their tasks quiet for seven hours and, the pace
+    // holding the slots, handed three of them to Petre under "Went quiet". Two minutes later the keeper queued their
+    // resumes, too late. A session the keeper will wake is owed that wake while its Settle runs: no ask, no hand-back.
+    [Fact]
+    public void A_killed_session_listed_without_a_process_when_Deskbar_starts_is_left_to_the_keeper_not_asked()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Running("killed mid-turn");
+        // Listed with no pid, as the daemon lists an ended background session, and cut off mid-turn by the kill.
+        rig.Cli.Listed[0] = rig.Cli.Listed[0] with { Process = false };
+        rig.WriteTranscript(sessionId, @"E:\repos\Work", cutOff: true);
+        rig.Run(TimeSpan.FromHours(7));
+        var asked = new List<Guid>();
+        using var asking = rig.Tasks.StalledNudges.Subscribe(asked.Add);
+        rig.Begin();
+
+        rig.RunTo(Settle - ClaudeSessions.Poll);
+        Assert.Empty(asked);
+        Assert.NotEqual(TaskStatus.WaitingOnYou, rig.Task(taskId).Status);
+
+        rig.RunTo(Settle + ClaudeSessions.Poll + SessionKeeper.Spacing + Seconds(1));
+        Assert.Empty(asked);
+        Assert.NotEmpty(rig.Cli.Resumes);
+    }
+
     // Review of task a7604100's branch: the hold above is only for a session the keeper WILL wake. A task whose older
     // session is still listed while its latest one stopped on the limit gets no step from the keeper (it skips any task
     // with a listed session), so holding it would keep it from ever being asked or handed back. It is asked as before.
