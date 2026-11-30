@@ -283,6 +283,17 @@ public class UsagePaceTests
         Assert.Equal("pacing is off, so the cap is the setting", climbed.Why);
     }
 
+    // A stale reading after a busy spell gives 1, not Busy's 0 kept for ever: with every session paused and nothing queued
+    // the meter reads nothing, so it would never become fresh (review of the branch).
+    [Fact]
+    public void A_stale_reading_after_a_busy_spell_gives_one_not_zero()
+    {
+        var busy = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(20, at: T0), busy: "busy"));
+        var after = UsagePace.Next(busy, Input(Read(20, at: T0), now: T0.AddMinutes(30)));
+
+        Assert.Equal(1, after.Pace);
+    }
+
     // Pacing off without a busy spell before still gives the setting at once.
     [Fact]
     public void Pacing_off_gives_the_setting_at_once_without_a_busy_spell() =>

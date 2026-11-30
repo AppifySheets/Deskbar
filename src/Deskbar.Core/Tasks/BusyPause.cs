@@ -46,9 +46,15 @@ namespace Deskbar.Core.Tasks;
 /// <param name="PauseDelivered">Whether the wake ledger shows that message landed (CommentWaker drops it when the turn ended first).</param>
 /// <param name="CarryOnSent">Whether this run of Deskbar handed it its carry-on (memory only).</param>
 /// <param name="CarryOnDelivered">Whether the wake ledger shows that carry-on delivered.</param>
+/// <param name="PauseTurn">
+/// Whether the session's latest recorded wake is the pause itself. A pause that lands after the turn's last tool call is
+/// folded into the inbox when the turn ends and starts a turn of its own (CommentInbox's mid-turn file); that turn is the
+/// session reading "wait", not the session working again, so it must not take the line back (review of the branch).
+/// </param>
+/// <param name="Done">Whether the task is Done: a session that finished its work during the spell is not waiting for anything.</param>
 public sealed record BusyCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
     Maybe<DateTimeOffset> OwnWakeAt, Maybe<DateTimeOffset> Told = default, bool PauseDelivered = false, bool CarryOnSent = false,
-    bool CarryOnDelivered = false);
+    bool CarryOnDelivered = false, bool PauseTurn = false, bool Done = false);
 
 /// <summary>What the soft pause does to one task this poll.</summary>
 public abstract record BusyStep(Guid TaskId, string SessionId)
@@ -110,15 +116,20 @@ public static class BusyPause
     {
         var marked = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
-        // Working again while marked: the carry-on arrived, Petre commented, or something of his woke it.
-        if ((marked || told) && c.InTurn) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
+        // A Done task's session finished its work: nothing waits, so its line goes and it is never marked or carried on
+        // (a carry-on for a Done task is dropped by CommentWaker, and its line would then stand for good; review).
+        if (c.Done) return marked || told ? new BusyStep.ClearLine(c.TaskId, c.SessionId) : Maybe<BusyStep>.None;
+        // Working again while marked: the carry-on arrived, Petre commented, or something of his woke it. Not the turn the
+        // pause itself started (PauseTurn): that is the session reading "wait".
+        if ((marked || told) && c.InTurn && !c.PauseTurn) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
         if (told && c.CarryOnSent && c.CarryOnDelivered) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
         if (spell.TryGetValue(out var since) && c.Background && c.InTurn)
         {
-            // Once per spell: a session told in this spell is not told again, however long its step takes.
+            // Once per spell: a session told in this spell is not told again, however long its step takes; nor one already
+            // marked (its turn now is the pause's own), nor one in the turn the pause started.
             var toldThisSpell = c.Told.Map(at => at >= since).GetValueOrDefault(false);
             var own = c.OwnWakeAt.Map(at => at >= since).GetValueOrDefault(false);
-            return toldThisSpell || own ? Maybe<BusyStep>.None : new BusyStep.Pause(c.TaskId, c.SessionId);
+            return toldThisSpell || own || marked || told || c.PauseTurn ? Maybe<BusyStep>.None : new BusyStep.Pause(c.TaskId, c.SessionId);
         }
         // Told to pause, the message landed, and its turn is over: the record goes on its task, busy or not (it is waiting
         // for "carry on"). A message CommentWaker dropped (the turn ended before it could land) marks nothing: that session
