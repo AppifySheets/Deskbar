@@ -285,6 +285,15 @@ public sealed record TaskItem(
     public Maybe<DateTimeOffset> HandedBack { get; init; }
 
     /// <summary>
+    /// Whether the hand-back (<see cref="HandedBack"/>) followed an ask its session left unanswered, or the ask could not
+    /// reach any session (StalledTasks, Deskbar task bb52a87a). Set by TaskBoard.HandBack, which since that task is only
+    /// ever reached after an ask, and cleared with the hand-back. A hand-back without it was made before then, when a quiet
+    /// task at the cap under the usage pace came back with no ask at all: StalledTasks gives such a task's session the
+    /// one ask it never had, once, which is why the mark is stored (a restart must not ask again). A stored optional flag.
+    /// </summary>
+    public bool HandBackAsked { get; init; }
+
+    /// <summary>
     /// The question Deskbar set aside because Claude is working on the task again after Petre's reply (RepliedTasks,
     /// task 8bd18246), or none. While it is set the task is In progress and Claude's, so it is off the "Waiting on you"
     /// block; the session is asked at the end of its turn whether the question still holds (the Stop hook's

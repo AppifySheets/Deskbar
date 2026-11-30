@@ -30,8 +30,12 @@ namespace Deskbar.App;
 // everything else. It no longer goes into the inbox: an idle session with a live waiter reads its inbox at once and
 // starts a turn, so the inbox was never a hold, and the pace would not have been a brake. A message for a busy session
 // still goes into its inbox (its turn is already counted, and it reads it at its Stop), and so does one for a session
-// held by the usage limit (A5: the keeper's resume after the reset reads it). The stalled ask is not held: its task goes
-// straight back to Petre instead (Delivery.HandBackAtCap). Held messages live in memory only; closing Deskbar drops them.
+// held by the usage limit (A5: the keeper's resume after the reset reads it). The stalled ask is held like the rest (Deskbar
+// task bb52a87a): it used to send its task straight back to Petre instead, unasked, and that is how 30 tasks with merged
+// pull requests ended up under "Went quiet" on 2026-11-30. Which tasks have a message held is reported to TaskService
+// (WaitingForSlot) on every change, so the stall rule takes them for waiting their turn rather than quiet, and the panel
+// shows them under "Waiting for a slot". Held messages live in memory only; closing Deskbar drops them, and the stall
+// rule's ask then comes again from the board.
 // A held manager's comment says so in the thread once (SaysHeld, HeldLine, task de3fbdb6), so it never looks delivered. The
 // manager's comment that relays the user's own words ("The user says:", ManagerSession.RelaysUser) is not held at all.
 //
@@ -188,8 +192,10 @@ sealed class CommentWaker : IDisposable
             Unsent = "No session of this task could be reached to ask whether it waits on you, so it came to you.",
             Reason = WakeReason.StallAsk,
             Undelivered = () => tasks.NudgeUndelivered(taskId),
-            // Usage pacing step 3: with no free slot its session cannot answer, so the task goes to Petre at once.
-            HandBackAtCap = true,
+            // With no free slot under the pace it waits its turn like Deskbar's other messages (Deskbar task bb52a87a), once
+            // per task, and is dropped when its turn comes if the session answered meanwhile or the task moved on.
+            HeldOnce = "stalled",
+            StillDue = () => tasks.StillAsked(taskId),
         });
         // A SET-ASIDE QUESTION WRITTEN AFRESH (task 0cac3082) rides them too: a session whose turn ended with its question
         // still set aside is asked to look at the facts and ask again (SessionBriefing.Regenerate) instead of having the old
@@ -337,8 +343,6 @@ sealed class CommentWaker : IDisposable
         // Retrying: set on a stranded comment's retry (Unstranded, task 777a8519), what Strand remembered, so a retry that
         // fails again keeps its first moment and counts one more attempt instead of starting over.
         public Stranded? Retrying { get; init; }
-        // HandBackAtCap: with no free slot, Undelivered runs at once instead of the message being held (the stalled ask).
-        public bool HandBackAtCap { get; init; }
         // HeldOnce: a key for messages that say the same thing each time; while one with the same key waits for a slot on
         // the same task, another is not held beside it. Null: every one is held.
         public string? HeldOnce { get; init; }
@@ -365,7 +369,16 @@ sealed class CommentWaker : IDisposable
         public required WakeReason Reason { get; init; }
     }
 
+    // A message let go from the held queue stops counting as waiting for a slot once its delivery is over, whatever came of
+    // it (Deskbar task bb52a87a, `releasing`): delivered, held again (then `held` counts it), dropped, or failed. The finally
+    // runs on the UI thread, where Deliver's awaits come back.
     async Task<System.Reactive.Unit> Deliver(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        try { return await DeliverOnce(delivery, listed); }
+        finally { Delivered(delivery); }
+    }
+
+    async Task<System.Reactive.Unit> DeliverOnce(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
     {
         var taskId = delivery.TaskId;
         // A recurring task between runs passes even with no session at all (task 0b78269e): one that has never run has
@@ -420,12 +433,7 @@ sealed class CommentWaker : IDisposable
         if ((delivery.ByUser || delivery.PastPace) && heldByYou(taskId)) endHold(taskId);
         if (!delivery.ByUser && !delivery.PastPace && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
-            if (delivery.HandBackAtCap)
-            {
-                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, no free slot, so the task goes to you");
-                delivery.Undelivered?.Invoke();
-            }
-            else Hold(delivery);
+            Hold(delivery);
             return System.Reactive.Unit.Default;
         }
         // TYPED, AND THE ROAD IS THE INBOX (Deskbar-reports #13). A background session that is busy (or was handed something a
@@ -670,8 +678,33 @@ sealed class CommentWaker : IDisposable
         // threw (the delivery ran off the UI thread, see AtHome) before the message was held: the thread said "waits for a
         // free slot" while nothing waited, and the manager's comments on six tasks were never delivered.
         held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
+        ReportHeld();
         if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
+    }
+
+    // Tells TaskService which tasks have a message waiting here for a slot (Deskbar task bb52a87a, TaskService.WaitingForSlot):
+    // the stall rule takes them for waiting their turn, not for quiet, and the panel shows them under "Waiting for a slot".
+    // Not a task Petre held by hand: its messages wait for him, not for a slot, as in HeldCount. Called after every change
+    // to `held`, and on every list (Released), since a hold by hand can end with `held` unchanged.
+    // A message released for a slot still counts until Deliver has finished with it (review of the branch): it waits in the
+    // one-at-a-time queue behind earlier deliveries, and a resume that compacts first can take minutes. Were it dropped from
+    // the report at release, the stall rule would stop dating a standing ask from now, hand the task back after Answer
+    // with the asked mark, and Deliver would then drop the ask as no longer due: a session never asked, marked as asked.
+    void ReportHeld() => tasks.WaitingForSlot(held.Where(h => !heldByYou(h.TaskId)).Select(h => h.TaskId)
+        .Concat(releasing.Values.Select(r => r.TaskId)));
+
+    // The messages Released let go that Deliver has not finished yet, by their place in the held queue (HeldAs), with when
+    // they were let go. Deliver takes each out as it ends; one the queue never delivers (the feature turned off on the way)
+    // lapses after ReleasingFor, so it cannot keep its task "waiting for a slot" for good. UI thread only.
+    ImmutableDictionary<long, (Guid TaskId, DateTimeOffset Since)> releasing = ImmutableDictionary<long, (Guid TaskId, DateTimeOffset Since)>.Empty;
+    static readonly TimeSpan ReleasingFor = TimeSpan.FromMinutes(30);
+
+    void Delivered(Delivery delivery)
+    {
+        if (delivery.HeldAs is not { } place || !releasing.ContainsKey(place)) return;
+        releasing = releasing.Remove(place);
+        ReportHeld();
     }
 
     // The thread's line for a message held because he held its task (task baf83d68), from its What.
@@ -689,12 +722,23 @@ sealed class CommentWaker : IDisposable
     IEnumerable<Delivery> Released(IReadOnlyCollection<ClaudeAgent> listed)
     {
         held = held.Where(h => tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToImmutableList();
+        // One no longer due goes now rather than when its turn comes (Deskbar task bb52a87a): while it is held its task counts
+        // as waiting for a slot, so a stall ask the session has answered meanwhile would keep the task out of the quiet
+        // rule, and under "Waiting for a slot", for as long as the pace holds. Deliver would drop it anyway.
+        var moot = held.Where(h => h.StillDue is { } due && !due()).ToList();
+        moot.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} dropped while it waited for a slot, no longer due"));
+        held = held.RemoveRange(moot);
+        releasing = releasing.RemoveRange(releasing.Where(pair => DateTimeOffset.UtcNow - pair.Value.Since > ReleasingFor).Select(pair => pair.Key).ToArray());
+        ReportHeld();
         var free = freeSlots();
         if (held.IsEmpty || free <= 0) return [];
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
         var going = SessionKeeper.QueueOrder(held.Where(h => !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
             .Take(free).ToList();
         held = held.RemoveRange(going);
+        var now = DateTimeOffset.UtcNow;
+        releasing = releasing.SetItems(going.Select(h => KeyValuePair.Create(h.HeldAs!.Value, (h.TaskId, now))));
+        ReportHeld();
         going.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, a slot is free"));
         return going;
     }

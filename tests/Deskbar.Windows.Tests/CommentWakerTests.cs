@@ -364,6 +364,63 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("your merge's runs finished", resumed[1].Message);
     }
 
+    // Deskbar task bb52a87a (2026-11-30): at the cap under the pace a stalled task's ask used to send its task straight back
+    // to the user, unasked. It now waits for a slot like Deskbar's other messages: the task stays Claude's, TaskService hears
+    // it waits for a slot (the panel's "Waiting for a slot", the stall rule's waitsForSlot), and the ask resumes the session
+    // once a slot frees.
+    [Fact]
+    public void At_the_cap_a_stalled_tasks_ask_waits_for_a_slot_and_the_task_stays_with_Claude()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        clock = At.AddMinutes(16);
+        tasks.Stalled(new HashSet<string>(), new HashSet<string>(), holdAsks: true, askInTurn: true);
+
+        Assert.Empty(resumed);
+        Assert.Equal(1, waker.HeldCount);
+        Assert.True(tasks.WaitsForSlot(id));
+        Assert.Equal(Assignee.Claude, tasks.Board.Tasks.Single().Assignee);
+
+        // Polls while it waits neither hand it back nor ask again.
+        clock = At.AddMinutes(60);
+        tasks.Stalled(new HashSet<string>(), new HashSet<string>(), holdAsks: true, askInTurn: true);
+        Assert.Equal(Assignee.Claude, tasks.Board.Tasks.Single().Assignee);
+        Assert.Equal(1, waker.HeldCount);
+
+        atCap = false;
+        live.OnNext([]);
+        Assert.Contains("no session has worked on your task", Assert.Single(resumed).Message);
+        Assert.False(tasks.WaitsForSlot(id));
+    }
+
+    // A held ask the session answered meanwhile (a status line) is dropped on the next list, so it neither wakes the session
+    // for nothing nor keeps the task under "Waiting for a slot".
+    [Fact]
+    public void A_held_stalled_ask_answered_meanwhile_is_dropped()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+        clock = At.AddMinutes(16);
+        tasks.Stalled(new HashSet<string>(), new HashSet<string>(), holdAsks: true, askInTurn: true);
+        Assert.True(tasks.WaitsForSlot(id));
+
+        clock = At.AddMinutes(17);
+        tasks.SetStatusLine(id, "Waits on CI");
+        tasks.Stalled(new HashSet<string>(), new HashSet<string>(), holdAsks: true, askInTurn: true);
+        live.OnNext([]);
+
+        Assert.Equal(0, waker.HeldCount);
+        Assert.False(tasks.WaitsForSlot(id));
+        atCap = false;
+        live.OnNext([]);
+        Assert.Empty(resumed);
+    }
+
     // Task de3fbdb6 (2026-11-29 21:26): at the cap, the manager's own comment waits for a slot and the thread says so once,
     // while one that opens with "The user says:" relays the user's words and resumes the session at once, as his would.
     [Fact]

@@ -123,7 +123,7 @@ public sealed class StalledTasksTests
         var turn = new HashSet<string> { "s1" };
 
         var step = StalledTasks.Step(handedBack.Board, Nobody, Nobody, handedBack.LastBusy, At(40), handedBack.Nudged,
-            limitHeld: turn, holdAsks: true, handBackAtCap: true, turnHeld: turn);
+            limitHeld: turn, holdAsks: true, askInTurn: true, turnHeld: turn);
 
         Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
         Assert.False(Get(step.Board, id1).HandedBack.HasValue);
@@ -136,7 +136,7 @@ public sealed class StalledTasksTests
         // While it waits it is neither asked nor handed back again, even at the cap under the pace, and even when the
         // caller passes turnHeld alone.
         var waiting = StalledTasks.Step(step.Board, Nobody, Nobody, step.LastBusy, At(90), step.Nudged,
-            holdAsks: true, handBackAtCap: true, turnHeld: turn);
+            holdAsks: true, askInTurn: true, turnHeld: turn);
         Assert.Same(step.Board, waiting.Board);
         Assert.Empty(waiting.WaitsItsTurn);
     }
@@ -190,25 +190,149 @@ public sealed class StalledTasksTests
         Assert.Equal([id1], StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(31)).Nudge);
     }
 
-    // Usage pacing step 3 (section 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md): at the cap the PACE holds,
-    // which can last hours, no ask is sent (its session could not get a slot to answer) and a quiet task is handed
-    // straight back to Petre instead. An ask already standing is handed back after its answer time as usual.
+    // Deskbar task bb52a87a (2026-11-30): at the cap under the PACE, which can last hours, a quiet task used to be handed
+    // straight back to Petre unasked, and 30 tasks with merged pull requests sat under "Went quiet" for it. Now it is asked
+    // as anywhere else: the ask waits its turn for a slot in CommentWaker, and the task stays Claude's. An ask already
+    // standing is handed back after its answer time as usual.
     [Fact]
-    public void At_the_cap_under_the_pace_a_quiet_task_is_handed_back_at_once_instead_of_asked()
+    public void At_the_cap_under_the_pace_a_quiet_task_is_asked_in_turn_and_stays_with_Claude()
     {
         var board = Claudes(TaskBoard.Empty, id1);
 
-        Assert.Empty(StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(14), holdAsks: true, handBackAtCap: true).HandedBack);
-
-        var held = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(15), holdAsks: true, handBackAtCap: true);
-        Assert.Empty(held.Nudge);
-        Assert.Equal([id1], held.HandedBack);
-        Assert.Equal(Assignee.Me, Get(held.Board, id1).Assignee);
+        var quiet = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(15), holdAsks: true, askInTurn: true);
+        Assert.Equal([id1], quiet.Nudge);
+        Assert.Empty(quiet.HandedBack);
+        Assert.Same(board, quiet.Board);
+        Assert.Equal(At(15), quiet.Nudged[id1]);
 
         var asked = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(15));
         var later = StalledTasks.Step(asked.Board, Nobody, Nobody, asked.LastBusy, At(15) + StalledTasks.Answer, asked.Nudged,
-            holdAsks: true, handBackAtCap: true);
+            holdAsks: true, askInTurn: true);
         Assert.Equal([id1], later.HandedBack);
+        Assert.True(Get(later.Board, id1).HandBackAsked);
+    }
+
+    // Deskbar task bb52a87a: while a wake of Deskbar's for the task waits in CommentWaker for a slot (waitsForSlot), the task
+    // waits its turn: it is neither asked again nor handed back, however long the wait, and the Answer of an ask standing
+    // for it counts from the poll the wait ended, so its session gets the whole five minutes once the ask reaches it.
+    [Fact]
+    public void A_task_whose_wake_waits_for_a_slot_is_neither_asked_nor_handed_back_and_its_answer_counts_from_the_release()
+    {
+        var slot = new HashSet<Guid> { id1 };
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15), holdAsks: true, askInTurn: true);
+
+        var waiting = StalledTasks.Step(asked.Board, Nobody, Nobody, asked.LastBusy, At(90), asked.Nudged,
+            holdAsks: true, askInTurn: true, waitsForSlot: slot);
+        Assert.Empty(waiting.HandedBack);
+        Assert.Empty(waiting.Nudge);
+        Assert.Same(asked.Board, waiting.Board);
+        Assert.Equal(At(90), waiting.Nudged[id1]);
+        Assert.Equal(At(90), waiting.LastBusy[id1]);
+
+        // The ask went at 90: four minutes on it still stands, and once its Answer has passed unanswered it comes to Petre.
+        var delivered = StalledTasks.Step(waiting.Board, Nobody, Nobody, waiting.LastBusy, At(94), waiting.Nudged, holdAsks: true, askInTurn: true);
+        Assert.Empty(delivered.HandedBack);
+        var unanswered = StalledTasks.Step(delivered.Board, Nobody, Nobody, delivered.LastBusy, At(90) + StalledTasks.Answer, delivered.Nudged,
+            holdAsks: true, askInTurn: true);
+        Assert.Equal([id1], unanswered.HandedBack);
+    }
+
+    // A session's word while its ask waited still answers it: the wait refreshes only an ask still standing.
+    [Fact]
+    public void A_word_from_the_session_while_its_ask_waits_answers_the_ask()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15), holdAsks: true, askInTurn: true);
+        var answered = asked.Board.SetStatusLine(id1, "Waits on CI", At(16)).Value;
+
+        var step = StalledTasks.Step(answered, Nobody, Nobody, asked.LastBusy, At(20), asked.Nudged,
+            holdAsks: true, askInTurn: true, waitsForSlot: new HashSet<Guid> { id1 });
+
+        Assert.Empty(step.Nudged);
+    }
+
+    // A HAND-BACK MADE WITHOUT AN ASK GETS ITS ONE ASK (Deskbar task bb52a87a). Every hand-back stored before the change
+    // lacks the HandBackAsked mark: the task goes back to Claude with its UpdatedAt kept, and its session is asked. When
+    // the session says nothing, the task comes back to Petre marked, and is not asked again.
+    static TaskBoard HandedBackUnasked(TaskBoard board, Guid id, Func<TaskItem, TaskItem>? also = null) =>
+        new(board.Tasks.Select(t => t.Id == id
+            ? (also ?? (x => x))(t with { Assignee = Assignee.Me, HandedBack = At(15), HandBackAsked = false, UpdatedAt = At(15) })
+            : t).ToArray());
+
+    [Fact]
+    public void A_task_handed_back_without_an_ask_is_taken_back_and_asked_once()
+    {
+        var board = HandedBackUnasked(Claudes(TaskBoard.Empty, id1), id1);
+
+        var step = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(120), holdAsks: true, askInTurn: true);
+
+        Assert.Equal([id1], step.Unasked);
+        Assert.Equal([id1], step.Nudge);
+        Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
+        Assert.False(Get(step.Board, id1).HandedBack.HasValue);
+        Assert.Equal(At(15), Get(step.Board, id1).UpdatedAt);
+        Assert.Empty(step.TakenBack);
+
+        // Unanswered: back to Petre, marked, and left there.
+        var unanswered = StalledTasks.Step(step.Board, Nobody, Nobody, step.LastBusy, At(120) + StalledTasks.Answer, step.Nudged);
+        Assert.Equal([id1], unanswered.HandedBack);
+        Assert.True(Get(unanswered.Board, id1).HandBackAsked);
+        var after = StalledTasks.Step(unanswered.Board, Nobody, Nobody, unanswered.LastBusy, At(300), unanswered.Nudged);
+        Assert.Same(unanswered.Board, after.Board);
+        Assert.Empty(after.Nudge);
+        Assert.Empty(after.Unasked);
+    }
+
+    // A hand-back that already followed an ask (the mark) stays with Petre: the one ask was made.
+    [Fact]
+    public void A_task_handed_back_after_its_ask_is_not_asked_again()
+    {
+        var handedBack = Unanswered(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        Assert.True(Get(handedBack.Board, id1).HandBackAsked);
+
+        var step = StalledTasks.Step(handedBack.Board, Nobody, Nobody, handedBack.LastBusy, At(200), handedBack.Nudged);
+
+        Assert.Same(handedBack.Board, step.Board);
+        Assert.Empty(step.Unasked);
+        Assert.Empty(step.Nudge);
+    }
+
+    // Left alone: a snoozed task, one Petre held by hand, one whose session waits for the usage limit, and any at the cap
+    // with pacing off (no ask can be made there).
+    [Theory]
+    [InlineData("snoozed")]
+    [InlineData("held by you")]
+    [InlineData("usage limit")]
+    [InlineData("plain cap")]
+    public void A_task_handed_back_without_an_ask_is_left_alone_when_it_cannot_or_must_not_be_asked(string why)
+    {
+        var board = HandedBackUnasked(Claudes(TaskBoard.Empty, id1), id1, t => why switch
+        {
+            "snoozed" => t with { SnoozedUntil = At(600) },
+            "held by you" => t with { StatusLine = ReserveStop.HeldLine },
+            _ => t,
+        });
+
+        var step = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(120),
+            limitHeld: why == "usage limit" ? new HashSet<string> { "s1" } : null,
+            holdAsks: why == "plain cap");
+
+        Assert.Same(board, step.Board);
+        Assert.Empty(step.Unasked);
+        Assert.Empty(step.Nudge);
+    }
+
+    // One whose wake already waits for a slot is taken back without an ask of its own: that wake reaches its session in turn.
+    [Fact]
+    public void A_task_handed_back_without_an_ask_whose_wake_waits_for_a_slot_is_taken_back_without_another_ask()
+    {
+        var board = HandedBackUnasked(Claudes(TaskBoard.Empty, id1), id1);
+
+        var step = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(120), holdAsks: true, askInTurn: true,
+            waitsForSlot: new HashSet<Guid> { id1 });
+
+        Assert.Equal([id1], step.Unasked);
+        Assert.Empty(step.Nudge);
+        Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
     }
 
     [Fact]

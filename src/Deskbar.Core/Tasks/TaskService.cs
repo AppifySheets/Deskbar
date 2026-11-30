@@ -772,6 +772,37 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public IObservable<Guid> StalledNudges => stalledNudges;
 
+    /// <summary>
+    /// Whether the task's session is still to be asked whether it waits on Petre: the ask stands (StalledNudges) and the task
+    /// is still Claude's and In progress. CommentWaker asks just before it delivers an ask that waited for a slot (Deskbar
+    /// task bb52a87a), so one the session answered meanwhile, or whose task moved on, is dropped and wakes nobody.
+    /// </summary>
+    public bool StillAsked(Guid id) =>
+        nudged.ContainsKey(id)
+        && Board.Tasks.Any(t => t.Id == id && t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude);
+
+    // WAITING FOR A SLOT (Deskbar task bb52a87a): the tasks with one of Deskbar's own messages held in the app's CommentWaker
+    // for a free slot under the usage pace, as it last reported them (WaitingForSlot). StalledTasks treats them as waiting
+    // their turn, not as quiet, and the panel shows them under "Waiting for a slot". In memory only, like the held queue
+    // itself: a restart empties both, and the quiet rule asks again from UpdatedAt.
+    ImmutableHashSet<Guid> slotted = ImmutableHashSet<Guid>.Empty;
+
+    /// <summary>
+    /// CommentWaker reports which tasks have a message of Deskbar's waiting for a slot (Deskbar task bb52a87a, see
+    /// `slotted`). A change pulses Changed, so the panel moves the task in or out of "Waiting for a slot"; the same set
+    /// again does nothing.
+    /// </summary>
+    public void WaitingForSlot(IEnumerable<Guid> taskIds)
+    {
+        var next = taskIds.ToImmutableHashSet();
+        if (next.SetEquals(slotted)) return;
+        slotted = next;
+        changed.OnNext(Unit.Default);
+    }
+
+    /// <summary>Whether a message of Deskbar's for the task waits for a slot under the pace (WaitingForSlot).</summary>
+    public bool WaitsForSlot(Guid id) => slotted.Contains(id);
+
     // A QUESTION WAITING ON A DEPLOY IS CHECKED (task 6a4104c0, DeployWaits' header): the slot last nudged per task, and
     // when this Deskbar's first poll ran (slots before it are not nudged, so a restart wakes nobody at once). In memory
     // only: a restart forgets the slots, and the next one comes within two hours.
@@ -916,11 +947,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// tasks wait for the limit and are neither asked nor handed back. Left out, none is.
     /// </param>
     /// <param name="holdAsks">The cap on running task sessions is reached: no stalled ask, no hand-back and no deploy check this poll (StalledTasks.Step, DeployWaits.Step).</param>
-    /// <param name="handBackAtCap">The usage pace holds the slots: at the cap a quiet task goes straight back to Petre instead (StalledTasks.Step).</param>
+    /// <param name="askInTurn">The usage pace holds the slots: at the cap a quiet task is still asked, and the ask waits its turn for a slot (StalledTasks.Step).</param>
     // turnHeld (task 5c939199): the sessions whose resume the keeper will make in turn, or that wait for the reserve's
     // carry-on; a went-quiet task whose latest session is one of them goes back to Claude (StalledTasks.Step).
     public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false,
-        bool handBackAtCap = false, IReadOnlySet<string>? turnHeld = null)
+        bool askInTurn = false, IReadOnlySet<string>? turnHeld = null)
     {
         // A session just handed a Stop nudge through its inbox (task 8710ac09, RemoteControl.Nudge) is idle for a second or
         // two until its waiter wakes it. Counted busy for NudgeGrace, so a poll in that gap does not take it for a session
@@ -956,10 +987,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             Commit(next);
         });
         // A task whose merge Deskbar follows is quiet on purpose and is neither asked nor handed back (Deskbar task c8e6967d).
-        // The asks standing before this poll, so the trace can tell an unanswered ask from a hand-back at the cap.
-        var askedBefore = nudged;
+        // The tasks whose wake waits for a slot (Deskbar task bb52a87a) wait their turn and are not quiet.
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, handBackAtCap, turnHeld);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted);
         lastBusy = step.LastBusy;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long
@@ -970,13 +1000,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Only the tasks still watched keep their heard time; the rest would only grow the map.
         statusLinesHeard = statusLinesHeard.RemoveRange(statusLinesHeard.Keys.Where(id => !step.Board.Tasks.Any(t => t.Id == id && t.IsOpen)).ToArray());
         step.Nudge.Select(id => $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.After.TotalMinutes:0} minutes")
-            .Concat(step.HandedBack.Select(id => !askedBefore.ContainsKey(id)
-                // At the cap under the usage pace a quiet task comes back without an ask (StalledTasks.Step's handBackAtCap).
-                ? $"tasks: handed back {Line(step.Board, id)}, quiet with no free slot under the usage pace to ask its session"
-                : $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
+            // Since Deskbar task bb52a87a every hand-back here follows an ask that went unanswered.
+            .Concat(step.HandedBack.Select(id => $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
             .Concat(step.TakenBack.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session works on it again"))
             // Task 5c939199: a went-quiet task whose session the keeper resumes in turn waits with Claude, not with Petre.
             .Concat(step.WaitsItsTurn.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session waits its turn to resume"))
+            // Deskbar task bb52a87a: a went-quiet task whose session was never asked gets its one ask, in turn.
+            .Concat(step.Unasked.Select(id => $"tasks: taken back {Line(step.Board, id)}, it was handed back before every hand-back carried its ask, so its session is asked once in turn"))
             .ToList().ForEach(line => trace?.Invoke(line));
         CommitIfChanged(step.Board);
         // Announced after the board is saved, so the waker reads the task as it stands.
