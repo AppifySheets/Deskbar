@@ -183,14 +183,22 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     // <paramref name="folder"/>: the one `task start <id> --anyway --folder <path>` gave (task 80d999cf), for a task with
     // no session to bring back and several folders known; otherwise the task's one folder, as before.
-    public Result StartAnyway(TaskItem task, Maybe<string> folder = default) =>
+    //
+    // THE ANSWER SAYS WHAT WENT (task baf83d68, 2026-11-30): the sentence `task start <id> --anyway` replies with, so a
+    // caller (the manager above all) can tell a session that came up from one still on its way. See StartedAnywaySaid.
+    public Result<string> StartAnyway(TaskItem task, Maybe<string> folder = default) =>
         !manager.State.ClaudeTasksInEffect
-            ? Result.Failure(FeatureOff)
-            : seams.StartAnyway(task.Id).Bind(went => went
-                ? Result.Success()
-                : folder.Or(() => Folders(task) is [var only] ? only : Maybe<string>.None).Match(
-                    where => Start(task, where, quiet: true, clicked: true),
-                    () => Result.Failure(RemoteControl.FolderRefusal(Folders(task)))));
+            ? Result.Failure<string>(FeatureOff)
+            : seams.StartAnyway(task.Id).Bind(went => went switch
+            {
+                StartedAnyway.NothingToBringBack => folder.Or(() => Folders(task) is [var only] ? only : Maybe<string>.None).Match(
+                    where => Start(task, where, quiet: true, clicked: true).Map(() => StartedAnywaySaid.NewSession(where)),
+                    () => Result.Failure<string>(RemoteControl.FolderRefusal(Folders(task)))),
+                StartedAnyway.WaitingStartWent => Result.Success(StartedAnywaySaid.WaitingStartWent),
+                StartedAnyway.AlreadyWorking => Result.Success(StartedAnywaySaid.AlreadyWorking),
+                // Its own reevaluate request is among the queued ones already (CommentWaker.Queued), so the rest are ahead.
+                _ => Result.Success(StartedAnywaySaid.AskedToCarryOn(Math.Max(0, seams.DeliveriesQueued() - 1))),
+            });
 
     /// <summary>
     /// Hold, and `task hold &lt;id&gt;`: the task's session is stopped and held until Petre starts it again
@@ -1272,10 +1280,16 @@ public sealed record ClaudeTaskSeams(
         (_, _, _) => Task.FromResult(Result.Failure("No way to stop a turn"));
 
     /// <summary>
-    /// Start anyway (task baf83d68, ClaudeSessions.StartAnyway): true when a waiting start or the task's session went, false
-    /// when there is none to bring back. Refused by default, so a test that does not hand one in starts nothing this way.
+    /// Start anyway (task baf83d68, ClaudeSessions.StartAnyway): which road it took, NothingToBringBack when the task has no
+    /// session to bring back. Refused by default, so a test that does not hand one in starts nothing this way.
     /// </summary>
-    public Func<Guid, Result<bool>> StartAnyway { get; init; } = _ => Result.Failure<bool>("No way to start a task anyway");
+    public Func<Guid, Result<StartedAnyway>> StartAnyway { get; init; } = _ => Result.Failure<StartedAnyway>("No way to start a task anyway");
+
+    /// <summary>
+    /// The deliveries in CommentWaker's one-at-a-time queue now, the one being delivered included (CommentWaker.Queued), so
+    /// Start anyway can say how many are ahead of the request it just queued. None by default.
+    /// </summary>
+    public Func<int> DeliveriesQueued { get; init; } = () => 0;
 
     /// <summary>
     /// Hold (task baf83d68, ClaudeSessions.Hold): the refusal at once, else the hold landing. Refused by default, so a test
@@ -1332,4 +1346,27 @@ public sealed record ClaudeTaskSeams(
     /// answer is the new process's id. Refused by default.
     /// </summary>
     public Func<ConsoleLaunch, Result<int?>> OpenConsole { get; init; } = _ => Result.Failure<int?>("No console launcher");
+}
+
+/// <summary>
+/// The sentences `task start &lt;id&gt; --anyway` replies with (task baf83d68), one per road ClaudeSessions.StartAnyway
+/// takes. Each says plainly whether a session is up or on its way, since the board shows a session asked to carry on as
+/// ended until its turn in CommentWaker's queue comes: on 2026-11-30 the manager could not tell 22 queued sessions from
+/// ones that never started.
+/// </summary>
+public static class StartedAnywaySaid
+{
+    public const string WaitingStartWent = "Its waiting start went now: a new session is starting.";
+
+    public const string AlreadyWorking = "Its session is already working, so nothing else was started.";
+
+    public static string NewSession(string folder) => $"A new session is starting in {folder}.";
+
+    // Measured 2026-11-30 (trace, 20:09 to 20:15 local): a warm session takes a few seconds, and a cold one about 40
+    // seconds, most of it the compaction Deskbar runs before resuming a long conversation.
+    public static string AskedToCarryOn(int ahead) => ahead == 0
+        ? "Its session is asked to carry on and is being brought up now."
+        : $"Its session is asked to carry on and comes up in turn: Deskbar brings sessions up one at a time, and {ahead} "
+          + $"{(ahead == 1 ? "is" : "are")} ahead of it. Each takes a few seconds, or about 40 seconds when its conversation "
+          + "is compacted first. Until then the board still shows the session ended.";
 }

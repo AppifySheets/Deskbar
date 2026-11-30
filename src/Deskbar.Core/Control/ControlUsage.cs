@@ -138,7 +138,9 @@ public static class ControlUsage
                 "start or resume the task now, past the usage pace, the 85% reserve, the usage alarm's hold and a hold\n"
                 + "      of your own, as your own click does: a start waiting for a slot goes at once, a held or waiting\n"
                 + "      session is asked to look at its task again and carry on, a task with no session gets a new one\n"
-                + "      (in --folder, or where exactly one folder is known); a plain start on a held task is refused"),
+                + "      (in --folder, or where exactly one folder is known); a plain start on a held task is refused;\n"
+                + "      the reply's \"outcome\" says what went: a new session, the waiting start, already working, or\n"
+                + "      asked to carry on with how many are ahead of it (sessions come up one at a time)"),
             new("task", "hold <id>",
                 "stop the task's Claude session and hold it, as the 85% stop holds one: its turn ends at once, the\n"
                 + "      session is kept warm, and nothing of Deskbar's wakes it until start --anyway or your comment"),

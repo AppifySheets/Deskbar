@@ -2090,7 +2090,8 @@ public partial class App : Application
                 // `task stop-claude` (task e58a63c4), the twin of the Stop button: ends the turn, keeps the session.
                 StopTurn = task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
-                StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure(ClaudeActionsNotReady),
+                // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
+                StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 Hold = task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,
@@ -2471,6 +2472,8 @@ public partial class App : Application
                 StopTurn = claudeSessions.StopTurn,
                 // Start anyway and Hold (task baf83d68, ClaudeSessions.Hold.cs).
                 StartAnyway = claudeSessions.StartAnyway,
+                // How many of CommentWaker's deliveries a Start anyway's reevaluate request waits behind (its reply says so).
+                DeliveriesQueued = () => commentWaker?.Queued ?? 0,
                 Hold = claudeSessions.Hold,
                 // The session line's Compact and Clear (task 3cd6deba): stop if running, /compact, resume idle; and every
                 // listed session of the task stopped before Clear starts a fresh one.
@@ -3293,7 +3296,8 @@ public partial class App : Application
                 // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
                 // `task hold <id>`, each offered only where it would act.
                 startsAnyway: task => claudeSessions?.WaitsToGo(task) ?? false,
-                startAnyway: task => claudeActions?.StartAnyway(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // The menu shows a refusal only; what went is the verb's reply, and the line itself shows it here.
+                startAnyway: task => claudeActions is { } actions ? (Result)actions.StartAnyway(task) : Result.Failure(ClaudeActionsNotReady),
                 holds: task => claudeSessions?.CanHold(task) ?? false,
                 hold: task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.

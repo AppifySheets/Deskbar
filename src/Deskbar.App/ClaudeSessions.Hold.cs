@@ -23,7 +23,15 @@ namespace Deskbar.App;
 //     resume), leaves the keeper's queue, and is asked to reevaluate itself (TaskService.Reevaluate), which is Petre's
 //     own road through CommentWaker (never held by the pace, recorded as his wake, so the reserve stop leaves the turn
 //     running) and tells the session to check where its task stands and carry on. A session already working is left as
-//     it is. A task with no session to bring back answers false here, and ClaudeTaskActions starts a new one uncapped.
+//     it is. A task with no session to bring back answers NothingToBringBack here, and ClaudeTaskActions starts a new one
+//     uncapped.
+//
+// WHAT WENT IS SAID (task baf83d68, 2026-11-30). StartAnyway answers which of its four roads it took (StartedAnyway), and
+// ClaudeTaskActions turns that into the sentence `task start <id> --anyway` replies with. Before, the verb answered only
+// "fine": at 16:09 UTC the manager started 24 tasks anyway, every call exited 0, and two minutes later the board still
+// showed most of them "claude: ended". They were not lost: each was asked to reevaluate, and CommentWaker brings sessions
+// up one at a time, each cold one compacted first (about 40 seconds), so the 22 deliveries took six minutes (trace,
+// 20:09:43 to 20:15 local). The manager could not tell "queued" from "never started", so the reply now says which.
 public sealed partial class ClaudeSessions
 {
     /// <summary>
@@ -140,14 +148,14 @@ public sealed partial class ClaudeSessions
         + $"anyway on its menu (`task start {taskId.ToString()[..8]} --anyway`) or comment on it. A plain start does not lift it.";
 
     /// <summary>
-    /// Starts or resumes the task now, past the pace and every hold (see the header). True when something went: a waiting
-    /// start, a session asked to carry on, or one already working; false when the task has no session to bring back, so
-    /// the caller starts a new one.
+    /// Starts or resumes the task now, past the pace and every hold (see the header), and says which road it took
+    /// (StartedAnyway): a waiting start launched, a session already working, a session asked to carry on (queued behind
+    /// CommentWaker's other deliveries), or no session to bring back, so the caller starts a new one.
     /// </summary>
-    public Result<bool> StartAnyway(Guid taskId)
+    public Result<StartedAnyway> StartAnyway(Guid taskId)
     {
         if (Current(taskId) is not { HasValue: true } found || !found.Value.IsOpen)
-            return Result.Failure<bool>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal);
+            return Result.Failure<StartedAnyway>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal);
         var task = found.Value;
         // A start waiting for a slot goes now, as Petre's own start (recorded as user-start, so the reserve leaves it).
         if (pendingStarts.TryFirst(pending => pending.TaskId == taskId) is { HasValue: true } waiting)
@@ -157,17 +165,17 @@ public sealed partial class ClaudeSessions
             trace?.Invoke($"claude sessions: the waiting start of task {taskId} goes now, started anyway");
             Launch(task, waiting.Value.Folder, waiting.Value.Model, WakeReason.UserStart)
                 .Subscribe(result => waiting.Value.Done.TrySetResult(result), error => waiting.Value.Done.TrySetResult(Result.Failure<string>(error.Message)));
-            return Result.Success(true);
+            return Result.Success(StartedAnyway.WaitingStartWent);
         }
         // No session to bring back: the caller starts a new one, uncapped, and Launch ends the hold as it goes. Nothing is
         // taken back here (review of PR 2), since the caller may still refuse (no single folder to start in), and the
         // task would then have lost its hold for a start that never went.
-        if (!task.IsClaudes || SessionToStop(task, lastLive) is not { HasValue: true } latest) return Result.Success(false);
+        if (!task.IsClaudes || SessionToStop(task, lastLive) is not { HasValue: true } latest) return Result.Success(StartedAnyway.NothingToBringBack);
         // Already in a turn: nothing to start, and nothing holds it any more.
         if (lastLive.TryFirst(agent => agent.SessionId == latest.Value.Id) is { HasValue: true, Value: { HasProcess: true, TurnOver: false } })
         {
             EndHold(taskId);
-            return Result.Success(true);
+            return Result.Success(StartedAnyway.AlreadyWorking);
         }
         queue = ImmutableQueue.CreateRange(queue.Where(resume => resume.TaskId != taskId));
         trace?.Invoke($"claude sessions: task {taskId} started anyway, its session {latest.Value.Id} is asked to reevaluate it");
@@ -184,6 +192,25 @@ public sealed partial class ClaudeSessions
                         || now.Value.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
                     tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {taskId}: {e}"));
             })
-            .Map(() => true);
+            .Map(() => StartedAnyway.AskedToCarryOn);
     }
+}
+
+/// <summary>
+/// Which road ClaudeSessions.StartAnyway took (task baf83d68), so `task start &lt;id&gt; --anyway` can say whether a session
+/// came up or is still on its way (ClaudeTaskActions.StartAnyway words it).
+/// </summary>
+public enum StartedAnyway
+{
+    /// <summary>The task has no session to bring back; the caller starts a new one.</summary>
+    NothingToBringBack,
+    /// <summary>A start that waited for a slot was launched now.</summary>
+    WaitingStartWent,
+    /// <summary>The task's session was already in a turn; only its hold, if any, was lifted.</summary>
+    AlreadyWorking,
+    /// <summary>
+    /// The task's session was asked to reevaluate it (TaskService.Reevaluate). The request joins CommentWaker's
+    /// one-at-a-time queue, so the session comes up once the deliveries ahead of it are through.
+    /// </summary>
+    AskedToCarryOn,
 }
