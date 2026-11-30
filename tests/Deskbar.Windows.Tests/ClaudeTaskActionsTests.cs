@@ -689,8 +689,9 @@ public class ClaudeTaskActionsTests
         using var rig = new Rig();
         var task = rig.ClaudeTask();
         rig.Listed();
-        // Past the unfinished-task refusal (task 579f2e4c), which a plain close of a fresh task meets.
-        Assert.True(rig.Tasks.Close(task.Id, anyway: true).IsSuccess);
+        // Past both refusals a plain close of this task meets: Claude still working on it (its session has no end,
+        // task 37cd7081) and the task not finished (task 579f2e4c).
+        Assert.True(rig.Tasks.Close(task.Id, stoppingClaude: true, anyway: true).IsSuccess);
 
         Assert.Null(rig.Actions.OfferInBackground(task.Id));
         rig.Settle();
