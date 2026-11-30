@@ -17,7 +17,7 @@ namespace Deskbar.Core.Tasks;
 //     left     = 100 - reserve - used                     (0 or less: the reserve, pace 0)
 //     hours    = max(0.5, time until the five-hour window resets)
 //     perBusy  = max(PerBusyFloor, points an hour one busy session spends)
-//     afford   = (left - set-aside) / (perBusy * hours)
+//     afford   = (left - set-aside - reloading) / (perBusy * hours)
 //     pace     = left <= 0 ? 0 : clamp(round(afford), 1, max)
 // so the window is spent evenly to its reset: early in a window a few sessions at a time, near its end more. `hours`
 // never goes under half an hour, because a turn admitted in the last minutes spends into the next window. The pace stays
@@ -31,6 +31,11 @@ namespace Deskbar.Core.Tasks;
 //     `left`, which moved the reserve line down by it: with 4.4 points set aside the stop fired at 81%, not 85%, with
 //     50 minutes to the reset (task ec032b42). Now it only slows the even sum; the reserve line ignores it, and keep-warm's
 //     pings past the line spend from the reserve, which they barely dent.
+//   * RELOADING is the cold reloads Deskbar admitted that no reckoning has seen yet (pacing step 4, ReloadSpread): spent
+//     already but not yet in `used`, so they come out of what the sum spreads at once and a burst of resumes cannot outrun
+//     the meter. Like the set-aside, not out of the reserve line: they are an estimate, high by design (ReloadSpread's
+//     header), and the reserve stop would end running turns on it, the just-resumed session's included, throwing away
+//     the reload already paid for. Once the reckoning sees the calls they are in `used`, and the line counts them.
 //   * `perBusy` comes from the reckoning (the five-hour burn over the last hour divided by the average busy sessions, the
 //     manager and Petre's own included). Until there is enough data it is PerBusyDefault. STEP 0 OF THE PLAN DID NOT
 //     FINISH before this was built: k was measured over three windows (UsageReckoning's header), but perBusy had one
@@ -95,8 +100,10 @@ public sealed record PaceSettings(bool On, int Max, int Reserve, int WeekReserve
 /// <summary>Everything one computation of the pace reads.</summary>
 /// <param name="SetAside">Points kept out of `left` for keep-warm calls (0 until keep-warm is built).</param>
 /// <param name="Hold">A hold from outside, with its reason in words; none, no hold.</param>
+/// <param name="Reloading">Points of the cold reloads Deskbar admitted that no reckoning has seen yet (pacing step 4,
+/// ReloadSpread.Unread); they come out of the even sum at once, as the set-aside does.</param>
 public sealed record PaceInput(DateTimeOffset Now, UsageReading? Reading, UsageEstimate? Estimate, PaceSettings Settings,
-    double SetAside, Maybe<string> Hold);
+    double SetAside, Maybe<string> Hold, double Reloading = 0);
 
 /// <summary>One decision of the pace, kept by ClaudeSessions until the next poll.</summary>
 /// <param name="Pace">The effective cap: how many sessions Deskbar's own work may keep busy now.</param>
@@ -249,11 +256,13 @@ public static class UsagePace
         // the clamp below still gives one session until the reserve line itself. Keep-warm's pings, once the line is
         // crossed, spend from the room kept for Petre (task ec032b42, approved 2026-11-30): a fraction of a point an hour
         // when steady, against the 4-5 points the set-aside used to take off every window's stop line.
-        var afford = (left - input.SetAside) / (perBusy * hours);
+        // The admitted reloads not yet on the meter come out the same way (pacing step 4, the header's RELOADING).
+        var afford = (left - input.SetAside - input.Reloading) / (perBusy * hours);
         var pace = Math.Clamp((int)Math.Round(afford, MidpointRounding.AwayFromZero), 1, max);
         // The words add up to the pace: the set-aside is named when there is one, and a sum under nothing reads as 0 (the
         // clamp still gives one session until the reserve line).
-        var aside = input.SetAside > 0 ? Inv($", less {input.SetAside:0.#} kept for keep-warm,") : "";
+        var aside = (input.SetAside > 0 ? Inv($", less {input.SetAside:0.#} kept for keep-warm,") : "")
+            + (input.Reloading > 0 ? Inv($", less {input.Reloading:0.#} of reloads not yet on the meter,") : "");
         var why = Inv($"{left:0} points left{aside} over {hours:0.0} h at {perBusy:0.0} points an hour a session affords {Math.Max(0, afford):0.0} sessions");
 
         // The week's pace line, only while its reading still holds.

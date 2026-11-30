@@ -45,7 +45,9 @@ public sealed partial class ClaudeSessions
     /// <summary>The pace now (UsagePace.Next over the decision before). Called on the UI thread.</summary>
     // What the pace is worked out from now; the reserve stop (ClaudeSessions.ReserveStop.cs) reads the same input.
     PaceInput PaceInputNow() =>
-        new(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings, KeepWarmSetAside(), PaceHold());
+        new(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings, KeepWarmSetAside(), PaceHold(),
+            // Pacing step 4 (ClaudeSessions.Reloads.cs): admitted cold reloads the reckoning has not seen yet.
+            ReloadsUnread());
 
     public PaceDecision CurrentPace()
     {
