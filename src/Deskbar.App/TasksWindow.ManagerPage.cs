@@ -327,7 +327,7 @@ public partial class TasksWindow
             if (stream.Parent is Panel old) old.Children.Remove(stream);
             stream.SetComments(comments, false);
         }
-        stream.Apply(poll.Latest?.Items ?? [], NoteOf(poll), poll.Source.Kind == ChatSourceKind.Live);
+        stream.Apply(poll.Latest?.Items ?? [], NoteOf(poll), poll.Source.Kind == ChatSourceKind.Live, poll.Latest?.Progress);
         body.Children.Add(stream);
         return body;
     }
