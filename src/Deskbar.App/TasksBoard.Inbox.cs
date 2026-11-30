@@ -152,6 +152,9 @@ public sealed partial class TasksBoard
             InboxTotals = totals,
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
+            // The "Open in windows" checkbox beside it (task 2d8215a1), and what a line's click does (OpenInboxPage). Not
+            // in FiltersOn: it changes where a task opens, not which lines show, so the Filter button does not count it.
+            OpensTasksInWindows = PanelState.TasksInWindows,
             // The Claude card's "8 / 10" (task f9b7a6cc): the sessions the cap counts as running, and the cap. Asked at
             // each redraw; a new session list pulses sessionsChanged, which redraws, so the card follows every poll.
             ClaudeSlots = claudeSlots(),

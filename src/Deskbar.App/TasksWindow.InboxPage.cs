@@ -85,6 +85,15 @@ public partial class TasksWindow
     // A line's click: the task picked and its thread open on the board (TasksBoard.OpenPage), and its page open here.
     void OpenInboxPage(Guid id)
     {
+        // "OPEN IN WINDOWS" TICKED (task 2d8215a1): the task opens in a window of its own (TasksBoard.OpenWindow) and the
+        // panel stays on its list, where it was scrolled, with the line picked. No page is set here, so nothing of the
+        // page's state (its stack, the list's kept offset, the search row) changes.
+        if (latest?.OpensTasksInWindows == true && Actions?.OpenWindow is { } inWindow)
+        {
+            Actions.Select?.Invoke(id);
+            inWindow(id);
+            return;
+        }
         // From the list only (the manager's page covers the lines), so the list's place is the one to keep.
         LeaveManagerPage();
         inboxListOffset = Scroller.VerticalOffset;

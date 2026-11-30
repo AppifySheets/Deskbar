@@ -272,6 +272,9 @@ public partial class TasksWindow : Window
 
     // Whether the Inbox's "By workspace" checkbox is ticked, as last drawn (task 522f234d), for the tests.
     internal bool ByWorkspaceOn { get; private set; } = true;
+
+    // Whether the Inbox's "Open in windows" checkbox is ticked, as last drawn (task 2d8215a1), for the tests.
+    internal bool InWindowsOn { get; private set; }
     internal bool AddBoxShown => AddRow.Visibility == Visibility.Visible;
     internal string? Problem => ProblemText.Visibility == Visibility.Visible ? ProblemText.Text : null;
     internal bool ThreadShown(Guid id) => authors.ContainsKey(id);
@@ -688,6 +691,8 @@ public partial class TasksWindow : Window
             $"{view.ShowsSubtasks}",
             // The Inbox's "By workspace" checkbox (task 522f234d), redrawn ticked or not even when no line moves.
             $"{view.GroupsByWorkspace}",
+            // The Inbox's "Open in windows" checkbox (task 2d8215a1), which moves no line at all.
+            $"{view.OpensTasksInWindows}",
             // The manager's question (task 61e4d143): asked, replaced or cleared redraws its line. Its time too, so the same
             // text asked again counts its age from the new ask; the age itself is rewritten once a minute (RefreshAges).
             // An answer in place of a question (task 2c5de076) redraws it too, even with the same text.
@@ -843,6 +848,24 @@ public partial class TasksWindow : Window
             Filters.Children.Add(byWorkspace);
         }
         ByWorkspaceOn = view.GroupsByWorkspace;
+        // "Open in windows", right after "By workspace" (task 2d8215a1; Petre: "open tasks separately from the inbox, not
+        // inside it; as an option, unchecked by default"). Ticked, a task opened from the Inbox, the bar, the "Claude
+        // started" notice, a Stats line or "Open parent" opens in a window of its own (TasksBoard.OpenTask, and
+        // OpenInboxPage for a line here). Only while the Inbox shows, because only the Inbox opens a task as a page; the
+        // List and the Matrix unfold a thread in place, which the box leaves alone.
+        if (view.Inbox is not null && Actions?.OpenTasksInWindows is { } openInWindows)
+        {
+            var on = view.OpensTasksInWindows;
+            var inWindows = Flat(CheckContent(on, "Open in windows"), "Open in windows", () => openInWindows(!on), new Thickness(6, 2, 8, 2));
+            Picked(inWindows, on);
+            inWindows.Margin = new Thickness(0, 0, 6, ChipRowGap);
+            inWindows.ToolTip = on
+                ? "A task you open shows in a window of its own, beside the Inbox. Untick to open it as a page here"
+                : "A task you open shows as a page here, in place of the list. Tick to open each in a window of its own";
+            AutomationProperties.SetItemStatus(inWindows, on ? "checked" : "unchecked");
+            Filters.Children.Add(inWindows);
+        }
+        InWindowsOn = view.OpensTasksInWindows;
         var following = view.Where.FollowsCurrent;
         var current = Flat(CheckContent(following, "Current workspace"), "Current workspace",
             () => Actions?.FilterWorkspace(following ? TaskWorkspaceFilter.All : TaskWorkspaceFilter.Current), new Thickness(6, 2, 8, 2));
