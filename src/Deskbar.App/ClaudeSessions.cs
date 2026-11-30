@@ -2966,8 +2966,11 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // In the keeper's own queue, or the keeper's resume in flight (Drain sets inFlight for its own resumes only), so not a
     // click's wake (wakingNow). Task 5c939199: what the take-back of a went-quiet task counts as its turn coming.
+    // Only an entry still wanted (StillWanted): at the cap the queue is not drained, so an entry Issue would drop (automatic
+    // resume turned off, the task given up or left alone, a newer session) can sit in it for hours, and counting it would
+    // keep a task from Petre for a resume that never comes (review of the branch).
     bool KeeperQueued(string sessionId) =>
-        queue.Any(r => r.Session.Id == sessionId) || inFlight.Map(id => id == sessionId).GetValueOrDefault(false);
+        queue.Any(r => r.Session.Id == sessionId && StillWanted(r)) || inFlight.Map(id => id == sessionId).GetValueOrDefault(false);
 
     bool AnsweredWithinGrace(string sessionId) =>
         answered.TryGetValue(sessionId, out var at) && at + SessionKeeper.Grace > scheduler.Now;
