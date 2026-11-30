@@ -459,6 +459,8 @@ public sealed partial class TasksBoard : IDisposable
             GroupByWorkspace = GroupByWorkspace,
             // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
             OpenTasksInWindows = OpenTasksInWindows,
+            // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
+            ClaudeLinesOnBar = ShowClaudeLinesOnBar,
             // "Open in window" (task dca4ebeb): the task in a window of its own (OpenWindow).
             OpenWindow = id => OpenWindow(id),
             ShowStats = ShowStats,
@@ -642,6 +644,18 @@ public sealed partial class TasksBoard : IDisposable
         }
         OpenFresh();
         Arrived();
+    }
+
+    /// <summary>
+    /// A kind button on the bar (task a0dabf4c, FloatingBar.KindButtons.cs): the panel shown, or brought forward as Show
+    /// does, then, while the Inbox is its view, turned to the kind's tab and scrolled to its section
+    /// (TasksWindow.ShowInboxSection). With List or Matrix chosen it only shows: those views have no tabs to turn to.
+    /// Never hides the panel, as the Waiting on you group line never did: a press means "show me these".
+    /// </summary>
+    public void ShowKind(BarKind kind)
+    {
+        Show();
+        if (PanelState.Inbox) window.ShowInboxSection(BarKinds.TabOf(kind), BarKinds.SectionsOf(kind));
     }
 
     /// <summary>
@@ -989,6 +1003,18 @@ public sealed partial class TasksBoard : IDisposable
     {
         // A no-op write when it is already so (SaveTasksPanel compares); the redraw below then still runs, harmlessly.
         _ = manager.SaveTasksPanel(PanelState with { TasksInWindows = on });
+        Refresh();
+    }
+
+    /// <summary>
+    /// The Inbox's "Claude lines on the bar" checkbox in the Filter sheet (task a0dabf4c): ticked, the bar draws the Claude
+    /// tasks assigned to the user as lines among the notes, as it always did; unticked (the default), the bar lists only the
+    /// notes and counts those Claude tasks in one small button per kind (FloatingBar.KindButtons.cs). Saved at once and kept
+    /// across opens and restarts (AppState.TasksPanel.ClaudeLinesOnBar); the save pulses the state, which rebuilds the bar.
+    /// </summary>
+    public void ShowClaudeLinesOnBar(bool on)
+    {
+        _ = manager.SaveTasksPanel(PanelState with { ClaudeLinesOnBar = on });
         Refresh();
     }
 
@@ -2587,6 +2613,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     /// </summary>
     public bool OpensTasksInWindows { get; init; }
 
+    /// <summary>
+    /// Whether the Inbox's "Claude lines on the bar" checkbox is ticked (task a0dabf4c): the bar draws Claude's tasks as
+    /// lines rather than counting them in its kind buttons. Set by TasksBoard.WithInbox, like OpensTasksInWindows.
+    /// </summary>
+    public bool ShowsClaudeLinesOnBar { get; init; }
+
     /// <summary>The manager's open question (task 61e4d143), drawn as the violet line above the list; null for none.</summary>
     public ManagerAsk? ManagerAsks { get; init; }
     /// <summary>
@@ -2778,6 +2810,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The Inbox's "Open in windows" checkbox (task 2d8215a1): true opens tasks in windows of their own, false as pages in the panel. None, no checkbox.</summary>
     public Action<bool>? OpenTasksInWindows { get; init; }
+
+    /// <summary>The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c): true draws Claude's tasks as lines on the bar, false counts them in its kind buttons. None, no checkbox.</summary>
+    public Action<bool>? ClaudeLinesOnBar { get; init; }
 
     /// <summary>
     /// "Open in window" (task dca4ebeb): the task in a window of its own (TasksBoard.OpenWindow). None, the item and the

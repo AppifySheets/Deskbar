@@ -1143,7 +1143,7 @@ sealed class Harness
                 // The strips are the default; the harness is about the bar itself (see StubStore).
                 WindowListOffScreens = true,
                 // The Inbox is the default view (task 43a11881); the bar's tests were written for its plain lines (see StubStore).
-                TasksPanel = Deskbar.Core.Persistence.TasksPanelState.Default with { Inbox = false },
+                TasksPanel = Deskbar.Core.Persistence.TasksPanelState.Default with { Inbox = false, ClaudeLinesOnBar = true },
             },
         };
         var manager = new WorkspaceManager(desktops, monitor, new StubTitles(), store, clock);
@@ -1298,7 +1298,7 @@ sealed class StubStore : IPersistenceStore
     public AppState Stored { get; set; } = AppState.Empty with
     {
         WindowListOffScreens = true,
-        TasksPanel = Deskbar.Core.Persistence.TasksPanelState.Default with { Inbox = false },
+        TasksPanel = Deskbar.Core.Persistence.TasksPanelState.Default with { Inbox = false, ClaudeLinesOnBar = true },
     };
     public Result<AppState> Load() => Stored;
 

@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using CSharpFunctionalExtensions;
 using Deskbar.App;
+using Deskbar.Core.Persistence;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.Windows.Tests;
@@ -861,6 +862,27 @@ public partial class TasksBoardTests
         {
             new[] { k.Asking, k.Working, k.Note, parent }.ToList().ForEach(id => t.Controller.WindowOf(id)?.CloseForGood());
         }
+    });
+
+    // The Inbox's Filter sheet has "Claude lines on the bar" (task a0dabf4c): unticked by default, and ticking it saves
+    // TasksPanelState.ClaudeLinesOnBar and redraws the box ticked. The test harness's store starts with the lines ON, to
+    // keep the bar's older tests in the old look, so this test saves the real default first.
+    [Fact]
+    public void The_claude_lines_on_the_bar_checkbox_is_off_by_default_and_saves_when_ticked() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        Assert.True(t.Harness.Manager.SaveTasksPanel(TasksPanelState.Default with { Inbox = true }).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Assert.False(TasksPanelState.Default.ClaudeLinesOnBar);
+        Assert.False(t.Window.ClaudeLinesOn);
+        Assert.Equal("unchecked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Claude lines on the bar")));
+
+        t.Controller.ShowClaudeLinesOnBar(true);
+        Assert.True(t.Harness.Manager.State.TasksPanel?.ClaudeLinesOnBar);
+        Assert.True(t.Window.ClaudeLinesOn);
+        Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Claude lines on the bar")));
     });
 
     // Criterion 12: Snooze from a line hides the task; Snoozed in Filter lists it, and it can be woken.

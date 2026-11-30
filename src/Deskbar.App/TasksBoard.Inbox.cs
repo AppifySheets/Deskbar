@@ -155,6 +155,9 @@ public sealed partial class TasksBoard
             // The "Open in windows" checkbox beside it (task 2d8215a1), and what a line's click does (OpenInboxPage). Not
             // in FiltersOn: it changes where a task opens, not which lines show, so the Filter button does not count it.
             OpensTasksInWindows = PanelState.TasksInWindows,
+            // The "Claude lines on the bar" checkbox beside it (task a0dabf4c). Not in FiltersOn either: it changes the
+            // bar, not which lines the panel shows.
+            ShowsClaudeLinesOnBar = PanelState.ClaudeLinesOnBar,
             // The Claude card's "8 / 10" (task f9b7a6cc): the sessions the cap counts as running, and the cap. Asked at
             // each redraw; a new session list pulses sessionsChanged, which redraws, so the card follows every poll.
             ClaudeSlots = claudeSlots(),

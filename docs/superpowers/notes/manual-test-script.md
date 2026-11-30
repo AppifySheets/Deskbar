@@ -1610,9 +1610,29 @@ DR9. A task that is not Done yet but whose pull request merged (task 1afbd44f), 
      no pull request, has no mark at all, and so does a task reopened after it was Done (or a repeating task's
      next run) until it is Done again.
 
+## Only notes on the bar, Claude's tasks as kind buttons
+
+(Task a0dabf4c.) A docked bar, the tasks panel on the Inbox and closed, **Claude lines on the bar** unticked (the default).
+
+KB1. With Claude tasks waiting on you (a plain question, a question asking to merge a pull request, one waiting for a
+     deploy), a Done Claude task and two notes: the bar's lines are the two notes alone. Above them, under the add row,
+     a row of pills reads "1 question", "1 to merge", "1 to deploy", "1 finished", in that order, each with the
+     Inbox's mark for its kind. "+N more" counts only notes.
+KB2. Hover "1 question": the tooltip names the task. With more than fifteen tasks of a kind it ends "and N more".
+KB3. Click "1 to deploy": the tasks panel opens on Needs you, scrolled so the To deploy caption is at the top. Click
+     "1 finished" with the panel open: it stays open and scrolls to Finished. Open a task's page first, then click a
+     pill: the page closes and the list shows.
+KB4. A session asks a new question: "1 question" becomes "2 questions" without the notes moving. Answer and settle it:
+     the count goes back down; a kind that reaches zero loses its pill.
+KB5. Tick **Claude lines on the bar** in the Inbox's Filter sheet: the pills go and the Claude tasks are lines again,
+     with the NEEDS YOU caption and the fold of WG1 below. Untick it: back to KB1. Restart Deskbar: the box keeps its
+     state.
+KB6. On a floating bar: the pills stay in sight above the three-line view whatever is scrolled.
+
 ## The bar's waiting block folds after three
 
-(Task 39f4cc8a.) A docked bar, the tasks panel closed, Subtasks ticked.
+(Task 39f4cc8a.) A docked bar, the tasks panel closed, Subtasks ticked, **Claude lines on the bar** ticked (task
+a0dabf4c: unticked, the bar has no waiting block, KB1).
 
 WG1. With six tasks waiting on you (questions or Done) and one important note: the bar shows three waiting lines,
      then one line "+3 more waiting on you", then the important note right under it. The group line is orange when a
