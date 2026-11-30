@@ -112,40 +112,46 @@ public sealed class StalledTasksTests
     }
 
     // Task 5c939199 (2026-11-30): tasks handed back while their killed sessions sat in the keeper's queue stayed under
-    // "Went quiet" for hours, although nothing waited on Petre. Once the session is held (the keeper owes it a resume, or
-    // it waits for the limit or the reserve), the handed-back task is Claude's again, waiting its turn.
+    // "Went quiet" for hours, although nothing waited on Petre. Once the keeper itself will resume the session in turn
+    // (turnHeld), the handed-back task is Claude's again, waiting its turn, with its UpdatedAt (its queue place) kept.
     [Fact]
     public void A_handed_back_task_whose_session_waits_its_turn_goes_back_to_Claude()
     {
         var handedBack = Unanswered(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
         Assert.Equal(Assignee.Me, Get(handedBack.Board, id1).Assignee);
+        var updated = Get(handedBack.Board, id1).UpdatedAt;
+        var turn = new HashSet<string> { "s1" };
 
         var step = StalledTasks.Step(handedBack.Board, Nobody, Nobody, handedBack.LastBusy, At(40), handedBack.Nudged,
-            limitHeld: new HashSet<string> { "s1" }, holdAsks: true, handBackAtCap: true);
+            limitHeld: turn, holdAsks: true, handBackAtCap: true, turnHeld: turn);
 
         Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
         Assert.False(Get(step.Board, id1).HandedBack.HasValue);
+        Assert.Equal(updated, Get(step.Board, id1).UpdatedAt);
         Assert.Equal([id1], step.WaitsItsTurn);
         Assert.Empty(step.TakenBack);
         Assert.Empty(step.HandedBack);
         Assert.Empty(step.Nudge);
 
-        // While it waits it is neither asked nor handed back again, even at the cap under the pace.
+        // While it waits it is neither asked nor handed back again, even at the cap under the pace, and even when the
+        // caller passes turnHeld alone.
         var waiting = StalledTasks.Step(step.Board, Nobody, Nobody, step.LastBusy, At(90), step.Nudged,
-            limitHeld: new HashSet<string> { "s1" }, holdAsks: true, handBackAtCap: true);
+            holdAsks: true, handBackAtCap: true, turnHeld: turn);
         Assert.Same(step.Board, waiting.Board);
         Assert.Empty(waiting.WaitsItsTurn);
     }
 
-    // Only a held session's task: a handed-back task whose session nothing is about to resume (an idle session still
-    // listed, waiting on Petre) stays with him.
-    [Fact]
-    public void A_handed_back_task_whose_session_is_not_held_stays_with_Petre()
+    // Review of the branch: a session held only for the ask (limitHeld: a click's wake, the settle window after a restart)
+    // is not its turn coming, so the handed-back task stays with Petre. So does one whose session nothing holds.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_handed_back_task_whose_session_is_not_waiting_its_turn_stays_with_Petre(bool heldForTheAsk)
     {
         var handedBack = Unanswered(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
 
         var step = StalledTasks.Step(handedBack.Board, Nobody, Nobody, handedBack.LastBusy, At(40), handedBack.Nudged,
-            limitHeld: new HashSet<string> { "another" });
+            limitHeld: heldForTheAsk ? new HashSet<string> { "s1" } : null, turnHeld: new HashSet<string> { "another" });
 
         Assert.Same(handedBack.Board, step.Board);
         Assert.Equal(Assignee.Me, Get(step.Board, id1).Assignee);
@@ -158,7 +164,7 @@ public sealed class StalledTasksTests
     {
         var handedBack = Unanswered(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
         var waiting = StalledTasks.Step(handedBack.Board, Nobody, Nobody, handedBack.LastBusy, At(40), handedBack.Nudged,
-            limitHeld: new HashSet<string> { "s1" });
+            turnHeld: new HashSet<string> { "s1" });
 
         var quietAgain = StalledTasks.Step(waiting.Board, Nobody, Nobody, waiting.LastBusy, At(40) + StalledTasks.After, waiting.Nudged);
 
