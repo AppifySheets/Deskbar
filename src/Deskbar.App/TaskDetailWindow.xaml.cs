@@ -150,6 +150,9 @@ public partial class TaskDetailWindow : Window
 
     internal Action<string> OpenImage { get; init; } = PictureViewer.Show;
 
+    // A WAITING picture has no file yet: a click on its thumbnail opens it from its bytes (task f8325b75).
+    internal Action<byte[]> OpenPendingImage { get; init; } = PictureViewer.Show;
+
     internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>The task this window shows (Guid.Empty before the first Present).</summary>
@@ -1097,8 +1100,12 @@ public partial class TaskDetailWindow : Window
 
     void RefreshEditorPictures()
     {
-        var kept = editorKept.Select(relative => TaskImageFiles.Thumbnail(StateDir, relative, 96) is { HasValue: true } shown ? shown.Value : null).ToArray();
-        Fill(EditorPictures, [.. kept, .. editorNew.Select(p => (ImageSource?)p.Thumbnail)], i =>
+        // A kept picture is a file already: a click opens it by its path. One whose file is gone has nothing to open.
+        var kept = editorKept.Select(relative => TaskImageFiles.Thumbnail(StateDir, relative, 96) is { HasValue: true } shown
+            && TaskImages.Resolve(relative, StateDir) is { HasValue: true } path
+                ? ((ImageSource?)shown.Value, (Action?)(() => OpenImage(path.Value)))
+                : (null, null)).ToArray();
+        Fill(EditorPictures, [.. kept, .. editorNew.Select(Waiting)], i =>
         {
             if (i < editorKept.Count) editorKept.RemoveAt(i);
             else editorNew.RemoveAt(i - editorKept.Count);
@@ -1116,7 +1123,7 @@ public partial class TaskDetailWindow : Window
     });
 
     void RefreshCommentPictures() =>
-        Fill(CommentPictures, commentPictures.Select(p => (ImageSource?)p.Thumbnail).ToArray(), i =>
+        Fill(CommentPictures, commentPictures.Select(Waiting).ToArray(), i =>
         {
             commentPictures.RemoveAt(i);
             RefreshCommentPictures();
@@ -1212,15 +1219,20 @@ public partial class TaskDetailWindow : Window
         written.Select(relative => TaskImages.Resolve(relative, StateDir)).Where(path => path.HasValue).ToList()
             .ForEach(path => Result.Try(() => File.Delete(path.Value)));
 
+    // A waiting picture is a click target (task f8325b75): `Open` is what a click on its thumbnail does, null for one with
+    // nothing to show. A picture with no file yet opens from its bytes (OpenPendingImage).
+    (ImageSource? Thumbnail, Action? Open) Waiting(TaskImageFiles.Pending picture) =>
+        (picture.Thumbnail, () => OpenPendingImage(picture.Bytes));
+
     // A row of thumbnails, each with an x calling `remove` with its place; hidden when empty.
-    void Fill(Panel row, IReadOnlyList<ImageSource?> thumbnails, Action<int> remove)
+    void Fill(Panel row, IReadOnlyList<(ImageSource? Thumbnail, Action? Open)> pictures, Action<int> remove)
     {
         row.Children.Clear();
-        thumbnails.Select((thumbnail, i) => Thumb(thumbnail, () => remove(i))).ToList().ForEach(item => row.Children.Add(item));
-        row.Visibility = thumbnails.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        pictures.Select((picture, i) => Thumb(picture.Thumbnail, picture.Open, () => remove(i))).ToList().ForEach(item => row.Children.Add(item));
+        row.Visibility = pictures.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    FrameworkElement Thumb(ImageSource? thumbnail, Action remove)
+    FrameworkElement Thumb(ImageSource? thumbnail, Action? open, Action remove)
     {
         var cross = Flat(new TextBlock { Text = "✕", Foreground = Ink, FontSize = 9 }, "Remove picture", remove, new Thickness(3, 0, 3, 1), tip: "Take this picture out");
         cross.HorizontalAlignment = HorizontalAlignment.Right;
@@ -1228,7 +1240,7 @@ public partial class TaskDetailWindow : Window
         cross.Background = Frozen(0xCC, 0x15, 0x16, 0x1A);
         UIElement picture = thumbnail is null
             ? new Border { Width = 64, Height = 64, Background = ButtonFill }
-            : new Image { Source = thumbnail, Height = 64, Stretch = Stretch.Uniform };
+            : TaskImageRow.Waiting(new Image { Source = thumbnail, Height = 64, Stretch = Stretch.Uniform }, open ?? (() => { }));
         return new Border
         {
             Margin = new Thickness(0, 0, 6, 4),

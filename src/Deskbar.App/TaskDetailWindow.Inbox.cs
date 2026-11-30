@@ -82,7 +82,7 @@ public partial class TaskDetailWindow
         // An editor open in the old look keeps nothing, as Esc would (EndEdit); so does a comment edited in place.
         if (editing) EndEdit();
         if (editingComment is not null) EndEditComment();
-        var shown = new TasksWindow { Quiet = true, StateDir = StateDir, OpenImage = OpenImage, Now = Now, ClickClock = PageClickClock };
+        var shown = new TasksWindow { Quiet = true, StateDir = StateDir, OpenImage = OpenImage, OpenPendingImage = OpenPendingImage, Now = Now, ClickClock = PageClickClock };
         shown.Actions = Actions is { } actions ? InboxActions(actions) : null;
         shown.ShowInPanel = Actions?.ShowTask;
         // What was typed in the old comment box goes on in the page's.

@@ -95,7 +95,7 @@ public partial class TasksBoardTests
         Func<TaskItem, IReadOnlyList<SessionView>>? sessionsOf = null, Action<Guid>? startClaude = null,
         Func<TaskItem, string, Result>? openSession = null, IObservable<System.Reactive.Unit>? sessionsChanged = null,
         string edge = "right", double width = Wide, Func<TaskItem, int>? workingOf = null, double? screenDips = null,
-        string? stateDir = null, Action<string>? openImage = null, Func<Result>? openManager = null, Action<Uri>? openUri = null,
+        string? stateDir = null, Action<string>? openImage = null, Action<byte[]>? openPendingImage = null, Func<Result>? openManager = null, Action<Uri>? openUri = null,
         Func<TaskItem, Action<string>, ContextMenu?>? pickFolder = null, Func<Guid, Result>? runNow = null,
         Func<string, Maybe<string>>? askRepeat = null, Func<string, bool>? folderExists = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null,
@@ -121,6 +121,8 @@ public partial class TasksBoardTests
             Quiet = true, ClickClock = clickClock ?? (() => ClickStart.AddSeconds(seconds++)), Now = now ?? (() => Start.AddHours(1)),
             // Images in tasks: a scratch state folder, and a click on a picture recorded instead of opening a viewer.
             StateDir = stateDir ?? Path.GetTempPath(), OpenImage = openImage ?? (_ => { }),
+            // The same for a picture still waiting under a box (task f8325b75): no file yet, so it is handed over as bytes.
+            OpenPendingImage = openPendingImage ?? (_ => { }),
         };
 #pragma warning restore WPF0001
         // A panel wide enough for everything (Wide, below): the full line and the Matrix switch both need it. The slim line

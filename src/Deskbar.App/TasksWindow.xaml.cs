@@ -311,6 +311,10 @@ public partial class TasksWindow : Window
 
     internal Action<string> OpenImage { get; init; } = PictureViewer.Show;
 
+    // The same for a WAITING picture, which has no file yet and so no path: a click on its thumbnail under an add box, a
+    // comment box or the description editor opens it from its bytes (task f8325b75). A seam for the same reason.
+    internal Action<byte[]> OpenPendingImage { get; init; } = PictureViewer.Show;
+
     // A refusal (no viewer registered for PNG) is traced, never thrown: a click in the panel must not take the app down.
     internal static void OpenInViewer(string path)
     {

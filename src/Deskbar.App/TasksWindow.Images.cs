@@ -17,6 +17,14 @@ namespace Deskbar.App;
 // description saved; then the pictures are written (TaskImageFiles.Save) and their lines joined after the text
 // (TaskImages.Join). A comment of pictures alone is fine. A refused post or edit deletes the files it just wrote.
 //
+// A click on a waiting thumbnail opens that picture large in the lightbox (task f8325b75, Petre: "if I click on it nothing
+// happens, it should be like in VS Code"): a picture with no file yet by its bytes (OpenPendingImage), a KEPT one in the
+// description editor by its path (OpenImage, as a saved picture does). The click target is not focusable and sits under
+// the x, so neither a click on it nor on the x moves the keyboard, and the x still only removes. The lightbox takes
+// activation, which reaches the boxes as "the keyboard left the window" (NewFocus null, as Win+Shift+S does): the
+// description editor stays open for that (EditorKeepsFocus), and a comment draft or an add box loses nothing, because
+// its text and pictures are the window's, not the box's (a redraw waits behind MustWait while an editor is open).
+//
 // Pending pictures are the window's, keyed by task like the text drafts (`drafts`), so a redraw while Petre is mid-draft
 // (a session changing its status line) keeps them. The editor's are kept apart: the pictures already in the description
 // (kept, by relative path) and the ones pasted since (new), both dropped when the editor closes without saving.
@@ -75,7 +83,7 @@ public partial class TasksWindow
     {
         if (!pendingRows.TryGetValue(id, out var row)) return;
         var list = PendingImages(id);
-        Fill(row, list.Select(p => p.Thumbnail).ToArray(), i =>
+        Fill(row, list.Select(Waiting).ToArray(), i =>
         {
             pendingImages[id].RemoveAt(i);
             RefreshPending(id);
@@ -137,8 +145,13 @@ public partial class TasksWindow
     void RefreshEditorRow()
     {
         if (editorRow is null) return;
-        var kept = editorKept.Select(relative => TaskImageFiles.Thumbnail(StateDir, relative, 96) is { HasValue: true } shown ? shown.Value : null).ToArray();
-        Fill(editorRow, [.. kept, .. editorNew.Select(p => p.Thumbnail)], i =>
+        // A kept picture is a file already: a click opens it by its path, as a saved one does. One whose file is gone has no
+        // thumbnail and nothing to open.
+        var kept = editorKept.Select(relative => TaskImageFiles.Thumbnail(StateDir, relative, 96) is { HasValue: true } shown
+            && TaskImages.Resolve(relative, StateDir) is { HasValue: true } path
+                ? ((ImageSource?)shown.Value, (Action?)(() => OpenImage(path.Value)))
+                : (null, null)).ToArray();
+        Fill(editorRow, [.. kept, .. editorNew.Select(Waiting)], i =>
         {
             if (i < editorKept.Count) editorKept.RemoveAt(i);
             else editorNew.RemoveAt(i - editorKept.Count);
@@ -192,7 +205,7 @@ public partial class TasksWindow
     void TakeAddPictures() => PicturePaste.Take(AddBox, PasteIntoAdd);
 
     void RefreshAddPictures() =>
-        Fill(AddPictures, addImages.Select(p => p.Thumbnail).ToArray(), i =>
+        Fill(AddPictures, addImages.Select(Waiting).ToArray(), i =>
         {
             addImages.RemoveAt(i);
             RefreshAddPictures();
@@ -227,16 +240,21 @@ public partial class TasksWindow
         written.Select(relative => TaskImages.Resolve(relative, StateDir)).Where(path => path.HasValue).ToList()
             .ForEach(path => Result.Try(() => File.Delete(path.Value)));
 
+    // A WAITING PICTURE IS A CLICK TARGET (task f8325b75): `Open` is what a click on its thumbnail does, null for one that has
+    // nothing to show. A picture with no file yet opens from its bytes (OpenPendingImage).
+    (ImageSource? Thumbnail, Action? Open) Waiting(TaskImageFiles.Pending picture) =>
+        (picture.Thumbnail, () => OpenPendingImage(picture.Bytes));
+
     // A row of thumbnails, each with an x calling `remove` with its place. A picture that cannot be shown (a kept one whose
     // file is gone) is a small dim box, still with its x, so it can be taken out.
-    void Fill(Panel row, IReadOnlyList<ImageSource?> thumbnails, Action<int> remove)
+    void Fill(Panel row, IReadOnlyList<(ImageSource? Thumbnail, Action? Open)> pictures, Action<int> remove)
     {
         row.Children.Clear();
-        thumbnails.Select((thumbnail, i) => Pending(thumbnail, () => remove(i))).ToList().ForEach(item => row.Children.Add(item));
-        row.Visibility = thumbnails.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        pictures.Select((picture, i) => Pending(picture.Thumbnail, picture.Open, () => remove(i))).ToList().ForEach(item => row.Children.Add(item));
+        row.Visibility = pictures.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    FrameworkElement Pending(ImageSource? thumbnail, Action remove)
+    FrameworkElement Pending(ImageSource? thumbnail, Action? open, Action remove)
     {
         var cross = Flat(new TextBlock { Text = "✕", Foreground = Ink, FontSize = 9 }, "Remove picture", remove, new Thickness(3, 0, 3, 1));
         cross.Tag = RemovePictureTag;
@@ -246,9 +264,10 @@ public partial class TasksWindow
         cross.HorizontalAlignment = HorizontalAlignment.Right;
         cross.VerticalAlignment = VerticalAlignment.Top;
         cross.Background = Frozen(0xCC, 0x15, 0x16, 0x1A);
+        // The click target is under the x, which stays its own button on top and only removes.
         UIElement picture = thumbnail is null
             ? new Border { Width = PendingHeight, Height = PendingHeight, Background = Frozen(0xFF, 0x2A, 0x2C, 0x33) }
-            : new Image { Source = thumbnail, Height = PendingHeight, Stretch = Stretch.Uniform };
+            : TaskImageRow.Waiting(new Image { Source = thumbnail, Height = PendingHeight, Stretch = Stretch.Uniform }, open ?? (() => { }));
         return new Border
         {
             Margin = new Thickness(0, 0, 6, 4),

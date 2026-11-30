@@ -19,6 +19,13 @@ namespace Deskbar.App;
 //   - Esc, or an add, empties the box and drops the pictures (EndTyping with clear). A click elsewhere keeps them, as it
 //     keeps the text: the box is the draft (Ruling 9).
 //
+// A CLICK ON A WAITING THUMBNAIL OPENS IT LARGE (task f8325b75, Petre: "if I click on it nothing happens, it should be
+// like in VS Code"). At 28 DIP he could not see what he had pasted before Enter sent it. The thumbnail is a click target
+// (TaskImageRow.Waiting) that opens the picture in Deskbar's lightbox (PictureViewer.Show(bytes), through the seam
+// OpenPendingImage); the x stays its own button on top and only removes. The lightbox takes activation, so the bar is
+// deactivated: OnDeactivated ends the typing WITHOUT clearing (EndTyping clear: false), which keeps the box's text and
+// its pictures, exactly as a click on another app does (Ruling 9, the box is the draft).
+//
 // The thumbnails are small (TaskPictureHeight), because the bar is compact, and the row only exists while it holds a
 // picture. It sits in the footer, so the docked fit pass (FitTaskListToFreeHeight) has to measure again whenever it
 // appears or goes: PaintTaskAddPictures queues that pass.
@@ -35,6 +42,12 @@ public partial class FloatingBar
     /// The tests hand in a scratch folder, so nothing they paste lands in the real profile.
     /// </summary>
     internal string TaskStateDir { get; init; } = AppPaths.NewStateDir;
+
+    /// <summary>
+    /// What a click on a waiting picture's thumbnail does with its bytes: PictureViewer shows it large. A seam, so the tests
+    /// record the click instead of opening a lightbox.
+    /// </summary>
+    internal Action<byte[]> OpenPendingImage { get; init; } = PictureViewer.Show;
 
     readonly List<TaskImageFiles.Pending> taskAddImages = [];
     WrapPanel? taskAddPictures;
@@ -65,7 +78,7 @@ public partial class FloatingBar
     {
         if (taskAddPictures is null) return;
         taskAddPictures.Children.Clear();
-        taskAddImages.Select((picture, i) => TaskPictureTile(picture.Thumbnail, () =>
+        taskAddImages.Select((picture, i) => TaskPictureTile(picture.Thumbnail, () => OpenPendingImage(picture.Bytes), () =>
         {
             taskAddImages.RemoveAt(i);
             PaintTaskAddPictures();
@@ -98,9 +111,9 @@ public partial class FloatingBar
         return id => TaskImageFiles.Save(TaskStateDir, id, pictures, TaskNow()).Map(saved => TaskImages.Join(text, saved));
     }
 
-    // One pending picture: its thumbnail with a small x over the top right corner. The x is a task button, so it never
-    // takes the keyboard from the box (TaskButton is not focusable).
-    FrameworkElement TaskPictureTile(ImageSource thumbnail, Action remove)
+    // One pending picture: its thumbnail, a click target that opens it large, with a small x over the top right corner. The x
+    // is a task button, so it never takes the keyboard from the box (TaskButton is not focusable), and neither is the target.
+    FrameworkElement TaskPictureTile(ImageSource thumbnail, Action open, Action remove)
     {
         var cross = TaskButton("Remove picture", new TextBlock { Text = "✕", Foreground = TaskInk, FontSize = 8, Margin = new Thickness(2, 0, 2, 1) },
             remove, "Take this picture out");
@@ -114,7 +127,7 @@ public partial class FloatingBar
             BorderBrush = TaskTickEdge,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(2),
-            Child = new Grid { Children = { new Image { Source = thumbnail, Height = TaskPictureHeight, Stretch = Stretch.Uniform }, cross } },
+            Child = new Grid { Children = { TaskImageRow.Waiting(new Image { Source = thumbnail, Height = TaskPictureHeight, Stretch = Stretch.Uniform }, open), cross } },
         };
     }
 }

@@ -31,6 +31,13 @@ namespace Deskbar.App;
 //
 // A picture that cannot be read (deleted since the thumbnail was drawn, locked) falls back to the default viewer, which
 // says what is wrong in its own words; nothing is thrown into the click.
+//
+// A WAITING PICTURE TOO (task f8325b75, Petre: "if I click on it nothing happens, it should be like in VS Code, you can
+// click on the attached screenshot and see what's in there"). A picture pasted under an add box or a comment box has no file
+// yet, only its bytes in memory (TaskImageFiles.Pending), and as a 28 DIP thumbnail it could not be seen at all before
+// Enter sent it. Show(bytes) opens the same lightbox from those bytes. There is no file to hand over, so it has no "Open in
+// viewer" button, and bytes that cannot be decoded open nothing (the thumbnail was made from them a moment ago, so that is
+// only a damaged paste; it is traced, never thrown into the click).
 static class PictureViewer
 {
     /// <summary>The Tag of the enlarged Image, for the tests.</summary>
@@ -48,6 +55,22 @@ static class PictureViewer
             TasksWindow.OpenInViewer(path);
             return;
         }
+        Open(window);
+    }
+
+    /// <summary>Shows a picture that has no file yet (a waiting one) enlarged, from its PNG or JPEG bytes.</summary>
+    public static void Show(byte[] bytes)
+    {
+        if (Build(bytes) is not { } window)
+        {
+            ClickTrace.Write("picture viewer: a waiting picture could not be decoded");
+            return;
+        }
+        Open(window);
+    }
+
+    static void Open(Window window)
+    {
         // Held like an open menu, so the bar, the tasks panel and the screen strips stop re-asserting topmost over it
         // until it closes (OwnMenus.Hold has the reason).
         var release = OwnMenus.Hold();
@@ -59,7 +82,11 @@ static class PictureViewer
     /// <summary>The lightbox for this picture, not yet shown, or null when the file cannot be read.</summary>
     internal static Window? Build(string path) => Load(path) is { } bitmap ? Make(bitmap, path) : null;
 
-    static Window Make(BitmapSource bitmap, string path)
+    /// <summary>The lightbox for a picture held in memory, not yet shown: no "Open in viewer" button. Null when the bytes cannot be decoded.</summary>
+    internal static Window? Build(byte[] bytes) => Load(bytes) is { } bitmap ? Make(bitmap, null) : null;
+
+    // `path` is null for a picture that has no file: then there is no "Open in viewer" button.
+    static Window Make(BitmapSource bitmap, string? path)
     {
         var screen = ScreenUnderCursor();
         var scale = screen?.Scale ?? 1.0;
@@ -75,7 +102,7 @@ static class PictureViewer
         };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
 
-        var openInViewer = new Button
+        var openInViewer = path is null ? null : new Button
         {
             Content = "Open in viewer",
             Padding = new Thickness(10, 4, 10, 4),
@@ -107,10 +134,13 @@ static class PictureViewer
             Child = image,
         };
         Grid.SetRow(framed, 0);
-        Grid.SetRow(openInViewer, 1);
         Grid.SetRow(hint, 2);
         layout.Children.Add(framed);
-        layout.Children.Add(openInViewer);
+        if (openInViewer is not null)
+        {
+            Grid.SetRow(openInViewer, 1);
+            layout.Children.Add(openInViewer);
+        }
         layout.Children.Add(hint);
 
         var window = new Window
@@ -163,12 +193,13 @@ static class PictureViewer
             // records the state, and Show maximizes it on the screen holding its rectangle: the one moved to above.
             window.WindowState = WindowState.Maximized;
         };
-        openInViewer.Click += (_, e) =>
-        {
-            e.Handled = true;
-            CloseOnce();
-            TasksWindow.OpenInViewer(path);
-        };
+        if (openInViewer is not null)
+            openInViewer.Click += (_, e) =>
+            {
+                e.Handled = true;
+                CloseOnce();
+                TasksWindow.OpenInViewer(path!);
+            };
         // MouseUp rather than MouseDown: the press that opened the lightbox was on the thumbnail, so only a full click
         // made inside the lightbox closes it. A press on "Open in viewer" never gets here: ButtonBase marks the
         // mouse-up handled before it raises Click.
@@ -208,6 +239,23 @@ static class PictureViewer
                                       or ArgumentException or COMException or InvalidOperationException)
         {
             ClickTrace.Write($"picture viewer: could not read {path}: {e.Message}");
+            return null;
+        }
+    }
+
+    // The same for a picture held in memory: decoded at full size by the decoder the report pictures use (ReportImages.Decode,
+    // read through at once and frozen, so no stream is held). The caught failures are the file's too: bytes that are not an
+    // image.
+    static BitmapSource? Load(byte[] bytes)
+    {
+        try
+        {
+            return ReportImages.Decode(bytes);
+        }
+        catch (Exception e) when (e is IOException or FormatException or NotSupportedException or UnauthorizedAccessException
+                                      or ArgumentException or COMException or InvalidOperationException)
+        {
+            ClickTrace.Write($"picture viewer: could not decode a waiting picture: {e.Message}");
             return null;
         }
     }
