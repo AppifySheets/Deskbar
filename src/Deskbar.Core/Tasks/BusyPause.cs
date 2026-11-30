@@ -123,13 +123,20 @@ public static class BusyPause
         // Told to pause, the message landed, and its turn is over: the record goes on its task, busy or not (it is waiting
         // for "carry on"). A message CommentWaker dropped (the turn ended before it could land) marks nothing: that session
         // finished on its own and is not waiting for anything.
-        if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told) return new BusyStep.Mark(c.TaskId, c.SessionId);
+        // Never over another record: the reserve stop's lines or Petre's hold (ReserveStop) say more, and their own roads
+        // bring the session back.
+        if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told && !OtherRecord(c.StatusLine))
+            return new BusyStep.Mark(c.TaskId, c.SessionId);
         // Calm again and Deskbar's own work may go: told to carry on, paced. A CarryOnLine this run did not send (a restart
         // in between) is sent again: at worst one extra "carry on", never a session left waiting for good.
         if ((marked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && !c.InTurn)
             return new BusyStep.CarryOn(c.TaskId, c.SessionId);
         return Maybe<BusyStep>.None;
     }
+
+    static bool OtherRecord(string line) =>
+        line.StartsWith(ReserveStop.Line, StringComparison.Ordinal) || line.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
+        || line == ReserveStop.HeldLine;
 
     /// <summary>Whether a task carries one of the soft pause's lines (the keeper, the stalled rules and keep-warm read it).</summary>
     public static bool Marked(string statusLine) =>

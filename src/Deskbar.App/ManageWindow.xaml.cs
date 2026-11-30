@@ -91,6 +91,9 @@ public partial class ManageWindow : Window
         UsagePaceBox.IsChecked = !manager.State.UsagePaceOff;
         UsageReserveBox.Text = manager.State.UsageReserveInEffect.ToString();
         UsageReserveWeekBox.Text = manager.State.UsageReserveWeekInEffect.ToString();
+        // The machine-busy hold (task c454d19a), the same way.
+        MachineBusyBox.IsChecked = !manager.State.MachineBusyOff;
+        ShowMachineBusyNumbers();
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -469,6 +472,29 @@ public partial class ManageWindow : Window
             .TapError(Complain);
         UsageReserveBox.Text = manager.State.UsageReserveInEffect.ToString();
         UsageReserveWeekBox.Text = manager.State.UsageReserveWeekInEffect.ToString();
+    }
+
+    // The machine-busy hold (task c454d19a, AppState.MachineBusyOff): ClaudeSessions reads it with the next load sample.
+    void OnMachineBusyToggled(object s, RoutedEventArgs e) => manager.SetMachineBusy(MachineBusyBox.IsChecked == true);
+
+    // Its thresholds and window, applied together with their button like the reserves. A word that is not a whole number,
+    // or a value out of range (WorkspaceManager.SetMachineBusy*), is refused, and the boxes go back to what is in force.
+    void OnApplyMachineBusy(object s, RoutedEventArgs e)
+    {
+        static bool Whole(string text, out int n) => int.TryParse(text.Trim().TrimEnd('%'), out n);
+        (Whole(MachineBusyCpuBox.Text, out var cpu) && Whole(MachineBusyMemoryBox.Text, out var memory) && Whole(MachineBusyMinutesBox.Text, out var minutes)
+                ? manager.SetMachineBusyCpu(cpu).Bind(() => manager.SetMachineBusyMemory(memory)).Bind(() => manager.SetMachineBusyMinutes(minutes))
+                : Result.Failure("The CPU and memory thresholds and the minutes must be whole numbers."))
+            .TapError(Complain);
+        ShowMachineBusyNumbers();
+    }
+
+    void ShowMachineBusyNumbers()
+    {
+        var settings = manager.State.BusySettings;
+        MachineBusyCpuBox.Text = settings.Cpu.ToString();
+        MachineBusyMemoryBox.Text = settings.Memory.ToString();
+        MachineBusyMinutesBox.Text = settings.Minutes.ToString();
     }
 
     // --- the Settings tab (#151) -----------------------------------------------------------------

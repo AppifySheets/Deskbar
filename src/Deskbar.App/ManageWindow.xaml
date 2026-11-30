@@ -139,6 +139,25 @@
                             <TextBlock Text="% of the week for your own work" Margin="6,0,0,0" VerticalAlignment="Center"/>
                             <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyUsageReserves"/>
                         </StackPanel>
+                        <!-- The machine-busy hold (task c454d19a, AppState.MachineBusy*, MachineLoad and BusyPause): while
+                             the CPU or memory in use averages over its threshold for the window, Deskbar's own work waits
+                             and working background sessions are asked once to finish their step and wait. On by default.
+                             The numbers apply with their button, like the reserves. -->
+                        <CheckBox x:Name="MachineBusyBox" Margin="40,6,0,0" Checked="OnMachineBusyToggled" Unchecked="OnMachineBusyToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Hold Deskbar's work while the machine is busy, and ask working sessions to finish their step and wait"/>
+                        </CheckBox>
+                        <StackPanel Orientation="Horizontal" Margin="60,4,0,0">
+                            <TextBlock Text="Busy at" VerticalAlignment="Center"/>
+                            <TextBox x:Name="MachineBusyCpuBox" Width="40" Margin="8,0,0,0"/>
+                            <TextBlock Text="% CPU or" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="MachineBusyMemoryBox" Width="40" Margin="8,0,0,0"/>
+                            <TextBlock Text="% memory, averaged over" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="MachineBusyMinutesBox" Width="32" Margin="8,0,0,0"/>
+                            <TextBlock Text="min" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyMachineBusy"/>
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="It lets go once CPU is 20 points and memory 5 points under those. Your own clicks and comments are never held."/>
                         <!-- Why Claude Code's list of sessions cannot be read (Ruling 20; ClaudeSessions.ListProblem):
                              `claude` missing from the PATH, or a read that failed or could not be parsed. Then nothing is
                              resumed or adopted, and without this line nothing in Deskbar would say so. Hidden while the

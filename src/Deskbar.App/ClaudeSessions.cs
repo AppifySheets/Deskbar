@@ -1682,6 +1682,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // Task 543e147b: inside the usage reserve, running turns of Deskbar's own work are stopped too, and told to carry
         // on once it is over (ClaudeSessions.ReserveStop.cs).
         ReserveStopTick(listed, now);
+        // Task c454d19a: while the machine is busy, working background sessions are asked once to finish their step and
+        // wait, and told to carry on, paced, once it calms down (ClaudeSessions.MachineBusy.cs).
+        BusyPauseTick(listed, now);
         ScanLimitSignsIfDue(now, resuming);
         // The usage meter (step 1 of the usage pacing design): the probe, when the meter's schedule says a reading is due.
         // After the limit scan, which drops an old proof once no session is stopped on the limit.

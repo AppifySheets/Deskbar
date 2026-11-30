@@ -454,6 +454,21 @@ public static class ControlUsage
             new("usage-reserve-week", "[<percent>]",
                 "the share of the week Deskbar's own work never spends, kept for you; 10 until set, 0 to 90. Without a\n"
                 + "      percent it says what is set"),
+            new("machine-busy", "[on|off|status]",
+                "Manage's \"Hold Deskbar's work while the machine is busy\": while the CPU or memory in use averages over its\n"
+                + "      threshold for the window, Deskbar's own starts, resumes and messages wait, and working background\n"
+                + "      sessions are asked once to finish their step and wait, then told to carry on one at a time once it\n"
+                + "      calms down (on by default). Your own clicks and comments are never held. status, or no word, gives\n"
+                + "      the settings, the averages now and what the last pause did to the CPU"),
+            new("machine-busy-cpu", "[<percent>]",
+                "the CPU average that makes the machine busy; 80 until set, 30 to 100. It stays busy until the average\n"
+                + "      falls 20 points under it. Without a percent it says what is set"),
+            new("machine-busy-memory", "[<percent>]",
+                "the memory-in-use average that makes the machine busy; 90 until set, 50 to 99. It stays busy until the\n"
+                + "      average falls 5 points under it. Without a percent it says what is set"),
+            new("machine-busy-minutes", "[<n>]",
+                "the window the machine-busy averages are taken over, in minutes; 2 until set, 1 to 30. Without a number\n"
+                + "      it says what is set"),
             new("usage", "investigate [<note>]",
                 "look into the last half hour's token use: Deskbar adds a task in the Deskbar workspace with a digest of\n"
                 + "      who spent what, and starts its usage investigator on it, which says whether it was waste and, if so,\n"

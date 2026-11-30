@@ -1,0 +1,180 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// THE MACHINE-BUSY HOLD, the App's half (Deskbar task c454d19a; the rules and the measurements are in Core's MachineLoad
+// and BusyPause).
+//
+//   * ObserveLoad: the bar's own load readings (SystemStats, one a second; the App subscribes on the UI thread) go through
+//     MachineLoad.Next with Petre's settings. A spell's start and end are traced with the averages.
+//   * The pace reads it (PaceInputNow's Busy): while busy the pace is 0 with PaceMode.Busy, so every gate the pace feeds
+//     holds Deskbar's own work, and the queued status lines say "machine busy" (HeldBecause, UsagePace.QueuedReason).
+//   * BusyPauseTick, once a poll after the reserve stop: the soft pause for running sessions. The candidates are built as
+//     the reserve stop builds them (a keep-warm round's session left out, a Deskbar terminal counting as Petre's own work
+//     now). Pause is a watch nudge that only rides a running turn (WatchNudge.MidTurnOnly; CommentWaker drops it when the
+//     turn is over). Mark writes BusyPause.Line once the turn ends, CarryOn sends the paced "carry on" with
+//     WakeReason.MachineBusyResume and writes CarryOnLine, ClearLine takes the line back. While a task carries either line,
+//     ReserveMarked counts it: the keeper leaves its session alone, the stalled rules leave the task with Claude, and
+//     keep-warm keeps its cache warm within its own budget, oldest first as always.
+//   * THE MEASUREMENT (the task: "Measure whether CPU actually falls after the message"): the CPU average when the first
+//     pause of a spell went out, and two and five minutes later, is traced and kept for `machine-busy status`.
+public sealed partial class ClaudeSessions
+{
+    MachineLoadState load = MachineLoadState.Empty;
+
+    // Sessions this run of Deskbar told to pause, with when; memory only (the status line is the record once marked).
+    ImmutableDictionary<string, DateTimeOffset> busyTold = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // Sessions this run of Deskbar told to carry on after a spell, with when.
+    ImmutableDictionary<string, DateTimeOffset> busyCarriedOn = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // What the last spell's pause did to the CPU (see the header).
+    PauseProbe? pauseProbe;
+
+    sealed record PauseProbe(DateTimeOffset At, double CpuAt, int Sessions, double? After2, double? After5);
+
+    static readonly TimeSpan ProbeFirst = TimeSpan.FromMinutes(2), ProbeSecond = TimeSpan.FromMinutes(5);
+
+    // A pause CommentWaker dropped (the turn ended first) is forgotten after this, so the memory does not grow.
+    static readonly TimeSpan UnlandedPauseKept = TimeSpan.FromMinutes(10);
+
+    /// <summary>One load reading (CPU and memory in use, 0..100), from the bar's SystemStats. Called on the UI thread.</summary>
+    public void ObserveLoad(double cpu, double memory)
+    {
+        var settings = manager.State.BusySettings;
+        var next = MachineLoad.Next(load, new LoadSample(scheduler.Now, cpu, memory), settings);
+        if (next.Busy != load.Busy) trace?.Invoke(MachineLoad.TraceLine(next, settings));
+        load = next;
+    }
+
+    // The pace's Busy input (PaceInputNow).
+    Maybe<string> BusyHold() => MachineLoad.Hold(load);
+
+    /// <summary>`machine-busy status` in words: the averages now, whether it holds, and what the last pause did.</summary>
+    public Maybe<string> MachineBusyNow()
+    {
+        var settings = manager.State.BusySettings;
+        if (load.Samples.IsEmpty) return Maybe<string>.None;
+        var averages = Inv($"over the last {settings.Minutes} min the CPU averaged {load.Cpu.GetValueOrDefault():0}% and memory in use {load.Memory.GetValueOrDefault():0}%");
+        var state = !settings.On ? "off"
+            : load.Busy ? $"busy since {Clock(load.BusySince.Value)}: Deskbar's own work waits"
+            : "not busy";
+        var probe = pauseProbe is { } p
+            ? Inv($"; the last pause told {p.Sessions} session{(p.Sessions == 1 ? "" : "s")} to wait at {Clock(p.At)} with the CPU at {p.CpuAt:0}%")
+                + (p.After2 is { } two ? Inv($", {two:0}% two minutes later") : "")
+                + (p.After5 is { } five ? Inv($", {five:0}% five minutes later") : "")
+            : "";
+        return $"{state}; {averages}{probe}";
+    }
+
+    void BusyPauseTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
+    {
+        ProbeAfterPause(now);
+        var spell = manager.State.BusySettings.On ? load.BusySince : Maybe<DateTimeOffset>.None;
+        var entries = WakeEntries();
+        var candidates = tasks.Board.Tasks
+            .Where(task => task.IsClaudes && task.IsOpen)
+            .Select(task => (Task: task, Session: LatestSession(task)))
+            .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id))
+            .Select(pair => (pair.Task, Session: pair.Session.Value, Agent: listed.TryFirst(agent => agent.SessionId == pair.Session.Value.Id)))
+            .Select(item =>
+            {
+                var told = busyTold.TryGetValue(item.Session.Id, out var toldAt) ? Maybe.From(toldAt) : Maybe<DateTimeOffset>.None;
+                return new BusyCandidate(item.Task.Id, item.Session.Id,
+                    item.Agent.Map(agent => agent.Background).GetValueOrDefault(false),
+                    item.Agent.Map(agent => agent.HasProcess && !agent.TurnOver).GetValueOrDefault(false),
+                    item.Task.StatusLine,
+                    // As the reserve stop: a Deskbar terminal on it is where Petre types, his own work now.
+                    WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now),
+                    told,
+                    told.HasValue && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= toldAt).HasValue,
+                    busyCarriedOn.ContainsKey(item.Session.Id),
+                    busyCarriedOn.TryGetValue(item.Session.Id, out var sentAt)
+                        && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyResume && entry.At >= sentAt).HasValue);
+            })
+            .ToList();
+        // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own.
+        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0, candidates, reserveStopping.Union(reserveStopped.Keys));
+        var paused = steps.OfType<BusyStep.Pause>().Count();
+        if (paused > 0) NotePauseForProbe(paused, now);
+        steps.ToList().ForEach(step => TakeBusyStep(step, now));
+        // A pause that never landed (the turn ended first) is forgotten after a while; one whose task no longer carries a
+        // line and whose session is not working any more is done with.
+        busyTold = busyTold
+            .Where(pair => now - pair.Value < UnlandedPauseKept
+                || candidates.Any(c => c.SessionId == pair.Key && (c.PauseDelivered || BusyPause.Marked(c.StatusLine))))
+            .ToImmutableDictionary();
+        busyCarriedOn = busyCarriedOn
+            .Where(pair => candidates.Any(c => c.SessionId == pair.Key && c.StatusLine.StartsWith(BusyPause.CarryOnLine, StringComparison.Ordinal)))
+            .ToImmutableDictionary();
+    }
+
+    void TakeBusyStep(BusyStep step, DateTimeOffset now)
+    {
+        switch (step)
+        {
+            case BusyStep.Pause pause:
+                busyTold = busyTold.SetItem(pause.SessionId, now);
+                trace?.Invoke($"claude sessions: {pause.SessionId} (task {pause.TaskId}) works while the machine is busy ({load.Why}); asked to finish its step and wait");
+                tasks.SendWatchNudge(new WatchNudge(pause.TaskId, BusyPause.PauseMessage(load.Why))
+                {
+                    Reason = WakeReason.MachineBusyPause,
+                    MidTurnOnly = true,
+                });
+                break;
+            case BusyStep.Mark mark:
+                trace?.Invoke($"claude sessions: {mark.SessionId} (task {mark.TaskId}) ended its turn to wait out the busy machine");
+                tasks.SetStatusLine(mark.TaskId, BusyPause.Line)
+                    .TapError(e => trace?.Invoke($"claude sessions: no status line on {mark.TaskId}: {e}"));
+                Say(mark.TaskId, "The machine is busy, so this task's session finished its step and waits. Deskbar tells it to carry on once the load drops.");
+                break;
+            case BusyStep.CarryOn carryOn:
+                busyCarriedOn = busyCarriedOn.SetItem(carryOn.SessionId, now);
+                trace?.Invoke($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) waited out the busy machine; told to carry on (paced)");
+                tasks.SetStatusLine(carryOn.TaskId, BusyPause.CarryOnLine)
+                    .TapError(e => trace?.Invoke($"claude sessions: no status line on {carryOn.TaskId}: {e}"));
+                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId, BusyPause.CarryOnMessage) { Reason = WakeReason.MachineBusyResume });
+                break;
+            case BusyStep.ClearLine clear:
+                busyTold = busyTold.Remove(clear.SessionId);
+                busyCarriedOn = busyCarriedOn.Remove(clear.SessionId);
+                tasks.Board.Tasks.TryFirst(task => task.Id == clear.TaskId)
+                    .Where(task => BusyPause.Marked(task.StatusLine))
+                    .Tap(task => tasks.SetStatusLine(task.Id, "")
+                        .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
+                break;
+        }
+    }
+
+    // The first pause of a spell starts a probe; later ones in the same spell add their sessions to it.
+    void NotePauseForProbe(int sessions, DateTimeOffset now)
+    {
+        var cpu = load.Cpu.GetValueOrDefault();
+        pauseProbe = pauseProbe is { } p && load.BusySince.TryGetValue(out var since) && p.At >= since
+            ? p with { Sessions = p.Sessions + sessions }
+            : new PauseProbe(now, cpu, sessions, null, null);
+        trace?.Invoke(Inv($"machine busy: asked {sessions} working session{(sessions == 1 ? "" : "s")} to wait, the CPU averaging {cpu:0}% and memory {load.Memory.GetValueOrDefault():0}%"));
+    }
+
+    // Two and five minutes after the first pause, the averages then: whether the message brought the load down.
+    void ProbeAfterPause(DateTimeOffset now)
+    {
+        if (pauseProbe is not { } p) return;
+        var cpu = load.Cpu.GetValueOrDefault();
+        if (p.After2 is null && now - p.At >= ProbeFirst)
+        {
+            pauseProbe = p with { After2 = cpu };
+            trace?.Invoke(Inv($"machine busy: two minutes after asking {p.Sessions} session{(p.Sessions == 1 ? "" : "s")} to wait, the CPU averages {cpu:0}% (it was {p.CpuAt:0}%)"));
+        }
+        else if (p.After2 is not null && p.After5 is null && now - p.At >= ProbeSecond)
+        {
+            pauseProbe = p with { After5 = cpu };
+            trace?.Invoke(Inv($"machine busy: five minutes after asking {p.Sessions} session{(p.Sessions == 1 ? "" : "s")} to wait, the CPU averages {cpu:0}% (it was {p.CpuAt:0}%)"));
+        }
+    }
+
+    static string Inv(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}
