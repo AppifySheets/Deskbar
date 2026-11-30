@@ -977,7 +977,10 @@ public partial class FloatingBar
         // The manager's question (task 61e4d143, FloatingBar.ManagerLine.cs) sits between the add row and the lines, outside
         // the scrolling viewer, so it is always the first line in sight and never scrolls away: its priority.
         taskManagerHost = new Border { Tag = "manager-line-host", Visibility = Visibility.Collapsed };
-        var host = new TakesNoWidth(VisibleWidthOf) { Child = new StackPanel { Children = { taskProblemHost, addRow, taskManagerHost, taskLinesScroller, InboxFooterRow() } } };
+        // The kind buttons (task a0dabf4c, FloatingBar.KindButtons.cs) under the manager's line and above the notes, outside
+        // the viewer for the same reason: always in sight.
+        taskKindsPanel = BuildKindButtons();
+        var host = new TakesNoWidth(VisibleWidthOf) { Child = new StackPanel { Children = { taskProblemHost, addRow, taskManagerHost, taskKindsPanel, taskLinesScroller, InboxFooterRow() } } };
         TaskListLine.Child = host;
         // A RIGHT-CLICK IN THE LIST NEVER OPENS THE BAR'S MENU (Petre's screenshot: right-clicking a task line opened New
         // workspace, Window list, Arrange, Dock, Manage, Exit). The bar's menu is the Root's ContextMenu, and a
@@ -1160,12 +1163,17 @@ public partial class FloatingBar
         // RULING 48: the bar lists a Claude task only while it needs Petre (NeedsYou). The window shows everything.
         // The bar's lines in the pile's order; UnderParents draws subtasks under their parent. WithPendingCloses does it
         // again with the lines in their undo window among them (review of #467, finding 4).
-        var flat = Lines(taskService.Board, WorkspaceName, id => workspaceAccents.GetValueOrDefault(id), SessionWindow, GoalTitle,
+        var mine = Lines(taskService.Board, WorkspaceName, id => workspaceAccents.GetValueOrDefault(id), SessionWindow, GoalTitle,
                 taskService.DeliveryOf,
                 // Asked only of the lines the bar keeps (NeedsYou): the others are dropped below, so their folders and
                 // transcripts are not looked up on every paint (task 6a57f59b review).
                 OpensClaudeSession is { } opens ? t => t.Assignee.IsMe && opens(t) : null)
             .Where(NeedsYou).ToArray();
+        // ONLY NOTES, UNLESS "Claude lines on the bar" IS TICKED (task a0dabf4c, FloatingBar.KindButtons.cs): the Claude
+        // lines leave the list and are counted in the kind buttons above it. Everything below (subtasks, the fold, the
+        // slots, "+N more") then works on the notes alone, so "+N more" counts notes.
+        var claudeLines = ClaudeLinesOnBar ? [] : KindLinesOf(mine.Where(l => l.Claudes));
+        var flat = ClaudeLinesOnBar ? mine : mine.Where(l => !l.Claudes).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
         // Warehouse parent and its subtasks under it: "same checkbox"). One setting, saved by the panel, so the bar and
         // the panel never disagree; a state pulse rebuilds the bar, and the rebuild repaints this list.
@@ -1193,7 +1201,9 @@ public partial class FloatingBar
         // folded line's status (the ink, the tooltip's "Done: ") and title (the tooltip).
         var shape = string.Join("\n", all.Select(ShapeOf).Prepend(
             $"{InboxBarOn}|{taskListExpanded}|{ToggleTasksPanel is null}|{TextOffset}|{problem.GetValueOrDefault("")}|{slots}|{editingTask}|{managerAsk}|{PermissionShape()}|" +
-            $"{fold.At}|{fold.KeptSelected}|{string.Join(',', fold.Folded.Select(l => $"{l.Id}:{l.Status}:{l.Title}"))}"));
+            $"{fold.At}|{fold.KeptSelected}|{string.Join(',', fold.Folded.Select(l => $"{l.Id}:{l.Status}:{l.Title}"))}|" +
+            // The kind buttons (task a0dabf4c): a count, a kind or a tooltip title changed repaints them.
+            KindsShape(claudeLines)));
         if (shape == lastTaskListShape) return;
         lastTaskListShape = shape;
 
@@ -1212,6 +1222,7 @@ public partial class FloatingBar
             taskProblemHost.Visibility = problem.HasValue ? Visibility.Visible : Visibility.Collapsed;
         }
         PaintManagerLine(managerAsk);
+        PaintKindButtons(claudeLines);
         shownTaskLines.ToList().ForEach(line => taskLinesPanel.Children.Add(TaskLineButton(line)));
         // The folded Waiting on you lines' one line, where the block ends (FoldWaiting).
         if (fold.Any) taskLinesPanel.Children.Insert(fold.At, WaitingGroupButton(fold));
@@ -1222,7 +1233,8 @@ public partial class FloatingBar
         // of the key (review minor 3 of 187cf4a).
         // The manager line showing or going moves every task line down or up, so it is part of the key too.
         // The group line coming, going or moving moves the lines below it, so its place is part of the key as well.
-        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}"));
+        // The kind buttons' row coming, going or gaining a button can move the lines too (task a0dabf4c).
+        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}|{shownKinds.Count}"));
         if (placesKey != taskLinePlaces)
         {
             taskLinePlaces = placesKey;

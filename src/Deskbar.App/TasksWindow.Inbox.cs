@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
@@ -89,6 +90,29 @@ public partial class TasksWindow
         inboxFollowed = null;
         RedrawInbox();
     }
+
+    /// <summary>
+    /// A kind button on the bar (task a0dabf4c, FloatingBar.KindButtons.cs): the Inbox's list (a task's page or the
+    /// manager's left), on <paramref name="tab"/>, scrolled so the first of <paramref name="sections"/> on show is at the
+    /// top; the top of the list when none is (the panel's own filters can hide a kind's lines). The scroll waits for the
+    /// layout the tab's redraw starts, at Loaded priority, so the captions it looks for exist and have their places.
+    /// </summary>
+    internal void ShowInboxSection(InboxTab tab, IReadOnlyList<InboxSection> sections)
+    {
+        if (latest?.Inbox is null) return;
+        if (inboxPage is not null || InboxPage.Visibility == Visibility.Visible) LeaveInboxPage();
+        ChooseInboxTab(tab);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            var ids = sections.Select(SectionId).ToHashSet();
+            var caption = Rows.Children.OfType<FrameworkElement>().FirstOrDefault(c => ids.Contains(AutomationProperties.GetAutomationId(c)));
+            if (caption is null) Scroller.ScrollToTop();
+            else Scroller.ScrollToVerticalOffset(Math.Max(0, caption.TranslatePoint(new Point(0, 0), Rows).Y));
+        });
+    }
+
+    // A section caption's automation id, which ShowInboxSection finds it by (the Tag is the keys' "task-group" already).
+    internal static string SectionId(InboxSection section) => $"inbox-section-{section}";
 
     // The window's own Inbox state changed (a tab, the sheet, the search row): drawn again from the latest view, which the
     // signature now tells apart. Present, so a menu or a press in flight holds it as it holds any redraw.
@@ -512,11 +536,16 @@ public partial class TasksWindow
     {
         var (caption, words) = InboxTabs.CaptionOf(section);
         var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, afterAnother ? 13 : 10, 10, 5), Tag = "task-group" };
+        // Found by its section when a kind button on the bar opens the panel there (ShowInboxSection, task a0dabf4c).
+        AutomationProperties.SetAutomationId(line, SectionId(section));
         line.Children.Add(Text(caption.ToUpperInvariant(), 11, InboxLook.Ink3, FontWeights.SemiBold));
         line.Children.Add(Text($"{count}", 11, InboxLook.Ink2, FontWeights.SemiBold, new Thickness(7, 0, 0, 0)));
         if (words.Length > 0) line.Children.Add(Text(words, 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(7, 0, 0, 0)));
         if (section != InboxSection.Idle) return line;
         var dashed = new StackPanel { Tag = "task-group" };
+        // The outer element is the one in Rows, so it carries the id the kind buttons look for (ShowInboxSection).
+        AutomationProperties.SetAutomationId(dashed, SectionId(section));
+        AutomationProperties.SetAutomationId(line, "");
         dashed.Children.Add(new System.Windows.Shapes.Rectangle
         {
             Height = 1, Stroke = InboxLook.StrongLine, StrokeThickness = 1, StrokeDashArray = [3, 3], SnapsToDevicePixels = true,

@@ -1,0 +1,54 @@
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests;
+
+// The floating bar's kind buttons count Claude tasks by kind instead of drawing them as lines (BarKinds, task a0dabf4c).
+// This is the pure mapping from an Inbox mark to a kind, and the counts and words the buttons show.
+public class BarKindsTests
+{
+    [Theory]
+    [InlineData(InboxMark.Asks, BarKind.Questions)]
+    [InlineData(InboxMark.AsksPermission, BarKind.Questions)]
+    [InlineData(InboxMark.WentQuiet, BarKind.Questions)]
+    [InlineData(InboxMark.ReadyToMerge, BarKind.ToMerge)]
+    [InlineData(InboxMark.WaitsForDeploy, BarKind.ToDeploy)]
+    [InlineData(InboxMark.Finished, BarKind.Finished)]
+    [InlineData(InboxMark.FinishedNotRunning, BarKind.Finished)]
+    [InlineData(InboxMark.DeployUnchecked, BarKind.Finished)]
+    [InlineData(InboxMark.Working, BarKind.Working)]
+    [InlineData(InboxMark.Idle, BarKind.Working)]
+    [InlineData(InboxMark.UsageLimit, BarKind.Working)]
+    public void A_mark_maps_to_its_kind(InboxMark mark, BarKind kind) => Assert.Equal(kind, BarKinds.KindOf(mark).Value);
+
+    [Theory]
+    [InlineData(InboxMark.Note)]
+    [InlineData(InboxMark.Closed)]
+    [InlineData(InboxMark.Snoozed)]
+    public void Notes_closed_and_snoozed_tasks_have_no_kind(InboxMark mark) => Assert.True(BarKinds.KindOf(mark).HasNoValue);
+
+    [Fact]
+    public void Count_orders_by_kind_and_skips_kinds_with_none() =>
+        Assert.Equal(
+            [new BarKindCount(BarKind.Questions, 2), new BarKindCount(BarKind.Finished, 1), new BarKindCount(BarKind.Working, 1)],
+            BarKinds.Count([InboxMark.Working, InboxMark.Finished, InboxMark.Asks, InboxMark.Note, InboxMark.WentQuiet]));
+
+    [Fact]
+    public void Count_of_nothing_is_no_buttons() => Assert.Empty(BarKinds.Count([InboxMark.Note, InboxMark.Closed]));
+
+    [Fact]
+    public void Questions_read_as_singular_for_one_and_plural_otherwise()
+    {
+        Assert.Equal("1 question", BarKinds.TextOf(new BarKindCount(BarKind.Questions, 1)));
+        Assert.Equal("2 questions", BarKinds.TextOf(new BarKindCount(BarKind.Questions, 2)));
+        Assert.Equal("question", BarKinds.WordsOf(BarKind.Questions, 1));
+        Assert.Equal("questions", BarKinds.WordsOf(BarKind.Questions, 2));
+    }
+
+    [Fact]
+    public void A_merge_question_opens_the_question_section_and_working_opens_the_claude_tab()
+    {
+        Assert.Equal([InboxSection.Questions], BarKinds.SectionsOf(BarKind.ToMerge));
+        Assert.Equal(InboxTab.Claude, BarKinds.TabOf(BarKind.Working));
+        Assert.Equal(InboxTab.NeedsYou, BarKinds.TabOf(BarKind.Questions));
+    }
+}

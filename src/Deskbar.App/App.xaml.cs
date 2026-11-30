@@ -2748,6 +2748,9 @@ public partial class App : Application
                 // "+N more" and "All tasks": the tasks panel shown or hidden (TasksBoard.Toggle). The board is built
                 // with quick find below, so it is read through the field.
                 ToggleTasksPanel = () => tasksBoard?.Toggle(),
+                // A kind button above the notes (task a0dabf4c, FloatingBar.KindButtons.cs): the panel on that kind's Inbox
+                // tab and section (TasksBoard.ShowKind).
+                OpenKind = kind => tasksBoard?.ShowKind(kind),
                 // The Manager button: today's manager session, on its page in the tasks panel (task 6c4c067f, OpenManagerPage).
                 // A refusal (Claude sessions off, not ready) is said at once in a message box, as the Start Claude menu says
                 // its own; a failure later is told by Open itself.

@@ -977,6 +977,13 @@ public sealed record TasksPanelState(bool Open, double Width)
     // the other checkboxes of the Filter sheet. An init property, so an older file loads as false: today's page.
     public bool TasksInWindows { get; init; }
 
+    // Whether the Inbox's "Claude lines on the bar" checkbox is ticked (task a0dabf4c, Petre: "only show notes in my main
+    // bar, give tasks a button with a number and summary"). Unticked, the default, the bar lists only his notes and counts
+    // the Claude tasks it used to draw as lines in one small button per kind (Tasks.BarKinds, FloatingBar.KindButtons.cs).
+    // Ticked, the bar draws them as lines again, as it did before. Stored as the old way's switch so an older file, which
+    // loads it as false, gets the new bar.
+    public bool ClaudeLinesOnBar { get; init; }
+
     // Whether the "Claude working" chip is on (task 93fa0b9b, 2026-11-25, Petre: "just like with current workspace"):
     // kept across opens and restarts for the same reason. An init property, so an older file loads as false. Only READ
     // since the three-way switch replaced the chip (task 10b49554): a file written before it, with the chip on, opens on

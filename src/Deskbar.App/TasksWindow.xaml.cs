@@ -275,6 +275,9 @@ public partial class TasksWindow : Window
 
     // Whether the Inbox's "Open in windows" checkbox is ticked, as last drawn (task 2d8215a1), for the tests.
     internal bool InWindowsOn { get; private set; }
+
+    // For the tests: whether the "Claude lines on the bar" checkbox was last drawn ticked (task a0dabf4c).
+    internal bool ClaudeLinesOn { get; private set; }
     internal bool AddBoxShown => AddRow.Visibility == Visibility.Visible;
     internal string? Problem => ProblemText.Visibility == Visibility.Visible ? ProblemText.Text : null;
     internal bool ThreadShown(Guid id) => authors.ContainsKey(id);
@@ -693,6 +696,8 @@ public partial class TasksWindow : Window
             $"{view.GroupsByWorkspace}",
             // The Inbox's "Open in windows" checkbox (task 2d8215a1), which moves no line at all.
             $"{view.OpensTasksInWindows}",
+            // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c), which moves no line here either.
+            $"{view.ShowsClaudeLinesOnBar}",
             // The manager's question (task 61e4d143): asked, replaced or cleared redraws its line. Its time too, so the same
             // text asked again counts its age from the new ask; the age itself is rewritten once a minute (RefreshAges).
             // An answer in place of a question (task 2c5de076) redraws it too, even with the same text.
@@ -869,6 +874,23 @@ public partial class TasksWindow : Window
             Filters.Children.Add(inWindows);
         }
         InWindowsOn = view.OpensTasksInWindows;
+        // "Claude lines on the bar", after "Open in windows" (task a0dabf4c; Petre: "only show notes in my main bar, give
+        // tasks a button with a number and summary"). Unticked, the default, the bar lists only notes and counts Claude's
+        // tasks in one small button per kind; ticked, it draws them as lines as it used to. A setting of the bar kept here
+        // because the Filter sheet is where the other "how do I like my tasks" boxes are, and it is one click from the bar.
+        if (view.Inbox is not null && Actions?.ClaudeLinesOnBar is { } claudeLines)
+        {
+            var on = view.ShowsClaudeLinesOnBar;
+            var lines = Flat(CheckContent(on, "Claude lines on the bar"), "Claude lines on the bar", () => claudeLines(!on), new Thickness(6, 2, 8, 2));
+            Picked(lines, on);
+            lines.Margin = new Thickness(0, 0, 6, ChipRowGap);
+            lines.ToolTip = on
+                ? "The bar lists Claude's tasks that need you as lines among your notes. Untick to list only notes there, with one button per kind of Claude task"
+                : "The bar lists only your notes, and Claude's tasks are counted in one button per kind above them. Tick to list them as lines again";
+            AutomationProperties.SetItemStatus(lines, on ? "checked" : "unchecked");
+            Filters.Children.Add(lines);
+        }
+        ClaudeLinesOn = view.ShowsClaudeLinesOnBar;
         var following = view.Where.FollowsCurrent;
         var current = Flat(CheckContent(following, "Current workspace"), "Current workspace",
             () => Actions?.FilterWorkspace(following ? TaskWorkspaceFilter.All : TaskWorkspaceFilter.Current), new Thickness(6, 2, 8, 2));
