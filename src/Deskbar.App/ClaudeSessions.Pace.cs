@@ -16,8 +16,9 @@ namespace Deskbar.App;
 //     3): a reason while its hold is tripped, which sets the pace to 0 for every road but Petre's own. None by default.
 //   * KEEP-WARM'S SET-ASIDE (task c7626c04, docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md, "The
 //     budget"): while keep-warm is on, what is left of its budget this window (KeepWarm.Budget less the rounds' spend,
-//     ClaudeSessions.KeepWarm.cs) comes out of the pace's `left`, so the hold comes that much sooner and the rounds have
-//     room, while Petre's reserve stays whole. Only what is LEFT of the budget: what the rounds already spent is in the
+//     ClaudeSessions.KeepWarm.cs) slows the pace's even sum, so Deskbar's own work thins out before the line. It no longer
+//     moves the reserve line itself (task ec032b42: with 4.4 points set aside the stop fired at 81%), so the rounds' pings
+//     past the line spend from the reserve. Only what is LEFT of the budget: what the rounds already spent is in the
 //     meter's `used`, and counting it again would hold Deskbar's work back twice.
 //   * The manager (ManagerActions) asks Stops before an event wake: none while Deskbar's own work is stopped (the reserve
 //     or a hold). Petre's own message to it goes another road and is never held.

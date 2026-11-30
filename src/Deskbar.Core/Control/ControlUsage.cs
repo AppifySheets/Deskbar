@@ -449,6 +449,7 @@ public static class ControlUsage
                 + "      clicks, comments and messages to the manager are never held"),
             new("usage-reserve", "[<percent>]",
                 "the share of the five-hour window Deskbar's own work never spends, kept for you; 15 until set, 0 to 90.\n"
+                + "      It shrinks to 5 over the last two hours before the reset, since what is left then is lost anyway.\n"
                 + "      Without a percent it says what is set"),
             new("usage-reserve-week", "[<percent>]",
                 "the share of the week Deskbar's own work never spends, kept for you; 10 until set, 0 to 90. Without a\n"

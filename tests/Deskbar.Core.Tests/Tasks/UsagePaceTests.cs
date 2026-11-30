@@ -88,12 +88,12 @@ public class UsagePaceTests
         Assert.Equal(UsagePace.PerBusyDefault, UsagePace.Target(Input(Read(20))).PerBusy);
     }
 
-    // `hours` never goes under half an hour: 65 points at 30 an hour a session over 0.5 h would be 4.3; over 1 minute it
-    // would be every session at once.
+    // `hours` never goes under half an hour: a minute before the reset the reserve has shrunk to 5, so 75 points at 40 an
+    // hour a session over 0.5 h is 3.75; over 1 minute it would be every session at once.
     [Fact]
     public void Hours_never_go_under_half_an_hour()
     {
-        var pace = UsagePace.Target(Input(Read(20), Reckoned(null, 30), now: Reset.AddMinutes(-1)));
+        var pace = UsagePace.Target(Input(Read(20), Reckoned(null, 40), now: Reset.AddMinutes(-1)));
 
         Assert.Equal(0.5, pace.Hours!.Value, 3);
         Assert.Equal(4, pace.Pace);
@@ -129,14 +129,81 @@ public class UsagePaceTests
         Assert.Equal(PaceMode.Even, pace.Mode);
     }
 
-    // The keep-warm set-aside (task c7626c04) comes out of `left`, so the hold comes that much sooner.
+    // The keep-warm set-aside (task c7626c04) slows the even sum: 65 points at 5 an hour a session over 4 h is 3 sessions,
+    // and with 25 of them set aside 40 is 2.
     [Fact]
-    public void The_keep_warm_set_aside_comes_out_of_left()
+    public void The_keep_warm_set_aside_slows_the_sum()
     {
-        Assert.Equal(1, UsagePace.Target(Input(Read(70), Reckoned(null, 5))).Pace);
-        var held = UsagePace.Target(Input(Read(70), Reckoned(null, 5), setAside: 15));
-        Assert.Equal(0, held.Pace);
-        Assert.Contains("keep-warm", held.Why);
+        Assert.Equal(3, UsagePace.Target(Input(Read(20), Reckoned(null, 5))).Pace);
+        var slowed = UsagePace.Target(Input(Read(20), Reckoned(null, 5), setAside: 25));
+        Assert.Equal(2, slowed.Pace);
+        Assert.StartsWith("65 points left, less 25 kept for keep-warm, over 4.0 h", slowed.Why);
+    }
+
+    // ...but it never moves the reserve line (task ec032b42): on 2026-11-30 a 4.4-point set-aside put the stop at 81%, not
+    // 85%. At 84% with 10 points set aside the pace is still 1; at 85% it is the reserve, and the words name no keep-warm.
+    [Fact]
+    public void The_keep_warm_set_aside_does_not_move_the_reserve_line()
+    {
+        var under = UsagePace.Target(Input(Read(84), Reckoned(null, 5), setAside: 10));
+        Assert.Equal(1, under.Pace);
+        Assert.Equal(PaceMode.Even, under.Mode);
+        Assert.EndsWith("affords 0.0 sessions", under.Why);
+        var inside = UsagePace.Target(Input(Read(85), Reckoned(null, 5), setAside: 10));
+        Assert.Equal(PaceMode.Reserve, inside.Mode);
+        Assert.DoesNotContain("keep-warm", inside.Why);
+    }
+
+    // --- the reserve shrinks toward the reset (task ec032b42) ----------------------------------------------------------
+
+    // The setting until two hours before the reset, evenly down to 5 at one hour, then 5. A setting at or under 5 stays.
+    [Theory]
+    [InlineData(15, 5.0, 15)]
+    [InlineData(15, 2.0, 15)]
+    [InlineData(15, 1.5, 10)]
+    [InlineData(15, 1.0, 5)]
+    [InlineData(15, 0.2, 5)]
+    [InlineData(15, 0.0, 5)]
+    [InlineData(25, 1.5, 15)]
+    [InlineData(5, 0.5, 5)]
+    [InlineData(3, 0.5, 3)]
+    [InlineData(0, 0.5, 0)]
+    public void The_five_hour_reserve_shrinks_toward_the_reset(int setting, double hoursToReset, double expected)
+    {
+        Assert.Equal(expected, UsagePace.ReserveAt(setting, hoursToReset), 3);
+    }
+
+    // 2026-11-30, 18:56: 81% with 54 minutes to the reset stopped four sessions. With the reserve shrunk to 5 the window
+    // is not inside it; at 95% it is, and the words say the reserve has shrunk from the setting.
+    [Fact]
+    public void Near_the_reset_the_reserve_line_is_95()
+    {
+        var late = Reset.AddMinutes(-54);
+        var at81 = UsagePace.Target(Input(Read(81, at: late), Reckoned(null, 5, late), now: late, setAside: 4.4));
+        Assert.Equal(PaceMode.Even, at81.Mode);
+        Assert.Equal(14, at81.Left!.Value, 3);
+        var at95 = UsagePace.Target(Input(Read(95, at: late), Reckoned(null, 5, late), now: late));
+        Assert.Equal(PaceMode.Reserve, at95.Mode);
+        Assert.Contains("inside the 5% kept for you (15%, shrinking to 5% in the last hour before the reset)", at95.Why);
+    }
+
+    // With hours to go the full setting holds: 86% four hours before the reset is inside it, and the words are the plain ones.
+    [Fact]
+    public void Early_in_the_window_the_reserve_is_the_setting()
+    {
+        var pace = UsagePace.Target(Input(Read(86), Reckoned(null, 5)));
+        Assert.Equal(PaceMode.Reserve, pace.Mode);
+        Assert.EndsWith("inside the 15% kept for you", pace.Why);
+    }
+
+    // The reserve stop is asked through Reserve, so it follows the shrinking line too: 88% inside it with four hours to
+    // go, outside it with half an hour.
+    [Fact]
+    public void The_reserve_question_follows_the_shrinking_line()
+    {
+        Assert.True(UsagePace.Reserve(Input(Read(88), Reckoned(null, 5))).HasValue);
+        var late = Reset.AddMinutes(-30);
+        Assert.False(UsagePace.Reserve(Input(Read(88, at: late), Reckoned(null, 5, late), now: late)).HasValue);
     }
 
     // --- the week ----------------------------------------------------------------------------------------------------

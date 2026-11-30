@@ -13,10 +13,11 @@ namespace Deskbar.Core.Tasks;
 // follows the window instead of a fixed number.
 //
 // THE SUM, worked out on every poll of ClaudeSessions:
-//     left     = 100 - reserve - set-aside - used
+//     reserve  = ReserveAt(setting, time until the reset): the setting, shrinking to ReserveFloor near the reset
+//     left     = 100 - reserve - used                     (0 or less: the reserve, pace 0)
 //     hours    = max(0.5, time until the five-hour window resets)
 //     perBusy  = max(PerBusyFloor, points an hour one busy session spends)
-//     afford   = left / (perBusy * hours)
+//     afford   = (left - set-aside) / (perBusy * hours)
 //     pace     = left <= 0 ? 0 : clamp(round(afford), 1, max)
 // so the window is spent evenly to its reset: early in a window a few sessions at a time, near its end more. `hours`
 // never goes under half an hour, because a turn admitted in the last minutes spends into the next window. The pace stays
@@ -25,9 +26,11 @@ namespace Deskbar.Core.Tasks;
 //   * `used` is the dead reckoning (UsageReckoning, step 2) when it was summed after the latest reading, else the reading
 //     itself. A refused window counts as 100%. Past the window's reset it is what was spent since (the reckoning's own
 //     rule), and `hours` is a whole window, since the next window's reset is not known until a reading names it.
-//   * The SET-ASIDE is room kept out of `left` for keep-warm calls (task c7626c04,
-//     docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md, "The budget"), so the hold comes that much
-//     earlier and Petre's reserve stays whole. Zero until keep-warm is built.
+//   * The SET-ASIDE is room for keep-warm calls (task c7626c04,
+//     docs/superpowers/specs/2026-11-29-keep-warm-while-held-design.md, "The budget"). Until 2026-11-30 it came out of
+//     `left`, which moved the reserve line down by it: with 4.4 points set aside the stop fired at 81%, not 85%, with
+//     50 minutes to the reset (task ec032b42). Now it only slows the even sum; the reserve line ignores it, and keep-warm's
+//     pings past the line spend from the reserve, which they barely dent.
 //   * `perBusy` comes from the reckoning (the five-hour burn over the last hour divided by the average busy sessions, the
 //     manager and Petre's own included). Until there is enough data it is PerBusyDefault. STEP 0 OF THE PLAN DID NOT
 //     FINISH before this was built: k was measured over three windows (UsageReckoning's header), but perBusy had one
@@ -40,7 +43,11 @@ namespace Deskbar.Core.Tasks;
 // WeekSlack points, it does not bind. Above the line the pace is halved (never under 1); inside the weekly reserve it is 0.
 //
 // THE RESERVE (section 5): 15% of the five-hour window and 10% of the week by default, never spent by Deskbar's own work.
-// Once `used >= 100 - reserve` the pace is 0. Petre's own starts, comments, Reevaluate presses and messages to the manager
+// Once `used >= 100 - reserve` the pace is 0. THE FIVE-HOUR RESERVE SHRINKS TOWARD THE RESET (ReserveAt, task ec032b42):
+// quota left at the reset is lost, so the room is worth holding while hours remain (Petre's own work, the manager,
+// keep-warm) and worth little in the last hour. The setting holds until ShrinkFromHours before the reset, falls evenly to
+// ReserveFloor at ShrinkToHours, and stays there. With the default 15: 85% until two hours before, 90% at an hour and a
+// half, 95% in the last hour. The week's reserve does not shrink. Petre's own starts, comments, Reevaluate presses and messages to the manager
 // are not capped at all, so he can always do his own work in that room.
 //
 // GUARDS against a nervous number (Next, given the pace before):
@@ -119,6 +126,24 @@ public static class UsagePace
 
     /// <summary>The weekly reserve kept for Petre unless he sets another.</summary>
     public const int DefaultWeekReserve = 10;
+
+    /// <summary>What the five-hour reserve shrinks to in the last hour before the reset (ReserveAt).</summary>
+    public const double ReserveFloor = 5;
+
+    /// <summary>Hours before the reset at which the five-hour reserve starts to shrink (ReserveAt).</summary>
+    public const double ShrinkFromHours = 2;
+
+    /// <summary>Hours before the reset at which the five-hour reserve has shrunk to ReserveFloor (ReserveAt).</summary>
+    public const double ShrinkToHours = 1;
+
+    /// <summary>
+    /// The five-hour reserve in force with <paramref name="hoursToReset"/> to go (see the header): the setting until
+    /// ShrinkFromHours, then evenly down to ReserveFloor at ShrinkToHours. A setting at or under the floor never shrinks.
+    /// </summary>
+    public static double ReserveAt(int setting, double hoursToReset) =>
+        setting <= ReserveFloor || hoursToReset >= ShrinkFromHours ? setting
+        : hoursToReset <= ShrinkToHours ? ReserveFloor
+        : ReserveFloor + (setting - ReserveFloor) * (hoursToReset - ShrinkToHours) / (ShrinkFromHours - ShrinkToHours);
 
     /// <summary>The highest reserve Manage and the pipe accept: anything more would leave Deskbar no window at all.</summary>
     public const int MaxReserve = 90;
@@ -204,20 +229,32 @@ public static class UsagePace
         var used = !reset && !five.Allows ? 100
             : reset ? reckoned ?? 0
             : reckoned ?? five.Utilization * 100;
-        var hours = reset ? UsageReckoning.Window.TotalHours : Math.Max(MinHours, (five.ResetsAt - now).TotalHours);
+        var toReset = reset ? UsageReckoning.Window.TotalHours : Math.Max(0, (five.ResetsAt - now).TotalHours);
+        var hours = Math.Max(MinHours, toReset);
         var perBusy = Math.Max(PerBusyFloor, input.Estimate?.PerBusy ?? PerBusyDefault);
-        var left = 100 - settings.Reserve - input.SetAside - used;
+        // THE RESERVE SHRINKS TOWARD THE RESET (ReserveAt) and keep-warm's set-aside is NOT added to it (task ec032b42): the
+        // set-aside only slows the even sum below, it never moves the stop line. `left` is the room to the reserve line,
+        // which the reserve stop's carry-on margin reads (ReserveStop.MayCarryOn).
+        var reserve = ReserveAt(settings.Reserve, toReset);
+        var left = 100 - reserve - used;
         var runsOut = input.Estimate?.BurnPerHour is { } burn && burn > 0 && !reset
             ? now + TimeSpan.FromHours(Math.Max(0, 100 - used) / burn) is var at && at < five.ResetsAt ? at : (DateTimeOffset?)null
             : null;
         if (left <= 0)
             return Decide(0, PaceMode.Reserve,
-                Inv($"the five-hour window is at {used:0}%, inside the {settings.Reserve}% kept for you{(input.SetAside > 0 ? Inv($" and {input.SetAside:0.#}% kept for keep-warm") : "")}"),
+                Inv($"the five-hour window is at {used:0}%, inside the {reserve:0.#}% kept for you{(reserve < settings.Reserve ? Inv($" ({settings.Reserve}%, shrinking to {Math.Min(ReserveFloor, settings.Reserve):0}% in the last hour before the reset)") : "")}"),
                 used, left, hours, perBusy, runsOut);
 
-        var afford = left / (perBusy * hours);
+        // Keep-warm's set-aside comes out of what the sum spreads, so Deskbar's own work slows as the line nears; past it
+        // the clamp below still gives one session until the reserve line itself. Keep-warm's pings, once the line is
+        // crossed, spend from the room kept for Petre (task ec032b42, approved 2026-11-30): a fraction of a point an hour
+        // when steady, against the 4-5 points the set-aside used to take off every window's stop line.
+        var afford = (left - input.SetAside) / (perBusy * hours);
         var pace = Math.Clamp((int)Math.Round(afford, MidpointRounding.AwayFromZero), 1, max);
-        var why = Inv($"{left:0} points left over {hours:0.0} h at {perBusy:0.0} points an hour a session affords {afford:0.0} sessions");
+        // The words add up to the pace: the set-aside is named when there is one, and a sum under nothing reads as 0 (the
+        // clamp still gives one session until the reserve line).
+        var aside = input.SetAside > 0 ? Inv($", less {input.SetAside:0.#} kept for keep-warm,") : "";
+        var why = Inv($"{left:0} points left{aside} over {hours:0.0} h at {perBusy:0.0} points an hour a session affords {Math.Max(0, afford):0.0} sessions");
 
         // The week's pace line, only while its reading still holds.
         if (input.Reading.SevenDay is { } week && !week.ResetBy(now))
@@ -247,7 +284,7 @@ public static class UsagePace
     ///
     ///   * Held (the usage alarm): "usage held until 23:41", the hold's end (UsageHold.EndsAt) when the caller knows it.
     ///   * Reserve: "usage reserve until the 14:50 reset", the five-hour window's reset; no percentage, since the reserve
-    ///     starts below 85% while keep-warm's set-aside is counted, and "past 85%" at 83% would read as a wrong sum.
+    ///     moves toward the reset (ReserveAt), and "past 85%" at 92% in the last hour would read as a wrong sum.
     ///   * WeekReserve: "week reserve until Fri 03:00".
     ///   * Even and WeekLine: "usage pace allows 1 session now, 6 at most", the slots the window affords for Deskbar's
     ///     own work under the setting's most (task 80d999cf: "usage pace 1 of 6" read as one of six slots taken). Nothing gives a time

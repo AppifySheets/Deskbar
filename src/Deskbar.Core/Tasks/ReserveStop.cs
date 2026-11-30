@@ -205,13 +205,15 @@ public static class ReserveStop
 
     /// <summary>
     /// The thread's line for a stop: the pace's own reason (PaceDecision.Why, e.g. "the five-hour window is at 86%, inside
-    /// the 15% kept for you", which names a keep-warm set-aside too when there is one, so the figure is never claimed
-    /// wrong), and when the session will be told to carry on.
+    /// the 15% kept for you", which names the full setting too while the reserve has shrunk toward the reset, so the
+    /// figure is never claimed wrong), and when the session will be told to carry on.
     /// </summary>
     public static string StoppedNote(string why, bool week, string resetsAt) =>
         week
             ? $"Stopped at the weekly usage reserve: {why}. Deskbar tells it to carry on once the week resets ({resetsAt})."
-            : $"Stopped at the usage reserve: {why}. Deskbar tells it to carry on after the reset at {resetsAt}.";
+            // The five-hour reserve shrinks toward the reset (UsagePace.ReserveAt, task ec032b42), so the carry-on can come
+            // before it: the reset is the latest it comes, never a promise of that moment.
+            : $"Stopped at the usage reserve: {why}. Deskbar tells it to carry on after the reset at {resetsAt}, or sooner as the reserve shrinks toward it.";
 
     /// <summary>
     /// Points the five-hour window must have left above the reserve before a carry-on goes: a reading that dips just
