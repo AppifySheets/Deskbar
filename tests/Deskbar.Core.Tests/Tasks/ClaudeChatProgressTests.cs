@@ -1,0 +1,259 @@
+using System.Text;
+using System.Text.Json;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// Task e89c5fa8: what each step showed when it ended (ChatStepResults), whether a turn is under way, and Claude's to-do list
+// (ChatProgress). Every line is MADE UP in the shape measured on 2026-11-30 (ChatStepResults' header); nothing is copied
+// from a real session.
+public class ClaudeChatProgressTests
+{
+    static string J(string text) => JsonSerializer.Serialize(text);
+
+    static string Human(string text, string at = "2026-01-02T03:04:05Z") =>
+        $$$"""{"type":"user","uuid":{{{J("u-" + text)}}},"timestamp":{{{J(at)}}},"origin":{"kind":"human"},"message":{"role":"user","content":{{{J(text)}}}}}""";
+
+    static string Said(string text, string stop, string messageId = "m1", long tokens = 10) =>
+        $$$"""{"type":"assistant","uuid":{{{J("a-" + text)}}},"timestamp":"2026-01-02T03:04:06Z","message":{"id":{{{J(messageId)}}},"model":"claude-test","stop_reason":{{{J(stop)}}},"usage":{"output_tokens":{{{tokens}}}},"content":[{"type":"text","text":{{{J(text)}}}}]}}""";
+
+    static string Tool(string id, string name, string inputJson, string cwd = @"C:\work\app", long tokens = 5) =>
+        $$$"""{"type":"assistant","uuid":"a-{{{id}}}","cwd":{{{J(cwd)}}},"timestamp":"2026-01-02T03:04:07Z","message":{"id":"m-{{{id}}}","model":"claude-test","stop_reason":"tool_use","usage":{"output_tokens":{{{tokens}}}},"content":[{"type":"tool_use","id":{{{J(id)}}},"name":{{{J(name)}}},"input":{{{inputJson}}}}]}}""";
+
+    static string Result(string id, string structuredJson, string content = "output", bool error = false) =>
+        $$$"""{"type":"user","uuid":"r-{{{id}}}","timestamp":"2026-01-02T03:04:08Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":{{{J(id)}}},"content":{{{J(content)}}},"is_error":{{{(error ? "true" : "false")}}}}]},"toolUseResult":{{{structuredJson}}}}""";
+
+    // ChatStepResults.MaxOutputLines: the terminal block keeps eight lines.
+    const int OutputLines = 8;
+
+    static string Input(object value) => JsonSerializer.Serialize(value);
+
+    static ChatStep OnlyStep(IEnumerable<string> lines) =>
+        Assert.Single(ClaudeChat.Parse(lines).OfType<ChatSteps>().SelectMany(r => r.Steps));
+
+    static ChatProgress ProgressOf(params string[] lines) => ClaudeChat.ProgressOf(lines);
+
+    // ---- what a step showed -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_read_says_how_many_lines_and_its_detail_is_the_path_inside_the_folder()
+    {
+        var step = OnlyStep([
+            Tool("t1", "Read", Input(new { file_path = @"C:\work\app\src\Dock.cs" })),
+            Result("t1", """{"type":"text","file":{"filePath":"C:\\work\\app\\src\\Dock.cs","content":"whole file","numLines":260,"startLine":1,"totalLines":260}}"""),
+        ]);
+
+        Assert.Equal("Read", step.Tool);
+        Assert.Equal(@"src\Dock.cs", step.Detail);
+        Assert.Equal("260 lines", step.Result);
+        Assert.Equal("", step.Output);
+    }
+
+    [Fact]
+    public void A_path_outside_the_folder_stays_whole() =>
+        Assert.Equal(@"D:\other\x.txt", OnlyStep([Tool("t1", "Read", Input(new { file_path = @"D:\other\x.txt" }))]).Detail);
+
+    [Fact]
+    public void An_edit_counts_its_added_and_removed_lines_and_keeps_the_diff()
+    {
+        var step = OnlyStep([
+            Tool("t1", "Edit", Input(new { file_path = @"C:\work\app\a.cs", old_string = "x", new_string = "y" })),
+            Result("t1", """{"filePath":"a.cs","structuredPatch":[{"oldStart":3,"oldLines":2,"newStart":3,"newLines":3,"lines":[" keep","-old one","+new one","+new two"]}]}"""),
+        ]);
+
+        Assert.Equal("+2 −1", step.Result);
+        Assert.Equal(" keep\n-old one\n+new one\n+new two", step.Output);
+        Assert.Equal(0, step.More);
+    }
+
+    [Fact]
+    public void A_created_file_says_how_many_lines_were_written()
+    {
+        var step = OnlyStep([
+            Tool("t1", "Write", Input(new { file_path = @"C:\work\app\new.txt", content = "a\nb\nc\n" })),
+            Result("t1", """{"type":"create","filePath":"new.txt","content":"a\nb\nc\n","structuredPatch":[]}"""),
+        ]);
+
+        Assert.Equal("3 lines written", step.Result);
+    }
+
+    // A command's verdict is its last line; the terminal's block is its first lines, with the rest counted.
+    [Fact]
+    public void A_command_shows_its_last_line_in_the_chat_and_its_first_lines_in_the_terminal()
+    {
+        var output = string.Join("\n", Enumerable.Range(1, 12).Select(i => $"line {i}")) + "\nPassed! - Failed: 0, Passed: 980\n";
+        var step = OnlyStep([
+            Tool("t1", "Bash", Input(new { command = "cd x && dotnet test\nsecond line" })),
+            Result("t1", Input(new { stdout = output, stderr = "", interrupted = false })),
+        ]);
+
+        Assert.Equal("cd x && dotnet test", step.Detail);
+        Assert.Equal("Passed! - Failed: 0, Passed: 980", step.Result);
+        Assert.Equal(OutputLines, step.Output.Split('\n').Length);
+        Assert.StartsWith("line 1\nline 2", step.Output);
+        Assert.Equal(13 - OutputLines, step.More);
+    }
+
+    [Fact]
+    public void A_command_with_no_output_says_so() =>
+        Assert.Equal("no output", OnlyStep([
+            Tool("t1", "Bash", Input(new { command = "git fetch" })),
+            Result("t1", Input(new { stdout = "", stderr = "", interrupted = false })),
+        ]).Result);
+
+    // Claude Code opens a failed command's text with "Exit code N"; the line after it says what went wrong.
+    [Fact]
+    public void A_failed_step_shows_its_error_and_not_the_exit_code()
+    {
+        var step = OnlyStep([
+            Tool("t1", "Bash", Input(new { command = "dotnet build" })),
+            Result("t1", J("Error: Exit code 1"), "Exit code 1\nerror CS0103: The name 'turn' does not exist\nmore", error: true),
+        ]);
+
+        Assert.True(step.Failed);
+        Assert.Equal("error CS0103: The name 'turn' does not exist", step.Result);
+        Assert.Equal("Exit code 1\nerror CS0103: The name 'turn' does not exist\nmore", step.Output);
+    }
+
+    [Fact]
+    public void A_search_counts_files_or_lines_and_a_subagent_its_tool_uses()
+    {
+        Assert.Equal("3 files", OnlyStep([
+            Tool("t1", "Grep", Input(new { pattern = "class Dock" })),
+            Result("t1", """{"mode":"files_with_matches","numFiles":3,"filenames":["a","b","c"],"numLines":0}"""),
+        ]).Result);
+        Assert.Equal("Done · 4 tool uses · 25 s", OnlyStep([
+            Tool("t1", "Agent", Input(new { description = "Find the bug" })),
+            Result("t1", """{"status":"completed","totalToolUseCount":4,"totalDurationMs":25732,"totalTokens":45241}"""),
+        ]).Result);
+    }
+
+    // A tool this does not know: the result's own text, first line for the chat.
+    [Fact]
+    public void An_unknown_tool_shows_the_first_line_of_its_result() =>
+        Assert.Equal("Fetched the page", OnlyStep([
+            Tool("t1", "mcp__site__fetch", "{}"),
+            Result("t1", J("plain"), "\n\nFetched the page\nmore"),
+        ]).Result);
+
+    // The secret filter that covers labels covers what a step printed too.
+    [Fact]
+    public void A_secret_in_a_commands_output_is_masked()
+    {
+        var step = OnlyStep([
+            Tool("t1", "Bash", Input(new { command = "cat .env" })),
+            Result("t1", Input(new { stdout = "API_TOKEN=abc123secret\n", stderr = "", interrupted = false })),
+        ]);
+
+        Assert.DoesNotContain("abc123secret", step.Output);
+        Assert.DoesNotContain("abc123secret", step.Result);
+    }
+
+    // ---- the turn ----------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_prompt_starts_a_turn_and_end_turn_ends_it()
+    {
+        var working = ProgressOf(Human("Go"), Tool("t1", "Bash", Input(new { command = "ls" })));
+        Assert.True(working.Working);
+        Assert.Equal(DateTimeOffset.Parse("2026-01-02T03:04:05Z"), working.Since.Value);
+
+        var ended = ProgressOf(Human("Go"), Tool("t1", "Bash", Input(new { command = "ls" })), Result("t1", "{}"), Said("Done", "end_turn"));
+        Assert.False(ended.Working);
+    }
+
+    // One reply is several lines with the same message id and usage: it counts once, and a new turn starts from zero.
+    [Fact]
+    public void Tokens_count_each_message_once_and_start_again_with_a_new_turn()
+    {
+        var progress = ProgressOf(
+            Human("Go"),
+            Said("part one", "tool_use", "m1", 40), Said("part two", "tool_use", "m1", 40),
+            Tool("t1", "Bash", Input(new { command = "ls" }), tokens: 7));
+        Assert.Equal(47, progress.OutputTokens);
+
+        var next = ProgressOf(Human("Go"), Said("one", "end_turn", "m1", 40), Human("Again", "2026-01-02T04:00:00Z"), Said("two", null!, "m2", 3));
+        Assert.True(next.Working);
+        Assert.Equal(3, next.OutputTokens);
+        Assert.Equal(DateTimeOffset.Parse("2026-01-02T04:00:00Z"), next.Since.Value);
+    }
+
+    // A reader that starts mid-turn (a big file's tail) learns the turn from the first tool result it meets.
+    [Fact]
+    public void A_tool_result_means_the_turn_is_under_way() =>
+        Assert.True(ProgressOf(Tool("t1", "Bash", Input(new { command = "ls" })), Result("t1", "{}")).Working);
+
+    [Fact]
+    public void An_esc_ends_the_turn_and_a_slash_command_starts_none()
+    {
+        Assert.False(ProgressOf(Human("Go"), Human("[Request interrupted by user for tool use]")).Working);
+        Assert.False(ProgressOf(Human("<command-name>/compact</command-name>")).Working);
+    }
+
+    [Fact]
+    public void An_api_error_ends_the_turn()
+    {
+        const string error = """{"type":"assistant","uuid":"e1","isApiErrorMessage":true,"message":{"id":"m5","model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}]}}""";
+        Assert.False(ProgressOf(Human("Go"), error).Working);
+    }
+
+    // ---- the to-do list ----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void TodoWrite_replaces_the_whole_list()
+    {
+        static string Todos(params (string Content, string Status)[] todos) =>
+            Input(new { todos = todos.Select(t => new { content = t.Content, status = t.Status, activeForm = t.Content + "ing" }) });
+
+        var plan = ProgressOf(
+            Tool("t1", "TodoWrite", Todos(("Read", "in_progress"), ("Write", "pending"))),
+            Tool("t2", "TodoWrite", Todos(("Read", "completed"), ("Write", "in_progress"), ("Test", "pending")))).Plan;
+
+        Assert.Equal([new PlanItem("Read", PlanState.Done), new PlanItem("Write", PlanState.Active), new PlanItem("Test", PlanState.Pending)], plan);
+    }
+
+    [Fact]
+    public void TaskCreate_adds_an_item_that_TaskUpdate_moves_by_the_id_its_result_gave()
+    {
+        var plan = ProgressOf(
+            Tool("c1", "TaskCreate", Input(new { subject = "Gather", description = "d", activeForm = "Gathering" })),
+            Result("c1", """{"task":{"id":"1","subject":"Gather"}}""", "Task #1 created"),
+            Tool("c2", "TaskCreate", Input(new { subject = "Publish", description = "d", activeForm = "Publishing" })),
+            Result("c2", """{"task":{"id":"2","subject":"Publish"}}""", "Task #2 created"),
+            Tool("u1", "TaskUpdate", Input(new { taskId = "1", status = "completed" })),
+            Tool("u2", "TaskUpdate", Input(new { taskId = "2", status = "in_progress" }))).Plan;
+
+        Assert.Equal([new PlanItem("Gather", PlanState.Done), new PlanItem("Publish", PlanState.Active)], plan);
+
+        var deleted = ProgressOf(
+            Tool("c1", "TaskCreate", Input(new { subject = "Gather" })),
+            Result("c1", """{"task":{"id":"1","subject":"Gather"}}"""),
+            Tool("u1", "TaskUpdate", Input(new { taskId = "1", status = "deleted" }))).Plan;
+        Assert.Empty(deleted);
+    }
+
+    // ---- the reader --------------------------------------------------------------------------------------------------
+
+    // Claude Code writes its transcripts without a byte-order mark.
+    static readonly UTF8Encoding NoMark = new(false);
+
+    [Fact]
+    public void The_reader_hands_the_progress_with_every_read()
+    {
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"chat-progress-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            File.WriteAllText(path, Human("Go") + "\n", NoMark);
+            var reader = new ClaudeChatReader();
+            Assert.True(reader.Read(path).Progress.Working);
+            // Nothing new: the same progress again.
+            Assert.True(reader.Read(path).Progress.Working);
+            File.AppendAllText(path, Said("Done", "end_turn") + "\n", NoMark);
+            Assert.False(reader.Read(path).Progress.Working);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}
