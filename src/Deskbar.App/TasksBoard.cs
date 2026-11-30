@@ -480,7 +480,7 @@ public sealed partial class TasksBoard : IDisposable
             OpenTasksInWindows = OpenTasksInWindows,
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
             ClaudeLinesOnBar = ShowClaudeLinesOnBar,
-            // The Inbox's "Window for a started task" checkbox beside it (Deskbar task 2d3ccb8d; OpenStartedTaskInWindow).
+            // The Inbox's "Window for a started task" checkbox beside it (Deskbar task bf20f870; OpenStartedTaskInWindow).
             OpenStartedTaskInWindow = OpenStartedTaskInWindow,
             // "Open in window" (task dca4ebeb): the task in a window of its own (OpenWindow).
             OpenWindow = id => OpenWindow(id),
@@ -1074,7 +1074,7 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
-    /// The Inbox's "Window for a started task" checkbox in the Filter sheet (Deskbar task 2d3ccb8d): ticked, an add box's
+    /// The Inbox's "Window for a started task" checkbox in the Filter sheet (Deskbar task bf20f870): ticked, an add box's
     /// start opens the task's own window (ShowStartedTask); unticked, the tasks panel shows the task instead. Saved at once
     /// and kept across opens and restarts (AppState.TasksPanel.StartedTaskStaysInPanel, stored as the unticking).
     /// </summary>
@@ -2719,7 +2719,7 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     public bool ShowsClaudeLinesOnBar { get; init; }
 
     /// <summary>
-    /// Whether the Inbox's "Window for a started task" checkbox is ticked (Deskbar task 2d3ccb8d): an add box's start opens
+    /// Whether the Inbox's "Window for a started task" checkbox is ticked (Deskbar task bf20f870): an add box's start opens
     /// the task's own window; unticked, the panel shows the task. Set by the Inbox's half of the board (TasksBoard.WithInbox).
     /// </summary>
     public bool StartsInWindow { get; init; } = true;
@@ -2919,7 +2919,7 @@ internal sealed partial record TasksWindowActions(
     /// <summary>The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c): true draws Claude's tasks as lines on the bar, false counts them in its kind buttons. None, no checkbox.</summary>
     public Action<bool>? ClaudeLinesOnBar { get; init; }
 
-    /// <summary>The Inbox's "Window for a started task" checkbox (Deskbar task 2d3ccb8d): true opens an add box's started task in its own window, false shows it in the panel. None, no checkbox.</summary>
+    /// <summary>The Inbox's "Window for a started task" checkbox (Deskbar task bf20f870): true opens an add box's started task in its own window, false shows it in the panel. None, no checkbox.</summary>
     public Action<bool>? OpenStartedTaskInWindow { get; init; }
 
     /// <summary>
