@@ -2070,7 +2070,7 @@ public partial class App : Application
                 // `task stop-claude` (task e58a63c4), the twin of the Stop button: ends the turn, keeps the session.
                 StopTurn = task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
-                StartAnyway = task => claudeActions?.StartAnyway(task) ?? Result.Failure(ClaudeActionsNotReady),
+                StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure(ClaudeActionsNotReady),
                 Hold = task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,

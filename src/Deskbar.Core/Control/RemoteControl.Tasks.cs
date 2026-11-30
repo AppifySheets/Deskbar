@@ -262,7 +262,11 @@ public sealed partial class RemoteControl
             ["start", var id] => WithSessions(c => TaskStart(service, c, id, Maybe<string>.None, Maybe<string>.None)),
             // Task baf83d68: the task goes now, past the usage pace and every hold, as the user's own click (the line menu's
             // Start anyway); and its session stopped and held until it is started again (the menu's Hold).
-            ["start", var id, "--anyway"] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.StartAnyway(t) : Result.Failure(ClosedTaskRefusal))),
+            ["start", var id, "--anyway"] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.StartAnyway(t, Maybe<string>.None) : Result.Failure(ClosedTaskRefusal))),
+            // --folder beside --anyway (task 80d999cf, review): a held task with no session and several folders had no way
+            // back, since --anyway alone names the folders and a plain start with --folder refuses the hold.
+            ["start", var id, "--anyway", "--folder", var folder] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.StartAnyway(t, Folder(folder) ?? folder) : Result.Failure(ClosedTaskRefusal))),
+            ["start", var id, "--folder", var folder, "--anyway"] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.StartAnyway(t, Folder(folder) ?? folder) : Result.Failure(ClosedTaskRefusal))),
             ["hold", var id] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.Hold(t) : Result.Failure(ClosedTaskRefusal))),
             ["start", var id, "--folder", var folder] => WithSessions(c => TaskStart(service, c, id, Folder(folder) ?? folder, Maybe<string>.None)),
             ["start", var id, "--model", var model] => WithSessions(c => TaskStart(service, c, id, Maybe<string>.None, model)),
@@ -906,9 +910,10 @@ public sealed record TaskSessionCommands(
 
     /// <summary>
     /// `task start &lt;id&gt; --anyway` (task baf83d68, ClaudeTaskActions.StartAnyway): the task starts or resumes now, past
-    /// the usage pace, the reserve, the alarm's hold and a hold of the user's own. The default refuses.
+    /// the usage pace, the reserve, the alarm's hold and a hold of the user's own. The folder is the one `--folder` gave, for
+    /// a task with no session to bring back and several folders (task 80d999cf). The default refuses.
     /// </summary>
-    public Func<TaskItem, Result> StartAnyway { get; init; } = _ => Result.Failure("Claude sessions cannot be started anyway in this copy of Deskbar");
+    public Func<TaskItem, Maybe<string>, Result> StartAnyway { get; init; } = (_, _) => Result.Failure("Claude sessions cannot be started anyway in this copy of Deskbar");
 
     /// <summary>
     /// `task hold &lt;id&gt;` (task baf83d68, ClaudeTaskActions.Hold): the task's session is stopped and held until it is

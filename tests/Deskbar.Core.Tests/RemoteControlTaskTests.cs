@@ -1196,7 +1196,7 @@ public class RemoteControlTaskTests
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
              "go <id>", "open <id>",
              // Task 5016d533: "Copy link"'s twin.
-             "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway", "hold <id>", "open-session <id> <session>",
+             "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway [--folder <path>]", "hold <id>", "open-session <id> <session>",
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
              "compact-session <id> <session>", "clear-session <id> <session>",
              // The manager session: the bar's Manager button's twin.
@@ -1274,7 +1274,7 @@ public class RemoteControlTaskTests
             CompactManager = () => Done("manager-compact"),
             ClearManager = () => Done("manager-clear"),
             // `task start <id> --anyway` and `task hold <id>` (task baf83d68): each records its call.
-            StartAnyway = t => Done($"start-anyway:{t.Title}"),
+            StartAnyway = (t, folder) => Done($"start-anyway:{t.Title}{folder.Match(f => ":" + f, () => "")}"),
             Hold = t => Done($"hold:{t.Title}"),
         };
 
@@ -1416,11 +1416,15 @@ public class RemoteControlTaskTests
         Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "start", prefix, "--model", "sonnet").ExitCode);
         Assert.Empty(commands.Calls);
 
-        // --anyway still goes, and once the hold is gone a plain start goes as before.
+        // --anyway still goes, with --folder on either side of it too (a held task with several folders), and once the
+        // hold is gone a plain start goes as before.
         Ok(RunWith(manager, commands, "task", "start", prefix, "--anyway"));
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--anyway", "--folder", @"C:\repos\Other"));
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--folder", @"C:\repos\Other", "--anyway"));
+        Assert.Equal(["start-anyway:Fix the bar", @"start-anyway:Fix the bar:C:\repos\Other", @"start-anyway:Fix the bar:C:\repos\Other"], commands.Calls);
         Assert.True(tasks.SetStatusLine(id, "").IsSuccess);
         Ok(RunWith(manager, commands, "task", "start", prefix));
-        Assert.Equal(2, commands.Calls.Count);
+        Assert.Equal(4, commands.Calls.Count);
     }
 
     // Task 579f2e4c: a task waiting on Petre with a question and nothing merged refuses a plain `task close`, names

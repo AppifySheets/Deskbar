@@ -802,7 +802,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .ForEach(task => tasks.SetStatusLine(task.Id, "")
                 .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
         // A WAITING START'S LINE FOLLOWS THE REASON TOO (task baf83d68, item 5). Start writes "Waits to start: " and the
-        // reason once, when it queues; since the reason names what holds it and how many run ("pace 1 of 6, 3 running",
+        // reason once, when it queues; since the reason names what holds it and how many run ("usage pace allows 1 session now, 6 at most",
         // UsagePace.QueuedReason), a line written once would go stale for hours. So every poll each waiting start's line
         // is written again when its words changed, as the resumes' below are. Only a line that is still Start's own.
         if (!pendingStarts.IsEmpty)

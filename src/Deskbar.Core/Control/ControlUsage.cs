@@ -129,14 +129,16 @@ public static class ControlUsage
                 +"      Deskbar on a PC where Deskbar runs (https://deskbar.app/task#<id>, handed on to deskbar://)"),
             new("task", "start <id> [--folder <path>] [--model <model>]",
                 "start a background Claude session on the task, with the task as its first message; no window opens\n"
-                + "      (task open-session or Open Claude shows it), and a failure goes to the task's thread; without\n"
+                + "      (task open-session or Open Claude shows it), and a failure goes to the task's thread, but a task\n"
+                + "      you held is refused at once (use --anyway); without\n"
                 + "      --folder it starts where exactly one folder is known and otherwise names them;\n"
                 + "      --model names the model for this one session, otherwise it is the one claude-model holds"),
             // Task baf83d68: the twins of a line menu's Start anyway and Hold (ClaudeSessions.Hold.cs).
-            new("task", "start <id> --anyway",
+            new("task", "start <id> --anyway [--folder <path>]",
                 "start or resume the task now, past the usage pace, the 85% reserve, the usage alarm's hold and a hold\n"
                 + "      of your own, as your own click does: a start waiting for a slot goes at once, a held or waiting\n"
-                + "      session is asked to look at its task again and carry on, a task with no session gets a new one"),
+                + "      session is asked to look at its task again and carry on, a task with no session gets a new one\n"
+                + "      (in --folder, or where exactly one folder is known); a plain start on a held task is refused"),
             new("task", "hold <id>",
                 "stop the task's Claude session and hold it, as the 85% stop holds one: its turn ends at once, the\n"
                 + "      session is kept warm, and nothing of Deskbar's wakes it until start --anyway or your comment"),

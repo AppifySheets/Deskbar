@@ -181,14 +181,16 @@ public sealed class ClaudeTaskActions : IDisposable
     /// one, started as his click starts one (uncapped), quietly (no window), in its one folder; several or none known is
     /// refused with the folders, as `task start` refuses.
     /// </summary>
-    public Result StartAnyway(TaskItem task) =>
+    // <paramref name="folder"/>: the one `task start <id> --anyway --folder <path>` gave (task 80d999cf), for a task with
+    // no session to bring back and several folders known; otherwise the task's one folder, as before.
+    public Result StartAnyway(TaskItem task, Maybe<string> folder = default) =>
         !manager.State.ClaudeTasksInEffect
             ? Result.Failure(FeatureOff)
             : seams.StartAnyway(task.Id).Bind(went => went
                 ? Result.Success()
-                : Folders(task) is [var only]
-                    ? Start(task, only, quiet: true, clicked: true)
-                    : Result.Failure(RemoteControl.FolderRefusal(Folders(task))));
+                : folder.Or(() => Folders(task) is [var only] ? only : Maybe<string>.None).Match(
+                    where => Start(task, where, quiet: true, clicked: true),
+                    () => Result.Failure(RemoteControl.FolderRefusal(Folders(task)))));
 
     /// <summary>
     /// Hold, and `task hold &lt;id&gt;`: the task's session is stopped and held until Petre starts it again
