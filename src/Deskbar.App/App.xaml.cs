@@ -2119,6 +2119,8 @@ public partial class App : Application
                 // lets go of it.
                 UsageHoldReason = () => claudeSessions?.HoldReason() ?? Maybe<string>.None,
                 UsageHoldOff = () => claudeSessions?.ReleaseHold() ?? Result.Failure<string>(ClaudeActionsNotReady),
+                // `machine-busy status` (task c454d19a): the hold now in words.
+                MachineBusyNow = () => claudeSessions?.MachineBusyNow() ?? Maybe<string>.None,
                 // A session in the temp folder or a Claude job's tmp folder is a throwaway probe, offered no task and
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
@@ -2633,6 +2635,12 @@ public partial class App : Application
             // ...and the dock line's, the taskbar's pinned apps (FloatingBar.Pins.cs).
             // ...and the tab counts and sound ring's (FloatingBar.Activity.cs).
             systemStats = new Windows.Performance.SystemStats();
+            // The machine-busy hold (task c454d19a, ClaudeSessions.MachineBusy.cs) reads the same counters as the bar's stats
+            // line, one sample a second, on the UI thread where ClaudeSessions lives. The samples arrive on a pool thread.
+            // It lives as long as the app, like the counters.
+            systemStats.Samples
+                .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+                .Subscribe(sample => claudeSessions?.ObserveLoad(sample.Cpu, sample.Memory));
             // The screen strips (ScreenStrips), built BEFORE the bar because the bar's Strips reads them, and handed
             // the bar through the field: a strip's right-click and drop are the bar's (OpenStripMenu, DropOnStrip), and
             // no strip is created until the first Reconcile below, by which time the bar exists. The screens are the

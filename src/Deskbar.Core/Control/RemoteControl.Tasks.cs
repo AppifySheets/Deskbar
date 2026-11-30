@@ -1010,4 +1010,11 @@ public sealed record TaskSessionCommands(
     /// refuses.
     /// </summary>
     public Func<Result<string>> UsageHoldOff { get; init; } = () => Result.Failure<string>("The usage alarm is not available in this copy of Deskbar");
+
+    /// <summary>
+    /// `machine-busy status` (Deskbar task c454d19a): the machine-busy hold now in words (ClaudeSessions.MachineBusyNow in
+    /// the app): the averages, whether it holds Deskbar's work, and what the last soft pause did to the CPU. None in a
+    /// copy of Deskbar that reads no load. An init property for the same reason as Transcript.
+    /// </summary>
+    public Func<Maybe<string>> MachineBusyNow { get; init; } = () => Maybe<string>.None;
 }

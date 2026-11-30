@@ -65,6 +65,14 @@ public sealed class BusyPauseTests
     public void A_pause_that_never_landed_marks_nothing() =>
         Assert.Empty(Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1), landed: false)));
 
+    // The reserve stop stopped it, or Petre held it, after it was told to pause: their line stays.
+    [Fact]
+    public void Another_record_on_the_task_is_never_overwritten()
+    {
+        Assert.Empty(Plan(Candidate(inTurn: false, told: Spell, line: ReserveStop.Line + "Sun 19:10")));
+        Assert.Empty(Plan(Candidate(inTurn: false, told: Spell, line: ReserveStop.HeldLine)));
+    }
+
     [Fact]
     public void A_session_never_told_is_not_marked() =>
         Assert.Empty(Plan(Candidate(inTurn: false)));

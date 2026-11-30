@@ -429,6 +429,22 @@ public sealed record AppState(
     [JsonIgnore] public Tasks.PaceSettings PaceSettings =>
         new(!UsagePaceOff, ClaudeMaxSessionsInEffect, UsageReserveInEffect, UsageReserveWeekInEffect);
 
+    // THE MACHINE-BUSY HOLD (Deskbar task c454d19a, MachineLoad and BusyPause in Core): while the CPU or memory average over
+    // the window stays at or over its threshold, Deskbar's own work waits (the pace is 0) and working background sessions
+    // are asked to finish their step and wait. Stored as "off" so every state.json that predates it reads as on. Null
+    // thresholds and window mean the measured defaults (80% CPU, 90% memory, 2 minutes). What Manage's "Hold Deskbar's
+    // work while the machine is busy" box and `machine-busy`, `machine-busy-cpu`, `machine-busy-memory` and
+    // `machine-busy-minutes` set.
+    public bool MachineBusyOff { get; init; }
+    public int? MachineBusyCpu { get; init; }
+    public int? MachineBusyMemory { get; init; }
+    public int? MachineBusyMinutes { get; init; }
+
+    // What the machine-busy hold reads of the settings. Not stored.
+    [JsonIgnore] public Tasks.BusySettings BusySettings =>
+        new(!MachineBusyOff, MachineBusyCpu ?? Tasks.MachineLoad.DefaultCpu, MachineBusyMemory ?? Tasks.MachineLoad.DefaultMemory,
+            MachineBusyMinutes ?? Tasks.MachineLoad.DefaultMinutes);
+
     // What a start passes to `--model`. Not stored.
     [JsonIgnore] public string ClaudeTaskModelInEffect =>
         string.IsNullOrWhiteSpace(ClaudeTaskModel) ? Tasks.ClaudeStart.DefaultModel : ClaudeTaskModel;

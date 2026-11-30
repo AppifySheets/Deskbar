@@ -47,7 +47,9 @@ public sealed partial class ClaudeSessions
     PaceInput PaceInputNow() =>
         new(scheduler.Now, manager.State.Usage, Estimate, manager.State.PaceSettings, KeepWarmSetAside(), PaceHold(),
             // Pacing step 4 (ClaudeSessions.Reloads.cs): admitted cold reloads the reckoning has not seen yet.
-            ReloadsUnread());
+            ReloadsUnread(),
+            // The machine-busy hold (task c454d19a, ClaudeSessions.MachineBusy.cs): 0 while the machine is busy.
+            BusyHold());
 
     public PaceDecision CurrentPace()
     {

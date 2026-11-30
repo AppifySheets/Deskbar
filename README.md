@@ -937,6 +937,18 @@ writes to a session (a watch nudge, a deploy check, the manager's comment) waits
 `task go` or `task open-session` a session or the manager sends is refused with the reason, and a Claude task gone
 quiet comes to you straight away instead of its session being asked about it. A running turn is never stopped.
 
+Deskbar also holds its work while the computer itself is busy. **Hold Deskbar's work while the machine is busy**, under
+the pace box (on by default, `deskbar.cmd machine-busy on|off`), watches the same CPU and memory readings as the bar's
+stats line. When the CPU averages 80% or more over two minutes, or memory in use averages 90% or more, Deskbar's own
+starts, resumes and messages wait. The usage line then reads `· machine busy`, and a waiting task says "Waits to start:
+machine busy". Working background sessions get one message per busy spell: finish the step you are on, start no new
+build, test run or subagent, end your turn and wait. Their tasks read "Waiting for the machine to calm down", and
+keep-warm keeps their caches warm meanwhile. Once the CPU falls under 60% and memory under 85%, they are told to carry
+on, one a minute, so they do not all load the machine again at once. Sessions you are typing in, and ones you woke
+during the spell, are left alone. Set the thresholds and the window beside the box, or with `machine-busy-cpu`,
+`machine-busy-memory` and `machine-busy-minutes`; `deskbar.cmd machine-busy status` shows the averages now and how
+far the CPU fell after the last pause.
+
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the
 session asks you, and the task shows under Waiting on you. If it is waiting on something else, like a CI run,

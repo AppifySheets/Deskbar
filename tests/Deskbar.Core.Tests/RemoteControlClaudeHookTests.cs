@@ -439,6 +439,32 @@ public class RemoteControlClaudeHookTests
         Assert.Contains(ControlUsage.All, c => c.Verb == "claude-max-sessions");
     }
 
+    // The machine-busy hold (task c454d19a): on by default at the measured 80% CPU, 90% memory and 2 minutes; the pipe turns
+    // it off and sets each number within its range, and a state.json from before it reads as the defaults.
+    [Fact]
+    public void Machine_busy_reads_sets_and_keeps_its_settings()
+    {
+        var manager = Started();
+        Assert.Equal(new Deskbar.Core.Tasks.BusySettings(true, 80, 90, 2), manager.State.BusySettings);
+        Assert.Contains("\"machineBusy\": \"on\"", Run(manager, "machine-busy").Output);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "machine-busy", "off").ExitCode);
+        Assert.Equal(ControlReply.Ok, Run(manager, "machine-busy-cpu", "70").ExitCode);
+        Assert.Equal(ControlReply.Ok, Run(manager, "machine-busy-memory", "85%").ExitCode);
+        Assert.Equal(ControlReply.Ok, Run(manager, "machine-busy-minutes", "5").ExitCode);
+        Assert.Equal(new Deskbar.Core.Tasks.BusySettings(false, 70, 85, 5), manager.State.BusySettings);
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "machine-busy-cpu", "120").ExitCode);
+        Assert.Equal(ControlReply.Failed, Run(manager, "machine-busy-minutes", "0").ExitCode);
+        Assert.Equal(ControlReply.Failed, Run(manager, "machine-busy-memory", "lots").ExitCode);
+        Assert.Equal(ControlReply.Failed, Run(manager, "machine-busy", "maybe").ExitCode);
+        Assert.Equal(new Deskbar.Core.Tasks.BusySettings(false, 70, 85, 5), manager.State.BusySettings);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(manager.State);
+        Assert.Equal(manager.State.BusySettings, System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>(json)!.BusySettings);
+        Assert.Equal(new Deskbar.Core.Tasks.BusySettings(true, 80, 90, 2), (manager.State with { MachineBusyOff = false, MachineBusyCpu = null, MachineBusyMemory = null, MachineBusyMinutes = null }).BusySettings);
+    }
+
     // --- sessions join or create a task (plan Task 8) --------------------------------------------
     //
     // The hooks with a real TaskService behind them, and the session-facing `task` forms the briefing tells a session

@@ -245,12 +245,14 @@ public sealed partial class ClaudeSessions
     /// </summary>
     bool LeftForReserve(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && ReserveMarked(task));
 
-    // A task the reserve stopped, or Petre held by hand (ReserveStop.HeldLine, task baf83d68): the keeper leaves its
-    // session alone, the stalled rules leave the task with Claude, and keep-warm keeps its cache warm.
+    // A task the reserve stopped, or Petre held by hand (ReserveStop.HeldLine, task baf83d68), or whose session waits out a
+    // busy machine (BusyPause's lines, task c454d19a): the keeper leaves its session alone, the stalled rules leave the task
+    // with Claude, and keep-warm keeps its cache warm, so the carry-on finds it warm however long the spell lasts.
     static bool ReserveMarked(TaskItem task) =>
         task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
-        || ReserveStop.IsHeld(task.StatusLine);
+        || ReserveStop.IsHeld(task.StatusLine)
+        || BusyPause.Marked(task.StatusLine);
 
     /// <summary>Whether Petre held the task by hand (ReserveStop.HeldLine): Deskbar's own messages for it wait (CommentWaker).</summary>
     public bool HeldByYou(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && task.IsOpen && ReserveStop.IsHeld(task.StatusLine));

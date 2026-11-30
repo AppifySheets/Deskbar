@@ -4843,6 +4843,29 @@ public sealed class WorkspaceManager(
         Result.SuccessIf(percent is >= 0 and <= Tasks.UsagePace.MaxReserve,
             $"The {window} reserve must be a percent from 0 to {Tasks.UsagePace.MaxReserve}, not {percent}");
 
+    // The machine-busy hold (AppState.MachineBusy*, Deskbar task c454d19a): Manage's box and `machine-busy on|off`, and its
+    // thresholds and window, each refused outside MachineLoad's range. An unchanged value writes nothing; ClaudeSessions
+    // reads the settings with every load sample, so a change holds from the next second on.
+    public void SetMachineBusy(bool on)
+    {
+        if (State.MachineBusyOff == on) Persist(State with { MachineBusyOff = !on });
+    }
+
+    public Result SetMachineBusyCpu(int percent) =>
+        InRange(percent, Tasks.MachineLoad.MinCpu, Tasks.MachineLoad.MaxCpu, "The CPU threshold", "a percent")
+            .Tap(() => { if (State.BusySettings.Cpu != percent) Persist(State with { MachineBusyCpu = percent }); });
+
+    public Result SetMachineBusyMemory(int percent) =>
+        InRange(percent, Tasks.MachineLoad.MinMemory, Tasks.MachineLoad.MaxMemory, "The memory threshold", "a percent")
+            .Tap(() => { if (State.BusySettings.Memory != percent) Persist(State with { MachineBusyMemory = percent }); });
+
+    public Result SetMachineBusyMinutes(int minutes) =>
+        InRange(minutes, Tasks.MachineLoad.MinMinutes, Tasks.MachineLoad.MaxMinutes, "The window", "a number of minutes")
+            .Tap(() => { if (State.BusySettings.Minutes != minutes) Persist(State with { MachineBusyMinutes = minutes }); });
+
+    static Result InRange(int value, int min, int max, string what, string unit) =>
+        Result.SuccessIf(value >= min && value <= max, $"{what} must be {unit} from {min} to {max}, not {value}");
+
     // The usage meter's latest reading (AppState.Usage, UsageMeter), from ClaudeSessions each time the probe reads it. An
     // unchanged reading writes nothing; a new one is saved and pulses the state, which repaints the bar's usage line. At
     // most a few readings an hour while sessions run (UsageMeter.Due), so the pulse costs nothing worth counting.
