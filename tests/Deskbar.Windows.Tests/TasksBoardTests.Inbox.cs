@@ -885,6 +885,63 @@ public partial class TasksBoardTests
         Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Claude lines on the bar")));
     });
 
+    // "Window for a started task" in the Filter sheet (Deskbar task 2d3ccb8d: an add box's start opens the task's own window,
+    // which a contributor did not want). Ticked by default: the start opens the window, as it did. Unticked: no window, and
+    // the panel shows the task's page, whatever "Open in windows" says (the two boxes are independent). The choice is
+    // saved, survives a fresh open, and the Filter button does not count it.
+    [Fact]
+    public void The_window_for_a_started_task_checkbox_chooses_between_its_window_and_the_panel() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 1);
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        try
+        {
+            // Ticked by default: the window opens, and the panel shows no page.
+            Assert.True(t.Window.StartWindowOn);
+            Assert.True(t.Controller.ShowStartedTask(k.Asking).IsSuccess);
+            Assert.True(t.Controller.HasWindow(k.Asking));
+            Assert.Null(t.Window.InboxPageShown);
+
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Window for a started task"));
+            Assert.False(t.Window.StartWindowOn);
+            Assert.Equal("unchecked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Window for a started task")));
+            Assert.True(t.Harness.Manager.State.TasksPanel?.StartedTaskStaysInPanel);
+            Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter");
+
+            // Unticked: no window, the panel on the task's page. Also with "Open in windows" ticked.
+            Assert.True(t.Controller.ShowStartedTask(k.Working).IsSuccess);
+            Assert.False(t.Controller.HasWindow(k.Working));
+            Assert.Equal(k.Working, t.Window.InboxPageShown);
+            Assert.True(t.Window.Press(Key.Escape, ModifierKeys.None));
+            if (!t.Window.InboxFilterSheetOpen) Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Open in windows"));
+            Assert.True(t.Window.InWindowsOn);
+            Assert.True(t.Controller.ShowStartedTask(k.Note).IsSuccess);
+            Assert.False(t.Controller.HasWindow(k.Note));
+            Assert.Equal(k.Note, t.Window.InboxPageShown);
+            // A task gone from the board is a failure and opens nothing.
+            Assert.True(t.Controller.ShowStartedTask(Guid.NewGuid()).IsFailure);
+
+            // Kept across a fresh open, and ticking it again brings the window back.
+            t.Controller.Hide();
+            t.Controller.Show();
+            Assert.False(t.Window.StartWindowOn);
+            if (!t.Window.InboxFilterSheetOpen) Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Window for a started task"));
+            Assert.True(t.Window.StartWindowOn);
+            Assert.False(t.Harness.Manager.State.TasksPanel?.StartedTaskStaysInPanel);
+            Assert.True(t.Controller.ShowStartedTask(k.Working).IsSuccess);
+            Assert.True(t.Controller.HasWindow(k.Working));
+        }
+        finally
+        {
+            new[] { k.Asking, k.Working, k.Note }.ToList().ForEach(id => t.Controller.WindowOf(id)?.CloseForGood());
+        }
+    });
+
     // Criterion 12: Snooze from a line hides the task; Snoozed in Filter lists it, and it can be woken.
     [Fact]
     public void Snooze_from_a_line_hides_it_and_snoozed_lists_and_wakes_it() => StaThread.Run(() =>

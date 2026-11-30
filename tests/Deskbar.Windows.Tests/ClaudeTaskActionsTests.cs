@@ -45,7 +45,7 @@ public class ClaudeTaskActionsTests
         public List<Maybe<string>> Models { get; } = [];
         public List<string> Asked { get; } = [];
         public List<string> Told { get; } = [];
-        // The task windows an add box's start opened (Deskbar task 2d3ccb8d, OpenTaskWindow), by task, and how many
+        // The task windows an add box's start opened (Deskbar task 2d3ccb8d, ShowStartedTask), by task, and how many
         // starts had been asked of Claude when each opened, so a test can tell the window came before the start.
         public List<(Guid Task, int StartsBefore)> TaskWindows { get; } = [];
         public List<string> Forgotten { get; } = [];
@@ -124,7 +124,7 @@ public class ClaudeTaskActionsTests
                 ClaudeInstalled = () => Installed,
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
-                OpenTaskWindow = id => TaskWindows.Add((id, Starts.Count)),
+                ShowStartedTask = id => TaskWindows.Add((id, Starts.Count)),
                 Forget = Forgotten.Add,
                 Stop = shortId =>
                 {

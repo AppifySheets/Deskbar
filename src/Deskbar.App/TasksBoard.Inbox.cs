@@ -161,6 +161,8 @@ public sealed partial class TasksBoard
             // The "Claude lines on the bar" checkbox beside it (task a0dabf4c). Not in FiltersOn either: it changes the
             // bar, not which lines the panel shows.
             ShowsClaudeLinesOnBar = PanelState.ClaudeLinesOnBar,
+            // "Window for a started task" below it (Deskbar task 2d3ccb8d): where an add box's start shows the task.
+            StartsInWindow = !PanelState.StartedTaskStaysInPanel,
             // The Claude card's "8 / 10" (task f9b7a6cc): the sessions the cap counts as running, and the cap. Asked at
             // each redraw; a new session list pulses sessionsChanged, which redraws, so the card follows every poll.
             ClaudeSlots = claudeSlots(),

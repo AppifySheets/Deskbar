@@ -384,11 +384,11 @@ public sealed class JsonPersistenceStoreTests : IDisposable
 
         // CurrentWorkspace (task ed1a01fc) is an init property, so it is checked to make the round trip too.
         // HideSubtasks (task 173ef268) likewise, and the resizable columns' widths (task 3df2d28f), and the Inbox view
-        // once chosen (task 740a2231).
+        // once chosen (task 740a2231), and "Window for a started task" unticked (Deskbar task 2d3ccb8d).
         var panel = new TasksPanelState(Open: true, Width: 512.5)
         {
             CurrentWorkspace = true, HideSubtasks = true, Columns = Deskbar.Core.Tasks.TaskColumnWidths.Default with { Sessions = 101.5 },
-            Inbox = true,
+            Inbox = true, StartedTaskStaysInPanel = true,
         };
         Assert.True(manager.SaveTasksPanel(panel).IsSuccess);
         Assert.Equal(panel, store.Load().Value.TasksPanel);
@@ -434,6 +434,21 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.NotNull(loaded.Value.TasksPanel);
         Assert.True(loaded.Value.TasksPanel!.Inbox);
         Assert.True(TasksPanelState.Default.Inbox);
+    }
+
+    // An older panel state has no "Window for a started task" key and loads as ticked, the window Deskbar task 2d3ccb8d
+    // shipped: the key stores the unticking (AppState.TasksPanelState.StartedTaskStaysInPanel).
+    [Fact]
+    public void A_panel_state_without_the_started_task_key_still_opens_the_window()
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "state.json"),
+            """{"Workspaces":[],"WorkspaceRules":[],"RenameRules":[],"Inventory":{},"TasksPanel":{"Open":true,"Width":500}}""");
+
+        var loaded = new JsonPersistenceStore(dir).Load();
+
+        Assert.True(loaded.IsSuccess);
+        Assert.False(loaded.Value.TasksPanel!.StartedTaskStaysInPanel);
     }
 
     // The old opt-in key is not read (task 43a11881): every save wrote "Inbox": false for a profile that never picked the

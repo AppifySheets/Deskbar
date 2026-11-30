@@ -839,8 +839,9 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <see cref="Offer"/> for the add boxes' Enter (Ctrl+Enter until task 64c9eb8f) and play button (task 7b17a573; Petre: "only start a task and
     /// don't open a terminal. confirm it has started as a mild notification, don't even take me away from my current
     /// thread"). Everything up to the start is Offer's (the refusals, the folder pick list when there are several), but
-    /// the session then runs in the background: no terminal is attached to it. The task's own window opens instead
-    /// (<see cref="ClaudeTaskSeams.OpenTaskWindow"/>, Deskbar task 2d3ccb8d; see Start), on top but without the keyboard.
+    /// the session then runs in the background: no terminal is attached to it. The task is shown instead
+    /// (<see cref="ClaudeTaskSeams.ShowStartedTask"/>, Deskbar task 2d3ccb8d; see Start): by default in its own window, on top
+    /// but without the keyboard, or in the tasks panel when the Filter sheet's "Window for a started task" is unticked.
     /// A failed start is still told the loud way, as Offer's is, since it needs Petre: nothing runs and nothing else
     /// would say so.
     /// </summary>
@@ -874,7 +875,9 @@ public sealed class ClaudeTaskActions : IDisposable
             // (7b17a573's "don't even take me away from my current thread"). Still no terminal: the window is Deskbar's
             // own page on the task. Here and not in Start, because Start's other background caller, a session line's
             // Clear (ClearSession), is not an add box and opens nothing.
-            if (background) seams.OpenTaskWindow(task.Id);
+            // A contributor did not want that window, so the Filter sheet's "Window for a started task" can be unticked;
+            // the seam (TasksBoard.ShowStartedTask) then shows the task in the tasks panel instead. It is called either way.
+            if (background) seams.ShowStartedTask(task.Id);
             Told(Start(task, folder, background: background, clicked: true));
         });
     }
@@ -997,8 +1000,8 @@ public sealed class ClaudeTaskActions : IDisposable
     ///
     /// <paramref name="background"/> is the start Petre asked for from an add box (task 7b17a573, the add boxes' Enter
     /// and play button through <see cref="OfferInBackground"/>, and a session line's Clear): like <paramref name="quiet"/>
-    /// it attaches no terminal, but a failure is told as a clicked start's is. For an add box, Offer has already opened
-    /// the task's own window (<see cref="ClaudeTaskSeams.OpenTaskWindow"/>).
+    /// it attaches no terminal, but a failure is told as a clicked start's is. For an add box, Offer has already shown
+    /// the task, in its own window or in the panel (<see cref="ClaudeTaskSeams.ShowStartedTask"/>).
     /// </summary>
     //
     // `clicked` is the user's own click in Deskbar (a menu's "Start Claude on this", an add box's Enter or play button;
@@ -1333,11 +1336,11 @@ public sealed record ClaudeTaskSeams(
 
     /// <summary>
     /// An add box's start is about to go (Deskbar task 2d3ccb8d, ClaudeTaskActions.OfferInBackground, once a folder is
-    /// chosen): the task's own
-    /// window, opened on the desktop in front without taking the keyboard (the app's TasksBoard.OpenWindow with
-    /// activate: false). Called before the start, so it opens whether the start goes, waits or fails. Nothing by default.
+    /// chosen): show the task (the app's TasksBoard.ShowStartedTask). By default its own window, opened on the desktop in
+    /// front without taking the keyboard; with the Filter sheet's "Window for a started task" unticked, the tasks panel on
+    /// the task and no window. Called before the start, so it shows whether the start goes, waits or fails. Nothing by default.
     /// </summary>
-    public Action<Guid> OpenTaskWindow { get; init; } = _ => { };
+    public Action<Guid> ShowStartedTask { get; init; } = _ => { };
 
     /// <summary>
     /// Forget a session's past resumes (ClaudeSessions.Forget), when a click brings back a task the keeper had given up
