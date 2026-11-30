@@ -431,6 +431,20 @@ public class InboxTabsTests
         Assert.Equal(0, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.Current, TaskAssigneeFilter.All, TaskGoalFilter.All, false, true));
     }
 
+    // Task e11a8854: the chips under the folded Filter name the filters that HIDE tasks, in the sheet's order. Folded
+    // subtasks and the "By workspace" box arrange lines and get no chip, and neither does the header's own switch.
+    [Fact]
+    public void Hiding_names_only_the_filters_that_hide_tasks()
+    {
+        Assert.Empty(InboxTabs.Hiding(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.Current, TaskAssigneeFilter.All, TaskGoalFilter.All));
+        Assert.Equal([InboxFilter.Claude],
+            InboxTabs.Hiding(TaskFilter.Open, ClaudeSessionFilter.Any, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All));
+        Assert.Equal([InboxFilter.Status, InboxFilter.Claude, InboxFilter.Workspace, InboxFilter.Assignee, InboxFilter.Goal],
+            InboxTabs.Hiding(TaskFilter.Done, ClaudeSessionFilter.Idle, TaskWorkspaceFilter.On(Free), TaskAssigneeFilter.Me, TaskGoalFilter.NoGoal));
+        // This morning's "Filter · 2": the Claude switch and folded subtasks, of which only the switch hides a task.
+        Assert.Equal(2, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Any, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, true, false));
+    }
+
     [Fact]
     public void A_task_the_inbox_lists_names_its_tab()
     {

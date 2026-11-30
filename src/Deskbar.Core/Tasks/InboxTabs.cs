@@ -56,6 +56,9 @@ namespace Deskbar.Core.Tasks;
 // lists (see THE INPUT above).
 public enum InboxTab { NeedsYou, Claude, Notes, All }
 
+/// <summary>A filter that hides tasks, as a chip under the Inbox's header while the Filter sheet is folded (task e11a8854).</summary>
+public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal }
+
 /// <summary>
 /// The captioned part of a tab a line sits in, in the order the parts are drawn. <see cref="Matches"/> is the one list
 /// shown while the tabs do not apply.
@@ -373,16 +376,31 @@ public static class InboxTabs
     /// Everywhere does the Inbox group by workspace (task 522f234d), so under "This workspace" or a picked workspace the
     /// unticked box changes no line and is not counted.
     /// </summary>
+    // The hiding filters (see Hiding) plus the two that only arrange: folded subtasks and the unticked "By workspace" box.
     public static int FiltersOn(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where, TaskAssigneeFilter who,
         TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped) =>
+        Hiding(status, claude, where, who, goal).Count
+        + new[] { subtasksFolded, workspacesUngrouped && where.Any }.Count(on => on);
+
+    /// <summary>
+    /// The filters in force that HIDE tasks, in the Filter sheet's order: a status other than Open, the Claude switch, a
+    /// workspace picked by name, an assignee and a goal. Each gets a chip under the Inbox's header while the sheet is folded
+    /// (task e11a8854). Folded subtasks and the "By workspace" box are left out: they arrange lines and hide no task.
+    /// </summary>
+    // TASK e11a8854. Petre saw Needs you fall from over 100 to 40 and asked why: the Claude switch was on, which lists only
+    // the tasks with a live session, so every Done task left the tab. The folded sheet said only "Filter · 2". Petre: "it
+    // should be clear that there's a filter applied when it's collapsed", and he picked option C of the mockup
+    // (https://claude.ai/artifact/7stEVc5XRD1gTqjwaqngf3): a chip per hiding filter, each with its own ×, and "of N" on the
+    // cards the filters shrink. "This workspace" and "Everywhere" are the header's own switch, on show already, so neither
+    // is a chip; a workspace picked by name from the sheet is.
+    public static IReadOnlyList<InboxFilter> Hiding(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where,
+        TaskAssigneeFilter who, TaskGoalFilter goal) =>
         new[]
         {
-            status != TaskFilter.Open,
-            claude != ClaudeSessionFilter.Off,
-            !where.Any && !where.FollowsCurrent,
-            who.Kind.HasValue,
-            !goal.Any,
-            subtasksFolded,
-            workspacesUngrouped && where.Any,
-        }.Count(on => on);
+            (Filter: InboxFilter.Status, On: status != TaskFilter.Open),
+            (Filter: InboxFilter.Claude, On: claude != ClaudeSessionFilter.Off),
+            (Filter: InboxFilter.Workspace, On: !where.Any && !where.FollowsCurrent),
+            (Filter: InboxFilter.Assignee, On: who.Kind.HasValue),
+            (Filter: InboxFilter.Goal, On: !goal.Any),
+        }.Where(x => x.On).Select(x => x.Filter).ToArray();
 }
