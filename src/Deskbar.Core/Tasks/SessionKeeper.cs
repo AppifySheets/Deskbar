@@ -406,8 +406,8 @@ public static class SessionKeeper
     /// <summary>
     /// Items in the keeper's order (see the header) by the task each belongs to: Waiting on you, In progress, Backlog;
     /// important first within a status; the most recently updated first. Stable, so items of one task keep their order. An
-    /// item whose task is gone sorts last. ClaudeSessions orders its waiting starts with it; every item is a start, so the
-    /// reload keys of the overload below do not apply.
+    /// item whose task is gone sorts last. CommentWaker orders its held messages with it; the reload keys of the overload
+    /// below do not apply to them. ClaudeSessions's waiting starts have their own order since task 6f5463e6 (StartOrder).
     /// </summary>
     public static IEnumerable<T> QueueOrder<T>(IEnumerable<T> items, Func<T, Maybe<TaskItem>> taskOf) =>
         QueueOrder(items, taskOf, _ => ReloadCost.Start);

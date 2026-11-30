@@ -622,7 +622,7 @@ public sealed partial class ClaudeSessions : IDisposable
         }
         if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason).ToTask();
         var done = new TaskCompletionSource<Result<string>>();
-        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason));
+        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason, scheduler.Now));
         tasks.SetStatusLine(task.Id, StartQueuedLine + HeldBecause("starts"))
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}"));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Running()} task sessions are running, the cap is {Cap}");
@@ -697,7 +697,9 @@ public sealed partial class ClaudeSessions : IDisposable
     }
 
     // A capped start waiting for a free slot, with what Start was given and the task its caller awaits.
-    sealed record PendingStart(Guid TaskId, string Folder, Maybe<string> Model, TaskCompletionSource<Result<string>> Done, WakeReason Reason);
+    // Asked: when it was asked for, StartOrder's last key (task 6f5463e6); a start back after a restart carries its task's
+    // Created, the nearest record of that (RequeueStart).
+    sealed record PendingStart(Guid TaskId, string Folder, Maybe<string> Model, TaskCompletionSource<Result<string>> Done, WakeReason Reason, DateTimeOffset Asked);
 
     ImmutableQueue<PendingStart> pendingStarts = ImmutableQueue<PendingStart>.Empty;
 
@@ -746,13 +748,15 @@ public sealed partial class ClaudeSessions : IDisposable
     /// </summary>
     public void NoteWoken(string sessionId) => Woke(sessionId);
 
-    // Every poll: the waiting starts go, in the keeper's order (SessionKeeper.QueueOrder), while slots are free. A task
-    // closed or gone meanwhile is answered with the refusal and leaves the queue; the status line Start wrote is taken
-    // back as the start goes.
+    // Every poll: the waiting starts go, in StartOrder's order, while slots are free: a task that never had a session
+    // first, then the important ones, then the order they were asked in (task 6f5463e6: the keeper's QueueOrder, used here
+    // before, put the most recently updated first, and under a pace of 1 a start asked for at 15:02 watched two later ones
+    // go ahead of it). A task closed or gone meanwhile is answered with the refusal and leaves the queue; the status line
+    // Start wrote is taken back as the start goes.
     void ReleaseStarts()
     {
         if (pendingStarts.IsEmpty) return;
-        pendingStarts = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(pendingStarts, pending => Current(pending.TaskId)));
+        pendingStarts = ImmutableQueue.CreateRange(StartOrder.Of(pendingStarts, pending => Current(pending.TaskId), pending => pending.Asked));
         while (!pendingStarts.IsEmpty && FreeSlots() > 0)
         {
             pendingStarts = pendingStarts.Dequeue(out var next);
@@ -857,7 +861,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .TakeUntil(stopping)
             .Subscribe(went => went.TapError(error => Say(task.Id, $"The start that waited since before Deskbar restarted failed: {error}")));
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, Maybe<string>.None, done,
-            task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart));
+            task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart, task.Created));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waited when Deskbar closed, back in the queue for {folder}");
     }
 
@@ -1612,6 +1616,11 @@ public sealed partial class ClaudeSessions : IDisposable
             // Open tasks only, as in NoteQueuedResumes (task f9b7a6cc): a closed task's line cannot be set, and every poll
             // would trace the refusal again.
             .Where(task => task.IsOpen && task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && !pendingStarts.Any(p => p.TaskId == task.Id))
+            // Oldest task first (task 6f5463e6). StartOrder sorts by when each start was asked for, and that moment was
+            // in memory only, so a start that comes back here is dated by when its task was made (RequeueStart), the
+            // nearest record of who has waited longest; being earlier than now, it also stays ahead of a start asked for
+            // between the restart and this poll.
+            .OrderBy(task => task.Created)
             .ToList()
             .ForEach(RequeueStart);
         ForgetAnswered();
