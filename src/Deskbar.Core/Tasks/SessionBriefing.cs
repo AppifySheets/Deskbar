@@ -242,7 +242,7 @@ public static class SessionBriefing
 
     /// <summary>The line in <see cref="Commented"/> that sends the answer to the reply, not to a comment as well (why: at Commented).</summary>
     internal const string AnswerInReply =
-        "\nAnswer in your reply as usual: the task's page shows your replies among its comments, so do not also post the answer with task comment, or the user reads it twice.\n";
+        "\nAnswer in your reply as usual: the task's page shows your replies among its comments, so do not also post the answer with task comment, or the user reads it twice. Run any task command before the reply, and write the answer once.\n";
 
     /// <summary>
     /// What a session reads when Petre's comment wakes it (CommentWake; its waiting Stop hook or a resume hands it this).
@@ -265,7 +265,9 @@ public static class SessionBriefing
     // only the task's page, so it answered with `task comment` AND then wrote the same answer as its reply, ending with
     // "I've added this to the task as a comment" (measured in transcript 52f88929, twice in a row, 2026-11-29). The page
     // draws both: the comment from the board and the reply from the transcript (ClaudeChatStream, which on purpose
-    // compares no text between the two). So the message says where the answer goes.
+    // compares no text between the two). So the message says where the answer goes. Its last sentence (task 1b07a547)
+    // is SayOnce's rule: a woken session ran `task status-line` after its answer and then closed the turn
+    // with the answer's last line again, so the commands come first and the answer is written once.
     //
     // `userOnly` (Deskbar-reports #13, Deskbar task 969cf0a2): the skill is one Claude Code runs only when the user types
     // it (ClaudeSkills.UserOnly has the refusal's text). Such a comment normally never comes here: CommentWaker sends it as
@@ -606,8 +608,33 @@ public static class SessionBriefing
     // task's top, so a link to the task in them points the user at the page they are already reading. The link rule
     // above and the user's own "every reference is a link" made sessions add it, so the exception is said out loud
     // here, on the `task link` command line for a session that joined later, and in the skill's "Link your task".
+    //
+    // SAY EACH THING ONCE, the line's last sentence (SayOnce, why below).
     static string LinkLine(TaskItem task) =>
-        $"Put your task's link near the top of everything you make for it that the user opens outside Deskbar (pull requests, issues, mockups and other published pages, documents), so a click takes them back to the task in Deskbar: {TaskLink.Markdown(task.Id)} (in a page, an <a> to it). Never mention your task by its id or link it in your replies, asks or comments: they show in its own chat, where the user already is.";
+        $"Put your task's link near the top of everything you make for it that the user opens outside Deskbar (pull requests, issues, mockups and other published pages, documents), so a click takes them back to the task in Deskbar: {TaskLink.Markdown(task.Id)} (in a page, an <a> to it). Never mention your task by its id or link it in your replies, asks or comments: they show in its own chat, where the user already is. {SayOnce}";
+
+    // SAY EACH THING ONCE (task 1b07a547, Petre: "make sure comments on this task aren't duplicated", about the page of
+    // task 8d3cb8a2). The page draws every text message of the session's transcript as a bubble of its own, beside the
+    // thread's comments (ClaudeChatStream), and on purpose compares no text, so a session that says a thing twice shows
+    // it twice. Measured in that session's transcript (afaea16e, 2026-11-30), three repeats in four minutes:
+    //   * 14:19:27 "Waiting on the #829 bug review ...", then a ToolSearch, then 14:19:29 "The #829 review agent is still
+    //     running ...": a message, a tool call, and the same message again to close the turn.
+    //   * 14:20:11, a long reply ending "The bug review of #829 is still running. I'll add anything it confirms.", then a
+    //     `task status-line` call, then 14:20:15 "The #829 bug review is still running in the background. I'll add whatever
+    //     it confirms once it reports.": the housekeeping step came AFTER the reply, and the turn needed a closing line.
+    //   * 14:21:59 `task ask` with the merge list, then 14:22:10 a reply ending "So the final list: ..." with the same list.
+    // The page cannot tell which copy to drop: the words differ each time, and in the second case the first copy is the
+    // real answer. So the session is told, at the end of the link rule, which every session on a task reads and which
+    // already says its replies show in the task's chat: run task commands before the reply, and do not say again what a
+    // message, an ask or a comment of the turn already said. A session that joins later reads the same rule where a
+    // comment reaches it (AnswerInReply).
+    // SHORT ON PURPOSE, and not in Commands. Claude Code takes 10,000 characters of a hook's context. The briefing
+    // without a task (fifty offered tasks) is within a few characters of that, and that session has no page yet. The
+    // briefing of a session on a task is the larger worst case: with its family block at FamilyLength it was already
+    // over the limit before this sentence (measured 2026-11-30, about 10,440 characters), so every character here moves
+    // the point where it overflows. The first wording was a line of its own, 288 characters; this one is about 140.
+    const string SayOnce =
+        "Say each thing once there: run task commands before your closing reply, and do not repeat in it what you already wrote, asked or commented.";
 
     // A subtask's prompt line reminds a long-running session that the family exists and how to read it again (subtasks
     // spec: siblings move on after the session started). Still one line.
