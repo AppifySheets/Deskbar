@@ -39,9 +39,30 @@ namespace Deskbar.Core.Tasks;
 // A task whose session is seen working while it carries either line (Petre commented, or the carry-on arrived) has it
 // taken back too. Only a line still exactly starting with one of the two is ever touched, never the session's own.
 //
-// WHY TURNS, NOT SESSIONS. An idle session costs nothing, so it is left as it is, and only sessions busy in a turn are
-// stopped. A session that a Monitor or a background job of its own wakes during the reserve is caught on the next poll,
+// WHY TURNS, NOT SESSIONS. An idle session costs nothing, so it is left as it is, and only busy sessions are stopped (in
+// a turn, or with subagents still writing once the turn is over, see the next paragraph). A session that a Monitor or a background job of its own wakes during the reserve is caught on the next poll,
 // since that turn has no wake of Petre's behind it.
+//
+// WORK THAT OUTLIVES THE TURN (Deskbar task 7b445bda). On 2026-11-30 the window went from 85% to 97% with the stop in
+// force, and about a third of it was one session (task 918365a8) that the stop never touched, for two reasons:
+//   * Its work ran in background subagents. The main turn ends as soon as it has handed them out, and Claude Code then
+//     lists the session busy with its turn over (ClaudeAgent.TurnOver), exactly as for a Monitor; the subagents go on
+//     writing until each hands back, which starts a short turn of its own. Between those turns (23 minutes at a stretch
+//     that day) "in a turn" read false and the poll passed it by. So inside the reserve a background session whose
+//     subagents wrote to their transcripts within SubagentsWithin is stopped, its own turn over or not
+//     (ReserveCandidate.SubagentsWorking). `claude stop` ends the process and the subagents with it, which is the point;
+//     the carry-on message says to start again any job still needed. "Listed busy" was the first idea and was dropped in
+//     review: the list cannot tell a subagent (spending) from a Monitor or a background shell job (waiting, free), and a
+//     session just resumed reads busy for up to 30 seconds while idle, so a Stop or Compact Petre pressed inside the
+//     reserve would have been stopped a second time and told to carry on later. The transcripts tell writing from waiting.
+//   * The task had three sessions on record, and the one Deskbar picked (the latest by Joined) was a copy that had ended
+//     the day before. The session really running was the task's first one, revived by a comment, and a revival does not
+//     restamp Joined. So the poll looked at a session with no process, and the manager's `task hold` at 12:35 stopped
+//     nothing for the same reason (no "held by the user, stopping its turn" line in the trace). SessionToStop picks the
+//     session to act on from what Claude Code lists: one running in a process first, then any the list still shows, then
+//     the latest joined. Keep-warm and the held-work list follow the same pick, so the session stopped is the one kept
+//     warm and carried on. (CommentWaker ranks by IsLive, the board's own record of the same list, so the two agree in
+//     practice but are not the same code.)
 //
 // ONLY WHAT HE WAKES INSIDE THE RESERVE (Deskbar task baf83d68, Petre's pick "1a" on 2026-11-30). The first version
 // exempted every session whose latest wake was his own anywhere in the five-hour window. On 2026-11-29 between 22:53 and
@@ -66,8 +87,13 @@ namespace Deskbar.Core.Tasks;
 /// <param name="OwnWakeAt">When the session's latest wake happened, if it was an exempt one (ExemptWakeAt), or now while Petre has a terminal on it.</param>
 /// <param name="CarryOnSent">Whether this run of Deskbar handed the session its carry-on (memory only).</param>
 /// <param name="CarryOnDelivered">Whether the wake ledger shows that carry-on delivered (a reserve-resume entry after it was sent).</param>
+/// <param name="SubagentsWorking">
+/// Whether the session's process runs and one of its subagents wrote to its transcript within ReserveStop.SubagentsWithin,
+/// its own turn over or not: background subagents go on spending after the turn that handed them out has ended. See WORK
+/// THAT OUTLIVES THE TURN in ReserveStop's header.
+/// </param>
 public sealed record ReserveCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
-    Maybe<DateTimeOffset> OwnWakeAt, bool CarryOnSent = false, bool CarryOnDelivered = false);
+    Maybe<DateTimeOffset> OwnWakeAt, bool CarryOnSent = false, bool CarryOnDelivered = false, bool SubagentsWorking = false);
 
 /// <summary>What the reserve stop does to one task this poll.</summary>
 public abstract record ReserveStep(Guid TaskId, string SessionId)
@@ -192,7 +218,8 @@ public static class ReserveStop
         var held = IsHeld(c.StatusLine);
         var own = c.OwnWakeAt.Map(at => at >= ownSince).GetValueOrDefault(false);
         // Working in the reserve without a wake of Petre's made inside it: stopped (again, if something woke it after a stop).
-        if (inReserve && c.Background && c.InTurn && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);
+        // Subagents still writing count as working, not only a turn in flight (WORK THAT OUTLIVES THE TURN in the header).
+        if (inReserve && c.Background && (c.InTurn || c.SubagentsWorking) && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);
         // Working again (Petre's comment, the carry-on arrived, or he started a held task again), or the carry-on is seen
         // delivered: the line is done.
         if ((stopped || told || held) && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
@@ -223,4 +250,20 @@ public static class ReserveStop
 
     /// <summary>Whether carry-ons may go: Deskbar's own work goes at all (pace above 0) and the window has the margin left.</summary>
     public static bool MayCarryOn(int pace, double? left) => pace > 0 && (left ?? CarryOnMargin) >= CarryOnMargin;
+
+    /// <summary>How recently a subagent must have written to its transcript to count as working (SubagentsWorking).</summary>
+    public static readonly TimeSpan SubagentsWithin = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The task's session the reserve stop and the hold act on (WORK THAT OUTLIVES THE TURN in the header): one the list
+    /// shows running in a process first, then one the list still shows (a session the stop already ended stays listed
+    /// without a process, so the same one is followed through its carry-on), then the latest joined. Ties keep the latest
+    /// joined, so a task with one session, or whose newest session is the running one, gets the same answer as before.
+    /// </summary>
+    public static Maybe<TaskSession> SessionToStop(IEnumerable<TaskSession> sessions, IReadOnlyCollection<ClaudeAgent> listed) =>
+        sessions
+            .OrderByDescending(session => listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
+            .ThenByDescending(session => listed.Any(agent => agent.SessionId == session.Id))
+            .ThenByDescending(session => session.Joined)
+            .TryFirst();
 }

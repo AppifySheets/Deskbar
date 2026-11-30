@@ -2316,6 +2316,8 @@ RS3. Comment on a second working task yourself before raising the reserve (your 
 RS4. Comment on the stopped task from RS1 while the reserve stands: it resumes for you, works, and its status line is taken back.
 RS5. Put the reserve back to 15: within a poll the stopped task's line reads "Told to carry on after the usage reserve", its thread has "The usage reserve is over, so it is told to carry on ...", and once the pace has a slot the session resumes with the carry-on message and its line clears.
 RS6. With tracing on, the log has `claude sessions: <id> (task <id>) works inside the usage reserve (...), stopping its turn` for RS1, nothing of the kind for RS3, and `... was stopped at the usage reserve, which is over; told to carry on (paced)` for RS5. Restart Deskbar between RS1 and RS5 once: the carry-on still goes.
+RS7. Work that outlives the turn (task 7b445bda): give a throwaway background task a job that hands out two background subagents and ends its turn ("start two background agents that each read the repo for five minutes, then stop"). Once its turn ends the bar shows it idle while the subagents run. Raise the reserve: within a poll it is stopped like RS1, its subagents end with the process (no hand-back turns arrive), and the trace names it with "stopping its turn". A second task whose turn ended on a Monitor waiting for CI is left running.
+RS8. A task with an older running session: on a task with two sessions on record, resume the FIRST one by commenting while the second has ended, then raise the reserve (or use the line menu's Hold): the session stopped is the running first one, and the trace line names its id, not the ended second one.
 
 ## A Done task shows Claude working while its session is at work
 
