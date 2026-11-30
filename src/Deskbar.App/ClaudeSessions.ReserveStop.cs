@@ -34,8 +34,9 @@ public sealed partial class ClaudeSessions
     static readonly TimeSpan StoppedGrace = TimeSpan.FromMinutes(2);
     ImmutableDictionary<string, DateTimeOffset> carriedOn = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
-    // When this run of Deskbar first saw the window inside the reserve, null while it is not (see ReserveStopTick).
-    DateTimeOffset? reserveSince;
+    // When this run of Deskbar first saw the window inside the reserve, and the reset of the window it belongs to; null
+    // before that and once that window has reset (see ReserveStopTick).
+    (DateTimeOffset Since, DateTimeOffset Until)? reserveSince;
 
     void ReserveStopTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
     {
@@ -48,12 +49,21 @@ public sealed partial class ClaudeSessions
         var usage = manager.State.Usage;
         // WHEN THE RESERVE BEGAN (task baf83d68, Petre's "1a"): only a wake of his made after this moment keeps a session
         // running inside the reserve (Core's ReserveStop, ONLY WHAT HE WAKES INSIDE THE RESERVE). It is the first poll of
-        // this run of Deskbar that found the window inside the reserve, and it is forgotten once the window is out of it.
+        // this run of Deskbar that found the window inside the reserve, and it stands until THAT WINDOW RESETS, not merely
+        // until one poll finds it outside: the answer flickers near the line (a fresh meter reading pulls the reckoned
+        // estimate back to 84.6%, keep-warm's set-aside shrinks), and forgetting it then would move it to the next poll
+        // inside, so a session Petre answered inside the reserve a minute before would count as woken before it and be
+        // stopped (review of the branch). The window is the week's while the week's reserve holds, else the five hours'.
         // Memory only: after a restart inside the reserve it starts again at the first poll, so a session Petre woke inside
         // the reserve just before the restart can be stopped once and is told to carry on after the reset; the other way
         // round (a session running unstopped) is the failure this exists to prevent.
-        reserveSince = inReserve ? reserveSince ?? now : null;
-        var ownSince = reserveSince ?? now;
+        if (reserveSince is { } began && now >= began.Until) reserveSince = null;
+        // A reset already behind (a reading from the window before, the reckoning past it) gives five hours from now, so the
+        // moment is not forgotten on the very next poll.
+        if (inReserve && reserveSince is null)
+            reserveSince = (now, (reserve.Value.Mode == PaceMode.WeekReserve ? usage?.SevenDay?.ResetsAt : usage?.FiveHour?.ResetsAt) is { } reset
+                && reset > now ? reset : now + UsageReckoning.Window);
+        var ownSince = reserveSince?.Since ?? now;
         var entries = WakeEntries();
         var candidates = tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen)

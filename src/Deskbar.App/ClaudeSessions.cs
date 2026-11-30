@@ -1706,21 +1706,22 @@ public sealed partial class ClaudeSessions : IDisposable
         // Whether the keeper will wake this task's latest session once the limit is behind it (see above).
         bool KeeperWillWake(TaskItem task, TaskSession latest) =>
             background.Contains(latest.Id) || !task.Sessions.Any(session => listedIds.Contains(session.Id));
-        // THE SAME RACE WITHOUT A LIMIT (task baf83d68, 2026-11-30). Deskbar was off from 02:29 to 09:54. At 09:54:51,
-        // seventeen seconds into the new run, the stalled rule found cfdf98dd, aa019e57 and 966be91e quiet for seven hours,
-        // their sessions ended and none of them listed, and since the pace held the slots it handed all three straight
-        // back to Petre ("not sent, no free slot, so the task goes to you"), under "Went quiet". Their last turns ended on
-        // the pace, not on a limit, so the rule above did not cover them, and the keeper had not queued their resumes yet
-        // because a fresh watch gives every missing session SessionKeeper.Settle first (Ruling 18). Two minutes later the
-        // keeper did queue them, but the tasks already sat with Petre. So a session the keeper will wake that no process
-        // runs (missing from the list, or listed without a pid, as Claude Code goes on listing an ended background session,
-        // ClaudeAgent.HasProcess) is also owed while it is inside Settle: since watching began for one listed or never
-        // listed (AbsentSince answers watchingSince), since it went missing for one that left the list. Once Settle is over
-        // the keeper has queued it (Queued above), issued it (AnsweredWithinGrace), or given it up, and then the stalled
-        // rule decides as before. A session a process runs is not owed anything: the keeper leaves it alone.
+        // THE SAME RACE WITHOUT A LIMIT (task baf83d68, 2026-11-30). Every claude process was killed at 23:15 the night
+        // before, and Deskbar was off from 02:29 to 09:54. At 09:54:51, seventeen seconds into the new run, the stalled
+        // rule found cfdf98dd, aa019e57 and 966be91e quiet for seven hours, their sessions not listed and already marked
+        // ended by the run before (so the first poll brought no news to restart their quiet clocks), and since the pace
+        // held the slots it handed all three straight back to Petre ("not sent, no free slot, so the task goes to you"),
+        // under "Went quiet". Their last turns ended on the kill, not on a limit, so the rule above did not cover them, and
+        // the keeper had not queued their resumes yet because a fresh watch gives every missing session
+        // SessionKeeper.Settle first (Ruling 18). Two minutes later it did queue them (34 queued resumes), but the tasks
+        // already sat with Petre. So a task NONE of whose sessions is listed, the one layout in which the keeper resumes a
+        // session without a limit (SessionKeeper.Plan skips any task with a listed session), is also owed while its latest
+        // session is inside Settle: since watching began for one never listed (AbsentSince answers watchingSince), since
+        // it went missing for one that left the list. Once Settle is over the keeper has queued it (Queued above), issued
+        // it (AnsweredWithinGrace), or given it up, and the stalled rule decides as before. (Not a listed row with no pid:
+        // the keeper restarts such a session only on a limit, so holding it would only delay the ask; review of the branch.)
         bool KeeperStillSettling(TaskItem task, TaskSession latest) =>
-            !listed.Any(agent => agent.SessionId == latest.Id && agent.HasProcess)
-            && KeeperWillWake(task, latest)
+            !task.Sessions.Any(session => listedIds.Contains(session.Id))
             && scheduler.Now - AbsentSince(latest.Id) < SessionKeeper.Settle;
         return tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen)

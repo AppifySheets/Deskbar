@@ -77,7 +77,7 @@ public sealed partial class ClaudeSessions
     // else the plain cap's as before.
     string HeldBecause(string verb) =>
         CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
-            ? UsagePace.QueuedReason(decision, Running(), HeldUntil(decision.Mode), TimeZoneInfo.Local)
+            ? UsagePace.QueuedReason(decision, HeldUntil(decision.Mode), TimeZoneInfo.Local)
             : $"{Cap} task sessions are running, the most Deskbar {verb} at once";
 
     // When what holds the work ends, for HeldBecause: the usage watch's hold its EndsAt (renewed by a new trip, so it can
