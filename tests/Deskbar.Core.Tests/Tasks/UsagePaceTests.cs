@@ -27,7 +27,7 @@ public class UsagePaceTests
 
     static PaceInput Input(UsageReading? reading, UsageEstimate? estimate = null, PaceSettings? settings = null, DateTimeOffset? now = null,
         double setAside = 0, Maybe<string> hold = default, Maybe<string> busy = default) =>
-        new(now ?? T0, reading, estimate, settings ?? Five, setAside, hold, busy);
+        new(now ?? T0, reading, estimate, settings ?? Five, setAside, hold, Busy: busy);
 
     // --- the sum -----------------------------------------------------------------------------------------------------
 
