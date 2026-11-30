@@ -49,6 +49,8 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             .Bind(name => Result.Try(() =>
         {
             Directory.CreateDirectory(folder);
+            // A claim a killed mail script left behind goes back into the inbox first, so this waiter hands it over.
+            RestoreClaims(name);
             var gen = GenPath(name);
             var generation = Math.Max(now().ToUnixTimeMilliseconds(), GenerationOf(gen).GetValueOrDefault(0) + 1);
             File.WriteAllText(gen, generation.ToString());
@@ -96,16 +98,49 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
         Named(sessionId).Map(name => Result.Try(() => new FileInfo(InboxPath(name)) is { Exists: true, Length: > 0 }).GetValueOrDefault(false))
             .GetValueOrDefault(false);
 
-    /// <summary>
-    /// The session's waiting message, read and left where it is (task 7bd78518: claude-mail looks before it takes, so a
-    /// keep-warm round's message is never handed to a turn of work). None when nothing waits or the file cannot be read.
-    /// </summary>
-    public Maybe<string> Peek(string sessionId) =>
-        Named(sessionId).Map(name => Result.Try(() => File.ReadAllText(InboxPath(name)))
-                .Map(Maybe.From)
-                .GetValueOrDefault(Maybe<string>.None)
-                .Where(text => text.Trim().Length > 0))
-            .GetValueOrDefault(Maybe<string>.None);
+    // A MESSAGE THE MAIL SCRIPT CLAIMED (task 7bd78518; ClaudeSkill.MailScript, RemoteControl.ClaudeMail). The script, not
+    // Deskbar, takes the inbox file, by renaming it to <session id>.mail-<n>-<n> (the waiter's rule: only one rename can
+    // win), and calls claude-mail with that name. Deskbar only READS it and answers; the script deletes it once it has an
+    // answer to print, and puts it back into the inbox when it has none (refused, Deskbar not running, the call timed
+    // out). So a comment is gone from disk only after its words are on their way to the session: when Deskbar took the
+    // file itself, a reply that never reached the script (Deskbar's thread stalled past the client's wait) lost it.
+    static readonly Regex ClaimName = new(@"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}\.mail-\d{1,5}-\d{1,5}$", RegexOptions.Compiled);
+
+    /// <summary>A claimed message (see above): its words and when it was last written, or none when the name is not a claim
+    /// of this session's or the file is gone.</summary>
+    public Maybe<(string Text, DateTimeOffset Written)> ReadClaim(string sessionId, string claim) =>
+        Named(sessionId)
+            .Ensure(name => ClaimName.IsMatch(claim) && claim.StartsWith(name + ".mail-", StringComparison.Ordinal), "Not a claim of this session's.")
+            .Bind(name => Result.Try(() =>
+            {
+                var path = Path.Combine(folder, claim);
+                return (Text: File.ReadAllText(path), Written: (DateTimeOffset)File.GetLastWriteTimeUtc(path));
+            }))
+            .Map(Maybe.From)
+            .GetValueOrDefault(Maybe<(string Text, DateTimeOffset Written)>.None)
+            .Where(found => found.Text.Trim().Length > 0);
+
+    // A CLAIM LEFT BEHIND: Claude Code ended the mail script between its rename and its delete or put-back (an Esc in the
+    // middle of a tool call's hooks). Such a claim goes back into the inbox, after anything delivered since, when the
+    // session's next waiter registers (Register, at the end of every turn), so that waiter hands it over. No age is asked:
+    // a rename keeps the file's times, so they cannot tell a fresh claim from an old one, and none is needed, since the
+    // session's own tool calls, and their mail scripts, all finish before its turn can end. (A background subagent's tool
+    // call may still run one; claude-mail refuses a subagent, and the script's put-back then finds the claim gone and does
+    // nothing.) The script's reply files go too.
+    void RestoreClaims(string name) =>
+        Directory.EnumerateFiles(folder, name + ".mail-*")
+            .OrderBy(File.GetLastWriteTimeUtc)
+            .ToList()
+            .ForEach(path => Result.Try(() =>
+            {
+                if (path.EndsWith(".reply", StringComparison.Ordinal)) File.Delete(path);
+                else if (ClaimName.IsMatch(Path.GetFileName(path)))
+                {
+                    File.AppendAllText(InboxPath(name), (File.Exists(InboxPath(name)) && new FileInfo(InboxPath(name)).Length > 0 ? "\n" : "")
+                        + File.ReadAllText(path).Trim() + "\n");
+                    File.Delete(path);
+                }
+            }));
 
     /// <summary>
     /// The session's waiting message, taken out of its inbox the way the waiter takes it (task 777a8519): renamed away

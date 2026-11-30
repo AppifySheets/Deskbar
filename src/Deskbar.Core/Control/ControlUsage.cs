@@ -56,12 +56,13 @@ public static class ControlUsage
                 + "      registers the session's comment waiter and prints the inbox file it watches, its gen file and\n"
                 + "      its generation, one per line, so a comment you post on the session's task wakes it. Prints\n"
                 + "      nothing for a headless session or with the task events off"),
-            new("claude-mail", "[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>]",
-                "what claude-mail-hook.cmd runs after a tool call when the session's comment inbox holds something,\n"
-                + "      with the hook's JSON on stdin: takes the waiting comment and prints it as the hook's\n"
-                + "      additionalContext, so a session at work reads it at its next step. Prints nothing for a\n"
-                + "      subagent's tool call, a headless session, a keep-warm round or with the task events off"),
-            new("claude-permission","[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>] --slot <req-n-n>",
+            new("claude-mail", "[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>] --claimed <name>",
+                "what claude-mail-hook.cmd runs after a tool call once it has claimed the session's waiting comment,\n"
+                + "      with the hook's JSON on stdin: prints the comment as the hook's additionalContext, so a session\n"
+                + "      at work reads it at its next step. Prints nothing for a subagent's tool call, a headless\n"
+                + "      session, the manager, a keep-warm round, a message from before the turn began or with the task\n"
+                + "      events off; the script then puts the comment back for the session's next turn"),
+            new("claude-permission", "[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>] --slot <req-n-n>",
                 "what claude-permission-hook.cmd runs when Claude Code is about to ask for a permission, with the\n"
                 + "      hook's JSON on stdin: puts the question on the background session's task page and prints the\n"
                 + "      one-time code its answer will carry. Prints nothing when the question stays in the terminal\n"

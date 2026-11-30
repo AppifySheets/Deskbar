@@ -279,18 +279,31 @@ static class ClaudeSkill
     // THE MAIL HOOK (task 7bd78518; RemoteControl.ClaudeMail has the why and the measurements). Claude Code runs it after
     // EVERY tool call of every session, so almost every run must end without reaching Deskbar: it looks for the session's
     // inbox file itself, claude-inbox\<CLAUDE_CODE_SESSION_ID>.md beside the shim (where CommentInbox keeps it), and
-    // calls `claude-mail` only when that file is there. Measured: about 12 ms a run when nothing waits. What Deskbar
-    // prints (the hook's JSON answer, additionalContext) passes through on stdout, as in WriteHookScript; stderr goes to nul.
+    // goes on only when that file is there. Measured: about 12 ms a run when nothing waits. Then:
     //
-    // NOTHING FROM THE ENVIRONMENT IS PARSED BY cmd: the session id is read as !CLAUDE_CODE_SESSION_ID! under delayed
-    // expansion, which substitutes after the line is parsed, so a quote or & in it would be text. The folder is set first
-    // with delayed expansion OFF (a ! in the profile path would otherwise be eaten) and read back as !box!, whose value
-    // is not scanned again. The call itself runs after endlocal, with the hook's variables in quotes as WriteHookScript
-    // passes them. Deskbar checks the id again from the hook's JSON (CommentInbox.Named). Pure ASCII and no absolute
-    // path, for the reason WriteHookScript gives.
+    //   1. It CLAIMS the file by renaming it to <session id>.mail-<n>-<n> (only one rename can win, against the waiter and
+    //      against a second tool call's hook running beside it; %RANDOM% names retried while taken, as the waiter does).
+    //   2. It calls `claude-mail --claimed <name>` with the hook's JSON on stdin (passed through, as in WriteHookScript),
+    //      and keeps Deskbar's answer in <claim>.reply.
+    //   3. An answer (the hook's JSON, additionalContext): typed to stdout, which Claude Code reads, and the claim deleted.
+    //      No answer (Deskbar refused: a subagent's call, the manager, a message older than the turn, ...; or Deskbar is
+    //      not running, or did not answer in time): the claim goes BACK into the inbox, after anything delivered since, so
+    //      the waiter hands it over at the turn's end. Deskbar never deletes the claim itself: a reply that never reached
+    //      the script would have taken the comment with it (review of the branch). A claim left by a script Claude Code
+    //      killed in between goes back at the session's next waiter (CommentInbox.RestoreClaims).
+    //
+    // NOTHING FROM THE ENVIRONMENT IS PARSED BY cmd: the session id is first read as !CLAUDE_CODE_SESSION_ID! under
+    // delayed expansion, which substitutes after the line is parsed, so a quote or & in it would be text, and it is
+    // used as %sid% only once `for /f` has found nothing in it but letters, digits, - and _ (every character of those is a
+    // delimiter, so any other character leaves a token and ends the script). The folder is set with delayed expansion
+    // OFF (a ! in the profile path would otherwise be eaten) and read back as !box! while it is on, whose value is not
+    // scanned again. The call runs with the hook's variables in quotes as WriteHookScript passes them. Every `move` has
+    // /y, since a move that asks would read the hook's JSON from stdin as its answer. Deskbar checks the id again from
+    // the hook's JSON (CommentInbox.Named, ReadClaim). Pure ASCII and no absolute path, for WriteHookScript's reason.
     internal static string MailScript()
     {
-        var call = $"call \"%~dp0{ControlCommandLine.ShimName}\" {Core.Control.ControlArguments.ClaudeMailVerb} --entry \"%CLAUDE_CODE_ENTRYPOINT%\" --attended \"%CLAUDE_CODE_SESSION_ATTENDED%\" --job \"%CLAUDE_JOB_DIR%\"";
+        const string Safe = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-";
+        var call = $"call \"%~dp0{ControlCommandLine.ShimName}\" {Core.Control.ControlArguments.ClaudeMailVerb} --entry \"%CLAUDE_CODE_ENTRYPOINT%\" --attended \"%CLAUDE_CODE_SESSION_ATTENDED%\" --job \"%CLAUDE_JOB_DIR%\" --claimed \"%claim%\"";
         return string.Join("\r\n",
             "@rem Written by Deskbar for Claude Code's hooks: after a tool call, hands the session a comment on its task that arrived while it works. Do not edit.",
             "@setlocal EnableExtensions DisableDelayedExpansion",
@@ -298,8 +311,26 @@ static class ClaudeSkill
             "@setlocal EnableDelayedExpansion",
             "@if not defined CLAUDE_CODE_SESSION_ID exit /b 0",
             "@if not exist \"!box!\\!CLAUDE_CODE_SESSION_ID!.md\" exit /b 0",
+            // The line starts with "-", a delimiter, so for /f's end-of-line character (;) can never hide it: an id of safe
+            // characters leaves no token and the loop's body never runs; any other character leaves one and ends the script.
+            $"@for /f \"delims={Safe}\" %%c in (\"-!CLAUDE_CODE_SESSION_ID!\") do @exit /b 0",
             "@endlocal",
-            $"@if defined CLAUDE_PROJECT_DIR ({call} --from \"%CLAUDE_PROJECT_DIR%\" 2>nul) else ({call} 2>nul)",
+            "@set \"sid=%CLAUDE_CODE_SESSION_ID%\"",
+            "@set \"inbox=%box%\\%sid%.md\"",
+            "@set /a tries=0",
+            ":pick",
+            "@set /a tries+=1",
+            "@if %tries% gtr 20 exit /b 0",
+            "@set \"claim=%sid%.mail-%RANDOM%-%RANDOM%\"",
+            "@if exist \"%box%\\%claim%\" goto pick",
+            "@move /y \"%inbox%\" \"%box%\\%claim%\" >nul 2>&1 || exit /b 0",
+            "@set \"reply=%box%\\%claim%.reply\"",
+            $"@if defined CLAUDE_PROJECT_DIR ({call} --from \"%CLAUDE_PROJECT_DIR%\" > \"%reply%\" 2>nul) else ({call} > \"%reply%\" 2>nul)",
+            "@set \"size=0\"",
+            "@for %%r in (\"%reply%\") do @if exist \"%%~r\" set \"size=%%~zr\"",
+            "@if not \"%size%\"==\"0\" (type \"%reply%\" & del \"%reply%\" \"%box%\\%claim%\" >nul 2>&1 & exit /b 0)",
+            "@del \"%reply%\" >nul 2>&1",
+            "@if exist \"%inbox%\" (type \"%box%\\%claim%\" >> \"%inbox%\" & del \"%box%\\%claim%\" >nul 2>&1) else (move /y \"%box%\\%claim%\" \"%inbox%\" >nul 2>&1)",
             "@exit /b 0",
             "");
     }

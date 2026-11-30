@@ -7,8 +7,10 @@ namespace Deskbar.Windows.Tests;
 
 // The mail hook's script, claude-mail-hook.cmd (ClaudeSkill.MailScript; task 7bd78518: a comment reaches a working session
 // at its next step), run for real by cmd in a scratch folder beside a stub deskbar.cmd. Claude Code runs it after EVERY
-// tool call, so the script must reach Deskbar only when the session's inbox file is there: the stub writes down each call
-// it gets, and prints a fixed answer, which the script must pass through on stdout untouched (it is the hook's JSON).
+// tool call, so the script must reach Deskbar only when the session's inbox file is there. When it is, the script claims
+// the file by renaming it, calls `claude-mail --claimed <name>`, prints the answer and deletes the claim, or, with no
+// answer, puts the claim back into the inbox. The stub writes down each call it gets and prints answer.txt (empty: no
+// answer, as when Deskbar refuses or is not running).
 public sealed class ClaudeMailScriptTests : IDisposable
 {
     readonly string root = Directory.CreateTempSubdirectory("deskbar-mail-script-").FullName;
@@ -18,23 +20,29 @@ public sealed class ClaudeMailScriptTests : IDisposable
     const string Answer = """{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"hi"}}""";
 
     // A Deskbar folder (where the shim and the script sit, as in %APPDATA%\Deskbar) with the stub shim and the script.
-    // `folderName` lets a test put a ! or a space in the path.
-    string Prepared(string folderName = "Deskbar")
+    // `folderName` lets a test put a ! or a space in the path; `meanwhile` is a line the stub runs during the call.
+    string Prepared(string? answer = Answer, string folderName = "Deskbar", string meanwhile = "")
     {
         var folder = Path.Combine(root, folderName);
         Directory.CreateDirectory(Path.Combine(folder, "claude-inbox"));
-        File.WriteAllText(Path.Combine(folder, "answer.txt"), Answer, new UTF8Encoding(false));
-        // The stub notes its arguments (one line per call) and prints the answer.
-        File.WriteAllText(Path.Combine(folder, "deskbar.cmd"), "@echo %* >> \"%~dp0calls.txt\"\r\n@type \"%~dp0answer.txt\"\r\n");
+        File.WriteAllText(Path.Combine(folder, "answer.txt"), answer ?? "", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(folder, "deskbar.cmd"),
+            "@echo %* >> \"%~dp0calls.txt\"\r\n" + meanwhile + "@type \"%~dp0answer.txt\"\r\n");
         var script = Path.Combine(folder, ClaudeSkill.MailHookScriptName);
         File.WriteAllText(script, ClaudeSkill.MailScript());
         return script;
     }
 
-    static string Inbox(string script, string session) => Path.Combine(Path.GetDirectoryName(script)!, "claude-inbox", session + ".md");
+    static string Box(string script) => Path.Combine(Path.GetDirectoryName(script)!, "claude-inbox");
+
+    static string Inbox(string script, string session) => Path.Combine(Box(script), session + ".md");
 
     static string[] Calls(string script) =>
         Path.Combine(Path.GetDirectoryName(script)!, "calls.txt") is var file && File.Exists(file) ? File.ReadAllLines(file) : [];
+
+    // Whatever is in the inbox folder besides the session's inbox file: claims and reply files left behind.
+    static string[] Leftovers(string script) =>
+        Directory.GetFiles(Box(script)).Select(Path.GetFileName).Where(name => !name!.EndsWith(".md", StringComparison.Ordinal)).ToArray()!;
 
     // Runs the script as Claude Code does: the hook's JSON on stdin, CLAUDE_CODE_SESSION_ID in its environment (null: unset).
     static (int ExitCode, string Stdout) Ran(string script, string? session)
@@ -76,9 +84,10 @@ public sealed class ClaudeMailScriptTests : IDisposable
         Assert.Empty(Calls(script));
     }
 
-    // A comment waits: Deskbar is called once with the claude-mail verb, and its answer reaches stdout as it is.
+    // A comment waits and Deskbar answers: the answer reaches stdout as it is, and the comment is gone from disk, claim and
+    // reply file included.
     [Fact]
-    public void A_waiting_comment_calls_deskbar_and_passes_its_answer_through()
+    public void An_answered_comment_is_printed_and_its_claim_deleted()
     {
         var script = Prepared();
         File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
@@ -89,8 +98,40 @@ public sealed class ClaudeMailScriptTests : IDisposable
         Assert.Equal(Answer, stdout.Trim());
         var call = Assert.Single(Calls(script));
         Assert.StartsWith("claude-mail --entry", call);
-        // The script never takes the file itself: Deskbar does (CommentInbox.Take), so the waiter's rename rule holds.
-        Assert.True(File.Exists(Inbox(script, "s1")));
+        Assert.Matches(@"--claimed ""s1\.mail-\d+-\d+""", call);
+        Assert.False(File.Exists(Inbox(script, "s1")));
+        Assert.Empty(Leftovers(script));
+    }
+
+    // No answer (Deskbar refused, is not running, or did not answer in time): the comment goes back into the inbox, word
+    // for word, for the waiter at the turn's end, and nothing is printed.
+    [Fact]
+    public void An_unanswered_comment_goes_back_into_the_inbox()
+    {
+        var script = Prepared(answer: null);
+        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
+
+        var (exit, stdout) = Ran(script, "s1");
+
+        Assert.Equal(0, exit);
+        Assert.Equal("", stdout.Trim());
+        Assert.Equal("Deskbar: the user commented: hi\n", File.ReadAllText(Inbox(script, "s1")));
+        Assert.Empty(Leftovers(script));
+    }
+
+    // A comment that arrived during the call is kept beside the one put back.
+    [Fact]
+    public void A_comment_that_arrived_meanwhile_is_kept_with_the_one_put_back()
+    {
+        var script = Prepared(answer: null, meanwhile: "@echo Deskbar: the user commented: second>> \"%~dp0claude-inbox\\s1.md\"\r\n");
+        File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: first\n");
+
+        Ran(script, "s1");
+
+        var inbox = File.ReadAllText(Inbox(script, "s1"));
+        Assert.Contains("first", inbox);
+        Assert.Contains("second", inbox);
+        Assert.Empty(Leftovers(script));
     }
 
     // Another session's mail is not this session's business.
@@ -103,6 +144,7 @@ public sealed class ClaudeMailScriptTests : IDisposable
         Ran(script, "s1");
 
         Assert.Empty(Calls(script));
+        Assert.True(File.Exists(Inbox(script, "s2")));
     }
 
     // No session id in the environment (an older Claude Code, or a hook run by hand): nothing.
@@ -118,30 +160,37 @@ public sealed class ClaudeMailScriptTests : IDisposable
         Assert.Empty(Calls(script));
     }
 
-    // A session id with cmd's special characters is text, never a command: delayed expansion reads it after parsing.
-    [Fact]
-    public void A_session_id_with_cmd_characters_runs_nothing()
+    // A session id with cmd's special characters is text, never a command, and the script stops before using it.
+    [Theory]
+    [InlineData("x\" & echo pwned > \"{0}\" & \"")]
+    [InlineData("s1&echo pwned>\"{0}\"")]
+    [InlineData(";s1&echo pwned>\"{0}\"")]
+    public void A_session_id_with_cmd_characters_runs_nothing(string shape)
     {
         var script = Prepared();
         var marker = Path.Combine(root, "injected.txt");
+        var session = string.Format(shape, marker);
+        // An inbox file under the odd name too, where the file system allows one, so the look for it cannot stop the script.
+        try { File.WriteAllText(Inbox(script, session), "hi"); } catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException) { }
 
-        var (exit, _) = Ran(script, $"x\" & echo pwned > \"{marker}\" & \"");
+        var (exit, _) = Ran(script, session);
 
         Assert.Equal(0, exit);
         Assert.False(File.Exists(marker));
         Assert.Empty(Calls(script));
     }
 
-    // A ! and a space in the profile path (the folder %~dp0 names) do not break the look for the inbox.
+    // A ! and a space in the profile path (the folder %~dp0 names) do not break the look for the inbox or the claim.
     [Fact]
-    public void A_folder_with_a_bang_and_a_space_still_finds_the_inbox()
+    public void A_folder_with_a_bang_and_a_space_still_works()
     {
-        var script = Prepared("Desk bar!");
+        var script = Prepared(folderName: "Desk bar!");
         File.WriteAllText(Inbox(script, "s1"), "Deskbar: the user commented: hi\n");
 
         var (_, stdout) = Ran(script, "s1");
 
         Assert.Equal(Answer, stdout.Trim());
         Assert.Single(Calls(script));
+        Assert.Empty(Leftovers(script));
     }
 }
