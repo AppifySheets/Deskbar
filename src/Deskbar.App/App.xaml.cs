@@ -551,50 +551,6 @@ public partial class App : Application
         }
     }
 
-    // "CLAUDE STARTED", the add boxes' Enter confirmation (Ctrl+Enter until task 64c9eb8f; task 7b17a573; Petre: "only start a task and don't open
-    // a terminal. confirm it has started as a mild notification, don't even take me away from my current thread").
-    // A card of the app's own in the screen's corner that never takes the foreground (ClaudeStartedNotice says why not a
-    // tray balloon: Windows drops this app's, #123). A newer card replaces the one on show.
-    //
-    // CLICKING IT OPENS THE TASK'S CHAT, NOT A TERMINAL (Deskbar task f284968f; Petre: "clicking a task just started
-    // notification opens a terminal, should open chat window"). The click used to go where a double-click on the line
-    // goes (ClaudeTaskActions.Go), and for a session started in the background that meant attaching a new terminal to
-    // it: the very window the background start had spared him. Now it goes where a click on the task's line on the bar
-    // goes (TasksBoard.ShowTask): the tasks panel comes forward on the task, which in the Inbox view is the task's page,
-    // with Claude's messages and steps read live from the session's transcript (TasksWindow.Transcript.cs). No desktop
-    // switch either, since the panel is on every desktop. In the List view the same call unfolds the task's thread in
-    // the list, the closest that view has. A task gone from the board by the click (deleted in the 5 s) opens nothing.
-    ClaudeStartedNotice? claudeStartedNotice;
-
-    void NotifyClaudeStarted(Core.Tasks.TaskItem task)
-    {
-        claudeStartedNotice?.Close();
-        var id = task.Id;
-        var notice = new ClaudeStartedNotice(task.Title);
-        notice.Clicked += () =>
-        {
-            if (tasks?.Board.Tasks.Any(t => t.Id == id) != true)
-            {
-                ClickTrace.Write($"claude started notice: {id} is no longer on the board, nothing to open");
-                return;
-            }
-            // OpenTask, not ShowTask (task 2d8215a1): with the Inbox's "Open in windows" ticked the task opens in a window
-            // of its own, as a click on its bar line does; otherwise the panel comes forward on it, as above.
-            tasksBoard?.OpenTask(id);
-            ClickTrace.Write($"claude started notice: opened {id}");
-        };
-        notice.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(claudeStartedNotice, notice)) claudeStartedNotice = null;
-        };
-        // Ignore BEFORE the first Show, as for every window of the app's own: WindowMonitor does not skip this process,
-        // and a card shown first would get a button in the bar, or a tile.
-        monitor?.Ignore(notice.EnsureHandle());
-        claudeStartedNotice = notice;
-        notice.Show();
-        ClickTrace.Write($"claude started notice for {id}");
-    }
-
     // #110: "check for new version as a right-click menu option."
     //
     // The same check the timer runs, with the opposite manners at every step. The background check
@@ -1238,7 +1194,11 @@ public partial class App : Application
     // and the tasks window's arrival, both of which must never switch desktops.
     // A task window to the desktop in front, then on top and active (TasksBoard.BringTaskWindowForward). A move that fails
     // is traced and the window is left where it is, not activated: activating it on another desktop would switch there.
-    void BringTaskWindowHere(nint hwnd)
+    // `activate` false is TasksBoard.ShowTaskWindowHere (Deskbar task 2d3ccb8d, an add box's start): the same move and
+    // raise, a minimized window restored without activation, and the keyboard left where Petre is typing.
+    void BringTaskWindowHere(nint hwnd) => BringTaskWindowHere(hwnd, activate: true);
+
+    void BringTaskWindowHere(nint hwnd, bool activate)
     {
         var window = new WindowHandle(hwnd);
         if (desktops is { } service && !OnDesktopInFront(hwnd))
@@ -1249,11 +1209,32 @@ public partial class App : Application
             ClickTrace.Write($"task window 0x{hwnd:X}: moved to the desktop in front: {(moved.IsSuccess ? "ok" : moved.Error)}");
             if (moved.IsFailure) return;
         }
+        if (!activate)
+        {
+            if (NativeMethods.IsIconic(hwnd))
+                _ = NativeMethods.ShowWindowAsync(hwnd, 4 /* SW_SHOWNOACTIVATE */);
+            TasksBoard.RaiseToTop(hwnd);
+            // RAISED AGAIN ONCE THE KEYBOARD HAS GONE BACK. The add box hands the keyboard back to the window Petre typed
+            // from right after the start (FloatingBar.StartAddedTask, GiveTaskKeyboardBack), and activating that window
+            // puts it on top of everything, this task window included, which would then open out of sight behind it. So
+            // the window is raised once more after the hand-back has had its turn, still without activation (z-order
+            // only, which Windows allows a background process, as the bar's own topmost re-assert shows).
+            Observable.Timer(TaskWindowRaiseAgain)
+                .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+                .Subscribe(_ =>
+                {
+                    if (NativeMethods.IsWindow(hwnd)) TasksBoard.RaiseToTop(hwnd);
+                });
+            return;
+        }
         TasksBoard.RaiseToTop(hwnd);
         taskWindowActivator.Activate(window);
     }
 
     readonly WindowActivator taskWindowActivator = new();
+
+    // How long after a quiet task window opens it is raised again, past the add box's keyboard hand-back (see above).
+    static readonly TimeSpan TaskWindowRaiseAgain = TimeSpan.FromMilliseconds(400);
 
     // THE MANAGER'S WINDOW ON EVERY DESKTOP (task f171bca6, Petre: "manager terminal window ... should be pinned to the
     // deskbar, like tasks", then "on every desktop" from the choices offered). The manager has no workspace of its own,
@@ -2446,8 +2427,10 @@ public partial class App : Application
                 OfferInstall = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 ClaudeInstalled = () => Deskbar.Windows.Claude.ClaudeLocator.Find().HasValue,
                 Tell = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
-                // The add boxes' Enter and play button (task 7b17a573): a "Claude started" card that takes no focus.
-                StartedInBackground = (task, _) => NotifyClaudeStarted(task),
+                // The add boxes' Enter and play button (task 7b17a573): the task's own window, opened at once on the
+                // desktop in front without the keyboard (Deskbar task 2d3ccb8d; it replaced the "Claude started" card).
+                OpenTaskWindow = id => (tasksBoard?.OpenWindow(id, activate: false) ?? Result.Failure("the tasks board is not ready"))
+                    .TapError(e => ClickTrace.Write($"add box start: no task window for {id}: {e}")),
                 // A double-click that brings back a task the keeper gave up on clears the give-up's resume count.
                 Forget = claudeSessions.Forget,
                 // "Stop Claude and close" (task 37cd7081): the same `claude stop` the comment wake uses.
@@ -2780,7 +2763,7 @@ public partial class App : Application
                 // A line menu's "Start Claude on this" (Task 9): ClaudeTaskActions.Offer, which may open a pick list.
                 StartClaude = id => claudeActions?.Offer(id),
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
-                // same start in the background, with no window and a "Claude started" card that takes no focus.
+                // same start in the background, with no terminal; the task's own window opens without the keyboard (task 2d3ccb8d).
                 StartClaudeInBackground = id => claudeActions?.OfferInBackground(id),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
@@ -3236,7 +3219,7 @@ public partial class App : Application
                 sessionsOf: task => claudeActions?.SessionsOf(task) ?? [],
                 startClaude: id => claudeActions?.Offer(id),
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
-                // same start in the background, with no window and a "Claude started" card that takes no focus.
+                // same start in the background, with no terminal; the task's own window opens without the keyboard (task 2d3ccb8d).
                 startClaudeInBackground: id => claudeActions?.OfferInBackground(id),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
                 // no subtasks, so no parent.
@@ -3304,6 +3287,9 @@ public partial class App : Application
                 // raised and activated through the activator, as the panel is (a `task open` typed in a terminal carries
                 // no foreground right). Each window is an ordinary window, not pinned, so it stays where Petre puts it.
                 BringTaskWindowForward = BringTaskWindowHere,
+                // The same without the activation, for an add box's start (Deskbar task 2d3ccb8d): the window comes on top
+                // of the desktop in front while the keyboard stays in the box.
+                ShowTaskWindowHere = hwnd => BringTaskWindowHere(hwnd, activate: false),
                 // A task window tiles like any app's window (task 4c746a42); on a workspace the tiler acts on, its place
                 // is the grid's and is not saved as the place task windows open at. Asked of the workspace, not of the
                 // board: a minimized or maximized tile is off the board while its normal rectangle is still the tile's,

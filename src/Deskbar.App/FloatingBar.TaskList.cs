@@ -2393,7 +2393,7 @@ public partial class FloatingBar
                 EndTyping(clear: true, handBack: !starts);
                 // A note handed to Claude is not selected or scrolled to (task 7b17a573, Petre: "don't even take me away
                 // from my current thread"): the selection is shared with the tasks panel, and moving it would scroll the
-                // panel off the thread he has open. The "Claude started" card says where it went instead.
+                // panel off the thread he has open. The task's own window, opened without the keyboard (task 2d3ccb8d), says where it went instead.
                 if (starts) StartAddedTask(task.Id);
                 else ShowAddedTask(task.Id);
             })
@@ -2447,8 +2447,9 @@ public partial class FloatingBar
     // front; otherwise (one folder started, or a refusal told) the keyboard goes back to where Petre was typing now.
     //
     // Since task 7b17a573 the start runs in the background (StartClaudeInBackground, the App's
-    // ClaudeTaskActions.OfferInBackground): no Claude window opens, so with one folder the keyboard goes straight back to
-    // where Petre was, and a "Claude started" card in the screen's corner (ClaudeStartedNotice) says so.
+    // ClaudeTaskActions.OfferInBackground): no Claude terminal opens, so with one folder the keyboard goes straight back to
+    // where Petre was. The task's own window opens on top without taking the keyboard (Deskbar task 2d3ccb8d; it replaced
+    // the "Claude started" card), so the hand-back below still lands in the window he typed from.
     void StartAddedTask(Guid id)
     {
         if (AddedTaskStarter is not { } start) return;

@@ -51,8 +51,8 @@ public partial class FloatingBar
 
     /// <summary>
     /// The add box's Enter (Ctrl+Enter before task 64c9eb8f) and play button (task 7b17a573): the App's
-    /// ClaudeTaskActions.OfferInBackground, which starts the session with no window and confirms it with a card that takes
-    /// no focus (ClaudeStartedNotice). Unset (the tests), the add box falls back to <see cref="StartClaude"/>.
+    /// ClaudeTaskActions.OfferInBackground, which starts the session with no terminal and opens the task's own window
+    /// without taking the keyboard (Deskbar task 2d3ccb8d). Unset (the tests), the add box falls back to <see cref="StartClaude"/>.
     /// </summary>
     internal Func<Guid, ContextMenu?>? StartClaudeInBackground { get; init; }
 

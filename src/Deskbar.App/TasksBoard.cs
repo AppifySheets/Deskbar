@@ -212,6 +212,14 @@ public sealed partial class TasksBoard : IDisposable
     internal Action<nint>? BringTaskWindowForward { get; init; }
 
     /// <summary>
+    /// <see cref="BringTaskWindowForward"/> without the activation, for <see cref="OpenWindow"/> with activate: false
+    /// (Deskbar task 2d3ccb8d, an add box's start): the App moves the window onto the desktop in front when it is on
+    /// another one and raises it to the top, leaving the keyboard where it is. None (the tests): the window shows itself
+    /// where it is, unminimized, without activating (TaskDetailWindow.ShowHere).
+    /// </summary>
+    internal Action<nint>? ShowTaskWindowHere { get; init; }
+
+    /// <summary>
     /// Whether the window lives on a workspace the tiler acts on (task 4c746a42: a task window tiles like any app's
     /// window). A task window there does not save its place, since the grid chose it, even while it is minimized or
     /// maximized and so off the grid. The app asks the window's workspace; the tests and a copy with no tiling: never.
@@ -390,8 +398,8 @@ public sealed partial class TasksBoard : IDisposable
             TaskSkills = taskSkills,
             TaskMentions = taskMentions,
             // The add box's Start Claude button (task 3c40dec9): none, as StartClaude, while Claude cannot be started.
-            // Since task 7b17a573 it starts in the background (`startClaudeInBackground`, no window, a "Claude started" card that takes no focus
-            // notification) when the App gives that; the tests give only `startClaude`.
+            // Since task 7b17a573 it starts in the background (`startClaudeInBackground`, no terminal; the task's own window opens without the keyboard, task 2d3ccb8d)
+            // when the App gives that; the tests give only `startClaude`.
             AddNoteAndStartClaude = (startClaudeInBackground ?? startClaude) is { } start
                 ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(start, title, workspace, quadrant, describe)
                 : null,
@@ -804,7 +812,14 @@ public sealed partial class TasksBoard : IDisposable
     /// "Open in window" on a line's menu (the panel's and the bar's), the thread's button and `task open <id>`: the task
     /// in a window of its own, or its window brought forward when it already has one. Fails for an unknown task.
     /// </summary>
-    public Result OpenWindow(Guid id)
+    /// <param name="id">The task.</param>
+    /// <param name="activate">
+    /// False for an add box's start (Deskbar task 2d3ccb8d, ClaudeTaskSeams.OpenTaskWindow): the window opens, or comes
+    /// to the desktop in front, on top of the other windows, but the keyboard stays where Petre was typing, since he may
+    /// be adding the next note (task 7b17a573: "don't even take me away from my current thread"). Every click on "Open
+    /// in window" activates, as before.
+    /// </param>
+    public Result OpenWindow(Guid id, bool activate = true)
     {
         if (shutDown) return Result.Failure("Deskbar is closing");
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
@@ -829,12 +844,20 @@ public sealed partial class TasksBoard : IDisposable
             // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage).
             shown.Activated += (_, _) => lastTaskWindow = id;
             shown.Present(DetailOf(task.Value));
-            shown.Open(manager.State.TaskWindow, cascade: taskWindows.Count);
+            shown.Open(manager.State.TaskWindow, cascade: taskWindows.Count, activate: activate);
             taskWindows[id] = shown;
         }
         // Opened or brought forward: the manager's "current task" while tasks open in windows (OpenInboxPage, task
         // 2d8215a1), set here as well as on activation, since Windows may not activate it at once.
         lastTaskWindow = id;
+        if (!activate)
+        {
+            // Shown on top without the keyboard (see the activate parameter); a window already open on another desktop is
+            // moved here first, as the activating path does.
+            if (ShowTaskWindowHere is { } show) show(shown.EnsureHandle());
+            else shown.ShowHere();
+            return Result.Success();
+        }
         if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle());
         else shown.ActivateHere();
         return Result.Success();
@@ -1457,7 +1480,7 @@ public sealed partial class TasksBoard : IDisposable
     bool AddNoteAndStartClaude(Action<Guid> startClaude, string title, Maybe<Guid> workspace, Quadrant quadrant,
         Func<Guid, Result<string>>? describe) =>
         // Not selected or scrolled to (show: false, task 7b17a573; Petre: "don't even take me away from my current
-        // thread"): the panel stays on the thread he has open, and the "Claude started" card confirms the start.
+        // thread"): the panel stays on the thread he has open, and the task's own window, opened without the keyboard (task 2d3ccb8d), shows the start.
         AddNote(title, workspace, quadrant, describe: describe, show: false,
             added: id => window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input)).IsSuccess;
 

@@ -1673,22 +1673,23 @@ UC5. "Check for updates…" from the tray finds the newest release whatever the 
 
 AS1. Type a note into the bar's box. After the important and urgent toggles there is a play button, "Add and start
      Claude". Press it: the note is added, the box empties and the keyboard goes back to the window you were typing
-     in. No Claude window opens and the desktop does not change (task 7b17a573): within a few seconds a small dark
-     card in the bottom-right corner says "Claude started" with the task's title, keeps the keyboard where it was,
-     stays while the pointer rests on it and fades after about five seconds. The task shows in the tasks panel's
-     Claude block.
-AS2. (Task 64c9eb8f.) Type another note and press Enter, Enter instead: the same, the card shows. Ctrl+Enter, Enter
-     only adds (and selects the new note). On a workspace with no folder (no repo, no VS Code window), Enter, Enter
-     only adds too and no folder list opens; the play button there still opens it.
+     in. No Claude terminal opens and the desktop does not change (task 7b17a573). The task's own window opens at once
+     (Deskbar task 2d3ccb8d), the same window "Open in window" gives, on top of the other windows but without the
+     keyboard: keep typing and the keys go to the window you were in. The session shows up in the task window as it
+     starts. The task shows in the tasks panel's Claude block.
+AS2. (Task 64c9eb8f.) Type another note and press Enter, Enter instead: the same, its task window opens. Ctrl+Enter,
+     Enter only adds (and selects the new note) and opens no window. On a workspace with no folder (no repo, no VS Code
+     window), Enter, Enter only adds too and no folder list opens; the play button there still opens it.
 AS3. The tasks panel, + Add: the same play button sits after the toggles, before the workspace chip, and Enter
-     does the same (Ctrl+Enter only adds). The box closes once the note is added, and the panel stays on the task and thread you had open.
-AS3a. Click the "Claude started" card: the tasks panel comes forward on the task's page (the Inbox view), with
-     Claude's messages coming in. No terminal opens and the desktop does not change. In the List view the task's
-     thread unfolds in the list instead (task f284968f).
+     does the same (Ctrl+Enter only adds). The box closes once the note is added, the panel stays on the task and
+     thread you had open, and the task's window opens beside it without taking the keyboard.
+AS3a. (Task 2d3ccb8d.) While usage is past the hold (the bar's meter red, or "Waits to start" lines on other tasks),
+     add a note with Enter, Enter: its window still opens straight away and shows what happens to the start.
 AS3b. Make a start fail (a workspace whose one folder is untrusted): Enter still tells you at once, with the
-     trust offer, and no "Claude started" card shows.
-AS3c. Two notes added with Enter in a row: one card, the newer task's. With two folders, pick one from the list: the keyboard
-     goes back to the window you were typing in.
+     trust offer, and the task window, already open, shows the failure in its thread.
+AS3c. Two notes added with Enter in a row: two task windows, the second a little down and right of the first. With two
+     folders, pick one from the list: the task window opens after the pick, and the keyboard goes back to the window
+     you were typing in. Esc on the list opens no window.
 AS4. In a workspace whose tasks know several folders (or none), the button adds the note and opens the folder pick
      list at the pointer, as "Start Claude on this" does. Esc on the list leaves a plain note.
 AS5a. (Task 3a872301.) Type `/` in the bar's box on a workspace whose tasks know this repo. A list opens under the box
@@ -1718,7 +1719,7 @@ AS5. The button on an empty box adds nothing and starts nothing. With Claude ses
 
 AW1. Work in a browser window, then press the camera in the bar's add row, right after the important and urgent
      toggles. Without typing anything: a task called "Picture" is added to the workspace you are on, Claude starts on it
-     in the background and the "Claude started" card shows. The keyboard goes back to the browser. Open the task: its
+     in the background and the task's own window opens without the keyboard (task 2d3ccb8d). The keyboard goes back to the browser. Open the task: its
      description reads "Picture of the window "<the browser's title>" (msedge) on screen." with the picture under it,
      the browser window alone (no bar, no strip, no black border round it). The session renames the task after reading.
 AW2. Type "Why is this red" in the box, then press the camera: the task is called "Why is this red", same picture.
