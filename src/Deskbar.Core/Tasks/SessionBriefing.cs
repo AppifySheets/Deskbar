@@ -833,7 +833,11 @@ public static class SessionBriefing
         // ONE ORDER FOR DONE (task 59d0aac1). The ask's follow-up used to end "(the pull request is merged), run task
         // answered, then task done", a third place saying merged means done. It now stops at `answered`: what comes after
         // a merge is the one ordered rule below, and a deploy a person has to make is named here as an ask like a merge.
-        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request to merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer it on the task, never in your terminal. Then end your turn: build nothing it decides. Once they have done it, run {Shim} task answered --session {sessionId})",
+        // A MERGE SOMEONE ELSE MAKES IS NOT AN ASK: "a pull request to merge" became "a pull request they merge". A
+        // contributor's pull request waits on the repository's owner, and a session that asked anyway put "Waits for your
+        // answer" on a task with nothing for the user to do; Deskbar shows such a task as "Waits for merge" by itself
+        // (InboxMark.WaitsForMerge). The two characters came from "they answer it on the task", now "they answer on the task".
+        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, never in your terminal. Then end your turn: build nothing it decides. Once they have done it, run {Shim} task answered --session {sessionId})",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
