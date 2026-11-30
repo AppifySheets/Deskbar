@@ -155,15 +155,17 @@ internal sealed class ChatStepsView : Border
         var chevron = InboxMarks.Icon(open ? "chevD" : "chevR", open ? 12 : 10, InboxLook.Ink2);
         chevron.Margin = new Thickness(0, 0, open ? 8 : 5, 0);
         chevron.VerticalAlignment = VerticalAlignment.Center;
-        // Folded, the summary follows the heading on the same line; opened, it sits at the block's right edge.
+        // Folded, the summary follows the heading on the same line; opened, it sits at the block's right edge. Either way the
+        // heading is laid out first and the summary takes what is left (and is cut with "…"): an opened run of the turn under
+        // way (task e89c5fa8) has a long summary ("running … · 1 failed · 2 files changed · 3 commands"), and laid out first
+        // it pushed "5 steps · 52 s" off the line.
         var line = new DockPanel { LastChildFill = true, Margin = open ? new Thickness(11, 7, 11, 7) : new Thickness(4, 1, 4, 1) };
         DockPanel.SetDock(chevron, Dock.Left);
-        DockPanel.SetDock(summary, open ? Dock.Right : Dock.Left);
         DockPanel.SetDock(heading, Dock.Left);
+        if (open) summary.TextAlignment = TextAlignment.Right;
         line.Children.Add(chevron);
-        if (open) line.Children.Add(summary);
         line.Children.Add(heading);
-        if (!open) line.Children.Add(summary);
+        line.Children.Add(summary);
         ((Border)header.Content).Child = line;
     }
 
