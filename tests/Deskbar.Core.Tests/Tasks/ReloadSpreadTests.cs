@@ -210,9 +210,11 @@ public class ReloadSpreadTests
         Assert.Equal(0, ReloadSpread.Unread([Admitted("a", 16, 2)], new Dictionary<string, SessionLastCall>(), NoOtherSessions, Now));
     }
 
-    // The pace takes the unread reloads off `left` at once.
+    // The pace's even sum spreads the unread reloads' points less at once, and says so; `left`, the room to the reserve
+    // line, stays the meter's. 20% used, reserve 15, 4 h, 5 points an hour a session: 65 / 20 = 3.25 sessions, 3; with 26
+    // points of reloads unread, 39 / 20 = 1.95, 2.
     [Fact]
-    public void Unread_reloads_come_off_the_paces_left()
+    public void Unread_reloads_slow_the_sum_at_once()
     {
         var reading = new UsageReading(new UsageWindow(0.20, Now.AddHours(4), "allowed", Now), null);
         var estimate = new UsageEstimate(Now, null, UsageReckoning.Default, null, null, TimeSpan.Zero, 5, 0,
@@ -220,26 +222,15 @@ public class ReloadSpreadTests
         var settings = new PaceSettings(true, 5, 15, 10);
 
         var without = UsagePace.Target(new PaceInput(Now, reading, estimate, settings, 0, Maybe<string>.None));
-        var with = UsagePace.Target(new PaceInput(Now, reading, estimate, settings, 0, Maybe<string>.None, Reloading: 6));
+        var with = UsagePace.Target(new PaceInput(Now, reading, estimate, settings, 0, Maybe<string>.None, Reloading: 26));
 
-        Assert.Equal(65, without.Left!.Value, 3);
-        Assert.Equal(59, with.Left!.Value, 3);
+        Assert.Equal(3, without.Pace);
+        Assert.Equal(2, with.Pace);
+        Assert.Equal(65, with.Left!.Value, 3);
+        Assert.Contains("less 26 of reloads not yet on the meter", with.Why);
     }
 
-    // Inside the reserve because of unread reloads, the reason says so.
-    [Fact]
-    public void The_reserve_reason_names_the_unread_reloads()
-    {
-        var reading = new UsageReading(new UsageWindow(0.80, Now.AddHours(4), "allowed", Now), null);
-        var settings = new PaceSettings(true, 5, 15, 10);
-
-        var pace = UsagePace.Target(new PaceInput(Now, reading, null, settings, 0, Maybe<string>.None, Reloading: 6));
-
-        Assert.Equal(0, pace.Pace);
-        Assert.Contains("6% of reloads not yet on the meter", pace.Why);
-    }
-
-    // The reserve stop's question leaves the estimate out: it must not end running turns on it (UsagePace.Reserve).
+    // The reserve line does not move for the estimate: the stop must not end running turns on it (UsagePace's header).
     [Fact]
     public void Unread_reloads_do_not_put_the_window_inside_the_reserve_stop()
     {

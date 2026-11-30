@@ -2328,7 +2328,7 @@ RL1. As the burst starts, the trace log has one `claude sessions: resume of <id>
 RL2. Once the next one does not fit, the log has `claude sessions: the queued resume of <id> (cold, ...) waits, cold reloads took <sum>% of the window in the last 15 minutes, 10% at most, so the next goes at HH:MM`, once, not on every poll. With a free slot on the bar ("pace N of M" above the running count), the waiting tasks' status lines read `Waits to resume: cold reloads took ...` with the same time. At that time the next goes, and the lines are taken back as each task's session resumes.
 RL3. A task whose session last worked under an hour ago (warm) resumes at once even while RL2's line stands; the log says `a warm one behind it goes meanwhile`.
 RL4. Among queued tasks of the same status and importance, the warm and the smaller sessions resume before the big cold ones, whatever was updated last; RL1's admitted lines come in that order.
-RL5. Right after a cold resume is admitted, the pace's "<n> points left over ..." in `deskbar.cmd usage` is lower by about that resume's points, before any new reading; within a minute of the session's first call it goes back to the reckoning's own figure.
+RL5. Right after a cold resume is admitted, the pace's line in `deskbar.cmd usage` reads "<n> points left, less <p> of reloads not yet on the meter, over ...", before any new reading, and the pace may drop by one; within a minute of the session's first call the "less" part goes and the reckoning's own figure has the reload in it. The reserve stop never fires on the "less" part alone.
 
 ## A Done task shows Claude working while its session is at work
 

@@ -2528,7 +2528,7 @@ public sealed partial class ClaudeSessions : IDisposable
         var at = scheduler.Now;
         ledger = ledger.Record(session.Id, at);
         lastIssued = at;
-        // Pacing step 4: a cold reload counts in the spread and against the pace's `left` from its issue.
+        // Pacing step 4: a cold reload counts in the spread and against the pace from its issue.
         Admit(session.Id, resume.TaskId, at);
         inFlight = session.Id;
         Woke(session.Id);
