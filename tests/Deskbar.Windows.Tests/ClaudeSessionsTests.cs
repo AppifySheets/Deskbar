@@ -2382,6 +2382,29 @@ public class ClaudeSessionsTests
         Assert.False(sessions.HeldByYou(note.Id));
     }
 
+    // Task baf83d68, 2026-11-30: Start anyway says which road it took, so `task start <id> --anyway` can tell the manager
+    // whether a session came up. A held task whose session has ended is asked to carry on (a reevaluate request, queued in
+    // CommentWaker) and loses its held line; a task whose session is in a turn is already working.
+    [Fact]
+    public void Start_anyway_says_an_ended_session_is_asked_to_carry_on_and_a_busy_one_already_works()
+    {
+        using var rig = new Rig();
+        var (busyTask, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var ended = rig.Tasks.Create("Ended one", Maybe<Guid>.None, rig.Tasks.NewSession(Guid.NewGuid().ToString(), @"E:\repos\Work")).Value;
+        Assert.True(rig.Tasks.SetStatusLine(ended.Id, ReserveStop.HeldLine).IsSuccess);
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(20));
+
+        var asked = sessions.StartAnyway(ended.Id);
+        var working = sessions.StartAnyway(busyTask);
+
+        Assert.Equal(StartedAnyway.AskedToCarryOn, asked.Value);
+        Assert.Equal("", rig.Task(ended.Id).StatusLine);
+        Assert.Contains(rig.Task(ended.Id).Comments, c => c.Markdown == TaskService.ReevaluateNote);
+        Assert.Equal(StartedAnyway.AlreadyWorking, working.Value);
+    }
+
     // Task baf83d68, item 4: Start anyway on a task whose start waits behind the cap lets it go at once.
     [Fact]
     public void Start_anyway_lets_a_waiting_start_go_at_once()
@@ -2407,7 +2430,7 @@ public class ClaudeSessionsTests
         var went = sessions.StartAnyway(note.Id);
         rig.RunTo(Seconds(40));
 
-        Assert.True(went.IsSuccess && went.Value);
+        Assert.Equal(StartedAnyway.WaitingStartWent, went.Value);
         Assert.Equal(1, starts);
         Assert.True(waiting.IsCompleted);
         Assert.Equal("", rig.Task(note.Id).StatusLine);

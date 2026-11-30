@@ -1274,7 +1274,8 @@ public class RemoteControlTaskTests
             CompactManager = () => Done("manager-compact"),
             ClearManager = () => Done("manager-clear"),
             // `task start <id> --anyway` and `task hold <id>` (task baf83d68): each records its call.
-            StartAnyway = (t, folder) => Done($"start-anyway:{t.Title}{folder.Match(f => ":" + f, () => "")}"),
+            // The App's answer is the sentence saying what went, which the reply carries as `outcome`.
+            StartAnyway = (t, folder) => Done($"start-anyway:{t.Title}{folder.Match(f => ":" + f, () => "")}").Map(() => "Asked to carry on, 3 ahead."),
             Hold = t => Done($"hold:{t.Title}"),
         };
 
@@ -1381,7 +1382,13 @@ public class RemoteControlTaskTests
             new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
         var prefix = id.ToString()[..6];
 
-        Ok(RunWith(manager, commands, "task", "start", prefix, "--anyway"));
+        // The reply is the task plus `outcome`, the App's sentence about what went (2026-11-30: the manager's 24 starts
+        // answered with the bare task, and it could not tell queued sessions from ones that never started).
+        var started = RunWith(manager, commands, "task", "start", prefix, "--anyway");
+        Ok(started);
+        var reply = System.Text.Json.JsonDocument.Parse(started.Output).RootElement;
+        Assert.Equal("Asked to carry on, 3 ahead.", reply.GetProperty("outcome").GetString());
+        Assert.Equal("Fix the bar", reply.GetProperty("title").GetString());
         Ok(RunWith(manager, commands, "task", "hold", prefix));
         Assert.Equal(["start-anyway:Fix the bar", "hold:Fix the bar"], commands.Calls);
 

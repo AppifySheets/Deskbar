@@ -268,7 +268,8 @@ sealed class CommentWaker : IDisposable
             .Do(Queue)
             .Select(_ => Observable.Defer(() => Next() is not { } delivery
                 ? Observable.Empty<System.Reactive.Unit>()
-                : AtHome(live.Take(1), delivery).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
+                // Counted as under way while it runs, so `--anyway` can say how many are ahead of it (Queued, below).
+                : Turn(AtHome(live.Take(1), delivery).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
                     // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is
                     // traced, and the comments after it still go. With the top of its stack (task 80d999cf), so the next
                     // fault names where it happened rather than only what it was.
@@ -283,7 +284,7 @@ sealed class CommentWaker : IDisposable
                     // there to go again at the next start. AT LEAST ONCE, on purpose: that resume may already have
                     // launched `claude` with the comment, and then the session reads it twice, which costs far less than
                     // the comment the restart of 2026-11-30 dropped.
-                    .Do(_ => { }, () => delivery.CommentId.Tap(Finished))))
+                    .Do(_ => { }, () => delivery.CommentId.Tap(Finished)))))
             .Concat()
             .Subscribe(_ => { }, error => trace?.Invoke($"comment waker: stopped by {error.Message}"));
         Replay();
@@ -349,6 +350,33 @@ sealed class CommentWaker : IDisposable
             if (queuedRest.IsEmpty) return null;
             queuedRest = queuedRest.Dequeue(out var next);
             return next;
+        }
+    }
+
+    // HOW MANY ARE AHEAD OF THE USER'S OWN REQUEST (task baf83d68). `task start <id> --anyway` asks a session to carry
+    // on through TaskService.Reevaluate, which reaches this waker as the user's own delivery (ByUser) and joins the queue
+    // synchronously, in Queue. Since the user's own go first (THE USER'S OWN GO FIRST, above), it waits only behind the
+    // user's own queued before it and the one delivery under way, whoever's that is, never behind the manager's or
+    // Deskbar's. On 2026-11-30 the manager's 24 starts showed "claude: ended" for minutes while their requests went through
+    // one by one, each cold session compacted first, and the board could not say so; the reply of `--anyway` now can.
+    int underWay;
+
+    // One turn that has a delivery, counted as under way until it completes, fails or is disposed.
+    IObservable<T> Turn<T>(IObservable<T> turn) => Observable.Defer(() =>
+    {
+        Interlocked.Increment(ref underWay);
+        return turn.Finally(() => Interlocked.Decrement(ref underWay));
+    });
+
+    /// <summary>
+    /// The user's own deliveries waiting for their turn plus the one delivery under way (see underWay): what a request of
+    /// the user's that has just joined counts among, with everything it waits behind.
+    /// </summary>
+    public int Queued
+    {
+        get
+        {
+            lock (queueGate) return queuedByUser.Count() + Volatile.Read(ref underWay);
         }
     }
 

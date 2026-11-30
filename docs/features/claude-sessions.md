@@ -150,6 +150,8 @@ Two items in a task line's ⋯ menu in the tasks panel override this:
 
 Their commands are `task start <id> --anyway` and `task hold <id>`. A plain `task start <id>` on a held task is refused, and says to use `--anyway`. The manager session knows both and uses them only when you tell it to.
 
+The reply of `task start <id> --anyway` has an `outcome` line saying what went: a new session is starting, the waiting start went, the session was already working, or the session is asked to carry on. Sessions asked to carry on come up one at a time, and one whose conversation is long is compacted first, which takes about 40 seconds. So after a start anyway on many tasks at once, the board shows the later ones as ended for a few minutes. The outcome says how many are ahead of each one.
+
 The hold ends by itself 30 minutes after no holding sign is tripped any more. `deskbar.cmd usage-hold` says whether it holds and why; `deskbar.cmd usage-hold off` lets go at once, and a sign that is still over its threshold then does not hold again until it drops back and trips anew. The investigator can offer letting go as one of its choices. Work that waited is not lost: it starts as soon as the pace allows. A restart forgets the hold, and a burst still going trips it again on the first sum. `usage-alarm test fast-burn` holds like a real trip, to try it.
 
 ## Recurring tasks
