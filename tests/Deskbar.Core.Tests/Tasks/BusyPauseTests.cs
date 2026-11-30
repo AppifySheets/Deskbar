@@ -1,0 +1,115 @@
+using System.Collections.Immutable;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The soft pause (BusyPause, task c454d19a): while the machine is busy a working background session is told once per spell
+// to finish its step and wait; once its turn ends its task carries BusyPause.Line; once the machine calms down it is told to
+// carry on, paced; once it works again the line goes.
+public sealed class BusyPauseTests
+{
+    static readonly DateTimeOffset Spell = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+    static readonly Guid TaskA = Guid.Parse("c454d19a-d97c-4d5a-a30e-d438e93ce367");
+    static readonly IReadOnlySet<string> None = ImmutableHashSet<string>.Empty;
+
+    static BusyCandidate Candidate(bool background = true, bool inTurn = true, string line = "building", DateTimeOffset? own = null,
+        DateTimeOffset? told = null, bool landed = true, bool sent = false, bool delivered = false) =>
+        new(TaskA, "s1", background, inTurn, line, own is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None,
+            told is { } t ? Maybe.From(t) : Maybe<DateTimeOffset>.None, told.HasValue && landed, sent, delivered);
+
+    static IReadOnlyList<BusyStep> Plan(BusyCandidate candidate, bool busy = true, bool mayCarryOn = false, IReadOnlySet<string>? inFlight = null) =>
+        BusyPause.Plan(busy ? Maybe.From(Spell) : Maybe<DateTimeOffset>.None, mayCarryOn, [candidate], inFlight ?? None);
+
+    [Fact]
+    public void A_working_background_session_is_told_to_pause_while_the_machine_is_busy() =>
+        Assert.Equal([new BusyStep.Pause(TaskA, "s1")], Plan(Candidate()));
+
+    [Fact]
+    public void Nothing_is_paused_while_the_machine_is_calm() =>
+        Assert.Empty(Plan(Candidate(), busy: false, mayCarryOn: true));
+
+    [Fact]
+    public void It_is_told_once_per_spell() =>
+        Assert.Empty(Plan(Candidate(told: Spell.AddMinutes(1))));
+
+    // A new spell after a calm one tells it again.
+    [Fact]
+    public void A_new_spell_tells_it_again() =>
+        Assert.Equal([new BusyStep.Pause(TaskA, "s1")], Plan(Candidate(told: Spell.AddHours(-1))));
+
+    [Fact]
+    public void An_interactive_session_is_never_paused() =>
+        Assert.Empty(Plan(Candidate(background: false)));
+
+    // Petre woke it (or has its terminal open) after the spell began: his choice, it runs.
+    [Fact]
+    public void A_session_Petre_woke_during_the_spell_keeps_running() =>
+        Assert.Empty(Plan(Candidate(own: Spell.AddMinutes(3))));
+
+    [Fact]
+    public void A_wake_of_his_from_before_the_spell_does_not_cover_it() =>
+        Assert.Equal([new BusyStep.Pause(TaskA, "s1")], Plan(Candidate(own: Spell.AddMinutes(-10))));
+
+    [Fact]
+    public void Once_its_turn_ends_its_task_is_marked() =>
+        Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1))));
+
+    // It waits for "carry on" even when the spell ended before its turn did.
+    [Fact]
+    public void It_is_marked_even_when_the_spell_ended_first() =>
+        Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1)), busy: false, mayCarryOn: true));
+
+    // CommentWaker dropped the message because the turn ended first: the session finished on its own, nothing waits.
+    [Fact]
+    public void A_pause_that_never_landed_marks_nothing() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1), landed: false)));
+
+    [Fact]
+    public void A_session_never_told_is_not_marked() =>
+        Assert.Empty(Plan(Candidate(inTurn: false)));
+
+    [Fact]
+    public void A_marked_session_waits_while_the_machine_is_busy() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.Line, told: Spell)));
+
+    [Fact]
+    public void Calm_again_a_marked_session_is_told_to_carry_on() =>
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: false, line: BusyPause.Line), busy: false, mayCarryOn: true));
+
+    // The pace is 0 for another reason (the reserve, a hold): the carry-on waits.
+    [Fact]
+    public void The_carry_on_waits_while_Deskbars_own_work_may_not_go() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.Line), busy: false, mayCarryOn: false));
+
+    [Fact]
+    public void A_carry_on_already_sent_is_not_sent_again() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.CarryOnLine, sent: true), busy: false, mayCarryOn: true));
+
+    // After a Deskbar restart nothing in memory says it was sent: sent again, never left waiting for good.
+    [Fact]
+    public void A_carry_on_line_from_before_a_restart_is_sent_again() =>
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: false, line: BusyPause.CarryOnLine), busy: false, mayCarryOn: true));
+
+    [Fact]
+    public void A_delivered_carry_on_takes_the_line_back() =>
+        Assert.Equal([new BusyStep.ClearLine(TaskA, "s1")],
+            Plan(Candidate(inTurn: false, line: BusyPause.CarryOnLine, sent: true, delivered: true), busy: false, mayCarryOn: true));
+
+    // Working again while marked (Petre commented): the line goes, even while the machine is still busy.
+    [Fact]
+    public void Working_again_takes_the_line_back() =>
+        Assert.Equal([new BusyStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: BusyPause.Line, own: Spell.AddMinutes(2))));
+
+    [Fact]
+    public void A_session_in_flight_is_left_alone() =>
+        Assert.Empty(Plan(Candidate(), inFlight: ImmutableHashSet.Create("s1")));
+
+    [Fact]
+    public void The_lines_count_as_marked_and_nothing_else_does()
+    {
+        Assert.True(BusyPause.Marked(BusyPause.Line));
+        Assert.True(BusyPause.Marked(BusyPause.CarryOnLine));
+        Assert.False(BusyPause.Marked("Waiting for review"));
+    }
+}

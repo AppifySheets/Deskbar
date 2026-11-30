@@ -86,6 +86,13 @@ public enum WakeReason
     /// the user's own work (ReserveStop.OwnReasons) and does not stop the turn it starts.
     /// </summary>
     ManagerRelay,
+    /// <summary>
+    /// Added for the machine-busy hold (task c454d19a, BusyPause): a working session asked, mid-turn, to finish its step and
+    /// wait while the machine is busy. It starts no turn of its own.
+    /// </summary>
+    MachineBusyPause,
+    /// <summary>Added for the machine-busy hold: a session that waited out a busy spell told to carry on.</summary>
+    MachineBusyResume,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -127,6 +134,8 @@ public static class WakeLedger
         [WakeReason.UsageAlert] = "usage-alert",
         [WakeReason.ReserveResume] = "reserve-resume",
         [WakeReason.ManagerRelay] = "manager-relay",
+        [WakeReason.MachineBusyPause] = "machine-busy-pause",
+        [WakeReason.MachineBusyResume] = "machine-busy-resume",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

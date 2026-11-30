@@ -447,6 +447,13 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// the last of each batch behind its own phantom slot.
     /// </summary>
     public bool SlotTaken { get; init; }
+
+    /// <summary>
+    /// Only for a session in the middle of a turn (the machine-busy pause, task c454d19a, BusyPause): it goes into the
+    /// session's mid-turn file, which the mail hook hands over after its next tool call, and is dropped when the session is
+    /// not in a turn by the time it is delivered. It never starts a turn of its own, so it is never held for a slot.
+    /// </summary>
+    public bool MidTurnOnly { get; init; }
 }
 
 /// <summary>
