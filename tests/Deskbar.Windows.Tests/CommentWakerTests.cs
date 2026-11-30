@@ -458,10 +458,9 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Equal(WakeReason.UserComment, wakes.First().Reason);
     }
 
-    // Once the turn has ended by its hooks, or while the list shows the session idle, a comment goes into the inbox, where
-    // the live waiter reads it.
+    // Once the turn has ended by its hooks, a comment goes into the inbox, where the live waiter reads it.
     [Fact]
-    public void A_comment_between_turns_goes_into_the_inbox()
+    public void A_comment_after_the_turn_ended_goes_into_the_inbox()
     {
         var id = ClaudeTask("aaaaaaaa-1");
         MidTurn("aaaaaaaa-1");
@@ -469,14 +468,24 @@ public sealed class CommentWakerTests : IDisposable
         using var waker = Waker();
 
         tasks.Comment(id, Maybe<string>.None, "after the turn");
-        // A prompt by the hooks, but the list shows it idle (a turn ended by an Esc runs no Stop hook).
-        clock = At + TimeSpan.FromMinutes(2);
-        tasks.TurnStarted("aaaaaaaa-1");
-        live.OnNext([Running("aaaaaaaa-1")]);
-        tasks.Comment(id, Maybe<string>.None, "listed idle");
 
         Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
         Assert.Contains("after the turn", InboxText("aaaaaaaa-1"));
+    }
+
+    // A prompt by the hooks with no Stop after it, but the list shows the session idle (a turn ended by an Esc runs no Stop
+    // hook): the comment goes into the inbox, where a live waiter reads it.
+    [Fact]
+    public void A_comment_to_a_session_listed_idle_goes_into_the_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "listed idle");
+
+        Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
         Assert.Contains("listed idle", InboxText("aaaaaaaa-1"));
     }
 
@@ -528,8 +537,12 @@ public sealed class CommentWakerTests : IDisposable
         Assert.DoesNotContain("Skill tool", InboxText("aaaaaaaa-1"));
     }
 
+    // Two comments in a row to an idle session: the first goes to its live waiter, which takes it and ends, so the second
+    // goes into the mid-turn file (task 7bd78518), which the turn the first one starts reads at its next tool call or its
+    // end. Put in the inbox instead, it waited for that turn's end while a third, once the list showed the turn, went to
+    // the mid-turn file and arrived ahead of it.
     [Fact]
-    public void Two_comments_wait_together()
+    public void A_second_comment_right_after_one_its_waiter_took_goes_to_the_mid_turn_file()
     {
         var id = ClaudeTask("aaaaaaaa-1");
         inbox.Register("aaaaaaaa-1");
@@ -539,8 +552,9 @@ public sealed class CommentWakerTests : IDisposable
         tasks.Comment(id, Maybe<string>.None, "first");
         tasks.Comment(id, Maybe<string>.None, "second");
 
-        var text = InboxText("aaaaaaaa-1");
-        Assert.True(text.IndexOf("first", StringComparison.Ordinal) < text.IndexOf("second", StringComparison.Ordinal));
+        Assert.Contains("first", InboxText("aaaaaaaa-1"));
+        Assert.DoesNotContain("second", InboxText("aaaaaaaa-1"));
+        Assert.Contains("second", File.ReadAllText(NowPath("aaaaaaaa-1")));
     }
 
     [Fact]
@@ -589,11 +603,13 @@ public sealed class CommentWakerTests : IDisposable
         tasks.Comment(id, Maybe<string>.None, "@browser then this");
 
         Assert.Empty(stopped);
-        Assert.Contains("@browser then this", InboxText("aaaaaaaa-1"));
+        // The turn the waiter just started reads it (task 7bd78518: the mid-turn file).
+        Assert.Contains("@browser then this", File.ReadAllText(NowPath("aaaaaaaa-1")));
     }
 
     // Task 9368d342 under the same guard: a session that a message would compact first is not stopped while the turn its
-    // waiter was just handed may be starting. Saving tokens never kills a turn; the comment waits in the inbox instead.
+    // waiter was just handed may be starting. Saving tokens never kills a turn; the comment waits for that turn instead
+    // (its mid-turn file, task 7bd78518).
     [Fact]
     public void A_comment_that_would_compact_right_after_another_does_not_stop_the_session()
     {
@@ -609,7 +625,7 @@ public sealed class CommentWakerTests : IDisposable
 
         Assert.Empty(stopped);
         Assert.Empty(resumed);
-        Assert.Contains("then this", InboxText("aaaaaaaa-1"));
+        Assert.Contains("then this", File.ReadAllText(NowPath("aaaaaaaa-1")));
     }
 
     // Review item 4: a session Deskbar last resumed with --chrome has the tools; it is not restarted again.

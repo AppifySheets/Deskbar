@@ -381,6 +381,11 @@ sealed class CommentWaker : IDisposable
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} does not run, so nothing would read its inbox");
                 break;
             case WakePlan.Inbox(var sessionId):
+            {
+                // Where a comment goes (task 7bd78518, Into's `turnBegan`): decided before `handed` below takes this one.
+                var midTurn = delivery.MidTurn && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess)
+                    ? MidTurnSince(sessionId, listed)
+                    : Maybe<DateTimeOffset>.None;
                 // Review of the limit-resume fix: a message kept to the inbox (ToInbox) can be for a session that does not
                 // run at all, unlisted or listed with no process. An orphaned waiter of its ended process would claim it
                 // and hand it to nobody (task daeaa26c), so that waiter is retired first: the message then stays until the
@@ -395,10 +400,15 @@ sealed class CommentWaker : IDisposable
                 // sit there unread again, which is the very thing the retry is for.
                 if (delivery.Retrying is not null && Lapsed(sessionId)) Strand(taskId, sessionId, message, delivery);
                 // A retry's words were recorded when they first landed (Strand), so they are not recorded again.
-                else Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null,
-                    turnBegan: delivery.MidTurn && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: true })
-                        ? TurnRunning(sessionId) : Maybe<DateTimeOffset>.None);
+                else
+                {
+                    Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, turnBegan: midTurn);
+                    // Into the inbox of a running session with a live waiter: that waiter takes it within seconds and ends.
+                    if (midTurn.HasNoValue && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess))
+                        waiterTook = waiterTook.SetItem(sessionId, DateTimeOffset.UtcNow);
+                }
                 break;
+            }
             case WakePlan.Resume(var session):
                 await Resumed(taskId, session, message, delivery);
                 break;
@@ -653,8 +663,8 @@ sealed class CommentWaker : IDisposable
     // ledger's rule gives it to the turn that begins after this, not to the one running now. Stamped BEFORE the delivery,
     // since a live waiter may hand the words over and start that turn before Deliver returns. `recorded`: false for a
     // stranded retry's words landing again (Strand).
-    // `turnBegan`, when the session's turn is running (TurnRunning; only for a MidTurn delivery to a session the list shows
-    // busy, with a live waiter, task 7bd78518): the message goes into its mid-turn file instead, for the mail hook. The
+    // `turnBegan`, when the session's turn is running (MidTurnSince; only for a MidTurn delivery to a running session with
+    // a live waiter, task 7bd78518): the message goes into its mid-turn file instead, for the mail hook. The
     // live waiter is required because only its registration at the turn's end folds that file into the inbox when no tool
     // call comes first. The list's Busy is the second witness, against a turn that ended with no Stop hook (an Esc, an API
     // error): the hooks alone would call it running until the next prompt, and a comment would wait in the mid-turn file
@@ -670,6 +680,23 @@ sealed class CommentWaker : IDisposable
             .Tap(() => { if (recorded) recordWake(new WakeEntry(landed, sessionId, Maybe.From(taskId), reason)); })
             .TapError(e => tasks.Note(taskId, e));
     }
+
+    // Since when a session counts as in the middle of a turn, for a comment (task 7bd78518): its hooks say a turn runs
+    // (TurnRunning) and the list shows it busy (Into's comment says why both), or Deskbar put a message into its live
+    // waiter's inbox within HandedLately (waiterTook). In that last case the list may not show the turn yet (it is up to
+    // about 15 s old) and the prompt hook may not have come, but the waiter takes the message and ends, so the inbox has
+    // no reader until the turn's Stop: a follow-up put there waited for the turn's end, while one a few seconds later went
+    // to the mid-turn file and arrived first (review of the branch). The moment of the hand-off is the turn's start for
+    // DeliverNow's check: a waiter registered after it means that turn has ended.
+    Maybe<DateTimeOffset> MidTurnSince(string sessionId, IReadOnlyCollection<ClaudeAgent> listed) =>
+        listed.Any(agent => agent.SessionId == sessionId && agent.Busy) && TurnRunning(sessionId) is { HasValue: true } running
+            ? running
+            : waiterTook.TryGetValue(sessionId, out var took) && DateTimeOffset.UtcNow - took < HandedLately
+                ? took
+                : Maybe<DateTimeOffset>.None;
+
+    // When Deskbar last put a message into each session's inbox while its waiter was alive (MidTurnSince). UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> waiterTook = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
     // When the session's running turn began, by its hooks: a prompt (TaskService.TurnsStarted, UserPromptSubmit) with no
     // Stop after it (TurnsEnded). None when it is between turns, or Deskbar has seen no prompt of it since it started.

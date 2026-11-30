@@ -325,6 +325,8 @@ static class ClaudeSkill
             "@endlocal",
             "@set \"sid=%CLAUDE_CODE_SESSION_ID%\"",
             "@set \"now=%box%\\%sid%.now.md\"",
+            // An empty file (a put-back whose words were already gone) is nothing to hand over; the next fold removes it.
+            "@for %%f in (\"%now%\") do @if \"%%~zf\"==\"0\" exit /b 0",
             "@set /a tries=0",
             ":pick",
             "@set /a tries+=1",
@@ -338,11 +340,20 @@ static class ClaudeSkill
             "@for %%r in (\"%held%\\reply.txt\") do @if exist \"%%~r\" set \"size=%%~zr\"",
             "@if not \"%size%\"==\"0\" (type \"%held%\\reply.txt\" & rd /s /q \"%held%\" >nul 2>&1 & exit /b 0)",
             // No answer: whatever arrived meanwhile goes in behind the claimed words, a blank line between, then all of it
-            // back into the mid-turn file; the folder goes only once that worked. No space before the && after echo., or
-            // echo writes it into the blank line.
-            "@move /y \"%now%\" \"%held%\\later.md\" >nul 2>&1 && (echo.>> \"%held%\\mail.md\"&& type \"%held%\\later.md\" >> \"%held%\\mail.md\" && del \"%held%\\later.md\" >nul 2>&1)",
+            // back into the mid-turn file; the folder goes only once that worked. A claim the session's waiter has
+            // collected meanwhile (CommentInbox.RestoreClaims) is not put back: checked first, since `>>` would create an
+            // empty file even when `type` then finds nothing. A put-back that meets Deskbar writing the same file (a
+            // sharing violation) is tried again, five times a second apart, then left in the folder for the waiter.
+            // `echo(` rather than `echo.` (which a file named "echo" in the working folder breaks), and no space before
+            // the && after it, or echo writes the space into the blank line.
+            "@set /a back=0",
+            ":back",
+            "@if not exist \"%held%\\mail.md\" (rd /s /q \"%held%\" >nul 2>&1 & exit /b 0)",
+            "@move /y \"%now%\" \"%held%\\later.md\" >nul 2>&1 && (echo(>> \"%held%\\mail.md\"&& type \"%held%\\later.md\" >> \"%held%\\mail.md\" && del \"%held%\\later.md\" >nul 2>&1)",
             "@if exist \"%held%\\later.md\" exit /b 0",
-            "@type \"%held%\\mail.md\" >> \"%now%\" && rd /s /q \"%held%\" >nul 2>&1",
+            "@type \"%held%\\mail.md\" 2>nul >> \"%now%\" && (rd /s /q \"%held%\" >nul 2>&1 & exit /b 0)",
+            "@set /a back+=1",
+            "@if %back% lss 5 (ping -n 2 127.0.0.1 >nul & goto back)",
             "@exit /b 0",
             "");
     }
