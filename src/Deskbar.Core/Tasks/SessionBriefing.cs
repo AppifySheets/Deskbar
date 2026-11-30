@@ -47,7 +47,7 @@ public static class SessionBriefing
     // nudge no longer says "merged, so done" on its own.
     public const string ParkedNudge =
         StopNudgeOpening +
-        $"If the next move is the user's (a pull request to merge, something to try before it merges, a decision), run {Shim} task ask with " +
+        $"If the next move is the user's (a pull request they merge, something to try before it merges, a decision), run {Shim} task ask with " +
         $"what they must do, the text on stdin, and the pull request or page as a markdown link to click. If your pull request is merged, finish in order: released, deployed ({Shim} task deployed with the evidence, {Shim} task ask - --deploy for a deploy a person makes, or {Shim} task deployed - --unknown with what you lack if you cannot see it), then {Shim} task done with what to try in the status line. " +
         "Otherwise stop without saying anything.";
 
@@ -451,7 +451,7 @@ public static class SessionBriefing
         $"{StalledOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\" for {StalledTasks.After.TotalMinutes:0} minutes. "
         + $"Say what it is waiting on, or Deskbar hands it to the user in {StalledTasks.Answer.TotalMinutes:0} minutes as waiting on them.\n"
         + (task.StatusLine.Length > 0 ? $"Its status line now: \"{task.StatusLine}\"\n" : "")
-        + $"- the next move is the user's (a pull request to merge, something to try, a decision): run {Shim} task ask - --session <your session id>, what they must do on stdin, with the pull request or page as a markdown link to click\n"
+        + $"- the next move is the user's (a pull request they merge, something to try, a decision): run {Shim} task ask - --session <your session id>, what they must do on stdin, with the pull request or page as a markdown link to click\n"
         // Task a87891ca: a person's deploy is a hand-over, not a question, so it has its own flag.
         + $"- only the user's deploy is left (merged and built): the same with --deploy, {Shim} task ask - --deploy --session <your session id>\n"
         + $"- you are waiting on something else (a CI run, a release, a deploy you can watch, a background job, another session, a time): run {Shim} task status-line - --session <your session id> with what and until when, even if the line already says it\n"

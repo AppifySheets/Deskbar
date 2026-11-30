@@ -197,7 +197,7 @@ public sealed class SessionBriefingTests
         Assert.Contains("not reported deployed", SessionBriefing.Reevaluate(Task("Tasks board")));
         Assert.Contains("if the work is finished and deployed", SessionBriefing.Regenerate(Task("Tasks board")));
         // A deploy a person makes is the user's next move, a hand-over (task a87891ca), in the stalled nudge as in the briefing.
-        Assert.Contains("(a pull request to merge, something to try, a decision): run", SessionBriefing.StalledNudge(Task("Tasks board")));
+        Assert.Contains("(a pull request they merge, something to try, a decision): run", SessionBriefing.StalledNudge(Task("Tasks board")));
         Assert.Contains("task ask - --deploy --session <your session id>", SessionBriefing.StalledNudge(Task("Tasks board")));
         Assert.Contains("task ask - --deploy", SessionBriefing.Reevaluate(Task("Tasks board")));
     }
