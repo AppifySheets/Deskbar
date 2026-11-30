@@ -243,7 +243,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // build drops it on its next save, which draws a question the session answered in its reply as idle again after a
         // restart, and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
-        DateTimeOffset? AnsweredInReply = null);
+        DateTimeOffset? AnsweredInReply = null,
+        // TaskItem.FirstWords (task e487e2e6): the title the user typed before a session renamed the task, or null. Left out
+        // while empty and read tolerantly like Description, so a wrong-typed value reads as none. Still version 2: an older
+        // build drops it on its next save, which costs the user's words on that page and never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringConverter))]
+        string? FirstWords = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -389,7 +394,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.PinnedOnTop ? true : null,
             t.DeployRecipe.HasValue ? RecipeDtoOf(t.DeployRecipe.Value) : null,
             t.HandBackAsked ? true : null,
-            t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null);
+            t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
+            t.FirstWords.Length > 0 ? t.FirstWords : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -499,6 +505,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             HandBackAsked = d.HandBackAsked == true && d.HandedBack is not null,
             DeployRecipe = RecipeOf(d.DeployRecipe),
             AnsweredInReply = d.AnsweredInReply is { } answered ? answered.ToUniversalTime() : Maybe<DateTimeOffset>.None,
+            FirstWords = d.FirstWords ?? "",
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

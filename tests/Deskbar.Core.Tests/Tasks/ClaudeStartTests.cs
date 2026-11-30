@@ -95,6 +95,13 @@ public class ClaudeStartTests
 
     static TaskBoard Board(params TaskItem[] tasks) => new(tasks);
 
+    // The ask to give a long title a few words (task e487e2e6), as it ends the first message of a task with a long title.
+    static string ShortenAsk(Guid id) =>
+        $" Once joined, first give it a title of a few words: deskbar task rename {id} - (the title on stdin). "
+        + "Deskbar keeps the user's words as the chat's first message.";
+
+    static string JoinLine(Guid id) => $"Join this task (deskbar task join {id}) and start on it.";
+
     [Fact]
     public void The_first_message_names_the_task_and_asks_to_join_it()
     {
@@ -233,15 +240,65 @@ public class ClaudeStartTests
         var message = ClaudeStart.FirstMessage(Task(taskId, new string('x', 3000), Maybe<Guid>.None, new string('y', 500)));
 
         Assert.Equal(1000, message.Length);
-        // The ask to join is what makes the session take the task up, so it is the part that is never cut.
-        Assert.EndsWith($"\nJoin this task (deskbar task join {taskId}) and start on it.", message);
+        // The ask to join is what makes the session take the task up, so it is the part that is never cut. A title this long
+        // also gets the ask to shorten it (task e487e2e6), which is part of that last line and so is never cut either.
+        Assert.EndsWith("\n" + JoinLine(taskId) + ShortenAsk(taskId), message);
         Assert.StartsWith($"Deskbar task {taskId}: xxx", message);
+    }
+
+    // Task e487e2e6 (the user: "I want short titles"): a title longer than 60 characters is a request, not a name, so the
+    // session is asked to give the task a few words first. The ask follows the join line, because Deskbar keeps the
+    // user's words only on a task a session has joined, and it counts in the 1000 characters: the title is what is cut.
+    [Fact]
+    public void A_long_title_asks_the_session_for_a_short_one_after_joining()
+    {
+        var title = "Please look at why the tasks panel jumps when I open a long chat, and then fix it";
+        Assert.True(title.Length > 60);
+
+        var message = ClaudeStart.FirstMessage(Task(taskId, title, Maybe<Guid>.None, "waiting for CI"));
+
+        Assert.Equal($"Deskbar task {taskId}: {title}\nwaiting for CI\n{JoinLine(taskId)}{ShortenAsk(taskId)}", message);
+        Assert.Contains($"deskbar task rename {taskId} -", message);
+        Assert.True(message.IndexOf("rename", StringComparison.Ordinal) > message.IndexOf("deskbar task join", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_short_title_is_not_asked_to_be_shortened()
+    {
+        var sixty = new string('x', 60);
+
+        Assert.Equal($"Deskbar task {taskId}: {sixty}\n{JoinLine(taskId)}", ClaudeStart.FirstMessage(Task(taskId, sixty, Maybe<Guid>.None)));
+        Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None)));
+        Assert.Contains("rename", ClaudeStart.FirstMessage(Task(taskId, new string('x', 61), Maybe<Guid>.None)));
+    }
+
+    [Fact]
+    public void A_long_title_with_the_ask_stays_within_1000_characters_and_the_title_is_what_is_cut()
+    {
+        var message = ClaudeStart.FirstMessage(Task(taskId, new string('x', 900), Maybe<Guid>.None, new string('y', 300)));
+
+        Assert.True(message.Length <= 1000);
+        Assert.EndsWith("\n" + JoinLine(taskId) + ShortenAsk(taskId), message);
+        Assert.StartsWith($"Deskbar task {taskId}: xxx", message);
+    }
+
+    // A skill's title keeps its own text (the skill runs on it), and a scheduled run's title names its job: neither is asked
+    // to be shortened.
+    [Fact]
+    public void A_skill_title_and_a_scheduled_run_are_not_asked_to_shorten_the_title()
+    {
+        var skill = ClaudeStart.FirstMessage(Task(taskId, "/summary " + new string('x', 100), Maybe<Guid>.None), runsSkill: true);
+        Assert.DoesNotContain("rename", skill);
+
+        var repeat = new TaskRepeat(TaskRepeats.Parse("every 1h 09:00-19:00").Value, "sonnet", @"E:\repos\TaskSpaces");
+        var run = ClaudeStart.FirstMessage(Task(taskId, new string('x', 100), Maybe<Guid>.None) with { Repeat = repeat });
+        Assert.DoesNotContain("rename", run);
     }
 
     [Fact]
     public void The_first_message_cut_never_splits_a_surrogate_pair()
     {
-        var join = $"Join this task (deskbar task join {taskId}) and start on it.";
+        var join = JoinLine(taskId) + ShortenAsk(taskId);
         var room = 1000 - join.Length - 1;
         var prefix = $"Deskbar task {taskId}: ";
         // The emoji's high surrogate lands on the last kept character, so a plain cut would strand it.
