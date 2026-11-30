@@ -929,7 +929,8 @@ than the max sessions box allows. Early in a window that is a few at a time, nea
 reads `5h 44% · 4h33m · pace 3 of 5 · 4 wait`, and its tooltip says why and, when the window is being spent
 too fast, when it would run out. A task waiting for that says "Waits to start: usage pace" or "Waits to resume: usage
 pace". The last 15% of the five-hour window and 10% of the week are kept for you: once Deskbar's own work reaches
-them it stops, and the manager is not woken for events either. Set them beside the pace box, or with
+them it stops, and the manager is not woken for events either. The five-hour one shrinks over the last two hours
+before the reset, down to 5% in the last hour, since what is left at the reset is lost anyway. Set them beside the pace box, or with
 `deskbar.cmd usage-reserve <percent>` and `usage-reserve-week <percent>`. Your own clicks, comments, Reevaluate
 presses and messages to the manager are never held, even inside the reserve. While no slot is free, a message Deskbar
 writes to a session (a watch nudge, a deploy check, the manager's comment) waits in Deskbar and goes when one frees, a

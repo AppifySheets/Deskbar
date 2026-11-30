@@ -51,7 +51,7 @@ public sealed partial class ClaudeSessions
         // running inside the reserve (Core's ReserveStop, ONLY WHAT HE WAKES INSIDE THE RESERVE). It is the first poll of
         // this run of Deskbar that found the window inside the reserve, and it stands until THAT WINDOW RESETS, not merely
         // until one poll finds it outside: the answer flickers near the line (a fresh meter reading pulls the reckoned
-        // estimate back to 84.6%, keep-warm's set-aside shrinks), and forgetting it then would move it to the next poll
+        // estimate back to 84.6%, or the reserve shrinks toward the reset), and forgetting it then would move it to the next poll
         // inside, so a session Petre answered inside the reserve a minute before would count as woken before it and be
         // stopped (review of the branch). The window is the week's while the week's reserve holds, else the five hours'.
         // Memory only: after a restart inside the reserve it starts again at the first poll, so a session Petre woke inside

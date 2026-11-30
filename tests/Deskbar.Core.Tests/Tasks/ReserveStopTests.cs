@@ -159,7 +159,7 @@ public sealed class ReserveStopTests
 
     [Fact]
     public void The_note_carries_the_paces_reason_and_the_reset() =>
-        Assert.Equal("Stopped at the usage reserve: the five-hour window is at 86%, inside the 15% kept for you. Deskbar tells it to carry on after the reset at Sun 19:10.",
+        Assert.Equal("Stopped at the usage reserve: the five-hour window is at 86%, inside the 15% kept for you. Deskbar tells it to carry on after the reset at Sun 19:10, or sooner as the reserve shrinks toward it.",
             ReserveStop.StoppedNote("the five-hour window is at 86%, inside the 15% kept for you", false, "Sun 19:10"));
 
     [Fact]
