@@ -61,6 +61,10 @@ sealed class CommentWaker : IDisposable
     // limit-resume fix, usage pacing step 3). None, always one: nothing is held.
     readonly Func<int> freeSlots;
     bool AtCap() => freeSlots() <= 0;
+    // Whether Petre held the task by hand (ClaudeSessions.HeldByYou, `task hold`; task baf83d68). Deskbar's own messages
+    // for such a task are held here whatever the slots say, and released only once the hold is gone; his own comment, and
+    // the manager's relay of his words, still go and end the hold. None, no task is held.
+    readonly Func<Guid, bool> heldByYou;
     // Tells the cap a session's waiter is about to wake it (ClaudeSessions.NoteWoken). None, nothing is told.
     readonly Action<string> woke;
     // Whether Deskbar last resumed a session with --chrome (ClaudeSessions.RunsWithChrome; task 3c321bab). None, never.
@@ -98,8 +102,10 @@ sealed class CommentWaker : IDisposable
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, bool, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
-        Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null)
+        Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
+        Func<Guid, bool>? heldByYou = null)
     {
+        this.heldByYou = heldByYou ?? (_ => false);
         this.recordWake = recordWake ?? (_ => { });
         this.runsWithChrome = runsWithChrome ?? (_ => false);
         this.woke = woke ?? (_ => { });
@@ -325,6 +331,15 @@ sealed class CommentWaker : IDisposable
         // instead (HELD FOR A SLOT in the header), below, once the plan says whether the message would start a turn.
         bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
         var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed);
+        // HELD BY HAND (task baf83d68, `task hold`): Deskbar's own message for a task Petre held waits here whatever the
+        // slots say, even one whose sender counted its slot (SlotTaken): the hold means nothing of Deskbar's wakes it.
+        // Released (below) skips it until the hold is gone. His own comment and the manager's relay of his words go on.
+        if (!delivery.ByUser && !delivery.PastPace && heldByYou(taskId))
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {taskId} waits, the task is held by the user");
+            Hold(delivery);
+            return System.Reactive.Unit.Default;
+        }
         if (!delivery.ByUser && !delivery.PastPace && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
             if (delivery.HandBackAtCap)
@@ -559,7 +574,8 @@ sealed class CommentWaker : IDisposable
         held = held.Where(h => tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToImmutableList();
         var free = freeSlots();
         if (held.IsEmpty || free <= 0) return [];
-        var going = SessionKeeper.QueueOrder(held.OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
+        // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
+        var going = SessionKeeper.QueueOrder(held.Where(h => !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
             .Take(free).ToList();
         held = held.RemoveRange(going);
         going.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, a slot is free"));

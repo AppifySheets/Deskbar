@@ -163,7 +163,42 @@ public sealed class ClaudeTaskActions : IDisposable
         // A session's `task subtask` (task fa056b2f) and the pipe's `task start` (task 43833985): the start nobody
         // clicked for, with no window and no message.
         StartQuietly = (task, folder, model) => Start(task, folder, model, quiet: true),
+        // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
+        StartAnyway = StartAnyway,
+        Hold = Hold,
     };
+
+    // --- start anyway and hold (task baf83d68) ----------------------------------------------------------------------
+
+    /// <summary>
+    /// Start anyway, and `task start &lt;id&gt; --anyway`: the task goes NOW, past the usage pace, the reserve, the alarm's
+    /// hold and a hold of Petre's own (ClaudeSessions.StartAnyway has how). A task with no session to bring back gets a new
+    /// one, started as his click starts one (uncapped), quietly (no window), in its one folder; several or none known is
+    /// refused with the folders, as `task start` refuses.
+    /// </summary>
+    public Result StartAnyway(TaskItem task) =>
+        !manager.State.ClaudeTasksInEffect
+            ? Result.Failure(FeatureOff)
+            : seams.StartAnyway(task.Id).Bind(went => went
+                ? Result.Success()
+                : Folders(task) is [var only]
+                    ? Start(task, only, quiet: true, clicked: true)
+                    : Result.Failure(RemoteControl.FolderRefusal(Folders(task))));
+
+    /// <summary>
+    /// Hold, and `task hold &lt;id&gt;`: the task's session is stopped and held until Petre starts it again
+    /// (ClaudeSessions.Hold has how). A refusal answers at once; the stop itself lands a few seconds on, and a failure of it
+    /// is said in the task's thread, as the Stop button's is.
+    /// </summary>
+    public Result Hold(TaskItem task) =>
+        !manager.State.ClaudeTasksInEffect
+            ? Result.Failure(FeatureOff)
+            : seams.Hold(task.Id).Tap(holding => Observable.FromAsync(() => holding)
+                .ObserveOn(scheduler)
+                .Subscribe(
+                    held => held.TapError(error => Note(task.Id, $"The task could not be held: {error}")),
+                    error => Note(task.Id, $"The task could not be held: {error.Message}")))
+                .Bind(_ => Result.Success());
 
     // The latest list while the feature is on; none while it is off, whatever was read before it was turned off.
     Maybe<IReadOnlyCollection<ClaudeAgent>> Latest =>
@@ -1194,6 +1229,18 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<Guid, TaskSession, string, Task<Result>> StopTurn { get; init; } =
         (_, _, _) => Task.FromResult(Result.Failure("No way to stop a turn"));
+
+    /// <summary>
+    /// Start anyway (task baf83d68, ClaudeSessions.StartAnyway): true when a waiting start or the task's session went, false
+    /// when there is none to bring back. Refused by default, so a test that does not hand one in starts nothing this way.
+    /// </summary>
+    public Func<Guid, Result<bool>> StartAnyway { get; init; } = _ => Result.Failure<bool>("No way to start a task anyway");
+
+    /// <summary>
+    /// Hold (task baf83d68, ClaudeSessions.Hold): the refusal at once, else the hold landing. Refused by default, so a test
+    /// that does not hand one in holds nothing.
+    /// </summary>
+    public Func<Guid, Result<Task<Result>>> Hold { get; init; } = _ => Result.Failure<Task<Result>>("No way to hold a task");
 
     /// <summary>
     /// The Compact button (task 3cd6deba, ClaudeSessions.CompactSession): `/compact` on one session of the task, stopped
