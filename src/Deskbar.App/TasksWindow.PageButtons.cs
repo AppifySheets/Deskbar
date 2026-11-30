@@ -42,7 +42,9 @@ public partial class TasksWindow
     FitStrip? pageButtons;
 
     // The strip: the actions that apply, in the order they are kept, then "⋯".
-    FitStrip PageButtons(TaskRowView row, Button more)
+    // `finishedRow`: the page ends with its own "Close task" (FinishedRow), so the header leaves its Close out rather than
+    // offering the same click twice under one name (the review of this change).
+    FitStrip PageButtons(TaskRowView row, Button more, bool finishedRow)
     {
         var open = row.Status != TaskStatus.Closed && !row.Closing;
         // One button, built by GlyphButton as the page's other icon buttons are. The press gets the button, the anchor of
@@ -57,7 +59,7 @@ public partial class TasksWindow
         var buttons = new List<Button>();
         // Close, the tick. On a parent with open subtasks the board refuses the close (task d73038e1), so the button is
         // there but dimmed and dead, the refusal's words on hover, as the menu's held Close is (HeldCloseItem).
-        if (open)
+        if (open && !finishedRow)
         {
             var close = Make("checked", CloseTaskText, TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking), _ => Actions?.Close(row.Id));
             if (row.SubtaskCount > 0)
@@ -90,9 +92,14 @@ public partial class TasksWindow
         // Open in window, not on a task window's own page, which is that window (its menu has no item either).
         if (open && !pageInWindow && Actions?.OpenWindow is { } openWindow)
             buttons.Add(Make("open", OpenInWindowText, "Open in window: read and edit the whole task in a window of its own", _ => openWindow(row.Id)));
-        // Edit: the title's editor in its place, as F2 opens it.
+        // Edit: the title's editor in its place, as F2 opens it. A press while the editor is already open leaves it alone:
+        // starting it again would redraw it from the saved title and drop what was typed and pasted (the review of this
+        // change; F2 has the same guard).
         if (open)
-            buttons.Add(Make("pencil", "Edit", "Edit the title and the description (F2)", _ => BeginRename(row.Id)));
+            buttons.Add(Make("pencil", "Edit", "Edit the title and the description (F2)", _ =>
+            {
+                if (renaming != row.Id) BeginRename(row.Id);
+            }));
         // Copy link: the markdown link that opens the task in Deskbar (task 5016d533), on a closed task too.
         if (!row.Closing)
             buttons.Add(Make("link", TaskLinkClipboard.CopyLinkText, "Copy link: a markdown link that opens this task in Deskbar", _ => TaskLinkClipboard.Copy(row.Id)));

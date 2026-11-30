@@ -81,7 +81,7 @@ public partial class TasksBoardTests
     });
 
     [Fact]
-    public void The_header_buttons_pin_snooze_edit_and_close() => StaThread.Run(() =>
+    public void The_header_buttons_pin_snooze_and_edit() => StaThread.Run(() =>
     {
         using var t = OpenIdlePage(Wide, out var id);
         var page = t.Window.InboxPageContent!;
@@ -90,12 +90,49 @@ public partial class TasksBoardTests
         Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == id).PinnedOnTop);
         Assert.True(HasButtonNamed(t.Window.InboxPageContent!, TasksWindow.UnpinText));
 
-        var snooze = t.Window.OpenSnoozeMenu(id, ButtonNamed(t.Window.InboxPageContent!, "Snooze"));
+        // The moon opens the snooze lengths under itself.
+        var moon = ButtonNamed(t.Window.InboxPageContent!, "Snooze");
+        Click(moon);
+        var snooze = Assert.IsType<ContextMenu>(t.Window.OpenedMenu);
+        Assert.Same(moon, snooze.PlacementTarget);
         Assert.NotEmpty(snooze.Items.OfType<MenuItem>());
         snooze.IsOpen = false;
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
 
+        // The pencil opens the title's editor; a second press leaves what was typed in it.
         Click(ButtonNamed(t.Window.InboxPageContent!, "Edit"));
-        Assert.Contains(Inside(t.Window.InboxPageContent!).OfType<TextBox>(), box => box.Text.StartsWith("Read the extension"));
+        var editor = Assert.IsType<TextBox>(t.Window.Editor);
+        Assert.True(Inside(t.Window.InboxPageContent!).Contains(editor));
+        editor.Text = "Read the extension again";
+        Click(ButtonNamed(t.Window.InboxPageContent!, "Edit"));
+        Assert.Same(editor, t.Window.Editor);
+        Assert.Equal("Read the extension again", t.Window.Editor!.Text);
+    });
+
+    [Fact]
+    public void The_header_tick_closes_the_task_and_a_finished_page_keeps_one_close() => StaThread.Run(() =>
+    {
+        // A note: its close needs no "Close anyway" (a task with a session asks that first, as the line's tick does).
+        using var t = Build(width: Wide);
+        var id = InboxTasks(t).Note;
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.ShowTask(id);
+        t.Window.UpdateLayout();
+
+        Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.CloseTaskText));
+        Assert.Equal(TaskStatus.Closed, t.Tasks.Board.Tasks.Single(x => x.Id == id).Status);
+        Assert.True(t.Window.IsClosing(id));
+
+        // A finished task's page ends with its own Close task, so the header has none: one button of that name on the page.
+        using var done = Build(width: Wide);
+        var finished = InboxTasks(done).Done;
+        done.Controller.Show();
+        ChooseInbox(done);
+        done.Controller.ShowTask(finished);
+        done.Window.UpdateLayout();
+        Assert.Single(Inside(done.Window.InboxPageContent!).OfType<Button>(), b => AutomationProperties.GetName(b) == TasksWindow.CloseTaskText);
+        Assert.DoesNotContain(TasksWindow.CloseTaskText, PageStrip(done).Children.OfType<Button>().Select(AutomationProperties.GetName));
     });
 
     [Fact]
