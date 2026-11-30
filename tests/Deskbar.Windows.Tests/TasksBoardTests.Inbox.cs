@@ -1042,9 +1042,10 @@ public partial class TasksBoardTests
         Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName(line)));
     });
 
-    // The thread's row of buttons shows all of them on the page, at any width: no List line stands above it.
+    // The thread's row of buttons on the page keeps every button the page's header has no room for (task 36df8809: the
+    // header's strip shows the menu's actions as far as they fit, PageButtons), at the narrowest width too.
     [Fact]
-    public void The_pages_thread_row_has_every_button_at_the_narrowest_width() => StaThread.Run(() =>
+    public void The_pages_thread_row_keeps_what_the_header_has_no_room_for_at_the_narrowest_width() => StaThread.Run(() =>
     {
         using var t = Build(width: TasksPanelLayout.MinWidth, sessionsOf: task => task.Sessions.Select(s => new SessionView(s.Id, s.Joined, SessionState.Idle)).ToArray());
         var k = InboxTasks(t);
@@ -1059,7 +1060,10 @@ public partial class TasksBoardTests
         // Open Claude is beside the docked comment box on a page, not in this row (task 625405cc).
         Assert.DoesNotContain(TasksWindow.OpenClaudeText, names);
         Assert.True(HasButtonNamed(DockedBoxFrame(t), TasksWindow.OpenClaudeText));
-        Assert.All(row.Children.OfType<Button>(), b => Assert.Equal(Visibility.Visible, b.Visibility));
+        // Each of the row's buttons shows exactly when the header does not.
+        var header = PageStripShown(t);
+        Assert.All(row.Children.OfType<Button>(), b =>
+            Assert.Equal(header.Contains(AutomationProperties.GetName(b)) ? Visibility.Collapsed : Visibility.Visible, b.Visibility));
     });
 
     // Task 57191c84 ("these should be buttons, as with the list"): on a page the thread's row is the Inbox list's icon

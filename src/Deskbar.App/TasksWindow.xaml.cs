@@ -2409,7 +2409,9 @@ public partial class TasksWindow : Window
         if (actions.Children.Count > 0) head.Children.Add(actions);
         // The buttons the line right above already shows leave the row (task 59b8f613, FollowLine). A subtask's thread in
         // its parent's has its own line right above it as well now (task 249a1e8a), so it follows that line too.
-        if (lineButtons.TryGetValue(row.Id, out var lineStrip)) FollowLine(actions, row, lineStrip);
+        // On a task's own page the row follows the header's strip of buttons the same way (task 36df8809, FollowPageButtons).
+        if (threadOnPage && BoxDocks(row.Id) && pageButtons is { } pageStrip) FollowPageButtons(actions, pageStrip);
+        else if (lineButtons.TryGetValue(row.Id, out var lineStrip)) FollowLine(actions, row, lineStrip);
         if (addsSubtask && subtaskUnder == row.Id) head.Children.Add(SubtaskBox(row.Id));
         // The session lines stay as the record of who worked on the task. With Open Claude in the row above and the task
         // having ONE session in all, that line's own Open would be the same click twice, so it is left off. With two or
@@ -2549,14 +2551,15 @@ public partial class TasksWindow : Window
             buttons.Add(Make(claude.Icon, claude.Words, claude.Press, claude.Tip));
         // The Stop button (task e58a63c4), while Claude is working on the task in the background: its turn ends and the
         // session waits, idle, for the next comment. Here on a page too, where the Claude button has moved to the box.
-        if (StopsClaude(row))
+        // On a task's own page it stands beside the docked Claude button instead (task 36df8809, DockBottom), as Reevaluate does.
+        if (StopsClaude(row) && !BoxDocks(row.Id))
             buttons.Add(Make("stop", StopClaudeText, () => Actions?.StopClaude?.Invoke(row.Id), StopClaudeTip, tipSaysIt: true));
         // Reevaluate (task 3dd07539), right after the Claude button, its neighbour: the task's session checks where the
         // task stands and fixes it. Only beside Open Claude, where there is a session to reach (an expired one could not
         // take the request). The line has it as an icon beside Open Claude, so FollowLine hides this one as it hides Open
-        // Claude; it shows under a Matrix line (no action column) and while the line is being edited. On a page it stays in
-        // this row while the Claude button has moved down beside the comment box (task 625405cc).
-        if (openClaude && Reevaluates(row))
+        // Claude; it shows under a Matrix line (no action column) and while the line is being edited. On a task's own page it
+        // follows the Claude button down beside the comment box (task 625405cc moved that one, task 36df8809 this, DockBottom).
+        if (openClaude && Reevaluates(row) && !BoxDocks(row.Id))
             buttons.Add(Make("refresh", ReevaluateText, () => Actions?.Reevaluate?.Invoke(row.Id), ReevaluateTip, tipSaysIt: true));
         if (addsSubtask && subtaskUnder != row.Id)
             buttons.Add(Make("plus", ThreadAddSubtaskText, () => BeginSubtaskAdd(row.Id), "Add subtask under this task", tipSaysIt: true));

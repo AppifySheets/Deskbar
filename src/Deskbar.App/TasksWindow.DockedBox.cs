@@ -82,7 +82,7 @@ public partial class TasksWindow
                 Padding = new Thickness(10, 6, 10, 8),
                 BorderBrush = InboxLook.Hairline,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Child = WithClaudeButton(ClaudeAction(row), box),
+                Child = WithClaudeButton(ClaudeAction(row), box, DockedClaudeExtras(row)),
             });
         }
         dockedBox = null;
@@ -123,20 +123,30 @@ public partial class TasksWindow
     // the page), and the button follows its bottom edge, 3 DIP above it like send. In a one-line box that centres it. It
     // keys on the box's rounded field, the first part of CommentBox's stack, and not on the whole stack, whose pictures
     // waiting to go with the comment sit under the field and would push the button below it.
-    UIElement WithClaudeButton(ClaudeChoice? choice, UIElement box)
+    //
+    // `beside` (task 36df8809): more of Claude's buttons right after it, on the same line: a task page's Stop and Reevaluate,
+    // which used to sit in the row at the top of the thread, out of sight on a long chat. They stand in one row with the
+    // Claude button, and the row is levelled as the button alone was. With no Claude button they stand there alone.
+    UIElement WithClaudeButton(ClaudeChoice? choice, UIElement box, IReadOnlyList<Button>? beside = null)
     {
-        if (choice is not { } claude) return box;
         // The page's icon button (GlyphButton), so it looks like the row's buttons it came from; its tooltip starts with its
         // words, as theirs do.
-        var button = GlyphButton(claude.Icon, claude.Words, claude.Press, $"{claude.Words}: {claude.Tip}", size: DockedClaudeSize,
-            ignoredWhen: ClickIgnored);
-        button.VerticalAlignment = VerticalAlignment.Top;
-        var grid = new Grid { Children = { button, box } };
+        var buttons = (choice is { } claude
+                ? [GlyphButton(claude.Icon, claude.Words, claude.Press, $"{claude.Words}: {claude.Tip}", size: DockedClaudeSize, ignoredWhen: ClickIgnored)]
+                : Array.Empty<Button>())
+            .Concat(beside ?? [])
+            .ToList();
+        if (buttons.Count == 0) return box;
+        // Square icon buttons stand 2 DIP apart, as in the page's other rows of them (ThreadActions).
+        buttons.Take(buttons.Count - 1).ToList().ForEach(button => button.Margin = new Thickness(0, 0, 2, 0));
+        var group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        buttons.ForEach(button => group.Children.Add(button));
+        var grid = new Grid { Children = { group, box } };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(box, 1);
         void Level(double fieldHeight, double above) =>
-            button.Margin = new Thickness(0, Math.Max(0, above + fieldHeight - DockedClaudeGap - DockedClaudeSize), 6, 0);
+            group.Margin = new Thickness(0, Math.Max(0, above + fieldHeight - DockedClaudeGap - DockedClaudeSize), 6, 0);
         if (box is StackPanel { Children.Count: > 0 } stack && stack.Children[0] is FrameworkElement field)
         {
             // Before the first layout: a one-line field (the send button's 24 DIP, its frame's 3 DIP padding and 1 DIP edge).
@@ -144,5 +154,19 @@ public partial class TasksWindow
             field.SizeChanged += (_, e) => Level(e.NewSize.Height, stack.Margin.Top);
         }
         return grid;
+    }
+
+    // Claude's other buttons beside the docked box of a task's page (task 36df8809): Stop while Claude works on the task in
+    // the background (task e58a63c4), and Reevaluate where Open Claude is offered (task 3dd07539), the rules the thread's
+    // row applied to them before they moved here (ThreadActions leaves them out on a task's own page).
+    IReadOnlyList<Button> DockedClaudeExtras(TaskRowView row)
+    {
+        Button Make(string icon, string words, Action press, string tip) =>
+            GlyphButton(icon, words, press, tip, size: DockedClaudeSize, ignoredWhen: ClickIgnored);
+        var extras = new List<Button>();
+        if (StopsClaude(row)) extras.Add(Make("stop", StopClaudeText, () => Actions?.StopClaude?.Invoke(row.Id), StopClaudeTip));
+        if (Actions is not null && OpensClaude(row) && Reevaluates(row))
+            extras.Add(Make("refresh", ReevaluateText, () => Actions?.Reevaluate?.Invoke(row.Id), ReevaluateTip));
+        return extras;
     }
 }

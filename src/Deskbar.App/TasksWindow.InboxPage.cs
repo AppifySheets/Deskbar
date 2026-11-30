@@ -14,7 +14,8 @@ namespace Deskbar.App;
 // so the page draws exactly the row the List would draw open, and every part of it is the List's.
 //
 //   the top     the back arrow (Esc does the same), the state mark, the title (the List's editor in its place while it is
-//               edited, F2), and "⋯", the line's whole menu; under them the state in words, the workspace chip (the move
+//               edited, F2), the menu's everyday actions as icon buttons, as many as fit (task 36df8809, PageButtons),
+//               and "⋯", the line's whole menu; under them the state in words, the workspace chip (the move
 //               menu) and the pull requests as links;
 //   the body    the refusal reason, the description in full with its pictures, the question in a bubble with an amber
 //               edge while the task waits (else the status line in full, its links clickable), then today's thread whole
@@ -543,13 +544,16 @@ public partial class TasksWindow
         }
         DockPanel.SetDock(tile, Dock.Left);
         first.Children.Add(tile);
+        // "⋯" ends the strip of the menu's everyday actions (task 36df8809, PageButtons), which keeps the title its floor.
+        pageButtons = null;
         if (!row.Closing)
         {
             var more = GlyphButton("more", "More", () => OpenMenuFor(row.Id), "Edit, status, move, delete");
             more.VerticalAlignment = VerticalAlignment.Top;
             menuButtons[row.Id] = more;
-            DockPanel.SetDock(more, Dock.Right);
-            first.Children.Add(more);
+            var strip = new PageTitleRoom { Room = PageTitleFloor, Child = PageButtons(row, more), VerticalAlignment = VerticalAlignment.Top };
+            DockPanel.SetDock(strip, Dock.Right);
+            first.Children.Add(strip);
         }
         first.Children.Add(renaming == row.Id ? TextOf(row).Title : new TextBlock
         {
