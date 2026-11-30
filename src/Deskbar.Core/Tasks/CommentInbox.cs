@@ -97,6 +97,17 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             .GetValueOrDefault(false);
 
     /// <summary>
+    /// The session's waiting message, read and left where it is (task 7bd78518: claude-mail looks before it takes, so a
+    /// keep-warm round's message is never handed to a turn of work). None when nothing waits or the file cannot be read.
+    /// </summary>
+    public Maybe<string> Peek(string sessionId) =>
+        Named(sessionId).Map(name => Result.Try(() => File.ReadAllText(InboxPath(name)))
+                .Map(Maybe.From)
+                .GetValueOrDefault(Maybe<string>.None)
+                .Where(text => text.Trim().Length > 0))
+            .GetValueOrDefault(Maybe<string>.None);
+
+    /// <summary>
     /// The session's waiting message, taken out of its inbox the way the waiter takes it (task 777a8519): renamed away
     /// first, so a waiter that starts meanwhile and Deskbar can never both have it, then read and deleted. None when the
     /// inbox is empty or another reader won the rename. The claimed name is unique (a Guid), so a leftover never blocks

@@ -149,7 +149,8 @@ public static class ControlArguments
     // CLAUDE_PROJECT_DIR as --from when Claude Code set it; otherwise the folder the hook was started in is the session's.
     // `report` (task c28ed674) is told the caller's folder for `task`'s reason: a report from the manager session's folder
     // is marked as the manager's (RemoteControl.Report.cs), so it takes the same always-last rule below.
-    static readonly string[] AboutTheCaller = ["open", "attention", "task", "report", ClaudeHookVerb, ClaudeWaitVerb, ClaudePermissionVerb];
+    static readonly string[] AboutTheCaller = ["open", "attention", "task", "report", ClaudeHookVerb, ClaudeWaitVerb, ClaudePermissionVerb,
+        ClaudeMailVerb];
 
     static readonly string[] CallerAlwaysLast = ["task", "report"];
 
@@ -212,6 +213,14 @@ public static class ControlArguments
     // older Deskbar refuses it, the script then prints nothing, and the terminal dialog stays.
     public const string ClaudePermissionVerb = "claude-permission";
 
+    // A comment reaches a WORKING session at its next step (task 7bd78518): `claude-mail` is what claude-mail-hook.cmd
+    // runs after a tool call, and only when the session's inbox holds something (the script looks for the file first, so
+    // the hundreds of tool calls with nothing waiting never reach the pipe). It takes the waiting message and prints it as
+    // the PostToolUse hook's additionalContext, which Claude Code hands the model right after the tool's result. A hook in
+    // every way the client cares about (its JSON on stdin, silent when Deskbar is not running), so IsClaudeHook covers
+    // it. Its own verb, for claude-wait's reason: an older Deskbar refuses it and the script prints nothing.
+    public const string ClaudeMailVerb = "claude-mail";
+
     // The permission hook's call, the one verb whose client must reach Deskbar itself (ControlClient, PipeTrust's N1).
     public static bool IsPermissionCall(IReadOnlyList<string> args) =>
         args.Count > 0 && args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase);
@@ -223,7 +232,7 @@ public static class ControlArguments
 
     public static bool IsClaudeHook(IReadOnlyList<string> args) =>
         args.Count > 0 && (args[0].Equals(ClaudeHookVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeWaitVerb, StringComparison.OrdinalIgnoreCase)
-            || args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase));
+            || args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeMailVerb, StringComparison.OrdinalIgnoreCase));
 
     // An explicit --json (a person trying the verb by hand) is left as it is.
     public static IReadOnlyList<string> WithHookInput(IReadOnlyList<string> args, Func<string> readInput) =>

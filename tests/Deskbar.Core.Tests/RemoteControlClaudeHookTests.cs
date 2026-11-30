@@ -1754,6 +1754,108 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
+    // --- claude-mail: a comment reaches a working session at its next step (task 7bd78518) ----------------------------
+
+    ControlReply Mailed(WorkspaceManager manager, string session, string attended = "1", string extra = "") =>
+        new RemoteControl(manager, tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow))
+            .Execute(["claude-mail", "--entry", "claude-vscode", "--attended", attended, "--from", Repo, "--json",
+                HookOf("PostToolUse", session, null, ",\"tool_name\":\"Bash\"" + extra)]);
+
+    CommentInbox MailInbox() => new(InboxFolder, () => DateTimeOffset.UtcNow);
+
+    // The waiting comment is taken out of the inbox and printed as the hook's additionalContext, which Claude Code hands
+    // the model right after the tool's result. Two comments posted in a row arrive together, as the waiter hands them.
+    [Fact]
+    public void Claude_mail_hands_the_waiting_comment_over_as_additional_context()
+    {
+        try
+        {
+            Assert.True(MailInbox().Deliver("s1", "Deskbar: the user commented: why did you continue?").IsSuccess);
+            Assert.True(MailInbox().Deliver("s1", "Deskbar: the user commented: what did you choose?").IsSuccess);
+
+            var reply = Mailed(Started(), "s1");
+
+            using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
+            var output = json.RootElement.GetProperty("hookSpecificOutput");
+            Assert.Equal("PostToolUse", output.GetProperty("hookEventName").GetString());
+            var context = output.GetProperty("additionalContext").GetString()!;
+            Assert.Contains("why did you continue?", context);
+            Assert.Contains("what did you choose?", context);
+            // Taken: the waiter cannot hand it over a second time.
+            Assert.False(MailInbox().Waiting("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // Letters outside ASCII travel escaped, so cmd's code page cannot garble them on the way to Claude Code.
+    [Fact]
+    public void Claude_mail_answers_in_ascii()
+    {
+        try
+        {
+            MailInbox().Deliver("s1", "Deskbar: the user commented: მირჩიე — ok");
+
+            var reply = Mailed(Started(), "s1");
+
+            Assert.All(reply.Output, c => Assert.True(c < 128));
+            using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
+            Assert.Contains("მირჩიე — ok",
+                json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString());
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // Nothing waiting: nothing printed, so the tool's result reaches the session as it is.
+    [Fact]
+    public void Claude_mail_prints_nothing_with_an_empty_inbox()
+    {
+        try { Assert.Equal("", Mailed(Started(), "s1").Output); }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A subagent's tool call (agent_id) leaves the comment where it is: the helper's context is not the conversation the
+    // user talks to, so the comment would be read by the helper and lost to the session.
+    [Fact]
+    public void Claude_mail_leaves_the_comment_for_the_session_when_a_subagent_made_the_call()
+    {
+        try
+        {
+            MailInbox().Deliver("s1", "Deskbar: the user commented: stop");
+
+            Assert.Equal("", Mailed(Started(), "s1", extra: ",\"agent_id\":\"a2ec567146f0173aa\"").Output);
+            Assert.True(MailInbox().Waiting("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A keep-warm round's own message says "reply OK and do not continue": never handed to a turn of work.
+    [Fact]
+    public void Claude_mail_never_hands_a_keep_warm_round_to_a_turn_of_work()
+    {
+        try
+        {
+            MailInbox().Deliver("s1", SessionBriefing.KeepWarm(Guid.NewGuid()));
+
+            Assert.Equal("", Mailed(Started(), "s1").Output);
+            Assert.True(MailInbox().Waiting("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A headless run: nothing, as claude-wait gives it nothing.
+    [Fact]
+    public void Claude_mail_prints_nothing_for_a_headless_session()
+    {
+        try
+        {
+            MailInbox().Deliver("s1", "Deskbar: the user commented: hi");
+
+            Assert.Equal("", Mailed(Started(), "s1", attended: "0").Output);
+            Assert.True(MailInbox().Waiting("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // A headless run (`claude -p`, the SDK) gets no waiter: nobody would read a comment there.
     [Fact]
     public void Claude_wait_answers_nothing_for_a_headless_session() =>

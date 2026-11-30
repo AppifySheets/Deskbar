@@ -371,11 +371,14 @@ public sealed class ClaudeSkillTests : IDisposable
         Settled(WithABellAndAStartHook);
 
         ClaudeSkill.Sync(true, true, home, Deskbar);
-        var on = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["PostToolUse"]!.AsArray();
+        var all = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["PostToolUse"]!.AsArray();
+        // The mail entry (task 7bd78518) comes last and has a test of its own below.
+        var on = all.Take(3).ToList();
         // The two shell entries, then the dialog's (task 493b7ba9), which has no `if`: its matcher is the tool itself.
         Assert.Equal(["Bash", "PowerShell", "AskUserQuestion"], on.Select(e => (string)e!["matcher"]!));
         Assert.Equal(["Bash(gh pr create*)", "PowerShell(gh pr create*)", null], on.Select(e => (string?)e!["hooks"]![0]!["if"]));
         Assert.All(on, e => Assert.Contains("claude-task-hook.cmd", (string)e!["hooks"]![0]!["command"]!));
+        Assert.Equal(4, all.Count);
 
         var before = File.ReadAllText(Settings);
         ClaudeSkill.Sync(true, true, home, Deskbar);
@@ -383,6 +386,29 @@ public sealed class ClaudeSkillTests : IDisposable
 
         ClaudeSkill.Sync(true, false, home, Deskbar);
         Assert.Null(System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["PostToolUse"]);
+    }
+
+    // A COMMENT REACHES A WORKING SESSION AT ITS NEXT STEP (task 7bd78518): with the task events comes one PostToolUse
+    // entry with NO matcher, so it runs after every tool call, on its own script; with the setting off both go. It does
+    // not depend on the waiter (no asyncRewake), so an older Claude Code keeps it.
+    [Fact]
+    public void The_mail_hook_comes_and_goes_with_the_task_events()
+    {
+        Settled(WithABellAndAStartHook);
+        var script = Path.Combine(Deskbar, "claude-mail-hook.cmd");
+
+        ClaudeSkill.Sync(true, true, home, Deskbar, waiter: false);
+        var mail = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["PostToolUse"]!.AsArray().Last()!;
+        Assert.Null(mail["matcher"]);
+        Assert.Equal(ClaudeSkill.HookCommand(script), (string)mail["hooks"]![0]!["command"]!);
+        Assert.Null(mail["hooks"]![0]!["if"]);
+        Assert.True(File.Exists(script));
+        Assert.Contains("claude-mail", File.ReadAllText(script));
+        Assert.All(File.ReadAllText(script), c => Assert.True(c < 128));
+
+        ClaudeSkill.Sync(true, false, home, Deskbar);
+        Assert.Null(System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["PostToolUse"]);
+        Assert.False(File.Exists(script));
     }
 
     // A QUESTION IN CLAUDE CODE'S DIALOG (task 493b7ba9): with the task events comes one PreToolUse entry for the

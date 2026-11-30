@@ -74,6 +74,11 @@ static class ClaudeSkill
     // claims its entry nor rewrites it, refuses the verb it calls, and the script then prints nothing (the terminal asks).
     internal const string PermissionHookScriptName = "claude-permission-hook.cmd";
 
+    // The mail script (task 7bd78518; MailScript): after every tool call, hands a working session the comment waiting in
+    // its inbox. Its own name for the task script's reason: an older Deskbar neither claims its entry nor rewrites it, and
+    // refuses the verb it calls, so the script then prints nothing.
+    internal const string MailHookScriptName = "claude-mail-hook.cmd";
+
     // `on` is "Teach Claude Code about Deskbar" (AppState.ClaudeSkill); `tasks` is whether sessions keep their tasks
     // (AppState.ClaudeTasks), which adds three hook entries and only counts while `on` does (ClaudeHooks).
     // `waiter` is whether this machine's Claude Code honours asyncRewake (ClaudeVersion.SupportsAsyncRewake): the comment
@@ -94,7 +99,8 @@ static class ClaudeSkill
             var folder = Path.Combine(claude, "skills", "deskbar");
             var file = Path.Combine(folder, "SKILL.md");
             var scripts = new HookScripts(Path.Combine(deskbarFolder, HookScriptName), Path.Combine(deskbarFolder, TaskHookScriptName),
-                Path.Combine(deskbarFolder, WaitHookScriptName), Path.Combine(deskbarFolder, PermissionHookScriptName));
+                Path.Combine(deskbarFolder, WaitHookScriptName), Path.Combine(deskbarFolder, PermissionHookScriptName),
+                Path.Combine(deskbarFolder, MailHookScriptName));
             var settings = Path.Combine(claude, "settings.json");
             if (on)
             {
@@ -109,11 +115,12 @@ static class ClaudeSkill
                 Remove(folder, file);
                 // The script goes only once no entry points at it (a settings file left alone keeps its entries).
                 if (ClaudeHooks.Sync(false, tasks, settings, HookCommand(scripts.Ask), HookCommand(scripts.Task), ClaudeHooks.ImagesRule(deskbarFolder),
-                        HookCommand(scripts.Wait)))
+                        HookCommand(scripts.Wait), mailCommand: HookCommand(scripts.Mail)))
                 {
                     RemoveTaskScript(scripts.Task);
                     RemoveTaskScript(scripts.Wait);
                     RemoveTaskScript(scripts.Permission);
+                    RemoveTaskScript(scripts.Mail);
                 }
             }
         }
@@ -139,13 +146,17 @@ static class ClaudeSkill
             if (tasks) WriteHookScript(scripts.Task);
             if (tasks && waiter) WriteScript(scripts.Wait, WaitScript());
             if (tasks && permissions) WriteScript(scripts.Permission, PermissionScript());
+            // The mail script needs no asyncRewake (a PostToolUse hook's output is read as it returns), so it is there
+            // whenever the task events are, the waiter or not: an inbox is filled either way (CommentWake).
+            if (tasks) WriteScript(scripts.Mail, MailScript());
             // Without the waiter (an older Claude Code) its entry is not wanted, so Sync takes out one written before.
             // The same for the permission entry while its setting is off.
             var installed = ClaudeHooks.Sync(true, tasks, settings, HookCommand(scripts.Ask), HookCommand(scripts.Task), imagesRule,
-                waiter ? HookCommand(scripts.Wait) : null, permissions ? HookCommand(scripts.Permission) : null);
+                waiter ? HookCommand(scripts.Wait) : null, permissions ? HookCommand(scripts.Permission) : null, HookCommand(scripts.Mail));
             if (!tasks && installed) RemoveTaskScript(scripts.Task);
             if (!(tasks && waiter) && installed) RemoveTaskScript(scripts.Wait);
             if (!(tasks && permissions) && installed) RemoveTaskScript(scripts.Permission);
+            if (!tasks && installed) RemoveTaskScript(scripts.Mail);
             return installed;
         }
         catch (Exception e) when (IsSettingsOrDiskProblem(e))
@@ -156,8 +167,9 @@ static class ClaudeSkill
     }
 
     // Where the scripts live: claude-hook.cmd for the ask events, claude-task-hook.cmd for the task events, and
-    // claude-wait-hook.cmd for the comment waiter on Stop, claude-permission-hook.cmd for PermissionRequest.
-    sealed record HookScripts(string Ask, string Task, string Wait, string Permission);
+    // claude-wait-hook.cmd for the comment waiter on Stop, claude-permission-hook.cmd for PermissionRequest,
+    // claude-mail-hook.cmd for a comment handed over after a tool call (PostToolUse).
+    sealed record HookScripts(string Ask, string Task, string Wait, string Permission, string Mail);
 
     // Takes the task script away with its entries, but only a file Deskbar wrote (it says so on its first line), the
     // rule the skill's own removal keeps: a file of that name someone else put there is theirs.
@@ -262,6 +274,34 @@ static class ClaudeSkill
         "@ping -n 3 127.0.0.1 >nul",
         "@goto wait",
         "");
+    }
+
+    // THE MAIL HOOK (task 7bd78518; RemoteControl.ClaudeMail has the why and the measurements). Claude Code runs it after
+    // EVERY tool call of every session, so almost every run must end without reaching Deskbar: it looks for the session's
+    // inbox file itself, claude-inbox\<CLAUDE_CODE_SESSION_ID>.md beside the shim (where CommentInbox keeps it), and
+    // calls `claude-mail` only when that file is there. Measured: about 12 ms a run when nothing waits. What Deskbar
+    // prints (the hook's JSON answer, additionalContext) passes through on stdout, as in WriteHookScript; stderr goes to nul.
+    //
+    // NOTHING FROM THE ENVIRONMENT IS PARSED BY cmd: the session id is read as !CLAUDE_CODE_SESSION_ID! under delayed
+    // expansion, which substitutes after the line is parsed, so a quote or & in it would be text. The folder is set first
+    // with delayed expansion OFF (a ! in the profile path would otherwise be eaten) and read back as !box!, whose value
+    // is not scanned again. The call itself runs after endlocal, with the hook's variables in quotes as WriteHookScript
+    // passes them. Deskbar checks the id again from the hook's JSON (CommentInbox.Named). Pure ASCII and no absolute
+    // path, for the reason WriteHookScript gives.
+    internal static string MailScript()
+    {
+        var call = $"call \"%~dp0{ControlCommandLine.ShimName}\" {Core.Control.ControlArguments.ClaudeMailVerb} --entry \"%CLAUDE_CODE_ENTRYPOINT%\" --attended \"%CLAUDE_CODE_SESSION_ATTENDED%\" --job \"%CLAUDE_JOB_DIR%\"";
+        return string.Join("\r\n",
+            "@rem Written by Deskbar for Claude Code's hooks: after a tool call, hands the session a comment on its task that arrived while it works. Do not edit.",
+            "@setlocal EnableExtensions DisableDelayedExpansion",
+            "@set \"box=%~dp0claude-inbox\"",
+            "@setlocal EnableDelayedExpansion",
+            "@if not defined CLAUDE_CODE_SESSION_ID exit /b 0",
+            "@if not exist \"!box!\\!CLAUDE_CODE_SESSION_ID!.md\" exit /b 0",
+            "@endlocal",
+            $"@if defined CLAUDE_PROJECT_DIR ({call} --from \"%CLAUDE_PROJECT_DIR%\" 2>nul) else ({call} 2>nul)",
+            "@exit /b 0",
+            "");
     }
 
     // THE PERMISSION HOOK (Allow / Deny from a task's page; Core's PermissionDesk and PermissionAnswer say the rest).
@@ -500,6 +540,9 @@ static class ClaudeSkill
           Explorer.
           The user answers a `task ask` on the task's page, with an answer button or a comment, so never tell them to
           answer in your terminal: the words send them to a window they do not need to open.
+          Once you have asked, end your turn and wait for the answer. Do not build "the rest meanwhile": anything you
+          build that the answer decides is a choice made without the user. Put the choices you would make into the
+          ask itself, with your recommendation, so the user approves them before the work starts.
           A choice you put through the multiple-choice dialog (AskUserQuestion) needs no `task ask` beside it:
           Deskbar puts the dialog's questions on your task, and the user can answer them there. A `task ask` that only
           points at the dialog keeps the dialog's own question off the task.
