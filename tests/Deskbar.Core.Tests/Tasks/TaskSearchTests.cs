@@ -113,6 +113,67 @@ public class TaskSearchTests
         Assert.Equal(["Decade review"], decade.Narrow(board).Tasks.Select(t => t.Title));
     }
 
+    // --- task 0870c5d3: "85" found one task --------------------------------------------------------------------------
+
+    // Petre searched "85": it read as pull request 85, one closed task linked a #85, and the lookup showed only that task,
+    // dropping every task with "85" in its title. A lookup now keeps the word matches the panel's filters show; only the
+    // pull request's own task goes past them (here the filters hide closed tasks, as the Open status does).
+    [Fact]
+    public void A_number_that_names_a_pull_request_still_finds_the_tasks_that_say_it()
+    {
+        var linkedId = Guid.NewGuid();
+        var titledId = Guid.NewGuid();
+        var closedTitledId = Guid.NewGuid();
+        var board = TaskBoard.Empty
+            .AddNote("Image endpoint", Maybe<Guid>.None, clock, linkedId).Value.Board
+            .Comment(linkedId, "s1", "Opened [stacks #85](https://github.com/Owner/stacks/pull/85).", clock, Guid.NewGuid()).Value
+            .Close(linkedId, clock).Value
+            .AddNote("Past 85% running sessions keep burning", Maybe<Guid>.None, clock, titledId).Value.Board
+            .AddNote("Audit how the 85% hold worked", Maybe<Guid>.None, clock, closedTitledId).Value.Board
+            .Close(closedTitledId, clock).Value
+            .AddNote("Dishwasher tablets", Maybe<Guid>.None, clock, Guid.NewGuid()).Value.Board;
+
+        var open = new TaskSearch("85").Found(board, t => t.Id != linkedId && t.Id != closedTitledId);
+
+        Assert.Equal(new[] { linkedId, titledId }.Order(), open.Value.Tasks.Select(t => t.Id).Order());
+        Assert.Equal([linkedId], new TaskSearch("85").Found(board).Value.Tasks.Select(t => t.Id));
+    }
+
+    // A pull request number no task has is no lookup at all: the ordinary word search, under the panel's filters.
+    [Fact]
+    public void A_number_no_task_links_is_an_ordinary_word_search()
+    {
+        var board = TaskBoard.Empty.AddNote("Past 85% running sessions", Maybe<Guid>.None, clock, Guid.NewGuid()).Value.Board;
+
+        Assert.True(new TaskSearch("85").Found(board).HasNoValue);
+        Assert.Single(new TaskSearch("85").Narrow(board).Tasks);
+    }
+
+    // "or even in the text?": the description and the comments are searched too, each word in any of the texts.
+    [Fact]
+    public void The_words_are_found_in_the_description_and_the_comments()
+    {
+        var (board, task) = StoreTask();
+        var described = new TaskBoard([task with { Description = "Upload the 85 MB package" }]);
+        var commented = board.Comment(task.Id, "s1", "The hold kept usage at 85%.", clock, Guid.NewGuid()).Value;
+
+        Assert.True(new TaskSearch("package").Admits(described.Tasks.Single()));
+        Assert.True(new TaskSearch("hold usage").Admits(commented.Tasks.Single()));
+        Assert.True(new TaskSearch("store hold").Admits(commented.Tasks.Single()));
+        Assert.False(new TaskSearch("package").Admits(task));
+    }
+
+    // An image line's path carries the task id and a timestamp, so it is not searched: "0604" is in this path only.
+    [Fact]
+    public void An_image_line_is_not_searched()
+    {
+        var (_, task) = StoreTask();
+        var pictured = task with { Description = "Why dark?\n\n![image](task-images/" + task.Id + "/20261130-060432-170.png)" };
+
+        Assert.False(new TaskSearch("060432").Admits(pictured));
+        Assert.True(new TaskSearch("dark").Admits(pictured));
+    }
+
     // Everywhere groups every task in its own section, the closed and snoozed ones included, with no filter.
     [Fact]
     public void Everywhere_shows_every_section()

@@ -81,7 +81,7 @@ namespace Deskbar.App;
 //
 // SEARCH AND CLAUDE WORKING (docs/superpowers/specs/2026-11-23-tasks-panel-design.md, "The new filters"; plan
 // 2026-11-23-tasks-panel, Task 7). The panel's search box (TaskSearch: case-insensitive, every typed word must match, in
-// the title, the status line or the question) and its "Claude working N" chip (ClaudeWorking: only tasks with a live
+// the title, the status line, the question, the description or a comment) and its "Claude working N" chip (ClaudeWorking: only tasks with a live
 // session) narrow the board right after the goal filter, so, like it, BEFORE the groups, the Matrix's cells and every
 // chip's count are made: what a chip says is always what it would show. The Claude working chip's own count is taken on
 // the board narrowed by every OTHER filter (goal, search, and the status, workspace and assignee filters the chips
@@ -94,8 +94,9 @@ namespace Deskbar.App;
 // would show, as the chip did. "Working" is the App's ClaudeActivity (busy with the turn in flight, held through one quiet
 // poll), read through `workingOf`, the same count the session halos wear; the Claude working block draws its idle tasks
 // in a ClaudeIdle group under a divider by the same test (TaskViews.Grouped's `busy`).
-// Text that starts a task's id (task 6e4dc116, TaskSearch.Found) is a lookup instead: that task in whatever section it
-// is in, closed included, past every filter, and in the List even when the Matrix is on.
+// Text that starts a task's id (task 6e4dc116, TaskSearch.Found) or names a pull request is a lookup instead: that task
+// in whatever section it is in, closed included, past every filter, and in the List even when the Matrix is on, together
+// with the tasks the words match under the filters (task 0870c5d3).
 //
 // THE PANEL'S WIDTH (spec "Lines at panel width" and "The Matrix"; plan 2026-11-23-tasks-panel, Task 8). The view says
 // whether lines are slim (below 850 DIP) and whether the Matrix is allowed (from 780), both from the width the panel
@@ -1502,10 +1503,6 @@ public sealed partial class TasksBoard : IDisposable
         // The task Petre picked stays past the Claude switch (task 10b49554): under "working" a line would otherwise vanish,
         // open thread and all, the moment its session ends its turn, as FoldSubtasks keeps the selected task (b0526e18).
         var board = ClaudeWorking.Narrow(searched, claudeFilter, Busy, keep: selection.Current);
-        // SEARCH BY ID (task 6e4dc116; TaskSearch has the rule): text that starts a task's id finds that task in whatever
-        // section it is in, closed and snoozed included, past every filter, so the lookup is taken on the whole board
-        // and grouped by TaskViews.Everywhere, not by the status filter. The chips keep their counts from `board`.
-        var foundById = search.Found(whole);
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
         // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a
         // desktop switch, which redraws through ShownStateKey (it holds CurrentWorkspaceId).
@@ -1519,7 +1516,16 @@ public sealed partial class TasksBoard : IDisposable
         // The Done tasks show the full discs first, then the hollow rings, in the List and in the Matrix alike (task
         // a1debf34, TaskBoard.Pinned): whether a tick is a ring is the running build's fact, so it comes from the service.
         bool Hollow(TaskItem t) => tasks.DeliveryOf(t).Shipping;
-        var grouped = foundById.Match(found => TaskViews.Everywhere(found, Hollow), () => TaskViews.Grouped(board, filter, shown, assigneeFilter, split, Hollow));
+        // SEARCH BY ID (task 6e4dc116; TaskSearch has the rule): text that starts a task's id finds that task in whatever
+        // section it is in, closed and snoozed included, past every filter, so the lookup is taken on the whole board
+        // and grouped by TaskViews.Everywhere, not by the status filter. The chips keep their counts from `board`.
+        // The lookup also holds the word matches the filters show (task 0870c5d3: "85" is pull request 85 as well as a
+        // word in many titles), so those are the tasks of the ordinary grouping, `filtered`, and only the id and pull
+        // request hits come from past the filters.
+        var filtered = TaskViews.Grouped(board, filter, shown, assigneeFilter, split, Hollow);
+        var filteredIds = filtered.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
+        var foundById = search.Found(whole, t => filteredIds.Contains(t.Id));
+        var grouped = foundById.Match(found => TaskViews.Everywhere(found, Hollow), () => filtered);
         // A PINNED PARENT TAKES EVERY SUBTASK (task c3cceeb0): only while the Inbox shows with its tabs, the one place a
         // pin is drawn; the List keeps its own nesting. ownKinds is each task's group before the move, so a subtask drawn
         // under its pinned parent still counts in the Inbox tab its own state gives it.
