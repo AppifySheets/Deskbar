@@ -93,7 +93,11 @@ public sealed partial class ClaudeSessions
                     told.HasValue && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= toldAt).HasValue,
                     busyCarriedOn.ContainsKey(item.Session.Id),
                     busyCarriedOn.TryGetValue(item.Session.Id, out var sentAt)
-                        && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyResume && entry.At >= sentAt).HasValue);
+                        && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyResume && entry.At >= sentAt).HasValue,
+                    // The turn running is the pause's own when the pause is the session's latest wake (BusyCandidate.PauseTurn).
+                    entries.Where(entry => entry.SessionId == item.Session.Id).OrderByDescending(entry => entry.At).TryFirst()
+                        .Map(entry => entry.Reason == WakeReason.MachineBusyPause).GetValueOrDefault(false),
+                    item.Task.Status == Core.Tasks.TaskStatus.Done);
             })
             .ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own.
@@ -101,16 +105,23 @@ public sealed partial class ClaudeSessions
         var paused = steps.OfType<BusyStep.Pause>().Count();
         if (paused > 0) NotePauseForProbe(paused, now);
         steps.ToList().ForEach(step => TakeBusyStep(step, now));
-        // A pause that never landed (the turn ended first) is forgotten after a while; one whose task no longer carries a
-        // line and whose session is not working any more is done with.
+        // Pruned against the board, not the candidates, which leave out a session inside a keep-warm round: keep-warm keeps
+        // exactly these sessions warm, and forgetting a carry-on during a round would send a second one (review). A pause
+        // that never landed (the turn ended first) is forgotten after a while; a landed one stays until Mark takes it, while
+        // its session is still its open task's latest.
         busyTold = busyTold
-            .Where(pair => now - pair.Value < UnlandedPauseKept
-                || candidates.Any(c => c.SessionId == pair.Key && (c.PauseDelivered || BusyPause.Marked(c.StatusLine))))
+            .Where(pair => LatestOfOpenTask(pair.Key).HasValue
+                && (now - pair.Value < UnlandedPauseKept
+                    || LatestWake(entries, pair.Key, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= pair.Value).HasValue))
             .ToImmutableDictionary();
         busyCarriedOn = busyCarriedOn
-            .Where(pair => candidates.Any(c => c.SessionId == pair.Key && c.StatusLine.StartsWith(BusyPause.CarryOnLine, StringComparison.Ordinal)))
+            .Where(pair => LatestOfOpenTask(pair.Key).Map(task => task.StatusLine.StartsWith(BusyPause.CarryOnLine, StringComparison.Ordinal)).GetValueOrDefault(false))
             .ToImmutableDictionary();
     }
+
+    // The open task whose latest session this is, if any.
+    Maybe<TaskItem> LatestOfOpenTask(string sessionId) =>
+        tasks.Board.Tasks.TryFirst(task => task.IsOpen && LatestSession(task).Map(session => session.Id == sessionId).GetValueOrDefault(false));
 
     void TakeBusyStep(BusyStep step, DateTimeOffset now)
     {
@@ -126,6 +137,9 @@ public sealed partial class ClaudeSessions
                 });
                 break;
             case BusyStep.Mark mark:
+                // The line is the record from here on; the memory goes, so a line the session later writes over (its carry-on
+                // turn, `task done`) is never marked a second time (review).
+                busyTold = busyTold.Remove(mark.SessionId);
                 trace?.Invoke($"claude sessions: {mark.SessionId} (task {mark.TaskId}) ended its turn to wait out the busy machine");
                 tasks.SetStatusLine(mark.TaskId, BusyPause.Line)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {mark.TaskId}: {e}"));

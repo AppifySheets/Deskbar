@@ -184,7 +184,9 @@ public static class ReserveStop
     /// moved the cut-off from the window's start to the reserve's, which would otherwise catch it).
     /// </summary>
     public static Maybe<DateTimeOffset> ExemptWakeAt(IEnumerable<WakeEntry> entries, string sessionId, DateTimeOffset now) =>
-        entries.Where(entry => entry.SessionId == sessionId)
+        // The machine-busy pause (task c454d19a) is left out: it lands inside a running turn and starts none, so it must not
+        // stand in front of the wake that did start the turn (review: Petre's own turn lost its exemption to it).
+        entries.Where(entry => entry.SessionId == sessionId && entry.Reason != WakeReason.MachineBusyPause)
             .OrderByDescending(entry => entry.At)
             .TryFirst()
             .Where(entry => Exempt.Contains(entry.Reason))

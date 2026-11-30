@@ -14,9 +14,10 @@ public sealed class BusyPauseTests
     static readonly IReadOnlySet<string> None = ImmutableHashSet<string>.Empty;
 
     static BusyCandidate Candidate(bool background = true, bool inTurn = true, string line = "building", DateTimeOffset? own = null,
-        DateTimeOffset? told = null, bool landed = true, bool sent = false, bool delivered = false) =>
+        DateTimeOffset? told = null, bool landed = true, bool sent = false, bool delivered = false, bool pauseTurn = false,
+        bool done = false) =>
         new(TaskA, "s1", background, inTurn, line, own is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None,
-            told is { } t ? Maybe.From(t) : Maybe<DateTimeOffset>.None, told.HasValue && landed, sent, delivered);
+            told is { } t ? Maybe.From(t) : Maybe<DateTimeOffset>.None, told.HasValue && landed, sent, delivered, pauseTurn, done);
 
     static IReadOnlyList<BusyStep> Plan(BusyCandidate candidate, bool busy = true, bool mayCarryOn = false, IReadOnlySet<string>? inFlight = null) =>
         BusyPause.Plan(busy ? Maybe.From(Spell) : Maybe<DateTimeOffset>.None, mayCarryOn, [candidate], inFlight ?? None);
@@ -108,6 +109,37 @@ public sealed class BusyPauseTests
     [Fact]
     public void Working_again_takes_the_line_back() =>
         Assert.Equal([new BusyStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: BusyPause.Line, own: Spell.AddMinutes(2))));
+
+    // Review of the branch: a pause folded into the inbox at the turn's end starts a turn of its own. That turn is the
+    // session reading "wait": the line stays, and it is not told again.
+    [Fact]
+    public void The_turn_the_pause_itself_started_keeps_the_line()
+    {
+        Assert.Empty(Plan(Candidate(line: BusyPause.Line, pauseTurn: true)));
+        Assert.Empty(Plan(Candidate(line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: true));
+    }
+
+    [Fact]
+    public void A_marked_session_working_again_during_the_spell_is_not_told_again() =>
+        Assert.Empty(Plan(Candidate(pauseTurn: true)));
+
+    // A session that ended its step with `task done` waits for nothing: never marked, and a line it carries goes.
+    [Fact]
+    public void A_Done_task_is_never_marked_or_carried_on()
+    {
+        Assert.Empty(Plan(Candidate(inTurn: false, told: Spell, done: true)));
+        Assert.Equal([new BusyStep.ClearLine(TaskA, "s1")], Plan(Candidate(inTurn: false, line: BusyPause.Line, done: true), busy: false, mayCarryOn: true));
+    }
+
+    // Review of the branch: the pause lands inside Petre's own turn and must not take its reserve exemption away.
+    [Fact]
+    public void The_pause_does_not_stand_in_front_of_the_wake_that_started_the_turn()
+    {
+        var comment = new WakeEntry(Spell, "s1", Maybe.From(TaskA), WakeReason.UserComment);
+        var pause = new WakeEntry(Spell.AddMinutes(5), "s1", Maybe.From(TaskA), WakeReason.MachineBusyPause);
+
+        Assert.Equal(Maybe.From(Spell), ReserveStop.ExemptWakeAt([comment, pause], "s1", Spell.AddMinutes(6)));
+    }
 
     [Fact]
     public void A_session_in_flight_is_left_alone() =>

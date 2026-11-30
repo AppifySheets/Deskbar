@@ -198,7 +198,11 @@ public static class UsagePace
         var stale = input.Reading?.FiveHour is { } five && input.Now - five.ReadAt > StaleAfter;
         var previous = before.Where(b => b.Mode is not (PaceMode.Off or PaceMode.NoReading)).Map(b => b.Pace);
         var pace = target.Pace;
-        if (stale) pace = Math.Min(pace, previous.GetValueOrDefault(1));
+        // A stale reading keeps the last SUMMED pace, never a hold's or a busy spell's 0 (review of task c454d19a): with
+        // every session paused and nothing queued the meter reads nothing (UsageMeter.Due), so a 0 kept until it reads
+        // again would wait for ever. It gives 1 then, as after a restart.
+        var summed = before.Where(b => b.Mode is not (PaceMode.Off or PaceMode.NoReading or PaceMode.Held or PaceMode.Busy)).Map(b => b.Pace);
+        if (stale) pace = Math.Min(pace, summed.GetValueOrDefault(1));
         else if (previous.HasValue && pace > previous.Value)
             pace = input.Now - before.Value.ChangedAt >= RiseEvery ? previous.Value + 1 : previous.Value;
         var why = pace == target.Pace ? target.Why
