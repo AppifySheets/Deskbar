@@ -448,6 +448,8 @@ public partial class TasksWindow
         : row.Status == TaskStatus.Done ? row.Delivery.Shipping ? row.Delivery.Unchecked ? InboxMark.DeployUnchecked : InboxMark.FinishedNotRunning : InboxMark.Finished
         : !row.Claudes ? InboxMark.Note
         : row.LiveCount > 0 && row.WorkingCount > 0 ? InboxMark.Working
+        // An open pull request and nothing asked: waits for someone else's merge, as InboxTabs.MarkOf has it.
+        : row.WaitsForMerge ? InboxMark.WaitsForMerge
         : InboxMark.Idle;
 
     // The state in words, the page's second row (spec, "The page").
@@ -463,6 +465,7 @@ public partial class TasksWindow
         InboxMark.DeployUnchecked => "Finished. " + RunningChanges.UncheckedWords,
         InboxMark.Working => "Claude is working",
         InboxMark.Idle => row.LiveCount > 0 ? "Claude is idle" : "No live session",
+        InboxMark.WaitsForMerge => "Waits for merge",
         InboxMark.UsageLimit => "Stopped on the usage limit",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",

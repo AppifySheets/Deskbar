@@ -2046,6 +2046,9 @@ public sealed partial class TasksBoard : IDisposable
         AwaitsDeploy = task.AwaitsDeploy,
         // Whether its question only asks for a merge (task b99e5596): the page's mark when the task has no Inbox line.
         AsksMerge = AskedPullRequests.AsksMerge(task),
+        // Whether one of its own pull requests is open by GitHub's last answer (InboxTabs.HasOpenPullRequest): the page's
+        // "Waits for merge" when the task has no Inbox line and nothing else is asked of it.
+        WaitsForMerge = WaitsForMerge(task),
         Important = task.Important,
         Urgent = task.Urgent,
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
@@ -2413,6 +2416,9 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>Whether the task's question only asks for a pull request's merge (AskedPullRequests.AsksMerge, task b99e5596).</summary>
     public bool AsksMerge { get; init; }
+
+    /// <summary>Whether one of the task's own pull requests is open by GitHub's last answer (InboxTabs.HasOpenPullRequest).</summary>
+    public bool WaitsForMerge { get; init; }
 
     /// <summary>The task's two flags (Task 12), drawn as the line's toggles.</summary>
     public bool Important { get; init; }

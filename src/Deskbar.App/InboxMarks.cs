@@ -13,7 +13,7 @@ namespace Deskbar.App;
 // background's colour that carves a sign out of a fill (the "?" in the bubble, the tick in the disc).
 //
 // ONE SHAPE PER STATE, colour second (spec, "A line"; the user is colourblind): a bubble with "?" asks you, two joining
-// branches wait only for your merge, a triangle
+// branches wait only for your merge, two branches reaching for a small clock wait for someone else's merge, a triangle
 // with "!" went quiet, a filled disc with a tick is finished, a ring with a tick is finished but not running here yet, a
 // dashed ring with a tick is finished but its session cannot check the deploy, an
 // arc turns while Claude works, a pause sign in a circle is idle, a clock is the usage limit, an empty rounded box is a
@@ -68,6 +68,12 @@ internal static class InboxMarks
         // one, a node on each. New here: the "pr" glyph below is three nodes and a hooked arrow, and no other mark has a
         // curve meeting a straight stem, so it is told apart from the "?" bubble in grey too.
         ["merge"] = [Ring(4.5, 3.5, 1.75), Ring(4.5, 12.5, 1.75), Ring(11.5, 8, 1.75), S("M4.5 5.25v5.5M4.5 5.25c0 2 2.5 2.75 5.25 2.75")],
+        // Waits for someone else's merge (InboxMark.WaitsForMerge): the "merge" glyph's two branches, but where they join a
+        // small clock stands instead of the node, larger than the node and with two hands, so the merge has not happened and
+        // is waited for. Told from "merge" by the clock's hands and its size, from the usage limit's clock by the branches,
+        // and from "idle" by having no pause bars: a shape of its own in grey.
+        ["mergeWait"] = [Ring(4, 3.5, 1.75), Ring(4, 12.5, 1.75), S("M4 5.25v5.5M4 5.25c0 2 2 2.75 4.25 2.75"),
+            Ring(11.5, 8, 3.25), S("M11.5 6.3V8l1.2.8")],
         ["working"] = [Faint(Frozen(new EllipseGeometry(new Point(8, 8), 6, 6))), S("M8 2a6 6 0 0 1 6 6")],
         ["idle"] = [Ring(8, 8, 6.25), S("M6.4 5.8v4.4M9.6 5.8v4.4")],
         ["stuck"] = [S("M8 2.2l6.3 11H1.7z"), S("M8 6.6v3.1"), Disc(8, 11.5, .7)],
@@ -151,6 +157,7 @@ internal static class InboxMarks
     {
         InboxMark.Asks => "ask",
         InboxMark.ReadyToMerge => "merge",
+        InboxMark.WaitsForMerge => "mergeWait",
         InboxMark.WentQuiet => "stuck",
         InboxMark.Finished => "doneFill",
         InboxMark.FinishedNotRunning => "done",
@@ -172,6 +179,7 @@ internal static class InboxMarks
     {
         InboxMark.Asks => "Asks you",
         InboxMark.ReadyToMerge => "Ready to merge",
+        InboxMark.WaitsForMerge => "Waits for merge",
         InboxMark.WentQuiet => "Went quiet",
         InboxMark.Finished => "Finished",
         InboxMark.FinishedNotRunning => "Finished, not running yet",
@@ -187,6 +195,8 @@ internal static class InboxMarks
     };
 
     /// <summary>The mark's colour: amber needs you, blue is Claude at work, a light grey is finished, the rest quiet.</summary>
+    // WaitsForMerge is quiet (Ink3, as Idle): the merge is someone else's, so nothing is asked of the user, and amber here
+    // means "your step".
     internal static Brush InkOf(InboxMark mark) => mark switch
     {
         InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission or InboxMark.WaitsForDeploy => InboxLook.Amber,
