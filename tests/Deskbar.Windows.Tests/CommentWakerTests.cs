@@ -70,6 +70,12 @@ public sealed class CommentWakerTests : IDisposable
             chromes.Add(chrome);
             resumeReasons.Add(reason);
             resumeThreads.Add(Environment.CurrentManagedThreadId);
+            // A resume that answers later (task 80d999cf), when a test sets one; taken once, so later resumes answer at once.
+            if (pendingResume is { } pending)
+            {
+                pendingResume = null;
+                return pending.Task;
+            }
             return Task.FromResult(resumeAnswer(session.Id));
         },
         shortId =>
@@ -163,6 +169,47 @@ public sealed class CommentWakerTests : IDisposable
         }
     }
 
+    // The next resume's answer, when a test wants it to come later (task 80d999cf); null answers at once.
+    TaskCompletionSource<Result>? pendingResume;
+
+    // Task 80d999cf, the measured road: a resume that really awaits finishes, Rx's FromAsync reports it on the thread
+    // pool, and Concat starts the delivery queued behind it there. That delivery must still run on the home thread.
+    // Without the move back, the second resume below is asked on a pool thread (in the app: "The calling thread must be
+    // STA", and the manager's comments lost).
+    [Fact]
+    public void A_delivery_queued_behind_a_resume_that_awaited_goes_on_the_home_thread()
+    {
+        var first = ClaudeTask("aaaaaaaa-1");
+        var second = ClaudeTask("bbbbbbbb-2");
+        live.OnNext([]);
+        var before = SynchronizationContext.Current;
+        var home = new PumpContext();
+        SynchronizationContext.SetSynchronizationContext(home);
+        try
+        {
+            using var waker = Waker();
+            var homeThread = Environment.CurrentManagedThreadId;
+            var gate = new TaskCompletionSource<Result>();
+            pendingResume = gate;
+
+            tasks.Comment(first, Maybe<string>.None, "first");
+            tasks.Comment(second, Maybe<string>.None, "second, queued behind the first");
+            Assert.Single(resumed);
+
+            // The first resume answers from another thread, as `claude` does; Deliver's await comes back through the pump.
+            var answer = new Thread(() => gate.SetResult(Result.Success()));
+            answer.Start();
+            answer.Join();
+            Assert.True(home.RunUntil(() => resumed.Count == 2, TimeSpan.FromSeconds(10)));
+
+            Assert.Equal([homeThread, homeThread], resumeThreads);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
     // A synchronization context whose posts run only when the test pumps them, on the test's own thread: the stand-in for
     // the dispatcher.
     sealed class PumpContext : SynchronizationContext
@@ -177,6 +224,18 @@ public sealed class CommentWakerTests : IDisposable
         public void RunPending()
         {
             while (Next() is { } next) next.Callback(next.State);
+        }
+
+        // Pumps until `done` holds or the time is up, for work that reaches the queue from the thread pool a moment later.
+        public bool RunUntil(Func<bool> done, TimeSpan within)
+        {
+            var until = DateTime.UtcNow + within;
+            while (!done() && DateTime.UtcNow < until)
+            {
+                RunPending();
+                Thread.Sleep(5);
+            }
+            return done();
         }
 
         (SendOrPostCallback Callback, object? State)? Next()
