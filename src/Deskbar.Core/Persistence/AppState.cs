@@ -1000,6 +1000,13 @@ public sealed record TasksPanelState(bool Open, double Width)
     // loads it as false, gets the new bar.
     public bool ClaudeLinesOnBar { get; init; }
 
+    // Whether the Filter sheet's "Window for a started task" checkbox is UNticked (Deskbar task 2d3ccb8d made an add box's
+    // start open the task's own window; a contributor wanted it as an option, and Petre keeps it on): the started task
+    // then shows in the tasks panel (TasksBoard.ShowStartedTask, its page in the Inbox) and no window opens. Kept across
+    // opens and restarts like the other checkboxes of the Filter sheet. Stored as the turning off, as UngroupWorkspaces
+    // is: false, which an older file loads as, is the window 2d3ccb8d shipped.
+    public bool StartedTaskStaysInPanel { get; init; }
+
     // Whether the "Claude working" chip is on (task 93fa0b9b, 2026-11-25, Petre: "just like with current workspace"):
     // kept across opens and restarts for the same reason. An init property, so an older file loads as false. Only READ
     // since the three-way switch replaced the chip (task 10b49554): a file written before it, with the chip on, opens on
