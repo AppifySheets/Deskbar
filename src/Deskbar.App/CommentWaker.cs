@@ -257,16 +257,20 @@ sealed class CommentWaker : IDisposable
     }
 
     // EVERY DELIVERY RUNS ON THE THREAD THE WAKER WAS BUILT ON, Deskbar's UI thread (task 80d999cf). Deliver touches the
-    // task board, whose changes redraw WPF, so it must run there. Each delivery normally does: the sources emit on the UI
-    // thread and Deliver's awaits come back to the dispatcher. But Concat starts the next delivery on whatever thread the
-    // previous one finished on, and `live` replays its last list at once on the subscribing thread. So one delivery that
-    // finished off the UI thread put every delivery queued behind it there too. Measured 2026-11-30 at 15:04:36: right
+    // task board, whose changes redraw WPF, so it must run there. The sources emit on the UI thread, and Deliver's own
+    // awaits come back to the dispatcher. What did not: `Observable.FromAsync(() => Deliver(...))` reports a Deliver that
+    // really awaited (a resume, a stop, a skill lookup) through a ContinueWith on TaskScheduler.Current with no scheduler
+    // of its own, which on the dispatcher is the thread pool (System.Reactive 7, StartAsync and ToObservable, read in the
+    // decompiled source). Concat then subscribes the NEXT queued delivery on that pool thread, and `live` replays its last
+    // list at once there, so Deliver started off the UI thread. A delivery that fails before its first await fails
+    // synchronously, so the whole queue behind it went the same way in milliseconds. Measured 2026-11-30 at 15:04:36: right
     // after a reevaluate request resumed session 2280b891, the manager's six queued comments each failed with "The calling
-    // thread must be STA" and were lost (7bd78518, 1009ec15, 643193f1 among them). Which await let go of the dispatcher
-    // was not caught by the trace; the move back below makes it harmless, and its trace line names the thread it found.
+    // thread must be STA" and were lost (7bd78518, 1009ec15, 643193f1 among them).
     //
-    // Nothing changes on the usual road: a delivery already on the home thread goes straight on, with no extra hop, and a
-    // waker built with no synchronization context (some tests) has nowhere to move back to.
+    // So every delivery that comes up off the home thread is moved back to it before it starts. That is the ordinary
+    // case for any delivery queued behind one that awaited, not a fault, and the trace line says so. A delivery already on
+    // the home thread goes straight on with no extra hop, and a waker built with no synchronization context (some tests)
+    // has nowhere to move back to.
     readonly SynchronizationContext? home = SynchronizationContext.Current;
     readonly int homeThread = Environment.CurrentManagedThreadId;
 
@@ -274,8 +278,8 @@ sealed class CommentWaker : IDisposable
         Observable.Defer(() =>
         {
             if (home is null || Environment.CurrentManagedThreadId == homeThread) return source;
-            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} came up on thread {Environment.CurrentManagedThreadId}, "
-                + "not the UI thread, so it is moved back there");
+            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} goes on the UI thread, queued behind a delivery "
+                + $"that finished on thread {Environment.CurrentManagedThreadId}");
             return source.ObserveOn(home);
         });
 
