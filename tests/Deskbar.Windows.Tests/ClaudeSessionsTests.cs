@@ -1118,6 +1118,55 @@ public class ClaudeSessionsTests
         Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.Contains("no window was opened"));
     }
 
+    // Task 573d3323: from the comment on, the session counts as taking a message (the task's mark shows Claude working),
+    // through the resume and a tail of two polls after it. A second message refused meanwhile ("resumed a moment ago")
+    // does not cut the first's tail short (review finding), and once the tail is over the list alone decides.
+    [Fact]
+    public async Task A_session_resumed_with_a_comment_counts_as_taking_it_until_the_tail_is_over()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Finished one");
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+        Assert.False(rig.Sessions!.TakingMessage(sessionId));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        // At once, before the list is read or anything resumed.
+        Assert.True(rig.Sessions.TakingMessage(sessionId));
+        rig.Run(Seconds(5));
+        Assert.True((await woken).IsSuccess);
+        Assert.True(rig.Sessions.TakingMessage(sessionId));
+
+        // A second message straight after is refused (the session was resumed a moment ago); the tail stands.
+        var second = rig.Sessions.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "and this");
+        rig.Run(Seconds(5));
+        Assert.True((await second).IsFailure);
+        Assert.True(rig.Sessions.TakingMessage(sessionId));
+
+        rig.Run(ClaudeSessions.MessageTail);
+        Assert.False(rig.Sessions.TakingMessage(sessionId));
+    }
+
+    // Task 573d3323: a message that did not go out with a resume (the session runs, so it goes to its inbox) leaves no
+    // working mark behind.
+    [Fact]
+    public async Task A_refused_comment_resume_leaves_the_session_not_taking_a_message()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Dead("Running one");
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "Running one"));
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        Assert.True(rig.Sessions.TakingMessage(sessionId));
+        rig.Run(Seconds(1));
+
+        Assert.True((await woken).IsFailure);
+        Assert.False(rig.Sessions.TakingMessage(sessionId));
+    }
+
     [Fact]
     public async Task Resuming_with_a_comment_a_running_session_resumes_nothing()
     {

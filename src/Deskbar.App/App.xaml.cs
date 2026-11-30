@@ -2406,6 +2406,9 @@ public partial class App : Application
                 StartUncapped = (task, folder, model) => claudeSessions.Start(task, folder, model, capped: false),
                 // The pipe's `task go` and `task open-session` wait for the usage pace (usage pacing step 3, section 4).
                 ResumeHeld = claudeSessions.ResumeHeld,
+                // A session Deskbar is taking a message to counts as working from the comment on (task 573d3323).
+                TakingMessage = claudeSessions.TakingMessage,
+                TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 Confirm = question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 PickFolder = PickClaudeFolder,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).
@@ -3240,6 +3243,9 @@ public partial class App : Application
                 // Task 8): their squares wear a halo. 0 before the first list; each new list pulses sessionsChanged
                 // above, which redraws a line whose count moved.
                 workingOf: task => claudeActions?.WorkingCount(task) ?? 0,
+                // A task whose session Deskbar is taking a message to shows Claude working from the comment on (task
+                // 573d3323), not once the list catches up; sessionsChanged above pulses when it starts and ends.
+                takingMessage: task => claudeActions?.TakingMessage(task) ?? false,
                 // Whether Open Claude on a task can open anything (task 6a57f59b): the line's Claude icon, its menu and its
                 // thread offer Start Claude on this instead when its session cannot come back (a removed worktree).
                 opensSession: task => claudeActions?.CanOpen(task) ?? true,

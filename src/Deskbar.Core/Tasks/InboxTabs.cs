@@ -325,8 +325,10 @@ public static class InboxTabs
             // A deploy its session already said it cannot check (task 485ba96b) is not waiting for his deploy: a plain
             // question asked after it stays a question.
             : DeployWait.Waits(task.Status, hollow?.Invoke(task) == true && @unchecked?.Invoke(task) != true, task.QuestionOptions.Count, task.AwaitsDeploy) ? InboxMark.WaitsForDeploy
-            // TaskViews.AtWork leaves a waiting task out, so a live session is asked for here directly.
-            : replied?.Invoke(task) == true ? task.Sessions.Any(s => s.IsLive) && (busy?.Invoke(task) ?? true) ? InboxMark.Working : InboxMark.Idle
+            // TaskViews.AtWork leaves a waiting task out, so a live session is asked for here directly. With a busy test its
+            // word decides alone: it counts a session Deskbar is taking his reply to (task 573d3323), which is not live yet
+            // while its cold conversation is compacted first.
+            : replied?.Invoke(task) == true ? (busy is null ? task.Sessions.Any(s => s.IsLive) : busy(task)) ? InboxMark.Working : InboxMark.Idle
             // A question that only asks for a merge (task b99e5596): the merge glyph, not the "?" bubble.
             : AskedPullRequests.AsksMerge(task) ? InboxMark.ReadyToMerge
             : InboxMark.Asks
@@ -352,8 +354,15 @@ public static class InboxTabs
     // as working, as the rest of MarkOf does for a task in progress, would turn every finished line into a spinner.
     // The line keeps its place among the finished tasks (SectionOf reads the List's group, not the mark), so it does not
     // jump between sections at every turn. The page's own copy of this rule is TasksWindow.MarkOfRow.
+    //
+    // NO LIVE SESSION NEEDED (task 573d3323, 2026-11-30, Petre: "working session shows the chip for done, when it should
+    // say working immediately"). He wrote on a finished task whose session had ended; Deskbar compacts a cold conversation
+    // before it resumes it with the message, and for that minute or two no session was live, so the tick stayed. `busy`
+    // says yes only for a live session the list shows working or for one Deskbar is taking a message to
+    // (ClaudeTaskActions.WorkingCount, ClaudeSessions.TakingMessage), so asking for a live session here as well only kept
+    // the second case out.
     static bool DoneAtWork(TaskItem task, Func<TaskItem, bool>? busy) =>
-        busy is not null && task.HasLiveSession && busy(task);
+        busy is not null && busy(task);
 
     /// <summary>
     /// When the state a mark shows began, for the line's time: since it asked (WaitingSince, else Raised), since it was

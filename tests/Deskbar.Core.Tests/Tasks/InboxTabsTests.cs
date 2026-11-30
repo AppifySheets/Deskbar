@@ -372,13 +372,12 @@ public class InboxTabsTests
         Change(b => b.MarkDone(idle, clock));
         var ended = Claudes("Session ended", "s3", live: false);
         Change(b => b.MarkDone(ended, clock));
-        static bool AllBusy(TaskItem _) => true;
         bool BusyOne(TaskItem t) => t.Id == done;
 
         Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(done), Limited, BusyOne));
         Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(idle), Limited, BusyOne));
-        // No live session: nothing can be working, whatever the busy test says.
-        Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(ended), Limited, AllBusy));
+        // No live session and the busy test says no: finished.
+        Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(ended), Limited, BusyOne));
         // No busy test at all: finished, as before.
         Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(done), Limited));
         // Working outranks the ring a change not running yet wears, and the unchecked deploy's mark.
@@ -387,6 +386,24 @@ public class InboxTabsTests
         // The line stays among the finished tasks, so it does not jump section at every turn.
         Assert.Equal(InboxSection.Finished, Inbox(BusyOne).Lines.Single(l => l.Id == done).Section);
         Assert.Equal(InboxMark.Working, Inbox(BusyOne).Lines.Single(l => l.Id == done).Mark);
+    }
+
+    // Task 573d3323 (Petre: "working session shows the chip for done, when it should say working immediately"): he wrote on
+    // a finished task whose session had ended, and while Deskbar compacted the cold conversation and resumed it with his
+    // message, no session was live and the page kept the done tick. The busy test counts a session Deskbar is taking a
+    // message to (ClaudeTaskActions.WorkingCount, ClaudeSessions.TakingMessage), live or not, and its yes is enough.
+    [Fact]
+    public void A_done_task_whose_ended_session_is_taking_a_message_shows_claude_working()
+    {
+        var ended = Claudes("Audit resumed sessions", "s1", live: false);
+        Change(b => b.MarkDone(ended, clock));
+        bool TakingMessage(TaskItem t) => t.Id == ended;
+
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(ended), Limited, TakingMessage));
+        // The line stays among the finished tasks, as for a live session at work.
+        Assert.Equal(InboxSection.Finished, Inbox(TakingMessage).Lines.Single(l => l.Id == ended).Section);
+        // Once the message is taken and the list has its say, the tick comes back.
+        Assert.Equal(InboxMark.Finished, InboxTabs.MarkOf(Task(ended), Limited, _ => false));
     }
 
     [Fact]
