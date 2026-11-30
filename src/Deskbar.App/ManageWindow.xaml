@@ -172,6 +172,16 @@
                             <TextBlock TextWrapping="Wrap" Text="Answer Claude's permission questions in Deskbar"/>
                         </CheckBox>
                         <TextBlock x:Name="ClaudePermissionsNote" TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"/>
+                        <!-- Where an add box's start shows the task (TasksPanelState.StartedTaskStaysInPanel, via
+                             WorkspaceManager.SetStartedTaskInWindow; Deskbar task bf20f870, ManageWindow.StartedTask.cs).
+                             Ticked, the default: the task's own window (task 2d3ccb8d). Unticked: the tasks panel. Last in the
+                             group because it belongs to neither the resume box nor the pace above it; like them it follows
+                             the tasks box, since an add box starts Claude only while sessions keep tasks. -->
+                        <CheckBox x:Name="StartedTaskWindow" Margin="40,6,0,0" Checked="OnStartedTaskWindowToggled" Unchecked="OnStartedTaskWindowToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Open a started task in its own window"/>
+                        </CheckBox>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="When you start Claude from an add box with Enter or the play button. Unticked, the tasks panel shows the task instead."/>
 
                         <!-- SECTION 2: THE BAR. -->
                         <TextBlock Text="The bar" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>

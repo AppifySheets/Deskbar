@@ -480,8 +480,6 @@ public sealed partial class TasksBoard : IDisposable
             OpenTasksInWindows = OpenTasksInWindows,
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
             ClaudeLinesOnBar = ShowClaudeLinesOnBar,
-            // The Inbox's "Window for a started task" checkbox beside it (Deskbar task bf20f870; OpenStartedTaskInWindow).
-            OpenStartedTaskInWindow = OpenStartedTaskInWindow,
             // "Open in window" (task dca4ebeb): the task in a window of its own (OpenWindow).
             OpenWindow = id => OpenWindow(id),
             ShowStats = ShowStats,
@@ -1074,27 +1072,15 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
-    /// The Inbox's "Window for a started task" checkbox in the Filter sheet (Deskbar task bf20f870): ticked, an add box's
-    /// start opens the task's own window (ShowStartedTask); unticked, the tasks panel shows the task instead. Saved at once
-    /// and kept across opens and restarts (AppState.TasksPanel.StartedTaskStaysInPanel, stored as the unticking).
-    /// </summary>
-    public void OpenStartedTaskInWindow(bool on)
-    {
-        // A no-op write when it is already so (SaveTasksPanel compares); the redraw below then still runs, harmlessly.
-        _ = manager.SaveTasksPanel(PanelState with { StartedTaskStaysInPanel = !on });
-        Refresh();
-    }
-
-    /// <summary>
     /// What an add box's start does for the task, once a folder is chosen and before the session starts (Deskbar task
     /// 2d3ccb8d, ClaudeTaskSeams.ShowStartedTask). By default its own window, on top of the desktop in front without the
-    /// keyboard (OpenWindow with activate: false). With "Window for a started task" unticked, no window: the panel comes
-    /// forward on the task (ShowTask, which in the Inbox is the task's page). Whatever the panel's view is, and whatever
-    /// "Open in windows" says: the two boxes are independent, since that one is about a task Petre opens himself.
+    /// keyboard (OpenWindow with activate: false). With Manage's "Open a started task in its own window" unticked, no
+    /// window: the panel comes forward on the task (ShowTask, which in the Inbox is the task's page). Whatever the panel's
+    /// view is, and whatever "Open in windows" says: the two boxes are independent, since that one is about a task Petre opens himself.
     /// </summary>
     public Result ShowStartedTask(Guid id)
     {
-        if (!PanelState.StartedTaskStaysInPanel) return OpenWindow(id, activate: false);
+        if (manager.State.StartedTaskInWindow) return OpenWindow(id, activate: false);
         if (shutDown) return Result.Failure("Deskbar is closing");
         // OpenWindow says an unknown task as a failure; ShowTask would select it and open the panel on nothing.
         if (!tasks.Board.Tasks.Any(t => t.Id == id)) return Result.Failure("that task is no longer on the board");
@@ -2718,12 +2704,6 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     /// </summary>
     public bool ShowsClaudeLinesOnBar { get; init; }
 
-    /// <summary>
-    /// Whether the Inbox's "Window for a started task" checkbox is ticked (Deskbar task bf20f870): an add box's start opens
-    /// the task's own window; unticked, the panel shows the task. Set by the Inbox's half of the board (TasksBoard.WithInbox).
-    /// </summary>
-    public bool StartsInWindow { get; init; } = true;
-
     /// <summary>The manager's open question (task 61e4d143), drawn as the violet line above the list; null for none.</summary>
     public ManagerAsk? ManagerAsks { get; init; }
     /// <summary>
@@ -2918,9 +2898,6 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c): true draws Claude's tasks as lines on the bar, false counts them in its kind buttons. None, no checkbox.</summary>
     public Action<bool>? ClaudeLinesOnBar { get; init; }
-
-    /// <summary>The Inbox's "Window for a started task" checkbox (Deskbar task bf20f870): true opens an add box's started task in its own window, false shows it in the panel. None, no checkbox.</summary>
-    public Action<bool>? OpenStartedTaskInWindow { get; init; }
 
     /// <summary>
     /// "Open in window" (task dca4ebeb): the task in a window of its own (TasksBoard.OpenWindow). None, the item and the

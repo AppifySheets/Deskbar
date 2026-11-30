@@ -841,7 +841,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// thread"). Everything up to the start is Offer's (the refusals, the folder pick list when there are several), but
     /// the session then runs in the background: no terminal is attached to it. The task is shown instead
     /// (<see cref="ClaudeTaskSeams.ShowStartedTask"/>, Deskbar task 2d3ccb8d; see Start): by default in its own window, on top
-    /// but without the keyboard, or in the tasks panel when the Filter sheet's "Window for a started task" is unticked.
+    /// but without the keyboard, or in the tasks panel when Manage's "Open a started task in its own window" is unticked.
     /// A failed start is still told the loud way, as Offer's is, since it needs Petre: nothing runs and nothing else
     /// would say so.
     /// </summary>
@@ -875,7 +875,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // (7b17a573's "don't even take me away from my current thread"). Still no terminal: the window is Deskbar's
             // own page on the task. Here and not in Start, because Start's other background caller, a session line's
             // Clear (ClearSession), is not an add box and opens nothing.
-            // A contributor did not want that window, so the Filter sheet's "Window for a started task" can be unticked;
+            // A contributor did not want that window, so Manage's "Open a started task in its own window" can be unticked (Deskbar task bf20f870);
             // the seam (TasksBoard.ShowStartedTask) then shows the task in the tasks panel instead. It is called either way.
             if (background) seams.ShowStartedTask(task.Id);
             Told(Start(task, folder, background: background, clicked: true));
@@ -1337,7 +1337,7 @@ public sealed record ClaudeTaskSeams(
     /// <summary>
     /// An add box's start is about to go (Deskbar task 2d3ccb8d, ClaudeTaskActions.OfferInBackground, once a folder is
     /// chosen): show the task (the app's TasksBoard.ShowStartedTask). By default its own window, opened on the desktop in
-    /// front without taking the keyboard; with the Filter sheet's "Window for a started task" unticked, the tasks panel on
+    /// front without taking the keyboard; with Manage's "Open a started task in its own window" unticked, the tasks panel on
     /// the task and no window. Called before the start, so it shows whether the start goes, waits or fails. Nothing by default.
     /// </summary>
     public Action<Guid> ShowStartedTask { get; init; } = _ => { };

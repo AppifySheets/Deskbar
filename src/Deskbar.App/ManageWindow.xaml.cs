@@ -392,6 +392,7 @@ public partial class ManageWindow : Window
         ClaudeResume.IsChecked = manager.State.ClaudeResumeInEffect;
         ShowClaudeKeepWarm();
         ShowClaudePermissions();
+        ShowStartedTaskWindow();
     }
 
     // ClaudeSessions reads the setting before every resume, so turning it off drops whatever was waiting its turn.
