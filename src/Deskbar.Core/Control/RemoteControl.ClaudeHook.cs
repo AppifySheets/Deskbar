@@ -106,6 +106,43 @@ public sealed partial class RemoteControl
                     : Quiet,
                 ControlReply.Fail);
 
+    // CLAUDE-MAIL: A COMMENT REACHES A WORKING SESSION AT ITS NEXT STEP (task 7bd78518). The comment waiter (ClaudeWait)
+    // is started by a turn's Stop and hands over ONE message: once it has, the session has no waiter until the turn ends.
+    // Measured on 2026-11-30 (task baf83d68's session 861ec06c): the user's "1a 2a" arrived 1 s after it was posted, mid-turn,
+    // by the waiter of the turn before; the two comments posted 22 s and 78 s later sat in the inbox for 3:25 and 2:29
+    // until the turn ended, and the session wrote four lines in between that could not answer them. The user read that
+    // as the session ignoring him. In a terminal, a message typed while Claude works is handed over at the next step.
+    //
+    // So claude-mail-hook.cmd runs after every tool call (a PostToolUse entry with no matcher, ClaudeHooks) and calls this
+    // only when the session's inbox file exists (CLAUDE_CODE_SESSION_ID, which Claude Code sets in a hook's environment,
+    // names it; measured with a throwaway session, and the check costs about 12 ms a call). This takes the message the way
+    // the waiter does (CommentInbox.Take renames it away first, so the two can never both hand it over) and prints it as
+    // the hook's additionalContext, which Claude Code gives the model right after the tool's result (measured: the text
+    // reached a throwaway session at that point, word for word).
+    //
+    // Left in the inbox, for the waiter or the next turn, when:
+    //   * a SUBAGENT made the tool call (agent_id): its context is not the session's, and the comment would be read by the
+    //     helper and lost to the conversation the user is talking to;
+    //   * the hook is headless, or sessions do not keep tasks: nobody delivers there (ClaudeWait's rule);
+    //   * a keep-warm round touches the session (KeepWarmDesk.Touches): that turn is a ping, not work;
+    //   * only a keep-warm round's own message waits (SessionBriefing.OnlyKeepWarm): it says "reply OK and stop", which
+    //     must never land inside a turn of work. CommentInbox.Deliver already drops it when real mail arrives.
+    // The JSON is written by System.Text.Json, which escapes every character outside ASCII, so the console's code page
+    // cannot garble it on the way through cmd.
+    ControlReply ClaudeMail(IReadOnlyList<string> rest) =>
+        ControlArguments.ParseClaudeHook(rest)
+            .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job))
+            .Match(hook => inbox is { } box && !hook.Headless && hook.AgentId.HasNoValue && manager.State.ClaudeTasksInEffect
+                    && !(taskSessions?.KeepWarm?.Touches(hook.SessionId) ?? false)
+                    && box.Peek(hook.SessionId).Map(text => !SessionBriefing.OnlyKeepWarm(text)).GetValueOrDefault(false)
+                    ? box.Take(hook.SessionId).Match(text => Said(MailContext(hook.Event, text)), () => Quiet)
+                    : Quiet,
+                ControlReply.Fail);
+
+    /// <summary>The hook's JSON answer that adds <paramref name="text"/> to the session's context after the tool's result.</summary>
+    internal static string MailContext(string hookEvent, string text) =>
+        System.Text.Json.JsonSerializer.Serialize(new { hookSpecificOutput = new { hookEventName = hookEvent, additionalContext = text.Trim() } });
+
     ControlReply Answer(ClaudeHookEvent hook, string? from) => hook.Event switch
     {
         // The reply of `attention` is JSON for a person running it by hand; a hook's session must not read it.

@@ -76,8 +76,12 @@ static class ClaudeHooks
     // `permissionCommand` runs claude-permission-hook.cmd: Deskbar's entry on PermissionRequest (Allow / Deny from a task's
     // page; PermissionEntry), on the same terms as the task events and only while its own setting is on. Null puts the
     // plain task-script entry there instead, which only notes what a permission dialog is about (task b310a649).
+    //
+    // `mailCommand` runs claude-mail-hook.cmd: one more PostToolUse entry, with NO matcher, so it runs after every tool call
+    // and hands a working session a comment that arrived while it works (task 7bd78518, ClaudeSkill.MailScript). On the
+    // task events' terms. Null leaves it out (the tests that predate it).
     internal static bool Sync(bool on, bool tasks, string settingsPath, string askCommand, string taskCommand, string? imagesRule = null,
-        string? waitCommand = null, string? permissionCommand = null)
+        string? waitCommand = null, string? permissionCommand = null, string? mailCommand = null)
     {
         JsonObject root;
         string? original = null;
@@ -106,7 +110,7 @@ static class ClaudeHooks
             return false;
         }
 
-        var (hooksChanged, hooksComplete) = Apply(root, Wanted(on, tasks, askCommand, taskCommand, waitCommand, permissionCommand));
+        var (hooksChanged, hooksComplete) = Apply(root, Wanted(on, tasks, askCommand, taskCommand, waitCommand, permissionCommand, mailCommand));
         var (ruleChanged, ruleComplete) = imagesRule is null ? (false, true) : ApplyRule(root, on && tasks, imagesRule);
         var (changed, complete) = (hooksChanged || ruleChanged, hooksComplete && ruleComplete);
         if (!changed) return complete;
@@ -126,13 +130,16 @@ static class ClaudeHooks
     // Every event Deskbar may hold an entry on, and the entries it should hold there now, in order (none: take ours out).
     // Stop holds two while the task events are on: the ask entry, then the comment waiter (see Sync).
     static IReadOnlyList<(string Name, IReadOnlyList<JsonObject> Entries)> Wanted(bool on, bool tasks, string askCommand, string taskCommand, string? waitCommand,
-        string? permissionCommand) =>
+        string? permissionCommand, string? mailCommand) =>
     [
         ("Notification", on ? [Entry(askCommand)] : []),
         ("Stop", on ? [Entry(askCommand), .. tasks && waitCommand is not null ? [WaitEntry(waitCommand)] : Array.Empty<JsonObject>()] : []),
         .. TaskEvents.Select(name => (name, (IReadOnlyList<JsonObject>)(on && tasks ? [Entry(taskCommand)] : []))),
         ("PreToolUse", on && tasks ? [DialogEntry(taskCommand)] : []),
-        ("PostToolUse", on && tasks ? [.. PullRequestTools.Select(tool => ToolEntry(tool, taskCommand)), DialogEntry(taskCommand)] : []),
+        // The mail entry last (task 7bd78518): it is the only one that prints for the session, and the order does not change
+        // what each entry does.
+        ("PostToolUse", on && tasks ? [.. PullRequestTools.Select(tool => ToolEntry(tool, taskCommand)), DialogEntry(taskCommand),
+            .. mailCommand is not null ? [Entry(mailCommand)] : Array.Empty<JsonObject>()] : []),
         // PermissionRequest: the card's entry while the card is on (its verb notes the dialog's detail too), otherwise a
         // plain task-script entry that only notes it. Elicitation: an MCP server asking for input, noted the same way.
         // Both feed the question a dialog's Notification puts on its task (task b310a649, Core's SessionPrompt); both
@@ -318,7 +325,8 @@ static class ClaudeHooks
         && (command.Contains(ClaudeSkill.HookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.TaskHookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.WaitHookScriptName, StringComparison.OrdinalIgnoreCase)
-            || command.Contains(ClaudeSkill.PermissionHookScriptName, StringComparison.OrdinalIgnoreCase))
+            || command.Contains(ClaudeSkill.PermissionHookScriptName, StringComparison.OrdinalIgnoreCase)
+            || command.Contains(ClaudeSkill.MailHookScriptName, StringComparison.OrdinalIgnoreCase))
         && command.Contains("Deskbar", StringComparison.OrdinalIgnoreCase);
 
     // The command of an entry that holds exactly one command hook, which is the shape Deskbar writes; anything else is

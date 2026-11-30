@@ -776,10 +776,16 @@ public static class SessionBriefing
         // NEVER "IN THE TERMINAL" (task 28fd8550): sessions copied the dialog question's old lead into their asks ("Pick in
         // the session's terminal: ..."), sending Petre to a terminal for a question the task's page answers. The ask line says
         // where the answer goes, so the session has no reason to name a place.
+        // AN ASK ENDS THE TURN (task 7bd78518). On 2026-11-30 a session asked a two-part design question, wrote "I am
+        // building the rest meanwhile" and went on coding for five minutes; Petre asked twice "why did you continue without
+        // my approval, what did you choose?". Nothing in the briefing said to stop, so the line says it: the session ends
+        // its turn and builds nothing the answer decides. The room under the 10,000 characters came from the same line:
+        // "the task waits on them at the top, where they answer it" became "they answer it on the task", and "what they
+        // must open" became "what to open".
         // ONE ORDER FOR DONE (task 59d0aac1). The ask's follow-up used to end "(the pull request is merged), run task
         // answered, then task done", a third place saying merged means done. It now stops at `answered`: what comes after
         // a merge is the one ordered rule below, and a deploy a person has to make is named here as an ask like a merge.
-        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request to merge, something to try live before it merges, a decision): what they must do in the first words, with what they must open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); the task waits on them at the top, where they answer it, never in your terminal. Once they have done it, run {Shim} task answered --session {sessionId})",
+        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request to merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer it on the task, never in your terminal. Then end your turn: build nothing it decides. Once they have done it, run {Shim} task answered --session {sessionId})",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
