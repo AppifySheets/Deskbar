@@ -406,7 +406,7 @@ public partial class FloatingBarTaskListTests
         Assert.Equal("5h 0% · resets 16:10 | week 7%", t.Bar.InboxUsageWords);
     });
 
-    // The session cap on the usage line (task c7e0f4d4, option A of its mockup): "sessions 3/8" between the five-hour words
+    // The session cap on the usage line (task c7e0f4d4, option A of its mockup): "3/8" (once "sessions 3/8") between the five-hour words
     // and the week once the App hands in a count, even with no usage reading; minus and plus set the cap one apart through
     // SetSessionCap and the line shows the new number at once; minus is greyed at 1 and a click on it then sets nothing.
     [Fact]
@@ -427,13 +427,13 @@ public partial class FloatingBarTaskListTests
         // A count arrives (the first session list read): the stepper shows, with no usage reading beside it.
         slots = new ClaudeSlots(3, 8);
         t.Bar.RepaintSessionCap();
-        Assert.Equal("sessions 3/8", t.Bar.InboxSessionCapWords);
+        Assert.Equal("3/8", t.Bar.InboxSessionCapWords);
 
         t.Bar.ClickSessionCapStep(-1);
-        Assert.Equal("sessions 3/7", t.Bar.InboxSessionCapWords);
+        Assert.Equal("3/7", t.Bar.InboxSessionCapWords);
         t.Bar.ClickSessionCapStep(+1);
         t.Bar.ClickSessionCapStep(+1);
-        Assert.Equal("sessions 3/9", t.Bar.InboxSessionCapWords);
+        Assert.Equal("3/9", t.Bar.InboxSessionCapWords);
         Assert.Equal([7, 8, 9], set);
 
         // At a cap of 1 minus is greyed, and a click on it sets nothing.
@@ -442,7 +442,7 @@ public partial class FloatingBarTaskListTests
         Assert.False(t.Bar.SessionCapDownUsable);
         t.Bar.ClickSessionCapStep(-1);
         Assert.Equal([7, 8, 9], set);
-        Assert.Equal("sessions 0/1", t.Bar.InboxSessionCapWords);
+        Assert.Equal("0/1", t.Bar.InboxSessionCapWords);
 
         // The old look has no foot, so no stepper.
         InboxLook(t, on: false);
