@@ -411,6 +411,29 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().Adopted);
     }
 
+    // TaskItem.AnsweredInReply survives a restart (RepliedTasks.LastWordIsYours reads it where the turn maps are empty). A
+    // task without it writes no field, and a file written before it existed, or one with a wrong-typed value, reads as none.
+    [Fact]
+    public void AnsweredInReply_round_trips_and_a_file_without_it_reads_as_none()
+    {
+        var store = new JsonTaskStore(dir);
+        var answered = T0.AddMinutes(9);
+        var board = Sample();
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { AnsweredInReply = answered } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.Equal([Maybe<DateTimeOffset>.None, answered, Maybe<DateTimeOffset>.None], loaded.Tasks.Select(t => t.AnsweredInReply));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"answeredInReply\""));
+
+        File.WriteAllText(TasksPath, Version2(status: "\"Backlog\""));
+        Assert.True(new JsonTaskStore(dir).Load().Value.Tasks.Single().AnsweredInReply.HasNoValue);
+
+        File.WriteAllText(TasksPath, Version2(status: "\"Backlog\"").Replace("\"workspaceId\": null,", "\"workspaceId\": null, \"answeredInReply\": \"soon\","));
+        Assert.True(new JsonTaskStore(dir).Load().Value.Tasks.Single().AnsweredInReply.HasNoValue);
+    }
+
     // Ruling 19: a session /clear replaced keeps the mark across a restart, so the keeper still leaves it alone after a
     // reboot. A session without it writes no field, and a file written before it existed reads as not replaced.
     [Fact]

@@ -617,6 +617,54 @@ public sealed class TaskServiceTests
         Assert.Equal(0, store.Saves);
     }
 
+    // A session's answer in its reply is stored on the task it answers (TaskItem.AnsweredInReply, read by
+    // RepliedTasks.LastWordIsYours), so a Deskbar restart does not forget it. Only a turn that began after the ask counts.
+    [Fact]
+    public void A_turn_that_began_after_the_ask_stores_its_end_on_the_waiting_task()
+    {
+        var s = NewService();
+        var task = s.Create("Pick a colour", ws, Session("s1", clock)).Value;
+        s.TurnStarted("s1");
+        clock = clock.AddSeconds(30);
+        s.Ask(task.Id, "Blue or green?");
+        clock = clock.AddSeconds(5);
+        // The turn that asked ends: it began before the ask, so it answers nothing.
+        var saves = store.Saves;
+        s.TurnEnded("s1");
+        Assert.True(s.Board.Tasks.Single().AnsweredInReply.HasNoValue);
+        Assert.Equal(saves, store.Saves);
+
+        // His reply starts a turn and the session answers in its reply: the end of that turn is stored and saved.
+        clock = clock.AddSeconds(20);
+        s.TurnStarted("s1");
+        clock = clock.AddSeconds(7);
+        s.TurnEnded("s1");
+
+        Assert.Equal(clock, s.Board.Tasks.Single().AnsweredInReply.GetValueOrDefault());
+        Assert.Equal(TaskStatus.WaitingOnYou, s.Board.Tasks.Single().Status);
+        Assert.Equal(saves + 1, store.Saves);
+        Assert.Equal(clock, store.Stored.Tasks.Single().AnsweredInReply.GetValueOrDefault());
+    }
+
+    [Fact]
+    public void A_turn_in_a_task_that_does_not_wait_stores_nothing()
+    {
+        var s = NewService();
+        var working = s.Create("Pick a colour", ws, Session("s1", clock)).Value;
+        var saves = store.Saves;
+        clock = clock.AddSeconds(5);
+        s.TurnStarted("s1");
+        clock = clock.AddSeconds(7);
+        s.TurnEnded("s1");
+        // A session that is on no task either.
+        s.TurnStarted("nobody");
+        s.TurnEnded("nobody");
+
+        Assert.Equal(TaskStatus.InProgress, s.Board.Tasks.Single(t => t.Id == working.Id).Status);
+        Assert.True(s.Board.Tasks.Single().AnsweredInReply.HasNoValue);
+        Assert.Equal(saves, store.Saves);
+    }
+
     sealed class FakeTaskStore : ITaskStore
     {
         public TaskBoard Stored { get; set; } = TaskBoard.Empty;

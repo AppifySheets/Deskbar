@@ -1212,6 +1212,28 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? this
             : replied.Aggregate(this, (board, t) => board.Replaced(board.RepliedDown(t) with { UpdatedAt = now }));
 
+    /// <summary>
+    /// A session's turn ended (TaskService.TurnEnded): every open task waiting on him with a question and that session among
+    /// its sessions stores <paramref name="at"/> as TaskItem.AnsweredInReply, if the turn began after the question was asked
+    /// (<paramref name="turnStarted"/> after RepliedTasks.AskedAt). The turn that asked is not an answer, so it stores
+    /// nothing. Only that field changes (no status, no place: the question keeps standing), and it returns this same board
+    /// when no task qualifies, so the caller saves nothing for the turns of sessions whose task does not wait.
+    /// </summary>
+    // UpdatedAt stays as it was: a turn ending is not a change to the task, and the keeper's queue orders by UpdatedAt
+    // (SessionKeeper), so a session that wakes every few minutes to watch its pull request must not move its task there.
+    // Why it is stored: LastWordIsYours reads the session's turns from TaskService's memory, which a Deskbar restart empties,
+    // and a session's answer in its reply leaves no comment. Without this a question the session had already answered drew
+    // as "Claude is idle" after the restart, though the answer was his to read (seen 2026-11-30).
+    public TaskBoard AnsweredInReply(string sessionId, DateTimeOffset turnStarted, DateTimeOffset at) =>
+        Tasks.Any(t => AnswersIn(t, sessionId, turnStarted))
+            ? new TaskBoard(Tasks.Select(t => AnswersIn(t, sessionId, turnStarted) ? t with { AnsweredInReply = at } : t).ToArray())
+            : this;
+
+    static bool AnswersIn(TaskItem task, string sessionId, DateTimeOffset turnStarted) =>
+        task is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
+        && task.Sessions.Any(s => s.Id == sessionId)
+        && turnStarted > RepliedTasks.AskedAt(task);
+
     // --- Petre's own words on a task (Ruling 58) ---------------------------------------------------------
 
     /// <summary>

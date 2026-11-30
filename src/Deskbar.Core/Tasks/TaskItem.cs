@@ -294,6 +294,15 @@ public sealed record TaskItem(
     public bool HandBackAsked { get; init; }
 
     /// <summary>
+    /// When a session of this task last ended a turn that began after the open question was asked, or none: the session's
+    /// answer in its reply, which leaves no comment (RepliedTasks.LastWordIsYours, "THE SESSION'S WORD"; set by
+    /// TaskBoard.AnsweredInReply when TaskService hears the turn end). Stored so a Deskbar restart does not forget it: the
+    /// turn maps it is read from are memory only. Nothing clears it, as nothing needs to: a new ask moves the question's
+    /// time (RepliedTasks.AskedAt) past it, and his next comment is later than it. A stored optional field, read tolerantly.
+    /// </summary>
+    public Maybe<DateTimeOffset> AnsweredInReply { get; init; }
+
+    /// <summary>
     /// The question Deskbar set aside because Claude is working on the task again after Petre's reply (RepliedTasks,
     /// task 8bd18246), or none. While it is set the task is In progress and Claude's, so it is off the "Waiting on you"
     /// block; the session is asked at the end of its turn whether the question still holds (the Stop hook's

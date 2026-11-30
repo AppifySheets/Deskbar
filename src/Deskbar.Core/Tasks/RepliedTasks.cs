@@ -109,7 +109,11 @@ public static class RepliedTasks
     // the task under "Your reply" while the answer waits for him (review finding). Only a turn STARTED after the ask
     // counts: the turn that asked goes on for a moment after the ask, and its end is not an answer to a reply that came
     // in meanwhile. A turn still running (it started after its last end) is Claude at work, so his reply stays the last
-    // word. Both maps are TaskService's, in memory only; after a Deskbar restart they are empty and comments decide alone.
+    // word. Both maps are TaskService's, in memory only, so the end of such a turn is also stored on the task
+    // (TaskItem.AnsweredInReply, written by TaskBoard.AnsweredInReply when the turn ends) and read here as one more word of
+    // the session's: after a Deskbar restart the maps are empty but the stored time is not, so an answer given before the
+    // restart still counts (seen 2026-11-30: a question answered in the reply drew as "Claude is idle" after a restart).
+    // Nothing clears it: a new ask moves the question's time (AskedAt) past it, and his next comment is later than it.
     /// <param name="turnsStarted">When each session's turn last started (TaskService.TurnsStarted); none: comments only.</param>
     /// <param name="turnsEnded">When each session's turn last ended (TaskService.TurnsEnded); none: comments only.</param>
     public static bool LastWordIsYours(TaskItem task, IReadOnlyDictionary<string, DateTimeOffset> prompted,
@@ -131,7 +135,11 @@ public static class RepliedTasks
             && started > since && ended >= started
                 ? ended
                 : DateTimeOffset.MinValue);
-        var sessions = task.Comments.Where(c => c.BySession).Select(c => c.At).Concat(turns)
+        // The stored end of such a turn counts when it is after the ask (it was stored for this question or an older one).
+        var stored = task.AnsweredInReply.HasValue && task.AnsweredInReply.Value > since
+            ? task.AnsweredInReply.Value
+            : DateTimeOffset.MinValue;
+        var sessions = task.Comments.Where(c => c.BySession).Select(c => c.At).Concat(turns).Append(stored)
             .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         // A tie goes to him: a session's word must come after his to answer it.
         return yours > since && yours >= sessions;
