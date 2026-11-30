@@ -594,7 +594,7 @@ sealed class CommentWaker : IDisposable
 
     // The thread's line for a message held because he held its task (task baf83d68), from its What.
     internal static string HeldByYouLine(string what) =>
-        $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the task is held by you, and it goes once you start it again or comment.";
+        $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the task is held by you, and it goes once you Start it anyway or comment.";
 
     // The thread's line for a message held for a slot, from its What ("the manager's comment").
     internal static string HeldLine(string what) =>

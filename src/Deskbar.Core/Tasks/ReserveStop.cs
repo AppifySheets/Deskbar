@@ -100,8 +100,31 @@ public static class ReserveStop
     /// its cache warm, and Deskbar's own messages for it wait (CommentWaker). Unlike Line it is never followed by a
     /// carry-on: it ends only when Petre (or the manager on his word) starts it again with `task start --anyway` or Start
     /// anyway, or he comments on it, and the session working again takes the line back (ClearLine). A record like Line.
+    ///
+    /// IT NAMES WHAT REALLY LIFTS IT (task 80d999cf). It used to read "Held by you: start it again to carry on", and on
+    /// 2026-11-30 the manager did just that: a plain `task start` on two held tasks, which a hold refuses (it is not
+    /// Petre's click), so nothing moved. The line now names Start anyway and a comment, the two things that do.
+    /// Compare with IsHeld, never with ==: a task held before this change still carries the old words (LegacyHeldLine).
     /// </summary>
-    public const string HeldLine = "Held by you: start it again to carry on";
+    public const string HeldLine = "Held by you: Start anyway or a comment carries on";
+
+    /// <summary>
+    /// HeldLine's words before task 80d999cf. Stored in tasks.json on any task held before then, so it still means held:
+    /// otherwise such a task would silently stop being held when the new build starts.
+    /// </summary>
+    public const string LegacyHeldLine = "Held by you: start it again to carry on";
+
+    /// <summary>Whether a status line is Petre's hold (HeldLine, or its words before task 80d999cf).</summary>
+    public static bool IsHeld(string statusLine) => statusLine is HeldLine or LegacyHeldLine;
+
+    /// <summary>
+    /// Why a start nobody clicked for (the pipe's plain `task start`, a recurring run, a subtask's session) does not go on a
+    /// task Petre held, with the way past it. Said at once by `task start` (RemoteControl.TaskStart, task 80d999cf), so
+    /// its caller hears it and the exit code is not 0, and by ClaudeSessions.Start for the other capped starts.
+    /// </summary>
+    public static string HeldStartRefusal(Guid taskId) =>
+        $"The task is held by you, so a plain start does not go. Start it with `task start {taskId.ToString()[..8]} --anyway` "
+        + "(Start anyway on its menu), or comment on it.";
 
     /// <summary>What a stopped session is told once the reserve is over (a watch nudge, WakeReason.ReserveResume).</summary>
     public const string CarryOnMessage =
@@ -166,7 +189,7 @@ public static class ReserveStop
         var stopped = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
         // Held by Petre's own hand (HeldLine): never carried on below, only cleared once the session works again.
-        var held = c.StatusLine == HeldLine;
+        var held = IsHeld(c.StatusLine);
         var own = c.OwnWakeAt.Map(at => at >= ownSince).GetValueOrDefault(false);
         // Working in the reserve without a wake of Petre's made inside it: stopped (again, if something woke it after a stop).
         if (inReserve && c.Background && c.InTurn && !own) return new ReserveStep.Stop(c.TaskId, c.SessionId);

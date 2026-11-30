@@ -279,7 +279,7 @@ public class UsagePaceTests
     {
         var pace = UsagePace.Target(Input(Read(20), Reckoned(null, 5)));
 
-        Assert.Equal("usage pace 3 of 5", UsagePace.QueuedReason(pace, Maybe.From(Reset), Zone));
+        Assert.Equal("usage pace allows 3 sessions now, 5 at most", UsagePace.QueuedReason(pace, Maybe.From(Reset), Zone));
     }
 
     [Fact]

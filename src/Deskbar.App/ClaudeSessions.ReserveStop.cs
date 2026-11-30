@@ -120,7 +120,7 @@ public sealed partial class ClaudeSessions
                 tasks.Board.Tasks.TryFirst(task => task.Id == clear.TaskId)
                     .Where(task => task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
                         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
-                        || task.StatusLine == ReserveStop.HeldLine)
+                        || ReserveStop.IsHeld(task.StatusLine))
                     .Tap(task => tasks.SetStatusLine(task.Id, "")
                         .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
                 break;
@@ -217,10 +217,10 @@ public sealed partial class ClaudeSessions
     static bool ReserveMarked(TaskItem task) =>
         task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
-        || task.StatusLine == ReserveStop.HeldLine;
+        || ReserveStop.IsHeld(task.StatusLine);
 
     /// <summary>Whether Petre held the task by hand (ReserveStop.HeldLine): Deskbar's own messages for it wait (CommentWaker).</summary>
-    public bool HeldByYou(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && task.IsOpen && task.StatusLine == ReserveStop.HeldLine);
+    public bool HeldByYou(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && task.IsOpen && ReserveStop.IsHeld(task.StatusLine));
 
     /// <summary>
     /// The latest sessions of open tasks stopped at the reserve and not working since: keep-warm counts them as held work,
