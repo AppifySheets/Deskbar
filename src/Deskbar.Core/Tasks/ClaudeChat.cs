@@ -333,8 +333,14 @@ public static class ClaudeChat
             var isError = ClaudeTranscript.IsTrue(root, "isApiErrorMessage");
             // "<synthetic>" is the model name Claude Code gives text it made up itself ("No response requested.").
             // An API error uses it too, and that one is worth showing: it says why the session stopped.
-            if (!isError && Str(message, "model") == "<synthetic>") return;
             var at = ClaudeTranscript.TimestampOf(root);
+            // Claude Code writes such a line IN PLACE of a reply (measured 2026-11-30: "You've hit your 5-hour limit",
+            // "No response requested."), so the turn is over even though the line itself is not drawn.
+            if (!isError && Str(message, "model") == "<synthetic>")
+            {
+                lane.EndTurn(at);
+                return;
+            }
             var messageId = Str(message, "id");
             if (!message.TryGetProperty("content", out var content)) return;
             if (content.ValueKind == JsonValueKind.String)
@@ -373,7 +379,7 @@ public static class ClaudeChat
             if (message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
                 && usage.TryGetProperty("output_tokens", out var output) && output.ValueKind == JsonValueKind.Number && output.TryGetInt64(out var tokens))
                 lane.Spent(messageId, tokens);
-            if (isError || Str(message, "stop_reason") is "end_turn" or "stop_sequence" or "refusal") lane.EndTurn();
+            if (isError || Str(message, "stop_reason") is "end_turn" or "stop_sequence" or "refusal") lane.EndTurn(at);
         }
 
         static void AddUser(Lane lane, JsonElement root)
@@ -424,12 +430,18 @@ public static class ClaudeChat
             if ((!meta && !OnlyToolResults(content)) || IsPeer(origin) || (meta && PromptText(content)?.Contains("Stop hook", StringComparison.Ordinal) == true))
             {
                 lane.EndRound();
-                // The same lines start a turn (task e89c5fa8), except two that are not work for Claude: an Esc, which ENDS
-                // the turn, and a slash command's own lines (/compact, /model ...), which no reply follows.
+                // The same lines start a turn (task e89c5fa8), except those that are not work for Claude: an Esc, which
+                // ENDS the turn; a slash command's own lines (/compact, /model ...) and a compaction's summary, which no
+                // reply follows when the owner compacts by hand; and an isMeta line that only MENTIONS a Stop hook (a
+                // skill's text, a system reminder), since a real nudge always opens with "Stop hook feedback:" (measured
+                // 2026-11-30 on this machine's transcripts).
                 var words = PromptText(content)?.TrimStart() ?? "";
-                if (words.StartsWith("[Request interrupted by user", StringComparison.Ordinal)) lane.EndTurn();
-                else if (!ClaudeTranscript.LocalCommandPrefixes.Any(p => words.StartsWith(p, StringComparison.Ordinal)))
-                    lane.StartTurn(ClaudeTranscript.TimestampOf(root));
+                var at = ClaudeTranscript.TimestampOf(root);
+                if (words.StartsWith("[Request interrupted by user", StringComparison.Ordinal)) lane.EndTurn(at);
+                else if (!ClaudeTranscript.IsTrue(root, "isCompactSummary")
+                         && !ClaudeTranscript.LocalCommandPrefixes.Any(p => words.StartsWith(p, StringComparison.Ordinal))
+                         && (!meta || IsPeer(origin) || words.StartsWith("Stop hook feedback:", StringComparison.Ordinal)))
+                    lane.StartTurn(at);
             }
             // Another session's message is written isMeta (see the file's comment), so it is taken before that rule.
             if (IsPeer(origin))
@@ -725,9 +737,22 @@ public static class ClaudeChat
             since = at;
             spent.Clear();
             spentUnnamed = 0;
+            // A list Claude finished in an earlier turn is not this turn's plan: the terminal stops drawing a list once
+            // every item is done, so the page drops it here rather than showing "4 of 4 done" through every later turn.
+            if (plan.Count > 0 && plan.All(p => p.State == PlanState.Done))
+            {
+                plan.Clear();
+                planCreating.Clear();
+            }
         }
 
-        public void EndTurn() => working = false;
+        // An end line written BEFORE the turn began is a copy of an old one (Claude Code re-appends earlier lines, see the
+        // file's comment on lines written twice): it ends the turn it came from, which is long over, not this one.
+        public void EndTurn(Maybe<DateTimeOffset> at)
+        {
+            if (at.HasValue && since.HasValue && at.Value < since.Value) return;
+            working = false;
+        }
 
         public void Spent(string? messageId, long tokens)
         {
@@ -763,7 +788,10 @@ public static class ClaudeChat
                         .Take(MaxPlan)
                         .Select(t => new PlanEntry(null, Str(t, "content")!, StateOf(Str(t, "status")))));
                     break;
-                case "TaskCreate" when Str(input, "subject") is { Length: > 0 } subject && plan.Count < MaxPlan:
+                // A full list makes room by dropping what is done, so a long session's items keep following Claude's
+                // list instead of stopping at MaxPlan for good.
+                case "TaskCreate" when Str(input, "subject") is { Length: > 0 } subject
+                                       && (plan.Count < MaxPlan || plan.RemoveAll(p => p.State == PlanState.Done) > 0):
                     var entry = new PlanEntry(null, subject, PlanState.Pending);
                     plan.Add(entry);
                     planCreating[toolUseId] = entry;

@@ -197,7 +197,61 @@ public class ClaudeChatProgressTests
         Assert.False(ProgressOf(Human("Go"), error).Working);
     }
 
+    // The review of task e89c5fa8: a compaction by hand writes its summary as a user line, and no reply follows it.
+    [Fact]
+    public void A_compaction_summary_starts_no_turn()
+    {
+        const string summary = """{"type":"user","uuid":"s1","isCompactSummary":true,"timestamp":"2026-01-02T03:05:00Z","message":{"role":"user","content":"This session is being continued from a previous conversation."}}""";
+        Assert.False(ProgressOf(Human("Go"), Said("Done", "end_turn"), summary).Working);
+    }
+
+    // Claude Code's own lines written in place of a reply: a limit reached, "No response requested."
+    [Fact]
+    public void A_synthetic_line_ends_the_turn()
+    {
+        const string limit = """{"type":"assistant","uuid":"l1","timestamp":"2026-01-02T03:04:06Z","message":{"id":"m9","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"You've hit your limit"}]}}""";
+        Assert.False(ProgressOf(Human("Go"), limit).Working);
+    }
+
+    // An old end line written again later carries its old time: it must not end the turn under way.
+    [Fact]
+    public void A_copy_of_an_earlier_end_line_leaves_the_turn_alone() =>
+        Assert.True(ProgressOf(Human("Go", "2026-01-02T03:10:00Z"), Said("Old reply", "end_turn")).Working);
+
+    [Fact]
+    public void Only_a_stop_hooks_own_feedback_starts_a_turn()
+    {
+        static string Meta(string text) =>
+            $$$"""{"type":"user","uuid":{{{J("m-" + text)}}},"isMeta":true,"timestamp":"2026-01-02T03:05:00Z","message":{"role":"user","content":{{{J(text)}}}}}""";
+
+        Assert.True(ProgressOf(Human("Go"), Said("Done", "end_turn"), Meta("Stop hook feedback:\nCarry on")).Working);
+        Assert.False(ProgressOf(Human("Go"), Said("Done", "end_turn"), Meta("# A skill\nIt explains what a Stop hook does.")).Working);
+    }
+
     // ---- the to-do list ----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_list_finished_in_an_earlier_turn_is_gone_when_the_next_turn_starts()
+    {
+        var todos = Input(new { todos = new[] { new { content = "Read", status = "completed", activeForm = "Reading" } } });
+        var progress = ProgressOf(Human("Go"), Tool("t1", "TodoWrite", todos), Said("Done", "end_turn"), Human("A quick question", "2026-01-02T03:05:00Z"));
+
+        Assert.True(progress.Working);
+        Assert.Empty(progress.Plan);
+    }
+
+    [Fact]
+    public void A_full_list_makes_room_by_dropping_what_is_done()
+    {
+        var lines = Enumerable.Range(1, 50).SelectMany(i => new[]
+        {
+            Tool($"c{i}", "TaskCreate", Input(new { subject = $"Item {i}" })),
+            Result($"c{i}", $$$"""{"task":{"id":"{{{i}}}"}}"""),
+            Tool($"u{i}", "TaskUpdate", Input(new { taskId = $"{i}", status = "completed" })),
+        }).Append(Tool("c51", "TaskCreate", Input(new { subject = "Item 51" }))).ToArray();
+
+        Assert.Equal([new PlanItem("Item 51", PlanState.Pending)], ProgressOf(lines).Plan);
+    }
 
     [Fact]
     public void TodoWrite_replaces_the_whole_list()
