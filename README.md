@@ -926,7 +926,7 @@ Deskbar paces its own work to that meter. **Pace sessions to the usage limit**, 
 (on by default, `deskbar.cmd usage-pace on|off`), works out how many sessions the five-hour window can afford to keep
 busy until it resets, and lets Deskbar's own resumes, starts and messages go only that many at a time, never more
 than the max sessions box allows. Early in a window that is a few at a time, near its end more. The usage line then
-reads `5h 44% · resets 16:10 · pace 3 of 5 · 4 wait`, and its tooltip says why and, when the window is being spent
+reads `5h 44% · 4h33m · pace 3 of 5 · 4 wait`, and its tooltip says why and, when the window is being spent
 too fast, when it would run out. A task waiting for that says "Waits to start: usage pace" or "Waits to resume: usage
 pace". The last 15% of the five-hour window and 10% of the week are kept for you: once Deskbar's own work reaches
 them it stops, and the manager is not woken for events either. Set them beside the pace box, or with
