@@ -556,9 +556,9 @@ it opens or grows is moved out from under it, keeping its size where there is ro
 there is not. Click the same button, or the x in the panel's toolbar, to close
 it. Drag its inner edge to change the width (460 to start, 360 at the least, half the screen at the most);
 Deskbar remembers the width and whether the panel was open. A search box (Ctrl+F; Esc or its x clears it) finds
-tasks by every word you type, in titles, status lines and questions. Type a task's id, or a pull request's
-number (`523`, `#523`, `PR 523`, `Deskbar #523` or its link), and it finds that task in every section, closed
-ones included. A Claude session's `gh pr create` puts the new pull request on its task by itself, and the task
+tasks by every word you type, in titles, status lines, questions, descriptions and comments. Type a task's id, or a
+pull request's number (`523`, `#523`, `PR 523`, `Deskbar #523` or its link), and it finds that task in every
+section, closed ones included, along with the tasks the filters show whose text has it. A Claude session's `gh pr create` puts the new pull request on its task by itself, and the task
 window lists them under "Pull requests". Tasks with a live Claude session sit in their
 own "Claude working" group right under "Waiting on you": the ones whose session is working right now first, then
 the idle ones, dimmer, under a dashed "idle" line. The "Claude | working | idle" switch next to the status chips

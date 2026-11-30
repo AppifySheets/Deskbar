@@ -4,7 +4,8 @@ namespace Deskbar.Core.Tasks;
 
 // The tasks panel's search box, decided here so the panel only draws it (spec
 // docs/superpowers/specs/2026-11-23-tasks-panel-design.md). Case-insensitive, and every typed word must match, anywhere
-// in the title, the status line or the question: "store tier" finds "Store submission" asking "Which price tier?".
+// in the title, the status line, the question, the description or a comment: "store tier" finds "Store submission"
+// asking "Which price tier?" (the last two since task 0870c5d3, see "The words are looked for in the text too" below).
 // Not persisted: a fresh open starts with None, like every other filter. A value record, so the panel's redraw
 // signature can compare two searches by their text.
 //
@@ -22,6 +23,22 @@ namespace Deskbar.Core.Tasks;
 // has it (TaskPullRequests.Of: the ones its sessions opened, and the ones its texts link) the same way an id does: as a
 // lookup, in every section and past every filter. Digits can be both an id prefix and a pull request number ("1234"),
 // and then Found holds the tasks of either. When no task has it, it is an ordinary word search again.
+//
+// A LOOKUP KEEPS THE WORD MATCHES (task 0870c5d3, Petre searched "85" and got one task: "are there no more tasks that have
+// 85 in the name?"). "85" read as pull request 85, one closed task linked a #85 in another repository, so Found turned the
+// search into a lookup of that one task and the word search was dropped: "Past 85% running sessions ..." and the rest
+// never showed. A lookup now also holds every task the words admit, so a number finds the task with that pull request
+// or id AND every task that says it. Only the id and pull request hits go past the panel's filters; the word matches stay
+// under them (Found's `shown`), as in any word search. Taken from the whole board they swamped the list: typing "85"
+// passes through "8", pull request 8 on the real board, and every closed task with an 8 anywhere in its thread came up
+// (review of this change, 394 of 772 tasks). Text that names no pull request and starts no task's id is still the
+// ordinary word search under the panel's filters.
+//
+// THE WORDS ARE LOOKED FOR IN THE TEXT TOO (same task: "or even in the text?"): the description and every comment, besides
+// the title, the status line and the question. The image lines of the description and comments are left out first
+// (TaskImages.Split), because their paths carry the task id and a timestamp, so "85" or "2026" would match every task
+// with a picture. A cheap Contains on the raw text comes first, and the image lines are only taken out when it hits, so
+// a search does not run a regex over every comment of every task on each redraw.
 public sealed record TaskSearch(string Text)
 {
     public static readonly TaskSearch None = new("");
@@ -39,14 +56,29 @@ public sealed record TaskSearch(string Text)
     public bool IsBlank => words.Length == 0;
 
     /// <summary>
-    /// Whether every typed word occurs, ignoring case, in the task's title, status line or question, or the text is the
-    /// start of the task's id (see "Search by id" above).
+    /// Whether every typed word occurs, ignoring case, in the task's title, status line, question, description or one
+    /// of its comments (each word may be in a different one), or the text is the start of the task's id or names one of
+    /// its pull requests (see "Search by id" and "The words are looked for in the text too" above).
     /// </summary>
     public bool Admits(TaskItem task) =>
         MatchesId(task)
         || MatchesPullRequest(task)
-        || words.All(word => new[] { task.Title, task.StatusLine, task.Question.GetValueOrDefault("") }
-            .Any(field => field.Contains(word, StringComparison.OrdinalIgnoreCase)));
+        || MatchesWords(task);
+
+    // Every typed word in one of the task's texts. The short fields are plain text; the description and the comments may
+    // hold image lines, which are matched without them (Says). No words at all is a match: a blank search admits every
+    // task (IsBlank), as All over nothing is true.
+    bool MatchesWords(TaskItem task) =>
+        words.All(word =>
+            new[] { task.Title, task.StatusLine, task.Question.GetValueOrDefault("") }
+                .Any(field => field.Contains(word, StringComparison.OrdinalIgnoreCase))
+            || new[] { task.Description }.Concat(task.Comments.Select(c => c.Markdown)).Any(markdown => Says(markdown, word)));
+
+    // Whether a markdown text holds the word outside its image lines. The raw Contains decides a miss without the regex;
+    // only a hit is checked again on the text with the image lines taken out (see the header).
+    static bool Says(string markdown, string word) =>
+        markdown.Contains(word, StringComparison.OrdinalIgnoreCase)
+        && TaskImages.Split(markdown).Text.Contains(word, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The board with only the tasks this search admits; a blank search returns the same board.</summary>
     public TaskBoard Narrow(TaskBoard board) =>
@@ -81,14 +113,26 @@ public sealed record TaskSearch(string Text)
     /// <summary>
     /// The tasks whose id starts with the text, or that have the pull request it names, as their own board, when there
     /// is at least one: the panel shows them in every section and past every other filter (see "Search by id" and
-    /// "Search by pull request" above). None when the text is neither or no task matches, and the search is then an
-    /// ordinary word search.
+    /// "Search by pull request" above). None when the text is neither or no task's id or pull request matches, and the
+    /// search is then an ordinary word search. This overload adds no word matches; the panel's adds the ones its filters
+    /// show (see "A lookup keeps the word matches" above).
     /// </summary>
-    public Maybe<TaskBoard> Found(TaskBoard board)
+    public Maybe<TaskBoard> Found(TaskBoard board) => Found(board, _ => false);
+
+    /// <param name="shown">
+    /// Whether the panel's other filters (status, workspace, assignee, goal, Claude switch) let a task through. The word
+    /// matches come along only when they do: the id and pull request hits are the lookup and go past every filter, the
+    /// rest is the ordinary word search and stays under them (see "A lookup keeps the word matches" above).
+    /// </param>
+    public Maybe<TaskBoard> Found(TaskBoard board, Func<TaskItem, bool> shown)
     {
         if (IdPrefix.HasNoValue && PullRequest.HasNoValue) return Maybe<TaskBoard>.None;
-        var found = board.Tasks.Where(t => MatchesId(t) || MatchesPullRequest(t)).ToArray();
-        return found.Length > 0 ? Maybe<TaskBoard>.From(new TaskBoard(found)) : Maybe<TaskBoard>.None;
+        // Only an id or a pull request makes it a lookup; once it is one, the word matches the filters show come along,
+        // in the board's own order.
+        var hits = board.Tasks.Where(t => MatchesId(t) || MatchesPullRequest(t)).Select(t => t.Id).ToHashSet();
+        return hits.Count > 0
+            ? Maybe<TaskBoard>.From(new TaskBoard(board.Tasks.Where(t => hits.Contains(t.Id) || (shown(t) && MatchesWords(t))).ToArray()))
+            : Maybe<TaskBoard>.None;
     }
 }
 
