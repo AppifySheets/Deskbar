@@ -24,7 +24,7 @@ public class SessionKeeperTests
         IEnumerable<TaskItem> tasks, IReadOnlyCollection<ClaudeAgent>? live = null, ResumeLedger? ledger = null,
         Func<TaskSession, bool>? transcriptExists = null, Func<TaskSession, bool>? cutOff = null) =>
         SessionKeeper.Plan(new TaskBoard(tasks.ToList()), live ?? Array.Empty<ClaudeAgent>(),
-            ledger ?? ResumeLedger.Empty, transcriptExists ?? (_ => true), cutOff ?? (_ => false), Now);
+            ledger ?? ResumeLedger.Empty, transcriptExists ?? (_ => true), cutOff ?? (_ => true), Now);
 
     [Theory]
     [InlineData(TaskStatus.Backlog)]
@@ -38,7 +38,20 @@ public class SessionKeeperTests
 
         Assert.Equal(task.Id, step.TaskId);
         Assert.Equal("s1", step.Session.Id);
-        Assert.False(step.SendContinue);
+        Assert.True(step.SendContinue);
+    }
+
+    // Task 5c939199 (Petre: "it would be best to not have running sessions attached to 100 tasks"): a session that
+    // finished its turn is left ended, whatever the task's status; only work that was cut off is resumed. Nor is a
+    // finished session given up on for a gone transcript: there is nothing to resume.
+    [Theory]
+    [InlineData(TaskStatus.Backlog)]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.WaitingOnYou)]
+    public void A_session_that_finished_its_turn_is_not_resumed(TaskStatus status)
+    {
+        Assert.Empty(Plan([Task(status, 5, Session("s1"))], cutOff: _ => false));
+        Assert.Empty(Plan([Task(status, 5, Session("s1"))], cutOff: _ => false, transcriptExists: _ => false));
     }
 
     [Theory]
@@ -89,7 +102,7 @@ public class SessionKeeperTests
         var task = Task(TaskStatus.InProgress, 5, Session("s1"));
         var board = new TaskBoard([task]);
         IReadOnlyList<KeeperStep> PlanGoneFor(TimeSpan gone, Func<TaskSession, bool>? transcript = null) =>
-            SessionKeeper.Plan(board, [], ResumeLedger.Empty, transcript ?? (_ => true), _ => false, Now, _ => Now - gone);
+            SessionKeeper.Plan(board, [], ResumeLedger.Empty, transcript ?? (_ => true), _ => true, Now, _ => Now - gone);
 
         Assert.Equal(TimeSpan.FromMinutes(2), SessionKeeper.Settle);
         Assert.Empty(PlanGoneFor(TimeSpan.Zero));
@@ -271,7 +284,7 @@ public class SessionKeeperTests
         var task = Task(TaskStatus.WaitingOnYou, 5, Session("s1")) with { Question = reason };
 
         // 11 minutes on, the oldest resume has left the window and the count is 2: still no step.
-        var later = SessionKeeper.Plan(new TaskBoard([task]), [], ledger, _ => true, _ => false, Now.AddMinutes(11));
+        var later = SessionKeeper.Plan(new TaskBoard([task]), [], ledger, _ => true, _ => true, Now.AddMinutes(11));
 
         Assert.Empty(later);
     }
