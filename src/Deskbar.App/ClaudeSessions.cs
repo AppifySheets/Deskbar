@@ -644,7 +644,7 @@ public sealed partial class ClaudeSessions : IDisposable
             {
                 Current(task.Id).Tap(ClearStartLine);
                 if (reason == WakeReason.UserStart) EndHold(task.Id);
-                Woke($"start:{task.Id}");
+                Woke(StartKey(task.Id));
                 return Observable.Return((Arguments: ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
                     ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)), Issued: scheduler.Now));
             })
@@ -665,7 +665,7 @@ public sealed partial class ClaudeSessions : IDisposable
     public Task<Result<string>> StartInvestigator(TaskItem task, string folder, IReadOnlyList<string> arguments) =>
         Observable.Defer(() =>
             {
-                Woke($"start:{task.Id}");
+                Woke(StartKey(task.Id));
                 return Observable.Return(scheduler.Now);
             })
             .SelectMany(issued => OffThread(() => cli.Run(arguments, folder, LaunchTimeout)).Select(launched => (Launched: launched, Issued: issued)))
@@ -711,6 +711,19 @@ public sealed partial class ClaudeSessions : IDisposable
         var now = scheduler.Now;
         wokenAt = wokenAt.Where(pair => now - pair.Value < SessionKeeper.Grace).ToImmutableDictionary().SetItem(key, now);
     }
+
+    // A start's key ("start:<task id>") stands in for a session id that was not known yet. Once the id is known the entry
+    // moves to it with its own time, so the grace is not restarted: ClaudeRunning then counts the session once, as the
+    // listed one, instead of as that session and the key. A start that failed has no session, so its key goes.
+    static string StartKey(Guid taskId) => $"start:{taskId}";
+
+    void StartKnown(Guid taskId, string sessionId)
+    {
+        if (wokenAt.TryGetValue(StartKey(taskId), out var at))
+            wokenAt = wokenAt.Remove(StartKey(taskId)).SetItem(sessionId, at);
+    }
+
+    void StartFailed(Guid taskId) => wokenAt = wokenAt.Remove(StartKey(taskId));
 
     // The effective cap: the usage pace under the setting (ClaudeSessions.Pace.cs, UsagePace), the setting itself while
     // pacing is off or nothing was read.
@@ -3160,6 +3173,7 @@ public sealed partial class ClaudeSessions : IDisposable
         launched
             .Bind(output => ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
             .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder) { Wake = Maybe.From(wake) }))
+            .TapError(_ => StartFailed(task.Id))
             .Match(shortId => Find(shortId), error => Observable.Return(Result.Failure<string>(error)));
 
     // Reads the list until it shows the session, and joins it to its task. Still claimed when it is not found in time,
@@ -3233,6 +3247,7 @@ public sealed partial class ClaudeSessions : IDisposable
         // A fresh start's session takes the task up (Join: In progress, Claude's); a resume's copy only comes back to it
         // (Rejoin keeps the status; StartClaim.Copy).
         var session = tasks.NewSession(agent.SessionId, claim.Folder);
+        if (!claim.Copy) StartKnown(claim.TaskId, agent.SessionId);
         // The wake ledger's entry for a fresh start or a resume's copy, now that its session id is known (StartClaim.Wake).
         // Recorded whether or not the join below works: the session started and its turn runs either way, and a turn with
         // no entry would read as typed.
