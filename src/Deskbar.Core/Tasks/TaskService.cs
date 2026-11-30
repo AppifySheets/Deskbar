@@ -973,6 +973,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
                 ? $"tasks: handed back {Line(step.Board, id)}, quiet with no free slot under the usage pace to ask its session"
                 : $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
             .Concat(step.TakenBack.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session works on it again"))
+            // Task 5c939199: a went-quiet task whose session the keeper resumes in turn waits under Claude, not with Petre.
+            .Concat(step.WaitsItsTurn.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session waits its turn to resume"))
             .ToList().ForEach(line => trace?.Invoke(line));
         CommitIfChanged(step.Board);
         // Announced after the board is saved, so the waker reads the task as it stands.
