@@ -65,6 +65,26 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain(Dashes, own.Contains);
     }
 
+    // Task 1b07a547 ("make sure comments on this task aren't duplicated"): the task's page draws every message of the
+    // session as its own bubble and compares no text, so a session on a task is told to run its task commands before its
+    // closing reply and not to say again what it already wrote, asked or commented. Only a session on a task reads it,
+    // at the end of the link rule: a session without one has no page yet. A comment that wakes a session carries the
+    // same rule.
+    [Fact]
+    public void A_session_on_a_task_is_told_to_say_each_thing_once()
+    {
+        var own = SessionBriefing.Start(Start("resume"), Task("Say it once"), []);
+        var joiner = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
+        var woken = SessionBriefing.Commented(Task("Say it once"), "what do they do?");
+
+        Assert.Contains("where the user already is. Say each thing once there: run task commands before your closing reply", own);
+        Assert.Contains("do not repeat in it what you already wrote, asked or commented.", own);
+        Assert.DoesNotContain("Say each thing once", joiner);
+        Assert.Contains("Run any task command before the reply, and write the answer once.", woken);
+        Assert.DoesNotContain(Dashes, own.Contains);
+        Assert.DoesNotContain(Dashes, woken.Contains);
+    }
+
     [Fact]
     public void A_new_session_is_told_its_id_the_offered_tasks_and_how_to_join_or_create()
     {
