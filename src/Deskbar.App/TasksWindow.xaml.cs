@@ -2351,7 +2351,8 @@ public partial class TasksWindow : Window
           // the swap moves "Add subtask" beside them and must start the guard, or a click meant for it lands elsewhere. (On a
           // page the button is beside the docked box, task 625405cc, so there the guard is only a harmless extra.)
           + (row.OpensSession ? "opens" : "") + "/"
-          // The Stop button in the same row (task e58a63c4) comes and goes with Claude's turn, and moves what follows it.
+          // The Stop button (task e58a63c4) comes and goes with Claude's turn. It is in the comment box now, beside send, not
+          // in this row; the guard still keeps a click from landing on it in the moment it appears.
           + (row.StopsClaude ? "stops" : "") + "/"
           // A subtask open in place (task 0eb943d8) puts its whole thread inside this one. Not on the task's page, which
           // draws no subtask thread (task f44b6ce4): there only the header's list of subtasks moves what is below it.
@@ -3140,9 +3141,10 @@ public partial class TasksWindow : Window
         var inside = new Grid { Children = { box, placeholder, post } };
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         // STOP SITS RIGHT BEFORE SEND (task e58a63c4; the owner: "it should sit next to the send, on the right"), as a chat
-        // app puts its stop where its send is. Its own column, so the box keeps its width when it comes and goes, and at
-        // the bottom as send is, so the two stay on the box's last line as it grows. The column is there with no Stop too,
-        // and then takes no room.
+        // app puts its stop where its send is. Its own column between the text and send, at the bottom as send is, so the
+        // two stay on the box's last line as it grows. The text gives up Stop's width (about 28 DIP) while it shows, so a
+        // long draft may rewrap when Claude's turn starts or ends. The column is there with no Stop too, and then takes
+        // no room.
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (stop is not null)

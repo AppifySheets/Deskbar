@@ -67,7 +67,7 @@ public partial class TasksWindow
 
     // THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what esc
     // does in terminal"): ends the turn Claude is on and leaves its session idle (ClaudeTaskActions.StopTurn). The Inbox
-    // line's hover strip, the page's row of buttons and the line's menu offer it, and only while it has something to stop
+    // line's hover strip, a thread's comment box (right before send) and the line's menu offer it, and only while it has something to stop
     // (TaskRowView.StopsClaude: a background session of the task working, the halo's own rule). The floating bar
     // has none: it lists a Claude task only while the task needs Petre, which a working one does not.
     /// <summary>The words of the Stop button and its menu items (ClaudeTaskActions.StopTurn).</summary>
