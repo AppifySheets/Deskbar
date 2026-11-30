@@ -16,6 +16,9 @@ internal sealed class ChatStreamState
 {
     public HashSet<string> OpenRuns { get; } = new(StringComparer.Ordinal);
     public HashSet<string> OpenMessages { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runs of the turn under way that the owner folded by hand: they stay folded (ChatStepsView.Toggle, task e89c5fa8).</summary>
+    public HashSet<string> ClosedRuns { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -64,7 +67,7 @@ internal sealed class ChatStreamPanel : StackPanel
     TextBlock? noteLine;
     // How many times "N earlier" was pressed: each shows MaxDrawn more of the session's items (tester finding M2).
     int pages;
-    (IReadOnlyList<ChatItem> Items, string? Note, bool Live) last = ([], null, true);
+    (IReadOnlyList<ChatItem> Items, string? Note, bool Live, ChatProgress? Progress) last = ([], null, true, null);
 
     public ChatStreamPanel(ChatStreamDeps deps, IReadOnlyList<(string Key, DateTimeOffset At, UIElement Element)> comments, bool earlierFolded)
     {
@@ -99,9 +102,13 @@ internal sealed class ChatStreamPanel : StackPanel
     /// Whether the session runs. Only then can the newest run have a step still running; for an ended session, or an older
     /// run, a step with no result says so (ChatStepsView.Update, tester finding M3).
     /// </param>
-    public void Apply(IReadOnlyList<ChatItem> items, string? note = null, bool live = true)
+    /// <param name="progress">
+    /// The turn as the transcript tells it (task e89c5fa8). While a live session's turn is under way, the newest run of steps
+    /// that belongs to it is drawn open (ChatStepsView `turn`), so each step shows as it happens.
+    /// </param>
+    public void Apply(IReadOnlyList<ChatItem> items, string? note = null, bool live = true, ChatProgress? progress = null)
     {
-        last = (items, note, live);
+        last = (items, note, live, progress);
         var view = ClaudeChatStream.Build(items, comments.Select(c => new StreamComment(c.Key, c.At)).ToList(), earlierFolded,
             ClaudeChatStream.MaxDrawn * (1 + pages));
         var newestRun = view.Entries.LastOrDefault(e => e.Item is ChatSteps)?.Key;
@@ -113,23 +120,28 @@ internal sealed class ChatStreamPanel : StackPanel
             {
                 var sign = signs.GetValueOrDefault(entry.Key, BubbleSign.Named);
                 var running = live && entry.Key == newestRun;
+                // The newest run is the turn's only when it began after the turn did: a turn that has not taken a step yet
+                // (Claude still thinking about the prompt) leaves the previous turn's run folded.
+                var turn = running && progress is { Working: true } p && (p.Since.HasNoValue || entry.At >= p.Since.Value);
                 if (slots.TryGetValue(entry.Key, out var slot))
                 {
                     if (entry.Item is { } item)
                     {
-                        if (!Same(slot.Item, item)) Refresh(slot, item, running);
-                        else if (slot.Running != running && slot.Element is ChatStepsView block && item is ChatSteps run)
+                        if (!Same(slot.Item, item)) Refresh(slot, item, running, turn);
+                        else if ((slot.Running != running || slot.Turn != turn) && slot.Element is ChatStepsView block && item is ChatSteps run)
                         {
-                            // The run did not change, but its session ended or a newer run came: its unfinished steps change words.
-                            block.Update(run, running);
+                            // The run did not change, but its session ended, a newer run came or its turn ended: its unfinished
+                            // steps change words, and a run that was open for its turn folds.
+                            block.Update(run, running, turn);
                             slot.Running = running;
+                            slot.Turn = turn;
                         }
                     }
                     else slot.Element = commentOf[entry.Key];
                 }
                 else
                 {
-                    slot = entry.Item is { } created ? Create(entry, created, running) : new Slot(entry.Key, entry.At, commentOf[entry.Key], null);
+                    slot = entry.Item is { } created ? Create(entry, created, running, turn) : new Slot(entry.Key, entry.At, commentOf[entry.Key], null);
                     slots[entry.Key] = slot;
                 }
                 // A message joined by the next one, or no longer joined, is signed again where it is (Signs).
@@ -187,6 +199,8 @@ internal sealed class ChatStreamPanel : StackPanel
         public TextBlock? DayLine { get; set; }
         /// <summary>For a run of steps: whether it was drawn as the newest run of a live session (its unfinished steps "running").</summary>
         public bool Running { get; set; }
+        /// <summary>For a run of steps: whether it was drawn as the run of the turn under way (open by itself, task e89c5fa8).</summary>
+        public bool Turn { get; set; }
         /// <summary>How a message's line is signed as drawn (see Signs); every message is drawn named.</summary>
         public BubbleSign Sign { get; set; } = BubbleSign.Named;
     }
@@ -226,27 +240,28 @@ internal sealed class ChatStreamPanel : StackPanel
             ? a.Steps.Count == b.Steps.Count && a.Steps.Zip(b.Steps).All(p => p.First == p.Second)
             : Equals(drawn, now);
 
-    Slot Create(StreamEntry entry, ChatItem item, bool running)
+    Slot Create(StreamEntry entry, ChatItem item, bool running, bool turn)
     {
         Created++;
         var element = item switch
         {
-            ChatSteps run => new ChatStepsView(run, deps, running),
+            ChatSteps run => new ChatStepsView(run, deps, running, turn),
             ChatMessage message => MessageOf(message),
             ChatMarker marker => MarkerOf(marker),
             _ => (UIElement)new Border(),
         };
-        return new Slot(entry.Key, entry.At, element, item) { Running = running };
+        return new Slot(entry.Key, entry.At, element, item) { Running = running, Turn = turn };
     }
 
     // A run is updated where it is; a message whose text grew is re-created in the same place (the element is swapped in
     // Reconcile's pass, which sees the new instance).
-    void Refresh(Slot slot, ChatItem item, bool running)
+    void Refresh(Slot slot, ChatItem item, bool running, bool turn)
     {
         if (slot.Element is ChatStepsView view && item is ChatSteps run)
         {
-            view.Update(run, running);
+            view.Update(run, running, turn);
             slot.Running = running;
+            slot.Turn = turn;
         }
         // A marker is re-created too: a keep-warm line's count can change under the same key (task 86b48f4a), when the
         // cap on drawn items cuts the oldest rounds of a folded run off.
@@ -305,7 +320,7 @@ internal sealed class ChatStreamPanel : StackPanel
         var scroller = FindScroller();
         var below = scroller is null ? 0 : scroller.ExtentHeight - scroller.VerticalOffset;
         pages++;
-        Apply(last.Items, last.Note, last.Live);
+        Apply(last.Items, last.Note, last.Live, last.Progress);
         if (scroller is null) return;
         scroller.UpdateLayout();
         scroller.ScrollToVerticalOffset(Math.Max(0, scroller.ExtentHeight - below));

@@ -68,7 +68,28 @@ public partial class TasksWindow
         transcript?.Stop();
         stream = null;
         streamTask = null;
+        progressPanel?.Show(null, [], false);
     }
+
+    // WHAT CLAUDE IS DOING NOW (task e89c5fa8): one panel per window, docked above the comment box by DockBottom and moved
+    // into each rebuilt page like the stream, so its one-second clock and its words survive a redraw.
+    ChatProgressPanel? progressPanel;
+
+    /// <summary>For the tests: the working line and to-do card the page docks, null before a page with a session.</summary>
+    internal ChatProgressPanel? ProgressShown => progressPanel;
+
+    // The panel for the page of `task` when that page follows a session, already showing the poll's latest; null otherwise.
+    ChatProgressPanel? ProgressFor(Guid task)
+    {
+        if (transcript is not { Task: { } followed } poll || followed != task || poll.Source.Kind == ChatSourceKind.None) return null;
+        progressPanel ??= new ChatProgressPanel(Now);
+        if (progressPanel.Parent is Panel old) old.Children.Remove(progressPanel);
+        ShowProgress(poll);
+        return progressPanel;
+    }
+
+    void ShowProgress(InboxTranscript poll) =>
+        progressPanel?.Show(poll.Latest?.Progress, poll.Latest?.Items ?? [], poll.Source.Kind == ChatSourceKind.Live);
 
     // The read runs on the thread pool; its result comes back through the dispatcher at Background priority, so a busy
     // window is never held up by it. A failed read is the same as a quiet one.
@@ -116,7 +137,8 @@ public partial class TasksWindow
         var scroller = pageScroller;
         // What the page is held at wins over where the scroller is now: a stream that was empty has pulled its offset to the top.
         var pinned = pageHold is { } held ? held.AtEnd : scroller is null || AtPageEnd(scroller.VerticalOffset, scroller.ScrollableHeight);
-        stream.Apply(transcript.Latest?.Items ?? [], NoteOf(transcript), transcript.Source.Kind == ChatSourceKind.Live);
+        stream.Apply(transcript.Latest?.Items ?? [], NoteOf(transcript), transcript.Source.Kind == ChatSourceKind.Live, transcript.Latest?.Progress);
+        if (!managerPage) ShowProgress(transcript);
         if (scroller is not null && pinned)
         {
             scroller.UpdateLayout();
@@ -164,7 +186,7 @@ public partial class TasksWindow
             if (stream.Parent is Panel old) old.Children.Remove(stream);
             stream.SetComments(comments, earlierFolded);
         }
-        stream.Apply(poll.Latest?.Items ?? [], NoteOf(poll), poll.Source.Kind == ChatSourceKind.Live);
+        stream.Apply(poll.Latest?.Items ?? [], NoteOf(poll), poll.Source.Kind == ChatSourceKind.Live, poll.Latest?.Progress);
         return [stream];
     }
 

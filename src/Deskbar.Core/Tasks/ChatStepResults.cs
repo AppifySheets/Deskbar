@@ -30,7 +30,7 @@ namespace Deskbar.Core.Tasks;
 //
 // SECRETS. A command's output can print a token as easily as its command line can hold one, so every kept line goes through
 // ClaudeChat.Redact, the same filter the labels use. Like the labels, this is a filter and not a guarantee.
-internal static class ChatStepResults
+public static class ChatStepResults
 {
     internal const int MaxDetailLength = 300;
     internal const int MaxResultLength = 140;
@@ -211,7 +211,8 @@ internal static class ChatStepResults
     static string Lines(int count) => count == 1 ? "1 line" : $"{count} lines";
     static string Files(int count) => count == 1 ? "1 file" : $"{count} files";
 
-    internal static string Duration(TimeSpan span) =>
+    /// <summary>"40 s", "1 m 12 s", "2 h 5 m": a span the way the chat and the working line write it.</summary>
+    public static string Duration(TimeSpan span) =>
         span < TimeSpan.FromMinutes(1) ? $"{Math.Max(1, (int)span.TotalSeconds)} s"
         : span < TimeSpan.FromHours(1) ? $"{(int)span.TotalMinutes} m {span.Seconds} s"
         : $"{(int)span.TotalHours} h {span.Minutes} m";

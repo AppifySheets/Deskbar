@@ -44,9 +44,15 @@ internal sealed class ChatStepsView : Border
     // Whether the session is live and this is its newest run: only then can a step without a result be running (Update).
     bool live;
 
-    public ChatStepsView(ChatSteps run, ChatStreamDeps deps, bool live = true)
+    // Whether this is the run of the turn Claude is on now (task e89c5fa8): such a run is drawn OPEN by itself, so the page
+    // shows each step as it happens, the way the terminal does, unless the owner folded it (ChatStreamState.ClosedRuns). Once
+    // the turn ends it folds back to its one dim line, unless the owner opened it himself (OpenRuns).
+    bool turn;
+
+    public ChatStepsView(ChatSteps run, ChatStreamDeps deps, bool live = true, bool turn = false)
     {
         this.live = live;
+        this.turn = turn;
         this.deps = deps;
         runId = run.Id;
         Tag = StepsTag;
@@ -62,14 +68,28 @@ internal sealed class ChatStepsView : Border
         column.Children.Add(header);
         column.Children.Add(rows);
         Child = column;
-        Update(run, live);
+        Update(run, live, turn);
     }
 
-    bool Open => deps.State.OpenRuns.Contains(runId);
+    /// <summary>For the tests: whether the rows show.</summary>
+    internal bool IsOpen => Open;
 
+    bool Open => deps.State.OpenRuns.Contains(runId) || (turn && !deps.State.ClosedRuns.Contains(runId));
+
+    // A press flips what is shown now, and remembers it both ways: opened by hand it stays open after the turn, folded by
+    // hand while the turn runs it stays folded.
     void Toggle()
     {
-        if (!deps.State.OpenRuns.Remove(runId)) deps.State.OpenRuns.Add(runId);
+        if (Open)
+        {
+            deps.State.OpenRuns.Remove(runId);
+            deps.State.ClosedRuns.Add(runId);
+        }
+        else
+        {
+            deps.State.ClosedRuns.Remove(runId);
+            deps.State.OpenRuns.Add(runId);
+        }
         Paint();
     }
 
@@ -82,10 +102,12 @@ internal sealed class ChatStepsView : Border
     /// in an older run, or once the session ended, it has no result and never will, so it says "no result", with a shape of its
     /// own, and its mark does not turn.
     /// </param>
-    public void Update(ChatSteps run, bool live = true)
+    /// <param name="turn">Whether this is the run of the turn Claude is on now, drawn open by itself (see `turn`).</param>
+    public void Update(ChatSteps run, bool live = true, bool turn = false)
     {
         current = run;
         this.live = live;
+        this.turn = turn;
         foreach (var step in run.Steps)
         {
             if (rowOf.TryGetValue(step.Id, out var row))
@@ -182,6 +204,14 @@ internal sealed class ChatStepsView : Border
         readonly TextBlock word = new() { FontSize = 13, Foreground = InboxLook.Ink2, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         readonly Border kind = new() { Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center };
         readonly Border state = new() { Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        // WHAT THE STEP SHOWED (task e89c5fa8), on a second line under its words, as the terminal's "⎿ Read 260 lines": the
+        // short result ChatStepResults kept ("+14 −3", the error, a command's last line). Its tooltip is the first lines of
+        // output. "└" and not "⎿", which the chat's fonts do not all draw.
+        readonly TextBlock result = new()
+        {
+            FontSize = 12, Foreground = InboxLook.Ink3, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0),
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+        };
 
         public Row(ChatStep step, bool live)
         {
@@ -189,11 +219,17 @@ internal sealed class ChatStepsView : Border
             // Icon, words (the rest of the width), state word, state mark.
             foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
                 Element.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+            Element.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Element.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             kind.Margin = new Thickness(0, 0, 9, 0);
             Place(kind, 0);
             Place(text, 1);
             Place(word, 2);
             Place(state, 3);
+            // Under the words, across the words, the state word and the mark.
+            Grid.SetRow(result, 1);
+            Grid.SetColumnSpan(result, 3);
+            Place(result, 1);
             var rule = new Border { Tag = RowTag, BorderBrush = InboxLook.Hairline, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(11, 5, 11, 5), Child = Element };
             Frame = rule;
             Set(step, live);
@@ -215,6 +251,13 @@ internal sealed class ChatStepsView : Border
             text.Text = words;
             text.ToolTip = words;
             kind.Child = InboxMarks.Icon(ChatStepIcons.IconOf(step.Kind), 14, InboxLook.Ink2);
+            result.Text = step.Result.Length > 0 ? "└ " + step.Result : "";
+            result.Visibility = step.Result.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // A failed step's words are what went wrong: in the brighter grey, not the dim one of a plain result.
+            result.Foreground = step.Failed ? InboxLook.Ink2 : InboxLook.Ink3;
+            result.ToolTip = step.Output.Length > 0
+                ? step.Output + (step.More > 0 ? $"\n… {step.More} more line{(step.More == 1 ? "" : "s")}" : "")
+                : null;
             if (step.Failed)
             {
                 word.Text = "failed";
@@ -240,7 +283,8 @@ internal sealed class ChatStepsView : Border
                 word.Visibility = Visibility.Collapsed;
                 state.Child = InboxMarks.Icon("tick", 14, InboxLook.Ink3);
             }
-            AutomationProperties.SetName(Frame, step.Failed ? words + ", failed" : !step.Done ? words + (live ? ", running" : ", no result") : words);
+            var said = step.Result.Length > 0 ? ", " + step.Result : "";
+            AutomationProperties.SetName(Frame, step.Failed ? words + ", failed" + said : !step.Done ? words + (live ? ", running" : ", no result") : words + said);
         }
     }
 
