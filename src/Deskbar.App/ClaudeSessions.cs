@@ -344,6 +344,29 @@ public sealed partial class ClaudeSessions : IDisposable
     // other's turn: both count as queued, so no poll queues them meanwhile.
     ImmutableHashSet<string> wakingNow = ImmutableHashSet<string>.Empty;
 
+    // A SESSION TAKING A MESSAGE COUNTS AS WORKING AT ONCE (task 573d3323, 2026-11-30). Petre wrote on a finished task whose
+    // session had ended; Deskbar compacted the cold conversation and then resumed it with his message, and for that whole
+    // minute or two the task's page kept the done tick and "Finished. Check it and close". The working mark waits for the
+    // session list (ClaudeActivity), which can only say "working" once the resumed session is listed busy, the next poll
+    // after the resume (up to Poll later). So a message's resume is marked here from the moment it is asked for:
+    //   * ResumeWith counts the session as having a message in flight from its first line, before it reads the list, and
+    //     pulses TakingMessageChanged so the panel redraws;
+    //   * a resume that went out leaves a tail of MessageTail, two polls, so the line does not fall back to the tick
+    //     between the resume and the first list that shows the session busy (ClaudeActivity then holds it);
+    //   * a resume that did not go out (the session runs already, the list could not be read, a failure) leaves no tail:
+    //     the message went to the session's inbox, or nowhere, and nothing is at work on it.
+    // Per session an in-flight COUNT and a tail END, not one stamp (review finding): a second message delivered while the
+    // first's tail runs is refused ("resumed a moment ago"), and with one stamp its refusal wiped the first's tail. Here a
+    // refusal only takes its own count back and never shortens a tail another message left.
+    // Only the MARK reads this (ClaudeTaskActions.TakingMessage, through ClaudeTaskSeams.TakingMessage); the keeper, the
+    // cap and the queue go on by wakingNow and the ledger as before. On `scheduler` (the UI thread), as wakingNow.
+    ImmutableDictionary<string, (int InFlight, DateTimeOffset TailUntil)> takingMessage =
+        ImmutableDictionary<string, (int InFlight, DateTimeOffset TailUntil)>.Empty;
+    readonly Subject<System.Reactive.Unit> takingMessageChanged = new();
+
+    /// <summary>How long a message's resume that went out still counts as working (see takingMessage): two polls.</summary>
+    public static readonly TimeSpan MessageTail = Poll + Poll;
+
     // RULING 18: when this class started watching (built, or the feature turned on), and since when each session that
     // a good read listed has been missing from every good read after it. The keeper acts on a session only once it has
     // been missing for SessionKeeper.Settle; one never listed since watching began counts as missing since then, which
@@ -467,6 +490,48 @@ public sealed partial class ClaudeSessions : IDisposable
 
     /// <summary>Every list `claude agents --json` gave that could be read, latest first to a new subscriber.</summary>
     public IObservable<IReadOnlyCollection<ClaudeAgent>> Live => live.AsObservable();
+
+    /// <summary>
+    /// Whether Deskbar is taking a message to this session right now (task 573d3323, see takingMessage): from the moment
+    /// ResumeWith is asked, through any compaction, until MessageTail after the resume went out. The working mark counts it.
+    /// </summary>
+    public bool TakingMessage(string sessionId) =>
+        takingMessage.TryGetValue(sessionId, out var held) && (held.InFlight > 0 || held.TailUntil > scheduler.Now);
+
+    /// <summary>
+    /// Pulses when a session starts or stops taking a message, so the marks redraw (see takingMessage). Always from a
+    /// fresh turn of `scheduler`, never from inside ResumeWith (see Pulse).
+    /// </summary>
+    public IObservable<System.Reactive.Unit> TakingMessageChanged => takingMessageChanged.AsObservable();
+
+    // One more message in flight to the session (see takingMessage).
+    void MessageStarts(string sessionId)
+    {
+        var held = takingMessage.GetValueOrDefault(sessionId);
+        takingMessage = Unexpired().SetItem(sessionId, held with { InFlight = held.InFlight + 1 });
+        Pulse();
+    }
+
+    // One message's ResumeWith answered: its count taken back, and a tail of MessageTail when its resume went out. A tail
+    // only ever grows, so a refused message never shortens the one an earlier message left (see takingMessage).
+    void MessageAnswered(string sessionId, bool resumed)
+    {
+        var held = takingMessage.GetValueOrDefault(sessionId);
+        var tail = resumed && scheduler.Now + MessageTail > held.TailUntil ? scheduler.Now + MessageTail : held.TailUntil;
+        takingMessage = Unexpired().SetItem(sessionId, (Math.Max(0, held.InFlight - 1), tail));
+        Pulse();
+    }
+
+    // The entries with nothing in flight and their tail over left out, so the dictionary does not grow for the app's life.
+    ImmutableDictionary<string, (int InFlight, DateTimeOffset TailUntil)> Unexpired() =>
+        takingMessage.RemoveRange(takingMessage
+            .Where(pair => pair.Value.InFlight == 0 && pair.Value.TailUntil <= scheduler.Now)
+            .Select(pair => pair.Key));
+
+    // The pulse goes out on a later turn of `scheduler` (review finding): its subscribers redraw the tasks panel, and a
+    // redraw that threw inside ResumeWith would fail a delivery whose message had already gone out (CommentWaker would
+    // then put it in the inbox too, so the session read it twice) or leave the count up for good.
+    void Pulse() => scheduler.Schedule(() => takingMessageChanged.OnNext(System.Reactive.Unit.Default));
 
     /// <summary>
     /// Why `claude agents --json` cannot be read right now, in one line (Ruling 20: `claude` missing from the PATH, a
@@ -837,8 +902,13 @@ public sealed partial class ClaudeSessions : IDisposable
     /// comment waker's delivery carries.
     /// </summary>
     // A keep-warm round on the session ends first (task c7626c04, EndRoundFor), as for ResumeNow.
-    public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message, bool chrome = false, WakeReason reason = WakeReason.UserComment) =>
-        EndRoundFor(session.Id)
+    // From the call until its answer the session counts as taking the message (task 573d3323, takingMessage), so the task's
+    // mark says Claude is working while the list is read and the cold conversation compacted, not only once the list
+    // shows the resumed session busy. Counted before anything else; the pulse redraws the panel a moment later.
+    public Task<Result> ResumeWith(Guid taskId, TaskSession session, string message, bool chrome = false, WakeReason reason = WakeReason.UserComment)
+    {
+        MessageStarts(session.Id);
+        return EndRoundFor(session.Id)
             .SelectMany(_ => OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
                 list => list.Any(agent => agent.SessionId == session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
@@ -849,7 +919,10 @@ public sealed partial class ClaudeSessions : IDisposable
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure("Deskbar closed before the session was resumed."))
+            // Kept for MessageTail when the resume went out with the message, dropped when it did not (see takingMessage).
+            .Do(result => MessageAnswered(session.Id, result.IsSuccess))
             .ToTask();
+    }
 
     /// <summary>
     /// `claude stop <short id>` now, for a background session whose comment waiter lapsed (CommentWake.StopThenResume):
@@ -1419,6 +1492,7 @@ public sealed partial class ClaudeSessions : IDisposable
         subscriptions.Dispose();
         live.OnCompleted();
         listProblem.OnCompleted();
+        takingMessageChanged.OnCompleted();
     }
 
     // --- the poll ---------------------------------------------------------------------------------------------------

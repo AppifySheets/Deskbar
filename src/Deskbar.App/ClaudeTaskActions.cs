@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Reactive;
 using System.Reactive.Concurrency;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Windows.Controls;
@@ -141,12 +142,16 @@ public sealed class ClaudeTaskActions : IDisposable
         this.seams = seams;
         this.scheduler = scheduler;
         this.trace = trace;
-        liveSubscription = live.Subscribe(list =>
-        {
-            latest = Maybe.From(list);
-            activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted);
-            changed.OnNext(Unit.Default);
-        });
+        liveSubscription = new CompositeDisposable(
+            live.Subscribe(list =>
+            {
+                latest = Maybe.From(list);
+                activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted);
+                changed.OnNext(Unit.Default);
+            }),
+            // A session starting or stopping to take a message (task 573d3323) changes TakingMessage between two lists, so
+            // the lines and the page redraw then too, not only at the next list.
+            seams.TakingMessageChanged.Subscribe(_ => changed.OnNext(Unit.Default)));
     }
 
     /// <summary>Pulses when the list changes, so a thread showing the sessions' states redraws.</summary>
@@ -1113,6 +1118,17 @@ public sealed class ClaudeTaskActions : IDisposable
     public int WorkingCount(TaskItem task) => Latest.HasValue ? activity.WorkingCount(task) : 0;
 
     /// <summary>
+    /// Whether Deskbar is taking a message to one of the task's sessions right now, live or not (task 573d3323,
+    /// ClaudeSessions.TakingMessage): the task's mark counts it as Claude working. False before the first list and while
+    /// the feature is off (Latest), as WorkingCount.
+    /// </summary>
+    // Petre wrote on a finished task whose session had ended, and while Deskbar compacted and resumed it the list could not
+    // show it busy yet, so the page kept its done tick for a minute or two. Apart from WorkingCount on purpose (review
+    // finding): the session squares give their halos to the first WorkingCount LIVE squares, so a non-live session in that
+    // count would put a halo on an idle live session's square.
+    public bool TakingMessage(TaskItem task) => Latest.HasValue && task.Sessions.Any(s => seams.TakingMessage(s.Id));
+
+    /// <summary>
     /// Whether there is a list to tell working from idle by (task 10b49554): none before the first read, while the feature
     /// is off, or while `claude` cannot be read. The tasks panel then keeps the Claude working block whole rather than
     /// showing every task idle, since nothing says they are.
@@ -1190,6 +1206,15 @@ public sealed record ClaudeTaskSeams(
     /// Never held by default, so a test that does not hand one in resumes as before.
     /// </summary>
     public Func<WakeReason, Maybe<string>> ResumeHeld { get; init; } = _ => Maybe<string>.None;
+
+    /// <summary>
+    /// Whether Deskbar is taking a message to this session right now (ClaudeSessions.TakingMessage, task 573d3323), which
+    /// TakingMessage(TaskItem) reads for the task's working mark. Never by default, so a test that does not hand one in counts by the list alone.
+    /// </summary>
+    public Func<string, bool> TakingMessage { get; init; } = _ => false;
+
+    /// <summary>Pulses when TakingMessage changes (ClaudeSessions.TakingMessageChanged). Silent by default.</summary>
+    public IObservable<Unit> TakingMessageChanged { get; init; } = Observable.Never<Unit>();
 
     /// <summary>
     /// Where the trust write runs: the task pool in the app, so the menu click does not wait on the file. The tests hand

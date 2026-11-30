@@ -128,6 +128,7 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskSession, Maybe<string>>? transcriptOf;
     readonly Func<TaskItem, string, Result>? openSession;
     readonly Func<TaskItem, int> workingOf;
+    readonly Func<TaskItem, bool> takingMessage;
     readonly Func<bool> knowsActivity;
     // The Inbox's Claude card numbers (task f9b7a6cc; the App's ClaudeSessions.Slots): running task sessions and the cap.
     readonly Func<Maybe<ClaudeSlots>> claudeSlots;
@@ -297,6 +298,9 @@ public sealed partial class TasksBoard : IDisposable
     //   knowsActivity whether workingOf has a list to go by (task 10b49554, ClaudeTaskActions.KnowsActivity). While it
     //                 has none the block stays whole, as before the split, rather than showing every task idle.
     //                 None: known exactly when workingOf was given
+    //   takingMessage whether Deskbar is taking a message to one of the task's sessions now (task 573d3323,
+    //                 ClaudeTaskActions.TakingMessage): Busy says yes for it, so a Done task's mark shows Claude working
+    //                 while its ended session is compacted and resumed. None: never
     //   opensSession  whether Open Claude on a task can open anything (task 6a57f59b, ClaudeTaskActions.CanOpen): the line's
     //                 Claude icon, its menu and its thread offer Open Claude only then, else Start Claude on this. None:
     //                 judged on sessionsOf, the thread's own rule (TaskRowView.HasSessionIn)
@@ -320,8 +324,9 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
-        Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null)
+        Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null)
     {
+        this.takingMessage = takingMessage ?? (_ => false);
         this.startAnyway = startAnyway;
         this.startsAnyway = startAnyway is null ? _ => false : startsAnyway ?? (_ => false);
         this.hold = hold;
@@ -1026,7 +1031,10 @@ public sealed partial class TasksBoard : IDisposable
 
     // Whether a session of the task is working right now (task 10b49554): the count the session halos wear, from the App's
     // ClaudeActivity. What splits the Claude working block and what the switch's working and idle parts show.
-    bool Busy(TaskItem task) => workingOf(task) > 0;
+    // A task Deskbar is taking a message to counts too (task 573d3323, ClaudeTaskActions.TakingMessage): its session may not
+    // be live yet while a cold conversation is compacted, so only the marks that ask no live session (a Done task's, a
+    // replied question's) change by it; the working block's split is among tasks with a live session already.
+    bool Busy(TaskItem task) => workingOf(task) > 0 || takingMessage(task);
 
     // THE HEADER'S DIVIDER DRAG END (task 3df2d28f): the full line's column widths saved with the panel, then a redraw so
     // the view carries them. The window already shows them (it resized every line live during the drag); the redraw
@@ -1951,6 +1959,8 @@ public sealed partial class TasksBoard : IDisposable
         SessionList = open ? sessionsOf(task) : [],
         // Of its live sessions, how many Claude is busy in now (Task 8): their squares wear a halo.
         WorkingCount = workingOf(task),
+        // Deskbar is taking a message to one of its sessions (task 573d3323): the page's mark shows Claude working.
+        TakingMessage = takingMessage(task),
         // Whether Open Claude can open anything (task 6a57f59b): asked of every Claude task's line, not only an open one,
         // since the line's Claude icon and its menu need it. Its cost is one session's folder and transcript on disk.
         // A closed task has neither Claude button, so it is not asked (its folder and transcript would be looked up for nothing).
@@ -2420,6 +2430,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// live squares on the line wear a halo. From the board's `workingOf`, 0 with none or before the first agents list.
     /// </summary>
     public int WorkingCount { get; init; }
+
+    /// <summary>
+    /// Whether Deskbar is taking a message to one of the task's sessions right now (task 573d3323, the board's
+    /// `takingMessage`): from the comment until the session list can show it working. The page's mark reads it as working.
+    /// </summary>
+    public bool TakingMessage { get; init; }
 
     /// <summary>
     /// Subtasks (Petre's pick A): the parent's title when the task is a subtask, or null; drawn before the title ("↳ Parent
