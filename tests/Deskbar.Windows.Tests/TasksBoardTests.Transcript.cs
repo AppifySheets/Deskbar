@@ -18,13 +18,15 @@ public partial class TasksBoardTests
         public readonly List<ChatItem> Items = [];
         public readonly List<string> Paths = [];
         public readonly List<int> Threads = [];
+        // The turn and to-do list the reader hands with each read (task e89c5fa8).
+        public ChatProgress Progress = ChatProgress.None;
         long position = 1;
         bool changed = true;
 
         public Func<string, ChatUpdate> Read => path =>
         {
             lock (Paths) { Paths.Add(path); Threads.Add(Environment.CurrentManagedThreadId); }
-            var update = new ChatUpdate(Items.ToList(), changed, position);
+            var update = new ChatUpdate(Items.ToList(), changed, position) { Progress = Progress };
             changed = false;
             return update;
         };

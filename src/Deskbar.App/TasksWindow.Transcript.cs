@@ -138,7 +138,11 @@ public partial class TasksWindow
         // What the page is held at wins over where the scroller is now: a stream that was empty has pulled its offset to the top.
         var pinned = pageHold is { } held ? held.AtEnd : scroller is null || AtPageEnd(scroller.VerticalOffset, scroller.ScrollableHeight);
         stream.Apply(transcript.Latest?.Items ?? [], NoteOf(transcript), transcript.Source.Kind == ChatSourceKind.Live, transcript.Latest?.Progress);
-        if (!managerPage) ShowProgress(transcript);
+        if (!managerPage)
+        {
+            ShowProgress(transcript);
+            ApplyTerminal();
+        }
         if (scroller is not null && pinned)
         {
             scroller.UpdateLayout();

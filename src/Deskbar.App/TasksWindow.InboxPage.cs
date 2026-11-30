@@ -295,7 +295,8 @@ public partial class TasksWindow
     // Part of the redraw signature: the page's stack and the task's PR links (which no other signature reads).
     string InboxPageSignature(TasksView view) =>
         inboxPage is not { } id ? ""
-        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key)) + PermissionSignature(id) + AnswersSignature(view, id);
+        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key)) + PermissionSignature(id) + AnswersSignature(view, id)
+            + TerminalSignature;
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,
     // deleted, folded by a filter or from elsewhere) is left, back to the list.
@@ -349,8 +350,15 @@ public partial class TasksWindow
         // alignment does it. Once the chat is taller than the page it scrolls and follows its newest (KeepPlace: a page that
         // cannot scroll counts as at its end, so it is held at its end as it grows past the view).
         FollowTranscript(row.Id);
-        var body = PageBody(row, mark);
-        body.VerticalAlignment = VerticalAlignment.Bottom;
+        // Chat | Terminal under the header, for a page that follows a session (TasksWindow.Terminal.cs, task e89c5fa8).
+        if (PageTabs(row.Id) is { } tabs)
+        {
+            DockPanel.SetDock(tabs, Dock.Top);
+            dock.Children.Add(tabs);
+        }
+        var page = PageBody(row, mark);
+        page.VerticalAlignment = VerticalAlignment.Bottom;
+        var body = PageContent(row.Id, page);
         // A FastScrollViewer like every other scroller in the panel (FastScrollViewer.cs, task 85df5e3f), so a page's chat
         // scrolls as far per wheel notch as the list it was opened from.
         pageScroller = new FastScrollViewer

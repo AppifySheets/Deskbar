@@ -40,7 +40,8 @@ internal sealed class ChatProgressPanel : StackPanel
     readonly Border plan = new() { Tag = PlanTag };
     readonly StackPanel planRows = new();
     readonly TextBlock planTitle = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink3, Margin = new Thickness(0, 0, 0, 3) };
-    readonly StackPanel working = new() { Tag = WorkingTag, Orientation = Orientation.Horizontal };
+    // A wrap panel: on a narrow page the clock goes to a second line rather than being cut off.
+    readonly WrapPanel working = new() { Tag = WorkingTag, Orientation = Orientation.Horizontal };
     readonly TextBlock doing = new() { FontSize = 12.5, Foreground = InboxLook.Ink2, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock clock = new() { FontSize = 12.5, Foreground = InboxLook.Ink3, VerticalAlignment = VerticalAlignment.Center };
     readonly DispatcherTimer tick;
