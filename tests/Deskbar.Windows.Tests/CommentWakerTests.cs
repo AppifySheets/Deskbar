@@ -89,6 +89,7 @@ public sealed class CommentWakerTests : IDisposable
             return Result.Success();
         },
         knowsSkill: (task, skill) => Task.FromResult(task.Sessions.Any(session => knownSkills.Contains((session.Folder, skill)))),
+        userOnlySkill: (_, skill) => userOnlySkills.Contains(skill),
         heldByLimit: session => heldByLimit.Contains(session.Id),
         freeSlots: () => atCap ? 0 : 1,
         woke: wokenAt.Add,
@@ -620,6 +621,117 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("look at this", InboxText("aaaaaaaa-1"));
         Assert.StartsWith("Deskbar: the user commented on your task", InboxText("aaaaaaaa-1"));
         Assert.Empty(resumed);
+    }
+
+    // The skills whose file says Claude Code runs them only when typed (CommentWaker's userOnlySkill, Deskbar-reports #13).
+    readonly HashSet<string> userOnlySkills = [];
+
+    // Deskbar-reports #13: a comment opening with a skill Claude Code runs only when typed is the session's typed prompt.
+    // An idle background session is stopped and resumed with the comment and nothing else (a line of Deskbar's would stop
+    // it being a command, or land in the skill's arguments), and nothing goes into its inbox.
+    [Fact]
+    public void A_user_only_skill_restarts_an_idle_session_with_the_comment_as_its_prompt()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        knownSkills.Add((@"E:\repos\Work", "create-pr"));
+        userOnlySkills.Add("create-pr");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "/create-pr 1234 ");
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        Assert.Equal("/create-pr 1234", Assert.Single(resumed).Message);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")) && InboxText("aaaaaaaa-1").Trim().Length > 0);
+    }
+
+    // A session that does not run is resumed with it, as with any comment, and nothing needs stopping.
+    [Fact]
+    public void A_user_only_skill_resumes_a_session_that_does_not_run_with_the_comment()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        knownSkills.Add((@"E:\repos\Work", "create-pr"));
+        userOnlySkills.Add("create-pr");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "/create-pr");
+
+        Assert.Empty(stopped);
+        Assert.Equal("/create-pr", Assert.Single(resumed).Message);
+    }
+
+    // A busy background session is never stopped mid-turn: the comment waits, out of its inbox, and goes by a stop and a
+    // resume on the first list that shows the session idle.
+    [Fact]
+    public void A_user_only_skill_waits_for_a_busy_session_to_be_idle()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        knownSkills.Add((@"E:\repos\Work", "create-pr"));
+        userOnlySkills.Add("create-pr");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true }]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "/create-pr 1234");
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
+        // Said once in the thread, so the comment does not look delivered while it waits.
+        Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.TypedWaitsLine);
+
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true }]);
+        Assert.Empty(resumed);
+
+        live.OnNext([Running("aaaaaaaa-1")]);
+        Assert.Equal(["aaaaaaaa"], stopped);
+        Assert.Equal("/create-pr 1234", Assert.Single(resumed).Message);
+        Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.TypedWaitsLine);
+    }
+
+    // A refused resume keeps the comment waiting rather than putting it in the inbox, where a waiter would hand it over
+    // as a hook's words and no slash command runs; the next list tries again.
+    [Fact]
+    public void A_user_only_skill_whose_resume_is_refused_tries_again_on_the_next_list()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        knownSkills.Add((@"E:\repos\Work", "create-pr"));
+        userOnlySkills.Add("create-pr");
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already.");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "/create-pr");
+
+        Assert.Single(resumed);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+
+        resumeAnswer = _ => Result.Success();
+        live.OnNext([]);
+        Assert.Equal(["/create-pr", "/create-pr"], resumed.Select(r => r.Message));
+    }
+
+    // A session in a terminal or VS Code window cannot be restarted from outside: it gets the comment as plain words, told
+    // why the skill cannot run, and is not asked to call the Skill tool that would refuse it.
+    [Fact]
+    public void A_user_only_skill_reaches_a_terminal_session_as_words_with_the_reason()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        knownSkills.Add((@"E:\repos\Work", "create-pr"));
+        userOnlySkills.Add("create-pr");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false)]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "/create-pr 1234");
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("/create-pr 1234", InboxText("aaaaaaaa-1"));
+        Assert.Contains("runs only when it is typed", InboxText("aaaaaaaa-1"));
+        Assert.DoesNotContain("run it now with your Skill tool", InboxText("aaaaaaaa-1"));
     }
 
     // Task 29bdd158: a comment opening with a skill Claude Code lists in the session's folder asks the session to run it.

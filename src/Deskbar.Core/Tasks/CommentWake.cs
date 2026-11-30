@@ -72,6 +72,10 @@ public abstract record WakePlan
 // stopped (it would lose its turn), and a terminal or VS Code session cannot be restarted from outside: both get the
 // inbox, and the comment's note tells the session to fall back to the Playwright browser.
 //
+// A COMMENT TYPED AS THE SESSION'S PROMPT takes the same road (Deskbar-reports #13; CommentWaker passes `chrome` for it):
+// the user's comment that opens with a skill Claude Code runs only when typed (ClaudeSkills.UserOnly) can only reach a
+// session by a resume, whose prompt it becomes. CommentWaker keeps it out of the inbox the plan may still answer.
+//
 // A BIG, COLD SESSION IS COMPACTED BEFORE A COMMENT WAKES IT (task 9368d342, after the 64% limit spike of 2026-11-29). A
 // session idle past its cache's life resends its whole conversation on its first call, about $4.80 of the limit's worth
 // for one question to a 300K Fable session. The resume roads compact such a session first (ClaudeSessions.ResumeWith, the

@@ -1173,6 +1173,26 @@ public partial class App : Application
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+    // Whether a repo skill of the task's sessions is one Claude Code runs only when typed (Deskbar-reports #13,
+    // ClaudeSkills.UserOnly has why the file is read). The skill's SKILL.md, or a command's .md, is looked for in each
+    // session's own folder (a worktree can carry a newer copy) and then its repo, latest session first; the first file found
+    // decides. A name that could leave .claude/skills (a separator, "..", a plugin's "plugin:skill") is never a repo skill,
+    // so it is not looked up at all.
+    static bool UserOnlySkillOf(Deskbar.Core.Tasks.TaskItem task, string skill) =>
+        skill.IndexOfAny([':', '/', '\\']) < 0 && !skill.Contains("..", StringComparison.Ordinal)
+        && task.Sessions
+            .Where(session => session.Folder != "")
+            .OrderByDescending(session => session.Joined)
+            .SelectMany(session => new[] { session.Folder, Deskbar.Core.Tasks.ClaudeStart.RepoOf(session.Folder) })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(folder => new[]
+            {
+                System.IO.Path.Combine(folder, ".claude", "skills", skill, "SKILL.md"),
+                System.IO.Path.Combine(folder, ".claude", "commands", skill + ".md"),
+            })
+            .FirstOrDefault(System.IO.File.Exists) is { } file
+        && Deskbar.Core.Tasks.ClaudeSkills.UserOnly(System.IO.File.ReadAllText(file));
+
     IEnumerable<string> EditorFolderNamesOn(Maybe<Guid> workspace) =>
         workspace.HasNoValue
             ? []
@@ -2347,6 +2367,9 @@ public partial class App : Application
             // sessions works, is delivered with the request to run it (task 29bdd158). Asked through the catalog, so it is
             // the comment box's own list (repo skills only, not the user's or the plugins') and probes a folder not asked yet.
             knowsSkill: async (task, skill) => (await skillCatalog.For(SessionRepos(task))).Any(choice => choice.Name == skill),
+            // ...and one whose file says Claude Code runs it only when typed goes as the session's typed prompt instead
+            // (Deskbar-reports #13, ClaudeSkills.UserOnly), since the Skill tool refuses such a skill.
+            userOnlySkill: UserOnlySkillOf,
             // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit waits in its inbox.
             heldByLimit: claudeSessions.HeldByLimit,
             // C3 and usage pacing step 3: with no free slot under the pace, a message Deskbar wrote that would start a turn
