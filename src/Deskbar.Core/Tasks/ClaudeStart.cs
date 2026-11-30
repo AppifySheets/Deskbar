@@ -33,7 +33,7 @@ public static class ClaudeStart
     public static string FirstMessage(TaskItem task, bool runsSkill = false) =>
         runsSkill && ClaudeSkills.SkillOf(task.Title).HasValue ? WithSkill(task, SkillLine(task.Title)) : FirstMessage(task, MaxMessage);
 
-    static string WithSkill(TaskItem task, string skill) => skill + "\n\n" + FirstMessage(task, MaxMessage - skill.Length - 2);
+    static string WithSkill(TaskItem task, string skill) => skill + "\n\n" + FirstMessage(task, MaxMessage - skill.Length - 2, shorten: false);
 
     // The skill's line is the title, cut to this many characters (a title is one line, TaskNote.Split).
     const int MaxSkillLine = 300;
@@ -43,11 +43,12 @@ public static class ClaudeStart
     static string Whole(string text, int length) =>
         char.IsHighSurrogate(text[length - 1]) ? text[..(length - 1)] : text[..length];
 
-    static string FirstMessage(TaskItem task, int maxMessage)
+    static string FirstMessage(TaskItem task, int maxMessage, bool shorten = true)
     {
         var join = task.Repeat
             .Map(repeat => ScheduledRun(task.Id, repeat))
-            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}) and start on it.");
+            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}) and start on it."
+                + (shorten && task.Title.Length > LongTitle ? ShortenTitle(task.Id) : ""));
         var head = string.Join("\n", new[] { $"Deskbar task {task.Id}: {task.Title}", task.StatusLine }
             .Where(line => !string.IsNullOrWhiteSpace(line)));
         // The room in front of the last line is the limit less that line and the newline that joins them.
@@ -57,6 +58,22 @@ public static class ClaudeStart
         var cut = room > 0 && room < head.Length && char.IsHighSurrogate(head[room - 1]) ? room - 1 : room;
         return (head.Length > room ? head[..cut] : head) + "\n" + join;
     }
+
+    // A TITLE LONGER THAN THIS IS ASKED TO BE SHORTENED (task e487e2e6; the user picked "short titles at the source" for a page head that a dictated title made nine lines tall). He starts a session
+    // by typing his whole request, often two or three dictated sentences, as the task's title, and it would stay the title
+    // in the list and on the page. 60 is the length the briefing calls a phrase ("under about 60 characters", the status
+    // line): a title past it is a request, not a name.
+    const int LongTitle = 60;
+
+    // The sentence that asks for it, after the join line and part of the line that is kept whole, so it counts in the
+    // 1000 characters and the title is what gets cut. After the join, not before: Deskbar records the session on the task
+    // a moment after the start (JoinStarted), the session's own join at once, and TaskBoard.Rename keeps the user's words
+    // (TaskItem.FirstWords) only on a task a session has joined. The title goes on stdin, as `rename` takes any text with
+    // `-` (and as SessionBriefing.StandInTitle already tells a session to do for a picture's title). Not said for a
+    // skill's title (WithSkill: the skill needs its own text) nor for a scheduled run (its title names its job).
+    static string ShortenTitle(Guid id) =>
+        $" Once joined, first give it a title of a few words: deskbar task rename {id} - (the title on stdin). "
+        + "Deskbar keeps the user's words as the chat's first message.";
 
     // THE LAST LINE OF A SCHEDULED RUN'S FIRST MESSAGE (task 0b78269e, spec
     // docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, "A run starts"). Nobody is watching a run: the

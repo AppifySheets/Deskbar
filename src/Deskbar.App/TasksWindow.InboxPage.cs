@@ -530,6 +530,42 @@ public partial class TasksWindow
         return track;
     }
 
+    // The page's title block: bold when important, italic when urgent, struck through while closing, folded to two lines
+    // unless its task is in unfoldedTitles (task e487e2e6, see PageTop).
+    PageTitleBlock TitleBlock(TaskRowView row)
+    {
+        const double size = 16;
+        var text = new TextBlock
+        {
+            Tag = TitleTag,
+            Text = row.Title.ReplaceLineEndings(" "),
+            FontSize = size,
+            LineHeight = FontFamily.LineSpacing * size,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            FontWeight = row.Important ? FontWeights.Bold : FontWeights.SemiBold,
+            FontStyle = row.Urgent ? FontStyles.Italic : FontStyles.Normal,
+            Foreground = InboxLook.Ink,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextDecorations = row.Closing ? TextDecorations.Strikethrough : null,
+        };
+        var title = new PageTitleBlock(text)
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 3, 4, 0),
+            Folded = !unfoldedTitles.Contains(row.Id),
+            FoldChanged = foldedNow =>
+            {
+                if (foldedNow) unfoldedTitles.Remove(row.Id);
+                else unfoldedTitles.Add(row.Id);
+            },
+        };
+        return title;
+    }
+
+    // The tasks whose page title is shown whole (task e487e2e6). In memory, never saved.
+    readonly HashSet<Guid> unfoldedTitles = [];
+
     UIElement PageTop(TaskRowView row, InboxMark mark)
     {
         var first = new DockPanel { LastChildFill = true };
@@ -569,19 +605,14 @@ public partial class TasksWindow
             DockPanel.SetDock(strip, Dock.Right);
             first.Children.Add(strip);
         }
-        first.Children.Add(renaming == row.Id ? TextOf(row).Title : new TextBlock
-        {
-            Tag = TitleTag,
-            Text = row.Title.ReplaceLineEndings(" "),
-            FontSize = 16,
-            FontWeight = row.Important ? FontWeights.Bold : FontWeights.SemiBold,
-            FontStyle = row.Urgent ? FontStyles.Italic : FontStyles.Normal,
-            Foreground = InboxLook.Ink,
-            TextWrapping = TextWrapping.Wrap,
-            TextDecorations = row.Closing ? TextDecorations.Strikethrough : null,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 3, 4, 0),
-        });
+        // THE TITLE SHOWS TWO LINES AT MOST (task e487e2e6; the owner: "this top bar is taking too much space sometimes").
+        // People dictate a whole request as a title, and nine lines of it pushed the chat down. A long title is folded to two
+        // lines ending in "…", and a click on it shows all of it, a second click folds it again (PageTitleBlock, which says why
+        // the cut is a line height and a measure). The click has no other meaning on the page's title, so nothing was taken
+        // from it. Which titles are open is kept here by task id, in memory only, because Draw builds the block again and
+        // would fold it on every redraw. A title that fits in two lines has no click, hand or tooltip: it is as it was.
+        // LineHeight is the font's own natural one (at 16 DIP, as the block had before), so a title that fits is no taller.
+        first.Children.Add(renaming == row.Id ? TextOf(row).Title : TitleBlock(row));
 
         var second = new WrapPanel { Margin = new Thickness(36, 6, 0, 0) };
         var words = Text(PageStateWords(row, mark), 12, mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission ? InboxLook.Amber : InboxLook.Ink2,
@@ -869,6 +900,8 @@ public partial class TasksWindow
     {
         // The refusal is not drawn here any more: it is in the header (CloseBlockers, task 2106492b), which stays in sight.
         var body = new StackPanel { Margin = new Thickness(10, 8, 10, 10) };
+        // HIS WORDS COME FIRST (task e487e2e6): the title he typed before a session shortened it, as his first message.
+        if (FirstWordsBubble(row) is { } firstWords) body.Children.Add(firstWords);
         // The description in full, its pictures under it (TextOf's parts for an open line, uncut: the page has the room).
         if (row.Description.Length > 0)
         {

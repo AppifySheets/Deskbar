@@ -269,6 +269,19 @@ public sealed record TaskItem(
     public string Description { get; init; } = "";
 
     /// <summary>
+    /// The words the user typed as the task's title before a rename replaced them, "" for none (task e487e2e6, the user:
+    /// "it seems like my first message is counted as title ... I want to see my message as first message in the
+    /// chat"). He starts a session by typing his whole request into the add box, which makes it the title; the session
+    /// then gives the task a short title (`task rename`), and without this his words were gone from the task. Set once,
+    /// by TaskBoard.Rename, from the title being replaced, and only on a task a session has joined: those words became
+    /// a message once they were sent to Claude, where a rename of a plain note is only a fixed typo. Never overwritten
+    /// by a later rename (the second title is the session's, not his). The page draws it as his first message above the
+    /// description (TasksWindow.InboxPage, PageBody). It comes from the task's own title at rename time and never from a
+    /// transcript, which Deskbar only reads. An init property like the flags, stored as an optional `firstWords`.
+    /// </summary>
+    public string FirstWords { get; init; } = "";
+
+    /// <summary>
     /// When the task last BEGAN waiting on Petre (a session's ask, or a status set to Waiting by hand), or none. What
     /// `answered` settles a session's comments since: Raised cannot say it, since a status set by hand never moves it. A
     /// stored optional field; a file without it falls back to Raised.

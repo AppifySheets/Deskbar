@@ -2892,7 +2892,8 @@ public partial class TasksWindow : Window
         // RULING 62: any comment can be settled (a question that has its answer) or brought back, from its own button; the
         // comment stays either way.
         // Not on the manager's page (task 6c4c067f): its bubbles are the user's messages to the manager, no task's comments.
-        if (taskId != Deskbar.Core.Tasks.ManagerSession.PageId)
+        // Nor on the page's first bubble (task e487e2e6, FirstWordsBubble): it is the task's title as it was, no comment of the board's.
+        if (taskId != Deskbar.Core.Tasks.ManagerSession.PageId && comment.Id != Guid.Empty)
         actions.Add(Small(new TextBlock { Text = comment.Settled ? "Unsettle" : "Settle", Foreground = DimInk, FontSize = 10 },
             comment.Settled ? "Unsettle comment" : "Settle comment",
             () => Actions?.SettleComment(comment.Id, !comment.Settled),

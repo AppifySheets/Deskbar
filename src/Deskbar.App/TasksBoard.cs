@@ -2005,6 +2005,8 @@ public sealed partial class TasksBoard : IDisposable
         Created = task.Created,
         Assignee = task.Assignee,
         Description = task.Description,
+        // The words he typed before a session renamed the task (task e487e2e6): the page's first bubble.
+        FirstWords = task.FirstWords,
         // The answers the open question offers (TaskItem.QuestionOptions), for the buttons under it; empty for none.
         QuestionOptions = task.QuestionOptions,
         // Whether it waits on a deploy hand-over rather than a question (task a87891ca): the mark, the header and the chip.
@@ -2362,6 +2364,9 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>Petre's own markdown under the title (Ruling 58), "" for none.</summary>
     public string Description { get; init; } = "";
+
+    /// <summary>The title he typed before a session renamed the task (TaskItem.FirstWords, task e487e2e6), "" for none.</summary>
+    public string FirstWords { get; init; } = "";
 
     /// <summary>
     /// The answers the session offered with the question this task waits on now (TaskItem.QuestionOptions, AnswerOptions),

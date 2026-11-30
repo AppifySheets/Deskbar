@@ -434,6 +434,28 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.True(new JsonTaskStore(dir).Load().Value.Tasks.Single().AnsweredInReply.HasNoValue);
     }
 
+    // Task e487e2e6: the words the user typed before a session renamed the task survive a restart. A task without them
+    // writes no field, and a file written before the field existed (or with a wrong-typed one) reads as none.
+    [Fact]
+    public void First_words_round_trip_and_an_older_file_reads_as_none()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = Sample();
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { FirstWords = "Fix the **bar**, it jumps\nand more" } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.Equal(["", "Fix the **bar**, it jumps\nand more", ""], loaded.Tasks.Select(t => t.FirstWords));
+        Assert.Equal(1, File.ReadAllText(TasksPath).Split("\"firstWords\"").Length - 1);
+
+        File.WriteAllText(TasksPath, Version2(status: "\"Backlog\""));
+        Assert.Equal("", new JsonTaskStore(dir).Load().Value.Tasks.Single().FirstWords);
+
+        File.WriteAllText(TasksPath, Version2(status: "\"Backlog\"").Replace("\"workspaceId\": null,", "\"workspaceId\": null, \"firstWords\": 7,"));
+        Assert.Equal("", new JsonTaskStore(dir).Load().Value.Tasks.Single().FirstWords);
+    }
+
     // Ruling 19: a session /clear replaced keeps the mark across a restart, so the keeper still leaves it alone after a
     // reboot. A session without it writes no field, and a file written before it existed reads as not replaced.
     [Fact]

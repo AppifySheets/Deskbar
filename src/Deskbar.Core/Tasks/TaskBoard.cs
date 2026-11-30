@@ -942,8 +942,21 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .OrderBy(t => t.Rank).ThenByDescending(t => t.Raised).ThenBy(t => t.Id)
             .ToArray();
 
+    // A RENAME KEEPS THE FIRST TITLE OF A TASK A SESSION HAS JOINED (task e487e2e6, the user: "I want to see my message as
+    // first message in the chat"). He starts a session by typing his whole request as the title; the session renames the
+    // task to a few words, and the old title would be gone from everywhere. So the first rename of such a task copies the
+    // title it replaces into FirstWords, once: a later rename (the second title is the session's) leaves it. A task with no
+    // session is a note, and a rename of a note is a fixed typo, so it stores nothing. The words come from the task's own
+    // title here and never from a transcript, which Deskbar only reads. An ADOPTED task (AdoptSession) has Deskbar's title,
+    // the session's name or its folder, which he never typed, so it keeps nothing either.
     public Result<TaskBoard> Rename(Guid id, string title, DateTimeOffset now) =>
-        CleanTitle(title).Bind(clean => Change(id, t => t with { Title = clean, UpdatedAt = now, Adopted = false }));
+        CleanTitle(title).Bind(clean => Change(id, t => t with
+        {
+            Title = clean,
+            UpdatedAt = now,
+            Adopted = false,
+            FirstWords = t.IsClaudes && !t.Adopted && t.FirstWords.Length == 0 && !string.Equals(t.Title, clean, StringComparison.Ordinal) ? t.Title : t.FirstWords,
+        }));
 
     public Result<TaskBoard> MoveTo(Guid id, Maybe<Guid> workspace, DateTimeOffset now) =>
         Change(id, t => t with { WorkspaceId = workspace, UpdatedAt = now, Adopted = false });

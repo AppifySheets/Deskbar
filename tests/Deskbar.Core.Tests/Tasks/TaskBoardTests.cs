@@ -576,6 +576,47 @@ public class TaskBoardTests
         Assert.Equal("A task needs a title", board.Rename(id1, " ", clock).Error);
     }
 
+    // Task e487e2e6 (the user: "I want to see my message as first message in the chat"): the first rename of a task a session
+    // has joined keeps the title it replaces, once. The title is the user's own request, typed into the add box.
+    [Fact]
+    public void Renaming_a_task_a_session_joined_keeps_its_first_title_once()
+    {
+        const string request = "Please look at why the tasks panel jumps when I open a long chat, and then fix it";
+        var board = Note(TaskBoard.Empty, id1, ws, request).Join(id1, Session("s1"), clock).Value;
+        Later();
+
+        var first = board.Rename(id1, "Panel jumps", clock).Value;
+        Assert.Equal("Panel jumps", Get(first, id1).Title);
+        Assert.Equal(request, Get(first, id1).FirstWords);
+
+        // The second rename is the session's own second thought: the user's words stay.
+        var second = first.Rename(id1, "Panel jump fix", clock).Value;
+        Assert.Equal("Panel jump fix", Get(second, id1).Title);
+        Assert.Equal(request, Get(second, id1).FirstWords);
+    }
+
+    [Fact]
+    public void Renaming_a_note_no_session_joined_keeps_nothing()
+    {
+        var board = Note(TaskBoard.Empty, id1, ws, "Dishwaher tablets");
+
+        var renamed = board.Rename(id1, "Dishwasher tablets", clock).Value;
+
+        Assert.Equal("Dishwasher tablets", Get(renamed, id1).Title);
+        Assert.Equal("", Get(renamed, id1).FirstWords);
+    }
+
+    [Fact]
+    public void Renaming_to_the_same_title_keeps_nothing_and_an_adopted_task_keeps_no_words_it_never_typed()
+    {
+        var joined = Note(TaskBoard.Empty, id1, ws, "Fix the bar").Join(id1, Session("s1"), clock).Value;
+        Assert.Equal("", Get(joined.Rename(id1, "Fix the bar", clock).Value, id1).FirstWords);
+
+        // The title of an adopted task is Deskbar's (the session's name or its folder), not the user's request.
+        var adopted = TaskBoard.Empty.AdoptSession(Agent("s2", "Stray"), ws, clock, id2).Value.Board;
+        Assert.Equal("", Get(adopted.Rename(id2, "Mine now", clock).Value, id2).FirstWords);
+    }
+
     [Fact]
     public void Unknown_ids_fail()
     {
