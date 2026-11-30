@@ -2316,6 +2316,65 @@ public class ClaudeSessionsTests
         Assert.Equal("", rig.Task(note.Id).StatusLine);
     }
 
+    // A start is counted from the moment it goes, under the key "start:<task id>" since its session id is not known yet.
+    // When the session is found that entry moves to the session id (same time), so ClaudeRunning counts a listed working
+    // session once, not as itself and as the key, until SessionKeeper.Grace has passed. One started session, listed busy
+    // with a process, counts as 1 before, during and after the grace.
+    [Fact]
+    public async Task One_started_session_listed_working_counts_as_one_running_before_and_after_the_grace()
+    {
+        using var rig = new Rig();
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = "b0000001-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            rig.Cli.Busy.Add(id);
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var started = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(5));
+
+        Assert.True((await started).IsSuccess);
+        Assert.True(rig.Task(note.Id).Sessions.Single().IsLive);
+        // Well under the 30 s grace after the start (4 s, then 19 s): one task session is running. And once the grace is
+        // over (the start was at about 1 s): still one. All three are read before asserting, so a failure shows each.
+        var at5 = sessions.Slots().Running;
+        rig.RunTo(Seconds(20));
+        var at20 = sessions.Slots().Running;
+        rig.RunTo(Seconds(45));
+        var at45 = sessions.Slots().Running;
+
+        Assert.Equal([1, 1, 1], new[] { at5, at20, at45 });
+    }
+
+    // The start is counted before the list shows its session (a burst of starts inside one poll must not all see a free
+    // slot), and a start that failed outright holds no slot.
+    [Fact]
+    public void A_started_session_the_list_does_not_show_yet_counts_as_one_and_a_failed_start_counts_none()
+    {
+        using var rig = new Rig();
+        var unlisted = rig.Tasks.AddNote("Not listed yet", Maybe<Guid>.None).Value;
+        var failing = rig.Tasks.AddNote("Fails", Maybe<Guid>.None).Value;
+        rig.Cli.Start = (message, _) => message.Contains("Fails")
+            ? Result.Failure<string>("no session")
+            : Result.Success("backgrounded · b0000002 · started");
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        _ = sessions.Start(unlisted, @"E:\repos\Work");
+        rig.RunTo(Seconds(3));
+        var withStart = sessions.Slots().Running;
+        _ = sessions.Start(failing, @"E:\repos\Work");
+        rig.RunTo(Seconds(5));
+        var afterFailure = sessions.Slots().Running;
+
+        Assert.Equal([1, 1], new[] { withStart, afterFailure });
+    }
+
     // Task baf83d68, item 8: his own click on a task whose start waits takes that start's place, so the task gets one
     // session, not a second once the queue lets the waiting one go.
     [Fact]
