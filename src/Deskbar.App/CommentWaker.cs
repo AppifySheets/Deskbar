@@ -619,8 +619,11 @@ sealed class CommentWaker : IDisposable
         // showed in the thread like any delivered comment, so the user took it as sent and asked why it woke nothing.
         // Only for SaysHeld (the manager's comment), and not when a released message is held again in its old place
         // (HeldAs already set). The words promise nothing: held messages live in memory, and a restart drops them.
-        if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
+        // HELD FIRST, SAID AFTER (task 80d999cf). On 2026-11-30 the note went into the thread, then the board's redraw for it
+        // threw (the delivery ran off the UI thread, see AtHome) before the message was held: the thread said "waits for a
+        // free slot" while nothing waited, and the manager's comments on six tasks were never delivered.
         held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
+        if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
         trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
     }
 
