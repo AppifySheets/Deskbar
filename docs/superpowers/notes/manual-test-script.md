@@ -2252,15 +2252,15 @@ FI2. Do the same while the in-progress task waits on you (it has asked a questio
 FI3. Wake the builder as in FI1 and tell it the folded task does not fit. It hands it back: `task reopen <id>`, `task comment <id> -` with the reason on stdin, `task start <id>`. The task comes out of Closed into the backlog, carries the comment, and a new session starts on it and does not fold it again.
 FI4. Run `deskbar.cmd task overview` with a task that has a pull request: its line shows `prs: #N open` while the pull request is open and `prs: #N merged` once it is merged.
 
-## The Claude card counts running sessions
+## The Claude card counts the tasks Claude is working on
 
-(Task f9b7a6cc.) Needs the Inbox view, a few Claude task sessions, and Manage's cap set low (2, say) so resumes queue.
+(Task f9b7a6cc, then the card's number changed from running sessions over the cap to the working lines.) Needs the Inbox view, a few Claude task sessions, and Manage's cap set low (2, say) so resumes queue.
 
-CC1. Before Deskbar has read the session list (right after a start), the Claude card shows its line count like the other cards.
-CC2. Once the list is read, the card shows the running sessions over the cap, for example "2/2", the cap small and grey after the number. Hover it: "Claude: N. 2 task sessions running, the most Deskbar runs at once is 2", N being the tab's lines.
-CC3. A session that has finished its turn and only waits on a background build leaves the count within a poll (15 seconds), with no line moving.
+CC1. The Claude card shows one number with nothing after it: how many lines of the Claude tab have a spinning icon. Idle lines and lines under "WAITING FOR A SLOT" are not counted.
+CC2. Hover it: "Claude: N. W working now", N being the tab's lines and W the number on the card. The cap is not on the card; it is on the foot of the bar's task list.
+CC3. Switch between "This workspace" and "Everywhere": the number follows the lines on show. When a line's icon stops or starts spinning, the number changes with it.
 CC4. With resumes held by the cap, their tasks show under "WAITING FOR A SLOT  starts when one frees", below Idle and above the usage-limit stops, not among the idle lines. As a slot frees, the task leaves that caption for Working now.
-CC5. Start a session yourself from a task's menu while at the cap: the card shows "3/2", since your own starts are never held.
+CC5. Start a session yourself from a task's menu while at the cap: the bar's footer shows "3/2", since your own starts are never held, and the card shows 3.
 CC6. The trace log (trace.on) says "N queued resumes wait, R task sessions are running, the cap is C", R being the measured count.
 
 ## The wake ledger records why each session woke
@@ -2282,7 +2282,7 @@ WL8. Comment on a big, cold session that Deskbar compacts before resuming (the t
 
 KW1. About a minute after the ask, `deskbar.cmd keep-warm status` lists the session: its task, its context, `nextAt` about 50 minutes after its last call, 0 rounds, "asks the user".
 KW2. At `nextAt` the trace says "keep-warm of <id> (task ..., N tokens) sent by a resume" (or "through its waiter" for a session still listed idle), then within a minute "keep-warm of <id> task ...: read R, wrote W of P tokens", with R close to P and W a few thousand at most. A resumed session leaves `claude agents` again a moment later.
-KW3. The task does not move: still Waiting on you with the same question, no "Resumed" line in its thread, no status line change, no blink of its workspace, and the Claude card's running count does not go up during the round.
+KW3. The task does not move: still Waiting on you with the same question, no "Resumed" line in its thread, no status line change, no blink of its workspace, and neither the Claude card's number nor the bar footer's running count goes up during the round.
 KW4. A second round comes about 50 minutes after the first, and its trace line shows W in the hundreds: the first round's write is now the estimate.
 KW5. Answer the question (a comment, an answer button, or merge the pull request it asked about): the session leaves `keep-warm status` within a minute and gets no more rounds. Done or Close the task: the same.
 KW6. `deskbar.cmd keep-warm off`: no round goes and status lists nothing; `keep-warm on` brings them back at the next scan.
@@ -2389,7 +2389,7 @@ RL5. Right after a cold resume is admitted, the pace's line in `deskbar.cmd usag
 
 ## A Done task shows Claude working while its session is at work
 
-(Task 9b7ac449.) Needs Claude sessions on, with a session list (the Claude card shows "N / M"), and the panel in the Inbox look.
+(Task 9b7ac449.) Needs Claude sessions on, with a session list (the bar's footer shows "N/M"), and the panel in the Inbox look.
 
 RW1. Mark a task Done whose session is still live (`deskbar.cmd task done --session <id>`), then comment on it so its session runs a turn. While the turn runs, its Inbox line wears the turning working mark with the three dots, and its page says "Claude is working" with no "Close task" row. The line stays among the finished tasks.
 RW2. When the turn ends, the line and the page go back to the done tick and "Finished. Check it and close" (or "Finished. Waits for its N open subtasks" on a parent) within a session poll.

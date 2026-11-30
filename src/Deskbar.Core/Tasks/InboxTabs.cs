@@ -132,6 +132,14 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     public int Count(InboxTab tab) => Lines.Count(l => tab == InboxTab.All || l.Tab == tab);
 
     /// <summary>
+    /// How many of a tab's lines carry the working mark (<see cref="InboxMark.Working"/>), the lines whose icon spins: the
+    /// number the Claude card shows. Counted the way <see cref="Count"/> counts, by each line's own tab, so it never passes
+    /// the tab's count; and over the same lines, after every filter and the workspace scope, so it is what the user sees
+    /// spinning. A task with two working sessions is one line and counts once.
+    /// </summary>
+    public int Working(InboxTab tab) => Lines.Count(l => l.Mark == InboxMark.Working && (tab == InboxTab.All || l.Tab == tab));
+
+    /// <summary>
     /// A tab's lines, in the order they are drawn. All's are every line in the order Split left them: by tab, then by
     /// section, then the List's order (see the header).
     /// </summary>

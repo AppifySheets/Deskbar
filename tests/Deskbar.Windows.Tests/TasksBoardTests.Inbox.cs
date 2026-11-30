@@ -239,7 +239,7 @@ public partial class TasksBoardTests
         ChooseInbox(t);
 
         Assert.Equal("Needs you: 2", ButtonNamed(t.Window.InboxHeaderShown!, "Needs you").ToolTip);
-        Assert.Equal("Claude: 2", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+        Assert.Equal("Claude: 2. 1 working now", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
         Assert.Equal("Notes: 1", ButtonNamed(t.Window.InboxHeaderShown!, "Notes").ToolTip);
         Assert.Equal([k.Asking, k.Done], DrawnInboxLines(t));
         Assert.Equal(["Questions", "Finished"], t.Window.Headers);
@@ -252,48 +252,51 @@ public partial class TasksBoardTests
         Assert.Equal([k.Note], DrawnInboxLines(t));
     });
 
-    // Task f9b7a6cc ("i have a limit of 10 parallel sessions in deskbar but there are 14 items in claude, why?"): with the
-    // cap's count to go by, the Claude card shows the running sessions over the cap instead of its line count, which the
-    // tooltip still gives. Without one (no session list yet) it counts its lines like the other cards.
+    // The Claude card counts the lines of its tab that are working, with no cap after it and no "of N" (history in the
+    // comment above TasksWindow.TabButton). The tooltip still gives the tab's line count. Idle lines and lines whose resume
+    // waits for a slot are in the tab but not in the number, and a working line the workspace scope hides is not either.
     [Fact]
-    public void The_claude_card_shows_running_sessions_over_the_cap_once_there_is_a_count() => StaThread.Run(() =>
+    public void The_claude_card_counts_the_working_lines_without_a_cap() => StaThread.Run(() =>
     {
-        var slots = Maybe<ClaudeSlots>.None;
-        using var t = Build(workingOf: task => task.Title == "Review the diff" ? 1 : 0, claudeSlots: () => slots);
+        using var t = Build(workingOf: task => task.Title.StartsWith("Working") ? 1 : 0);
         InboxTasks(t);
+        IReadOnlyList<string> CardTexts() => Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Claude")).OfType<TextBlock>().Select(b => b.Text).ToArray();
+        for (var i = 1; i <= 4; i++) t.Tasks.Create($"Working {i}", t.Gepha, Session($"w{i}"));
+        var queued = t.Tasks.Create("Queued resume", t.Gepha, Session("q1")).Value.Id;
+        t.Tasks.SetStatusLine(queued, ClaudeSessions.ResumeQueuedLine + "the cap is reached");
+        t.Tasks.Create("Working elsewhere", t.Sparrow, Session("w5"));
         t.Controller.Show();
         ChooseInbox(t);
-        IReadOnlyList<string> CardTexts() => Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Claude")).OfType<TextBlock>().Select(b => b.Text).ToArray();
-        Assert.Equal(["2", "Claude"], CardTexts());
+        t.Controller.FilterWorkspace(TaskWorkspaceFilter.All);
 
-        slots = Maybe.From(new ClaudeSlots(7, 10));
-        t.Controller.Refresh();
-
-        Assert.Equal(["7", "/10", "Claude"], CardTexts());
-        Assert.Equal("Claude: 2. 7 task sessions running, the most Deskbar runs at once is 10",
-            ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+        // Everywhere: "Working 1" to "Working 4" and "Working elsewhere". "Review the diff" and "Read the extension" are idle.
+        Assert.Equal(["5", "Claude"], CardTexts());
+        Assert.DoesNotContain(CardTexts(), x => x.Contains('/'));
+        // The tab holds more lines than work: 5 working, 2 idle and the queued one.
+        Assert.Equal("Claude: 8. 5 working now", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
         // Only the Claude card changes.
         Assert.Equal("Notes: 1", ButtonNamed(t.Window.InboxHeaderShown!, "Notes").ToolTip);
+
+        // Under "Sparrow" only: the four working lines of GEPHA are out of the list, so out of the number.
+        t.Controller.FilterWorkspace(TaskWorkspaceFilter.On(t.Sparrow));
+        Assert.Equal(["1", "Claude"], CardTexts());
+        // Under GEPHA: the one working line elsewhere is out.
+        t.Controller.FilterWorkspace(TaskWorkspaceFilter.On(t.Gepha));
+        Assert.Equal(["4", "Claude"], CardTexts());
     });
 
-    // Review finding on task f9b7a6cc: at the narrowest panel (360 DIP, four cards of about 80 DIP) the cap after the
-    // running number must not be clipped, even past the cap ("12/10"), since it is the number the card exists to show.
+    // A filter that hides lines leaves no "of N" on the Claude card: its number is not a line count. Another card still has it.
     [Fact]
-    public void The_claude_cards_cap_fits_at_the_narrowest_panel() => StaThread.Run(() =>
+    public void The_claude_card_has_no_of_n_while_a_filter_hides_tasks() => StaThread.Run(() =>
     {
-        using var t = Build(width: 360, workingOf: task => task.Title == "Review the diff" ? 1 : 0,
-            claudeSlots: () => Maybe.From(new ClaudeSlots(12, 10)));
+        using var t = Build(workingOf: task => task.Title == "Review the diff" ? 1 : 0);
         InboxTasks(t);
         t.Controller.Show();
         ChooseInbox(t);
-        t.Window.UpdateLayout();
+        t.Controller.FilterWorkspace(TaskWorkspaceFilter.On(t.Sparrow));
 
-        var card = ButtonNamed(t.Window.InboxHeaderShown!, "Claude");
-        var face = Inside(card).OfType<Border>().First(b => b.Child is StackPanel);
-        var cap = Inside(card).OfType<TextBlock>().Single(b => b.Text == "/10");
-        var right = cap.TranslatePoint(new Point(cap.ActualWidth, 0), face).X;
-        Assert.True(right <= face.ActualWidth - face.Padding.Right - face.BorderThickness.Right + 0.5,
-            $"the cap ends at {right:F1} DIP in a face {face.ActualWidth:F1} DIP wide");
+        var texts = Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Claude")).OfType<TextBlock>().Select(b => b.Text).ToArray();
+        Assert.Equal(["0", "Claude"], texts);
     });
 
     // Task be98c892: "Pin to top" on a line's menu puts the task under a Pinned caption on top of every tab, while the

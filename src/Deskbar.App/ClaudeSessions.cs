@@ -798,9 +798,9 @@ public sealed partial class ClaudeSessions : IDisposable
     int Running() => ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded);
 
     /// <summary>
-    /// The task sessions running now as the cap counts them, and the cap (task f9b7a6cc): the Inbox's Claude card shows
-    /// these, "8 / 10", where it used to show how many task lines its tab holds. Petre read that line count (14, with
-    /// queued resumes and idle sessions in it) as sessions running past his cap of 10. Running can pass the cap, since the
+    /// The task sessions running now as the cap counts them, and the cap (task f9b7a6cc): the bar's footer shows these,
+    /// "8/10". The Inbox's Claude card showed them too until it counted working lines instead (the pace moves the cap on
+    /// every poll, and this count follows the cap's rules, not the lines' marks). Running can pass the cap, since the
     /// user's own starts, clicks and comments are not held.
     /// </summary>
     // Started anyway counted apart (task 3206e543, ClaudeSessions.UsageLog.cs), never more than the running count.

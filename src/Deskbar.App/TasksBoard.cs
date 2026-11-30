@@ -132,8 +132,6 @@ public sealed partial class TasksBoard : IDisposable
     // Whether a start of the task is in flight (task ef2b68c9; the App's ClaudeTaskActions.Starting): TaskRowView.Starting.
     readonly Func<TaskItem, bool> starting;
     readonly Func<bool> knowsActivity;
-    // The Inbox's Claude card numbers (task f9b7a6cc; the App's ClaudeSessions.Slots): running task sessions and the cap.
-    readonly Func<Maybe<ClaudeSlots>> claudeSlots;
     // Whether Open Claude on a task can open anything (task 6a57f59b; the App's ClaudeTaskActions.CanOpen): TaskRowView.OpensSession.
     readonly Func<TaskItem, bool> opensSession;
 
@@ -329,8 +327,6 @@ public sealed partial class TasksBoard : IDisposable
     //   opensSession  whether Open Claude on a task can open anything (task 6a57f59b, ClaudeTaskActions.CanOpen): the line's
     //                 Claude icon, its menu and its thread offer Open Claude only then, else Start Claude on this. None:
     //                 judged on sessionsOf, the thread's own rule (TaskRowView.HasSessionIn)
-    //   claudeSlots   the task sessions the cap counts as running and the cap (task f9b7a6cc, ClaudeSessions.Slots), for
-    //                 the Inbox's Claude card. None, or a None answer: the card shows its line count like the others
     //   starting      whether a start of the task is in flight (task ef2b68c9, ClaudeTaskActions.Starting): the task's
     //                 window and line leave Start Claude on this out meanwhile (TaskRowView.Starting). None: never
     // Internal because TasksPanel is: only the App and the tests build a board.
@@ -347,7 +343,6 @@ public sealed partial class TasksBoard : IDisposable
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskMentions = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
-        Func<Maybe<ClaudeSlots>>? claudeSlots = null,
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
@@ -367,7 +362,6 @@ public sealed partial class TasksBoard : IDisposable
         this.holds = hold is null ? _ => false : holds ?? (_ => false);
         this.compactSession = compactSession;
         this.clearSession = clearSession;
-        this.claudeSlots = claudeSlots ?? (() => Maybe<ClaudeSlots>.None);
         this.stopClaude = stopClaude;
         this.stopsClaude = stopClaude is null ? _ => false : stopsClaude ?? (_ => true);
         this.pickFolder = pickFolder;
