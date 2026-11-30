@@ -69,6 +69,11 @@ namespace Deskbar.Core.Tasks;
 // A HOLD FROM OUTSIDE (Hold): the usage watch's hold (task ec5efb52, docs/superpowers/specs/2026-11-29-usage-watch-design.md,
 // section 3) sets the pace to 0 with its own reason through ClaudeSessions.PaceHold, whatever the sum says.
 //
+// THE MACHINE BUSY (Busy; MachineLoad, Deskbar task c454d19a): while the CPU or memory average stays over Petre's threshold
+// the pace is 0 too, with PaceMode.Busy and the load in words, pacing off included, since it has its own switch. Coming out
+// of it the pace climbs back one a minute from 0, pacing off included (RampAfterBusy): the sessions told to wait get their
+// "carry on" one at a time, so they do not all start their builds again at once and load the machine straight back up.
+//
 // A PURE CLASS: readings, the estimate, the settings and "now" in, a decision and its words out.
 
 /// <summary>Why the pace is what it is.</summary>
@@ -88,6 +93,8 @@ public enum PaceMode
     WeekReserve,
     /// <summary>A hold from outside (the usage watch): 0.</summary>
     Held,
+    /// <summary>The machine is busy (MachineLoad, task c454d19a): 0 until it calms down.</summary>
+    Busy,
 }
 
 /// <summary>What the pace is computed from that Petre sets (AppState).</summary>
@@ -102,8 +109,9 @@ public sealed record PaceSettings(bool On, int Max, int Reserve, int WeekReserve
 /// <param name="Hold">A hold from outside, with its reason in words; none, no hold.</param>
 /// <param name="Reloading">Points of the cold reloads Deskbar admitted that no reckoning has seen yet (pacing step 4,
 /// ReloadSpread.Unread); they come out of the even sum at once, as the set-aside does.</param>
+/// <param name="Busy">The machine-busy hold's reason while the machine is busy (MachineLoad.Hold); none otherwise.</param>
 public sealed record PaceInput(DateTimeOffset Now, UsageReading? Reading, UsageEstimate? Estimate, PaceSettings Settings,
-    double SetAside, Maybe<string> Hold, double Reloading = 0);
+    double SetAside, Maybe<string> Hold, double Reloading = 0, Maybe<string> Busy = default);
 
 /// <summary>One decision of the pace, kept by ClaudeSessions until the next poll.</summary>
 /// <param name="Pace">The effective cap: how many sessions Deskbar's own work may keep busy now.</param>
@@ -181,9 +189,12 @@ public static class UsagePace
     public static PaceDecision Next(Maybe<PaceDecision> before, PaceInput input)
     {
         var target = Target(input);
-        // Off, the fallback and a hold are not paced, so no guard applies: the setting, or 0, at once.
-        if (target.Mode is PaceMode.Off or PaceMode.NoReading or PaceMode.Held)
+        // A hold and the machine busy give 0 at once. Off and the fallback are not paced, so they give the setting at once,
+        // except while they climb back out of a busy spell (RampAfterBusy).
+        if (target.Mode is PaceMode.Held or PaceMode.Busy)
             return Changed(before, target with { Target = target.Pace });
+        if (target.Mode is PaceMode.Off or PaceMode.NoReading)
+            return Changed(before, RampAfterBusy(before, target, input.Now));
         var stale = input.Reading?.FiveHour is { } five && input.Now - five.ReadAt > StaleAfter;
         var previous = before.Where(b => b.Mode is not (PaceMode.Off or PaceMode.NoReading)).Map(b => b.Pace);
         var pace = target.Pace;
@@ -194,6 +205,22 @@ public static class UsagePace
             : stale ? $"{target.Why}; held at {pace} until the meter reads again (its last reading is {(int)(input.Now - input.Reading!.FiveHour!.ReadAt).TotalMinutes} min old)"
             : $"{target.Why}; rising to it by one a minute";
         return Changed(before, target with { Pace = pace, Target = target.Pace, Why = why });
+    }
+
+    // Out of a busy spell, with pacing off or no reading, the setting is reached one a minute (see the header): the pace
+    // before was Busy's 0, or this mode's own pace still under its setting. Anything else gives the setting at once.
+    static PaceDecision RampAfterBusy(Maybe<PaceDecision> before, PaceDecision target, DateTimeOffset now)
+    {
+        var climbing = before.HasValue && before.Value.Pace < target.Pace
+            && (before.Value.Mode == PaceMode.Busy || (before.Value.Mode == target.Mode && before.Value.Pace < before.Value.Target));
+        if (!climbing) return target with { Target = target.Pace };
+        var pace = now - before.Value.ChangedAt >= RiseEvery ? before.Value.Pace + 1 : before.Value.Pace;
+        return target with
+        {
+            Pace = pace,
+            Target = target.Pace,
+            Why = pace == target.Pace ? target.Why : $"{target.Why}; rising to it by one a minute after the machine was busy",
+        };
     }
 
     // The decision with ChangedAt carried over from the one before while the pace stays the same.
@@ -208,7 +235,7 @@ public static class UsagePace
     /// off does not turn the reserve off either: Petre, "i want 85 to hold either way".
     /// </summary>
     public static Maybe<PaceDecision> Reserve(PaceInput input) =>
-        Target(input with { Hold = Maybe<string>.None, Settings = input.Settings with { On = true } })
+        Target(input with { Hold = Maybe<string>.None, Busy = Maybe<string>.None, Settings = input.Settings with { On = true } })
             is { Mode: PaceMode.Reserve or PaceMode.WeekReserve } inside
             ? Maybe.From(inside)
             : Maybe<PaceDecision>.None;
@@ -223,6 +250,7 @@ public static class UsagePace
             new(pace, max, mode, why, used, left, hours, perBusy, pace, now, now, runsOut);
 
         if (input.Hold is { HasValue: true } hold) return Decide(0, PaceMode.Held, hold.Value);
+        if (input.Busy is { HasValue: true } busy) return Decide(0, PaceMode.Busy, busy.Value);
         if (!settings.On) return Decide(max, PaceMode.Off, "pacing is off, so the cap is the setting");
         if (input.Reading?.FiveHour is not { } five)
             return Decide(max, PaceMode.NoReading, "no usage reading has arrived yet, so the cap is the setting");
@@ -319,6 +347,8 @@ public static class UsagePace
             PaceMode.Held => "usage held" + At("until {0}"),
             PaceMode.Reserve => "usage reserve" + At("until the {0} reset"),
             PaceMode.WeekReserve => "week reserve" + At("until {0}"),
+            // The machine-busy hold (task c454d19a): no time, it ends when the load does.
+            PaceMode.Busy => "machine busy",
             // "allows 1 session now, 6 at most" (task 80d999cf): the bare "usage pace 1 of 6" read as "one of six slots is
             // taken, so why wait?" to the manager on 2026-11-30, when the pace was 1 and one session already ran.
             _ => Inv($"usage pace allows {decision.Pace} {(decision.Pace == 1 ? "session" : "sessions")} now, {decision.Max} at most"),
@@ -339,6 +369,13 @@ public static class UsagePace
         // hold's reason, every tripped signal with its summary and when it lets go (UsageHold.Reason).
         if (decision.Mode == PaceMode.Held)
             return line with { Rest = $"{line.Rest} · held{wait}", Tip = $"{line.Tip}\nHeld: {decision.Why}.{waits}" };
+        // The machine-busy hold (task c454d19a): "machine busy" beside the usage, and the load in the tooltip.
+        if (decision.Mode == PaceMode.Busy)
+            return line with
+            {
+                Rest = $"{line.Rest} · machine busy{wait}",
+                Tip = $"{line.Tip}\nMachine busy: {decision.Why}. Deskbar's own starts, resumes and messages wait until it calms down.{waits}",
+            };
         var outAt = decision.RunsOutAt is { } at
             ? $" At this rate the window runs out at {TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}, before its reset."
             : "";

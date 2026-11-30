@@ -26,8 +26,8 @@ public class UsagePaceTests
         new(at ?? T0, percent, UsageReckoning.Default, burn, null, TimeSpan.Zero, perBusy, 0, ImmutableDictionary<string, SessionLastCall>.Empty);
 
     static PaceInput Input(UsageReading? reading, UsageEstimate? estimate = null, PaceSettings? settings = null, DateTimeOffset? now = null,
-        double setAside = 0, Maybe<string> hold = default) =>
-        new(now ?? T0, reading, estimate, settings ?? Five, setAside, hold);
+        double setAside = 0, Maybe<string> hold = default, Maybe<string> busy = default) =>
+        new(now ?? T0, reading, estimate, settings ?? Five, setAside, hold, busy);
 
     // --- the sum -----------------------------------------------------------------------------------------------------
 
@@ -247,6 +247,46 @@ public class UsagePaceTests
         Assert.Equal(PaceMode.Held, pace.Mode);
         Assert.Equal("fast burn", pace.Why);
     }
+
+    // The machine-busy hold (task c454d19a, MachineLoad): 0 with the load in words, pacing off included.
+    [Fact]
+    public void A_busy_machine_stops_Deskbars_own_work_with_the_load_in_words()
+    {
+        var pace = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), settings: Five with { On = false }, busy: "the machine is busy: the CPU averaged 91% over the last 2 minutes"));
+
+        Assert.Equal((0, PaceMode.Busy), Shape(pace));
+        Assert.True(pace.Stops);
+        Assert.Equal("machine busy", UsagePace.QueuedReason(pace, Maybe<DateTimeOffset>.None, Zone));
+    }
+
+    // The reserve stop must still see the reserve while the machine is busy, as it does while a hold is on.
+    [Fact]
+    public void The_reserve_is_seen_while_the_machine_is_busy() =>
+        Assert.Equal(PaceMode.Reserve, UsagePace.Reserve(Input(Read(90), busy: "busy")).Value.Mode);
+
+    // Out of a busy spell the pace climbs one a minute, so the sessions told to wait carry on one at a time; with pacing
+    // off too, where the setting would otherwise come back at once.
+    [Fact]
+    public void Out_of_a_busy_spell_the_pace_climbs_one_a_minute_even_with_pacing_off()
+    {
+        var off = Five with { On = false };
+        var busy = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), settings: off, busy: "busy"));
+        var first = UsagePace.Next(busy, Input(Read(0), settings: off, now: T0.AddMinutes(5)));
+        var sameMinute = UsagePace.Next(first, Input(Read(0), settings: off, now: T0.AddMinutes(5.5)));
+        var next = UsagePace.Next(sameMinute, Input(Read(0), settings: off, now: T0.AddMinutes(6)));
+        var climbed = Enumerable.Range(7, 3).Aggregate(next, (d, m) => UsagePace.Next(d, Input(Read(0), settings: off, now: T0.AddMinutes(m))));
+
+        Assert.Equal((1, PaceMode.Off), Shape(first));
+        Assert.Equal(1, sameMinute.Pace);
+        Assert.Equal(2, next.Pace);
+        Assert.Equal((5, PaceMode.Off), Shape(climbed));
+        Assert.Equal("pacing is off, so the cap is the setting", climbed.Why);
+    }
+
+    // Pacing off without a busy spell before still gives the setting at once.
+    [Fact]
+    public void Pacing_off_gives_the_setting_at_once_without_a_busy_spell() =>
+        Assert.Equal(5, UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), settings: Five with { On = false })).Pace);
 
     // The reserve stop (task 543e147b) asks the reserve's question with the hold left out: a burst trips the alarm first,
     // then passes 85%, and the stop must still fire (found by the usage watch's session).

@@ -1,0 +1,111 @@
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The machine-busy hold's state (MachineLoad, task c454d19a), fed fake readings a second apart: busy only when the
+// average over the whole window is over a threshold, and over only when it falls under the lower one.
+public sealed class MachineLoadTests
+{
+    static readonly DateTimeOffset T0 = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+    static readonly BusySettings Settings = new(true, MachineLoad.DefaultCpu, MachineLoad.DefaultMemory, MachineLoad.DefaultMinutes);
+
+    // `seconds` samples a second apart from `start`, each with the given load, fed through Next.
+    static MachineLoadState Feed(MachineLoadState state, int seconds, double cpu, double memory = 40, int start = 0,
+        BusySettings? settings = null) =>
+        Enumerable.Range(start, seconds)
+            .Aggregate(state, (s, i) => MachineLoad.Next(s, new LoadSample(T0.AddSeconds(i), cpu, memory), settings ?? Settings));
+
+    [Fact]
+    public void A_saturated_CPU_for_the_whole_window_is_busy()
+    {
+        var state = Feed(MachineLoadState.Empty, 120, cpu: 95);
+
+        Assert.True(state.Busy);
+        Assert.Equal("the CPU averaged 95% over the last 2 minutes", state.Why);
+        Assert.Equal("the machine is busy: the CPU averaged 95% over the last 2 minutes", MachineLoad.Hold(state).Value);
+    }
+
+    // What was measured on this PC: single seconds past 100%, 15-second averages up to 47%. A burst is not a spell.
+    [Fact]
+    public void A_burst_of_a_few_seconds_is_not_busy()
+    {
+        var calm = Feed(MachineLoadState.Empty, 100, cpu: 15);
+        var state = Feed(calm, 20, cpu: 100, start: 100);
+
+        Assert.False(state.Busy);
+    }
+
+    [Fact]
+    public void Less_than_a_window_of_samples_decides_nothing()
+    {
+        var state = Feed(MachineLoadState.Empty, 60, cpu: 100);
+
+        Assert.False(state.Busy);
+    }
+
+    [Fact]
+    public void Memory_in_use_is_a_second_signal()
+    {
+        var state = Feed(MachineLoadState.Empty, 120, cpu: 20, memory: 93);
+
+        Assert.True(state.Busy);
+        Assert.Equal("memory in use averaged 93% over the last 2 minutes", state.Why);
+    }
+
+    // The hysteresis: once busy at 80, an average of 70 keeps it busy; only under 60 ends it.
+    [Fact]
+    public void It_stays_busy_until_the_average_falls_under_the_lower_threshold()
+    {
+        var busy = Feed(MachineLoadState.Empty, 120, cpu: 90);
+        var stillBusy = Feed(busy, 120, cpu: 70, start: 120);
+        var over = Feed(stillBusy, 120, cpu: 40, start: 240);
+
+        Assert.True(stillBusy.Busy);
+        Assert.Equal(busy.BusySince, stillBusy.BusySince);
+        Assert.Equal("the CPU averaged 70% over the last 2 minutes", stillBusy.Why);
+        Assert.False(over.Busy);
+    }
+
+    [Fact]
+    public void Memory_must_fall_under_its_own_lower_threshold_too()
+    {
+        var busy = Feed(MachineLoadState.Empty, 120, cpu: 20, memory: 92);
+        var stillBusy = Feed(busy, 120, cpu: 20, memory: 87, start: 120);
+        var over = Feed(stillBusy, 120, cpu: 20, memory: 80, start: 240);
+
+        Assert.True(stillBusy.Busy);
+        Assert.False(over.Busy);
+    }
+
+    // After the PC slept, the samples before the gap drop out and nothing is decided until a whole window is seen again.
+    [Fact]
+    public void A_gap_in_the_samples_decides_nothing_until_a_window_is_seen_again()
+    {
+        var busy = Feed(MachineLoadState.Empty, 120, cpu: 95);
+        var afterSleep = Feed(busy, 30, cpu: 10, start: 3600);
+
+        Assert.True(afterSleep.Busy);
+        Assert.Equal(30, afterSleep.Samples.Count());
+    }
+
+    [Fact]
+    public void Turned_off_it_is_never_busy()
+    {
+        var off = Settings with { On = false };
+        var state = Feed(MachineLoadState.Empty, 120, cpu: 100, settings: off);
+
+        Assert.False(state.Busy);
+        Assert.True(MachineLoad.Hold(state).HasNoValue);
+    }
+
+    [Fact]
+    public void The_window_and_thresholds_are_the_settings()
+    {
+        var settings = new BusySettings(true, Cpu: 50, Memory: 95, Minutes: 1);
+        var state = Feed(MachineLoadState.Empty, 60, cpu: 55, settings: settings);
+
+        Assert.True(state.Busy);
+        Assert.Equal("the CPU averaged 55% over the last minute", state.Why);
+        Assert.Equal(30, settings.CpuRelease);
+    }
+}

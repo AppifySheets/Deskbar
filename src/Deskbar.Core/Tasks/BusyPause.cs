@@ -1,0 +1,137 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE SOFT PAUSE FOR RUNNING SESSIONS (Deskbar task c454d19a). Petre, 2026-11-29: "you can message claude sessions that
+// they're being throttled and should wait until further instruction, not so?", and on the task: "i think it's not only the
+// new ones that should be asked to stop if cpu goes above the threshold, but the running ones should also be instructed to
+// wait for cpu to go down before continuing".
+//
+// The machine-busy hold (MachineLoad) stops NEW work through the pace. This class handles the work already RUNNING, and it
+// never stops or freezes a process: Claude Code has no pause, a stop loses the turn and a frozen process strands its API
+// calls and builds. Instead:
+//
+//   * PAUSE: while the machine is busy, every BACKGROUND task session busy in a turn is sent PauseMessage, ONCE PER BUSY
+//     SPELL, into its mid-turn file (CommentInbox.DeliverNow), which the mail hook hands over after the session's next tool
+//     call. The message asks it to start no new build, test run or subagent, to finish the step it is on, end its turn and
+//     wait. A build already running carries on until it ends, so relief comes in a minute or two, not at once. It is an
+//     instruction the model follows, not enforcement; ClaudeSessions.MachineBusy.cs traces the CPU average when the
+//     messages went and two and five minutes later, so whether it works is measured, not assumed.
+//   * Left out, as the reserve stop leaves them out: the manager (not a task session), an interactive session and a
+//     background one with a Deskbar terminal open (Petre may be typing in it), the usage investigator, and a session whose
+//     latest wake was Petre's own AFTER the spell began (he chose to start it while the machine was busy). A session
+//     inside a keep-warm round is left out by the caller: its turn is only a ping.
+//   * MARK: once a paused session's turn has ended, its task carries Line. That is the RECORD, as with the reserve stop:
+//     it lives in tasks.json, so a Deskbar restart in the middle still sends the carry-on. It is written only after the
+//     turn ends, because a working session writes its own status line and would overwrite it. While a task carries Line
+//     or CarryOnLine, the keeper leaves its session alone, the stalled rules leave it with Claude, and keep-warm counts it
+//     as held work, so its cache stays warm however long the spell lasts (ClaudeSessions.ReserveMarked).
+//   * CARRY ON: once the machine is no longer busy and Deskbar's own work may go (the pace above 0), each marked task gets
+//     CarryOnMessage as a watch nudge (WakeReason.MachineBusyResume). It is Deskbar's own delivery, so the pace holds it
+//     for a slot, and the pace climbs back from 0 one a minute after a spell (UsagePace.RampAfterBusy): they come back one
+//     at a time. The line becomes CarryOnLine.
+//   * CLEAR: once the session works again (the carry-on arrived, or Petre commented), or the ledger shows the carry-on
+//     delivered, the line is taken back. Only a line that starts exactly with one of the two is ever touched.
+//
+// A PURE CLASS, like ReserveStop: the verdict, the candidates and what was sent in, the steps out.
+
+/// <summary>One open task's latest session, as the soft pause sees it.</summary>
+/// <param name="TaskId">The task.</param>
+/// <param name="SessionId">Its latest session.</param>
+/// <param name="Background">Whether the session runs in the background (`claude --bg`); an interactive one is never paused.</param>
+/// <param name="InTurn">Whether the session is listed busy in a turn.</param>
+/// <param name="StatusLine">The task's status line, to tell a pause already marked.</param>
+/// <param name="OwnWakeAt">When its latest wake happened if that was an exempt one (ReserveStop.ExemptWakeAt), or now while a Deskbar terminal is open on it.</param>
+/// <param name="Told">When this run of Deskbar sent it PauseMessage, for the spell that was busy then; none if it was not.</param>
+/// <param name="PauseDelivered">Whether the wake ledger shows that message landed (CommentWaker drops it when the turn ended first).</param>
+/// <param name="CarryOnSent">Whether this run of Deskbar handed it its carry-on (memory only).</param>
+/// <param name="CarryOnDelivered">Whether the wake ledger shows that carry-on delivered.</param>
+public sealed record BusyCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
+    Maybe<DateTimeOffset> OwnWakeAt, Maybe<DateTimeOffset> Told = default, bool PauseDelivered = false, bool CarryOnSent = false,
+    bool CarryOnDelivered = false);
+
+/// <summary>What the soft pause does to one task this poll.</summary>
+public abstract record BusyStep(Guid TaskId, string SessionId)
+{
+    /// <summary>Send the working session PauseMessage, into its mid-turn file.</summary>
+    public sealed record Pause(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
+
+    /// <summary>The paused session's turn ended: mark its task with Line.</summary>
+    public sealed record Mark(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
+
+    /// <summary>The machine calmed down: tell the session to carry on (paced) and mark CarryOnLine.</summary>
+    public sealed record CarryOn(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
+
+    /// <summary>The session works again: take the line back.</summary>
+    public sealed record ClearLine(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
+}
+
+public static class BusyPause
+{
+    /// <summary>The status line of a task whose session waits out a busy spell. A record (see the header): never change it.</summary>
+    public const string Line = "Waiting for the machine to calm down";
+
+    /// <summary>The status line while its carry-on waits to be delivered. A record too.</summary>
+    public const string CarryOnLine = "Told to carry on after the machine calmed down";
+
+    /// <summary>
+    /// What a working session is told while the machine is busy (see the header), after the load in words ("the CPU
+    /// averaged 91% over the last 2 minutes"). Keep-warm's rounds may reach it while it waits; they say what they are
+    /// themselves (KeepWarm's message), and this says to expect them.
+    /// </summary>
+    public static string PauseMessage(string why) =>
+        // It rides the watch nudge's frame (SessionBriefing.WatchNudge), which ends "Act on it, then go on": the words here
+        // say plainly that acting on it means ending the turn, so "go on" is not read as "go on with the work".
+        $"this computer is busy ({why}). Do not start any new build, test run or subagent now. Finish the step you are "
+        + "on, then end your turn and wait, without going on to the next step: Deskbar sends you \"carry on\" once the "
+        + "load drops. Do not change your status line for this. While you wait, Deskbar may send you short keep-warm "
+        + "messages that only keep your cache alive; answer them as they ask and do not act on them.";
+
+    /// <summary>What a paused session is told once the machine calmed down (a watch nudge, WakeReason.MachineBusyResume).</summary>
+    public const string CarryOnMessage =
+        "the computer is no longer busy, so carry on with your task from where you paused. If your work was already "
+        + "finished, just end your turn.";
+
+    /// <summary>The steps for this poll.</summary>
+    /// <param name="spell">When the current busy spell began; none while the machine is not busy.</param>
+    /// <param name="mayCarryOn">Whether Deskbar's own work may go at all now (the pace above 0); carry-ons wait otherwise.</param>
+    /// <param name="candidates">The latest session of every open Claude task.</param>
+    /// <param name="inFlight">Sessions something is already being done to this poll.</param>
+    public static IReadOnlyList<BusyStep> Plan(Maybe<DateTimeOffset> spell, bool mayCarryOn, IEnumerable<BusyCandidate> candidates,
+        IReadOnlySet<string> inFlight) =>
+        candidates
+            .Where(c => !inFlight.Contains(c.SessionId))
+            .Select(c => Step(spell, mayCarryOn, c))
+            .Where(step => step.HasValue)
+            .Select(step => step.Value)
+            .ToList();
+
+    static Maybe<BusyStep> Step(Maybe<DateTimeOffset> spell, bool mayCarryOn, BusyCandidate c)
+    {
+        var marked = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
+        var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
+        // Working again while marked: the carry-on arrived, Petre commented, or something of his woke it.
+        if ((marked || told) && c.InTurn) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
+        if (told && c.CarryOnSent && c.CarryOnDelivered) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
+        if (spell.TryGetValue(out var since) && c.Background && c.InTurn)
+        {
+            // Once per spell: a session told in this spell is not told again, however long its step takes.
+            var toldThisSpell = c.Told.Map(at => at >= since).GetValueOrDefault(false);
+            var own = c.OwnWakeAt.Map(at => at >= since).GetValueOrDefault(false);
+            return toldThisSpell || own ? Maybe<BusyStep>.None : new BusyStep.Pause(c.TaskId, c.SessionId);
+        }
+        // Told to pause, the message landed, and its turn is over: the record goes on its task, busy or not (it is waiting
+        // for "carry on"). A message CommentWaker dropped (the turn ended before it could land) marks nothing: that session
+        // finished on its own and is not waiting for anything.
+        if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told) return new BusyStep.Mark(c.TaskId, c.SessionId);
+        // Calm again and Deskbar's own work may go: told to carry on, paced. A CarryOnLine this run did not send (a restart
+        // in between) is sent again: at worst one extra "carry on", never a session left waiting for good.
+        if ((marked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && !c.InTurn)
+            return new BusyStep.CarryOn(c.TaskId, c.SessionId);
+        return Maybe<BusyStep>.None;
+    }
+
+    /// <summary>Whether a task carries one of the soft pause's lines (the keeper, the stalled rules and keep-warm read it).</summary>
+    public static bool Marked(string statusLine) =>
+        statusLine.StartsWith(Line, StringComparison.Ordinal) || statusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
+}

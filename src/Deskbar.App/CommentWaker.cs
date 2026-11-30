@@ -221,7 +221,11 @@ sealed class CommentWaker : IDisposable
             Reason = nudge.Reason,
             // The same news held twice for one task is delivered once.
             HeldOnce = "watch:" + nudge.Text,
-            SlotTaken = nudge.SlotTaken,
+            // The machine-busy pause (task c454d19a, WatchNudge.MidTurnOnly) rides the running turn and starts none, so it
+            // takes no slot and goes into the mid-turn file, or nowhere.
+            SlotTaken = nudge.SlotTaken || nudge.MidTurnOnly,
+            MidTurn = nudge.MidTurnOnly,
+            MidTurnOnly = nudge.MidTurnOnly,
             // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
             // another delivery. A nudge reaching a finished task resumes its session for nothing.
             StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && t.Status != Deskbar.Core.Tasks.TaskStatus.Done),
@@ -506,6 +510,9 @@ sealed class CommentWaker : IDisposable
         // At: when such a comment first joined the queue, set only on one queued again after a restart (Replay).
         public Maybe<Guid> CommentId { get; init; }
         public Maybe<DateTimeOffset> At { get; init; }
+        // MidTurnOnly: only into a running turn's mid-turn file (WatchNudge.MidTurnOnly, the machine-busy pause); dropped
+        // when the session is not in a turn, since it asks a working session to stop working and must not start a turn.
+        public bool MidTurnOnly { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
         // Required, so a new kind of delivery cannot forget to say why it wakes a session.
         public required WakeReason Reason { get; init; }
@@ -558,6 +565,17 @@ sealed class CommentWaker : IDisposable
         // A typed comment restarts an idle background session as an @browser comment does (CommentWake's `chrome`): only a
         // resume can carry a typed prompt.
         var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst), delivery, Lapsed, typed.HasValue);
+        // THE MACHINE-BUSY PAUSE (task c454d19a, MidTurnOnly): only into a running turn, the way a comment reaches one (the
+        // Inbox case below, with a live waiter and a turn running). A session whose turn ended meanwhile is not woken to be
+        // told to wait: the message is dropped, and BusyPause has nothing to carry on for it either.
+        if (delivery.MidTurnOnly
+            && !(plan is WakePlan.Inbox(var midTurnSession) && !Lapsed(midTurnSession)
+                && listed.Any(agent => agent.SessionId == midTurnSession && agent.HasProcess)
+                && MidTurnSince(midTurnSession, listed).HasValue))
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {taskId} dropped, its session is not in a turn");
+            return System.Reactive.Unit.Default;
+        }
         // HELD BY HAND (task baf83d68, `task hold`): Deskbar's own message for a task Petre held waits here whatever the
         // slots say, even one whose sender counted its slot (SlotTaken): the hold means nothing of Deskbar's wakes it.
         // Released (below) skips it until the hold is gone. His own comment and the manager's relay of his words go on.
