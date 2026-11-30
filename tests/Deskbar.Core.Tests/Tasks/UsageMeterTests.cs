@@ -186,7 +186,7 @@ public class UsageMeterTests
     {
         var line = UsageMeter.Line(Read(fiveHour: 0.44, week: 0.07), Now, Zone).Value;
 
-        Assert.Equal(("5h 44% · resets in 4h33m", "week 7%"), (line.Left, line.Right));
+        Assert.Equal(("5h 44% · 4h33m", "week 7%"), (line.Left, line.Right));
         Assert.Contains("read at 11:37", line.Tip);
         Assert.Contains("Week: 7% used, resets Sat 5 Dec 03:00.", line.Tip);
     }
@@ -201,7 +201,7 @@ public class UsageMeterTests
     [InlineData(214, "59m")]
     [InlineData(272.5, "1m")]
     public void The_line_says_how_long_until_the_reset(double minutesLater, string left) =>
-        Assert.Equal($"5h 44% · resets in {left}",
+        Assert.Equal($"5h 44% · {left}",
             UsageMeter.Line(Read(fiveHour: 0.44), Now.AddMinutes(minutesLater), Zone).Value.Left);
 
     // WHEN THE WINDOW BEGAN (task c99f6e07), in the tooltip since task 05fc0803: the reset at 16:10 means the window
@@ -241,7 +241,7 @@ public class UsageMeterTests
     {
         var line = UsageMeter.Line(Read(fiveHour: 0.72, week: 0.07), Now, Zone).Value;
 
-        Assert.Equal(("5h 72%", " · resets in 4h33m"), (line.Figure, line.Rest));
+        Assert.Equal(("5h 72%", " · 4h33m"), (line.Figure, line.Rest));
         Assert.Equal(UsageLevel.High, line.Level);
     }
 
@@ -279,6 +279,6 @@ public class UsageMeterTests
 
     [Fact]
     public void The_pipe_summary_is_the_line_with_its_age() =>
-        Assert.Equal("5h 44% · resets in 4h29m · week 7% (read 4 min ago)",
+        Assert.Equal("5h 44% · 4h29m · week 7% (read 4 min ago)",
             UsageMeter.Summary(Read(fiveHour: 0.44, week: 0.07), Now.AddMinutes(4), Zone));
 }

@@ -46,7 +46,7 @@ public partial class FloatingBar
 
     // THE USAGE LINE (step 1 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md; task a5ec9e35, "Show current
     // usage limits"). One faint line at the top of the footer, above its buttons: the five-hour window on the left
-    // ("5h 44% · resets in 4h33m") and the week on the right ("week 7%"), the words UsageMeter.Line makes from the reading
+    // ("5h 44% · 4h33m") and the week on the right ("week 7%"), the words UsageMeter.Line makes from the reading
     // state.json keeps, its tooltip saying both in full and when they were read. It shows only in the Inbox look, as the
     // footer does, and only once a reading exists. The App hands in UsageLine and calls RepaintUsage when its words may
     // have changed (a new reading, or a window's reset passing). Step 3 of the design adds "pace 3 of 5" to it.
@@ -68,7 +68,8 @@ public partial class FloatingBar
     internal void RepaintUsage() => PaintInboxFooterLook();
 
     // THE SESSION CAP ON THE USAGE LINE (task c7e0f4d4, option A of its mockup: "make this easily configurable from within
-    // the bar"). Between the five-hour window and the week sits "sessions 3/8": the task sessions running now as the cap
+    // the bar"). Between the five-hour window and the week sits "3/8" (it read "sessions 3/8" until task d31fbcb1: the word
+    // cost the five-hour words their countdown on a normal bar width, and the tooltip names it): the task sessions running now as the cap
     // counts them (ClaudeSessions.Slots, the same count the panel's Claude card shows) over the cap on running task sessions
     // (the setting AppState.ClaudeMaxSessions, never the usage pace under it, which the line says itself as "pace 3 of 8"; until now set only in Manage's "Run at most ... task sessions at once" box and by
     // `deskbar.cmd claude-max-sessions`). Two small round buttons after it, minus and plus, change the cap by one at once,
@@ -148,7 +149,7 @@ public partial class FloatingBar
         if (slots.HasNoValue) return;
         var (running, cap) = (slots.Value.Running, slots.Value.Cap);
         inboxCapWords.FontSize = Text(8);
-        inboxCapWords.Text = $"sessions {running}/{cap}";
+        inboxCapWords.Text = $"{running}/{cap}";
         var side = Math.Round(Text(8) * 1.6);
         new[] { inboxCapDown, inboxCapUp }.ToList().ForEach(b =>
         {
@@ -164,7 +165,7 @@ public partial class FloatingBar
                            + "Your own starts and comments are never held, so the count can pass it.";
     }
 
-    /// <summary>For the tests: the stepper's words as shown ("sessions 3/8"), "" while it does not show.</summary>
+    /// <summary>For the tests: the stepper's words as shown ("3/8"), "" while it does not show.</summary>
     internal string InboxSessionCapWords =>
         inboxFooter is { Visibility: Visibility.Visible } && inboxUsage is { Visibility: Visibility.Visible } && inboxCap is { Visibility: Visibility.Visible }
             ? inboxCapWords?.Text ?? ""
@@ -382,7 +383,7 @@ public partial class FloatingBar
     internal (string Words, Brush? Ink, FontWeight Weight) InboxUsageFigure =>
         (inboxUsageFigure?.Text ?? "", inboxUsageFigure?.Foreground, inboxUsageFigure?.FontWeight ?? FontWeights.Normal);
 
-    /// <summary>For the tests: the usage line's words as shown ("5h 44% · resets in 4h33m | week 7%"), "" while it does not show.</summary>
+    /// <summary>For the tests: the usage line's words as shown ("5h 44% · 4h33m | week 7%"), "" while it does not show.</summary>
     internal string InboxUsageWords =>
         inboxFooter is { Visibility: Visibility.Visible } && inboxUsage is { Visibility: Visibility.Visible }
             ? $"{inboxUsageFigure?.Text}{inboxUsageRest?.Text} | {inboxUsageRight?.Text}"
