@@ -10,7 +10,8 @@ namespace Deskbar.App;
 // poll, after the pace has been worked out:
 //
 //   * The candidates are the latest session of every open Claude task, as the list shows it now: background or not, busy
-//     in a turn or not, the task's status line, and when Petre's own action last woke it (the wake ledger). A session
+//     in a turn or not, the task's status line, and when Petre's own action last woke it (the wake ledger), which keeps
+//     it running only when that came after the window entered the reserve (reserveSince, task baf83d68). A session
 //     inside a keep-warm round is left out: its turn is the round's ping (task c7626c04), and ending the round is the
 //     keep-warm code's business.
 //   * Stop: `claude stop`, the first half of the Stop button's road (StopForReserve says why without its bare resume). On
@@ -33,6 +34,9 @@ public sealed partial class ClaudeSessions
     static readonly TimeSpan StoppedGrace = TimeSpan.FromMinutes(2);
     ImmutableDictionary<string, DateTimeOffset> carriedOn = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
+    // When this run of Deskbar first saw the window inside the reserve, null while it is not (see ReserveStopTick).
+    DateTimeOffset? reserveSince;
+
     void ReserveStopTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
     {
         var decision = CurrentPace();
@@ -42,9 +46,14 @@ public sealed partial class ClaudeSessions
         var reserve = UsagePace.Reserve(PaceInputNow());
         var inReserve = reserve.HasValue;
         var usage = manager.State.Usage;
-        // The current five-hour window began five hours before its reset; past the reset the next window's reset is not
-        // known yet, so it began at most five hours ago.
-        var windowStart = usage?.FiveHour is { } five && !five.ResetBy(now) ? five.ResetsAt - UsageReckoning.Window : now - UsageReckoning.Window;
+        // WHEN THE RESERVE BEGAN (task baf83d68, Petre's "1a"): only a wake of his made after this moment keeps a session
+        // running inside the reserve (Core's ReserveStop, ONLY WHAT HE WAKES INSIDE THE RESERVE). It is the first poll of
+        // this run of Deskbar that found the window inside the reserve, and it is forgotten once the window is out of it.
+        // Memory only: after a restart inside the reserve it starts again at the first poll, so a session Petre woke inside
+        // the reserve just before the restart can be stopped once and is told to carry on after the reset; the other way
+        // round (a session running unstopped) is the failure this exists to prevent.
+        reserveSince = inReserve ? reserveSince ?? now : null;
+        var ownSince = reserveSince ?? now;
         var entries = WakeEntries();
         var candidates = tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen)
@@ -57,14 +66,14 @@ public sealed partial class ClaudeSessions
                 item.Task.StatusLine,
                 // A Deskbar terminal attached to the session (`claude attach`) is where Petre types, and a prompt typed
                 // there leaves no wake in the ledger: an open window counts as his own work, now.
-                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id),
+                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now),
                 carriedOn.ContainsKey(item.Session.Id),
                 carriedOn.TryGetValue(item.Session.Id, out var sentAt)
                     && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue))
             .ToList();
         // Only a running session can need a stop and only a marked task needs anything else, so most polls end here.
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
-        ReserveStop.Plan(inReserve, ReserveStop.MayCarryOn(decision.Pace, decision.Left), windowStart, candidates, reserveStopping.Union(reserveStopped.Keys))
+        ReserveStop.Plan(inReserve, ReserveStop.MayCarryOn(decision.Pace, decision.Left), ownSince, candidates, reserveStopping.Union(reserveStopped.Keys))
             .ToList()
             .ForEach(step => TakeReserveStep(step, listed, reserve.GetValueOrDefault(decision), usage, now));
         // A session whose task no longer carries the carry-on line is forgotten.

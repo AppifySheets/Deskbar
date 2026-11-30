@@ -237,10 +237,42 @@ public static class UsagePace
     // --- words ---------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// What a queued start's or resume's status line says after "Waits to start: " while the pace, not the setting, holds
-    /// it (section 7): "usage pace". The plain cap keeps its own words.
+    /// What a queued start's or resume's status line says after "Waits to start: " or "Waits to resume: " while the pace,
+    /// not the setting, holds it (section 7). The plain cap keeps its own words.
+    ///
+    /// SAY BY WHAT AND UNTIL WHEN (task baf83d68, item 5). It used to be the bare words "usage pace", and on 2026-11-30 at
+    /// 10% of a fresh window Petre read five tasks under "Waits to resume: usage pace" as a bug ("there's no usage pace
+    /// right now"): the pace was 1 because the first 23 minutes burned 32 points an hour, and his own three sessions,
+    /// which are never held, filled that one slot. Nothing on the task said so. Now the line names what holds it:
+    ///
+    ///   * Held (the usage alarm): "usage held until 23:41", the hold's end (UsageHold.EndsAt) when the caller knows it.
+    ///   * Reserve: "usage reserve until the 14:50 reset", the five-hour window's reset; no percentage, since the reserve
+    ///     starts below 85% while keep-warm's set-aside is counted, and "past 85%" at 83% would read as a wrong sum.
+    ///   * WeekReserve: "week reserve until Fri 03:00".
+    ///   * Even and WeekLine: "pace 1 of 6, 3 running", the slots the window affords and how many task sessions take them
+    ///     now (Petre's own included: they are never held, but they do fill the slots). Nothing gives a time here: the
+    ///     task goes when one of them ends or the burn slows enough for the pace to rise.
+    ///
+    /// The status line is meant to stay short (about 60 characters), so the words are terse; the bar's tooltip and
+    /// `deskbar.cmd usage` carry the full reason (Summary, WithPace).
     /// </summary>
-    public const string QueuedReason = "usage pace";
+    /// <param name="decision">The pace now.</param>
+    /// <param name="running">Task sessions running now, as the cap counts them (ClaudeRunning).</param>
+    /// <param name="until">When the hold, the reserve or the week reserve ends, when known; ignored by the pace's words.</param>
+    /// <param name="zone">The zone the times are shown in (Petre's local).</param>
+    public static string QueuedReason(PaceDecision decision, int running, Maybe<DateTimeOffset> until, TimeZoneInfo zone)
+    {
+        string At(string format) => until.Map(at => " " + string.Format(CultureInfo.InvariantCulture, format,
+            TimeZoneInfo.ConvertTime(at, zone).ToString(decision.Mode == PaceMode.WeekReserve ? "ddd HH:mm" : "HH:mm", CultureInfo.InvariantCulture)))
+            .GetValueOrDefault("");
+        return decision.Mode switch
+        {
+            PaceMode.Held => "usage held" + At("until {0}"),
+            PaceMode.Reserve => "usage reserve" + At("until the {0} reset"),
+            PaceMode.WeekReserve => "week reserve" + At("until {0}"),
+            _ => Inv($"pace {decision.Pace} of {decision.Max}, {running} running"),
+        };
+    }
 
     /// <summary>
     /// The bar's usage line with the pace in it (section 7): " · pace 3 of 5" after the reset time, and " · 4 wait" while
