@@ -57,11 +57,11 @@ public static class ControlUsage
                 + "      its generation, one per line, so a comment you post on the session's task wakes it. Prints\n"
                 + "      nothing for a headless session or with the task events off"),
             new("claude-mail", "[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>] --claimed <name>",
-                "what claude-mail-hook.cmd runs after a tool call once it has claimed the session's waiting comment,\n"
-                + "      with the hook's JSON on stdin: prints the comment as the hook's additionalContext, so a session\n"
-                + "      at work reads it at its next step. Prints nothing for a subagent's tool call, a headless\n"
-                + "      session, the manager, a keep-warm round, a message from before the turn began or with the task\n"
-                + "      events off; the script then puts the comment back for the session's next turn"),
+                "what claude-mail-hook.cmd runs after a tool call once it has claimed the comment that arrived during\n"
+                + "      the session's turn, with the hook's JSON on stdin: prints it as the hook's additionalContext, so\n"
+                + "      a session at work reads it at its next step. Prints nothing for a subagent's tool call, a\n"
+                + "      headless session, the manager, a keep-warm round or with the task events off; the script then\n"
+                + "      puts the comment back for the next tool call or the end of the turn"),
             new("claude-permission", "[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>] --slot <req-n-n>",
                 "what claude-permission-hook.cmd runs when Claude Code is about to ask for a permission, with the\n"
                 + "      hook's JSON on stdin: puts the question on the background session's task page and prints the\n"

@@ -138,6 +138,34 @@ public sealed class ClaudeMailScriptTests : IDisposable
         Assert.Empty(Leftovers(script));
     }
 
+    // An empty mid-turn file (a put-back whose words were already gone) is nothing to hand over: Deskbar is not called.
+    [Fact]
+    public void An_empty_mid_turn_file_does_not_call_deskbar()
+    {
+        var script = Prepared();
+        File.WriteAllText(Now(script, "s1"), "");
+
+        Ran(script, "s1");
+
+        Assert.Empty(Calls(script));
+    }
+
+    // A claim the session's next waiter collected during the call (CommentInbox.RestoreClaims) is not put back: the
+    // script finds its words gone and leaves no mid-turn file, not even an empty one.
+    [Fact]
+    public void A_claim_collected_during_the_call_is_not_put_back()
+    {
+        var script = Prepared(answer: null, meanwhile: "@for /d %%d in (\"%~dp0claude-inbox\\s1.mail-*\") do @rd /s /q \"%%d\"\r\n");
+        File.WriteAllText(Now(script, "s1"), "Deskbar: the user commented: hi\n");
+
+        var (exit, _) = Ran(script, "s1");
+
+        Assert.Equal(0, exit);
+        Assert.Single(Calls(script));
+        Assert.False(File.Exists(Now(script, "s1")));
+        Assert.Empty(Leftovers(script));
+    }
+
     // Another session's mail is not this session's business.
     [Fact]
     public void Another_sessions_inbox_does_not_call_deskbar()

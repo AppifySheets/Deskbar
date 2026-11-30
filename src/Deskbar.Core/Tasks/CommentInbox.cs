@@ -61,13 +61,14 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             .Bind(name => Result.Try(() =>
         {
             Directory.CreateDirectory(folder);
-            // The turn has ended: a claim a killed mail script left behind, then whatever still waits for a mid-turn
-            // hand-over, go into the inbox first (oldest first), so this waiter hands them over.
-            RestoreClaims(name);
-            Fold(name);
             var gen = GenPath(name);
             var generation = Math.Max(now().ToUnixTimeMilliseconds(), GenerationOf(gen).GetValueOrDefault(0) + 1);
             File.WriteAllText(gen, generation.ToString());
+            // The turn has ended: a claim a killed mail script left behind, then whatever still waits for a mid-turn
+            // hand-over, go into the inbox (oldest first), so this waiter hands them over. After the gen file is written,
+            // so a waiter before this one (an orphan of an ended process among them) has already lost its claim to them.
+            RestoreClaims(name);
+            Fold(name);
             return (InboxPath(name), gen, generation);
         }, e => $"The comment inbox could not be set up: {e.Message}"));
 
@@ -109,7 +110,28 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
 
     // Each message ends in a newline, so one more makes the blank line between two.
     static void Append(string path, string message) =>
-        File.AppendAllText(path, (File.Exists(path) && new FileInfo(path).Length > 0 ? "\n" : "") + message.Trim() + "\n");
+        Patiently(() => File.AppendAllText(path, (File.Exists(path) && new FileInfo(path).Length > 0 ? "\n" : "") + message.Trim() + "\n"));
+
+    // A SHARING VIOLATION IS A MOMENT, NOT A FAILURE (task 7bd78518, review of the branch). The mail script's put-back
+    // (`type ... >> <session>.now.md`) holds the mid-turn file open for writing for a moment, and a write of Deskbar's
+    // landing then throws; without a retry, the comment being delivered would only become an error line in the thread,
+    // and a fold at the turn's end would leave the file where the new waiter never looks. So a write that meets a file
+    // held open is tried again, up to ten times 30 ms apart. A missing file or folder is not retried: it will not appear.
+    static void Patiently(Action write)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                write();
+                return;
+            }
+            catch (IOException e) when (e is not (FileNotFoundException or DirectoryNotFoundException) && attempt < 10)
+            {
+                Thread.Sleep(30);
+            }
+        }
+    }
 
     // The mid-turn file's words moved to the end of the inbox, and the file gone. Renamed away first, as Take does, so a
     // mail hook that claims it at the same moment and this can never both have it. A read or append that fails puts the
@@ -117,8 +139,9 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
     void Fold(string name) =>
         Result.Try(() =>
         {
+            if (!File.Exists(NowPath(name))) return;
             var claimed = NowPath(name) + ".deskbar-" + Guid.NewGuid().ToString("N");
-            File.Move(NowPath(name), claimed);
+            Patiently(() => File.Move(NowPath(name), claimed));
             try
             {
                 var text = File.ReadAllText(claimed);
@@ -183,7 +206,11 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
     // next waiter registers (Register, at the end of every turn), so that waiter hands it over. Oldest first, by the
     // folder's creation; the folder and anything else in it (the reply) go. None is too fresh to take: the session's own
     // tool calls, and their mail scripts, all finish before its turn can end. (A background subagent's tool call may still
-    // run one; claude-mail refuses a subagent, and the script's put-back then finds the claim gone and does nothing.)
+    // run one; claude-mail refuses a subagent, and the script's put-back then finds the claim gone, checks for its
+    // mail.md first, and does nothing.)
+    // Each folder is renamed away before it is read, as Fold does with the mid-turn file, so a script putting its words
+    // back at that moment finds them gone instead of writing them a second time. A folder whose words could not be read
+    // goes back under its own name, for the next registration.
     void RestoreClaims(string name) =>
         Directory.EnumerateDirectories(folder, name + ".mail-*")
             .Where(path => ClaimName.IsMatch(Path.GetFileName(path)))
@@ -191,14 +218,24 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now)
             .ToList()
             .ForEach(path => Result.Try(() =>
             {
-                new[] { ClaimedFile, LaterFile }
-                    .Select(file => Path.Combine(path, file))
-                    .Where(File.Exists)
-                    .Select(File.ReadAllText)
-                    .Where(text => text.Trim().Length > 0)
-                    .ToList()
-                    .ForEach(text => Append(InboxPath(name), text));
-                Directory.Delete(path, recursive: true);
+                var taken = path + ".deskbar-" + Guid.NewGuid().ToString("N");
+                Directory.Move(path, taken);
+                try
+                {
+                    new[] { ClaimedFile, LaterFile }
+                        .Select(file => Path.Combine(taken, file))
+                        .Where(File.Exists)
+                        .Select(File.ReadAllText)
+                        .Where(text => text.Trim().Length > 0)
+                        .ToList()
+                        .ForEach(text => Append(InboxPath(name), text));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    if (!Directory.Exists(path)) Directory.Move(taken, path);
+                    throw;
+                }
+                Directory.Delete(taken, recursive: true);
             }));
 
     /// <summary>
