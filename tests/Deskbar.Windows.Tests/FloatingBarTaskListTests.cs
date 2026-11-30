@@ -114,7 +114,7 @@ public partial class FloatingBarTaskListTests
         Func<TaskItem, bool>? opensClaudeSession = null, Func<Guid, ContextMenu?>? startClaudeInBackground = null,
         Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null,
         Func<Maybe<Deskbar.Core.Tasks.UsageLine>>? usageLine = null, Func<Maybe<ClaudeSlots>>? sessionSlots = null,
-        Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null)
+        Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -162,6 +162,8 @@ public partial class FloatingBarTaskListTests
             ShowRefusal = showRefusal,
             // Pictures pasted into the add box are written here, never into the real profile.
             TaskStateDir = stateDir ?? Path.GetTempPath(),
+            // A click on a waiting picture is recorded, never a real lightbox (task f8325b75).
+            OpenPendingImage = openPendingImage ?? (_ => { }),
         };
         bar.ShowBar();
         bar.UpdateLayout();
@@ -4441,6 +4443,43 @@ public partial class FloatingBarTaskListTests
             Assert.Empty(t.Bar.TaskAddImages);
             Assert.Empty(t.Tasks.Board.Tasks);
             Assert.Empty(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
+        }
+        finally { Directory.Delete(root, true); }
+    });
+
+    // Task f8325b75 (Petre: "if I click on it nothing happens, it should be like in VS Code"): at 28 DIP a waiting picture could
+    // not be seen before Enter sent it. A click on its thumbnail opens it large (the seam OpenPendingImage here, the lightbox
+    // in the app); the x on top still only removes, and the box keeps its words and its pictures.
+    [Fact]
+    public void A_click_on_a_picture_waiting_in_the_bars_add_box_opens_it() => StaThread.Run(() =>
+    {
+        var root = ScratchRoot();
+        var opened = new List<byte[]>();
+        try
+        {
+            using var t = Build(stateDir: root, openPendingImage: opened.Add);
+            ClickBox(t);
+            t.Box.Text = "Bar looks wrong";
+            t.Bar.PasteIntoTaskAdd(BitmapData());
+            // A wider second picture, so its bytes differ and the test can tell which thumbnail was clicked.
+            var wide = System.Windows.Media.Imaging.BitmapSource.Create(60, 30, 96, 96, PixelFormats.Bgra32, null, new byte[60 * 30 * 4], 60 * 4);
+            wide.Freeze();
+            t.Bar.PasteIntoTaskAdd(new DataObject(DataFormats.Bitmap, wide));
+            var target = Inside(t.List).OfType<Button>().Where(b => Equals(b.Tag, TaskImageRow.WaitingTag)).ToList();
+            Assert.Equal(2, target.Count);
+            Assert.False(target[0].Focusable);
+
+            Click(target[1]);
+
+            Assert.Equal([t.Bar.TaskAddImages[1].Bytes], opened);
+            Assert.NotEqual(t.Bar.TaskAddImages[0].Bytes, opened.Single());
+            Assert.Equal(2, t.Bar.TaskAddImages.Count);
+            Assert.Equal("Bar looks wrong", t.Box.Text);
+
+            Click(RemovePictureButtons(t).First());
+
+            Assert.Single(t.Bar.TaskAddImages);
+            Assert.Single(opened);
         }
         finally { Directory.Delete(root, true); }
     });

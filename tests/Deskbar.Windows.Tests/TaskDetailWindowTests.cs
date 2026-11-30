@@ -37,6 +37,9 @@ public class TaskDetailWindowTests
         // The switches asked before a new window first shows (Deskbar task 6fd73502, TasksBoard.GoToTaskWorkspace), with
         // whether the window was already on screen when it was asked (it must not be).
         public required List<(nint Window, Maybe<Guid> Workspace, bool Shown)> WentAhead { get; init; }
+        // The pictures a click asked the lightbox for (task f8325b75): by path for a saved one, by bytes for a waiting one.
+        public required List<string> OpenedPaths { get; init; }
+        public required List<byte[]> OpenedPending { get; init; }
 
         public void Dispose()
         {
@@ -59,10 +62,12 @@ public class TaskDetailWindowTests
         var shownQuietly = new List<(nint Window, Maybe<Guid> Workspace)>();
         var opened = new List<Uri>();
         var wentAhead = new List<(nint Window, Maybe<Guid> Workspace, bool Shown)>();
+        var openedPaths = new List<string>();
+        var openedPending = new List<byte[]>();
         var board = new TasksBoard(panel, rig.Panel, tasks, harness.Manager, _ => Result.Success(), now: () => Start.AddHours(1))
         {
             // A scratch picture folder, and a click on a picture recorded rather than opening a viewer.
-            NewTaskWindow = () => new TaskDetailWindow { StateDir = scratch, OpenImage = _ => { }, Now = () => Start.AddHours(1) },
+            NewTaskWindow = () => new TaskDetailWindow { StateDir = scratch, OpenImage = openedPaths.Add, OpenPendingImage = openedPending.Add, Now = () => Start.AddHours(1) },
             // Recorded instead of moved between desktops and activated: the App's seam.
             BringTaskWindowForward = (window, workspace) => brought.Add((window, workspace)),
             // The same for an add box's start, which shows the window without activating it (task 2d3ccb8d).
@@ -73,7 +78,7 @@ public class TaskDetailWindowTests
             GoToTaskWorkspace = (window, workspace) =>
                 wentAhead.Add((window, workspace, System.Windows.Interop.HwndSource.FromHwnd(window)?.RootVisual is Window { IsVisible: true })),
         };
-        return new Rig { Harness = harness, Panel = panel, Board = board, Tasks = tasks, Brought = brought, ShownQuietly = shownQuietly, Opened = opened, WentAhead = wentAhead };
+        return new Rig { Harness = harness, Panel = panel, Board = board, Tasks = tasks, Brought = brought, ShownQuietly = shownQuietly, Opened = opened, WentAhead = wentAhead, OpenedPaths = openedPaths, OpenedPending = openedPending };
     }
 
     static IEnumerable<object> Inside(object node) =>
@@ -285,6 +290,80 @@ public class TaskDetailWindowTests
 
         Assert.False(window.IsEditing);
         Assert.Equal("Keep me", t.Tasks.Board.Tasks.Single(x => x.Id == id).Title);
+    });
+
+    static System.Windows.Media.Imaging.BitmapSource Picture(int width)
+    {
+        var pixels = Enumerable.Repeat((byte)0x80, width * 30 * 4).ToArray();
+        var bitmap = System.Windows.Media.Imaging.BitmapSource.Create(width, 30, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, width * 4);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    static IEnumerable<Button> WaitingPictures(object scope) =>
+        Inside(scope).OfType<Button>().Where(b => Equals(b.Tag, TaskImageRow.WaitingTag));
+
+    // Task f8325b75: the task's own window draws its waiting pictures itself, so a click on one opens it large there too:
+    // a picture with no file by its bytes (the comment box's and the editor's new ones), a kept one in the editor by its
+    // path. The x only removes, and the comment draft and the open editor are as they were.
+    [Fact]
+    public void A_click_on_a_waiting_picture_opens_it_and_keeps_the_box() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Long brief", Maybe<Guid>.None).Value.Id;
+        Assert.True(t.Board.OpenWindow(id).IsSuccess);
+        var window = t.Board.WindowOf(id)!;
+        window.CommentDraft = "half a thought";
+        Assert.True(window.PasteIntoComment(new DataObject(DataFormats.Bitmap, Picture(40))));
+        Assert.True(window.PasteIntoComment(new DataObject(DataFormats.Bitmap, Picture(50))));
+        var comment = WaitingPictures(window.CommentPictures).ToList();
+        Assert.Equal(2, comment.Count);
+        Assert.False(comment[0].Focusable);
+
+        Click(comment[1]);
+
+        var second = Assert.Single(t.OpenedPending);
+        Assert.Equal(50, System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(second)).PixelWidth);
+        Assert.Equal("half a thought", window.CommentDraft);
+        Assert.Equal(2, WaitingPictures(window.CommentPictures).Count());
+
+        var cross = Inside(window.CommentPictures).OfType<Button>().First(b => AutomationProperties.GetName(b) == "Remove picture");
+        Click(cross);
+        Assert.Single(WaitingPictures(window.CommentPictures));
+        Assert.Single(t.OpenedPending);
+
+        window.BeginEdit();
+        Assert.True(window.PasteIntoDescription(new DataObject(DataFormats.Bitmap, Picture(60))));
+        Click(WaitingPictures(window.EditorPictures).Single());
+        Assert.Equal(2, t.OpenedPending.Count);
+        Assert.True(window.IsEditing);
+        Assert.Empty(t.OpenedPaths);
+    });
+
+    // A kept picture in the task window's editor is a file already: its click opens it by its path.
+    [Fact]
+    public void A_click_on_a_kept_picture_in_the_editor_opens_it_by_its_path() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Long brief", Maybe<Guid>.None).Value.Id;
+        var scratch = Path.Combine(Path.GetTempPath(), "deskbar-task-window-tests");
+        try
+        {
+            var kept = TaskImageFiles.Save(scratch, id, [TaskImageFiles.FromBitmap(Picture(40)).Value], Start).Value.Single();
+            Assert.True(t.Tasks.Describe(id, TaskImages.Join("The plan", [kept])).IsSuccess);
+            Assert.True(t.Board.OpenWindow(id).IsSuccess);
+            var window = t.Board.WindowOf(id)!;
+
+            window.BeginEdit();
+            Click(WaitingPictures(window.EditorPictures).Single());
+
+            Assert.Equal([TaskImages.Resolve(kept, scratch).Value], t.OpenedPaths);
+            Assert.Empty(t.OpenedPending);
+            Assert.True(window.IsEditing);
+        }
+        finally { Directory.Delete(Path.Combine(scratch, TaskImages.Folder, id.ToString()), true); }
     });
 
     // The comment box posts as Petre and empties; Ctrl+Enter is the key, a plain Enter is a new line.

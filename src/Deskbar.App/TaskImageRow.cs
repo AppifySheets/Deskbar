@@ -26,6 +26,9 @@ static class TaskImageRow
     /// <summary>The Tag of a picture's button, for the tests.</summary>
     internal const string ImageTag = "task-image";
 
+    /// <summary>The Tag of the click target over a WAITING picture's thumbnail (under an add or comment box), for the tests.</summary>
+    internal const string WaitingTag = "task-image-waiting";
+
     /// <summary>The Tag of the text standing in for a picture that cannot be read.</summary>
     internal const string MissingTag = "task-image-missing";
 
@@ -88,6 +91,34 @@ static class TaskImageRow
         {
             e.Handled = true;
             open(path);
+        };
+        return button;
+    }
+
+    /// <summary>
+    /// A WAITING picture's thumbnail as a click target (task f8325b75, "if I click on it nothing happens, it should be like in
+    /// VS Code"): the same bare button as a saved picture's, hand cursor, "Click to enlarge", never focusable. The windows put
+    /// it under the picture's x, which is its own button on top, so a press on the x only removes. Never focusable on
+    /// purpose: a click on it must not take the keyboard from the box the picture waits under (the description editor
+    /// reads that as "cancel", TasksWindow.EditorBox). <paramref name="open"/> runs on the click.
+    /// </summary>
+    public static Button Waiting(UIElement thumbnail, Action open)
+    {
+        var button = new Button
+        {
+            Tag = WaitingTag,
+            Padding = new Thickness(0),
+            Cursor = Cursors.Hand,
+            ToolTip = "Click to enlarge",
+            Focusable = false,
+            Template = BareTemplate,
+            Content = thumbnail,
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, "Enlarge picture");
+        button.Click += (_, e) =>
+        {
+            e.Handled = true;
+            open();
         };
         return button;
     }

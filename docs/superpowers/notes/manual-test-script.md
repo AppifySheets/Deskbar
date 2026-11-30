@@ -1144,6 +1144,9 @@ TI1. Win+Shift+S a region, open a task's comments in the tasks panel, click the 
 TI2. Copy two PNG files in Explorer and Ctrl+V in the box, or drop them on it: two thumbnails wait.
      Click one x: one is left. Enter with no text: a comment of the picture alone.
 TI3. Copy plain text and Ctrl+V in the box: the text is pasted as before, no thumbnail.
+TI3a. Paste a picture into a comment box, the add box, the bar's box and the description editor, and click its
+     waiting thumbnail each time: the picture opens large in the lightbox. Close it (click or Esc): the box,
+     its text and its pictures are as they were, and the editor is still open. A click on an x only removes.
 TI4. Paste a picture, then let a session change its status line before posting: the picture is still
      waiting after the redraw.
 TI5. A thumbnail in the thread is small (at most 64 DIP tall, 160 wide). Click it: the picture opens

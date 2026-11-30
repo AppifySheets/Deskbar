@@ -233,7 +233,7 @@ public partial class TasksWindow
     void RefreshSubtaskPictures()
     {
         if (subtaskPictures is null) return;
-        Fill(subtaskPictures, subtaskImages.Select(p => p.Thumbnail).ToArray(), i =>
+        Fill(subtaskPictures, subtaskImages.Select(Waiting).ToArray(), i =>
         {
             subtaskImages.RemoveAt(i);
             RefreshSubtaskPictures();
