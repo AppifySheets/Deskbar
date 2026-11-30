@@ -10,8 +10,9 @@ namespace Deskbar.Core.Tasks;
 //   Needs you   the questions (waiting on you), the tasks handed back because their session went quiet, the tasks that
 //               only wait for his deploy, then the Done tasks (full discs before rings, as the List's pinned block
 //               orders them);
-//   Claude      the List's Claude working block: working now, then idle, then the ones waiting for a slot under the
-//               cap on running sessions, then the ones stopped on the usage limit;
+//   Claude      the List's Claude working block: working now, then the ones waiting for a pull request's merge, then
+//               idle, then the ones waiting for a slot under the cap on running sessions, then the ones stopped on the
+//               usage limit;
 //   Notes       the List's four quadrants, captioned in plain words (Do first, Plan, Quick ones, Someday).
 //
 // THE INPUT IS THE LIST'S OWN GROUPS, after every filter and after the Subtasks checkbox has folded what it folds
@@ -83,7 +84,13 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal }
 // reply the last word since it was asked (RepliedTasks.LastWordIsYours). It is Claude's turn, so it leaves Needs you for
 // the top of the Claude tab, where the line he just dealt with is easy to find again. Its status stays Waiting on you
 // until the session settles the question (Ruling 49); a new ask or the session's comment brings it back to Questions.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, Finished, Replied, WorkingNow, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
+// WaitingForMerge: a task whose own pull request is open and waits for someone else's merge, nothing asked of the user and
+// Claude not at work on it (InboxMark.WaitsForMerge). In a company most pull requests wait on a reviewer, not on the person
+// who started the task, and such a task used to read "Claude is idle" among the idle lines, or sat in its quadrant once its
+// session had ended, so the tasks waiting on a merge were nowhere together. It is Claude's work, so it sits in the Claude
+// tab, below Working now (those still move) and above Idle (those have nothing pending anywhere). Placed by the mark
+// (ForMerge), as Deploys is, so the section never disagrees with the line's glyph.
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -92,7 +99,10 @@ public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, F
 // a merge glyph instead of the "?" bubble. Added last, so no stored or traced number of the others changes.
 // DeployUnchecked (task 485ba96b): finished and merged, and its session cannot tell whether it was deployed
 // (TaskItem.DeployUnknown), so a mark of its own instead of "finished, not running yet", and never the "?" bubble.
-public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked }
+// WaitsForMerge: in progress, nothing asked, Claude not at work, and one of the task's own pull requests is known to be
+// open (HasOpenPullRequest, from what Deskbar's GitHub watch last heard). Not "Waits for your merge" (ReadyToMerge): that
+// one is a question to the user; this one waits on whoever merges, so it is not amber. Added last, as ReadyToMerge was.
+public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge }
 
 /// <summary>
 /// One line of the Inbox: the task, its tab and section, its mark, when its state began (the time the line shows), whether
@@ -149,7 +159,7 @@ public static class InboxTabs
     public static InboxTab TabOf(InboxSection section) => section switch
     {
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Deploys or InboxSection.Finished => InboxTab.NeedsYou,
-        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit => InboxTab.Claude,
+        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit => InboxTab.Claude,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
@@ -169,6 +179,7 @@ public static class InboxTabs
         InboxSection.Finished => ("Finished", "check, then close"),
         InboxSection.Replied => ("Your reply", "Claude's turn"),
         InboxSection.WorkingNow => ("Working now", ""),
+        InboxSection.WaitingForMerge => ("Waiting for merge", "pull request open, nothing asked"),
         InboxSection.Idle => ("Idle", "finished a turn, asked nothing"),
         InboxSection.WaitingForSlot => ("Waiting for a slot", "starts when one frees"),
         InboxSection.UsageLimit => ("Stopped", "usage limit"),
@@ -203,10 +214,12 @@ public static class InboxTabs
     /// line in the Pinned section counts in the tab of that group, not its parent's (task c3cceeb0).</param>
     /// <param name="replied">Whether a waiting task's last word is Petre's reply (task 1500626c,
     /// RepliedTasks.LastWordIsYours); none leaves every question among the questions.</param>
+    /// <param name="waitsForMerge">Whether one of the task's own pull requests is known to be open (HasOpenPullRequest);
+    /// none leaves every such task idle, as before.</param>
     public static InboxView Split(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, TaskBoard board,
         Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, bool tabbed = true,
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
-        IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null)
+        IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null)
     {
         // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
         // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
@@ -222,7 +235,7 @@ public static class InboxTabs
         // its parent counts with the parent's block, as before.
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
-                ? TabOf(ForReply(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark))
+                ? TabOf(ForMerge(ForReply(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark))
                 : TabOf(own);
         var lines = new List<InboxLine>();
         foreach (var group in listed)
@@ -236,10 +249,10 @@ public static class InboxTabs
                 // A line drawn under its parent goes where its parent went; a parent (or a line with no parent above it in
                 // this group, which only a hand-edited file could make) is placed by its own state.
                 var under = nested.Contains(task.Id) && lines.Count > 0 && section != InboxSection.Matches;
-                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, blockReplied);
+                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, blockReplied, waitsForMerge);
                 if (!under)
                 {
-                    own = ForReply(ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark);
+                    own = ForMerge(ForReply(ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark);
                     section = PinnedOnTop(task, own) ? InboxSection.Pinned : own;
                 }
                 lines.Add(new InboxLine(task.Id, under ? TabUnder(task, section, own, mark) : TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
@@ -293,6 +306,14 @@ public static class InboxTabs
     static InboxSection ForReply(InboxSection section, InboxMark mark) =>
         section == InboxSection.Questions && mark is InboxMark.Working or InboxMark.Idle ? InboxSection.Replied : section;
 
+    // A task waiting for someone else's merge goes to Waiting for merge (see the section's comment). Asked of the mark, as
+    // ForDeploy is. It moves from the working and idle lines and from its quadrant (its session has ended, so the List draws
+    // it there); a task held for a slot under the cap stays under Waiting for a slot, since it is about to run.
+    static InboxSection ForMerge(InboxSection section, InboxMark mark) =>
+        mark == InboxMark.WaitsForMerge
+        && section is InboxSection.WorkingNow or InboxSection.Idle or InboxSection.DoFirst or InboxSection.Plan or InboxSection.QuickOnes or InboxSection.Someday
+            ? InboxSection.WaitingForMerge : section;
+
     // Handed back to the user because its session went quiet, and still the user's (any change of assignee or status
     // clears the mark; TaskBoard.Change).
     static bool HandedBack(TaskItem task) => task.HandedBack.HasValue && task.Assignee.IsMe && task.IsOpen;
@@ -312,9 +333,13 @@ public static class InboxTabs
     // `replied` (task 1500626c): his reply is the last word on the question, so the line shows Claude's turn, working or
     // idle as its sessions are, not the "?" bubble. Below the deploy wait: a merged change waiting for his deploy is still
     // his step whatever he wrote. Above the merge glyph: "merge it after you fix X" is a reply for Claude to act on.
+    // `waitsForMerge`: whether one of the task's own pull requests is known to be open (HasOpenPullRequest). Asked last,
+    // only where the mark would otherwise be Idle, so a working session, a question or a limit stop still shows as before;
+    // none leaves every such task idle.
+    // The line's time (SinceOf) is its last update, as Idle's: when it went quiet waiting, not when the pull request opened.
     public static InboxMark MarkOf(TaskItem task, Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null,
         Func<TaskItem, bool>? hollow = null, Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null,
-        Func<TaskItem, bool>? replied = null) =>
+        Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null) =>
         task.Status == TaskStatus.Closed ? InboxMark.Closed
         : task.IsSnoozed ? InboxMark.Snoozed
         : asksPermission?.Invoke(task) == true ? InboxMark.AsksPermission
@@ -341,7 +366,23 @@ public static class InboxTabs
         : !task.IsClaudes ? InboxMark.Note
         : stoppedOnLimit(task) ? InboxMark.UsageLimit
         : TaskViews.AtWork(task) && (busy?.Invoke(task) ?? true) ? InboxMark.Working
+        // An open pull request and nothing asked of him: it waits for someone else's merge.
+        : waitsForMerge?.Invoke(task) == true ? InboxMark.WaitsForMerge
         : InboxMark.Idle;
+
+    /// <summary>
+    /// Whether at least one of the task's own pull requests (TaskItem.PullRequests, not its deploy pull requests) is known
+    /// to be open right now, by <paramref name="stateOf"/> (TaskService.StateOf in the app). Unknown is not open.
+    /// </summary>
+    // THE SOURCE IS RunningChangeWatch's ANSWERS (TaskService.StateOf), not the repository watch's memory (RepoWatchState
+    // .Seen). Both ask GitHub already, so this adds no call and no timer. RunningChangeWatch asks about the pull requests of
+    // every task that is not closed, at start and every minute while one is open, and a changed answer pulses
+    // TaskService.Changed, which redraws the lines. Seen covers only the tasks in flight, stays empty while sessions do not
+    // keep their tasks, and redraws nothing when it changes. Neither is saved: after a restart the mark comes back with the
+    // watch's first look, within about a minute. No answer (gh missing, signed out, not asked yet, or a build whose version
+    // names no commit, which gets no RunningChangeWatch) is not open, so the task stays Idle as it was.
+    public static bool HasOpenPullRequest(TaskItem task, Func<PullRequestLink, Maybe<PullRequestState>> stateOf) =>
+        task.PullRequests.Any(link => stateOf(link).Map(state => state == PullRequestState.Open).GetValueOrDefault(false));
 
     // A DONE TASK WITH A SESSION AT WORK SHOWS CLAUDE WORKING (task 9b7ac449, 2026-11-29). Petre, with a screenshot of a
     // finished parent's page reading "Finished. Waits for its 9 open subtasks" under the done tick while a session on it

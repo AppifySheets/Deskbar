@@ -2405,3 +2405,13 @@ PB3. Click the pin: the task goes under Pinned on the list, and the button turns
 PB4. Click the plus on a long chat: the page scrolls up to the subtask box, which has the keyboard. Add a subtask: the tick on the top row is dimmed, and pointing at it says the subtasks must be closed first.
 PB5. While Claude works on the task in the background, the Reevaluate arrow stands right after Open Claude at the comment box's left, and not in the row at the top of the thread. Stop is inside the box, a grey disc with a white square just left of send (task e58a63c4). A note's page has neither.
 PB6. Open the task in its own window: the same buttons on its top row, without Open in window.
+
+## Waits for merge
+
+Needs the Inbox view, `gh` signed in, and a Claude task with a pull request of its own (`task pr <url>`) that is open and that you do not merge yourself.
+
+WM1. Let the task's session finish its turn without asking anything. Within a minute the line leaves Idle (or its quadrant, if the session ended) for "WAITING FOR MERGE  pull request open, nothing asked" in the Claude tab, between Working now and Idle. Its mark is the two branches with a small clock where they join, in grey, not amber; hover it: "Waits for merge". Open the page: the state words say "Waits for merge".
+WM2. Comment on the task so its session works: the line shows the turning working mark under Working now while the turn runs, and goes back to Waiting for merge when it ends.
+WM3. Have the session ask you something with `task ask`: the line goes to Needs you with the "?" bubble (or the merge glyph for "Merge [link]"), as before.
+WM4. Merge or close the pull request on GitHub: within a minute the line goes back to Idle.
+WM5. Restart Deskbar: the line shows Idle at first and Waiting for merge again once the watch has asked GitHub, within about a minute.

@@ -969,6 +969,33 @@ public partial class TasksBoardTests
         Assert.Equal(shapes.Length, shapes.Distinct().Count());
     }
 
+    // Waits for merge, through the panel's own wiring: an in-progress Claude task, nothing asked, no turn running, is idle
+    // until GitHub's answer says its pull request is open (TaskService.Arrived, as RunningChangeWatch hands it over), then
+    // waits for merge under the Claude tab's "Waiting for merge", in a quiet ink, and is idle again once it is merged.
+    [Fact]
+    public void A_task_whose_pull_request_is_open_waits_for_merge_until_it_merges() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var id = t.Tasks.Create("Contributor change", t.Gepha, Session("s1")).Value.Id;
+        var pr = new PullRequestLink("Example", "shop", 41);
+        t.Tasks.AddPullRequest(id, pr);
+        var build = new RunningBuild("Example", "Deskbar", "2.6.23", new string('a', 40));
+        t.Controller.Show();
+        ChooseInbox(t);
+        InboxLine Line() => t.Window.InboxShown!.Lines.Single(l => l.Id == id);
+        Assert.Equal(InboxMark.Idle, Line().Mark);
+
+        t.Tasks.Arrived(build, new Dictionary<string, PullRequestArrival> { [pr.Key] = new(PullRequestState.Open, false) });
+
+        Assert.Equal((InboxSection.WaitingForMerge, InboxTab.Claude, InboxMark.WaitsForMerge), (Line().Section, Line().Tab, Line().Mark));
+        Assert.Equal("Waits for merge", InboxMarks.WordsOf(InboxMark.WaitsForMerge));
+        Assert.NotSame(InboxLook.Amber, InboxMarks.InkOf(InboxMark.WaitsForMerge));
+
+        t.Tasks.Arrived(build, new Dictionary<string, PullRequestArrival> { [pr.Key] = new(PullRequestState.Merged, false) });
+
+        Assert.Equal((InboxSection.Idle, InboxMark.Idle), (Line().Section, Line().Mark));
+    });
+
     // The drag is the List's: in Notes a line dragged onto another quadrant's section takes that quadrant's flags.
     [Fact]
     public void A_drag_in_notes_moves_a_line_between_quadrants() => StaThread.Run(() =>

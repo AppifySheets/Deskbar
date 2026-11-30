@@ -513,4 +513,122 @@ public class InboxTabsTests
         var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
 
         Assert.Equal(Inbox(Busy).Lines, InboxTabs.Split(listed, nested, board, Limited, Busy, asksPermission: _ => false).Lines);
-    }}
+    }
+
+    // WAITS FOR MERGE: a task whose pull request is open and waits for the repository owner's merge, with nothing asked
+    // of the user and Claude not at work on it. The pull request's state is what GitHub last said (TaskService.StateOf);
+    // here a plain dictionary stands in for it.
+    static readonly PullRequestLink OpenPr = new("Example", "shop", 41);
+    static readonly PullRequestLink MergedPr = new("Example", "shop", 42);
+    static readonly PullRequestLink UnknownPr = new("Example", "shop", 43);
+
+    static Maybe<PullRequestState> StateOf(PullRequestLink link) =>
+        link.Key == OpenPr.Key ? PullRequestState.Open : link.Key == MergedPr.Key ? PullRequestState.Merged : Maybe<PullRequestState>.None;
+
+    static bool WaitsForMerge(TaskItem task) => InboxTabs.HasOpenPullRequest(task, StateOf);
+
+    InboxView InboxWithMerges(Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? waitsForMerge = null)
+    {
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: busy));
+        return InboxTabs.Split(listed, nested, board, Limited, busy, waitsForMerge: waitsForMerge);
+    }
+
+    Guid WithPullRequest(string title, string session, PullRequestLink link, bool live = true)
+    {
+        var id = Claudes(title, session, live);
+        Change(b => b.AddPullRequest(id, link, clock));
+        return id;
+    }
+
+    [Fact]
+    public void Only_an_open_pull_request_of_the_task_itself_waits_for_merge()
+    {
+        var open = WithPullRequest("Open one", "s1", OpenPr);
+        var merged = WithPullRequest("Merged one", "s2", MergedPr);
+        var unknown = WithPullRequest("Not asked yet", "s3", UnknownPr);
+        var none = Claudes("No pull request", "s4");
+        var deployOnly = Claudes("Deploy pull request only", "s5");
+        Change(b => b.AddDeployPullRequest(deployOnly, OpenPr, clock));
+
+        Assert.True(WaitsForMerge(Task(open)));
+        Assert.False(WaitsForMerge(Task(merged)));
+        Assert.False(WaitsForMerge(Task(unknown)));
+        Assert.False(WaitsForMerge(Task(none)));
+        Assert.False(WaitsForMerge(Task(deployOnly)));
+    }
+
+    [Fact]
+    public void An_idle_task_with_an_open_pull_request_waits_for_merge_in_the_claude_tab()
+    {
+        var k = EveryKind();
+        var live = WithPullRequest("Live and idle", "s7", OpenPr);
+        var ended = WithPullRequest("Session ended", "s8", OpenPr, live: false);
+
+        var view = InboxWithMerges(Busy, WaitsForMerge);
+
+        Assert.Equal(InboxMark.WaitsForMerge, InboxTabs.MarkOf(Task(live), Limited, Busy, waitsForMerge: WaitsForMerge));
+        Assert.All(new[] { live, ended }, id => Assert.Equal(InboxMark.WaitsForMerge, view.Lines.Single(l => l.Id == id).Mark));
+        // After Working now, before Idle: the ended session's task leaves its quadrant (Notes) for the section too.
+        Assert.Equal([(InboxSection.WorkingNow, k.Working), (InboxSection.WaitingForMerge, live), (InboxSection.WaitingForMerge, ended),
+                (InboxSection.Idle, k.Idle), (InboxSection.UsageLimit, k.Limited)],
+            Sections(view, InboxTab.Claude));
+        Assert.Equal(("Waiting for merge", "pull request open, nothing asked"), InboxTabs.CaptionOf(InboxSection.WaitingForMerge));
+        Assert.Equal(InboxTab.Claude, InboxTabs.TabOf(InboxSection.WaitingForMerge));
+        Assert.Equal(Task(live).UpdatedAt, InboxTabs.SinceOf(Task(live), InboxMark.WaitsForMerge));
+    }
+
+    [Fact]
+    public void A_session_at_work_on_a_task_with_an_open_pull_request_still_shows_working()
+    {
+        var working = WithPullRequest("Review the diff", "s1", OpenPr);
+
+        var view = InboxWithMerges(Busy, WaitsForMerge);
+
+        Assert.Equal((InboxSection.WorkingNow, InboxMark.Working), view.Lines.Single(l => l.Id == working) switch { var l => (l.Section, l.Mark) });
+    }
+
+    // Nothing changes for a task that waits on the user: a merge only he can do keeps its own glyph, any other question the bubble.
+    [Fact]
+    public void A_task_waiting_on_the_user_keeps_its_mark_whatever_its_pull_request()
+    {
+        var merge = WithPullRequest("Asks for the merge", "s1", OpenPr);
+        Change(b => b.Ask(merge, "Merge [shop #41](https://github.com/Example/shop/pull/41): CI is green", clock));
+        var question = WithPullRequest("Asks a question", "s2", OpenPr);
+        Change(b => b.Ask(question, "Blue or green?", clock));
+
+        var view = InboxWithMerges(_ => false, WaitsForMerge);
+
+        Assert.Equal(InboxMark.ReadyToMerge, view.Lines.Single(l => l.Id == merge).Mark);
+        Assert.Equal(InboxMark.Asks, view.Lines.Single(l => l.Id == question).Mark);
+        Assert.All(view.Lines, l => Assert.Equal(InboxSection.Questions, l.Section));
+    }
+
+    [Fact]
+    public void A_merged_or_unknown_pull_request_or_no_answer_leaves_the_task_idle()
+    {
+        var merged = WithPullRequest("Merged one", "s1", MergedPr);
+        var unknown = WithPullRequest("Not asked yet", "s2", UnknownPr);
+        var open = WithPullRequest("Open one", "s3", OpenPr);
+
+        var view = InboxWithMerges(_ => false, WaitsForMerge);
+        var without = InboxWithMerges(_ => false);
+
+        Assert.Equal(InboxMark.Idle, view.Lines.Single(l => l.Id == merged).Mark);
+        Assert.Equal(InboxMark.Idle, view.Lines.Single(l => l.Id == unknown).Mark);
+        Assert.All(without.Lines, l => Assert.Equal(InboxMark.Idle, l.Mark));
+        Assert.All(without.Lines, l => Assert.Equal(InboxSection.Idle, l.Section));
+        Assert.Equal(InboxMark.Idle, InboxTabs.MarkOf(Task(open), Limited, _ => false));
+    }
+
+    // A pinned task waiting for merge is drawn under Pinned and counts in the Claude tab, where its own section is.
+    [Fact]
+    public void A_pinned_task_waiting_for_merge_counts_in_the_claude_tab()
+    {
+        var id = WithPullRequest("Pinned and waiting", "s1", OpenPr);
+        Change(b => b.PinOnTop(id, true, clock));
+
+        var line = InboxWithMerges(_ => false, WaitsForMerge).Lines.Single(l => l.Id == id);
+
+        Assert.Equal((InboxSection.Pinned, InboxTab.Claude, InboxMark.WaitsForMerge), (line.Section, line.Tab, line.Mark));
+    }
+}

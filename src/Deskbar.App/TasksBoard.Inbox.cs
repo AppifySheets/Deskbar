@@ -81,6 +81,12 @@ public sealed partial class TasksBoard
     // answer, which puts it back. The prompt and turn times are read at each redraw.
     bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes, tasks.TurnsStarted, tasks.TurnsEnded);
 
+    // Whether one of the task's own pull requests is open by what GitHub last said (InboxTabs.HasOpenPullRequest, which
+    // says why that answer is RunningChangeWatch's): the Inbox then draws a task with nothing asked and no turn running as
+    // waiting for merge, under the Claude tab's "Waiting for merge", instead of idle. Read at each redraw; a changed answer
+    // pulses TaskService.Changed, which redraws.
+    bool WaitsForMerge(TaskItem task) => InboxTabs.HasOpenPullRequest(task, tasks.StateOf);
+
     // THE MARK A TASK'S INBOX LINE WOULD WEAR, for one task on its own (task 35bdee23: the subtasks a parent's page lists
     // at its top show the same tiles the Inbox's lines do). The same tests WithInbox hands InboxTabs.Split, so a subtask's
     // tile on its parent's page is the one its own line shows: the "?" while it asks, the merge glyph, the deploy wait,
@@ -89,7 +95,7 @@ public sealed partial class TasksBoard
     InboxMark InboxMarkOf(TaskItem task) =>
         InboxTabs.MarkOf(task, InboxMarks.StoppedOnLimit, busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
-            @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied);
+            @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge);
 
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
@@ -118,7 +124,9 @@ public sealed partial class TasksBoard
                 // anyway (typed into by hand, say): that one is working, not waiting.
                 waitsForSlot: knowsActivity() ? t => InboxMarks.WaitsForSlot(t) || (t.Assignee.IsClaude && tasks.WaitsForSlot(t.Id) && !Busy(t)) : null, ownKinds: kinds,
                 // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
-                replied: Replied);
+                replied: Replied,
+                // An open pull request with nothing asked and no turn running: "Waiting for merge" in the Claude tab.
+                waitsForMerge: WaitsForMerge);
         var inbox = SplitOf(listed, nested, ownKinds);
         // THE FILTERS THAT HIDE TASKS, NAMED (task e11a8854, InboxTabs.Hiding has the why): a chip each under the header
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
@@ -197,7 +205,8 @@ public sealed partial class TasksBoard
         var inbox = InboxTabs.Split([group], new HashSet<Guid>(), tasks.Board, InboxMarks.StoppedOnLimit,
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
-            tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied);
+            tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,
+            waitsForMerge: WaitsForMerge);
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
             PlaceOf(manager.CurrentWorkspaceId))
         {

@@ -56,10 +56,11 @@ public partial class FloatingBar
     string InboxBarHeightKey(TaskLine line) => InboxBarOn ? $"|inbox|{CaptionCount(line)}" : "";
 
     // The line's state mark, from its task as the panel reads it (InboxTabs.MarkOf).
+    // An open pull request of the task's own, by GitHub's last answer, makes an idle line "waits for merge", as on the panel.
     InboxMark BarMarkOf(TaskLine line) =>
-        taskService?.Board.Tasks.FirstOrDefault(t => t.Id == line.Id) is { } task
+        taskService is { } service && service.Board.Tasks.FirstOrDefault(t => t.Id == line.Id) is { } task
             ? InboxTabs.MarkOf(task, InboxMarks.StoppedOnLimit, hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
-                @unchecked: _ => line.Delivery.Unchecked)
+                @unchecked: _ => line.Delivery.Unchecked, waitsForMerge: t => InboxTabs.HasOpenPullRequest(t, service.StateOf))
             : line.Claudes ? InboxMark.Idle : InboxMark.Note;
 
     // The caption's count on the Waiting on you block's first line, or null on every other line. The block is the bar's

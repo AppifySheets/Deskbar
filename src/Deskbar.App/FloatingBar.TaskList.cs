@@ -1201,7 +1201,9 @@ public partial class FloatingBar
         var managerAsk = ManagerAsks?.Invoke();
         // The group line is part of the shape too: where it sits, whether a selected line holds the fold open, and each
         // folded line's status (the ink, the tooltip's "Done: ") and title (the tooltip).
-        var shape = string.Join("\n", all.Select(ShapeOf).Prepend(
+        // Each line's Inbox mark too: "waits for merge" follows GitHub's answer about an open pull request, which can
+        // change with nothing else on the line changing (InboxTabs.HasOpenPullRequest).
+        var shape = string.Join("\n", all.Select(l => $"{ShapeOf(l)}|{BarMarkOf(l)}").Prepend(
             $"{InboxBarOn}|{taskListExpanded}|{ToggleTasksPanel is null}|{TextOffset}|{problem.GetValueOrDefault("")}|{slots}|{editingTask}|{managerAsk}|{PermissionShape()}|" +
             $"{fold.At}|{fold.KeptSelected}|{string.Join(',', fold.Folded.Select(l => $"{l.Id}:{l.Status}:{l.Title}"))}|" +
             // The kind buttons (task a0dabf4c): a count, a kind or a tooltip title changed repaints them.
