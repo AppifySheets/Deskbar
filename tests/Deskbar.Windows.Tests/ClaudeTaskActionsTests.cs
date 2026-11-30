@@ -45,8 +45,9 @@ public class ClaudeTaskActionsTests
         public List<Maybe<string>> Models { get; } = [];
         public List<string> Asked { get; } = [];
         public List<string> Told { get; } = [];
-        // The background starts confirmed (task 7b17a573, StartedInBackground): the task and its folder.
-        public List<(Guid Task, string Folder)> Confirmed { get; } = [];
+        // The task windows an add box's start opened (Deskbar task 2d3ccb8d, OpenTaskWindow), by task, and how many
+        // starts had been asked of Claude when each opened, so a test can tell the window came before the start.
+        public List<(Guid Task, int StartsBefore)> TaskWindows { get; } = [];
         public List<string> Forgotten { get; } = [];
         // `claude stop <short id>` calls, for "Stop Claude and close" (task 37cd7081), and what each answers.
         public List<string> Stopped { get; } = [];
@@ -123,7 +124,7 @@ public class ClaudeTaskActionsTests
                 ClaudeInstalled = () => Installed,
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
-                StartedInBackground = (task, folder) => Confirmed.Add((task.Id, folder)),
+                OpenTaskWindow = id => TaskWindows.Add((id, Starts.Count)),
                 Forget = Forgotten.Add,
                 Stop = shortId =>
                 {
@@ -629,12 +630,14 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Launches);
     }
 
-    // Task 7b17a573 (Petre: "only start a task and don't open a terminal. confirm it has started as a mild notification,
-    // don't even take me away from my current thread"): the add boxes' Ctrl+Enter starts through OfferInBackground. The
-    // session starts in the task's one folder, but no terminal is attached and the desktop stays where it was; the start
-    // is confirmed through StartedInBackground instead, and nothing is told or asked.
+    // Task 7b17a573 (Petre: "only start a task and don't open a terminal. ... don't even take me away from my current
+    // thread"): the add boxes' Enter and play button start through OfferInBackground. The session starts in the task's
+    // one folder, but no terminal is attached and the desktop stays where it was, and nothing is told or asked. Since
+    // Deskbar task 2d3ccb8d ("open its window separately, even if it's going to hold due to limits") the task's own
+    // window opens instead of the old "Claude started" card, and it opens BEFORE the start is asked of Claude, so it
+    // shows a start that waits as much as one that goes.
     [Fact]
-    public void A_background_start_opens_no_window_stays_on_this_desktop_and_confirms_the_start() => StaThread.Run(() =>
+    public void A_background_start_opens_the_task_window_first_and_no_terminal() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
@@ -645,7 +648,7 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
-        Assert.Equal([(task.Id, Folder)], rig.Confirmed);
+        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
         Assert.Empty(rig.Launches);
         Assert.Empty(rig.Consoles);
         Assert.Empty(rig.BroughtForward);
@@ -653,17 +656,17 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Told);
         Assert.Empty(rig.Asked);
 
-        // The menu's Start Claude on this, by contrast, still opens the session's window and confirms nothing.
+        // The menu's Start Claude on this, by contrast, still opens the session's terminal and no task window.
         Assert.Null(rig.Actions.Offer(task.Id));
         rig.Settle();
         Assert.Single(rig.Launches);
-        Assert.Single(rig.Confirmed);
+        Assert.Single(rig.TaskWindows);
     });
 
-    // A background start that fails is told as a clicked start's failure is (task 7b17a573): Petre asked for it, and with
-    // no window coming, nothing else would say that nothing runs. No confirmation goes out.
+    // A background start that fails is told as a clicked start's failure is (task 7b17a573): Petre asked for it, and
+    // nothing runs. The task window had already opened (task 2d3ccb8d), where the thread's failure note shows too.
     [Fact]
-    public void A_failed_background_start_is_told_and_not_confirmed() => StaThread.Run(() =>
+    public void A_failed_background_start_is_told_and_its_task_window_stays() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
@@ -674,8 +677,27 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Contains("claude exited with code 1.", Assert.Single(rig.Told), StringComparison.Ordinal);
-        Assert.Empty(rig.Confirmed);
+        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
         Assert.Empty(rig.Launches);
+    });
+
+    // A refusal before the start (here the task is closed) opens no task window: nothing was started, so there is
+    // nothing to show beyond the refusal itself.
+    [Fact]
+    public void A_refused_background_start_opens_no_task_window() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        // Past the unfinished-task refusal (task 579f2e4c), which a plain close of a fresh task meets.
+        Assert.True(rig.Tasks.Close(task.Id, anyway: true).IsSuccess);
+
+        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Settle();
+
+        Assert.Empty(rig.Starts);
+        Assert.Empty(rig.TaskWindows);
+        Assert.Single(rig.Told);
     });
 
     // PickFolder is Offer's folder half, which a repeat set from the menu uses too (task 0b78269e): one folder is the
@@ -979,6 +1001,8 @@ public class ClaudeTaskActionsTests
             Assert.Equal([task.Id], rig.TaskStops);
             Assert.Empty(rig.Stopped);
             Assert.Equal(("Fix the bar", folder), Assert.Single(rig.Starts));
+            // Clear starts in the background too, but it is not an add box: no task window (Deskbar task 2d3ccb8d).
+            Assert.Empty(rig.TaskWindows);
         }
         finally
         {

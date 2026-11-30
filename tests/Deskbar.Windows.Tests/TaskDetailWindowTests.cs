@@ -31,6 +31,8 @@ public class TaskDetailWindowTests
         public required TasksBoard Board { get; init; }
         public required TaskService Tasks { get; init; }
         public required List<nint> Brought { get; init; }
+        // The windows shown without activation (Deskbar task 2d3ccb8d, TasksBoard.ShowTaskWindowHere).
+        public required List<nint> ShownQuietly { get; init; }
         public required List<Uri> Opened { get; init; }
 
         public void Dispose()
@@ -51,6 +53,7 @@ public class TaskDetailWindowTests
         Assert.True(harness.Manager.SaveTasksPanel(new TasksPanelState(false, 1000) { Inbox = false }).IsSuccess);
         var rig = new TasksPanelRig(panel).Docked("right", null);
         var brought = new List<nint>();
+        var shownQuietly = new List<nint>();
         var opened = new List<Uri>();
         var board = new TasksBoard(panel, rig.Panel, tasks, harness.Manager, _ => Result.Success(), now: () => Start.AddHours(1))
         {
@@ -58,10 +61,12 @@ public class TaskDetailWindowTests
             NewTaskWindow = () => new TaskDetailWindow { StateDir = scratch, OpenImage = _ => { }, Now = () => Start.AddHours(1) },
             // Recorded instead of moved between desktops and activated: the App's seam.
             BringTaskWindowForward = brought.Add,
+            // The same for an add box's start, which shows the window without activating it (task 2d3ccb8d).
+            ShowTaskWindowHere = shownQuietly.Add,
             // A link's final open (task 26f15d70) recorded, never a real browser.
             OpenUri = opened.Add,
         };
-        return new Rig { Harness = harness, Panel = panel, Board = board, Tasks = tasks, Brought = brought, Opened = opened };
+        return new Rig { Harness = harness, Panel = panel, Board = board, Tasks = tasks, Brought = brought, ShownQuietly = shownQuietly, Opened = opened };
     }
 
     static IEnumerable<object> Inside(object node) =>
@@ -89,6 +94,31 @@ public class TaskDetailWindowTests
         Assert.Equal(5, CommentsShown(window));
         Assert.Contains(Inside(window).OfType<RichTextBox>(), box => Equals(box.Tag, TaskDetailWindow.DescriptionTag));
         Assert.Single(t.Brought);
+    });
+
+    // Deskbar task 2d3ccb8d (Petre: "when i add a new task and if i want it to start immediately, open its window
+    // separately, even if it's going to hold due to limits"): an add box's start opens the task window with activate:
+    // false. It is shown, never activated: it goes through ShowTaskWindowHere, not BringTaskWindowForward, and its first
+    // Show does not take the foreground. A second quiet open of the same task reuses the one window.
+    [Fact]
+    public void A_quiet_open_shows_the_window_without_activating_it() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Start me now", Maybe<Guid>.None).Value.Id;
+
+        Assert.True(t.Board.OpenWindow(id, activate: false).IsSuccess);
+
+        var window = t.Board.WindowOf(id);
+        Assert.NotNull(window);
+        Assert.True(window.IsVisible);
+        Assert.False(window.ShowActivated);
+        Assert.Empty(t.Brought);
+        Assert.Single(t.ShownQuietly);
+
+        Assert.True(t.Board.OpenWindow(id, activate: false).IsSuccess);
+        Assert.Same(window, t.Board.WindowOf(id));
+        Assert.Equal(2, t.ShownQuietly.Count);
+        Assert.Empty(t.Brought);
     });
 
     // Task 26f15d70: a link in the task window's description goes to the task's workspace first, as in the panel.

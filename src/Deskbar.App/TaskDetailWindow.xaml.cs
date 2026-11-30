@@ -193,10 +193,13 @@ public partial class TaskDetailWindow : Window
     /// Shows the window for the first time: at the shared saved place, moved `cascade` steps down and right when other
     /// task windows are already open, or at the default size centred on the screen when nothing was saved yet.
     /// </summary>
-    internal void Open(TaskWindowState? place, int cascade)
+    // `activate` false (Deskbar task 2d3ccb8d, TasksBoard.OpenWindow for an add box's start): the window is first shown
+    // without taking the foreground (ShowActivated), so the keyboard stays in the add box Petre typed in.
+    internal void Open(TaskWindowState? place, int cascade, bool activate = true)
     {
         placeToApply = place;
         cascadeBy = cascade;
+        ShowActivated = activate;
         // Centred on the screen only the first time, with nothing saved; a saved place is applied as the handle is made.
         WindowStartupLocation = place is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual;
         Show();
@@ -230,7 +233,10 @@ public partial class TaskDetailWindow : Window
         };
         // SetWindowPlacement also pulls a rectangle no screen holds any more (a screen since unplugged) back onto one.
         NativeMethods.SetWindowPlacement(hwnd, ref placement);
-        if (place.Maximized && cascadeBy == 0) WindowState = WindowState.Maximized;
+        // Not for a quiet open (ShowActivated off, Deskbar task 2d3ccb8d): WPF shows a maximized window with
+        // SW_SHOWMAXIMIZED, which always activates ("The OS doesn't provide support for non-activated maximized
+        // windows", WPF's Window.cs), and the keyboard would leave the add box. It opens at its normal place instead.
+        if (place.Maximized && cascadeBy == 0 && ShowActivated) WindowState = WindowState.Maximized;
     }
 
     const uint DwmUseImmersiveDarkMode = 20;
@@ -264,6 +270,23 @@ public partial class TaskDetailWindow : Window
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }
+
+    /// <summary>
+    /// <see cref="ActivateHere"/> without the activation (Deskbar task 2d3ccb8d): a minimized window is restored with
+    /// SW_SHOWNOACTIVATE, which leaves the foreground alone where setting WindowState would activate it, and the window is
+    /// raised to the top of its band (TasksBoard.RaiseToTop). Where it is: TasksBoard's ShowTaskWindowHere moves it first.
+    /// One that was maximized before it was minimized comes back at its normal size, since Windows cannot maximize a
+    /// window without activating it.
+    /// </summary>
+    internal void ShowHere()
+    {
+        var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        if (WindowState == WindowState.Minimized) _ = Deskbar.Windows.Monitoring.NativeMethods.ShowWindowAsync(hwnd, ShowNoActivate);
+        TasksBoard.RaiseToTop(hwnd);
+    }
+
+    // ShowWindow's SW_SHOWNOACTIVATE: shown in its last normal or maximized place, the active window left active.
+    const int ShowNoActivate = 4;
 
     /// <summary>Why the last action failed, until the next one works; null clears it.</summary>
     internal void ShowProblem(string? text)

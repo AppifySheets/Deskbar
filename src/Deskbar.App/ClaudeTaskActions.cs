@@ -824,9 +824,10 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <see cref="Offer"/> for the add boxes' Enter (Ctrl+Enter until task 64c9eb8f) and play button (task 7b17a573; Petre: "only start a task and
     /// don't open a terminal. confirm it has started as a mild notification, don't even take me away from my current
     /// thread"). Everything up to the start is Offer's (the refusals, the folder pick list when there are several), but
-    /// the session then runs in the background: no window is attached to it, and
-    /// <see cref="ClaudeTaskSeams.StartedInBackground"/> (the app's ClaudeStartedNotice, a card that takes no focus) says it started. A failed
-    /// start is still told the loud way, as Offer's is, since it needs Petre: nothing runs and nothing else would say so.
+    /// the session then runs in the background: no terminal is attached to it. The task's own window opens instead
+    /// (<see cref="ClaudeTaskSeams.OpenTaskWindow"/>, Deskbar task 2d3ccb8d; see Start), on top but without the keyboard.
+    /// A failed start is still told the loud way, as Offer's is, since it needs Petre: nothing runs and nothing else
+    /// would say so.
     /// </summary>
     public ContextMenu? OfferInBackground(Guid id) => Offer(id, background: true);
 
@@ -846,7 +847,21 @@ public sealed class ClaudeTaskActions : IDisposable
         }
         if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
-        return PickFolder(task, folder => Told(Start(task, folder, background: background, clicked: true)));
+        return PickFolder(task, folder =>
+        {
+            // THE TASK'S OWN WINDOW, AT ONCE (Deskbar task 2d3ccb8d; Petre: "when i add a new task and if i want it to
+            // start immediately, open its window separately, even if it's going to hold due to limits"). An add box's
+            // start used to confirm itself with a "Claude started" card once the session was found (task 7b17a573). The
+            // task window (TasksBoard.OpenWindow, "Open in window") replaces that card: it opens here, once a folder is
+            // chosen and BEFORE the start, so it shows whatever happens next, the session arriving or the failure note in
+            // the thread, and it is there even when a limit holds the start back or the start never goes. It comes to the
+            // top of the desktop in front but does not take the keyboard, which goes back to where Petre was typing
+            // (7b17a573's "don't even take me away from my current thread"). Still no terminal: the window is Deskbar's
+            // own page on the task. Here and not in Start, because Start's other background caller, a session line's
+            // Clear (ClearSession), is not an add box and opens nothing.
+            if (background) seams.OpenTaskWindow(task.Id);
+            Told(Start(task, folder, background: background, clicked: true));
+        });
     }
 
     /// <summary>
@@ -965,11 +980,10 @@ public sealed class ClaudeTaskActions : IDisposable
     /// docs/superpowers/specs/2026-11-26-recurring-tasks-design.md) gives one, because its failure is a note of its own
     /// plus a question that holds the next runs back, and the line here would say the same thing twice.
     ///
-    /// <paramref name="background"/> is the start Petre asked for but does not want to watch (task 7b17a573, the add
-    /// boxes' Enter and play button through <see cref="OfferInBackground"/>): like <paramref name="quiet"/> it opens no window, but a
-    /// failure is told as a clicked start's is, and a success is confirmed through
-    /// <see cref="ClaudeTaskSeams.StartedInBackground"/>, since he asked and is owed an answer that does not take him
-    /// anywhere.
+    /// <paramref name="background"/> is the start Petre asked for from an add box (task 7b17a573, the add boxes' Enter
+    /// and play button through <see cref="OfferInBackground"/>, and a session line's Clear): like <paramref name="quiet"/>
+    /// it attaches no terminal, but a failure is told as a clicked start's is. For an add box, Offer has already opened
+    /// the task's own window (<see cref="ClaudeTaskSeams.OpenTaskWindow"/>).
     /// </summary>
     //
     // `clicked` is the user's own click in Deskbar (a menu's "Start Claude on this", an add box's Enter or play button;
@@ -996,10 +1010,10 @@ public sealed class ClaudeTaskActions : IDisposable
                     sessionId =>
                     {
                         ClearGiveUp(task.Id);
-                        // A background start (task 7b17a573) is confirmed, never attached: the window is what Petre
-                        // asked not to get. A quiet one gets neither; a clicked one gets its window.
-                        if (background) Current(task.Id).Tap(t => seams.StartedInBackground(t, folder));
-                        else Current(task.Id).Where(_ => !quiet).Tap(t =>
+                        // A background start (task 7b17a573) is never attached: the terminal is what Petre asked not
+                        // to get (an add box's task window opened in Offer, before the start). A quiet one gets neither; a
+                        // clicked one gets its terminal.
+                        if (!background) Current(task.Id).Where(_ => !quiet).Tap(t =>
                             Attach(t, new ClaudeAgent(sessionId, Maybe<string>.None, folder, Background: true, Busy: false, Name: "")));
                     },
                     Failed),
@@ -1260,11 +1274,12 @@ public sealed record ClaudeTaskSeams(
     public Action<string> Tell { get; init; } = _ => { };
 
     /// <summary>
-    /// A background start went through (task 7b17a573, ClaudeTaskActions.OfferInBackground): the task as the board has it
-    /// now and the folder the session runs in. The app shows ClaudeStartedNotice, a card in the screen's corner that takes no focus; nothing by
-    /// default.
+    /// An add box's start is about to go (Deskbar task 2d3ccb8d, ClaudeTaskActions.OfferInBackground, once a folder is
+    /// chosen): the task's own
+    /// window, opened on the desktop in front without taking the keyboard (the app's TasksBoard.OpenWindow with
+    /// activate: false). Called before the start, so it opens whether the start goes, waits or fails. Nothing by default.
     /// </summary>
-    public Action<TaskItem, string> StartedInBackground { get; init; } = (_, _) => { };
+    public Action<Guid> OpenTaskWindow { get; init; } = _ => { };
 
     /// <summary>
     /// Forget a session's past resumes (ClaudeSessions.Forget), when a click brings back a task the keeper had given up

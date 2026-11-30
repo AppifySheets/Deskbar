@@ -14,7 +14,7 @@ namespace Deskbar.App;
 //   3. the box's note is added exactly as the play button adds it (CommitTaskNote with startClaude), with the picture
 //      after any pasted ones and the line under any typed lines. Nothing typed makes it a "Picture" task, which the
 //      session renames once it has read it (task a662f8c3);
-//   4. Claude starts on it in the background with the "Claude started" card (task 7b17a573), in the workspace the chip
+//   4. Claude starts on it in the background with its task window opened without the keyboard (tasks 7b17a573, 2d3ccb8d), in the workspace the chip
 //      says, which is the workspace in front unless Petre picked another for this note.
 // No window to take (an empty desktop, only the taskbar, a minimised window) is refused in words, through the bar's own
 // refusal (Report), and nothing is added: the box keeps what it held.
