@@ -792,7 +792,9 @@ public sealed partial class ClaudeSessions : IDisposable
     void NoteQueuedResumes()
     {
         var queued = queue.Select(resume => resume.TaskId).ToHashSet();
-        var line = ResumeQueuedLine + HeldBecause("runs");
+        // Pacing step 4: with a free slot, what holds the queue can be the reload spread (ClaudeSessions.Reloads.cs).
+        var spread = AtCap() ? Maybe<string>.None : SpreadReason();
+        var line = ResumeQueuedLine + spread.GetValueOrDefault(HeldBecause("runs"));
         tasks.Board.Tasks
             // Open tasks only: a closed task's line cannot be set (TaskService refuses it), and trying again on every poll
             // wrote "status line not cleared ... The task is closed." into the trace 74 times in twenty minutes (task
@@ -816,7 +818,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 .ForEach(task => tasks.SetStatusLine(task.Id, startLine)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}")));
         }
-        if (queue.IsEmpty || !AtCap()) return;
+        if (queue.IsEmpty || (!AtCap() && spread.HasNoValue)) return;
         tasks.Board.Tasks
             .Where(task => queued.Contains(task.Id) && task.IsOpen && task.StatusLine != line
                 && (task.StatusLine.Length == 0 || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
@@ -1653,8 +1655,10 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToList()
             .ForEach(step => Take(step, resuming));
         // The queue keeps the keeper's order across polls (C3): a resume queued now for a task waiting on the user goes
-        // ahead of one queued earlier for a Backlog task, since only so many go at once under the cap.
-        queue = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(queue, resume => Current(resume.TaskId)));
+        // ahead of one queued earlier for a Backlog task, since only so many go at once under the cap. Within a status and
+        // importance, what each wake costs comes next (pacing step 4, ClaudeSessions.Reloads.cs): warm before cold, small
+        // before big.
+        queue = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(queue, resume => Current(resume.TaskId), resume => ReloadOf(resume.Session.Id)));
         // Starts waiting for a slot go before the queued resumes: each was asked for (C3).
         ReleaseStarts();
         NoteLimits(listed, now, resuming);
@@ -2479,7 +2483,8 @@ public sealed partial class ClaudeSessions : IDisposable
             draining = false;
             return;
         }
-        var next = NextWanted();
+        // Pacing step 4 (ClaudeSessions.Reloads.cs): a cold resume goes only while the reload spread has room for it.
+        var next = NextAdmitted();
         if (next.HasNoValue)
         {
             draining = false;
@@ -2522,6 +2527,8 @@ public sealed partial class ClaudeSessions : IDisposable
         var at = scheduler.Now;
         ledger = ledger.Record(session.Id, at);
         lastIssued = at;
+        // Pacing step 4: a cold reload counts in the spread and against the pace's `left` from its issue.
+        Admit(session.Id, at);
         inFlight = session.Id;
         Woke(session.Id);
         // The canary's clock starts at its ISSUE, not at the poll that chose it (A3, the field `canary`).
@@ -2565,7 +2572,12 @@ public sealed partial class ClaudeSessions : IDisposable
             .Subscribe(
                 prepared =>
                 {
-                    if (prepared.Finished) Dropped(resume, "its last turn finished, so it stays ended", wholeQueue: false);
+                    if (prepared.Finished)
+                    {
+                        // No resume, so no reload: taken back out of the spread.
+                        Unadmit(session.Id, at);
+                        Dropped(resume, "its last turn finished, so it stays ended", wholeQueue: false);
+                    }
                     else PrepareDone(resume, at, hadWindow, prepared.CutOff, prepared.Stop, prepared.Compaction);
                 },
                 error => WakeThrew(session.Id, error));
@@ -2579,6 +2591,8 @@ public sealed partial class ClaudeSessions : IDisposable
         if (compaction.Trace.Length > 0) trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");
         if (stop.IsFailure)
         {
+            // No resume, so no reload: taken back out of the spread.
+            Unadmit(session.Id, at);
             Settled(session.Id);
             trace?.Invoke($"claude sessions: restart of {session.Id} not made, its stop failed: {stop.Error}");
             Drain();

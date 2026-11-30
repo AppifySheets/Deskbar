@@ -2339,6 +2339,19 @@ RS6. With tracing on, the log has `claude sessions: <id> (task <id>) works insid
 RS7. Work that outlives the turn (task 7b445bda): give a throwaway background task a job that hands out two background subagents and ends its turn ("start two background agents that each read the repo for five minutes, then stop"). Once its turn ends the bar shows it idle while the subagents run. Raise the reserve: within a poll it is stopped like RS1, its subagents end with the process (no hand-back turns arrive), and the trace names it with "stopping its turn". A second task whose turn ended on a Monitor waiting for CI is left running.
 RS8. A task with an older running session: on a task with two sessions on record, resume the FIRST one by commenting while the second has ended, then raise the reserve (or use the line menu's Hold): the session stopped is the running first one, and the trace line names its id, not the ended second one.
 
+## Cold resumes spread out, warm and small ones first
+
+(Pacing step 4, section 6 of `docs/superpowers/specs/2026-11-29-usage-pacing-design.md`; the rule is Core's `ReloadSpread`.)
+Needs Claude sessions on, pacing on, `trace.on`, and a burst of the keeper's own resumes: the natural one is a usage-limit
+reset with several task sessions stopped on the limit, or a reboot with several task sessions cut off mid-turn. Each cold
+resume of a 300K Opus session is about 2 points of the window at today's rate, so about four go each quarter hour.
+
+RL1. As the burst starts, the trace log has one `claude sessions: resume of <id> admitted as a cold reload (cold, <n>K tokens, <p> points), <sum>% of the window in the last 15 minutes` line per cold resume, and the sums never pass 10.
+RL2. Once the next one does not fit, the log has `claude sessions: the queued resume of <id> (cold, ...) waits, cold reloads took <sum>% of the window in the last 15 minutes, 10% at most, so the next goes at HH:MM`, once, not on every poll. With a free slot on the bar ("pace N of M" above the running count), the waiting tasks' status lines read `Waits to resume: cold reloads took ...` with the same time. At that time the next goes, and the lines are taken back as each task's session resumes.
+RL3. A task whose session last worked under an hour ago (warm) resumes at once even while RL2's line stands; the log says `a warm one behind it goes meanwhile`.
+RL4. Among queued tasks of the same status and importance, the warm and the smaller sessions resume before the big cold ones, whatever was updated last; RL1's admitted lines come in that order.
+RL5. Right after a cold resume is admitted, the pace's "<n> points left over ..." in `deskbar.cmd usage` is lower by about that resume's points, before any new reading; within a minute of the session's first call it goes back to the reckoning's own figure.
+
 ## A Done task shows Claude working while its session is at work
 
 (Task 9b7ac449.) Needs Claude sessions on, with a session list (the Claude card shows "N / M"), and the panel in the Inbox look.

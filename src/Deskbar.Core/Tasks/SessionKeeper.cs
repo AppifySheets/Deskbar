@@ -82,7 +82,9 @@ namespace Deskbar.Core.Tasks;
 // THE ORDER. Resume and give-up steps first, Waiting on you tasks before In progress before Backlog, within a status the
 // tasks marked important first (C3 of the limit-resume fix: with the cap on running sessions only so many go at once, so
 // the order decides which wait), then the most recently updated, so the session a person is waiting on to answer comes
-// back first. Adopts follow, in the list's order. QueueOrder is the same order, for the app's queue.
+// back first. Adopts follow, in the list's order. QueueOrder is the same order, for the app's queue, with what each wake
+// costs (pacing step 4, ReloadSpread) between importance and the tiebreak: a start first, then warm sessions before cold
+// ones and small conversations before big ones.
 public static class SessionKeeper
 {
     /// <summary>
@@ -404,14 +406,30 @@ public static class SessionKeeper
     /// <summary>
     /// Items in the keeper's order (see the header) by the task each belongs to: Waiting on you, In progress, Backlog;
     /// important first within a status; the most recently updated first. Stable, so items of one task keep their order. An
-    /// item whose task is gone sorts last. ClaudeSessions orders its resume queue and its waiting starts with it.
+    /// item whose task is gone sorts last. ClaudeSessions orders its waiting starts with it; every item is a start, so the
+    /// reload keys of the overload below do not apply.
     /// </summary>
     public static IEnumerable<T> QueueOrder<T>(IEnumerable<T> items, Func<T, Maybe<TaskItem>> taskOf) =>
-        items.Select(item => (Item: item, Task: taskOf(item)))
-            .OrderBy(pair => pair.Task.Map(task => StatusRank(task.Status)).GetValueOrDefault(int.MaxValue))
-            .ThenByDescending(pair => pair.Task.Map(task => task.Important).GetValueOrDefault(false))
-            .ThenByDescending(pair => pair.Task.Map(task => task.UpdatedAt).GetValueOrDefault(DateTimeOffset.MinValue))
-            .Select(pair => pair.Item);
+        QueueOrder(items, taskOf, _ => ReloadCost.Start);
+
+    /// <summary>
+    /// The same order with what each wake costs between importance and the tiebreak (pacing step 4, ReloadSpread's
+    /// header): a start before a resume, a warm session before a cold one, a smaller conversation before a bigger one, one
+    /// of unknown size after every known one. ClaudeSessions orders its resume queue with it.
+    /// </summary>
+    // WHY THESE KEYS COME BEFORE THE TIEBREAK (design section 6). Within a status and importance the most recently updated
+    // task decided everything, and after a usage reset that put the biggest, coldest sessions first as often as not. A
+    // warm wake costs next to nothing and a small cold one a fraction of a big one, so they go first while the window is
+    // tight; the status still outranks cost, so a task waiting on Petre is never passed by a cheap Backlog one.
+    public static IEnumerable<T> QueueOrder<T>(IEnumerable<T> items, Func<T, Maybe<TaskItem>> taskOf, Func<T, ReloadCost> reloadOf) =>
+        items.Select(item => (Item: item, Task: taskOf(item), Reload: reloadOf(item)))
+            .OrderBy(entry => entry.Task.Map(task => StatusRank(task.Status)).GetValueOrDefault(int.MaxValue))
+            .ThenByDescending(entry => entry.Task.Map(task => task.Important).GetValueOrDefault(false))
+            .ThenByDescending(entry => entry.Reload.IsStart)
+            .ThenBy(entry => entry.Reload.Cold)
+            .ThenBy(entry => entry.Reload.Prompt ?? long.MaxValue)
+            .ThenByDescending(entry => entry.Task.Map(task => task.UpdatedAt).GetValueOrDefault(DateTimeOffset.MinValue))
+            .Select(entry => entry.Item);
 
     static int StatusRank(TaskStatus status) => status switch
     {
