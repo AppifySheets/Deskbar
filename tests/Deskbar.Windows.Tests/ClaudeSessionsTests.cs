@@ -424,6 +424,29 @@ public class ClaudeSessionsTests
         Assert.Equal(dead.Select(d => d.SessionId).Order(), resumes.Select(c => c.Arguments[2]).Order());
     }
 
+    // Usage pacing step 4 (ClaudeSessions.Reloads.cs, Core's ReloadSpread): once a usage reading is in, cold resumes add up
+    // to at most 10 points of the window per quarter hour. These sessions' transcripts hold no billed call, so each is of
+    // unknown size, priced at about one point (150K on Opus at the hour's write price): nine go, the tenth waits though a
+    // slot is free, its task says why, and the trace says so once. The window resets half an hour on, so the pace allows
+    // the whole cap and only the spread holds.
+    [Fact]
+    public void Cold_resumes_are_spread_once_a_usage_reading_is_in()
+    {
+        using var rig = new Rig();
+        var dead = Enumerable.Range(1, 12).Select(i => rig.Dead($"Cold {i}")).ToList();
+        rig.Cli.Probe = () => Result.Success(StreamAnswer.Replace("1795954200", "1795426200"));
+        rig.Begin();
+
+        rig.RunTo(Settle + TimeSpan.FromMinutes(1));
+
+        Assert.Equal(9, rig.Cli.Resumes.Count);
+        Assert.Equal(9, rig.Traces.Count(t => t.Contains("admitted as a cold reload (cold, size unknown")));
+        Assert.Single(rig.Traces, t => t.Contains("waits, cold reloads took") && t.Contains("10% at most"));
+        var resumed = rig.Cli.Resumes.Select(c => c.Arguments[2]).ToHashSet();
+        Assert.All(dead.Where(d => !resumed.Contains(d.SessionId)),
+            d => Assert.StartsWith("Waits to resume: cold reloads took", rig.Task(d.TaskId).StatusLine));
+    }
+
     // Task 0bdf74d0: a session whose folder is gone (its worktree was removed) cannot be resumed, so it is not Resumable
     // (the thread then offers Start instead of an Open that fails) and the keeper never tries it. One beside it, whose
     // folder is there, is resumed as usual.
