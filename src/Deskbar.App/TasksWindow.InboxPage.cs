@@ -551,7 +551,9 @@ public partial class TasksWindow
             var more = GlyphButton("more", "More", () => OpenMenuFor(row.Id), "Edit, status, move, delete");
             more.VerticalAlignment = VerticalAlignment.Top;
             menuButtons[row.Id] = more;
-            var strip = new PageTitleRoom { Room = PageTitleFloor, Child = PageButtons(row, more), VerticalAlignment = VerticalAlignment.Top };
+            // A finished task's page ends with its own Close task (DrawInboxPage, FinishedRow), so the strip has none.
+            var finishedRow = mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked;
+            var strip = new PageTitleRoom { Room = PageTitleFloor, Child = PageButtons(row, more, finishedRow), VerticalAlignment = VerticalAlignment.Top };
             DockPanel.SetDock(strip, Dock.Right);
             first.Children.Add(strip);
         }
