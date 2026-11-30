@@ -69,6 +69,7 @@ public sealed class CommentWakerTests : IDisposable
             resumed.Add((task, session.Id, message));
             chromes.Add(chrome);
             resumeReasons.Add(reason);
+            resumeThreads.Add(Environment.CurrentManagedThreadId);
             return Task.FromResult(resumeAnswer(session.Id));
         },
         shortId =>
@@ -125,6 +126,64 @@ public sealed class CommentWakerTests : IDisposable
 
     // The reason each resume was asked with: ClaudeSessions records the resume's entry with it once the resume went.
     readonly List<WakeReason> resumeReasons = [];
+    // The thread each resume was asked on (task 80d999cf).
+    readonly List<int> resumeThreads = [];
+
+    // Task 80d999cf: a delivery that comes up off the thread the waker was built on (measured 2026-11-30: one delivery
+    // finished off the UI thread and the six queued behind it failed with "The calling thread must be STA") is moved
+    // back to that thread before it touches anything, and goes from there.
+    [Fact]
+    public void A_delivery_that_comes_up_off_the_home_thread_goes_on_the_home_thread()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        var before = SynchronizationContext.Current;
+        var home = new PumpContext();
+        SynchronizationContext.SetSynchronizationContext(home);
+        try
+        {
+            using var waker = Waker();
+            var homeThread = Environment.CurrentManagedThreadId;
+
+            // The comment is made on another thread, so its delivery comes up there. A plain thread, joined, rather than an
+            // awaited task: an await here would itself move the test off the thread under test.
+            var other = new Thread(() => tasks.Comment(id, Maybe<string>.None, "from another thread"));
+            other.Start();
+            other.Join();
+            Assert.Empty(resumed);
+
+            home.RunPending();
+
+            Assert.Equal([homeThread], resumeThreads);
+            Assert.Single(resumed);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    // A synchronization context whose posts run only when the test pumps them, on the test's own thread: the stand-in for
+    // the dispatcher.
+    sealed class PumpContext : SynchronizationContext
+    {
+        readonly Queue<(SendOrPostCallback Callback, object? State)> posted = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            lock (posted) posted.Enqueue((d, state));
+        }
+
+        public void RunPending()
+        {
+            while (Next() is { } next) next.Callback(next.State);
+        }
+
+        (SendOrPostCallback Callback, object? State)? Next()
+        {
+            lock (posted) return posted.Count == 0 ? null : posted.Dequeue();
+        }
+    }
 
     // The wake ledger: the user's comment that resumed an idle session is handed to the resume as user-comment, and the
     // waker records nothing itself (ClaudeSessions records a resume at the moment it goes, after any compaction).
