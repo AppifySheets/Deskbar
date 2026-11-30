@@ -113,7 +113,10 @@ public sealed partial class TasksBoard
                 // Held back by the cap on running sessions (task f9b7a6cc): its own section, apart from the working lines. Only
                 // while there is a session list (knowsActivity): with the feature off nothing takes a leftover "Waits to" line
                 // back, and the task would sit under "starts when one frees" for good.
-                waitsForSlot: knowsActivity() ? InboxMarks.WaitsForSlot : null, ownKinds: kinds,
+                // Deskbar task bb52a87a: so is a Claude task whose wake (a merge's news, the stall rule's ask, the manager's
+                // comment) waits in CommentWaker for a slot under the pace (TaskService.WaitsForSlot), unless its session works
+                // anyway (typed into by hand, say): that one is working, not waiting.
+                waitsForSlot: knowsActivity() ? t => InboxMarks.WaitsForSlot(t) || (t.Assignee.IsClaude && tasks.WaitsForSlot(t.Id) && !Busy(t)) : null, ownKinds: kinds,
                 // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
                 replied: Replied);
         var inbox = SplitOf(listed, nested, ownKinds);

@@ -1594,10 +1594,11 @@ public sealed partial class ClaudeSessions : IDisposable
             // for the reserve's carry-on.
             turnHeld: KeeperOwedSessions(listed, turnOnly: true).Union(ReserveStoppedSessions()).ToHashSet(),
             // C3: at the cap no stalled ask is sent, since its session could not get a slot to answer. Under the usage pace
-            // that can last hours, so a quiet task goes straight back to Petre instead (usage pacing step 3, section 4).
+            // that can last hours, so there the ask is still made and waits its turn for a slot in CommentWaker, and the task
+            // stays Claude's meanwhile (Deskbar task bb52a87a; it used to go straight back to Petre unasked).
             holdAsks: AtCap(),
             // ...and only when the pace, not the plain setting, holds the slots: with pacing off the old rule stands.
-            handBackAtCap: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) });
+            askInTurn: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) });
         // Held starts live in memory only, so a "Waits to start" line no waiting start stands behind was left by a run before
         // a Deskbar restart (ReleaseStarts, StartAnyway and Hold all take the line back in the same step that takes the start
         // out). Since task baf83d68 (item 8, "a held start keeps its place over a Deskbar restart") the line IS the record:

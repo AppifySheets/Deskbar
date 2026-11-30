@@ -292,7 +292,7 @@ public sealed class TaskServiceTests
         Assert.Equal(saves, store.Saves);
 
         var asked = new List<Guid>();
-        using var _ = s.StalledNudges.Subscribe(asked.Add);
+        using var asks = s.StalledNudges.Subscribe(asked.Add);
         clock = clock.AddMinutes(5);
         s.Stalled(nobody, nobody);              // 15 minutes: the session is asked first (task 8710ac09), nothing saved
         Assert.Equal(Assignee.Claude, s.Board.Tasks.Single().Assignee);
@@ -440,7 +440,7 @@ public sealed class TaskServiceTests
         var s = new TaskService(store, () => clock);
         s.Create("Tasks redesign", ws, Session("s1", clock));
         var asked = new List<Guid>();
-        using var _ = s.StalledNudges.Subscribe(asked.Add);
+        using var asks = s.StalledNudges.Subscribe(asked.Add);
         var nobody = new HashSet<string>();
 
         clock = clock.AddMinutes(15);
@@ -469,6 +469,39 @@ public sealed class TaskServiceTests
 
         Assert.Equal(Assignee.Me, s.Board.Tasks.Single().Assignee);
         Assert.True(s.Board.Tasks.Single().HandedBack.HasValue);
+    }
+
+    // Deskbar task bb52a87a, the loop guard: a hand-back stored without the asked mark is taken back and asked once; when that
+    // ask cannot reach any session, the task comes back marked, and later polls leave it with the user.
+    [Fact]
+    public void An_unasked_hand_back_whose_ask_cannot_be_delivered_comes_back_once_and_stays()
+    {
+        var unasked = new TaskBoard([TaskBoard.Empty.Create("Tasks redesign", ws, Session("s1", clock), clock, Guid.NewGuid()).Value.Board.Tasks.Single()
+            with { Assignee = Assignee.Me, HandedBack = clock, HandBackAsked = false }]);
+        store.Stored = unasked;
+        var s = new TaskService(store, () => clock);
+        s.Load();
+        var asked = new List<Guid>();
+        using var asks = s.StalledNudges.Subscribe(asked.Add);
+        var nobody = new HashSet<string>();
+        var id = s.Board.Tasks.Single().Id;
+
+        clock = clock.AddMinutes(30);
+        s.Stalled(nobody, nobody);
+        Assert.Equal([id], asked);
+        Assert.Equal(Assignee.Claude, s.Board.Tasks.Single().Assignee);
+
+        s.NudgeUndelivered(id);
+        Assert.Equal(Assignee.Me, s.Board.Tasks.Single().Assignee);
+        Assert.True(s.Board.Tasks.Single().HandBackAsked);
+
+        Enumerable.Range(1, 4).ToList().ForEach(minutes =>
+        {
+            clock = clock.AddMinutes(15);
+            s.Stalled(nobody, nobody);
+        });
+        Assert.Single(asked);
+        Assert.Equal(Assignee.Me, s.Board.Tasks.Single().Assignee);
     }
 
     // Images in tasks (docs/superpowers/specs/2026-11-24-task-images-design.md): deleting a task deletes its image folder,

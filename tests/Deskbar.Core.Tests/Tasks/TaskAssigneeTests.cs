@@ -376,6 +376,33 @@ public sealed class TaskAssigneeTests : IDisposable
 
         Assert.Equal(clock, loaded.HandedBack.Value);
         Assert.Equal(Assignee.Me, loaded.Assignee);
+        // Deskbar task bb52a87a: the mark that the hand-back followed an ask survives too, so a restart does not ask again.
+        Assert.True(loaded.HandBackAsked);
+    }
+
+    // Deskbar task bb52a87a: a hand-back stored before the HandBackAsked mark existed reads as unasked, so its session gets
+    // the one ask it never had; the mark without a hand-back means nothing and reads as unset; taking the task back clears it.
+    [Theory]
+    [InlineData(",\"handedBack\":\"2026-11-22T10:00:00Z\"", true, false)]
+    [InlineData(",\"handedBack\":\"2026-11-22T10:00:00Z\",\"handBackAsked\":true", true, true)]
+    [InlineData(",\"handBackAsked\":true", false, false)]
+    [InlineData(",\"handedBack\":\"2026-11-22T10:00:00Z\",\"handBackAsked\":\"yes\"", true, false)]
+    public void The_hand_back_ask_mark_reads_only_beside_a_hand_back(string fields, bool handedBack, bool asked)
+    {
+        var task = Get(new JsonTaskStore(Written(fields)).Load().Value, id1);
+
+        Assert.Equal(handedBack, task.HandedBack.HasValue);
+        Assert.Equal(asked, task.HandBackAsked);
+    }
+
+    [Fact]
+    public void Taking_a_task_back_clears_the_hand_back_ask_mark()
+    {
+        var handedBack = Claudes(TaskBoard.Empty, id1).HandBack(id1, clock);
+        Assert.True(Get(handedBack, id1).HandBackAsked);
+
+        Assert.False(Get(handedBack.TakeBack(id1, clock, touch: false), id1).HandBackAsked);
+        Assert.False(Get(handedBack.Assign(id1, Assignee.Me, clock).Value, id1).HandBackAsked);
     }
 
     [Theory]

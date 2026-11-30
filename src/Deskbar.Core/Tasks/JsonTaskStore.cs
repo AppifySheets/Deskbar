@@ -231,7 +231,13 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // next save, which stops Deskbar checking that deploy (the task's session is then woken as before) and never
         // costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantRecipeConverter))]
-        DeployRecipeDto? DeployRecipe = null);
+        DeployRecipeDto? DeployRecipe = null,
+        // TaskItem.HandBackAsked (Deskbar task bb52a87a): the hand-back followed an ask its session left unanswered.
+        // Written only when true and read tolerantly like the other flags. A hand-back stored without it (every one made
+        // before this build) reads as unasked, so its session gets the one ask it never had. Still version 2: an older
+        // build drops it on its next save, which costs at most one more ask per went-quiet task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? HandBackAsked = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -375,7 +381,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.DeployUnknown.HasValue ? t.DeployUnknown.Value.At.ToUniversalTime() : null,
             t.Cost.HasValue ? CostDtoOf(t.Cost.Value) : null,
             t.PinnedOnTop ? true : null,
-            t.DeployRecipe.HasValue ? RecipeDtoOf(t.DeployRecipe.Value) : null);
+            t.DeployRecipe.HasValue ? RecipeDtoOf(t.DeployRecipe.Value) : null,
+            t.HandBackAsked ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -481,6 +488,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Cost = CostOf(d.Cost),
             // Pinned to the top of the Inbox (task be98c892); absent, or anything but true, reads as not pinned.
             PinnedOnTop = d.PinnedOnTop == true,
+            // Only beside a hand-back: the mark says how that hand-back came about, and means nothing without one.
+            HandBackAsked = d.HandBackAsked == true && d.HandedBack is not null,
             DeployRecipe = RecipeOf(d.DeployRecipe),
         };
 

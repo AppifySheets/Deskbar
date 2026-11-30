@@ -963,7 +963,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // Petre hands the task to anyone, it goes, so the Stop hook stops asking about it. The thread still quotes it.
             : Replaced(task with
             {
-                Assignee = assignee, UpdatedAt = now, Adopted = false, HandedBack = Maybe<DateTimeOffset>.None,
+                Assignee = assignee, UpdatedAt = now, Adopted = false, HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false,
                 QuestionSetAside = assignee.IsClaude ? task.QuestionSetAside : Maybe<string>.None,
             }));
 
@@ -981,7 +981,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // handed-back mark: the task waits, and a session's ask or answer moves it from there as from any question.
                 // RepliedTasks.Restore normally does this on the first quiet poll; this is the fallback.
                 ? Restored(task, now)
-                : task with { Assignee = Assignee.Me, HandedBack = now, UpdatedAt = now })
+                // HandBackAsked (Deskbar task bb52a87a): every road here comes after an ask, unanswered or undeliverable.
+                : task with { Assignee = Assignee.Me, HandedBack = now, HandBackAsked = true, UpdatedAt = now })
             : this;
 
     /// <summary>
@@ -992,7 +993,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // which is ordered by UpdatedAt (StalledTasks.Step).
     public TaskBoard TakeBack(Guid id, DateTimeOffset now, bool touch = true) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { HandedBack.HasValue: true } task && task.Assignee.IsMe
-            ? Replaced(task with { Assignee = Assignee.Claude, HandedBack = Maybe<DateTimeOffset>.None, UpdatedAt = touch ? now : task.UpdatedAt })
+            ? Replaced(task with { Assignee = Assignee.Claude, HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false, UpdatedAt = touch ? now : task.UpdatedAt })
             : this;
 
     // --- snoozing (task 6da8d7eb; TaskItem.SnoozedUntil, TaskSnooze.cs) -----------------------------------------------
@@ -1908,7 +1909,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // the old question no longer stands for anything, so it goes.
     static TaskItem Unmarked(TaskItem was, TaskItem now) =>
         Unduplicated(SetAsideKept(now.HandedBack.HasValue && (now.Assignee != was.Assignee || now.Status != was.Status)
-            ? now with { HandedBack = Maybe<DateTimeOffset>.None }
+            ? now with { HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false }
             : now));
 
     static TaskItem SetAsideKept(TaskItem task) =>

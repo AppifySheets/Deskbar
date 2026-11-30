@@ -59,6 +59,27 @@ namespace Deskbar.Core.Tasks;
 // covers sessions that come back by themselves or that the keeper never steps, so neither takes a task away from him.
 // If it goes quiet again after its resume, it is asked as any task is.
 //
+// A WENT-QUIET TASK IS WOKEN IN TURN, NOT HANDED BACK UNASKED (Deskbar task bb52a87a, 2026-11-30). Petre: "will these tasks
+// be visited at any point by deskbar or do i have to nudge them manually? ... if manually, i want them woken up
+// automatically". Measured that day: 30 tasks sat under "Went quiet", every one with a merged pull request. The merge's
+// wake to each session waited in CommentWaker for a slot under the usage pace, and 15 minutes after the merge this rule,
+// at the cap under the pace, handed the task straight back without asking (the old handBackAtCap), knowing nothing of the
+// wake that waited. Deskbar's restart for the next release then dropped every held wake, and nothing sent them again. So:
+//   * A task with one of Deskbar's own messages waiting for a slot (waitsForSlot, from CommentWaker's held queue) is
+//     waiting its turn, not quiet: its clock is held at now, an ask already standing has its Answer counted from now (so
+//     from the moment it is delivered, not from when it was held), and it is neither asked again nor handed back. The
+//     panel shows it under "Waiting for a slot".
+//   * At the cap under the pace (askInTurn) a quiet task is ASKED as anywhere else, and the ask waits its turn for a slot
+//     in CommentWaker like Deskbar's other messages, so the task stays Claude's. Its session answers once a slot frees,
+//     and only one that then says nothing within Answer comes to Petre. A restart that drops the held ask costs nothing:
+//     the quiet clock restarts from UpdatedAt, and the ask is made again.
+//   * A task handed back WITHOUT an ask (TaskItem.HandBackAsked unset: every hand-back made before this change) gets the
+//     one ask it never had: it is taken back to Claude, UpdatedAt kept as for a task waiting its turn, and asked in turn.
+//     Unanswered, it is handed back again, this time marked, and stays with Petre. The mark is stored, so the one ask is
+//     made once per hand-back and not again after every restart. A snoozed task, one Petre held (`task hold`), and one
+//     whose session waits for a usage limit or its turn are left as they are.
+// So every hand-back now follows an ask, and "Went quiet" means what it says: the session was asked and did not answer.
+//
 // THIS IS A PURE FUNCTION: the clocks (LastBusy, Nudged, Heard) come in, "now" comes in, the next clocks go out.
 // TaskService keeps them in memory between polls; nothing about them is written to disk, because UpdatedAt already stands
 // in for the quiet clock after a restart, and a restart that forgets an ask only means the session is asked again.
@@ -107,23 +128,31 @@ public static class StalledTasks
     /// goes back to Claude to wait its turn (StalledStep.WaitsItsTurn). Held like limitHeld too.
     /// </param>
     /// <param name="holdAsks">
-    /// The cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). No ask is sent and,
-    /// unless handBackAtCap says otherwise, no task is handed back this poll: an ask now could only wait in a dead
-    /// session's inbox, nobody would answer it, and the task would come to the user five minutes later for no reason of
-    /// its own. Asks already standing keep standing, and the next poll under the cap decides as usual.
+    /// The cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). Unless askInTurn
+    /// says otherwise, no ask is sent and no task is handed back this poll: an ask now could only wait in a dead session's
+    /// inbox, nobody would answer it, and the task would come to the user five minutes later for no reason of its own.
+    /// Asks already standing keep standing, and the next poll under the cap decides as usual.
     /// </param>
-    /// <param name="handBackAtCap">
+    /// <param name="askInTurn">
     /// The usage pace, not the plain setting, holds the slots (UsagePace, step 3 of
     /// docs/superpowers/specs/2026-11-29-usage-pacing-design.md, section 4), which can last hours. Then, with holdAsks, a
-    /// task quiet for After is handed straight back to Petre instead of waiting unseen for a slot (it costs nothing), and
-    /// an ask already standing is handed back after its Answer as usual.
+    /// task quiet for After is still asked: the ask waits its turn for a slot in CommentWaker (waitsForSlot reports it
+    /// back), and an ask already standing is handed back after its Answer as usual. It used to hand the task straight back
+    /// unasked (handBackAtCap), which put 30 tasks under "Went quiet" on 2026-11-30 (Deskbar task bb52a87a, the header).
+    /// </param>
+    /// <param name="waitsForSlot">
+    /// The tasks with one of Deskbar's own messages waiting in CommentWaker for a slot under the pace (a merge's wake, this
+    /// rule's own ask, the manager's comment; Deskbar task bb52a87a): waiting their turn, so their clock is held at now and
+    /// an ask standing for them counts its Answer from now. Not those Petre held by hand: their messages wait for him.
     /// </param>
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
         ImmutableDictionary<Guid, DateTimeOffset>? nudged = null, IReadOnlyDictionary<Guid, DateTimeOffset>? heard = null,
-        IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false, bool handBackAtCap = false,
-        IReadOnlySet<string>? turnHeld = null)
+        IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false, bool askInTurn = false,
+        IReadOnlySet<string>? turnHeld = null, IReadOnlySet<Guid>? waitsForSlot = null)
     {
+        // Deskbar task bb52a87a: a task whose wake waits for a slot is waiting its turn (see the header and waitsForSlot).
+        var slotted = waitsForSlot ?? new HashSet<Guid>();
         var turn = turnHeld ?? new HashSet<string>();
         // A session waiting its turn (turnHeld, task 5c939199) is held too: the app's limitHeld always holds it already, and
         // a caller passing turnHeld alone must not see the task it takes back asked in the next poll.
@@ -144,8 +173,11 @@ public static class StalledTasks
         var asked = (nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty).RemoveRange(waitingForLimit);
         // Only LIVE entries count: a session that moved to another task (Join, Create) leaves an ended entry with the same
         // id on the old one, and its work there is not work on the old task (final review, Important 2). A task waiting for
-        // the limit counts as worked for the clock: nothing is late while the limit holds.
-        var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)) || waitingForLimit.Contains(t.Id)).Select(t => t.Id).ToHashSet();
+        // the limit counts as worked for the clock: nothing is late while the limit holds. So does one whose wake waits for a
+        // slot (Deskbar task bb52a87a): nothing is late while it waits its turn, and once the wake goes, the session has a
+        // full After from then.
+        var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)) || waitingForLimit.Contains(t.Id) || slotted.Contains(t.Id))
+            .Select(t => t.Id).ToHashSet();
         var settled = watched.Where(t => t.Sessions.Any(s => s.IsLive && working.Contains(s.Id))).Select(t => t.Id).ToHashSet();
         // The clock after this poll: now for a task being worked on, what it had for the rest, and nothing for a task no
         // longer watched (closed, done, waiting on Petre or gone).
@@ -166,21 +198,22 @@ public static class StalledTasks
         var claudes = watched.Where(t => t.Assignee.IsClaude).ToArray();
         // An ask still waiting for its answer: the task is still Claude's, and nothing was heard about it since the ask.
         // Busy alone does not answer it (see the header), so the session's own turn after the ask keeps it standing.
+        // An ask that still waits for a slot (slotted) is dated now, so its Answer runs from its delivery (Deskbar task
+        // bb52a87a). Only after the answered ones are told apart: a session's word while the ask waited still answers it.
         var standing = claudes
             .Where(t => asked.TryGetValue(t.Id, out var at) && LastWord(t) <= at)
-            .ToImmutableDictionary(t => t.Id, t => asked[t.Id]);
+            .ToImmutableDictionary(t => t.Id, t => slotted.Contains(t.Id) ? now : asked[t.Id]);
 
-        // The quiet tasks with no ask standing: asked, or at the cap under the pace handed straight back (handBackAtCap).
-        var handsBack = !holdAsks || handBackAtCap;
+        // Whether a session can be asked this poll: under the cap, or at it under the pace, where the ask waits its turn
+        // for a slot (askInTurn, Deskbar task bb52a87a). At the cap with pacing off, asks and hand-backs wait as before.
+        var canAsk = !holdAsks || askInTurn;
         var quiet = claudes
             .Where(t => !standing.ContainsKey(t.Id) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - QuietSince(t) >= After)
             .Select(t => t.Id).ToArray();
         var handBack = claudes
-            .Where(t => handsBack && standing.TryGetValue(t.Id, out var at) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - at >= Answer)
+            .Where(t => canAsk && standing.TryGetValue(t.Id, out var at) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - at >= Answer)
             .Select(t => t.Id)
-            .Concat(holdAsks && handBackAtCap ? quiet : [])
             .ToArray();
-        var nudge = holdAsks ? [] : quiet;
         var takeBack = watched
             .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
@@ -193,15 +226,32 @@ public static class StalledTasks
             .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && t.Sessions.Count > 0
                 && turn.Contains(t.Sessions.MaxBy(s => s.Joined)!.Id) && !settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
+        // A WENT-QUIET TASK NEVER ASKED GETS ITS ONE ASK (Deskbar task bb52a87a, see the header). Handed back without the
+        // mark that an ask came first (TaskItem.HandBackAsked), so its session was never asked: it goes back to Claude to be
+        // asked in turn, UpdatedAt kept as for a task waiting its turn. Not one a rule above moves already (working again,
+        // its session waiting its turn), nor one whose session is busy at all (inside BusyGrace right after a restart, it
+        // goes back by the working rule once the grace is over), waiting for a usage limit, snoozed, held by Petre
+        // (`task hold`), or quiet on purpose (followed). Only when an ask can be made this poll.
+        var unasked = canAsk
+            ? watched
+                .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && !t.HandBackAsked && !t.IsSnoozed && !ReserveStop.IsHeld(t.StatusLine)
+                    && !t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)) && !waitingForLimit.Contains(t.Id) && !followed.Contains(t.Id))
+                .Select(t => t.Id).ToArray()
+            : [];
+        // Asked now: the quiet tasks, and those never asked, except one whose wake already waits for a slot: that wake
+        // reaches its session in turn, and the usual rule asks once it is quiet again after it.
+        var nudge = canAsk ? quiet.Concat(unasked.Where(id => !slotted.Contains(id))).ToArray() : [];
         // The asks after this poll: those still waiting, less the tasks handed back now, plus the asks made now.
         var nextNudged = standing.RemoveRange(handBack).SetItems(nudge.Select(id => KeyValuePair.Create(id, now)));
 
         // A task waiting its turn keeps its UpdatedAt (TakeBack's touch: false): the keeper's queue is ordered by it
         // (SessionKeeper.QueueOrder), and a take-back must not move its resume ahead of the others (review of the branch).
-        var next = waitsItsTurn.Aggregate(
+        // A task taken back for its one ask keeps it too, for the same queue, and so that only a word from its session
+        // after the ask answers it.
+        var next = waitsItsTurn.Concat(unasked).Aggregate(
             takeBack.Aggregate(handBack.Aggregate(board, (b, id) => b.HandBack(id, now)), (b, id) => b.TakeBack(id, now)),
             (b, id) => b.TakeBack(id, now, touch: false));
-        return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged) { WaitsItsTurn = waitsItsTurn };
+        return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged) { WaitsItsTurn = waitsItsTurn, Unasked = unasked };
     }
 }
 
@@ -219,4 +269,11 @@ public sealed record StalledStep(TaskBoard Board, ImmutableDictionary<Guid, Date
     /// a resume, or it waits for the usage limit or the reserve. Apart from <see cref="TakenBack"/> for the trace only.
     /// </summary>
     public IReadOnlyList<Guid> WaitsItsTurn { get; init; } = [];
+
+    /// <summary>
+    /// The went-quiet tasks given back to Claude for the one ask their session never had (Deskbar task bb52a87a): handed
+    /// back before every hand-back followed an ask. Apart from <see cref="TakenBack"/> for the trace; each is in
+    /// <see cref="Nudge"/> too, unless a wake of Deskbar's for it already waits for a slot.
+    /// </summary>
+    public IReadOnlyList<Guid> Unasked { get; init; } = [];
 }
