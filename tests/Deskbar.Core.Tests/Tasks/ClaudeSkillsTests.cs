@@ -76,6 +76,24 @@ public class ClaudeSkillsTests
             new ChoiceComparer());
     }
 
+    // Deskbar-reports #13: a skill whose frontmatter says disable-model-invocation: true runs only when typed, which the
+    // Skill tool refuses, so CommentWaker sends such a comment as the session's typed prompt. The real file that came up
+    // (create-pr) is the first case, cut down.
+    [Theory]
+    [InlineData("---\nname: team/create-pr\nargument-hint: [issue]\ndisable-model-invocation: true\nallowed-tools: Bash(git *)\n---\n\n# Create\n", true)]
+    [InlineData("---\r\ndisable-model-invocation: true\r\n---\r\nbody", true)]
+    [InlineData("﻿---\ndisable-model-invocation:true # typed only\n---\n", true)]
+    [InlineData("---\ndisable-model-invocation: \"true\"\n---\n", true)]
+    [InlineData("---\nDisable-Model-Invocation: True\n---\n", true)]
+    [InlineData("---\ndisable-model-invocation: false\n---\n", false)]
+    [InlineData("---\nname: humanizer\ndescription: x\n---\n", false)]
+    [InlineData("no frontmatter\ndisable-model-invocation: true\n", false)]
+    [InlineData("---\nname: x\n---\ndisable-model-invocation: true\n", false)]
+    [InlineData("---\ndescription: never set disable-model-invocation: true here\n---\n", false)]
+    [InlineData("", false)]
+    public void A_skill_runs_only_when_typed_when_its_frontmatter_says_so(string file, bool userOnly) =>
+        Assert.Equal(userOnly, ClaudeSkills.UserOnly(file));
+
     // Petre: "i only want custom skills, like those /iam". What Claude Code lists at home is not a repo's own.
     [Fact]
     public void A_repos_own_skills_are_those_not_listed_at_home() =>

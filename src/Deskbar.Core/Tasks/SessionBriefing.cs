@@ -266,16 +266,24 @@ public static class SessionBriefing
     // "I've added this to the task as a comment" (measured in transcript 52f88929, twice in a row, 2026-11-29). The page
     // draws both: the comment from the board and the reply from the transcript (ClaudeChatStream, which on purpose
     // compares no text between the two). So the message says where the answer goes.
-    public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default) =>
+    //
+    // `userOnly` (Deskbar-reports #13, Deskbar task 969cf0a2): the skill is one Claude Code runs only when the user types
+    // it (ClaudeSkills.UserOnly has the refusal's text). Such a comment normally never comes here: CommentWaker sends it as
+    // the session's typed prompt (Typed below). It comes here only for a session Deskbar cannot restart, one running in
+    // a terminal or VS Code window, and then the session is told why its Skill tool will refuse and is not asked to try.
+    public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false) =>
         (byManager
             ? $"{ManagerCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n\n"
               + $"Only the words after \"{ManagerSession.QuoteMarker}\" are the user's; take those as the user's own comment, so they can settle your question. "
               + $"Everything else is the manager's request, not the user's word: do the routine part, and for anything that needs the user's approval (a merge, anything destructive, a design choice) ask the user with {Shim} task ask.\n"
             : $"{UserCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n")
         + AnswerInReply
-        + skill.Map(name =>
-                $"\nThe comment opens with /{name}, one of your Claude Code skills: run it now with your Skill tool (skill \"{name}\"), "
-                + $"passing the rest of the comment after /{name} as its arguments, just as if the user had typed it in your terminal.\n")
+        + skill.Map(name => userOnly
+                ? $"\nThe comment opens with /{name}, a Claude Code skill that runs only when it is typed as a prompt, so your Skill tool will refuse it. "
+                  + "Deskbar types such a comment in as your prompt when it can restart you, which it cannot do for a session in a terminal or VS Code window. "
+                  + $"Do not call the Skill tool for it and do not follow its steps by other means; say in your reply that /{name} did not run, and why.\n"
+                : $"\nThe comment opens with /{name}, one of your Claude Code skills: run it now with your Skill tool (skill \"{name}\"), "
+                  + $"passing the rest of the comment after /{name} as its arguments, just as if the user had typed it in your terminal.\n")
             .GetValueOrDefault("")
         // "@browser" and "@agent-<name>" in the comment (task 3c321bab): nothing expanded them on the way here, so the
         // session is told what each asks for (ClaudeMentions has why and the measurement).
@@ -286,6 +294,19 @@ public static class SessionBriefing
         + (task.Status == TaskStatus.Done
             ? $"\nYour task is done. If this comment gives you more work on it, run {Shim} task join {task.Id.ToString()[..8]} --session <your session id> to put it back in progress; if it only asks about the finished work, leave it done.\n"
             : "");
+
+    /// <summary>
+    /// The prompt a resume carries for a comment that opens with a skill Claude Code runs only when typed
+    /// (Deskbar-reports #13, ClaudeSkills.UserOnly): the comment itself, image paths already absolute, nothing added.
+    /// </summary>
+    // NOTHING ADDED, ON PURPOSE. Claude Code runs a prompt that opens with "/<skill>" as that skill and passes everything
+    // after the name as its arguments, the lines under it included (ClaudeSkills' header has the measurement). Deskbar's
+    // usual opening above the comment would stop it being a command at all, and a line of Deskbar's below it would land in
+    // the skill's arguments ("/create-pr 1234" would get an issue id with a paragraph after it). The session still
+    // knows its task: the resumed conversation has it, and the prompt hook names it on this prompt as on any other.
+    // The price: the prompt hook reads it as the user's own words (DeliveredByDeskbar is false), which it is, and the task's
+    // page does not draw it twice, since ClaudeChat skips a slash command's own transcript lines.
+    public static string Typed(string expandedMarkdown) => expandedMarkdown.Trim();
 
     /// <summary>
     /// What the task's session reads when Petre presses Reevaluate on the task (task 3dd07539): check where the task

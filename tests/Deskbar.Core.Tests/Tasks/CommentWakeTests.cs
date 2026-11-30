@@ -183,6 +183,26 @@ public sealed class CommentWakeTests
         Assert.DoesNotContain("—", text);
     }
 
+    // Deskbar-reports #13: the typed prompt for a skill that runs only when typed is the comment and nothing else, so it
+    // stays a command and the skill's arguments are only what the user wrote.
+    [Fact]
+    public void A_typed_comment_is_the_comment_alone() =>
+        Assert.Equal("/create-pr 1234\nsecond line", SessionBriefing.Typed("  /create-pr 1234\nsecond line \n"));
+
+    // ...and a session Deskbar cannot restart (a terminal window) gets it as words, told why the Skill tool will refuse
+    // it, and is not asked to call it.
+    [Fact]
+    public void A_user_only_skill_for_a_terminal_session_says_why_it_cannot_run()
+    {
+        var text = SessionBriefing.Commented(Task(TaskStatus.InProgress), "/create-pr 1234", skill: Maybe.From("create-pr"), userOnly: true);
+
+        Assert.Contains("/create-pr 1234", text);
+        Assert.Contains("runs only when it is typed as a prompt", text);
+        Assert.DoesNotContain("run it now with your Skill tool", text);
+        Assert.True(SessionBriefing.DeliveredByDeskbar(text));
+        Assert.DoesNotContain("—", text);
+    }
+
     // No skill named (CommentWaker found none it knows), no request: the comment goes as plain words.
     [Fact]
     public void A_comment_without_a_known_skill_asks_for_none()

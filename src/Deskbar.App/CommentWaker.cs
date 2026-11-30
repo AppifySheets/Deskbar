@@ -54,6 +54,8 @@ sealed class CommentWaker : IDisposable
     readonly Func<Guid, bool, Result>? startRun;
     // Whether a comment's opening skill is one the task's sessions have (task 29bdd158); none, no comment asks for a skill.
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
+    // Whether such a skill is one Claude Code runs only when typed (ClaudeSkills.UserOnly; Deskbar-reports #13). None, never.
+    readonly Func<TaskItem, string, bool>? userOnlySkill;
     // Whether a session is stopped on a usage limit that has not reset (ClaudeSessions.HeldByLimit; A5 of the limit-resume
     // fix). None, no session is.
     readonly Func<TaskSession, bool> heldByLimit;
@@ -101,13 +103,18 @@ sealed class CommentWaker : IDisposable
     // or sent through the pipe is judged the same way (the first ask in a folder takes about 3 s). A comment that opens
     // with such a skill ("/iam-logs mails 14 and 15") is delivered with the request to run it (SessionBriefing.Commented,
     // skill). Without one, for any other skill, or when the ask fails, the comment goes as plain words, as it always did.
+    //
+    // userOnlySkill (Deskbar-reports #13, Deskbar task 969cf0a2): whether that skill's file says Claude Code runs it only
+    // when the user types it (ClaudeSkills.UserOnly). The user's own comment opening with such a skill goes as the session's
+    // typed prompt, by a resume, instead of as a request its Skill tool would refuse (TYPED, below Deliver).
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, bool, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
-        Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null)
+        Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null)
     {
+        this.userOnlySkill = userOnlySkill;
         this.heldByYou = heldByYou ?? (_ => false);
         this.endHold = endHold ?? (_ => { });
         this.recordWake = recordWake ?? (_ => { });
@@ -156,6 +163,13 @@ sealed class CommentWaker : IDisposable
             MidTurn = true,
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown), commented.Comment.ByManager,
                 await KnownSkill(task, commented.Comment.Markdown)),
+            // The user's own comment that opens with a skill Claude Code runs only when typed goes as the session's typed
+            // prompt (TYPED, below Deliver; Deskbar-reports #13). Not the manager's: it is not the user typing, and the flag
+            // is there to keep a model from starting the skill on its own.
+            Typing = commented.Comment.ByManager ? null : async task => (await UserOnlySkill(task, commented.Comment.Markdown))
+                .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(commented.Comment.Markdown))),
+            NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(commented.Comment.Markdown),
+                skill: ClaudeSkills.SkillOf(commented.Comment.Markdown.TrimStart()), userOnly: true),
         });
         var reevaluations = tasks.Reevaluations.Select(taskId => new Delivery(taskId, "a reevaluate request", SessionBriefing.Reevaluate)
         {
@@ -240,8 +254,10 @@ sealed class CommentWaker : IDisposable
         var retries = live.SelectMany(Retry);
         // Deskbar's own messages held for a slot go as slots free (usage pacing step 3, Released), on every list.
         var released = live.SelectMany(Released);
+        // A typed comment whose session was busy goes once it is idle (Deskbar-reports #13, TypedDue), on every list.
+        var typedRetries = live.SelectMany(TypedDue);
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
-            .Merge(retries).Merge(released)
+            .Merge(retries).Merge(released).Merge(typedRetries)
             .Where(_ => enabled())
             .Select(delivery => AtHome(live.Take(1), delivery).SelectMany(listed => Observable.FromAsync(() => Deliver(delivery, listed)))
                 // One delivery that throws must not end the waker for the rest of the run (final review, I5): it is traced,
@@ -335,6 +351,15 @@ sealed class CommentWaker : IDisposable
         // CommentInbox.DeliverNow, RemoteControl.ClaudeMail). Deskbar's own messages are written for a turn of their own
         // and keep waiting for the turn's end.
         public bool MidTurn { get; init; }
+        // Typing: when it gives words, they are the session's TYPED PROMPT (Deskbar-reports #13, TYPED below Deliver): the
+        // delivery goes only by a resume, never into an inbox, where a waiter would hand them over as a hook's words and
+        // no slash command runs. NotTyped: the words for a session a resume cannot reach (a terminal or VS Code window).
+        // TypedSince: when a typed delivery first had to wait for its session to go idle, so the wait ends after TypedFor.
+        public Func<TaskItem, Task<Maybe<string>>>? Typing { get; init; }
+        public Func<TaskItem, string>? NotTyped { get; init; }
+        public DateTimeOffset? TypedSince { get; init; }
+        // TypedTries: how many of its resumes were refused, so a session that keeps refusing is not stopped all day.
+        public int? TypedTries { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
         // Required, so a new kind of delivery cannot forget to say why it wakes a session.
         public required WakeReason Reason { get; init; }
@@ -354,7 +379,9 @@ sealed class CommentWaker : IDisposable
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} dropped, no longer due");
             return System.Reactive.Unit.Default;
         }
-        var message = delivery.Compose is { } compose ? await compose(task) : delivery.Message(task);
+        // A typed comment's words are the comment itself, and only a resume carries them (TYPED, below Deliver).
+        var typed = delivery.Typing is { } typing ? await typing(task) : Maybe<string>.None;
+        var message = typed.HasValue ? typed.Value : delivery.Compose is { } compose ? await compose(task) : delivery.Message(task);
         // A stranded comment's retry whose inbox another reader emptied first has nothing left to carry (Unstranded).
         if (message.Trim().Length == 0) return System.Reactive.Unit.Default;
         // A WAITER CAN BE GONE WHILE ITS GEN FILE SAYS IT IS ALIVE (task daeaa26c). A turn that ends on an API error, the
@@ -373,7 +400,9 @@ sealed class CommentWaker : IDisposable
         // C3 put Deskbar's messages in the inbox at the cap too; since usage pacing step 3 they wait for a slot here
         // instead (HELD FOR A SLOT in the header), below, once the plan says whether the message would start a turn.
         bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
-        var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome, compactFirst), delivery, Lapsed);
+        // A typed comment restarts an idle background session as an @browser comment does (CommentWake's `chrome`): only a
+        // resume can carry a typed prompt.
+        var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst), delivery, Lapsed, typed.HasValue);
         // HELD BY HAND (task baf83d68, `task hold`): Deskbar's own message for a task Petre held waits here whatever the
         // slots say, even one whose sender counted its slot (SlotTaken): the hold means nothing of Deskbar's wakes it.
         // Released (below) skips it until the hold is gone. His own comment and the manager's relay of his words go on.
@@ -398,6 +427,20 @@ sealed class CommentWaker : IDisposable
             }
             else Hold(delivery);
             return System.Reactive.Unit.Default;
+        }
+        // TYPED, AND THE ROAD IS THE INBOX (Deskbar-reports #13). A background session that is busy (or was handed something a
+        // moment ago, Restrained) is not stopped, since that would kill its turn: the comment waits here until it is idle
+        // (TypedDue), then goes by a stop and a resume. A session in a terminal or VS Code window cannot be restarted from
+        // outside, so it gets the comment as plain words, told why the skill cannot run (SessionBriefing.Commented, userOnly).
+        if (typed.HasValue && plan is WakePlan.Inbox(var typedInto))
+        {
+            if (listed.Any(agent => agent.SessionId == typedInto && agent is { Background: true, HasProcess: true }))
+            {
+                WaitTyped(delivery);
+                return System.Reactive.Unit.Default;
+            }
+            message = delivery.NotTyped?.Invoke(task) ?? message;
+            typed = Maybe<string>.None;
         }
         switch (plan)
         {
@@ -442,7 +485,7 @@ sealed class CommentWaker : IDisposable
                 break;
             }
             case WakePlan.Resume(var session):
-                await Resumed(taskId, session, message, delivery);
+                await Resumed(taskId, session, message, delivery, typed.HasValue);
                 break;
             case WakePlan.StopThenResume(var session, var shortId):
                 // A stop that throws is a stop that failed (review of task 777a8519's branch): the resume is still asked,
@@ -459,7 +502,7 @@ sealed class CommentWaker : IDisposable
                 // inbox and that orphan would claim it for nobody. Retired here, the inbox waits for the next real waiter,
                 // and the session counts as lapsed, so a refused comment is retried (Strand, Retry).
                 if (stopped.IsSuccess) inbox.Retire(session.Id);
-                await Resumed(taskId, session, message, delivery);
+                await Resumed(taskId, session, message, delivery, typed.HasValue);
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();
@@ -486,25 +529,29 @@ sealed class CommentWaker : IDisposable
     // The same stop is made for a session the message would compact first (task 9368d342, compactFirst), and the same
     // guard holds it back: a turn its waiter may have just started is never killed to save tokens. "Already has Chrome"
     // does not hold that restart back, since the compaction is still worth it.
-    WakePlan Restrained(WakePlan plan, Delivery delivery, Func<string, bool> lapsed) =>
+    // A typed comment (Deskbar-reports #13) is never held back for "it already has Chrome": the restart is what types it.
+    WakePlan Restrained(WakePlan plan, Delivery delivery, Func<string, bool> lapsed, bool typed = false) =>
         plan is WakePlan.StopThenResume(var session, _) && !lapsed(session.Id)
         && (inbox.Waiting(session.Id)
             || (handed.TryGetValue(session.Id, out var at) && DateTimeOffset.UtcNow - at < HandedLately)
-            || (delivery.Chrome && runsWithChrome(session.Id) && !compactFirst(session)))
+            || (delivery.Chrome && runsWithChrome(session.Id) && !compactFirst(session) && !typed))
             ? new WakePlan.Inbox(session.Id)
             : plan;
 
     // A resume that did not happen (the session runs after all, or Claude refused) leaves the comment in its inbox,
     // where the session's next waiter finds it.
-    async Task Resumed(Guid taskId, TaskSession session, string message, Delivery delivery)
+    // A typed comment's resume that did not happen waits for the next list instead (WaitTyped): in the inbox, its words
+    // would reach the session as a hook's text, where no slash command runs.
+    async Task Resumed(Guid taskId, TaskSession session, string message, Delivery delivery, bool typed = false)
     {
         // A resume whose call threw is a resume that did not happen: the comment goes to the inbox like any other refusal.
         // The wake ledger's entry for a resume that went out is ClaudeSessions' to write (the field `resumeWith`).
         Result result;
         try { result = await resumeWith(taskId, session, message, delivery.Chrome, delivery.Reason); }
         catch (Exception e) { result = Result.Failure(e.Message); }
-        trace?.Invoke($"comment waker: {session.Id} {(result.IsSuccess ? "resumed with the comment" : $"not resumed ({result.Error}), the comment waits in its inbox")}");
-        if (result.IsFailure) Strand(taskId, session.Id, message, delivery);
+        trace?.Invoke($"comment waker: {session.Id} {(result.IsSuccess ? "resumed with the comment" : typed ? $"not resumed ({result.Error}), the typed comment waits for the next list" : $"not resumed ({result.Error}), the comment waits in its inbox")}");
+        if (result.IsFailure && typed) WaitTyped(delivery with { TypedTries = (delivery.TypedTries ?? 0) + 1 });
+        else if (result.IsFailure) Strand(taskId, session.Id, message, delivery);
     }
 
     // A STRANDED COMMENT (task 777a8519). A comment whose resume was refused goes to the inbox, on the promise that the
@@ -692,6 +739,86 @@ sealed class CommentWaker : IDisposable
             trace?.Invoke($"comment waker: could not tell whether /{named.Value} is a skill of {task.Id}: {e.Message}");
             return Maybe<string>.None;
         }
+    }
+
+    // The skill a comment opens with, when the task's sessions have it (KnownSkill) AND its file says Claude Code runs it
+    // only when typed (userOnlySkill, ClaudeSkills.UserOnly; Deskbar-reports #13). A read that throws counts as no: the
+    // comment then goes with the Skill tool request, as before this check existed.
+    async Task<Maybe<string>> UserOnlySkill(TaskItem task, string markdown)
+    {
+        if (userOnlySkill is null || await KnownSkill(task, markdown) is not { HasValue: true } named) return Maybe<string>.None;
+        try
+        {
+            return userOnlySkill(task, named.Value) ? named : Maybe<string>.None;
+        }
+        catch (Exception e)
+        {
+            trace?.Invoke($"comment waker: could not read whether /{named.Value} runs only when typed: {e.Message}");
+            return Maybe<string>.None;
+        }
+    }
+
+    // --- typed comments waiting for an idle session (Deskbar-reports #13) ---------------------------------------------
+    //
+    // A typed comment (Delivery.Typing) can only go by a resume, and a background session is never stopped in the middle
+    // of a turn. So one whose session is busy, or was handed something a moment ago, or whose resume was refused, waits
+    // here, and every list (TypedDue) sends it again once none of the task's sessions is listed busy; Deliver then plans
+    // it afresh, which for an idle background session is a stop and a resume with the comment as its prompt. In memory
+    // only, like the slot holds: closing Deskbar drops it. It gives up, with a line in the thread, after TypedFor or
+    // TypedMaxTries refused resumes, and silently when its task is closed. UI thread only.
+    ImmutableList<Delivery> typedWaits = ImmutableList<Delivery>.Empty;
+
+    /// <summary>How long a typed comment waits for its session to go idle before the thread says it did not run.</summary>
+    static readonly TimeSpan TypedFor = TimeSpan.FromDays(1);
+
+    /// <summary>How many refused resumes a typed comment gets, as MaxAttempts for a stranded one.</summary>
+    const int TypedMaxTries = MaxAttempts;
+
+    void WaitTyped(Delivery delivery)
+    {
+        var since = delivery.TypedSince ?? DateTimeOffset.UtcNow;
+        if (DateTimeOffset.UtcNow - since >= TypedFor || delivery.TypedTries >= TypedMaxTries)
+        {
+            tasks.Note(delivery.TaskId, TypedGaveUpLine);
+            return;
+        }
+        // Said in the thread the first time it waits (review of the branch): a comment that used to reach a busy session
+        // at once now waits, and without a line it would look delivered while nothing happens.
+        if (delivery.TypedSince is null) tasks.Note(delivery.TaskId, TypedWaitsLine);
+        // Two typed comments on one task both wait, and go back into the queue in the order they came.
+        typedWaits = typedWaits.Add(delivery with { TypedSince = since });
+        trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} is a typed skill and waits for its session to be idle");
+    }
+
+    // The thread's line when a typed comment first waits (WaitTyped).
+    internal const string TypedWaitsLine =
+        "The comment's skill runs only when typed as the session's prompt, so it goes once the session has finished the turn it is in.";
+
+    // The thread's line when a typed comment gives up (WaitTyped).
+    internal const string TypedGaveUpLine =
+        "The comment's skill did not run: it runs only when typed as the session's prompt, and its session did not become free to take it.";
+
+    // Every list: typed comments whose task is closed are dropped, those past TypedFor say so, and those whose session is
+    // not listed busy go back into the one queue, oldest first. ONLY THE SESSION IT GOES TO counts, picked as
+    // CommentWake.PlanFor picks it (review of the branch: judging every session of the task, and any words left in an
+    // inbox, could hold it all day behind an old session or a lapsed inbox nobody reads). Deliver then plans it afresh;
+    // a session Restrained still holds back (handed something a moment ago) only puts it back here for the next list.
+    IEnumerable<Delivery> TypedDue(IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        if (typedWaits.IsEmpty) return [];
+        var now = DateTimeOffset.UtcNow;
+        typedWaits = typedWaits.Where(d => tasks.Board.Tasks.Any(t => t.Id == d.TaskId && t.IsOpen)).ToImmutableList();
+        var expired = typedWaits.Where(d => now - (d.TypedSince ?? now) >= TypedFor).ToList();
+        expired.ForEach(d => tasks.Note(d.TaskId, TypedGaveUpLine));
+        typedWaits = typedWaits.RemoveRange(expired);
+        bool Free(Guid taskId) =>
+            tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
+            && task.Sessions.Where(s => !s.Replaced && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined)
+                .TryFirst() is var chosen
+            && !chosen.Map(session => listed.Any(agent => agent.SessionId == session.Id && agent.Busy)).GetValueOrDefault(false);
+        var due = typedWaits.Where(d => Free(d.TaskId)).ToList();
+        typedWaits = typedWaits.RemoveRange(due);
+        return due;
     }
 
     // Recorded in the wake ledger as it lands (WakeLedger): a session that is busy reads it at its next Stop, and the

@@ -177,6 +177,35 @@ public static class ClaudeSkills
     /// <summary>The skill a task's title starts with ("/refresh-pr 245" names refresh-pr); none for any other title.</summary>
     public static Maybe<string> SkillOf(string title) =>
         Leading.Match(title) is { Success: true } m ? m.Groups[1].Value : Maybe<string>.None;
+
+    /// <summary>
+    /// Whether a skill's file (its SKILL.md, or a command's .md) says Claude Code runs it only when the user types it:
+    /// `disable-model-invocation: true` in the YAML frontmatter at the top of the file. False for a file with no
+    /// frontmatter, or any other value.
+    /// </summary>
+    //
+    // WHY DESKBAR READS THIS ONE LINE (Deskbar-reports #13, Deskbar task 969cf0a2). A comment that opens with a skill is
+    // delivered with a request to run it with the Skill tool (SessionBriefing.Commented). Claude Code refuses that for a
+    // skill with this flag: "Skill create-pr cannot be used with Skill tool due to disable-model-invocation. ... Do
+    // not replicate this skill's workflow by other means, it is reserved for explicit user invocation" (the text, read from
+    // claude 2.1.332's binary on 2026-11-30). So the session answered "please type /create-pr in this session's
+    // terminal", and the user, who wrote that very command in the comment, could do nothing from the task's page. For such a
+    // skill CommentWaker sends the comment as the session's typed prompt instead (a resume whose prompt is the comment),
+    // which runs it as if typed (measured the same day: `claude --bg --resume <id> "/probe-hello world"` on a skill with
+    // this flag answered as the skill said). Claude Code's init line does not carry the flag, so the file is read.
+    //
+    // The frontmatter is the block between a first line of "---" and the next "---" line. The line is matched loosely: any case
+    // (YAML reads True and TRUE as true too), any spacing around the colon, the value with or without quotes, a trailing
+    // comment allowed.
+    public static bool UserOnly(string skillFile) =>
+        Frontmatter.Match(skillFile) is { Success: true } block
+        && block.Groups[1].Value.Split('\n').Any(line => UserOnlyLine.IsMatch(line.TrimEnd('\r')));
+
+    // The frontmatter block: "---" as the file's first line (after an optional byte-order mark), then lines up to the next "---".
+    static readonly Regex Frontmatter = new(@"\A﻿?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(\r?\n|\z)", RegexOptions.Compiled | RegexOptions.Singleline);
+
+    // `disable-model-invocation: true`, the value bare or quoted, then nothing but an optional comment.
+    static readonly Regex UserOnlyLine = new(@"^disable-model-invocation[ \t]*:[ \t]*(true|""true""|'true')[ \t]*(#.*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 }
 
 /// <summary>
