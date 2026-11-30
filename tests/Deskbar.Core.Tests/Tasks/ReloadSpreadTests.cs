@@ -21,7 +21,12 @@ public class ReloadSpreadTests
     static SessionLastCall Last(int minutesAgo, long prompt, string model = "claude-opus-5-5", TimeSpan? lifetime = null) =>
         new(Now.AddMinutes(-minutesAgo), prompt, model, lifetime ?? Hour);
 
-    static AdmittedReload Admitted(string id, int minutesAgo, double points) => new(id, Now.AddMinutes(-minutesAgo), points);
+    static readonly Guid TaskA = Guid.NewGuid();
+
+    static AdmittedReload Admitted(string id, int minutesAgo, double points, Guid? task = null) =>
+        new(id, task ?? TaskA, Now.AddMinutes(-minutesAgo), points);
+
+    static IEnumerable<string> NoOtherSessions(Guid task) => [];
 
     static ReloadCost Cold(double points, long prompt = 300_000) => new(false, true, prompt, points);
 
@@ -154,7 +159,7 @@ public class ReloadSpreadTests
         {
             var last = admitted.IsEmpty ? Now : admitted[^1].At;
             var at = ReloadSpread.WaitsUntil(admitted, cost, last).GetValueOrDefault(last);
-            return admitted.Add(new AdmittedReload($"s{i}", at, cost.Points));
+            return admitted.Add(new AdmittedReload($"s{i}", TaskA, at, cost.Points));
         });
 
         Assert.Equal(2.03, cost.Points, 2);
@@ -175,14 +180,34 @@ public class ReloadSpreadTests
             ["b"] = Last(90, 200_000), // its last call is the old one
         };
 
-        Assert.Equal(1.5, ReloadSpread.Unread(admitted, seen, Now), 6);
+        Assert.Equal(1.5, ReloadSpread.Unread(admitted, seen, NoOtherSessions, Now), 6);
+    }
+
+    // About half of `claude --bg --resume` calls bring the conversation back under a new id: the reload's call lands in
+    // the copy, which belongs to the same task, and covers it there.
+    [Fact]
+    public void A_call_from_a_copy_of_the_same_task_covers_the_reload()
+    {
+        var otherTask = Guid.NewGuid();
+        var admitted = new[] { Admitted("a", 3, 2, TaskA), Admitted("b", 3, 1.5, otherTask) };
+        var seen = new Dictionary<string, SessionLastCall>
+        {
+            ["a"] = Last(90, 300_000),
+            ["a-copy"] = Last(1, 300_000), // the resume's copy, claimed for TaskA
+            ["b"] = Last(90, 200_000),
+            ["stranger"] = Last(1, 100_000), // some other task's call says nothing about b
+        };
+
+        IEnumerable<string> SessionsOf(Guid task) => task == TaskA ? ["a", "a-copy"] : ["b"];
+
+        Assert.Equal(1.5, ReloadSpread.Unread(admitted, seen, SessionsOf, Now), 6);
     }
 
     // A resume that never called stops counting once the span has passed.
     [Fact]
     public void An_admitted_reload_stops_counting_after_the_span()
     {
-        Assert.Equal(0, ReloadSpread.Unread([Admitted("a", 16, 2)], new Dictionary<string, SessionLastCall>(), Now));
+        Assert.Equal(0, ReloadSpread.Unread([Admitted("a", 16, 2)], new Dictionary<string, SessionLastCall>(), NoOtherSessions, Now));
     }
 
     // The pace takes the unread reloads off `left` at once.
@@ -212,6 +237,18 @@ public class ReloadSpreadTests
 
         Assert.Equal(0, pace.Pace);
         Assert.Contains("6% of reloads not yet on the meter", pace.Why);
+    }
+
+    // The reserve stop's question leaves the estimate out: it must not end running turns on it (UsagePace.Reserve).
+    [Fact]
+    public void Unread_reloads_do_not_put_the_window_inside_the_reserve_stop()
+    {
+        var reading = new UsageReading(new UsageWindow(0.80, Now.AddHours(4), "allowed", Now), null);
+        var settings = new PaceSettings(true, 5, 15, 10);
+
+        Assert.True(UsagePace.Reserve(new PaceInput(Now, reading, null, settings, 0, Maybe<string>.None, Reloading: 6)).HasNoValue);
+        Assert.True(UsagePace.Reserve(new PaceInput(Now, new UsageReading(new UsageWindow(0.86, Now.AddHours(4), "allowed", Now), null),
+            null, settings, 0, Maybe<string>.None, Reloading: 6)).HasValue);
     }
 
     // --- the queue order -----------------------------------------------------------------------------------------------
