@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.IO;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
@@ -9,8 +10,9 @@ namespace Deskbar.App;
 // THE RESERVE STOP, the App's half (Deskbar task 543e147b; the rules and the reasons are in Core's ReserveStop). Once a
 // poll, after the pace has been worked out:
 //
-//   * The candidates are the latest session of every open Claude task, as the list shows it now: background or not, busy
-//     in a turn or not, the task's status line, and when Petre's own action last woke it (the wake ledger), which keeps
+//   * The candidates are the session of every open Claude task that is running (SessionToStop: the one the list shows in
+//     a process, else the latest joined; task 7b445bda), as the list shows it now: background or not, busy in a turn or
+//     not, whether its subagents still write after its turn ended (SubagentsWroteWithin), the task's status line, and when Petre's own action last woke it (the wake ledger), which keeps
 //     it running only when that came after the window entered the reserve (reserveSince, task baf83d68). A session
 //     inside a keep-warm round is left out: its turn is the round's ping (task c7626c04), and ending the round is the
 //     keep-warm code's business.
@@ -67,7 +69,7 @@ public sealed partial class ClaudeSessions
         var entries = WakeEntries();
         var candidates = tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen)
-            .Select(task => (Task: task, Session: LatestSession(task)))
+            .Select(task => (Task: task, Session: SessionToStop(task, listed)))
             .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id))
             .Select(pair => (pair.Task, Session: pair.Session.Value, Agent: listed.TryFirst(agent => agent.SessionId == pair.Session.Value.Id)))
             .Select(item => new ReserveCandidate(item.Task.Id, item.Session.Id,
@@ -79,7 +81,12 @@ public sealed partial class ClaudeSessions
                 WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now),
                 carriedOn.ContainsKey(item.Session.Id),
                 carriedOn.TryGetValue(item.Session.Id, out var sentAt)
-                    && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue))
+                    && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue,
+                // Subagents still writing after its turn ended go on spending (task 7b445bda, WORK THAT OUTLIVES THE TURN
+                // in Core's ReserveStop). Only looked up for a running background session whose turn is over: in a turn it
+                // is stopped anyway, and nothing else can be.
+                SubagentsWorking: item.Agent.Map(agent => agent.HasProcess && agent.Background && agent.TurnOver).GetValueOrDefault(false)
+                    && SubagentsWroteWithin(item.Session, ReserveStop.SubagentsWithin, now)))
             .ToList();
         // Only a running session can need a stop and only a marked task needs anything else, so most polls end here.
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
@@ -89,8 +96,34 @@ public sealed partial class ClaudeSessions
         // A session whose task no longer carries the carry-on line is forgotten.
         carriedOn = carriedOn
             .Where(pair => tasks.Board.Tasks.Any(task => task.IsOpen && task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
-                && LatestSession(task).Map(session => session.Id == pair.Key).GetValueOrDefault(false)))
+                && SessionToStop(task, listed).Map(session => session.Id == pair.Key).GetValueOrDefault(false)))
             .ToImmutableDictionary();
+    }
+
+    // The task's session the reserve stop and the hold act on: the one running in a process, not merely the latest joined
+    // (task 7b445bda; Core's ReserveStop.SessionToStop says why).
+    static Maybe<TaskSession> SessionToStop(TaskItem task, IReadOnlyCollection<ClaudeAgent> listed) =>
+        ReserveStop.SessionToStop(task.Sessions, listed);
+
+    // Whether one of the session's subagents wrote to its transcript within `within` (task 7b445bda). Claude Code keeps a
+    // subagent's transcript beside the session's own, in <session id>\subagents\*.jsonl, and appends to it on each of the
+    // subagent's calls, so a recent write means a subagent is spending now. A Monitor or a background shell job writes
+    // nothing there, so a session only waiting on one is left alone. A file that cannot be read counts as quiet: a
+    // missed stop is caught on a later poll, a wrong one would stop work for nothing.
+    bool SubagentsWroteWithin(TaskSession session, TimeSpan within, DateTimeOffset now)
+    {
+        if (TranscriptOf(session).GetValueOrDefault() is not { } transcript) return false;
+        try
+        {
+            var folder = Path.Combine(Path.GetDirectoryName(transcript) ?? "", session.Id, "subagents");
+            return Directory.Exists(folder)
+                && Directory.EnumerateFiles(folder, "*.jsonl")
+                    .Any(file => now - new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero) <= within);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     static Maybe<DateTimeOffset> LatestWake(IReadOnlyList<WakeEntry> entries, string sessionId, Func<WakeEntry, bool> which) =>
@@ -229,7 +262,8 @@ public sealed partial class ClaudeSessions
     IEnumerable<string> ReserveStoppedSessions() =>
         tasks.Board.Tasks
             .Where(task => task.IsOpen && ReserveMarked(task))
-            .Select(LatestSession)
+            // The session the stop acted on (task 7b445bda), so keep-warm warms that one and not an older copy.
+            .Select(task => SessionToStop(task, lastLive))
             .Where(session => session.HasValue)
             .Select(session => session.Value.Id);
 }

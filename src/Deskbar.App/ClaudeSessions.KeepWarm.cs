@@ -125,14 +125,15 @@ public sealed partial class ClaudeSessions
         var listedIds = lastLive.Select(agent => agent.SessionId).ToHashSet();
         // Held now: a queued resume, a wake the cap held back, or a message in the inbox of a session that does not run.
         // Each keeps the moment it was first seen held, so its rounds count from the start of the hold.
-        var latest = tasks.Board.Tasks.Where(t => t.IsOpen && t.IsClaudes).Select(LatestSession).Where(s => s.HasValue).Select(s => s.Value.Id);
+        var latest = tasks.Board.Tasks.Where(t => t.IsOpen && t.IsClaudes).Select(t => SessionToStop(t, lastLive)).Where(s => s.HasValue).Select(s => s.Value.Id);
         // Task 543e147b: a session stopped at the usage reserve waits for its carry-on, so it is held work too.
         var held = queue.Select(r => r.Session.Id).Concat(wakesHeld)
             .Concat(latest.Where(id => !listedIds.Contains(id) && (inbox?.Waiting(id) ?? false)))
             .Concat(ReserveStoppedSessions())
             .ToHashSet();
         heldSince = held.ToImmutableDictionary(id => id, id => heldSince.TryGetValue(id, out var since) ? since : now);
-        var candidates = KeepWarm.Candidates(tasks.Board, heldSince);
+        // With the list, so the session kept warm is the one the reserve stop and the hold act on (task 7b445bda).
+        var candidates = KeepWarm.Candidates(tasks.Board, heldSince, lastLive);
         JudgeOffThread(candidates)
             .TakeUntil(stopping)
             .Subscribe(
@@ -222,7 +223,7 @@ public sealed partial class ClaudeSessions
                 // THE CANDIDATE AGAIN, RIGHT BEFORE THE CALL (review of the branch): the plan is up to a scan old, and in
                 // that time the question may have been answered, the task finished or closed, the ask lapsed or the turn
                 // cut off. So the board is asked again for this very task and session, and its tail judged afresh.
-                : KeepWarm.Candidates(tasks.Board, heldSince)
+                : KeepWarm.Candidates(tasks.Board, heldSince, lastLive)
                     .TryFirst(c => c.Session.Id == session.Id && c.TaskId == plan.Candidate.TaskId)
                     .Match(
                         candidate => JudgeOffThread([candidate]).Select(verdicts => (Fresh: fresh, verdicts[0].Verdict)),

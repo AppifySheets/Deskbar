@@ -41,7 +41,7 @@ public sealed partial class ClaudeSessions
         if (!task.IsClaudes && !pendingStarts.Any(pending => pending.TaskId == taskId))
             return Result.Failure<Task<Result>>("No Claude session works on this task, so there is nothing to hold.");
         if (ReserveStop.IsHeld(task.StatusLine)) return Result.Success(Task.FromResult(Result.Success()));
-        var latest = LatestSession(task);
+        var latest = SessionToStop(task, lastLive);
         var agent = latest.Bind(session => lastLive.TryFirst(a => a.SessionId == session.Id));
         // A session typed in a VS Code panel or a terminal is Petre's window; `claude stop` cannot reach it.
         if (agent is { HasValue: true, Value: { HasProcess: true, Background: false } })
@@ -117,7 +117,7 @@ public sealed partial class ClaudeSessions
     public bool CanHold(TaskItem task) =>
         task.IsOpen && !ReserveStop.IsHeld(task.StatusLine)
         && (pendingStarts.Any(pending => pending.TaskId == task.Id)
-            || task.IsClaudes && LatestSession(task) is { HasValue: true } latest
+            || task.IsClaudes && SessionToStop(task, lastLive) is { HasValue: true } latest
                && !lastLive.Any(agent => agent.SessionId == latest.Value.Id && agent.HasProcess && !agent.Background));
 
     /// <summary>
@@ -162,7 +162,7 @@ public sealed partial class ClaudeSessions
         // No session to bring back: the caller starts a new one, uncapped, and Launch ends the hold as it goes. Nothing is
         // taken back here (review of PR 2), since the caller may still refuse (no single folder to start in), and the
         // task would then have lost its hold for a start that never went.
-        if (!task.IsClaudes || LatestSession(task) is not { HasValue: true } latest) return Result.Success(false);
+        if (!task.IsClaudes || SessionToStop(task, lastLive) is not { HasValue: true } latest) return Result.Success(false);
         // Already in a turn: nothing to start, and nothing holds it any more.
         if (lastLive.TryFirst(agent => agent.SessionId == latest.Value.Id) is { HasValue: true, Value: { HasProcess: true, TurnOver: false } })
         {

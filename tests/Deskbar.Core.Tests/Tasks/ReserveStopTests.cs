@@ -17,8 +17,8 @@ public sealed class ReserveStopTests
     const string Marked = ReserveStop.Line + "Sun 19:10";
 
     static ReserveCandidate Candidate(bool background = true, bool inTurn = true, string line = "working on it",
-        DateTimeOffset? ownWakeAt = null, bool sent = false, bool delivered = false) =>
-        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None, sent, delivered);
+        DateTimeOffset? ownWakeAt = null, bool sent = false, bool delivered = false, bool subagents = false) =>
+        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None, sent, delivered, subagents);
 
     static IReadOnlyList<ReserveStep> Plan(ReserveCandidate candidate, bool inReserve = true, bool mayResume = false,
         IReadOnlySet<string>? busy = null) =>
@@ -161,6 +161,48 @@ public sealed class ReserveStopTests
     public void The_note_carries_the_paces_reason_and_the_reset() =>
         Assert.Equal("Stopped at the usage reserve: the five-hour window is at 86%, inside the 15% kept for you. Deskbar tells it to carry on after the reset at Sun 19:10, or sooner as the reserve shrinks toward it.",
             ReserveStop.StoppedNote("the five-hour window is at 86%, inside the 15% kept for you", false, "Sun 19:10"));
+
+    // Task 7b445bda: on 2026-11-30 a session's background subagents went on writing for 23 minutes after its turn ended.
+    // Subagents still writing count as working inside the reserve.
+    [Fact]
+    public void A_session_whose_subagents_write_after_its_turn_ended_is_stopped_inside_the_reserve() =>
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], Plan(Candidate(inTurn: false, subagents: true)));
+
+    [Fact]
+    public void Subagents_of_a_session_Petre_woke_inside_the_reserve_keep_running() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, subagents: true, ownWakeAt: WindowStart.AddHours(4))));
+
+    [Fact]
+    public void Writing_subagents_are_left_alone_outside_the_reserve() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, subagents: true), inReserve: false, mayResume: true));
+
+    static TaskSession Session(string id, int joinedHour) =>
+        new(id, "E:/repos/x", new DateTimeOffset(2026, 11, 28, joinedHour, 0, 0, TimeSpan.Zero), Maybe<DateTimeOffset>.None);
+
+    static ClaudeAgent Listed(string id, bool process) =>
+        new(id, Maybe.From(id[..2]), "E:/repos/x", true, true, "") { HasProcess = process };
+
+    // Task 918365a8 on 2026-11-30: three sessions on record, the running one joined first. The latest by Joined had
+    // ended the day before, so the stop and the hold looked at a session with no process.
+    [Fact]
+    public void The_session_running_in_a_process_is_the_one_to_stop_even_if_it_joined_first() =>
+        Assert.Equal("first", ReserveStop.SessionToStop([Session("first", 11), Session("copy", 13), Session("later", 15)],
+            [Listed("first", process: true)]).Value.Id);
+
+    // After `claude stop` the session stays listed without a process: still the one followed, through its carry-on.
+    [Fact]
+    public void A_listed_session_without_a_process_comes_before_one_not_listed() =>
+        Assert.Equal("first", ReserveStop.SessionToStop([Session("first", 11), Session("later", 15)],
+            [Listed("first", process: false)]).Value.Id);
+
+    [Fact]
+    public void With_nothing_listed_the_latest_joined_is_the_one() =>
+        Assert.Equal("later", ReserveStop.SessionToStop([Session("first", 11), Session("later", 15)], []).Value.Id);
+
+    [Fact]
+    public void Of_two_running_sessions_the_latest_joined_is_the_one() =>
+        Assert.Equal("later", ReserveStop.SessionToStop([Session("first", 11), Session("later", 15)],
+            [Listed("first", process: true), Listed("later", process: true)]).Value.Id);
 
     [Fact]
     public void The_reserve_resume_reason_has_its_name() =>

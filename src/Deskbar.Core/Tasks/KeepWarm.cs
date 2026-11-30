@@ -112,10 +112,14 @@ public static class KeepWarm
     /// <paramref name="held"/> names that session (Deskbar holds work for it behind the cap; since when it was first
     /// seen held, <paramref name="heldSince"/>). A task that is both counts as asked.
     /// </summary>
-    public static IReadOnlyList<KeepWarmCandidate> Candidates(TaskBoard board, IReadOnlyDictionary<string, DateTimeOffset> heldSince) =>
+    public static IReadOnlyList<KeepWarmCandidate> Candidates(TaskBoard board, IReadOnlyDictionary<string, DateTimeOffset> heldSince,
+        IReadOnlyCollection<ClaudeAgent>? listed = null) =>
         board.Tasks
             .Where(task => task.IsOpen && task.Status != TaskStatus.Done && task.IsClaudes)
-            .Select(task => (Task: task, Latest: task.Sessions.OrderByDescending(s => s.Joined).TryFirst()))
+            // The session the reserve stop and the hold act on (ReserveStop.SessionToStop, task 7b445bda), so the one kept
+            // warm is the one stopped: on 2026-11-30 a task's running session had joined before an ended copy, and the
+            // latest by Joined would have warmed the copy. With nothing listed it is the latest by Joined, as before.
+            .Select(task => (Task: task, Latest: ReserveStop.SessionToStop(task.Sessions, listed ?? [])))
             .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false })
             .Select(pair => (pair.Task, Session: pair.Latest.Value,
                 Since: pair.Task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }

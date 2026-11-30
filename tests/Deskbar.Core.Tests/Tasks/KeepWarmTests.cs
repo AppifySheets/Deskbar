@@ -88,6 +88,19 @@ public class KeepWarmTests
         Assert.Empty(KeepWarm.Candidates(new TaskBoard([cleared]), NoneHeld));
     }
 
+    // Task 7b445bda: the session Claude Code lists running is the one kept warm, even when an ended copy joined later,
+    // so keep-warm warms the session the reserve stop acted on.
+    [Fact]
+    public void The_listed_session_is_kept_warm_over_a_later_joined_copy()
+    {
+        var task = Task(TaskStatus.InProgress, Maybe<string>.None, Session("first", 900), Session("copy", 600));
+        var held = new Dictionary<string, DateTimeOffset> { ["first"] = Now };
+        var listed = new[] { new ClaudeAgent("first", Maybe.From("fi"), @"E:\repos\X", true, false, "") { HasProcess = false } };
+
+        Assert.Equal("first", Assert.Single(KeepWarm.Candidates(new TaskBoard([task]), held, listed)).Session.Id);
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([task]), held));
+    }
+
     // Review of the branch: a session that moved is the latest of two open tasks; one candidate, the task it is on now.
     [Fact]
     public void A_session_on_two_tasks_is_one_candidate_of_the_task_it_is_on()
