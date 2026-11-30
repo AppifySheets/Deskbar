@@ -2575,8 +2575,8 @@ public partial class App : Application
                 Tell = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
                 // The add boxes' Enter and play button (task 7b17a573): the task's own window, opened at once on the
                 // desktop in front without the keyboard (Deskbar task 2d3ccb8d; it replaced the "Claude started" card), or
-                // the tasks panel on the task when the Filter sheet's "Window for a started task" is unticked
-                // (TasksBoard.ShowStartedTask).
+                // the tasks panel on the task when Manage's "Open a started task in its own window" is unticked
+                // (Deskbar task bf20f870; TasksBoard.ShowStartedTask).
                 ShowStartedTask = id => (tasksBoard?.ShowStartedTask(id) ?? Result.Failure("the tasks board is not ready"))
                     .TapError(e => ClickTrace.Write($"add box start: could not show task {id}: {e}")),
                 // A double-click that brings back a task the keeper gave up on clears the give-up's resume count.
