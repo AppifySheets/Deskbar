@@ -169,6 +169,8 @@ public partial class TasksWindow
     string InboxSignature(TasksView view) =>
         view.Inbox is not { } inbox ? ""
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
+          // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
+          + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The Claude card's running count and cap (task f9b7a6cc): a session going idle changes no line, only the card.
           + $"{view.ClaudeSlots.Map(s => $"{s.Running}/{s.Cap}").GetValueOrDefault("")}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
@@ -271,7 +273,9 @@ public partial class TasksWindow
         {
             tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             // The Claude card shows the running sessions over the cap once there is a list to count from (task f9b7a6cc).
-            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? view.ClaudeSlots : Maybe<ClaudeSlots>.None);
+            // "of N" (task e11a8854): the tab's count with every hiding filter cleared, while one is on.
+            var total = view.InboxTotals is { } totals && totals.TryGetValue(x.tab, out var n) ? Maybe<int>.From(n) : Maybe<int>.None;
+            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? view.ClaudeSlots : Maybe<ClaudeSlots>.None, total);
             button.Margin = new Thickness(x.i == 0 ? 0 : 3, 0, x.i == order.Length - 1 ? 0 : 3, 0);
             Grid.SetColumn(button, x.i);
             tabs.Children.Add(button);
@@ -300,6 +304,11 @@ public partial class TasksWindow
         });
         header.Children.Add(scope);
 
+        // 4. WHAT HIDES TASKS, while the sheet is folded (task e11a8854, InboxTabs.Hiding has the why): "Only" and a chip per
+        //    hiding filter, each with its own × that turns that filter off, then how many lines they hide. Unfolded, the
+        //    sheet shows the same filters lit, so the row would only repeat it.
+        if (!inboxFilterOpen && view.HidingFilters.Count > 0) header.Children.Add(HidingRow(view, inbox));
+
         // The sheet: today's chip rows, unfolded under the header until Filter folds it again.
         (inboxSheet.Parent as Panel)?.Children.Remove(inboxSheet);
         inboxSheet.Visibility = inboxFilterOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -323,7 +332,12 @@ public partial class TasksWindow
     // counts instead, "8 / 10": the running number large, the cap small and quieter after it. The number can pass the cap
     // (the user's own starts are not held), and then says so. The tooltip carries both counts, so the line count is
     // still a hover away, and the tab's lines are unchanged: the queued ones sit under their own "Waiting for a slot".
-    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<ClaudeSlots> slots = default)
+    //
+    // "OF N" (task e11a8854): while a filter hides tasks, a card whose count it shrinks says what it would count with every
+    // hiding filter cleared, small and quiet after the number as the Claude card's cap is: "40 of 112". So a drop in a
+    // count says it is a filter's doing, with the filter's chip right under the header. Not on a card showing sessions
+    // over the cap: its number is not a line count.
+    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<ClaudeSlots> slots = default, Maybe<int> total = default)
     {
         var chosen = tab == inboxTab && tabbed;
         var (name, mark, ink) = TabFace(tab);
@@ -336,12 +350,22 @@ public partial class TasksWindow
             cap.VerticalAlignment = VerticalAlignment.Bottom;
             numbers.Children.Add(cap);
         }
+        // Only when the filters really take lines from this card: an equal total says nothing, and a smaller one (the task
+        // kept on show past the Claude switch while it is selected) would read as nonsense.
+        var hidden = slots.HasNoValue && total.HasValue && total.Value > count;
+        if (hidden)
+        {
+            var of = Text($"of {total.Value}", 11, InboxLook.Ink2, FontWeights.Normal, new Thickness(4, 0, 0, 2));
+            of.VerticalAlignment = VerticalAlignment.Bottom;
+            numbers.Children.Add(of);
+        }
         var content = new StackPanel();
         // A horizontal row neither wraps nor trims, so at the narrowest panel (360 DIP, about 65 DIP inside a card) a
         // two-digit "12/10" was clipped by 6 DIP, cutting off the cap (measured by The_claude_cards_cap_fits_at_the_narrowest
         // _panel). The Claude card's row therefore shrinks to fit when, and only when, it does not: a Viewbox that scales
-        // down, never up, so at every usual width it is drawn exactly as the other cards' rows are.
-        content.Children.Add(slots.HasValue
+        // down, never up, so at every usual width it is drawn exactly as the other cards' rows are. A card with "of 112"
+        // (task e11a8854) is wider still and shrinks the same way.
+        content.Children.Add(slots.HasValue || hidden
             ? new Viewbox { Child = numbers, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }
             : numbers);
         var caption = Text(name, 12, chosen ? InboxLook.Ink : InboxLook.Ink2, chosen ? FontWeights.SemiBold : FontWeights.Normal, new Thickness(0, 3, 0, 0));
@@ -372,6 +396,7 @@ public partial class TasksWindow
         button.Opacity = tabbed ? 1 : 0.45;
         button.ToolTip = slots.HasValue
             ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}"
+            : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");
         return button;
@@ -560,6 +585,48 @@ public partial class TasksWindow
         button.Background = Brushes.Transparent;
         button.BorderThickness = new Thickness(0);
         return button;
+    }
+
+    // THE ROW OF FILTERS THAT HIDE TASKS (task e11a8854, option C of the mockup https://claude.ai/artifact/7stEVc5XRD1gTqjwaqngf3),
+    // drawn under "This workspace | Everywhere" while the Filter sheet is folded: "Only", a chip per hiding filter in the
+    // sheet's order, then "· 72 hidden" while the totals are known. A chip's × (the whole chip is the button) turns its
+    // filter off through the very action its control in the sheet calls, so it is the same as unticking it there. The
+    // Claude chip wears the Claude switch's own orange edge and fill; the others the quiet raised face. It wraps, so a
+    // narrow panel with several filters on grows a line rather than clipping a chip.
+    UIElement HidingRow(TasksView view, InboxView inbox)
+    {
+        var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var only = Text("Only", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(0, 0, 6, 0));
+        row.Children.Add(only);
+        view.HidingFilters.ToList().ForEach(chip =>
+        {
+            var claude = chip.Filter == InboxFilter.Claude;
+            var cross = InboxMarks.Icon("x", 11, claude ? Orange : InboxLook.Ink2);
+            cross.Margin = new Thickness(6, 0, 0, 0);
+            var button = InboxButton(Row(Text(chip.Label, 12, InboxLook.Ink), cross), $"Clear filter: {chip.Label}",
+                () => ClearFilter(chip.Filter), new Thickness(10, 3, 7, 3),
+                claude ? ClaudeOnFill : InboxLook.Raised, 999, claude ? Orange : InboxLook.Ink3);
+            button.Margin = new Thickness(0, 2, 6, 2);
+            button.ToolTip = "Turn this filter off";
+            row.Children.Add(button);
+        });
+        // How many lines the filters take away, from the All card's two counts.
+        if (view.InboxTotals is { } totals && totals[InboxTab.All] - inbox.Count(InboxTab.All) is var gone && gone > 0)
+            row.Children.Add(Text($"· {gone} hidden", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(0, 2, 0, 2)));
+        return row;
+    }
+
+    // A hiding filter's chip clicked: that filter back to the value that hides nothing, as its control in the sheet sets it.
+    void ClearFilter(InboxFilter shown)
+    {
+        switch (shown)
+        {
+            case InboxFilter.Status: Actions?.Filter(TaskFilter.Open); break;
+            case InboxFilter.Claude: Actions?.FilterClaude(ClaudeSessionFilter.Off); break;
+            case InboxFilter.Workspace: Actions?.FilterWorkspace(TaskWorkspaceFilter.All); break;
+            case InboxFilter.Assignee: Actions?.FilterAssignee(TaskAssigneeFilter.All); break;
+            default: Actions?.FilterGoal(Deskbar.Core.Goals.TaskGoalFilter.All); break;
+        }
     }
 
     // A square icon button, the mockup's .ib: 30 DIP, 9 DIP corners.

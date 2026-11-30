@@ -1638,7 +1638,25 @@ public sealed partial class TasksBoard : IDisposable
             // shows (spec 2026-11-25-task-stats-design.md, "What it shows"). Made only while it shows.
             Stats = statsShown ? TaskStats.Of(tasks.Board, now(), TimeZoneInfo.Local, TaskStats.DaysToShow(tasks.Board, now(), TimeZoneInfo.Local)) : null,
             Columns = PanelState.ColumnWidths,
-        }, listed, nested, foundById.HasValue, ownKinds);
+        }, listed, nested, foundById.HasValue, ownKinds, Unfiltered);
+
+        // THE LIST WITH EVERY HIDING FILTER CLEARED (task e11a8854), for the Inbox cards' "of N": what each tab would count
+        // once every chip under the header is cleared. The same steps as `listed` above, with the status back to Open, no
+        // Claude switch, no assignee, no goal, and the workspace back to the header's own switch (a workspace picked by name
+        // goes to Everywhere, as its chip's × does). The search is not cleared: WithInbox asks for this only while the
+        // search box is empty. Folded subtasks stay folded, since folding hides no task.
+        (IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds) Unfiltered()
+        {
+            var everyShown = where.Any || where.FollowsCurrent ? shown : TaskWorkspaceFilter.All;
+            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow);
+            var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
+            var (under, moved) = TaskViews.UnderParents(all, pins);
+            var family = TaskViews.UnderSnoozedParent(whole, everyShown, TaskAssigneeFilter.All);
+            var lines = TaskViews.WithOpenPage(TaskViews.IntoOpenThreads(
+                showsSubtasks ? under : TaskViews.FoldSubtasks(under, moved, selection.Current, family, openPage, pins),
+                moved, expanded), whole, openPage, expanded, split, Hollow);
+            return (lines, moved, kinds);
+        }
     }
 
     // What an empty list says: under a search or the Claude switch, that THEY found nothing, since "Nothing open" would be

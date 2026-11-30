@@ -94,21 +94,38 @@ public sealed partial class TasksBoard
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
     // `ownKinds` each task's group before the nesting, for the tab a line under a pinned parent counts in (task c3cceeb0).
+    // `unfiltered` is the same listing with every hiding filter cleared (TasksBoard.View's Unfiltered), for the cards'
+    // "of N" (task e11a8854); made only while a hiding filter is on.
     TasksView WithInbox(TasksView view, IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, bool foundById,
-        IReadOnlyDictionary<Guid, TaskGroupKind> ownKinds)
+        IReadOnlyDictionary<Guid, TaskGroupKind> ownKinds,
+        Func<(IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds)> unfiltered)
     {
         if (!InboxShown) return view;
-        var inbox = InboxTabs.Split(listed, nested, tasks.Board, InboxMarks.StoppedOnLimit,
-            busy: knowsActivity() ? Busy : null,
-            hollow: t => tasks.DeliveryOf(t).Shipping,
-            tabbed: InboxTabs.TabsApply(filter, search.IsBlank, foundById), asksPermission: AsksPermission,
-            @unchecked: t => tasks.DeliveryOf(t).Unchecked,
-            // Held back by the cap on running sessions (task f9b7a6cc): its own section, apart from the working lines. Only
-            // while there is a session list (knowsActivity): with the feature off nothing takes a leftover "Waits to" line
-            // back, and the task would sit under "starts when one frees" for good.
-            waitsForSlot: knowsActivity() ? InboxMarks.WaitsForSlot : null, ownKinds: ownKinds,
-            // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
-            replied: Replied);
+        var tabbed = InboxTabs.TabsApply(filter, search.IsBlank, foundById);
+        // One split for the lines and, while a filter hides tasks, one more for the totals: the same tests both times, so a
+        // line counts in the same tab whether a filter is on or not.
+        InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
+            InboxTabs.Split(groups, moved, tasks.Board, InboxMarks.StoppedOnLimit,
+                busy: knowsActivity() ? Busy : null,
+                hollow: t => tasks.DeliveryOf(t).Shipping,
+                tabbed: tabbed, asksPermission: AsksPermission,
+                @unchecked: t => tasks.DeliveryOf(t).Unchecked,
+                // Held back by the cap on running sessions (task f9b7a6cc): its own section, apart from the working lines. Only
+                // while there is a session list (knowsActivity): with the feature off nothing takes a leftover "Waits to" line
+                // back, and the task would sit under "starts when one frees" for good.
+                waitsForSlot: knowsActivity() ? InboxMarks.WaitsForSlot : null, ownKinds: kinds,
+                // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
+                replied: Replied);
+        var inbox = SplitOf(listed, nested, ownKinds);
+        // THE FILTERS THAT HIDE TASKS, NAMED (task e11a8854, InboxTabs.Hiding has the why): a chip each under the header
+        // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
+        // cleared, which the cards show as "of N" where it differs. Not under a search, a search by id, Closed or Snoozed:
+        // the cards are dimmed then and count the matches, so a total beside them would compare unlike things.
+        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter);
+        IReadOnlyDictionary<InboxTab, int> TotalsOf(InboxView all) => Enum.GetValues<InboxTab>().ToDictionary(tab => tab, all.Count);
+        var totals = hiding.Count > 0 && tabbed
+            ? unfiltered() switch { var all => TotalsOf(SplitOf(all.Listed, all.Nested, all.OwnKinds)) }
+            : null;
         // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
         // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them. And only
         // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
@@ -131,6 +148,8 @@ public sealed partial class TasksBoard
             Inbox = inbox,
             FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks,
                 PanelState.UngroupWorkspaces),
+            HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
+            InboxTotals = totals,
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
             // The Claude card's "8 / 10" (task f9b7a6cc): the sessions the cap counts as running, and the cap. Asked at
@@ -139,6 +158,22 @@ public sealed partial class TasksBoard
         };
     }
 
+
+    // A hiding filter's chip text (task e11a8854), read after the "Only" the row starts with: "Only tasks with a Claude
+    // session", "Only Waiting on you", "Only Sparrow", "Only assigned to me", "Only goal: Ship 2.7".
+    string HidingLabel(InboxFilter shown) => shown switch
+    {
+        InboxFilter.Status => FilterName(filter),
+        InboxFilter.Claude => claudeFilter switch
+        {
+            ClaudeSessionFilter.Working => "tasks Claude is working on",
+            ClaudeSessionFilter.Idle => "tasks with an idle Claude session",
+            _ => "tasks with a Claude session",
+        },
+        InboxFilter.Workspace => where.Workspace.HasValue ? PlaceOf(where.Workspace).Name : "tasks with no workspace",
+        InboxFilter.Assignee => assigneeFilter.Kind.Map(k => k == AssigneeKind.Me ? "assigned to me" : "assigned to Claude").GetValueOrDefault(""),
+        _ => goalFilter.Goal.Bind((goals?.Board ?? Deskbar.Core.Goals.GoalBoard.Empty).Get).Map(g => $"goal: {g.Title}").GetValueOrDefault("tasks with no goal"),
+    };
 
     // A TASK WINDOW IN THE INBOX LOOK (TaskDetailWindow.Inbox.cs). While the Inbox is the chosen view (PanelState.Inbox, not
     // InboxShown: Stats laid over the Inbox must not flip a window's look) a task window draws the Inbox's page for its
@@ -188,12 +223,27 @@ internal sealed partial record TasksView
     public int FiltersOn { get; init; }
 
     /// <summary>
+    /// The filters in force that hide tasks, each named, for the chips under the Inbox's header while the Filter sheet is
+    /// folded (task e11a8854, InboxTabs.Hiding). Empty outside the Inbox and while nothing hides a task.
+    /// </summary>
+    public IReadOnlyList<InboxFilterChip> HidingFilters { get; init; } = [];
+
+    /// <summary>
+    /// Each tab's count with every hiding filter cleared, for the cards' "of N" (task e11a8854). Null while no filter
+    /// hides a task, and while the tabs do not apply (a search, Closed or Snoozed).
+    /// </summary>
+    public IReadOnlyDictionary<InboxTab, int>? InboxTotals { get; init; }
+
+    /// <summary>
     /// The Claude card's numbers (task f9b7a6cc): how many task sessions the cap counts as running now (ClaudeRunning, the
     /// count ClaudeSessions holds its own starts and wakes against) and the cap (AppState.ClaudeMaxSessions). None before
     /// the first session list and while the feature is off; the card then shows its line count as the other cards do.
     /// </summary>
     public Maybe<ClaudeSlots> ClaudeSlots { get; init; }
 }
+
+/// <summary>A hiding filter's chip under the Inbox's header (task e11a8854): which filter, and the words it shows.</summary>
+public sealed record InboxFilterChip(InboxFilter Filter, string Label);
 
 /// <summary>Running task sessions as the cap counts them, and the cap (task f9b7a6cc). Running can pass the cap: the
 /// user's own starts and comments are not held.</summary>

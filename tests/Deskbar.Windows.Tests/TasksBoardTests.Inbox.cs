@@ -694,6 +694,38 @@ public partial class TasksBoardTests
         Assert.False(t.Window.InboxFilterSheetOpen);
     });
 
+    // Task e11a8854 ("it should be clear that there's a filter applied when it's collapsed"): with the sheet folded, a
+    // filter that hides tasks shows as a chip under the header, the cards it shrinks say "of N", and the chip's × turns
+    // it off. The Claude switch hides the note (no session), so Notes reads "0 of 1". The unfolded sheet shows the
+    // filters itself, so the row goes while it is open.
+    [Fact]
+    public void A_folded_filter_sheet_names_the_filters_that_hide_tasks() => StaThread.Run(() =>
+    {
+        const string chip = "Clear filter: tasks with a Claude session";
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+
+        t.Window.Actions!.FilterClaude(ClaudeSessionFilter.Any);
+
+        Assert.DoesNotContain(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.True(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Notes")).OfType<TextBlock>(), b => b.Text == "of 1");
+        Assert.Contains(Inside(t.Window.InboxHeaderShown!).OfType<TextBlock>(), b => b.Text.StartsWith("· ") && b.Text.EndsWith(" hidden"));
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.Equal(ClaudeSessionFilter.Off, t.Window.ClaudeFilterOn);
+        Assert.Contains(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.DoesNotContain(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Notes")).OfType<TextBlock>(), b => b.Text.StartsWith("of "));
+    });
+
     // "This workspace | Everywhere" is the Current workspace checkbox, same memory.
     [Fact]
     public void This_workspace_and_everywhere_are_the_current_workspace_switch() => StaThread.Run(() =>
