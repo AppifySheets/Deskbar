@@ -2272,6 +2272,39 @@ public class ClaudeSessionsTests
         Assert.Equal(1, starts);
     }
 
+    // Task baf83d68, review of PR 2: a task he held starts nothing of Deskbar's. A capped start (the manager's `task
+    // start`) is refused with how to go past it, and launches nothing even with a slot free; a recurring run is dropped
+    // quietly, never completed, so RecurringRunner asks nothing. His own start goes, and ends the hold.
+    [Fact]
+    public async Task A_held_task_refuses_a_capped_start_and_his_own_start_ends_the_hold()
+    {
+        using var rig = new Rig();
+        var note = rig.Tasks.AddNote("Held", Maybe<Guid>.None).Value;
+        Assert.True(rig.Tasks.SetStatusLine(note.Id, ReserveStop.HeldLine).IsSuccess);
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"a{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var capped = await sessions.Start(rig.Task(note.Id), @"E:\repos\Work");
+        Assert.True(capped.IsFailure);
+        Assert.Contains("--anyway", capped.Error);
+        Assert.Equal(0, starts);
+        Assert.Equal(ReserveStop.HeldLine, rig.Task(note.Id).StatusLine);
+
+        var clicked = sessions.Start(rig.Task(note.Id), @"E:\repos\Work", capped: false);
+        rig.RunTo(Seconds(30));
+
+        Assert.True((await clicked).IsSuccess);
+        Assert.Equal(1, starts);
+        Assert.False(sessions.HeldByYou(note.Id));
+    }
+
     // Task baf83d68, item 4: Start anyway on a task whose start waits behind the cap lets it go at once.
     [Fact]
     public void Start_anyway_lets_a_waiting_start_go_at_once()
