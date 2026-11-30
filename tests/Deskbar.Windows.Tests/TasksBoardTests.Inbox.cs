@@ -790,6 +790,72 @@ public partial class TasksBoardTests
         Assert.False(SparrowsApart());
     });
 
+    // "Open in windows" in the Filter sheet (task 2d8215a1, Petre: "open tasks separately from the inbox, not inside it;
+    // as an option, unchecked by default"). Unticked by default, and a line's click opens the page as before. Ticked, a
+    // line's click opens the task's own window and the panel stays on its list with the line picked; the bar's click
+    // (OpenTask), a Stats line and "Open parent" go to windows too, Stats staying on show. The Filter button does not count
+    // it, the choice survives a fresh open, and "Show in the tasks panel" (ShowTask) still opens the page in the panel.
+    [Fact]
+    public void The_open_in_windows_checkbox_opens_tasks_in_their_own_windows() => StaThread.Run(() =>
+    {
+        var selection = new TaskSelection();
+        using var t = Build(selection: selection, workingOf: _ => 1);
+        var k = InboxTasks(t);
+        var parent = t.Tasks.AddNote("Parent brief", t.Sparrow).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+        try
+        {
+            // Unticked by default: today's page.
+            Assert.False(t.Window.InWindowsOn);
+            Click(LineOf(t.Window, k.Asking));
+            Assert.Equal(k.Asking, t.Window.InboxPageShown);
+            Assert.False(t.Controller.HasWindow(k.Asking));
+            Assert.True(t.Window.Press(Key.Escape, ModifierKeys.None));
+            Assert.Null(t.Window.InboxPageShown);
+
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Open in windows"));
+            Assert.True(t.Window.InWindowsOn);
+            Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Open in windows")));
+            Assert.True(t.Harness.Manager.State.TasksPanel?.TasksInWindows);
+            Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter");
+
+            // A line's click: its window, the list kept, the line picked.
+            Click(LineOf(t.Window, k.Asking));
+            Assert.True(t.Controller.HasWindow(k.Asking));
+            Assert.Null(t.Window.InboxPageShown);
+            Assert.Equal(k.Asking, selection.Current.GetValueOrDefault());
+
+            // The bar's click and "Open parent": windows too, and the panel shows no page.
+            t.Controller.OpenTask(k.Working);
+            Assert.True(t.Controller.HasWindow(k.Working));
+            t.Controller.OpenParent(parent);
+            Assert.True(t.Controller.HasWindow(parent));
+            Assert.Null(t.Window.InboxPageShown);
+
+            // A Stats line: its window, and Stats stays on show.
+            t.Window.Actions!.ShowStats!();
+            t.Controller.OpenFromStats(k.Note);
+            Assert.True(t.Controller.HasWindow(k.Note));
+            Assert.Null(t.Window.InboxShown);
+            t.Window.Actions!.ShowInbox!(true);
+
+            // Kept across a fresh open.
+            t.Controller.Hide();
+            t.Controller.Show();
+            Assert.True(t.Window.InWindowsOn);
+
+            // "Show in the tasks panel" asks for the panel by name: the page, as before.
+            t.Controller.ShowTask(k.Working);
+            Assert.Equal(k.Working, t.Window.InboxPageShown);
+        }
+        finally
+        {
+            new[] { k.Asking, k.Working, k.Note, parent }.ToList().ForEach(id => t.Controller.WindowOf(id)?.CloseForGood());
+        }
+    });
+
     // Criterion 12: Snooze from a line hides the task; Snoozed in Filter lists it, and it can be woken.
     [Fact]
     public void Snooze_from_a_line_hides_it_and_snoozed_lists_and_wakes_it() => StaThread.Run(() =>

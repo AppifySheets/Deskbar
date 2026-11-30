@@ -431,6 +431,8 @@ public sealed partial class TasksBoard : IDisposable
             ShowSubtasks = ShowSubtasks,
             // The Inbox's "By workspace" checkbox (task 522f234d; GroupByWorkspace).
             GroupByWorkspace = GroupByWorkspace,
+            // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
+            OpenTasksInWindows = OpenTasksInWindows,
             // "Open in window" (task dca4ebeb): the task in a window of its own (OpenWindow).
             OpenWindow = id => OpenWindow(id),
             ShowStats = ShowStats,
@@ -911,6 +913,44 @@ public sealed partial class TasksBoard : IDisposable
         Refresh();
     }
 
+    /// <summary>
+    /// The Inbox's "Open in windows" checkbox in the Filter sheet (task 2d8215a1): ticked, a task opened while the Inbox is
+    /// the view opens in a window of its own (OpenTask, and TasksWindow.OpenInboxPage for a line's click); unticked, as a
+    /// page inside the panel. Saved at once and kept across opens and restarts (AppState.TasksPanel.TasksInWindows). A
+    /// page already open in the panel when it is ticked stays until it is left: the box changes how the next task opens.
+    /// </summary>
+    public void OpenTasksInWindows(bool on)
+    {
+        // A no-op write when it is already so (SaveTasksPanel compares); the redraw below then still runs, harmlessly.
+        _ = manager.SaveTasksPanel(PanelState with { TasksInWindows = on });
+        Refresh();
+    }
+
+    // Whether a task opened now goes to a window of its own (task 2d8215a1): the box is ticked and the Inbox is the
+    // panel's chosen view. Chosen, not shown: Stats drawn over the Inbox still counts, since a Stats line is one of the
+    // ways a task is opened. With List or Matrix chosen the box is not drawn, so it does not act either.
+    bool OpensTasksInWindows => PanelState.Inbox && PanelState.TasksInWindows;
+
+    /// <summary>
+    /// A task opened from outside the panel's list (task 2d8215a1): the bar's single click on a task line, the "Claude
+    /// started" notice, a Stats line and "Open parent". With the Inbox's "Open in windows" ticked, the task opens in a
+    /// window of its own (OpenWindow) and is picked in the panel, which is otherwise left as it is, not opened or brought
+    /// forward. Otherwise the panel comes forward on it, as it always did (ShowTask). "Show in the tasks panel" on a task
+    /// window keeps calling ShowTask itself, since that one asks for the panel by name.
+    /// </summary>
+    public void OpenTask(Guid id)
+    {
+        if (!OpensTasksInWindows)
+        {
+            ShowTask(id);
+            return;
+        }
+        // Picked, so its line is the lit one when the panel is looked at; the selection's Changed pulse repaints it.
+        selection.Select(id);
+        // OpenWindow says an unknown task on the problem line itself.
+        _ = OpenWindow(id);
+    }
+
     // The switch's state and its saved copy move together, so whatever turns it off (the switch, a task it hides being
     // shown) is what the next open starts with. A no-op write when nothing changes (SaveTasksPanel compares). The old
     // chip's flag is cleared on the way, so it cannot turn the switch back on at the next open (AppState.ClaudeSwitch).
@@ -1024,6 +1064,13 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     public void OpenFromStats(Guid id)
     {
+        // With the Inbox's "Open in windows" ticked (task 2d8215a1) the task opens in its own window and Stats stays on
+        // show, so the next line can be opened from the same place.
+        if (OpensTasksInWindows)
+        {
+            OpenTask(id);
+            return;
+        }
         statsShown = false;
         ShowTask(id);
     }
@@ -1032,9 +1079,10 @@ public sealed partial class TasksBoard : IDisposable
     /// A subtask's way to its parent (task 54b39c4c; Petre: "subtask should show its parent and have a way to open the
     /// parent easily"): the "Subtask of" link at the top of a subtask's open thread, and "Open parent" in the line's menu
     /// here and on the bar. The parent is shown the way a Stats line's task is (ShowTask): picked, scrolled
-    /// to, its thread open, and let through any filter that would hide it, since Petre asked for that very task.
+    /// to, its thread open, and let through any filter that would hide it, since Petre asked for that very task. With the
+    /// Inbox's "Open in windows" ticked (task 2d8215a1) the parent opens in its own window instead (OpenTask).
     /// </summary>
-    public void OpenParent(Guid parentId) => ShowTask(parentId);
+    public void OpenParent(Guid parentId) => OpenTask(parentId);
 
     // A LINK IN A TASK'S TEXT (task 26f15d70, Petre: "when opening links from the tasks, they should be opened in the
     // task's workspace"). The panel shows the tasks of every workspace, so a link on a Services task clicked while Petre
@@ -2430,6 +2478,13 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     /// </summary>
     public bool GroupsByWorkspace { get; init; } = true;
 
+    /// <summary>
+    /// Whether the Inbox's "Open in windows" checkbox is ticked (task 2d8215a1): a line's click or Enter opens the task in
+    /// a window of its own instead of as a page in the panel. Set by the Inbox's half of the board (TasksBoard.WithInbox),
+    /// so it is false wherever the Inbox is not drawn, and a click there does what it always did.
+    /// </summary>
+    public bool OpensTasksInWindows { get; init; }
+
     /// <summary>The manager's open question (task 61e4d143), drawn as the violet line above the list; null for none.</summary>
     public ManagerAsk? ManagerAsks { get; init; }
     /// <summary>
@@ -2618,6 +2673,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The Inbox's "By workspace" checkbox (task 522f234d): true groups each section by workspace under "Everywhere", false keeps the List's order. None, no checkbox.</summary>
     public Action<bool>? GroupByWorkspace { get; init; }
+
+    /// <summary>The Inbox's "Open in windows" checkbox (task 2d8215a1): true opens tasks in windows of their own, false as pages in the panel. None, no checkbox.</summary>
+    public Action<bool>? OpenTasksInWindows { get; init; }
 
     /// <summary>
     /// "Open in window" (task dca4ebeb): the task in a window of its own (TasksBoard.OpenWindow). None, the item and the

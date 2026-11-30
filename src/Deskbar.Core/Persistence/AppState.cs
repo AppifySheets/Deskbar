@@ -970,6 +970,13 @@ public sealed record TasksPanelState(bool Open, double Width)
     // grouping 5fbb78ea shipped.
     public bool UngroupWorkspaces { get; init; }
 
+    // Whether the Inbox's "Open in windows" checkbox is ticked (task 2d8215a1, Petre: "open tasks separately from the
+    // inbox, not inside it; as an option, unchecked by default"): a task opened while the Inbox is the panel's view (its
+    // line clicked or Entered, a bar line clicked, the "Claude started" notice, a Stats line, "Open parent") opens in a
+    // window of its own (TasksBoard.OpenWindow) instead of as a page inside the panel. Kept across opens and restarts like
+    // the other checkboxes of the Filter sheet. An init property, so an older file loads as false: today's page.
+    public bool TasksInWindows { get; init; }
+
     // Whether the "Claude working" chip is on (task 93fa0b9b, 2026-11-25, Petre: "just like with current workspace"):
     // kept across opens and restarts for the same reason. An init property, so an older file loads as false. Only READ
     // since the three-way switch replaced the chip (task 10b49554): a file written before it, with the chip on, opens on

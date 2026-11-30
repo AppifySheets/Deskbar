@@ -578,8 +578,10 @@ public partial class App : Application
                 ClickTrace.Write($"claude started notice: {id} is no longer on the board, nothing to open");
                 return;
             }
-            tasksBoard?.ShowTask(id);
-            ClickTrace.Write($"claude started notice: opened {id} in the tasks panel");
+            // OpenTask, not ShowTask (task 2d8215a1): with the Inbox's "Open in windows" ticked the task opens in a window
+            // of its own, as a click on its bar line does; otherwise the panel comes forward on it, as above.
+            tasksBoard?.OpenTask(id);
+            ClickTrace.Write($"claude started notice: opened {id}");
         };
         notice.Closed += (_, _) =>
         {
@@ -2749,7 +2751,8 @@ public partial class App : Application
                 // ...and whether the panel is shown, for that line's "on" look: the relay the panel feeds once it exists.
                 TasksPanelShown = tasksPanelShown,
                 // A line's single click (Ruling 54): the panel on that task, picked and expanded. A double-click goes.
-                OpenTaskInWindow = id => tasksBoard?.ShowTask(id),
+                // With the Inbox's "Open in windows" ticked (task 2d8215a1), the task's own window instead (OpenTask).
+                OpenTaskInWindow = id => tasksBoard?.OpenTask(id),
                 // A line menu's "Open in window" (task dca4ebeb): the task in a window of its own (TasksBoard.OpenWindow).
                 // Read through the field: the board is built later, with quick find.
                 OpenTaskWindow = id => tasksBoard?.OpenWindow(id),
