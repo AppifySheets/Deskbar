@@ -988,9 +988,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// A handed-back task's session works on it again: it is Claude's again and the mark goes. Only a task that carries
     /// the mark and is still Petre's moves, so one he assigned to himself stays his; anything else returns this same board.
     /// </summary>
-    public TaskBoard TakeBack(Guid id, DateTimeOffset now) =>
+    // touch: false (task 5c939199) leaves UpdatedAt as it was, for a task taken back to wait its turn in the keeper's queue,
+    // which is ordered by UpdatedAt (StalledTasks.Step).
+    public TaskBoard TakeBack(Guid id, DateTimeOffset now, bool touch = true) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { HandedBack.HasValue: true } task && task.Assignee.IsMe
-            ? Replaced(task with { Assignee = Assignee.Claude, HandedBack = Maybe<DateTimeOffset>.None, UpdatedAt = now })
+            ? Replaced(task with { Assignee = Assignee.Claude, HandedBack = Maybe<DateTimeOffset>.None, UpdatedAt = touch ? now : task.UpdatedAt })
             : this;
 
     // --- snoozing (task 6da8d7eb; TaskItem.SnoozedUntil, TaskSnooze.cs) -----------------------------------------------

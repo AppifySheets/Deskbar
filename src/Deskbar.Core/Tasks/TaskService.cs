@@ -917,8 +917,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </param>
     /// <param name="holdAsks">The cap on running task sessions is reached: no stalled ask, no hand-back and no deploy check this poll (StalledTasks.Step, DeployWaits.Step).</param>
     /// <param name="handBackAtCap">The usage pace holds the slots: at the cap a quiet task goes straight back to Petre instead (StalledTasks.Step).</param>
+    // turnHeld (task 5c939199): the sessions whose resume the keeper will make in turn, or that wait for the reserve's
+    // carry-on; a went-quiet task whose latest session is one of them goes back to Claude (StalledTasks.Step).
     public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false,
-        bool handBackAtCap = false)
+        bool handBackAtCap = false, IReadOnlySet<string>? turnHeld = null)
     {
         // A session just handed a Stop nudge through its inbox (task 8710ac09, RemoteControl.Nudge) is idle for a second or
         // two until its waiter wakes it. Counted busy for NudgeGrace, so a poll in that gap does not take it for a session
@@ -957,7 +959,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // The asks standing before this poll, so the trace can tell an unanswered ask from a hand-back at the cap.
         var askedBefore = nudged;
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, handBackAtCap);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, handBackAtCap, turnHeld);
         lastBusy = step.LastBusy;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long
@@ -973,7 +975,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
                 ? $"tasks: handed back {Line(step.Board, id)}, quiet with no free slot under the usage pace to ask its session"
                 : $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
             .Concat(step.TakenBack.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session works on it again"))
-            // Task 5c939199: a went-quiet task whose session the keeper resumes in turn waits under Claude, not with Petre.
+            // Task 5c939199: a went-quiet task whose session the keeper resumes in turn waits with Claude, not with Petre.
             .Concat(step.WaitsItsTurn.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session waits its turn to resume"))
             .ToList().ForEach(line => trace?.Invoke(line));
         CommitIfChanged(step.Board);

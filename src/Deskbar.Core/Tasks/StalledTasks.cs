@@ -27,8 +27,8 @@ namespace Deskbar.Core.Tasks;
 //   * asked, and nothing on the task has changed since (no status line, comment, ask or done; LastWord), no session
 //     working on it, and Answer has passed since the ask: handed back (TaskBoard.HandBack).
 //   * handed back, still Petre's, and working again: taken back (TaskBoard.TakeBack).
-//   * handed back, still Petre's, and its latest session held (limitHeld: the keeper owes it a resume, or it waits for
-//     the usage limit or the reserve): taken back too, to wait its turn (task 5c939199, below).
+//   * handed back, still Petre's, and its latest session waiting its turn (turnHeld: the keeper itself will resume it,
+//     or it waits for the reserve's carry-on): taken back too, UpdatedAt unchanged, to wait its turn (task 5c939199).
 // Everything else is left alone, and a step that changes nothing returns the SAME board, so the caller saves nothing.
 //
 // ASK THE SESSION BEFORE HANDING BACK (task 8710ac09). Petre, 2026-11-26: "i think what it should do is notify the session
@@ -50,10 +50,14 @@ namespace Deskbar.Core.Tasks;
 // when it's the turn of that session", "so that not all tasks have sessions attached". The keeper already resumes a
 // handed-back task's session in its turn (SessionKeeper.Plan does not look at the assignee), and the rule above takes the
 // task back once that session works. What was wrong is where the task waited meanwhile: with Petre, under Went quiet, as
-// if he had to do something. So a handed-back task whose latest session is held (limitHeld, which the app fills with the
-// sessions the keeper owes a resume as well as those waiting for the usage limit or the reserve) is taken back at once:
-// it is Claude's, it sits under Claude's "Waiting for a slot", and the keeper resumes it in turn. Only the turn decides,
-// so no session is resumed sooner than before. If it goes quiet again after its resume, it is asked as any task is.
+// if he had to do something. So a handed-back task whose latest session waits its turn (turnHeld: the keeper's own
+// queue or the resume it has in flight, the keeper's restart after a usage limit, or the reserve's carry-on) is taken
+// back at once: it is Claude's, it waits in the Claude tab ("Waiting for a slot" while Deskbar's own "Waits to resume"
+// line stands, else Idle), and the keeper resumes it in turn. Its UpdatedAt stays, so its place in the keeper's queue
+// stays too, and no session is resumed sooner than before. turnHeld is narrower than limitHeld on purpose (review of
+// the branch): a click's wake (Open Claude, Compact) is Petre opening the session, and the settle window after a restart
+// covers sessions that come back by themselves or that the keeper never steps, so neither takes a task away from him.
+// If it goes quiet again after its resume, it is asked as any task is.
 //
 // THIS IS A PURE FUNCTION: the clocks (LastBusy, Nudged, Heard) come in, "now" comes in, the next clocks go out.
 // TaskService keeps them in memory between polls; nothing about them is written to disk, because UpdatedAt already stands
@@ -96,7 +100,11 @@ public static class StalledTasks
     /// is dropped, and its quiet clock is held at now, so it gets a fresh StalledTasks.After once the limit lifts and the
     /// keeper has woken it. Measured on 2026-11-28: the ask went to limit-stopped sessions every 15 minutes all through
     /// the limit, each refused resume wrote two lines on the task, and those lines restarted the clock for the next ask.
-    /// Such a task already handed back to Petre is taken back to wait its turn (task 5c939199, StalledStep.WaitsItsTurn).
+    /// </param>
+    /// <param name="turnHeld">
+    /// The sessions whose resume the keeper itself will make in turn, or that wait for the reserve's carry-on (task
+    /// 5c939199, ClaudeSessions.KeeperOwedSessions with turnOnly). A handed-back task whose latest session is one of them
+    /// goes back to Claude to wait its turn (StalledStep.WaitsItsTurn). Held like limitHeld too.
     /// </param>
     /// <param name="holdAsks">
     /// The cap on running task sessions is reached (ClaudeSessions.AtCap; C3 of the limit-resume fix). No ask is sent and,
@@ -113,9 +121,13 @@ public static class StalledTasks
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
         ImmutableDictionary<Guid, DateTimeOffset>? nudged = null, IReadOnlyDictionary<Guid, DateTimeOffset>? heard = null,
-        IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false, bool handBackAtCap = false)
+        IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false, bool handBackAtCap = false,
+        IReadOnlySet<string>? turnHeld = null)
     {
-        var held = limitHeld ?? new HashSet<string>();
+        var turn = turnHeld ?? new HashSet<string>();
+        // A session waiting its turn (turnHeld, task 5c939199) is held too: the app's limitHeld always holds it already, and
+        // a caller passing turnHeld alone must not see the task it takes back asked in the next poll.
+        var held = (limitHeld ?? new HashSet<string>()).Union(turn).ToHashSet();
         // Quiet on purpose, so neither asked nor handed back: a task whose merge the repository watch follows, and one whose
         // deploy Deskbar checks itself with a live recipe (Deskbar task 30a1e404, DeployRecipe.cs): its session handed the
         // check over and stopped, and asking it whether it waits on the user would wake it for nothing. Read from the
@@ -173,17 +185,22 @@ public static class StalledTasks
             .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
         // A HANDED-BACK TASK WHOSE SESSION WAITS ITS TURN GOES BACK TO CLAUDE (task 5c939199, see the header). Its latest
-        // session is held (limitHeld: the keeper owes it a resume, or it waits for the usage limit or the reserve's
-        // carry-on), so it is not waiting on Petre: it is Claude's work that the keeper resumes when its turn comes, and it
-        // shows under "Waiting for a slot" instead of "Went quiet". Not one taken back above already (working again).
+        // session is in turnHeld (the keeper itself has its resume queued or in flight, or will restart it once a usage
+        // limit is behind it, or it waits for the reserve's carry-on), so it is not waiting on Petre: it is Claude's work
+        // that the keeper resumes when its turn comes, and it shows in the Claude tab instead of under "Went quiet". Not one
+        // taken back above already (working again).
         var waitsItsTurn = watched
-            .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && waitingForLimit.Contains(t.Id) && !settled.Contains(t.Id))
+            .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && t.Sessions.Count > 0
+                && turn.Contains(t.Sessions.MaxBy(s => s.Joined)!.Id) && !settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
         // The asks after this poll: those still waiting, less the tasks handed back now, plus the asks made now.
         var nextNudged = standing.RemoveRange(handBack).SetItems(nudge.Select(id => KeyValuePair.Create(id, now)));
 
-        var next = takeBack.Concat(waitsItsTurn)
-            .Aggregate(handBack.Aggregate(board, (b, id) => b.HandBack(id, now)), (b, id) => b.TakeBack(id, now));
+        // A task waiting its turn keeps its UpdatedAt (TakeBack's touch: false): the keeper's queue is ordered by it
+        // (SessionKeeper.QueueOrder), and a take-back must not move its resume ahead of the others (review of the branch).
+        var next = waitsItsTurn.Aggregate(
+            takeBack.Aggregate(handBack.Aggregate(board, (b, id) => b.HandBack(id, now)), (b, id) => b.TakeBack(id, now)),
+            (b, id) => b.TakeBack(id, now, touch: false));
         return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged) { WaitsItsTurn = waitsItsTurn };
     }
 }

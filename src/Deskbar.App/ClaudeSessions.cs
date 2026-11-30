@@ -1587,8 +1587,11 @@ public sealed partial class ClaudeSessions : IDisposable
             // A4 of the limit-resume fix: a task whose latest session waits for the usage limit is not stalled, it waits.
             // Task a7604100: nor is one the keeper still owes a wake after the limit (KeeperOwedSessions).
             // Task 543e147b: nor is one stopped at the usage reserve, which waits for its carry-on.
-            // Task 5c939199: and a task of any of these three already handed back to the user goes back to Claude to wait its turn.
             LimitHeldSessions().Union(KeeperOwedSessions(listed)).Union(ReserveStoppedSessions()).ToHashSet(),
+            // Task 5c939199: a task already handed back to the user goes back to Claude to wait its turn only when the keeper
+            // itself will resume its session (its own queue or limit case, not a click or the settle window), or it waits
+            // for the reserve's carry-on.
+            turnHeld: KeeperOwedSessions(listed, turnOnly: true).Union(ReserveStoppedSessions()).ToHashSet(),
             // C3: at the cap no stalled ask is sent, since its session could not get a slot to answer. Under the usage pace
             // that can last hours, so a quiet task goes straight back to Petre instead (usage pacing step 3, section 4).
             holdAsks: AtCap(),
@@ -1868,7 +1871,14 @@ public sealed partial class ClaudeSessions : IDisposable
     //   * or its resume is waiting in the queue, being issued, or was answered within SessionKeeper.Grace.
     // A held task's quiet clock is held at now (StalledTasks.Step), so the woken session gets a full StalledTasks.After
     // from its resume before anyone asks it anything.
-    IReadOnlySet<string> KeeperOwedSessions(IReadOnlyList<ClaudeAgent> listed)
+    // turnOnly (task 5c939199): only the sessions whose resume the KEEPER itself will make in turn, for the take-back of a
+    // went-quiet task (StalledTasks.Step's turnHeld): the keeper's own queue and the resume it has in flight, and the
+    // limit case it acts on once the reset is behind it. Not a click's wake (wakingNow, and the answered grace it leaves:
+    // Open Claude, Compact), which is Petre opening the session, not its turn; and not KeeperStillSettling, a window in
+    // which a session may come back by itself and which the keeper may never step at all (a /clear'd latest session, a
+    // session another task claims first). Those still hold the ask and the hand-back as before, they only do not take a
+    // task away from Petre (review of the branch).
+    IReadOnlySet<string> KeeperOwedSessions(IReadOnlyList<ClaudeAgent> listed, bool turnOnly = false)
     {
         var resuming = manager.State.ClaudeResumeInEffect;
         var listedIds = listed.Select(agent => agent.SessionId).ToHashSet();
@@ -1897,9 +1907,9 @@ public sealed partial class ClaudeSessions : IDisposable
             .Where(task => task.IsClaudes && task.IsOpen)
             .Select(task => (Task: task, Latest: LatestSession(task)))
             .Where(pair => pair.Latest.HasValue)
-            .Where(pair => Queued(pair.Latest.Value.Id) || AnsweredWithinGrace(pair.Latest.Value.Id)
+            .Where(pair => (turnOnly ? KeeperQueued(pair.Latest.Value.Id) : Queued(pair.Latest.Value.Id) || AnsweredWithinGrace(pair.Latest.Value.Id))
                 || (resuming && KeeperWillWake(pair.Task, pair.Latest.Value) && LimitError(pair.Latest.Value).HasValue)
-                || (resuming && KeeperStillSettling(pair.Task, pair.Latest.Value)))
+                || (!turnOnly && resuming && KeeperStillSettling(pair.Task, pair.Latest.Value)))
             .Select(pair => pair.Latest.Value.Id)
             .ToHashSet();
     }
@@ -2953,6 +2963,11 @@ public sealed partial class ClaudeSessions : IDisposable
     // Waiting in the queue, or being resumed right now.
     bool Queued(string sessionId) =>
         queue.Any(r => r.Session.Id == sessionId) || inFlight.Map(id => id == sessionId).GetValueOrDefault(false) || wakingNow.Contains(sessionId);
+
+    // In the keeper's own queue, or the keeper's resume in flight (Drain sets inFlight for its own resumes only), so not a
+    // click's wake (wakingNow). Task 5c939199: what the take-back of a went-quiet task counts as its turn coming.
+    bool KeeperQueued(string sessionId) =>
+        queue.Any(r => r.Session.Id == sessionId) || inFlight.Map(id => id == sessionId).GetValueOrDefault(false);
 
     bool AnsweredWithinGrace(string sessionId) =>
         answered.TryGetValue(sessionId, out var at) && at + SessionKeeper.Grace > scheduler.Now;
