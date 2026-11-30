@@ -2486,7 +2486,8 @@ public partial class TasksWindow : Window
         // The comments as a chat (task 39bc9c4d, ChatThread): bubbles on two sides, Deskbar's lines as events, a day line
         // above each day's first comment. It replaced the hairline between comments (task aa42794f).
         ChatStreamFor(row, shown, earlier > 0 && !open).ToList().ForEach(comment => panel.Children.Add(comment));
-        var box = CommentBox(row.Id);
+        // The task's Stop goes inside the box, beside send (task e58a63c4), while there is a turn to stop.
+        var box = CommentBox(row.Id, StopsClaude(row) ? StopInBox(row.Id) : null);
         // On a task's page the box is kept aside for DrawInboxPage to dock (TasksWindow.DockedBox.cs); elsewhere it stays in the thread.
         var docked = KeepBoxForDock(box, row.Id);
         authors[row.Id] = shown.Select(c => c.Author).ToArray();
@@ -2574,11 +2575,8 @@ public partial class TasksWindow : Window
         // the one session line keeps leaving its own Open off: the same click is a button away at the bottom.
         if (!BoxDocks(row.Id) && ClaudeAction(row) is { } claude)
             buttons.Add(Make(claude.Icon, claude.Words, claude.Press, claude.Tip));
-        // The Stop button (task e58a63c4), while Claude is working on the task in the background: its turn ends and the
-        // session waits, idle, for the next comment. Here on a page too, where the Claude button has moved to the box.
-        // On a task's own page it stands beside the docked Claude button instead (task 36df8809, DockBottom), as Reevaluate does.
-        if (StopsClaude(row) && !BoxDocks(row.Id))
-            buttons.Add(Make("stop", StopClaudeText, () => Actions?.StopClaude?.Invoke(row.Id), StopClaudeTip, tipSaysIt: true));
+        // No Stop here (task e58a63c4): the thread's comment box carries it beside send (CommentBox, StopInBox), on a
+        // page and in the List alike, so it is never drawn twice in one thread.
         // Reevaluate (task 3dd07539), right after the Claude button, its neighbour: the task's session checks where the
         // task stands and fixes it. Only beside Open Claude, where there is a session to reach (an expired one could not
         // take the request). The line has it as an icon beside Open Claude, so FollowLine hides this one as it hides Open
@@ -3085,7 +3083,9 @@ public partial class TasksWindow : Window
     // tooltip ("Post the comment (Enter)") are all the box says about itself.
     internal const string CommentPlaceholder = "Add a comment…";
 
-    UIElement CommentBox(Guid id)
+    // `stop`: the task's Stop (StopInBox), put in the box just left of send while Claude works on the task in the background;
+    // none otherwise, and never in the manager's box.
+    UIElement CommentBox(Guid id, Button? stop = null)
     {
         var box = new TextBox
         {
@@ -3156,12 +3156,24 @@ public partial class TasksWindow : Window
         post.ToolTip = toManager ? "Send to the manager (Enter)" : "Post the comment (Enter)";
         post.VerticalAlignment = VerticalAlignment.Bottom;
         post.Margin = new Thickness(6, 0, 0, 0);
-        Grid.SetColumn(post, 1);
+        Grid.SetColumn(post, 2);
         box.VerticalAlignment = VerticalAlignment.Center;
         placeholder.VerticalAlignment = VerticalAlignment.Center;
         var inside = new Grid { Children = { box, placeholder, post } };
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // STOP SITS RIGHT BEFORE SEND (task e58a63c4; the owner: "it should sit next to the send, on the right"), as a chat
+        // app puts its stop where its send is. Its own column, so the box keeps its width when it comes and goes, and at
+        // the bottom as send is, so the two stay on the box's last line as it grows. The column is there with no Stop too,
+        // and then takes no room.
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (stop is not null)
+        {
+            stop.VerticalAlignment = VerticalAlignment.Bottom;
+            stop.Margin = new Thickness(6, 0, 0, 0);
+            Grid.SetColumn(stop, 1);
+            inside.Children.Add(stop);
+        }
         return new StackPanel
         {
             Margin = new Thickness(0, 4, 0, 0),
@@ -3181,6 +3193,34 @@ public partial class TasksWindow : Window
             },
         };
     }
+
+    // The Stop beside send (task e58a63c4): a white square on a round grey disc, send's size, the stop face chat apps use. Grey
+    // and not send's blue, so the two never read as one button; filled, so it is not taken for a tick box (the owner's
+    // screenshot of the menu's hollow Stop square). Its name and tooltip are the line's and the menu's Stop.
+    Button StopInBox(Guid id)
+    {
+        var stop = Flat(new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(11),
+            Background = StopDiscFill,
+            Child = new Border
+            {
+                Width = 8,
+                Height = 8,
+                CornerRadius = new CornerRadius(1.5),
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        }, StopClaudeText, () => Actions?.StopClaude?.Invoke(id), new Thickness(0), ignoredWhen: ClickIgnored);
+        stop.Background = Brushes.Transparent;
+        stop.ToolTip = StopClaudeTip;
+        return stop;
+    }
+
+    static readonly Brush StopDiscFill = Frozen(0xFF, 0x4A, 0x4D, 0x55);
 
     // The send button's face: an up arrow on a round blue disc, 22 DIP across.
     static UIElement SendArrow() => new Border
