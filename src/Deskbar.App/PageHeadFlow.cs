@@ -20,8 +20,8 @@ namespace Deskbar.App;
 /// tile and the strip is the title's first line. A title that fits it (or one that cannot start there at all) stays in
 /// that column, centred on the row's height, as it always was. A longer one is laid out from <see cref="TextLeft"/>
 /// (under the tile, on the state row's edge) across the full width: its first line, after a spacer, beside the buttons,
-/// the rest under them. The strip is the last child, so it is drawn over the title's box and its buttons take the clicks;
-/// the title's first line ends before the strip, so no text is under a button.
+/// the rest under them. The title is the first child, so the tile and the strip are drawn over the title's box and keep
+/// their clicks; the title's first line ends before the strip, so no text is under a button.
 /// </para>
 /// <para>
 /// The title may be something other than a <see cref="PageTitleBlock"/>: while the title is being edited it is the
@@ -46,9 +46,11 @@ internal sealed class PageHeadFlow : Panel
         this.lead = lead;
         this.strip = strip;
         this.title = title;
-        lead.ToList().ForEach(part => Children.Add(part));
+        // The title first, under everything else: a flowing title's box starts at TextLeft, over most of the tile, and a
+        // TextBlock takes the mouse anywhere in its box, so on top it would take the tile's recheck click and tooltip (the
+        // review of this change). The lead and then the strip are drawn over it and keep their clicks.
         Children.Add(title);
-        // Last, so it is on top of the title's box (see the remarks).
+        lead.ToList().ForEach(part => Children.Add(part));
         if (strip is not null) Children.Add(strip);
     }
 

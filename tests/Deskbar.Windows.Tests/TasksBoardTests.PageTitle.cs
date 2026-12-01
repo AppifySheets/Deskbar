@@ -32,6 +32,10 @@ public partial class TasksBoardTests
     static PageTitleBlock PageTitleOf(Board t) =>
         Inside(t.Window.InboxPageContent!).OfType<PageTitleBlock>().Single();
 
+    // Whether `what` is `ancestor` or inside it in the visual tree.
+    static bool IsWithin(DependencyObject what, DependencyObject ancestor) =>
+        what == ancestor || (VisualTreeHelper.GetParent(what) is { } parent && IsWithin(parent, ancestor));
+
     static void PressTitle(PageTitleBlock title) =>
         title.Block.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
             { RoutedEvent = UIElement.MouseLeftButtonDownEvent, Source = title.Block });
@@ -189,6 +193,13 @@ public partial class TasksBoardTests
         Assert.True(blockLeft + firstLineEnd <= stripLeft);
         // The first line starts after the tile, where the title started before.
         Assert.True(blockLeft + spacer >= TasksWindow.PageStateLeft + 28);
+        // The title's box reaches over the tile, but the tile is drawn above it: a press on the tile's middle reaches the
+        // tile (its recheck button and tooltip), not the title's fold (the review of this change).
+        var tile = Inside(head).OfType<Border>().Single(b => Equals(b.Tag, TasksWindow.InboxMarkTag));
+        var hit = VisualTreeHelper.HitTest(head, tile.TranslatePoint(new Point(tile.ActualWidth / 2, tile.ActualHeight / 2), head))?.VisualHit;
+        Assert.NotNull(hit);
+        Assert.False(IsWithin(hit!, block));
+        Assert.True(IsWithin(hit!, tile));
 
         PressTitle(title);
         t.Window.UpdateLayout();
