@@ -1246,8 +1246,9 @@ public partial class App : Application
     // in front therefore shows its window here for the moment the shell takes to place it, then goes over there.
     //
     // `raise` false is TasksBoard.PutTaskWindowBack (Deskbar task de17bc89, a window reopened at start where it was left):
-    // only the move, with no switch, no activation and no raise either, so the windows coming back at a start neither
-    // take the keyboard nor cover the window Petre is working in. Only with `activate` false.
+    // only the move, with no switch, no activation and none of the quiet open's raises, so the windows coming back at a
+    // start do not take the keyboard. (One shown on the desktop in front still lands on top there, as any new window
+    // does.) Only with `activate` false.
     void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace) => BringTaskWindowHere(hwnd, workspace, activate: true);
 
     void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate, int triesLeft = TaskWindowPlaceTries,
@@ -1324,7 +1325,7 @@ public partial class App : Application
                 ClickTrace.Write($"task window 0x{hwnd:X}: switched to its task's workspace: {(switched.IsSuccess ? "ok" : switched.Error)}");
             }
         }
-        // A window put back at start stays as it opened: minimized if it was, under whatever is on top (see `raise`).
+        // A window put back at start stays as it opened, minimized if it was, and is not raised again (see `raise`).
         if (!activate && !raise) return;
         if (!activate)
         {
@@ -3533,7 +3534,7 @@ public partial class App : Application
                 // window lands on top on its task's workspace while the keyboard stays in the box.
                 ShowTaskWindowHere = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false),
                 // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
-                // no switch, activation or raise, so a start takes nothing from where Petre is working.
+                // no switch or activation, so a start does not take the keyboard from where Petre is working.
                 PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
                 // The workspace a task window sits on, saved with it so a start puts it back there (task de17bc89).
                 WorkspaceOfWindow = hwnd => manager is { } m ? m.WorkspaceOf(new WindowHandle(hwnd)).Map(w => w.Id) : Maybe<Guid>.None,

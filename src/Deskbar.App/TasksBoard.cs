@@ -246,8 +246,9 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>
     /// Puts a task window reopened at start back on the workspace it was left on (Deskbar task de17bc89, RestoreWindows):
     /// the App moves it onto that workspace's desktop once the shell has placed it, and does nothing else: no switch, no
-    /// activation and no raise, since a start must not take the keyboard or cover the window Petre is working in. A
-    /// workspace with no live desktop sends it to the desktop in front. None (the tests): it stays where it opened.
+    /// activation and no extra raise, since a start must not take the keyboard. (A window first shown without activation
+    /// still lands on top of the desktop in front, as any new window does; only the quiet open's second raise is left
+    /// out.) A workspace with no live desktop sends it to the desktop in front. None (the tests): it stays where it opened.
     /// </summary>
     internal Action<nint, Maybe<Guid>>? PutTaskWindowBack { get; init; }
 
@@ -962,6 +963,8 @@ public sealed partial class TasksBoard : IDisposable
                 beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null,
                 minimized: restore?.Minimized ?? false);
             RememberOpenWindows();
+            // And once more when the App has put it on its workspace (see RememberAfterPlacing).
+            _ = undoTimer(RememberAfterPlacing, RememberOpenWindows);
         }
         if (restore is not null)
         {
@@ -991,7 +994,7 @@ public sealed partial class TasksBoard : IDisposable
     // and written whole by Shutdown just before they close with the app, which is the only moment a window moved to
     // another desktop with Win+Tab or a drag on the bar is noticed (nothing tells the board of that move). A crash keeps
     // the list as it was at the last open, move or close. A start reopens each one quietly: at its place, on its
-    // workspace, without a switch, the keyboard or a raise (OpenWindow with `restore`). Two things cannot come back as
+    // workspace, without a switch or the keyboard (OpenWindow with `restore`). Two things cannot come back as
     // they were. A maximized window reopens at its normal size, since Windows cannot maximize a window without
     // activating it (TaskDetailWindow.OnSourceInitialized), and that would take the keyboard, or take Petre to its
     // desktop. And one on an unnamed desktop goes to its task's workspace, since only workspaces are saved.
@@ -1014,8 +1017,9 @@ public sealed partial class TasksBoard : IDisposable
         {
             restoring = false;
         }
-        // The list as it was, less the windows whose task is gone.
-        _ = manager.SaveOpenTaskWindows(reopened);
+        // The list as it was, less the windows whose task is gone. Not when the board holds no task at all: that is a
+        // tasks.json that could not be read (the App only traces it), and saving would forget every window for good.
+        if (tasks.Board.Tasks.Count > 0) _ = manager.SaveOpenTaskWindows(reopened);
     }
 
     // Set while RestoreWindows reopens the windows (see there).
@@ -1025,21 +1029,57 @@ public sealed partial class TasksBoard : IDisposable
     // (the windows then close with it and must stay listed) or reopening them (RestoreWindows). Each window's place is read from the window; its workspace
     // from the desktop it is on, else the one saved for it before, since a window just opened or reopened is on no
     // desktop for a moment. A window with no place yet keeps its saved entry too.
+    //
+    // RE-ENTRANCY (review of task de17bc89). WorkspaceOfWindow asks the virtual-desktop service, a COM call that pumps
+    // messages on this thread, so an open, a close or Shutdown can run in the middle of a pass. The windows are
+    // therefore copied out before the first question, a window that closed meanwhile is left out at the end, a pass
+    // that finds the app shutting down or reopening by then saves nothing (Shutdown's own snapshot stands), and a pass
+    // asked for while one runs makes the running one go round again rather than racing it.
     void RememberOpenWindows()
     {
         if (shutDown || restoring) return;
-        var before = manager.State.OpenTaskWindows;
-        var open = taskWindows.Select(pair =>
+        if (remembering)
         {
-            var was = before.FirstOrDefault(w => w.Task == pair.Key);
-            var workspace = (WorkspaceOfWindow?.Invoke(pair.Value.EnsureHandle()) ?? Maybe<Guid>.None)
-                .Map(id => (Guid?)id).GetValueOrDefault(was?.Workspace);
-            return pair.Value.Place() is { } now
-                ? new OpenTaskWindow(pair.Key, now.Place, workspace, now.Minimized)
-                : was is null ? null : was with { Workspace = workspace };
-        }).OfType<OpenTaskWindow>().ToList();
-        _ = manager.SaveOpenTaskWindows(open);
+            rememberAgain = true;
+            return;
+        }
+        remembering = true;
+        try
+        {
+            do
+            {
+                rememberAgain = false;
+                var before = manager.State.OpenTaskWindows;
+                var open = taskWindows.ToList().Select(pair =>
+                {
+                    var was = before.FirstOrDefault(w => w.Task == pair.Key);
+                    var workspace = (WorkspaceOfWindow?.Invoke(pair.Value.EnsureHandle()) ?? Maybe<Guid>.None)
+                        .Map(id => (Guid?)id).GetValueOrDefault(was?.Workspace);
+                    return pair.Value.Place() is { } now
+                        ? new OpenTaskWindow(pair.Key, now.Place, workspace, now.Minimized)
+                        : was is null ? null : was with { Workspace = workspace };
+                }).OfType<OpenTaskWindow>().ToList();
+                if (shutDown || restoring) return;
+                _ = manager.SaveOpenTaskWindows(open.Where(w => taskWindows.ContainsKey(w.Task)).ToList());
+            }
+            while (rememberAgain && !shutDown && !restoring);
+        }
+        finally
+        {
+            remembering = false;
+        }
     }
+
+    // A pass of RememberOpenWindows is running, and another was asked for meanwhile (see RE-ENTRANCY above).
+    bool remembering;
+    bool rememberAgain;
+
+    // How long after an open the list is taken again: the App puts a new window on its workspace once the shell has
+    // placed it, retrying ArriveTries times ArriveRetry apart, so by then each window sits where it belongs and its
+    // workspace reads right. Without it a crash before the next move or close would keep the desktop it first showed on.
+    // A property, not a static field: ArriveRetry lives in another part of this class, and the order static fields of
+    // separate partial files are set in is not defined.
+    static TimeSpan RememberAfterPlacing => TimeSpan.FromTicks(ArriveRetry.Ticks * (ArriveTries + 2));
 
     /// <summary>Whether the task has a window open (for the tests and the bar's menu).</summary>
     internal bool HasWindow(Guid id) => taskWindows.ContainsKey(id);

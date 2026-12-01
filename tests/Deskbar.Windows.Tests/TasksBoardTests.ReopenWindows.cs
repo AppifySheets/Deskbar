@@ -54,6 +54,7 @@ public partial class TasksBoardTests
         Assert.True(t.Controller.OpenWindow(first).IsSuccess);
         Assert.True(t.Controller.OpenWindow(second).IsSuccess);
         var moved = t.Controller.WindowOf(second)!;
+        var leftBefore = t.Harness.Manager.State.OpenTaskWindows.Single(w => w.Task == second).Place.Left;
         moved.Left += 37;
         // A drag ends with WM_EXITSIZEMOVE, which is what saves (TaskDetailWindow.Hook); a minimize does too (StateChanged).
         moved.WindowState = WindowState.Minimized;
@@ -61,6 +62,8 @@ public partial class TasksBoardTests
         var listed = t.Harness.Manager.State.OpenTaskWindows.ToDictionary(w => w.Task);
         Assert.Equal(t.Controller.WindowOf(first)!.Place()!.Value.Place, listed[first].Place);
         Assert.Equal(moved.Place()!.Value.Place, listed[second].Place);
+        // The move itself was recorded, not only the window's place at some moment.
+        Assert.True(listed[second].Place.Left > leftBefore);
         Assert.NotEqual(listed[first].Place, listed[second].Place);
         Assert.False(listed[first].Minimized);
         Assert.True(listed[second].Minimized);
@@ -76,8 +79,10 @@ public partial class TasksBoardTests
         var first = t.Tasks.AddNote("Ship the release", t.Gepha).Value.Id;
         var second = t.Tasks.AddNote("Write the notes", t.Gepha).Value.Id;
         var gone = Guid.NewGuid();
-        var place = new TaskWindowState(120, 140, 820, 740, Maximized: false);
-        var other = new TaskWindowState(300, 200, 900, 800, Maximized: false);
+        // Both larger than the window's MinWidth and MinHeight (520 x 360 DIP) at any scale up to 175%, which Windows
+        // would otherwise enforce on the rectangle: 700 px came back 780 at 150%.
+        var place = new TaskWindowState(120, 140, 1120, 900, Maximized: false);
+        var other = new TaskWindowState(300, 200, 1300, 960, Maximized: false);
         Assert.True(t.Harness.Manager.SaveOpenTaskWindows(
         [
             new OpenTaskWindow(first, place, t.Gepha, Minimized: false),
