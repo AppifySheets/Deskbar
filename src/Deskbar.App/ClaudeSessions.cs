@@ -499,7 +499,8 @@ public sealed partial class ClaudeSessions : IDisposable
         takingMessage.TryGetValue(sessionId, out var held) && (held.InFlight > 0 || held.TailUntil > scheduler.Now);
 
     /// <summary>
-    /// Pulses when a session starts or stops taking a message, so the marks redraw (see takingMessage). Always from a
+    /// Pulses when a session starts or stops taking a message, so the marks redraw (see takingMessage), and when a task's
+    /// start goes in flight or ends (Starting, task ef2b68c9), so its window's Start button comes and goes. Always from a
     /// fresh turn of `scheduler`, never from inside ResumeWith (see Pulse).
     /// </summary>
     public IObservable<System.Reactive.Unit> TakingMessageChanged => takingMessageChanged.AsObservable();
@@ -597,6 +598,10 @@ public sealed partial class ClaudeSessions : IDisposable
         if (capped && pendingStarts.TryFirst(pending => pending.TaskId == task.Id) is { HasValue: true } already)
             return already.Value.Done.Task;
         var reason = !capped ? WakeReason.UserStart : task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart;
+        // ONE START IN FLIGHT PER TASK (task ef2b68c9, see `launching`): a start asked for while the task's last one is
+        // still going gets that one's session, here before the queue as much as in Launch, so a capped start cannot wait
+        // its turn and launch a second session once the first is found.
+        if (launching.TryGetValue(task.Id, out var going)) return AlreadyStarting(task.Id, going, reason);
         // A TASK HE HELD STARTS NOTHING OF DESKBAR'S (task baf83d68, review of PR 2): a capped start is a start nobody
         // clicked for (a recurring run, a subtask's session, the manager's or a session's plain `task start`), and the
         // hold says "not now" to all of them. Without this one launched at once on a free slot, or wrote "Waits to start"
@@ -614,13 +619,13 @@ public sealed partial class ClaudeSessions : IDisposable
             // Its "Waits to start" line goes in Launch, read from the board then rather than from this snapshot, which a
             // caller may have taken before the start was queued (a confirm dialog, a folder pick list).
             pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != task.Id));
-            var went = Launch(task, folder, model, reason).ToTask();
+            var went = Launch(task, folder, model, reason);
             went.ContinueWith(result => waiting.Value.Done.TrySetResult(result.IsCompletedSuccessfully
                 ? result.Result
                 : Result.Failure<string>("The start did not go.")), TaskContinuationOptions.ExecuteSynchronously);
             return went;
         }
-        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason).ToTask();
+        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason);
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason, scheduler.Now));
         tasks.SetStatusLine(task.Id, StartQueuedLine + HeldBecause("starts"))
@@ -639,7 +644,58 @@ public sealed partial class ClaudeSessions : IDisposable
     // task that already has its session. His own start (user-start) takes his hold back too: starting the task is what
     // the hold's line asks for. Capped starts never reach a held task (Start refuses them, and the pipe's plain
     // `task start` refuses before it gets here, RemoteControl.TaskStart).
-    IObservable<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model, WakeReason reason) =>
+    //
+    // ONE START IN FLIGHT PER TASK (Deskbar task ef2b68c9; Petre, a task page listing two sessions joined in the same
+    // minute: "why 2 sessions?"). Measured on 2026-12-01: the add box's play button started task f6ebbe9c in the
+    // background at 06:01:14 and opened the task's window (Offer, task 2d3ccb8d), which showed "No Claude session yet" and
+    // the "Start Claude on this" button, since `claude --bg` takes a few seconds to answer and the list longer to show the
+    // session. A click on that button at 06:01:17 found no running session to ask about (Offer's HasRunningSession reads the
+    // list) and launched a second session, with a terminal. So a start of a task whose start is still going (from here
+    // until Launched has found the session or given up) launches nothing: its caller gets the first start's result, the
+    // same session. A clicked start's caller then attaches its terminal to that session (ClaudeTaskActions.Start), which is
+    // what the click wanted. `Starting` tells the windows, so the button is not offered meanwhile (TaskRowView.Starting).
+    // Never faults: an error is a failed Result, as Launch's callers already took a faulted start.
+    Task<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model, WakeReason reason)
+    {
+        if (launching.TryGetValue(task.Id, out var going)) return AlreadyStarting(task.Id, going, reason);
+        // Registered BEFORE the launch is subscribed, so a launch that ends at once (in the tests, on an immediate
+        // scheduler) still finds its own entry to take out (LaunchEnded).
+        var done = new TaskCompletionSource<Result<string>>();
+        launching = launching.SetItem(task.Id, done.Task);
+        Pulse();
+        LaunchOnce(task, folder, model, reason).Subscribe(
+            result => LaunchEnded(task.Id, done, result),
+            error => LaunchEnded(task.Id, done, Result.Failure<string>(error.Message)));
+        return done.Task;
+    }
+
+    // A start asked for while the task's start is in flight (see Launch): told in the trace, answered by that start.
+    Task<Result<string>> AlreadyStarting(Guid taskId, Task<Result<string>> going, WakeReason reason)
+    {
+        trace?.Invoke($"claude sessions: task {taskId} is already starting a session, so this start ({reason}) gets that one");
+        return going;
+    }
+
+    // The start's own end (see Launch): it leaves `launching`, only if the entry is still its own, the windows hear it,
+    // then its callers do.
+    void LaunchEnded(Guid taskId, TaskCompletionSource<Result<string>> done, Result<string> result)
+    {
+        if (launching.TryGetValue(taskId, out var going) && going == done.Task) launching = launching.Remove(taskId);
+        Pulse();
+        done.TrySetResult(result);
+    }
+
+    /// <summary>
+    /// Whether a start of the task is in flight (see Launch): asked for, and its session not yet found or given up on.
+    /// The task's window leaves "Start Claude on this" out meanwhile (TaskRowView.Starting); the change pulses
+    /// TakingMessageChanged, so the windows redraw.
+    /// </summary>
+    public bool Starting(Guid taskId) => launching.ContainsKey(taskId);
+
+    // The starts in flight, by task (see Launch), each with the result its callers wait for. UI thread only.
+    ImmutableDictionary<Guid, Task<Result<string>>> launching = ImmutableDictionary<Guid, Task<Result<string>>>.Empty;
+
+    IObservable<Result<string>> LaunchOnce(TaskItem task, string folder, Maybe<string> model, WakeReason reason) =>
         Observable.Defer(() =>
             {
                 Current(task.Id).Tap(ClearStartLine);
@@ -775,7 +831,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 continue;
             }
             trace?.Invoke($"claude sessions: the waiting start of task {next.TaskId} goes, a slot is free");
-            Launch(task.Value, next.Folder, next.Model, next.Reason).Subscribe(result => next.Done.TrySetResult(result), error => next.Done.TrySetResult(Result.Failure<string>(error.Message)));
+            // Launch never faults (its errors are failed Results), so the result is all there is to pass on.
+            Launch(task.Value, next.Folder, next.Model, next.Reason)
+                .ContinueWith(went => next.Done.TrySetResult(went.Result), TaskContinuationOptions.ExecuteSynchronously);
         }
         if (!pendingStarts.IsEmpty)
             Hold("cap:starts", $"claude sessions: {pendingStarts.Count()} starts wait their turn, {Running()} task sessions are running, the cap is {Cap}");

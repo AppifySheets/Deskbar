@@ -2550,7 +2550,9 @@ public partial class App : Application
                 // A session Deskbar is taking a message to counts as working from the comment on (task 573d3323).
                 TakingMessage = claudeSessions.TakingMessage,
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
-                Confirm = question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
+                // A start in flight hides the task window's Start button until its session is found (task ef2b68c9).
+                Starting = claudeSessions.Starting,
+                Confirm =question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 PickFolder = PickClaudeFolder,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).
                 TrustFolder = folder => ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, folder),
@@ -3401,6 +3403,9 @@ public partial class App : Application
                 // Whether Open Claude on a task can open anything (task 6a57f59b): the line's Claude icon, its menu and its
                 // thread offer Start Claude on this instead when its session cannot come back (a removed worktree).
                 opensSession: task => claudeActions?.CanOpen(task) ?? true,
+                // A start in flight (task ef2b68c9): the task's window and line leave Start Claude on this out until its
+                // session is found, so a click in that gap cannot be taken for a second start.
+                starting: task => claudeActions?.Starting(task) ?? false,
                 // The Stop button (task e58a63c4): shown while a background session of the task is in a turn, and what it does.
                 stopsClaude: task => claudeActions?.CanStopTurn(task) ?? false,
                 stopClaude: task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),

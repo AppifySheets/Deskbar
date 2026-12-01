@@ -1461,12 +1461,14 @@ public class ClaudeSessionsTests
     {
         using var rig = new Rig();
         var note = rig.Tasks.AddNote("Fix the login page", Maybe<Guid>.None).Value;
+        // A second task: two starts of ONE task in flight together launch once since task ef2b68c9.
+        var other = rig.Tasks.AddNote("Fix the signup page", Maybe<Guid>.None).Value;
         rig.Cli.Start = (_, _) => Result.Failure<string>("not the point of this test");
         var sessions = rig.Begin();
         Assert.True(rig.Manager.SetClaudeTaskModel("sonnet").IsSuccess);
 
         sessions.Start(note, @"E:\repos\Work");
-        sessions.Start(note, @"E:\repos\Work", "fable");
+        sessions.Start(other, @"E:\repos\Work", "fable");
         rig.RunTo(Seconds(30));
 
         Assert.Equal(
@@ -2347,6 +2349,39 @@ public class ClaudeSessionsTests
         rig.RunTo(Seconds(70));
 
         Assert.Equal(1, starts);
+    }
+
+    // Task ef2b68c9 ("why 2 sessions?"): the add box's background start opened the task's window, and a click on its
+    // "Start Claude on this" three seconds later, while `claude --bg` had not been listed yet, launched a second session.
+    // A start of a task whose start is in flight now gets that start's session, a capped one as much as a click, and
+    // Starting says so until the session is found.
+    [Fact]
+    public async Task A_start_while_the_tasks_start_is_in_flight_gets_the_same_session()
+    {
+        using var rig = new Rig();
+        var note = rig.Tasks.AddNote("Start me once", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"e{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+        Assert.False(sessions.Starting(note.Id));
+
+        var background = sessions.Start(rig.Task(note.Id), @"E:\repos\Work", capped: false);
+        Assert.True(sessions.Starting(note.Id));
+        var clicked = sessions.Start(rig.Task(note.Id), @"E:\repos\Work", capped: false);
+        var queued = sessions.Start(rig.Task(note.Id), @"E:\repos\Work");
+        Assert.Same(background, clicked);
+        Assert.Same(background, queued);
+        rig.RunTo(Seconds(30));
+
+        Assert.True((await background).IsSuccess);
+        Assert.Equal(1, starts);
+        Assert.False(sessions.Starting(note.Id));
     }
 
     // Task baf83d68, review of PR 2: a task he held starts nothing of Deskbar's. A capped start (the manager's `task

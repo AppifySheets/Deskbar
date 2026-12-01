@@ -163,8 +163,9 @@ public sealed partial class ClaudeSessions
             // Its "Waits to start" line goes in Launch, which as his start (user-start) ends a hold too.
             pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != taskId));
             trace?.Invoke($"claude sessions: the waiting start of task {taskId} goes now, started anyway");
+            // Launch never faults (its errors are failed Results), so the result is all there is to pass on.
             Launch(task, waiting.Value.Folder, waiting.Value.Model, WakeReason.UserStart)
-                .Subscribe(result => waiting.Value.Done.TrySetResult(result), error => waiting.Value.Done.TrySetResult(Result.Failure<string>(error.Message)));
+                .ContinueWith(went => waiting.Value.Done.TrySetResult(went.Result), TaskContinuationOptions.ExecuteSynchronously);
             return Result.Success(StartedAnyway.WaitingStartWent);
         }
         // No session to bring back: the caller starts a new one, uncapped, and Launch ends the hold as it goes. Nothing is

@@ -721,6 +721,8 @@ public partial class TasksWindow : Window
                 $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.ClaudeWorking}|{r.Unfinished}|" +
                 // The ring or the disc and its tooltip line (task 8470d176): GitHub's answer changes nothing else on a line.
                 $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
+                // A start in flight hides the line's Start Claude on this (task ef2b68c9, StartsClaude).
+                $"{r.Starting}|" +
                 SubtasksSignature(r) + "|" +
                 string.Join('\u0004', r.Comments.Select(c => $"{c.Id}{c.Author}{c.When}{c.Markdown}{c.Settled}")))))),
             string.Join('\u0002', view.Groups.Select(g => $"{g.Header}:" + string.Join('\u0003', g.Rows.Select(ListRowSignature)))),
@@ -735,6 +737,8 @@ public partial class TasksWindow : Window
         // Which Claude button the line has (task 6a57f59b, OpensSession): it changes when the first agents list arrives or
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
+        // A start in flight (task ef2b68c9): the line's Start Claude on this goes until its session is found (StartsClaude).
+        $"{r.Starting}|" +
         // Whether the Stop button shows (task e58a63c4): it comes and goes with Claude's turn, nothing else on the line moving.
         $"{r.StopsClaude}|" +
         // Whether the menu offers Start anyway and Hold (task baf83d68): the menu reads the drawn row, so a line whose
@@ -2608,7 +2612,9 @@ public partial class TasksWindow : Window
         Actions is null ? null
         : OpensClaude(row) ? new ClaudeChoice("terminal", OpenClaudeText, () => Actions?.Go(row.Id),
             "Go to this task's Claude session, resuming it first if it has ended")
-        : Actions.StartClaude is { } start && row.Status != TaskStatus.Closed && !row.Closing
+        // Not while a start of the task is in flight (task ef2b68c9, TaskRowView.Starting): the play button opens the
+        // task's page before `claude --bg` answers, and a press there then only gets the same session.
+        : Actions.StartClaude is { } start && row.Status != TaskStatus.Closed && !row.Closing && !row.Starting
             ? new ClaudeChoice("play", StartClaudeText, () => start(row.Id),
                 "Start a background Claude session on this task, with the task as its first message")
         : null;

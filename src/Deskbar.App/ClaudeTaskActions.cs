@@ -1139,6 +1139,14 @@ public sealed class ClaudeTaskActions : IDisposable
     public bool TakingMessage(TaskItem task) => Latest.HasValue && task.Sessions.Any(s => seams.TakingMessage(s.Id));
 
     /// <summary>
+    /// Whether a start of the task is in flight (task ef2b68c9, ClaudeSessions.Starting): asked for, its session not yet
+    /// found. The task's window shows "Claude is starting" in place of "Start Claude on this" meanwhile, since a second
+    /// click there would only get the same session (ClaudeSessions.Launch). Pulses Changed when it flips, through
+    /// TakingMessageChanged.
+    /// </summary>
+    public bool Starting(TaskItem task) => seams.Starting(task.Id);
+
+    /// <summary>
     /// Whether there is a list to tell working from idle by (task 10b49554): none before the first read, while the feature
     /// is off, or while `claude` cannot be read. The tasks panel then keeps the Claude working block whole rather than
     /// showing every task idle, since nothing says they are.
@@ -1223,7 +1231,15 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<string, bool> TakingMessage { get; init; } = _ => false;
 
-    /// <summary>Pulses when TakingMessage changes (ClaudeSessions.TakingMessageChanged). Silent by default.</summary>
+    /// <summary>
+    /// Whether a start of the task is in flight (ClaudeSessions.Starting, task ef2b68c9), which Starting(TaskItem) reads.
+    /// Never by default, so a test that does not hand one in always offers the Start button as before.
+    /// </summary>
+    public Func<Guid, bool> Starting { get; init; } = _ => false;
+
+    /// <summary>
+    /// Pulses when TakingMessage or Starting changes (ClaudeSessions.TakingMessageChanged). Silent by default.
+    /// </summary>
     public IObservable<Unit> TakingMessageChanged { get; init; } = Observable.Never<Unit>();
 
     /// <summary>
