@@ -398,6 +398,32 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.Equal(1, pulses);
     }
 
+    // The task windows left open (AppState.OpenTaskWindows, Deskbar task de17bc89) make the round trip, each with its
+    // own place, workspace and minimized flag; saving the same list again writes nothing; and a file from before the
+    // key reads as no windows to reopen.
+    [Fact]
+    public void The_open_task_windows_survive_a_save_and_load()
+    {
+        var store = new JsonPersistenceStore(dir);
+        var manager = new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), store);
+        Assert.True(manager.Start().IsSuccess);
+        Assert.Empty(manager.State.OpenTaskWindows);
+        var pulses = 0;
+        using var pulse = manager.StateChanged.Subscribe(_ => pulses++);
+        IReadOnlyList<OpenTaskWindow> open =
+        [
+            new(Guid.NewGuid(), new TaskWindowState(10, 20, 810, 620, Maximized: true), Guid.NewGuid(), Minimized: false),
+            new(Guid.NewGuid(), new TaskWindowState(-1900, 40, -1100, 640, Maximized: false), null, Minimized: true),
+        ];
+
+        Assert.True(manager.SaveOpenTaskWindows(open).IsSuccess);
+        Assert.Equal(open, store.Load().Value.OpenTaskWindows);
+        Assert.Equal(1, pulses);
+
+        Assert.True(manager.SaveOpenTaskWindows(open.ToList()).IsSuccess);
+        Assert.Equal(1, pulses);
+    }
+
     [Fact]
     public void A_file_without_a_panel_state_reads_as_closed_at_the_default_width()
     {

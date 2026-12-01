@@ -619,7 +619,8 @@ every comment with none cut short, its Claude sessions, its subtasks and its det
 description into large boxes, with a Preview tab for the markdown; Ctrl+S or Ctrl+Enter saves and Esc cancels. Ctrl+Enter
 posts a comment. Each task has one window, which opens on the task's own workspace and takes you there (a task on no workspace
 opens on the desktop you are on), and every task window opens where you
-last left one, at the size you gave it. On a tiled workspace a task window takes a tile like any other app's window,
+last left one, at the size you gave it. Task windows still open when Deskbar closes come back when it starts again,
+each where you left it and on the workspace it was on, without taking the keyboard. On a tiled workspace a task window takes a tile like any other app's window,
 rather than floating over the grid. A script opens one with `deskbar.cmd task open <id>`. To open every task this way
 instead of as a page in the Inbox, tick "Open in windows" in the Inbox's Filter sheet (off until you tick it): a click
 on an Inbox line or a bar line, the "Claude started" notice, a Stats line and "Open parent" then open the task's window.

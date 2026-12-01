@@ -98,6 +98,8 @@ public partial class TaskDetailWindow : Window
     // The placement to apply when the handle is made (Open), and the cascade offset for it.
     TaskWindowState? placeToApply;
     int cascadeBy;
+    // Whether the first show is minimized (Deskbar task de17bc89): a window left minimized comes back minimized.
+    bool minimizedToApply;
 
     public TaskDetailWindow()
     {
@@ -202,10 +204,14 @@ public partial class TaskDetailWindow : Window
     // set and the handle made, and before the first Show, so the App can switch to the task's workspace and the window
     // appears there. The handle is made here and not by the caller, since making it applies the saved place
     // (OnSourceInitialized), which must be set first.
-    internal void Open(TaskWindowState? place, int cascade, bool activate = true, Action<nint>? beforeShow = null)
+    // `minimized` (Deskbar task de17bc89, TasksBoard.RestoreWindows): a window that was minimized when the app was last
+    // left opens minimized again, at its normal place underneath. Only with `activate` false: WPF then shows it with
+    // SW_SHOWMINNOACTIVE, which leaves the keyboard where it is.
+    internal void Open(TaskWindowState? place, int cascade, bool activate = true, Action<nint>? beforeShow = null, bool minimized = false)
     {
         placeToApply = place;
         cascadeBy = cascade;
+        minimizedToApply = minimized && !activate;
         ShowActivated = activate;
         // Centred on the screen only the first time, with nothing saved; a saved place is applied as the handle is made.
         WindowStartupLocation = place is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual;
@@ -245,6 +251,8 @@ public partial class TaskDetailWindow : Window
         // SW_SHOWMAXIMIZED, which always activates ("The OS doesn't provide support for non-activated maximized
         // windows", WPF's Window.cs), and the keyboard would leave the add box. It opens at its normal place instead.
         if (place.Maximized && cascadeBy == 0 && ShowActivated) WindowState = WindowState.Maximized;
+        // Minimized last, over the normal place just set, so a restore brings it back there (see Open).
+        if (minimizedToApply) WindowState = WindowState.Minimized;
     }
 
     const uint DwmUseImmersiveDarkMode = 20;
@@ -260,17 +268,34 @@ public partial class TaskDetailWindow : Window
         return 0;
     }
 
-    // The window's place as WINDOWPLACEMENT keeps it, saved as the one place every task window opens at.
+    // The window's place as WINDOWPLACEMENT keeps it, saved as the one place every task window opens at, and as this
+    // window's own entry in the list a start reopens (TasksBoard.RememberOpenWindows reads Place).
     void SavePlace()
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == 0 || PlaceChanged is null) return;
-        var placement = new NativeMethods.WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>() };
-        if (!NativeMethods.GetWindowPlacement(hwnd, ref placement)) return;
-        var rect = placement.rcNormalPosition;
-        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top) return;
-        PlaceChanged(new TaskWindowState(rect.Left, rect.Top, rect.Right, rect.Bottom, placement.showCmd == ShowMaximized));
+        if (PlaceChanged is null || Place() is not { } place) return;
+        PlaceChanged(place.Place);
     }
+
+    /// <summary>
+    /// Where the window is now, as WINDOWPLACEMENT keeps it, and whether it is minimized (Deskbar task de17bc89); null
+    /// before it has a handle or while Windows reports an empty rectangle. Maximized reads true for a window minimized
+    /// from maximized too (WPF_RESTORETOMAXIMIZED), since that is what it restores to.
+    /// </summary>
+    internal (TaskWindowState Place, bool Minimized)? Place()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == 0) return null;
+        var placement = new NativeMethods.WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>() };
+        if (!NativeMethods.GetWindowPlacement(hwnd, ref placement)) return null;
+        var rect = placement.rcNormalPosition;
+        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top) return null;
+        var minimized = placement.showCmd == ShowMinimized;
+        var maximized = placement.showCmd == ShowMaximized || (minimized && (placement.flags & RestoreToMaximized) != 0);
+        return (new TaskWindowState(rect.Left, rect.Top, rect.Right, rect.Bottom, maximized), minimized);
+    }
+
+    const int ShowMinimized = 2;
+    const int RestoreToMaximized = 2;
 
     /// <summary>Activates the window where it is (no seam: the tests, or a copy with no activator).</summary>
     internal void ActivateHere()

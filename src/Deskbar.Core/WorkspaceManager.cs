@@ -4762,6 +4762,15 @@ public sealed class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { TaskWindow = state }));
 
+    // The task windows open now, each at its own place (AppState.OpenTaskWindows, Deskbar task de17bc89), so a start
+    // reopens them where they were. Written by the app's task board on every open, move and close of a task window and
+    // once more as the app shuts down. A no-op when the list is the same, entry by entry, so a move that ends where it
+    // began writes nothing.
+    public Result SaveOpenTaskWindows(IReadOnlyList<OpenTaskWindow> windows) =>
+        State.OpenTaskWindows.SequenceEqual(windows)
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { OpenTaskWindows = windows.ToList() }));
+
     // OBSOLETE (a comment, not [Obsolete], because warnaserror): the floating window it served is gone and Task 6
     // stops calling it; kept only so old files load. Where the tasks window was left (AppState.TasksWindow). A no-op
     // when unchanged, so a window closed where it already was writes nothing.
