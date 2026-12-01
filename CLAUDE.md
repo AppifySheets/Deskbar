@@ -64,8 +64,10 @@ Add new detail there, and keep a rule here to a line or two.
 - **C# goes through Serena first** (from `.mcp.json`), because it costs a fraction of the tokens:
   the overview of the 40 KB `TaskItem.cs` is 302 characters and one method's body 525. Its tools
   are deferred, so load them once with ToolSearch
-  `select:mcp__serena__get_symbols_overview,mcp__serena__find_symbol,mcp__serena__find_referencing_symbols,mcp__serena__rename_symbol`.
-  To read, call `get_symbols_overview` with `depth: 2` (depth 0 shows only the file-scoped
+  `select:mcp__serena__initial_instructions,mcp__serena__get_symbols_overview,mcp__serena__find_symbol,mcp__serena__find_referencing_symbols,mcp__serena__rename_symbol`
+  and call `initial_instructions` once before the first C# lookup (Serena's manual, about 9 KB).
+  Skip `onboarding`: it writes project memories into the worktree's gitignored `.serena/`, so
+  every worktree would redo it. To read, call `get_symbols_overview` with `depth: 2` (depth 0 shows only the file-scoped
   namespace), then `find_symbol` with `include_body: true` for the member you need; read a whole
   file only when you need most of it. To find callers, `find_referencing_symbols` instead of Grep;
   to rename, `rename_symbol`. Small edits stay with Edit, which a ranged Read is enough for.
