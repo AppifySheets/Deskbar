@@ -94,6 +94,8 @@ public partial class ManageWindow : Window
         // The machine-busy hold (task c454d19a), the same way.
         MachineBusyBox.IsChecked = !manager.State.MachineBusyOff;
         ShowMachineBusyNumbers();
+        // The question chime (Deskbar-reports #12), the same way: SetQuestionSound writes nothing for a value already stored.
+        QuestionSoundBox.IsChecked = manager.State.QuestionSound;
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -477,6 +479,9 @@ public partial class ManageWindow : Window
 
     // The machine-busy hold (task c454d19a, AppState.MachineBusyOff): ClaudeSessions reads it with the next load sample.
     void OnMachineBusyToggled(object s, RoutedEventArgs e) => manager.SetMachineBusy(MachineBusyBox.IsChecked == true);
+
+    // The question chime (Deskbar-reports #12, AppState.QuestionSound): QuestionChimes reads it at each ring.
+    void OnQuestionSoundToggled(object s, RoutedEventArgs e) => manager.SetQuestionSound(QuestionSoundBox.IsChecked == true).TapError(Complain);
 
     // Its thresholds and window, applied together with their button like the reserves. A word that is not a whole number,
     // or a value out of range (WorkspaceManager.SetMachineBusy*), is refused, and the boxes go back to what is in force.

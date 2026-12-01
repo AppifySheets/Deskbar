@@ -4799,6 +4799,13 @@ public sealed class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { NoClaudeKeepWarm = !on }));
 
+    // Whether a task that starts waiting on the user plays a sound (AppState.QuestionSound, Deskbar-reports #12): Manage's
+    // box and `question-sound on|off`. A no-op when unchanged; QuestionChimes reads the setting at each ring.
+    public Result SetQuestionSound(bool on) =>
+        State.QuestionSound == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { QuestionSound = on }));
+
     // Whether an add box's start opens the task's own window (true, the default) or shows the task in the tasks panel
     // (Deskbar task bf20f870): Manage's "Open a started task in its own window" box. Kept in the tasks panel's record
     // (TasksPanelState.StartedTaskStaysInPanel, stored as the unticking), which TasksBoard.ShowStartedTask reads each time.
