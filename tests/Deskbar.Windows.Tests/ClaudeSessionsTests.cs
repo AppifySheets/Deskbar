@@ -68,6 +68,11 @@ public class ClaudeSessionsTests
         // How long after the resume the daemon lists the woken session; none means at once.
         public TimeSpan? ListedAfter { get; set; }
 
+        // A slow `claude -p --resume <id> /compact` (task 7e59e27c): unlike ResumeTakes, the clock runs on while it does,
+        // so a click can come in the middle of a message's compaction, as Petre's did. Its answer (Compact, or success)
+        // arrives this long after the call.
+        public TimeSpan CompactTakes { get; set; }
+
         // Calls that fault instead of answering, as an exception the CLI did not turn into a Result would.
         public Func<IReadOnlyList<string>, bool>? Throws { get; set; }
 
@@ -83,6 +88,12 @@ public class ClaudeSessionsTests
             if (Throws?.Invoke(arguments) == true)
                 return Task.FromException<Result<string>>(new AggregateException(new InvalidOperationException("the tree could not be killed")));
             if (arguments is ["--bg", "--resume", ..] && ResumeTakes > TimeSpan.Zero) clock.Sleep(ResumeTakes.Ticks);
+            if (arguments is ["-p", "--resume", var compacted, "/compact", ..] && CompactTakes > TimeSpan.Zero)
+            {
+                var answer = new TaskCompletionSource<Result<string>>();
+                clock.Schedule(CompactTakes, () => answer.SetResult(Compact?.Invoke(compacted, workingDirectory) ?? Result.Success("")));
+                return answer.Task;
+            }
             return Task.FromResult(arguments switch
             {
                 ["agents", "--json"] => Agents?.Invoke() ?? Result.Success(Json()),
@@ -97,12 +108,18 @@ public class ClaudeSessionsTests
             });
         }
 
-        // A resumed session is running again, so the next list shows it.
+        // A resumed session is running again, so the next list shows it. A row it had with no process (an ended background
+        // session Claude Code went on listing, task 7e59e27c) is the same row, which now has one.
         Result<string> Woken(string id, string? folder)
         {
             var row = new Row(id, folder ?? "", "resumed");
-            if (ListedAfter is { } after) clock.Schedule(after, () => Listed.Add(row));
-            else Listed.Add(row);
+            void Show()
+            {
+                Listed.RemoveAll(listed => listed.SessionId == id);
+                Listed.Add(row);
+            }
+            if (ListedAfter is { } after) clock.Schedule(after, Show);
+            else Show();
             return Result.Success($"backgrounded · {id[..8]} · resumed");
         }
 
@@ -1198,6 +1215,84 @@ public class ClaudeSessionsTests
         Assert.Single(rig.Cli.Compactions);
         Assert.Empty(rig.Cli.Resumes);
         Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.StartsWith("Could not resume", StringComparison.Ordinal));
+    }
+
+    // TASK 7e59e27c ("opening the terminal from the task gave me this": a Windows Terminal window that printed "Waking
+    // session 06834d9d ... Couldn't wake 06834d9d - Can't open - this session is running in another terminal"). Claude Code
+    // goes on listing a background session whose process has ended, with no pid (ClaudeAgent.HasProcess). Such a row runs
+    // nothing, so a click resumes it as it would an unlisted one, and hands back the row once it has a process; before,
+    // the row was handed back as it was, and the window's `claude attach` had Claude Code wake the session itself.
+    [Fact]
+    public async Task Resuming_now_a_session_listed_without_a_process_resumes_it()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Ended, still listed", cutOff: false);
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "Ended, still listed", Process: false));
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var clicked = rig.Sessions!.ResumeNow(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(10));
+
+        var agent = (await clicked).Value;
+        Assert.Equal(sessionId, agent.SessionId);
+        Assert.True(agent.HasProcess);
+        Assert.Equal(["--bg", "--resume", sessionId], Assert.Single(rig.Cli.Resumes).Arguments);
+    }
+
+    // Task 7e59e27c, the same row and a comment: refused as "running or being resumed already", the user's comments went to
+    // an inbox nobody read, for eight hours on 2026-12-01 (01:10 to 09:50). A row with no process is resumed with the comment.
+    [Fact]
+    public async Task Resuming_with_a_comment_a_session_listed_without_a_process_hands_it_the_comment()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Ended, still listed", cutOff: false);
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "Ended, still listed", Process: false));
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsSuccess);
+        Assert.Equal(["--bg", "--resume", sessionId, "hello"], Assert.Single(rig.Cli.Resumes).Arguments);
+    }
+
+    // Task 7e59e27c: Petre opened the terminal while Deskbar was taking his comment to the session, and its big, cold
+    // conversation was being compacted first (35 seconds that morning). The click joins that wake: it resumes nothing of
+    // its own (a copy would start) and waits for the message's resume however long the compaction takes, then hands back
+    // the running session for the window. Before, the click looked for about ten seconds and gave up mid-compaction.
+    [Fact]
+    public async Task A_click_during_a_comments_compaction_waits_for_that_wake()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Big and cold, commented then clicked", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3), cutOff: false);
+        rig.Cli.CompactTakes = Seconds(40);
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+        var session = rig.Task(taskId).Sessions.Single();
+
+        var message = rig.Sessions!.ResumeWith(taskId, session, "hello");
+        rig.Run(Seconds(5));
+        Assert.Single(rig.Cli.Compactions);
+        var clicked = rig.Sessions.ResumeNow(taskId, session);
+        rig.Run(Seconds(60));
+
+        Assert.True((await message).IsSuccess);
+        Assert.Equal(["--bg", "--resume", sessionId, "hello"], Assert.Single(rig.Cli.Resumes).Arguments);
+        var agent = (await clicked).Value;
+        Assert.Equal(sessionId, agent.SessionId);
+        Assert.True(agent.HasProcess);
+        Assert.DoesNotContain(rig.Task(taskId).Comments, c => c.Markdown.Contains("no window was opened", StringComparison.Ordinal));
     }
 
     // A comment wakes its session (plan 2026-11-24-comment-wakes-session, Task 5): a session that does not run is resumed

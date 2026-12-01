@@ -246,8 +246,9 @@ public sealed class ClaudeTaskActions : IDisposable
     // `task open-session` sent by a session or the manager that would resume a session not listed are refused while no
     // slot is free, before anything moves, so the pipe's reply tells the caller. A listed session is only shown, which
     // costs nothing, and Petre's own clicks (UserOpen) are never held.
+    // A row with no process is resumed like an unlisted session (task 7e59e27c, Open), so it is held like one.
     Result Held(TaskSession session, WakeReason reason) =>
-        Latest is { HasValue: true } listed && !listed.Value.Any(a => a.SessionId == session.Id) && seams.TranscriptExists(session)
+        Latest is { HasValue: true } listed && !ClaudeAgents.Runs(listed.Value, session.Id) && seams.TranscriptExists(session)
             ? seams.ResumeHeld(reason).Match(held => Result.Failure(held), () => Result.Success())
             : Result.Success();
 
@@ -260,7 +261,15 @@ public sealed class ClaudeTaskActions : IDisposable
             ToEditor(session.Folder, session.Id);
             return;
         }
-        if (listed.Value.TryFirst(a => a.SessionId == session.Id) is { HasValue: true } agent)
+        // TASK 7e59e27c (Petre: "opening the terminal from the task gave me this", a window that printed "Waking session
+        // 06834d9d ... Couldn't wake 06834d9d - Can't open - this session is running in another terminal"). Only a row
+        // WITH a process is shown at once. Claude Code goes on listing a background session whose process ended, with no
+        // pid, and a window attached to that row has `claude attach` wake the session by itself, beside whatever Deskbar is
+        // doing to it: that morning Deskbar was taking his comment to it, its 162K conversation compacted first, and the
+        // attach's wake collided with it. Such a row is resumed below like an ended session instead
+        // (ClaudeSessions.ResumeNow, which joins a wake already under way and waits for it), and the window opens on the
+        // running session that comes back.
+        if (listed.Value.TryFirst(a => a.SessionId == session.Id && a.HasProcess) is { HasValue: true } agent)
         {
             Shown(task, agent.Value);
             return;

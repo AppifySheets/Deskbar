@@ -72,6 +72,20 @@ public sealed record ClaudeAgent(string SessionId, Maybe<string> ShortId, string
 
 public static partial class ClaudeAgents
 {
+    /// <summary>
+    /// Whether the list shows the session with a process running it (ClaudeAgent.HasProcess). A row with no process is an
+    /// ended background session Claude Code goes on listing: it runs nothing, so it is resumed like an unlisted one, and
+    /// a resume of it starts no copy.
+    /// </summary>
+    // TASK 7e59e27c (2026-12-01): the resume roads asked only "is it listed?". A session whose process had ended at 01:10
+    // stayed listed with no pid, so every comment and wake for it until 09:50 was refused as "running or being resumed
+    // already" and parked in an inbox nobody read, and a click on Open Claude attached a window straight to the row,
+    // whose `claude attach` then woke the session itself beside Deskbar's own wake of it and failed ("Couldn't wake ...
+    // this session is running in another terminal"). Every "does it run?" in ClaudeSessions and ClaudeTaskActions asks
+    // this instead.
+    public static bool Runs(IEnumerable<ClaudeAgent> listed, string sessionId) =>
+        listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess);
+
     public static Result<IReadOnlyList<ClaudeAgent>> Parse(string json)
     {
         try
