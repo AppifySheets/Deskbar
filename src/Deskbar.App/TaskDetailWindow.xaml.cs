@@ -373,6 +373,9 @@ public partial class TaskDetailWindow : Window
             // The deploy pull requests section (task 1565789d).
             string.Join('\u001e', r.DeployPullRequests.Select(p => p.Key)), r.DeployBuilt,
             r.ClaudeWorking, r.WorkingCount,
+            // A start in flight (task ef2b68c9): the side column swaps Start Claude on this for "Claude is starting". The
+            // play button opens this window before the start goes, so only this changes when it does.
+            r.Starting,
             string.Join('\u001e', r.Comments.Select(c => $"{c.Id}|{c.Author}|{c.When}|{c.Settled}|{c.Editable}|{c.Markdown}")),
             string.Join('\u001e', r.SessionList.Select(s => $"{s.Id}|{s.State}|{s.Joined:O}")),
             string.Join('\u001e', r.Subtasks.Select(s => $"{s.Id}|{s.Title}|{s.Status}|{s.StatusLine}")),
@@ -439,6 +442,9 @@ public partial class TaskDetailWindow : Window
 
     /// <summary>The automation name of the workspace chip while it moves the task, for the tests.</summary>
     internal const string PlaceChipName = "Move to workspace";
+
+    /// <summary>The side column's line while a start of the task is in flight (task ef2b68c9, TaskRowView.Starting).</summary>
+    internal const string StartingText = "Claude is starting…";
 
     // The workspace chip moves the task (task 3757a3e1, as the panel's and the bar's line chips do): the same chip, now a
     // flat button in the workspace's colour that opens the compact workspace menu under itself (OpenMoveMenu, the menu
@@ -656,7 +662,12 @@ public partial class TaskDetailWindow : Window
         row.SessionList.ToList().ForEach(session => side.Children.Add(SessionLine(row.Id, session, clears: session.Id == newest)));
         // Not while a session of the task is running (task 9b6275bc, TaskRowView.HasOpenSession): Open on its line is the
         // way in. The "⋯" menu's item follows the same rule.
-        if (Actions?.StartClaude is { } start && row.Status != TaskStatus.Closed && !row.Closing && !row.HasOpenSession)
+        // A START IN FLIGHT (task ef2b68c9): the add box's play button opens this window before `claude --bg` has answered,
+        // so for a few seconds the task has no session to list and the button below was there, and a click on it started a
+        // second session. Until the start's session is found, a line says it is coming instead.
+        if (row.Starting && row.Status != TaskStatus.Closed && !row.Closing)
+            side.Children.Add(new TextBlock { Text = StartingText, Foreground = HeaderInk, FontSize = 11.5, Margin = new Thickness(0, 4, 0, 16) });
+        else if (Actions?.StartClaude is { } start && row.Status != TaskStatus.Closed && !row.Closing && !row.HasOpenSession)
         {
             var button = Flat(TasksWindow.StartClaudeText, TasksWindow.StartClaudeText, () => start(row.Id),
                 tip: "Start a background Claude session on this task, with the task as its first message");
@@ -852,7 +863,8 @@ public partial class TaskDetailWindow : Window
         {
             // Every top-level item wears an icon, as on the panel's line menu (TaskMenuIcons, task e3f94ead).
             menu.Items.Add(Item("Edit", BeginEdit).WithIcon(TaskMenuIcons.Edit));
-            if (actions.StartClaude is { } start && !row.HasOpenSession)
+            // Not while a start is in flight either (task ef2b68c9, TaskRowView.Starting), as the side column's button.
+            if (actions.StartClaude is { } start && !row.HasOpenSession && !row.Starting)
                 menu.Items.Add(Item(TasksWindow.StartClaudeText, () => Later(() => start(row.Id))).WithClaude(hasSession: false));
             menu.Items.Add(new Separator());
         }

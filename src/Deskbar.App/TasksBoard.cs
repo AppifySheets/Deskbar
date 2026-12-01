@@ -129,6 +129,8 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, string, Result>? openSession;
     readonly Func<TaskItem, int> workingOf;
     readonly Func<TaskItem, bool> takingMessage;
+    // Whether a start of the task is in flight (task ef2b68c9; the App's ClaudeTaskActions.Starting): TaskRowView.Starting.
+    readonly Func<TaskItem, bool> starting;
     readonly Func<bool> knowsActivity;
     // The Inbox's Claude card numbers (task f9b7a6cc; the App's ClaudeSessions.Slots): running task sessions and the cap.
     readonly Func<Maybe<ClaudeSlots>> claudeSlots;
@@ -319,6 +321,8 @@ public sealed partial class TasksBoard : IDisposable
     //                 judged on sessionsOf, the thread's own rule (TaskRowView.HasSessionIn)
     //   claudeSlots   the task sessions the cap counts as running and the cap (task f9b7a6cc, ClaudeSessions.Slots), for
     //                 the Inbox's Claude card. None, or a None answer: the card shows its line count like the others
+    //   starting      whether a start of the task is in flight (task ef2b68c9, ClaudeTaskActions.Starting): the task's
+    //                 window and line leave Start Claude on this out meanwhile (TaskRowView.Starting). None: never
     // Internal because TasksPanel is: only the App and the tests build a board.
     internal TasksBoard(TasksWindow window, TasksPanel panel, TaskService tasks, WorkspaceManager manager, Func<TaskItem, Result> goTo,
         Func<Guid, Brush?>? colourOf = null, Func<nint, bool>? bringForward = null, Func<TimeSpan, Action, IDisposable>? undoTimer = null,
@@ -337,9 +341,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
-        Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null)
+        Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
+        Func<TaskItem, bool>? starting = null)
     {
         this.takingMessage = takingMessage ?? (_ => false);
+        this.starting = starting ?? (_ => false);
         this.startAnyway = startAnyway;
         this.startsAnyway = startAnyway is null ? _ => false : startsAnyway ?? (_ => false);
         this.hold = hold;
@@ -2034,6 +2040,9 @@ public sealed partial class TasksBoard : IDisposable
         WorkingCount = workingOf(task),
         // Deskbar is taking a message to one of its sessions (task 573d3323): the page's mark shows Claude working.
         TakingMessage = takingMessage(task),
+        // A start of the task in flight (task ef2b68c9): its Start Claude on this stays out until the session is found.
+        // Reads a dictionary in memory, so every line can ask.
+        Starting = task.Status != TaskStatus.Closed && starting(task),
         // Whether Open Claude can open anything (task 6a57f59b): asked of every Claude task's line, not only an open one,
         // since the line's Claude icon and its menu need it. Its cost is one session's folder and transcript on disk.
         // A closed task has neither Claude button, so it is not asked (its folder and transcript would be looked up for nothing).
@@ -2509,6 +2518,13 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// `takingMessage`): from the comment until the session list can show it working. The page's mark reads it as working.
     /// </summary>
     public bool TakingMessage { get; init; }
+
+    /// <summary>
+    /// Whether a start of the task is in flight (task ef2b68c9, the board's `starting`): asked for, its session not yet
+    /// found. The task's window shows "Claude is starting" where "Start Claude on this" would be, its "⋯" menu and the
+    /// panel's line leave the item out, since a click then would only get the same session (ClaudeSessions.Launch).
+    /// </summary>
+    public bool Starting { get; init; }
 
     /// <summary>
     /// Subtasks (Petre's pick A): the parent's title when the task is a subtask, or null; drawn before the title ("↳ Parent

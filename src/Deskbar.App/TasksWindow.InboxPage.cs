@@ -296,6 +296,8 @@ public partial class TasksWindow
     string InboxPageSignature(TasksView view) =>
         inboxPage is not { } id ? ""
         : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key)) + PermissionSignature(id) + AnswersSignature(view, id)
+            // A start in flight (task ef2b68c9): the page's play button goes until its session is found (ClaudeAction).
+            + (AllRows(view).Any(r => r.Id == id && r.Starting) ? "|starting" : "")
             + TerminalSignature;
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,
