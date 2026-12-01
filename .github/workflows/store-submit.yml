@@ -42,6 +42,16 @@ on:
         description: 'Upload into a draft but do not submit it (check it in Partner Center first)'
         type: boolean
         default: false
+      discard_draft:
+        # For a draft submission nobody wants: one a failed run left behind before the script
+        # cleaned up after itself (2026-11-28 to 2026-12-01 every run stopped on such a draft), or
+        # one opened in Partner Center and abandoned. Without it an open draft fails every run,
+        # because it may hold someone's hand edits that a release must not throw away. Only a
+        # draft (PendingCommit) is ever deleted, never a submission in certification or failed.
+        # The run summary names the packages the draft carries. With dry_run, nothing is deleted.
+        description: 'Delete an open draft submission first (a dry run only says it would)'
+        type: boolean
+        default: false
 
 # Reading the Release runs and downloading their artifacts. Nothing in the repository is written.
 permissions:
@@ -107,6 +117,8 @@ jobs:
           # Only a manual run can be a dry run; the automatic ones always submit.
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           NO_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.no_commit }}
+          # Only a person deletes an open draft, by hand, with this ticked.
+          DISCARD_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.discard_draft }}
           # The base price tier, a repository VARIABLE because it is not secret and should be
           # readable in the logs: Tier1120 is US$18.99, Free is a free listing. Without it msstore
           # stops on the price, since Partner Center reports a market-group price as 'Base' (see

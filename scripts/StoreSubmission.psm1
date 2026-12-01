@@ -27,7 +27,7 @@ $script:NeedsPerson = @{
     'PreProcessingFailed'   = 'the last submission failed pre-processing'
     'CertificationFailed'   = 'the last submission failed certification'
     'ReleaseFailed'         = 'the last submission failed to release'
-    'PendingCommit'         = 'a draft submission is open in Partner Center; submit or delete it there'
+    'PendingCommit'         = 'a draft submission is open in Partner Center; submit or delete it there, or run this workflow by hand with discard_draft ticked'
     'PendingPublication'    = 'a certified submission is waiting for Publish now in Partner Center'
 }
 
@@ -45,14 +45,31 @@ function Get-StoreSubmitDecision {
     #   PendingStatus     the status of the app's pending submission, or empty when there is none
     #   PublishedVersion  the highest package version in the last published submission, or empty
     #   CandidateVersion  the version of the newest Store package the release runs have built
+    #   DiscardDraft      a person asked (workflow_dispatch input discard_draft) for an open draft
+    #                     to be thrown away; only a PendingCommit draft is, nothing in flight or failed
     # Returns Action 'Submit', 'Skip' (nothing to do, the run passes) or 'Fail' (a person is
-    # needed, so the run fails and GitHub emails about it), with the Reason in words.
+    # needed, so the run fails and GitHub emails about it), with the Reason in words, and Discard:
+    # true when the caller must delete the open draft first (and then act on Action as usual).
     param(
         [string] $PendingStatus,
         [string] $PublishedVersion,
-        [Parameter(Mandatory)] [string] $CandidateVersion
+        [Parameter(Mandatory)] [string] $CandidateVersion,
+        [switch] $DiscardDraft
     )
+    $decision = Get-StoreSubmitDecisionCore $PendingStatus $PublishedVersion $CandidateVersion $DiscardDraft
+    $decision | Add-Member -NotePropertyName Discard -NotePropertyValue ([bool]($DiscardDraft -and $PendingStatus -eq 'PendingCommit')) -PassThru
+}
+
+function Get-StoreSubmitDecisionCore([string] $PendingStatus, [string] $PublishedVersion, [string] $CandidateVersion, [bool] $DiscardDraft) {
+    # Get-StoreSubmitDecision's rules, without the Discard flag it adds on top.
     $candidate = ConvertTo-StoreVersion $CandidateVersion
+
+    # An open draft a person asked to discard counts as nothing pending: the caller deletes it,
+    # and the versions below decide. Usually it is the draft a failed run of this workflow left
+    # behind (2026-11-28: the save after the upload failed, and every run for three days after
+    # stopped on the draft it had made). Only on request: a draft can also be someone's hand edits
+    # to the listing in Partner Center, which must never be thrown away by a release.
+    if ($DiscardDraft -and $PendingStatus -eq 'PendingCommit') { $PendingStatus = '' }
 
     # A pending submission decides it before any version does: submitting now would replace it.
     if ($PendingStatus -and $PendingStatus -ne 'Canceled' -and $PendingStatus -ne 'Published') {
@@ -123,4 +140,27 @@ function Set-StoreSubmissionForUpdate {
     $Submission
 }
 
-Export-ModuleMember -Function ConvertTo-StoreVersion, Get-StoreSubmitDecision, Select-StoreCandidate, Set-StoreSubmissionForUpdate
+function Invoke-StoreRetry {
+    # Runs $Action and returns its output, trying again when it throws, up to $Attempts times in
+    # all, waiting $DelaySeconds times the attempt number between tries. The last failure is
+    # rethrown as it was. For Partner Center calls: its submission API answers a plain read with
+    # an InternalServerError now and then (2026-12-01, "Ingestion Api"), and msstore's
+    # `submission update` once failed with exit code -1 and no reason (2026-11-28), and a second
+    # try is cheaper than a run that fails or a draft left open.
+    param(
+        [Parameter(Mandatory)] [string] $What,
+        [Parameter(Mandatory)] [scriptblock] $Action,
+        [int] $Attempts = 3,
+        [int] $DelaySeconds = 15
+    )
+    for ($attempt = 1; ; $attempt++) {
+        try { return & $Action }
+        catch {
+            if ($attempt -ge $Attempts) { throw }
+            Write-Host "$What failed (attempt $attempt of $Attempts), trying again: $($_.Exception.Message.Split("`n")[0])"
+            if ($DelaySeconds -gt 0) { Start-Sleep -Seconds ($DelaySeconds * $attempt) }
+        }
+    }
+}
+
+Export-ModuleMember -Function ConvertTo-StoreVersion, Get-StoreSubmitDecision, Select-StoreCandidate, Set-StoreSubmissionForUpdate, Invoke-StoreRetry

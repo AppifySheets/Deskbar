@@ -28,6 +28,15 @@
 #   NO_COMMIT        'true' to stop with the edited draft saved but not submitted, so the price and
 #                    the package can be checked in Partner Center first; the next run then fails on
 #                    the open draft until it is submitted or deleted there
+#   DISCARD_DRAFT    'true' to delete an open draft (PendingCommit) before deciding, for a draft
+#                    nobody wants any more, such as one a failed run left behind before this script
+#                    cleaned up after itself. Never anything in certification or failed. A dry run
+#                    only says it would.
+#
+# Partner Center fails a call now and then for no reason of ours, so every call to it except the
+# upload is tried up to three times (Invoke-StoreRetry). If a step fails after the upload has made
+# a draft, the draft is deleted before the run fails: a draft left open stops every later run (one
+# did, from 2026-11-28 to 2026-12-01), while without it the next release simply tries again.
 param(
     # The Store ID of Deskbar's listing (Partner Center, Product identity).
     [string] $AppId = '9PJX26NGFPNF'
@@ -86,21 +95,51 @@ $token = (Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com
 $headers = @{ Authorization = "Bearer $token" }
 $api = "https://manage.devcenter.microsoft.com/v1.0/my/applications/$AppId"
 
-$app = Invoke-RestMethod -Uri $api -Headers $headers
+# A GET against the submission API, tried again when Partner Center fails it.
+function Get-PartnerCenter([string] $What, [string] $Uri) {
+    Invoke-StoreRetry $What { Invoke-RestMethod -Uri $Uri -Headers $headers }
+}
+
+# Deletes the app's pending submission if, and only if, it is a draft (PendingCommit): anything
+# further along (committing, in certification, failed) is left for a person. $Why goes into the
+# summary. Returns whether a draft was deleted.
+function Remove-OpenDraft([string] $Why) {
+    $current = Get-PartnerCenter 'Reading the app' $api
+    if (-not $current.pendingApplicationSubmission) { return $false }
+    $id = $current.pendingApplicationSubmission.id
+    $submission = Get-PartnerCenter 'Reading the pending submission' "$api/submissions/$id"
+    if ($submission.status -ne 'PendingCommit') {
+        Write-Summary "The pending submission $id is $($submission.status), not a draft, so it is left alone."
+        return $false
+    }
+    Invoke-StoreRetry 'Deleting the draft' { Invoke-RestMethod -Method Delete -Uri "$api/submissions/$id" -Headers $headers } | Out-Null
+    Write-Summary "Deleted the draft submission $id ($Why)."
+    $true
+}
+
+$app = Get-PartnerCenter 'Reading the app' $api
 
 $pendingStatus = ''
 $pendingDetails = ''
 if ($app.pendingApplicationSubmission) {
-    $pending = Invoke-RestMethod -Uri "$api/submissions/$($app.pendingApplicationSubmission.id)" -Headers $headers
+    $pending = Get-PartnerCenter 'Reading the pending submission' "$api/submissions/$($app.pendingApplicationSubmission.id)"
     $pendingStatus = $pending.status
     # What Partner Center says went wrong, for a failed submission's log and summary.
     $pendingDetails = (@($pending.statusDetails.errors) + @($pending.statusDetails.certificationReports) |
         Where-Object { $_ } | ConvertTo-Json -Depth 5 -Compress)
+    # Which packages an open draft carries, so whoever has to deal with it can tell a draft a run
+    # of this workflow left (a package newer than the published one) from hand edits in Partner
+    # Center (the published package only).
+    if ($pendingStatus -eq 'PendingCommit') {
+        $draftPackages = @($pending.applicationPackages) | Where-Object { $_.version -and $_.fileStatus -ne 'PendingDelete' } |
+            ForEach-Object { $_.version }
+        Write-Summary "The open draft $($app.pendingApplicationSubmission.id) carries package $(if ($draftPackages) { $draftPackages -join ', ' } else { 'none' })."
+    }
 }
 
 $publishedVersion = ''
 if ($app.lastPublishedApplicationSubmission) {
-    $published = Invoke-RestMethod -Uri "$api/submissions/$($app.lastPublishedApplicationSubmission.id)" -Headers $headers
+    $published = Get-PartnerCenter 'Reading the published submission' "$api/submissions/$($app.lastPublishedApplicationSubmission.id)"
     $publishedVersion = @($published.applicationPackages) |
         Where-Object { $_.version -and $_.fileStatus -ne 'PendingDelete' } |
         ForEach-Object { ConvertTo-StoreVersion $_.version } |
@@ -110,8 +149,15 @@ Write-Summary "Partner Center: published $(if ($publishedVersion) { $publishedVe
 
 # --- 3. Decide -----------------------------------------------------------------------------------
 
-$decision = Get-StoreSubmitDecision -PendingStatus $pendingStatus -PublishedVersion $publishedVersion -CandidateVersion $candidate.Version.ToString()
+$decision = Get-StoreSubmitDecision -PendingStatus $pendingStatus -PublishedVersion $publishedVersion `
+    -CandidateVersion $candidate.Version.ToString() -DiscardDraft:($env:DISCARD_DRAFT -eq 'true')
 Write-Summary "Decision: $($decision.Action), because $($decision.Reason)."
+
+# The open draft goes first when a person asked for it, whatever the versions then decide.
+if ($decision.Discard) {
+    if ($env:DRY_RUN -eq 'true') { Write-Summary 'Dry run: the open draft would be deleted, as discard_draft asks.' }
+    else { Remove-OpenDraft 'discard_draft was ticked' | Out-Null }
+}
 
 if ($decision.Action -eq 'Skip') { exit 0 }
 if ($decision.Action -eq 'Fail') {
@@ -142,22 +188,39 @@ Invoke-Checked 'Configuring msstore' {
 # so that is the price it already has. A per-market price added in Partner Center later would be
 # overwritten by this, so such a change has to come with a different way of pricing here.
 if (-not $env:STORE_PRICE_ID) { throw 'STORE_PRICE_ID is not set; the submission would stop on the price anyway.' }
-Invoke-Checked 'Uploading the package into a draft' {
-    msstore publish $package --appId $AppId --noCommit --priceId $env:STORE_PRICE_ID
-} | Write-Host
+# From the upload on, a failure must not leave the draft behind. The decision above made sure no
+# draft was open (or deleted the one asked about), and the concurrency group keeps other runs out,
+# so a draft open when this fails is the one this run made. It is deleted and the error rethrown:
+# the run still fails and says why, and the next release starts clean. The upload itself is not
+# retried; a 75 MB upload that failed is better left to the next release than repeated here.
+try {
+    Invoke-Checked 'Uploading the package into a draft' {
+        msstore publish $package --appId $AppId --noCommit --priceId $env:STORE_PRICE_ID
+    } | Write-Host
 
-$draft = (Invoke-Checked 'Reading the draft' { msstore submission get $AppId }) -join "`n" | ConvertFrom-Json
-$draft = Set-StoreSubmissionForUpdate $draft $candidate.Version.ToString()
-$json = $draft | ConvertTo-Json -Depth 100 -Compress
-# Its output is NOT echoed: msstore prints the whole submission back, and that includes
-# FileUploadUrl, a writable link to the uploaded package that lasts about a day, which the public
-# run log would show to anyone (it did once, on 2026-11-03; that log was deleted). Invoke-Checked
-# still puts the output into the error when the update fails.
-Invoke-Checked 'Saving the edited draft' { msstore submission update $AppId $json } | Out-Null
+    $draft = (Invoke-StoreRetry 'Reading the draft' { Invoke-Checked 'Reading the draft' { msstore submission get $AppId } }) -join "`n" | ConvertFrom-Json
+    $draft = Set-StoreSubmissionForUpdate $draft $candidate.Version.ToString()
+    $json = $draft | ConvertTo-Json -Depth 100 -Compress
+    # Its output is NOT echoed: msstore prints the whole submission back, and that includes
+    # FileUploadUrl, a writable link to the uploaded package that lasts about a day, which the
+    # public run log would show to anyone (it did once, on 2026-11-03; that log was deleted).
+    # Invoke-Checked still puts the output into the error when the update fails, and a retry
+    # prints only the error's first line.
+    Invoke-StoreRetry 'Saving the edited draft' { Invoke-Checked 'Saving the edited draft' { msstore submission update $AppId $json } } | Out-Null
 
-if ($env:NO_COMMIT -eq 'true') {
-    Write-Summary "Draft saved with $($candidate.Name) and NOT submitted. Check it in Partner Center (https://partner.microsoft.com/en-us/dashboard/products/$AppId/overview), then submit or delete it there."
-    exit 0
+    if ($env:NO_COMMIT -eq 'true') {
+        Write-Summary "Draft saved with $($candidate.Name) and NOT submitted. Check it in Partner Center (https://partner.microsoft.com/en-us/dashboard/products/$AppId/overview), then submit or delete it there."
+        exit 0
+    }
+    # A commit that went through although msstore reported a failure leaves the submission
+    # CommitStarted or further, not PendingCommit, so the cleanup below never deletes it.
+    Invoke-StoreRetry 'Committing the submission' { Invoke-Checked 'Committing the submission' { msstore submission publish $AppId } } | Write-Host
 }
-Invoke-Checked 'Committing the submission' { msstore submission publish $AppId } | Write-Host
+catch {
+    $failure = $_
+    Write-Summary "Submitting $($candidate.Name) failed: $($failure.Exception.Message.Split("`n")[0])"
+    try { Remove-OpenDraft 'the run that made it failed, so the next one can try again' | Out-Null }
+    catch { Write-Summary "Deleting the draft failed too, so it is still open in Partner Center: $($_.Exception.Message.Split("`n")[0])" }
+    throw $failure
+}
 Write-Summary "Submitted $($candidate.Name) for certification. It goes live by itself once it passes; the daily run reports a failure."
