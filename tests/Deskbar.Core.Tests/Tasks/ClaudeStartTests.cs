@@ -486,6 +486,25 @@ public class ClaudeStartTests
     public void The_attach_title_cuts_a_long_title_to_80_characters() =>
         Assert.Equal(new string('x', 80) + " · Claude", ClaudeStart.AttachTitle(new string('x', 120)));
 
+    // Task 8d3cb8a2: a task's window carries the task's short id between the title and " · Claude", after the 80
+    // character cut so a long title never pushes it off, and the window is found by that id whatever the task is called
+    // now. It is still a session window (the bar's Claude icon), and another task's id never matches.
+    [Fact]
+    public void A_task_window_title_carries_the_task_id_and_is_found_by_it()
+    {
+        var id = Guid.Parse("8d3cb8a2-0bde-49e1-be08-dab37bddcf77");
+        var other = Guid.Parse("11111111-2222-3333-4444-555555555555");
+
+        Assert.Equal("Fix the bar · 8d3cb8a2 · Claude", ClaudeStart.AttachTitle("Fix the bar", id));
+        Assert.Equal(new string('x', 80) + " · 8d3cb8a2 · Claude", ClaudeStart.AttachTitle(new string('x', 120), id));
+
+        Assert.True(ClaudeStart.NamesTask(ClaudeStart.AttachTitle("a long title that a session renamed later", id), id));
+        Assert.False(ClaudeStart.NamesTask(ClaudeStart.AttachTitle("Fix the bar", other), id));
+        Assert.False(ClaudeStart.NamesTask(ClaudeStart.AttachTitle("Fix the bar"), id));
+        Assert.False(ClaudeStart.NamesTask(null, id));
+        Assert.True(ClaudeStart.IsSessionWindow(Terminal, ClaudeStart.AttachTitle("Fix the bar", id)));
+    }
+
     // "Open a terminal there so you can trust it?": plain `claude` in the folder, a new window, no profile, so Petre
     // answers the trust prompt himself.
     [Fact]

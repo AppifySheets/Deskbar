@@ -433,9 +433,11 @@ public static class ClaudeStart
     const int MaxTitle = 80;
 
     /// <summary>
-    /// The title of the window on a task's session: the task's title made safe for wt's command line, then " · Claude".
-    /// Deskbar finds the window again by this exact title (Windows Terminal draws every window from one process, so the
-    /// title is the only thing that tells them apart; the "Deskbar Claude" profile's suppressApplicationTitle keeps it).
+    /// A session window's title without a task id: the title made safe for wt's command line, then " · Claude". The
+    /// manager's window has it (ManagerSession.WindowTitle), found by this exact title; so did a task's window before
+    /// the id (see the overload below), and ClaudeTaskActions still finds such a window from an older build by it.
+    /// Windows Terminal draws every window from one process, so the title is the only thing that tells them apart; the
+    /// "Deskbar Claude" profile's suppressApplicationTitle keeps it.
     /// </summary>
     //
     // wt splits its command line into commands at every ';', so each becomes ','. A leading '-' would be read as one of
@@ -443,6 +445,36 @@ public static class ClaudeStart
     // window title cannot show: its first line is used, the one the bar shows. Then the whole is cut to 80 characters,
     // stepping back over a split emoji as FirstMessage does.
     public static string AttachTitle(string taskTitle) => WindowText(taskTitle) + TitleSuffix;
+
+    /// <summary>
+    /// The title of the window on a TASK's session: <see cref="AttachTitle(string)"/> with the task's short id before the
+    /// suffix, <c>Fix the bar · 8d3cb8a2 · Claude</c>. Deskbar finds the window again by the id (<see cref="NamesTask"/>),
+    /// never by the title's words.
+    /// </summary>
+    //
+    // WHY THE ID (task 8d3cb8a2, Petre: "don't we have unique task ids?"). The window keeps the title it opened with (the
+    // "Deskbar Claude" profile's suppressApplicationTitle), while the task's title can change under it: since PR 829 a
+    // session started on a long title is told to rename the task straight after it joins, seconds after a clicked start
+    // opened the window. Found by the task's CURRENT title, that window was then lost: Open Claude opened a second one
+    // and closed the first, the task no longer lit up with its terminal in front, and the guards that keep a session
+    // alive while its window is open, or wait for Petre to leave it before a restart closes it, no longer saw it. The id
+    // never changes, so a window is found whatever the task is called now. It also tells apart two tasks whose titles
+    // agree in their first 80 characters, which the words alone could not (TaskOfWindow's OnlyOne).
+    //
+    // The id goes AFTER the cut, so a long title never pushes it off, and before TitleSuffix, so every session window
+    // still ends with " · Claude" (IsSessionWindow, the bar's Claude icon). Eight hex characters, as Petre and the
+    // pipe's commands name a task; two open tasks sharing them is not a case worth a longer title.
+    public static string AttachTitle(string taskTitle, Guid taskId) => WindowText(taskTitle) + TaskMark(taskId) + TitleSuffix;
+
+    /// <summary>
+    /// Whether a window title is one <see cref="AttachTitle(string, Guid)"/> gave a window on this task, whatever the
+    /// task's title was then.
+    /// </summary>
+    public static bool NamesTask(string? windowTitle, Guid taskId) =>
+        windowTitle is not null && windowTitle.EndsWith(TaskMark(taskId) + TitleSuffix, StringComparison.Ordinal);
+
+    // " · 8d3cb8a2": the separator TitleSuffix uses, then the first eight characters of the task's id.
+    static string TaskMark(Guid taskId) => $" · {taskId.ToString()[..8]}";
 
     // The task's title as a window shows it, the rules above: first line, ';' as ',', no leading dashes or spaces, cut to
     // 80 characters. Shared by AttachTitle and SessionName, so the window reads the same whoever titles it.
