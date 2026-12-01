@@ -352,6 +352,12 @@ public sealed record AppState(
     // task, so it needs sessions to keep their tasks. The choice above is kept, so turning the tasks back on brings it back.
     [JsonIgnore] public bool ClaudePermissionsInEffect => ClaudeTasksInEffect && ClaudePermissions;
 
+    // Whether Deskbar plays Windows' notification sound when a task starts waiting on the user (Deskbar-reports #12,
+    // QuestionChime in Core, QuestionChimes in the App): Manage's "Play a sound when a task asks you something" and
+    // `question-sound on|off`. OFF by default, as the report asked for a mild beep for those who want one, and stored as it
+    // reads: every existing state.json lacks the key, which is off.
+    public bool QuestionSound { get; init; }
+
     // The model Deskbar names when it starts a Claude Code session on a task (ClaudeStart.Arguments; design
     // docs/superpowers/specs/2026-11-25-session-model-pick-design.md), what `claude-model <name>` sets. Null in every
     // state.json that predates it, and null or blank means ClaudeStart.DefaultModel: a start always names a model, so

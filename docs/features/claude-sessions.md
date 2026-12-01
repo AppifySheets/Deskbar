@@ -191,6 +191,10 @@ Under it, **Claude Code sessions keep their tasks in the task list** adds three 
 
 While it is on, Deskbar also keeps one permission rule in the same file, under `permissions.allow`: `Read(//c/Users/<you>/AppData/Roaming/Deskbar/task-images/**)`. That folder holds the pictures you paste into tasks (see [Tasks](tasks.md#the-tasks-window)), and it is outside every session's own folder, so a session in Claude Code's default permission mode would otherwise stop and ask you before reading one. The rule lets sessions read that one folder and nothing else; your own rules stay as they are, and unticking the box takes the rule out again.
 
+### A sound when a task asks you something
+
+**Play a sound when a task asks you something** is off until you tick it (`deskbar.cmd question-sound on|off` from a script). Ticked, Deskbar plays Windows' notification sound once when a task starts waiting on you, asks you a different question, or shows a permission question. It is the sound set for "Notification" in Windows' sound settings, so it follows your volume, and setting that sound to (None) silences it. Several questions arriving within a few seconds ring once. The same question asked again while the task waits, a question reworded in place, a snoozed task, and the questions already open when Deskbar starts or when you tick the box stay quiet. A snoozed question rings when its snooze ends, and a question that comes back after you replied rings again. The manager's own questions do not ring.
+
 ### Permission questions on the task's page
 
 Under the tasks box, **Answer Claude's permission questions in Deskbar** is off until you tick it (`deskbar.cmd claude-permissions on|off` from a script). Ticked, with Claude Code 2.1.332 or newer, Deskbar adds a PermissionRequest hook to `%USERPROFILE%\.claude\settings.json`, running `%APPDATA%\Deskbar\claude-permission-hook.cmd`, and takes only that entry out again when you untick it.

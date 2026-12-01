@@ -233,6 +233,9 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("usage", []) => Usage(),
         // Keeping waiting sessions' caches warm (task c7626c04, RemoteControl.ClaudeHook.cs): the setting, or what is kept.
         ("keep-warm", [var keepWarm]) => KeepWarmCommand(keepWarm),
+        // The sound when a task asks the user something (Deskbar-reports #12, RemoteControl.ClaudeHook.cs): the setting.
+        ("question-sound", []) => QuestionSoundCommand("status"),
+        ("question-sound", [var questionSound]) => QuestionSoundCommand(questionSound),
         // The usage watch's investigator (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md,
         // RemoteControl.Usage.cs): a trip by hand, the investigator's one alert, and its two settings.
         ("usage", ["investigate", .. var note]) => UsageInvestigate(note),

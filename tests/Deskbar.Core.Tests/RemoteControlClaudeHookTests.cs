@@ -439,6 +439,25 @@ public class RemoteControlClaudeHookTests
         Assert.Contains(ControlUsage.All, c => c.Verb == "claude-max-sessions");
     }
 
+    // The question chime (Deskbar-reports #12): off by default, the pipe turns it on and off, a state.json keeps it.
+    [Fact]
+    public void Question_sound_is_off_until_turned_on()
+    {
+        var manager = Started();
+        Assert.False(manager.State.QuestionSound);
+        Assert.Contains("\"questionSound\": \"off\"", Run(manager, "question-sound").Output);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "question-sound", "on").ExitCode);
+        Assert.True(manager.State.QuestionSound);
+        Assert.Contains("\"questionSound\": \"on\"", Run(manager, "question-sound", "status").Output);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>(
+            System.Text.Json.JsonSerializer.Serialize(manager.State))!.QuestionSound);
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "question-sound", "loud").ExitCode);
+        Assert.Equal(ControlReply.Ok, Run(manager, "question-sound", "off").ExitCode);
+        Assert.False(manager.State.QuestionSound);
+    }
+
     // The machine-busy hold (task c454d19a): on by default at the measured 80% CPU, 90% memory and 2 minutes; the pipe turns
     // it off and sets each number within its range, and a state.json from before it reads as the defaults.
     [Fact]

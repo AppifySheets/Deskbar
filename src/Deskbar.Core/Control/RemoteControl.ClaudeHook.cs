@@ -1080,6 +1080,19 @@ public sealed partial class RemoteControl
             _ => ControlReply.Fail(ControlUsage.LineFor("keep-warm")),
         };
 
+    // `question-sound on|off|status` (Deskbar-reports #12): Manage's "Play a sound when a task asks you something" box
+    // (AppState.QuestionSound). status, or no word, says what is set.
+    ControlReply QuestionSoundCommand(string word) =>
+        word.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetQuestionSound(true), DescribeQuestionSound),
+            "off" or "false" or "no" => Reply(manager.SetQuestionSound(false), DescribeQuestionSound),
+            "status" => Success(DescribeQuestionSound()),
+            _ => ControlReply.Fail(ControlUsage.LineFor("question-sound")),
+        };
+
+    object DescribeQuestionSound() => new { questionSound = manager.State.QuestionSound ? "on" : "off" };
+
     object DescribeKeepWarm()
     {
         var status = taskSessions?.KeepWarm?.Status ?? KeepWarmStatus.Empty;

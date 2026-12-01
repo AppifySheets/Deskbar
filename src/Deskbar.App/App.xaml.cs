@@ -2306,6 +2306,13 @@ public partial class App : Application
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
         ResumePermissions();
+        // THE QUESTION CHIME (Deskbar-reports #12, QuestionChimes): Windows' notification sound once when a task starts
+        // waiting on the user, while Manage's "Play a sound when a task asks you something" is ticked. It starts watching
+        // HERE: after ResumePermissions, so the permission cards a restarting copy handed over are already back and its
+        // first look learns them instead of ringing for them, and before the pipe serves, the only way a session can ask,
+        // so no question is missed. Lives as long as the app.
+        QuestionChimes.Watch(tasks, PermissionDesk, Dispatcher, () => manager.State.QuestionSound,
+            ClickTrace.On ? ClickTrace.Write : null);
         // Every five seconds, a question a session's dialog put on its task (a permission, a plan, an MCP request) is
         // settled once the session's transcript shows the dialog was answered in the session (task b310a649,
         // RemoteControl.SettlePrompts), and a dialog question that named the task's page gets the terminal's lead back once

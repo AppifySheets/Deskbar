@@ -443,6 +443,10 @@ public static class ControlUsage
                 + "      task asks you something, or whose work waits behind the cap, Deskbar sends it one tiny turn so its prompt\n"
                 + "      cache lives on and your answer does not reload the whole conversation (on by default; off while\n"
                 + "      claude-resume is off). status lists the sessions kept warm and what the rounds wrote this window"),
+            new("question-sound", "[on|off|status]",
+                "Manage's \"Play a sound when a task asks you something\": Windows' notification sound, once, when a task\n"
+                + "      starts waiting on you or a permission question comes up (off by default). A burst rings once.\n"
+                + "      status, or no word, says what is set"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"

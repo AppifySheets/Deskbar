@@ -172,6 +172,14 @@
                             <TextBlock TextWrapping="Wrap" Text="Answer Claude's permission questions in Deskbar"/>
                         </CheckBox>
                         <TextBlock x:Name="ClaudePermissionsNote" TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"/>
+                        <!-- The question chime (Deskbar-reports #12, AppState.QuestionSound, QuestionChime in Core,
+                             QuestionChimes in the App): Windows' notification sound once when a task starts waiting on you
+                             or a permission question comes up. Off by default. `question-sound on|off|status` is its twin. -->
+                        <CheckBox x:Name="QuestionSoundBox" Margin="40,6,0,0" Checked="OnQuestionSoundToggled" Unchecked="OnQuestionSoundToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Play a sound when a task asks you something"/>
+                        </CheckBox>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="Windows' notification sound, once, when a task starts waiting on you or asks permission. Several at once ring once."/>
                         <!-- Where an add box's start shows the task (TasksPanelState.StartedTaskStaysInPanel, via
                              WorkspaceManager.SetStartedTaskInWindow; Deskbar task bf20f870, ManageWindow.StartedTask.cs).
                              Ticked, the default: the task's own window (task 2d3ccb8d). Unticked: the tasks panel. Last in the
