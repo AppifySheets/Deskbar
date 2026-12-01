@@ -90,7 +90,7 @@ public partial class FloatingBar
     // tab's "Your reply" section with a working or idle mark, so here it counts as working too, and a press on "questions"
     // never opens a section that holds fewer than the button said. Kept out of BarMarkOf, which also draws the old lines.
     InboxMark KindMarkOf(TaskItem task, TaskLine line, Func<TaskItem, bool> replied) =>
-        InboxTabs.MarkOf(task, InboxMarks.StoppedOnLimit, hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
+        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
             @unchecked: _ => line.Delivery.Unchecked, replied: replied);
 
     // What the buttons show, for the paint's shape: each kind, its count and the titles its tooltip names.

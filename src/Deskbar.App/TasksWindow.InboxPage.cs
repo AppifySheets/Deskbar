@@ -467,7 +467,7 @@ public partial class TasksWindow
         InboxMark.Working => "Claude is working",
         InboxMark.Idle => row.LiveCount > 0 ? "Claude is idle" : "No live session",
         InboxMark.WaitsForMerge => "Waits for merge",
-        InboxMark.UsageLimit => "Stopped on the usage limit",
+        InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Waits for your yes or no",

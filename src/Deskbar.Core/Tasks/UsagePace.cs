@@ -365,6 +365,22 @@ public static class UsagePace
         };
     }
 
+    // How each of QueuedReason's usage reasons starts: the usage alarm's hold, the reserve, the week reserve and the pace's
+    // own sum. Not "machine busy" (BusyPause's hold, about the PC, not the usage), nor the cap's words, which are
+    // ClaudeSessions' own ("10 task sessions are running"), nor the reload spread's ("cold reloads took ..."), a pause of
+    // minutes between cold resumes rather than a wait for the usage to come back.
+    static readonly IReadOnlyList<string> UsageReasonStarts = ["usage held", "usage reserve", "week reserve", "usage pace"];
+
+    /// <summary>
+    /// Whether a "Waits to start: " or "Waits to resume: " reason (what follows those words on a task's status line) is one
+    /// of QueuedReason's usage reasons, so the task waits for the usage to allow it rather than for a free slot or a calm
+    /// machine. The Inbox gives such a task the usage limit's mark and section (task ff885580, InboxMarks.WaitsForLimit).
+    /// Read from the stored words because the line is all a task carries; UsagePaceTests check every mode's words against
+    /// it, so a new wording that this list misses fails there.
+    /// </summary>
+    public static bool IsUsageReason(string reason) =>
+        UsageReasonStarts.Any(start => reason.StartsWith(start, StringComparison.Ordinal));
+
     /// <summary>
     /// The bar's usage line with the pace in it (section 7): " · pace 3 of 5" after the reset time, and " · 4 wait" while
     /// the pace holds work back, the tooltip told why. Unchanged while pacing is off or has no reading.
