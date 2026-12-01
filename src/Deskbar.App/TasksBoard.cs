@@ -905,9 +905,13 @@ public sealed partial class TasksBoard : IDisposable
             // A click goes to the task's workspace first, so the new window shows there (GoToTaskWorkspace, task 6fd73502),
             // with the window's handle made inside Open, once its saved place is set. A quiet open never switches; its
             // window is moved there once the shell has placed it (ShowTaskWindowHere).
-            shown.Open(manager.State.TaskWindow, cascade: taskWindows.Count, activate: activate,
-                beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null);
+            // Listed BEFORE it opens (review of task 6fd73502): the switch in beforeShow is a COM call, which pumps messages
+            // on this thread, and a second open of the same task arriving in that pump (a double click, `task open`) must
+            // find this window rather than make another. The cascade counts the windows open before this one.
+            var cascade = taskWindows.Count;
             taskWindows[id] = shown;
+            shown.Open(manager.State.TaskWindow, cascade: cascade, activate: activate,
+                beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null);
         }
         // Opened or brought forward: the manager's "current task" while tasks open in windows (OpenInboxPage, task
         // 2d8215a1), set here as well as on activation, since Windows may not activate it at once.
