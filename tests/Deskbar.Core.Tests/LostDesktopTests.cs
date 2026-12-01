@@ -65,6 +65,25 @@ public class LostDesktopTests
         Assert.Equal(created.Id, store.Stored.Workspaces.Single().DesktopId);
     }
 
+    // Deskbar task 6fd73502: a task window opens on its task's workspace, found through DesktopOfWorkspace. Opening a task
+    // is not Petre picking the workspace, so a desktop closed behind Deskbar's back is NOT bound again or created: the
+    // lookup fails, nothing is written, and the window opens on the desktop in front instead.
+    [Fact]
+    public void A_task_windows_desktop_lookup_never_brings_a_closed_desktop_back()
+    {
+        var work = Live("Work");
+        var manager = Started(("Work", work));
+        Assert.Equal(work, manager.DesktopOfWorkspace(Named(manager, "Work").Id).Value);
+
+        desktops.Desktops.RemoveAll(d => d.Id == work);
+        _ = Live("work");
+
+        Assert.True(manager.DesktopOfWorkspace(Named(manager, "Work").Id).IsFailure);
+        Assert.Equal(work, Named(manager, "Work").DesktopId);
+        Assert.Single(desktops.Desktops);
+        Assert.True(manager.DesktopOfWorkspace(Guid.NewGuid()).IsFailure);
+    }
+
     [Fact]
     public void A_free_desktop_with_the_same_name_is_adopted_instead_of_creating_one()
     {

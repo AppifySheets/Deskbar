@@ -224,6 +224,16 @@ public sealed partial class TasksBoard : IDisposable
     internal Action<nint, Maybe<Guid>>? ShowTaskWindowHere { get; init; }
 
     /// <summary>
+    /// Takes Petre to the task's workspace before a NEW task window is first shown, on an activating open only (Deskbar
+    /// task 6fd73502): the window then appears on that workspace, as any window does on the desktop in front, instead of
+    /// showing here and being moved. A window the shell has just been asked to show is on no desktop for a moment and
+    /// cannot be moved yet (TasksBoard.Arrival.cs has the trace), and a foreground window moved away drags Windows after
+    /// it. The App switches through the manager, landing in this window's handle (WorkspaceManager.SwitchInto). Nothing
+    /// for a task on no workspace or on the one in front. None (the tests): nothing happens.
+    /// </summary>
+    internal Action<nint, Maybe<Guid>>? GoToTaskWorkspace { get; init; }
+
+    /// <summary>
     /// Whether the window lives on a workspace the tiler acts on (task 4c746a42: a task window tiles like any app's
     /// window). A task window there does not save its place, since the grid chose it, even while it is minimized or
     /// maximized and so off the grid. The app asks the window's workspace; the tests and a copy with no tiling: never.
@@ -869,6 +879,9 @@ public sealed partial class TasksBoard : IDisposable
         if (shutDown) return Result.Failure("Deskbar is closing");
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
         if (task.HasNoValue) return Report(Result.Failure($"No task with id {id}"));
+        // Where the window belongs: the task's workspace (task 6fd73502, see WHERE THEY OPEN above), read from the board
+        // now, so a task moved to another workspace since its window opened brings the window along on the next open.
+        var home = task.Value.WorkspaceId;
         if (!taskWindows.TryGetValue(id, out var shown))
         {
             shown = NewTaskWindow();
@@ -889,15 +902,16 @@ public sealed partial class TasksBoard : IDisposable
             // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage).
             shown.Activated += (_, _) => lastTaskWindow = id;
             shown.Present(DetailOf(task.Value));
-            shown.Open(manager.State.TaskWindow, cascade: taskWindows.Count, activate: activate);
+            // A click goes to the task's workspace first, so the new window shows there (GoToTaskWorkspace, task 6fd73502),
+            // with the window's handle made inside Open, once its saved place is set. A quiet open never switches; its
+            // window is moved there once the shell has placed it (ShowTaskWindowHere).
+            shown.Open(manager.State.TaskWindow, cascade: taskWindows.Count, activate: activate,
+                beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null);
             taskWindows[id] = shown;
         }
         // Opened or brought forward: the manager's "current task" while tasks open in windows (OpenInboxPage, task
         // 2d8215a1), set here as well as on activation, since Windows may not activate it at once.
         lastTaskWindow = id;
-        // Where the window belongs: the task's workspace (task 6fd73502, see WHERE THEY OPEN above), read from the board
-        // now, so a task moved to another workspace since its window opened brings the window along on the next open.
-        var home = task.Value.WorkspaceId;
         if (!activate)
         {
             // Shown on top without the keyboard (see the activate parameter), on the task's workspace without switching

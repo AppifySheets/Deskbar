@@ -5012,13 +5012,28 @@ public sealed class WorkspaceManager(
     // floated over the arriving workspace's grid at the old tile's rectangle until something unrelated re-tiled.
     public Result MoveWithoutMemory(WindowHandle window, Guid desktopId) => MoveWindowTo(window, desktopId);
 
-    // The desktop a workspace lives on now, the way Switch finds it: a desktop that vanished is bound again first
-    // (WithLiveDesktop). Fails for a workspace that is gone or has no desktop (compatibility mode). For a task window,
-    // which opens on its task's workspace (Deskbar task 6fd73502, App.BringTaskWindowHere).
+    // The desktop a workspace lives on now, only when that desktop is live. For a task window, which opens on its task's
+    // workspace (Deskbar task 6fd73502, App.BringTaskWindowHere). Fails for a workspace that is gone, has no desktop
+    // (compatibility mode) or whose desktop has vanished, and the task window then opens on the desktop in front.
+    // DELIBERATELY NOT WithLiveDesktop, which binds a vanished desktop again and may create one: that is for a workspace
+    // Petre picked himself (WithLiveDesktop's header), and opening a task is not asking for a closed desktop to come back.
     public Result<Guid> DesktopOfWorkspace(Guid workspaceId) =>
-        Workspace(workspaceId).Bind(WithLiveDesktop).Bind(w => w.DesktopId is { } id
-            ? Result.Success(id)
+        Workspace(workspaceId).Bind(w => w.DesktopId is { } id
+            ? desktops.GetDesktops().Bind(live => live.Any(d => d.Id == id)
+                ? Result.Success(id)
+                : Result.Failure<Guid>($"The desktop of workspace '{w.Name}' is gone."))
             : Result.Failure<Guid>("Workspace has no desktop (compatibility mode)."));
+
+    // Switches to a workspace and lands IN the given window there, the way a drop of the window you are in does (Follow):
+    // the arrival activates that window instead of the one the ledger remembers for the desktop, which would otherwise
+    // take the foreground a moment after the caller activated its own. For a task window opened on its task's workspace
+    // (Deskbar task 6fd73502, App.BringTaskWindowHere). Ask only when that workspace is not the one in front: a switch to
+    // the desktop you are on raises no arrival, and the one-shot would then wait for an unrelated one.
+    public Result SwitchInto(WindowHandle window, Guid workspaceId)
+    {
+        followed = window;
+        return Switch(workspaceId).TapError(_ => followed = Maybe<WindowHandle>.None);
+    }
 
     public Result UnpinWindow(WindowHandle window) =>
         desktops.Unpin(window).Tap(() => ForgetPlacement(window));
