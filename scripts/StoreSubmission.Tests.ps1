@@ -66,6 +66,36 @@ Describe 'Get-StoreSubmitDecision' {
         (Get-StoreSubmitDecision -PendingStatus 'PendingCommit' -PublishedVersion '2.2.25.0' -CandidateVersion '2.2.27').Action | Should Be 'Fail'
     }
 
+    It 'does not ask for a discard unless a person asked for one' {
+        (Get-StoreSubmitDecision -PendingStatus 'PendingCommit' -PublishedVersion '2.2.25.0' -CandidateVersion '2.2.27').Discard | Should Be $false
+    }
+
+    It 'discards an open draft on request and submits the newer package' {
+        $d = Get-StoreSubmitDecision -PendingStatus 'PendingCommit' -PublishedVersion '2.6.92.0' -CandidateVersion '2.6.137' -DiscardDraft
+        $d.Discard | Should Be $true
+        $d.Action | Should Be 'Submit'
+    }
+
+    It 'still discards the draft on request when the Store is not behind' {
+        $d = Get-StoreSubmitDecision -PendingStatus 'PendingCommit' -PublishedVersion '2.6.92.0' -CandidateVersion '2.6.92' -DiscardDraft
+        $d.Discard | Should Be $true
+        $d.Action | Should Be 'Skip'
+    }
+
+    It 'never discards a submission that is past being a draft' {
+        'Certification', 'CommitStarted', 'CertificationFailed', 'PendingPublication' | ForEach-Object {
+            $d = Get-StoreSubmitDecision -PendingStatus $_ -PublishedVersion '2.2.25.0' -CandidateVersion '2.2.27' -DiscardDraft
+            $d.Discard | Should Be $false
+            $d.Action | Should Not Be 'Submit'
+        }
+    }
+
+    It 'has nothing to discard when nothing is pending' {
+        $d = Get-StoreSubmitDecision -PendingStatus '' -PublishedVersion '2.2.25.0' -CandidateVersion '2.2.27' -DiscardDraft
+        $d.Discard | Should Be $false
+        $d.Action | Should Be 'Submit'
+    }
+
     It 'fails on a submission held for Publish now' {
         (Get-StoreSubmitDecision -PendingStatus 'PendingPublication' -PublishedVersion '2.2.25.0' -CandidateVersion '2.2.27').Action | Should Be 'Fail'
     }
@@ -100,6 +130,30 @@ Describe 'Select-StoreCandidate' {
 
     It 'returns nothing when no Store package is left' {
         Select-StoreCandidate @([pscustomobject]@{ Name = 'wack-report-2.2.27'; Expired = $false }) | Should BeNullOrEmpty
+    }
+}
+
+Describe 'Invoke-StoreRetry' {
+    It 'returns the output of a call that works the first time' {
+        Invoke-StoreRetry 'x' { 'done' } -DelaySeconds 0 | Should Be 'done'
+    }
+
+    It 'tries again after a failure and returns the later success' {
+        $script:calls = 0
+        $result = Invoke-StoreRetry 'x' { $script:calls++; if ($script:calls -lt 3) { throw 'Partner Center hiccup' }; 'done' } -DelaySeconds 0
+        $result | Should Be 'done'
+        $script:calls | Should Be 3
+    }
+
+    It 'gives up after the attempts and rethrows the last failure' {
+        $script:calls = 0
+        { Invoke-StoreRetry 'x' { $script:calls++; throw "failure $script:calls" } -Attempts 2 -DelaySeconds 0 } | Should Throw 'failure 2'
+        $script:calls | Should Be 2
+    }
+
+    It 'sees the variables of the function that calls it' {
+        function Use-Local([string] $Value) { Invoke-StoreRetry 'x' { "got $Value" } -DelaySeconds 0 }
+        Use-Local 'it' | Should Be 'got it'
     }
 }
 
