@@ -48,6 +48,10 @@ public class ClaudeTaskActionsTests
         // The task windows an add box's start opened (Deskbar task 2d3ccb8d, ShowStartedTask), by task, and how many
         // starts had been asked of Claude when each opened, so a test can tell the window came before the start.
         public List<(Guid Task, int StartsBefore)> TaskWindows { get; } = [];
+        // The usage reserve's question (task 7b445bda, GoPastReserve): each act asked about, and Petre's answer (yes by
+        // default, as outside the reserve).
+        public List<OwnWork> ReserveAsked { get; } = [];
+        public bool PastReserve { get; set; } = true;
         public List<string> Forgotten { get; } = [];
         // `claude stop <short id>` calls, for "Stop Claude and close" (task 37cd7081), and what each answers.
         public List<string> Stopped { get; } = [];
@@ -125,6 +129,11 @@ public class ClaudeTaskActionsTests
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
                 ShowStartedTask = id => TaskWindows.Add((id, Starts.Count)),
+                GoPastReserve = (_, work) =>
+                {
+                    ReserveAsked.Add(work);
+                    return PastReserve;
+                },
                 Forget = Forgotten.Add,
                 Stop = shortId =>
                 {
@@ -745,6 +754,46 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Starts);
         Assert.Empty(rig.TaskWindows);
         Assert.Single(rig.Told);
+    });
+
+    // Deskbar task b120db86 (Petre: "no should still create a task, but not start it"): an add box's start answered No in
+    // the usage reserve keeps the task it added, starts nothing, and shows the task as a start would, so it does not
+    // look dropped. The question is the add box's own, whose wording says No keeps the task.
+    [Fact]
+    public void An_add_box_start_refused_at_the_reserve_keeps_and_shows_the_task() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.PastReserve = false;
+
+        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Settle();
+
+        Assert.Equal([OwnWork.AddAndStart], rig.ReserveAsked);
+        Assert.Empty(rig.Starts);
+        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
+        Assert.Contains(rig.Tasks.Board.Tasks, t => t.Id == task.Id);
+        Assert.Empty(rig.Told);
+    });
+
+    // The menu's Start Claude on this, refused at the reserve, still asks the plain start question and opens nothing:
+    // the task was already there, and the line it was started from shows it.
+    [Fact]
+    public void A_menu_start_refused_at_the_reserve_opens_nothing() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.PastReserve = false;
+
+        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Settle();
+
+        Assert.Equal([OwnWork.Start], rig.ReserveAsked);
+        Assert.Empty(rig.Starts);
+        Assert.Empty(rig.TaskWindows);
+        Assert.Empty(rig.Launches);
     });
 
     // PickFolder is Offer's folder half, which a repeat set from the menu uses too (task 0b78269e): one folder is the

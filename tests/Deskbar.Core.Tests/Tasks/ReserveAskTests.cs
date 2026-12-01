@@ -53,4 +53,16 @@ public sealed class ReserveAskTests
     [InlineData(OwnWork.RunNow, "Start anyway?")]
     public void Every_act_that_starts_work_asks(OwnWork work, string choice) =>
         Assert.Contains(choice, ReserveAsk.Question(At(0.90), Claudes, work).Value);
+
+    // An add box's start (Deskbar task b120db86): the task is already added when this is asked, so the box says No keeps it,
+    // where a start on an existing task still says No starts nothing.
+    [Fact]
+    public void An_add_box_start_says_no_keeps_the_task()
+    {
+        var question = ReserveAsk.Question(At(0.94), Plain, OwnWork.AddAndStart).Value;
+
+        Assert.Contains("Starting Claude on \"Fix the login page\" spends from that reserve.", question);
+        Assert.EndsWith("Start anyway? No adds the task without starting Claude.", question);
+        Assert.DoesNotContain("No starts nothing", question);
+    }
 }
