@@ -30,7 +30,8 @@ public abstract record ManagerWake
 //   * QUESTIONS ARE NOT CARRIED (task 6a87df67). Step 2 also woke on a question two hours old and listed new questions
 //     alongside; the manager then repeated them to the user, who said "manager doesn't have to tell me each merge and
 //     needs you now" and "tasks do it themselves already on the bar". Every waiting task shows its question on the bar
-//     and in the tasks panel already, so the wake no longer mentions them.
+//     and in the tasks panel already, so the wake no longer mentions them. Except while the user is away from the PC
+//     (task 7290502b): then Relay, below, hands the new ones to the manager for the phone, in a wake of their own.
 //   * THE DOT (ManagerRecord.Unread) lights only when a nudge already failed: a task handed back AGAIN today, which the
 //     manager names to the user. A first hand-back is the manager's own work (one comment), with nothing for the user.
 //   * At most one wake per MinGap, counted from ManagerRecord.Since (the manager's start, then each wake). Since is
@@ -100,6 +101,102 @@ public static class ManagerWakes
             $"{Prefix} Usage alert: {Cut(finding, 300)}",
             $"Deskbar's usage investigator found this and asked the user on task {Name(investigation)}, where the options are.",
             "Put it to the user in one line with your task ask, naming that task so they answer there; do not answer it yourself.");
+
+    // ---- THE RELAY WHILE AWAY (Deskbar task 7290502b) ------------------------------------------------------------------
+    //
+    // The user: "can you ask tasks to send questions to you so that you can ask me in the mobile app?" The manager is the
+    // one session in the Claude phone app (Remote Control is on for it alone, task 1c9eefdf), so a task's own question
+    // never reached the phone: it shows on the bar and in the tasks panel, which the user cannot see away from the PC.
+    // Task 6a87df67 had taken questions OUT of the wakes because at the desk the manager only repeated the bar. Both hold
+    // with one rule, the user's pick (option A, "make it 30 minutes"): questions go to the manager only while the user is
+    // AWAY, that is no keyboard or mouse input for Away, or the screen locked. At the desk nothing changes.
+    //
+    //   * WHICH QUESTIONS: an open, unsnoozed task waiting on the user whose question was asked (TaskItem.Raised, which
+    //     TaskBoard.Ask sets on every ask) after BOTH the user's last input and the last relay (RelayedThrough). A question
+    //     asked after the user's last input is one they cannot have read at the desk; one asked before it they may have,
+    //     and "what's waiting on me?" (the briefing) covers those. A task that asks again gets a new Raised, so a changed
+    //     question is relayed again.
+    //   * A BATCH: questions often come in bursts (a stack of PRs, a round of tasks), and each wake is a manager turn. So
+    //     the relay waits until the newest new question is RelaySettle old, unless the oldest has waited RelayLongest.
+    //   * NOT UNDER MinGap, and it does not move Since: a question an hour late on the phone is the failure this fixes.
+    //     The event wakes keep their own rhythm, as with the usage alert.
+    //   * Only today's manager, as with every wake: the user opening it that day is the opt-in, and no manager is started
+    //     for a relay.
+    //   * The instructions travel with the wake (the briefing is at its 40 line cap); the briefing's two lines only lift
+    //     its "never relay" for a wake that hands questions over, and say where the user's answer goes.
+    //
+    // A PURE FUNCTION, like Plan: the away reading (how long since the last input, whether the screen is locked) comes in.
+
+    /// <summary>How long without keyboard or mouse input counts as away (the user: "make it 30 minutes").</summary>
+    public static readonly TimeSpan Away = TimeSpan.FromMinutes(30);
+
+    /// <summary>How long the newest new question must have stood before a relay, so a burst goes as one wake.</summary>
+    public static readonly TimeSpan RelaySettle = TimeSpan.FromMinutes(1);
+
+    /// <summary>The longest the oldest new question waits for the burst to settle.</summary>
+    public static readonly TimeSpan RelayLongest = TimeSpan.FromMinutes(5);
+
+    /// <summary>The most of one question the wake carries, so a pasted page cannot blow it up.</summary>
+    public const int RelayQuestionLimit = 1500;
+
+    /// <summary>
+    /// The relay while away (see above): a wake handing the manager the questions asked since the user left, or Nothing.
+    /// <paramref name="sinceLastInput"/> is GetLastInputInfo's reading (TimeSpan.MaxValue when it failed, read as away);
+    /// <paramref name="locked"/> whether the screen is locked now.
+    /// </summary>
+    public static ManagerWake Relay(ManagerRecord record, TaskBoard board, DateOnly today, DateTimeOffset now,
+        TimeSpan sinceLastInput, bool locked)
+    {
+        if (record.Day != today) return new ManagerWake.Nothing(record);
+        if (!locked && sinceLastInput < Away) return new ManagerWake.Nothing(record);
+
+        // When the user last touched the PC. A failed reading (MaxValue) or one older than a day puts it a day back, which
+        // only keeps `now - sinceLastInput` from overflowing; RelayedThrough still bounds what goes.
+        var lastInput = now - (sinceLastInput > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : sinceLastInput);
+        var floor = record.RelayedThrough is { } relayed && relayed > lastInput ? relayed : lastInput;
+
+        var asked = board.Tasks
+            .Where(t => t.IsOpen && !t.IsSnoozed && t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue && t.Raised > floor)
+            .OrderBy(t => t.Raised)
+            .ToList();
+        if (asked.Count == 0) return new ManagerWake.Nothing(record);
+        // The burst rule: wait while questions are still arriving, but never past RelayLongest for the first one.
+        if (now - asked[^1].Raised < RelaySettle && now - asked[0].Raised < RelayLongest) return new ManagerWake.Nothing(record);
+
+        return new ManagerWake.Wake(RelayMessage(asked, sinceLastInput, locked), record with { RelayedThrough = now });
+    }
+
+    // The relay's text: why the questions come (away, and how), each question whole with its task's short id and title,
+    // then what to do with them and with the user's answer. ManagerSession.QuoteMarker is the marker a task's session takes
+    // as the user's own words (SessionBriefing), so the answer can settle the question there.
+    static string RelayMessage(IReadOnlyList<TaskItem> asked, TimeSpan sinceLastInput, bool locked) =>
+        string.Join("\n", new[]
+            {
+                new[]
+                {
+                    $"{Prefix} The user is away from the PC ({AwayReason(sinceLastInput, locked)}) and reads you on the phone.",
+                    "These tasks asked them something since they left:",
+                },
+                asked.Select(t => $"- {Name(t)}{(t.QuestionIsDeploy ? " (a deploy to do)" : "")}: {Indented(t.Question.Value)}"),
+                new[]
+                {
+                    "Write them in your reply, numbered, each with its task's title and short id, the question whole with its links.",
+                    "Not with task ask, and no other news in that reply.",
+                    $"When the user answers one, post their words on that task: task comment <id> - starting \"{ManagerSession.QuoteMarker}\".",
+                    "A merge or a deploy stays theirs to do: point them at its link.",
+                },
+            }.SelectMany(lines => lines));
+
+    static string AwayReason(TimeSpan sinceLastInput, bool locked) =>
+        locked ? "the screen is locked"
+        : sinceLastInput >= TimeSpan.FromDays(1) ? "no input for a long time"
+        : $"no keyboard or mouse for {(int)sinceLastInput.TotalMinutes} minutes";
+
+    // A question keeps its own lines (a numbered choice reads badly flattened), each indented under its bullet, cut to
+    // RelayQuestionLimit characters.
+    static string Indented(string question) =>
+        (question.Trim() is var text && text.Length > RelayQuestionLimit ? text[..(RelayQuestionLimit - 1)].TrimEnd() + "…" : text)
+            .ReplaceLineEndings("\n").Replace("\n", "\n  ");
 
     // The wake's text: what happened, one line per task, then one line pointing at the briefing's wake rules
     // (ManagerSession.Briefing), which say what to do with it. Kept short: the manager pays for every character.

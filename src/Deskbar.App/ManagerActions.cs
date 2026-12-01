@@ -60,7 +60,8 @@ namespace Deskbar.App;
 //
 //   * ManagerWakes.Plan (Core, pure) decides from the stored record, the board, the list and the time whether to wake the
 //     manager and with what message: a hand-back only (task 6a87df67 dropped the question wakes), at most once per 30
-//     minutes, only today's manager and never while it is busy.
+//     minutes, only today's manager and never while it is busy. While the user is away from the PC, ManagerWakes.Relay
+//     also hands it the questions tasks asked since (task 7290502b), outside that gap, so they reach the phone.
 //   * The message goes by the roads a comment takes to a task's session (CommentWake.PlanFor): into the manager's inbox
 //     when it runs (its waiter wakes it), a BARE resume with the message when it does not run, stop then resume when its
 //     waiter lapsed. A resume that fails leaves the message in the inbox, where its next waiter finds it.
@@ -118,6 +119,14 @@ public sealed class ManagerActions : IDisposable
     bool waking;
     bool openAfterWake;
 
+    // THE AWAY READING for the relay of tasks' questions (task 7290502b, ManagerWakes.Relay): how long since the last
+    // keyboard or mouse input (InputActivity in the app), and whether the screen is locked (ScreenLock). Without the first
+    // (tests of the click) nothing is relayed.
+    readonly Func<TimeSpan>? sinceLastInput;
+    readonly Func<bool> locked;
+    // A relay held by the usage pace was traced (Tick), once per hold.
+    bool relayHeldTraced;
+
     // A usage alert waiting for the next tick (Alert; usage watch step 2). Set from the pipe's thread, taken on `scheduler`,
     // so it is swapped with Interlocked rather than guarded by `pending`. One at a time: an investigation alerts once.
     string? alert;
@@ -164,9 +173,11 @@ public sealed class ManagerActions : IDisposable
     public ManagerActions(WorkspaceManager manager, ClaudeSessions sessions, ClaudeTaskActions actions, string stateDir, string shimPath,
         IScheduler scheduler, Func<DateOnly>? today = null, Action<string>? trace = null, Func<string, string>? longPath = null,
         Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
-        Action<WakeEntry>? recordWake = null)
+        Action<WakeEntry>? recordWake = null, Func<TimeSpan>? sinceLastInput = null, Func<bool>? locked = null)
     {
         this.recordWake = recordWake ?? (_ => { });
+        this.sinceLastInput = sinceLastInput;
+        this.locked = locked ?? (() => false);
         this.tasks = tasks;
         this.inbox = inbox;
         // The event wakes' tick: every emission of the sessions poll, brought onto `scheduler` (Tick touches the state).
@@ -497,6 +508,28 @@ public sealed class ManagerActions : IDisposable
             else trace?.Invoke("manager: usage alert dropped, the manager is yesterday's");
             return;
         }
+        // THE RELAY WHILE AWAY (task 7290502b; the rule and its reasons in ManagerWakes.Relay): the questions tasks asked
+        // since the user left the PC, handed to the manager so it puts them to the user on the phone. Before the planned
+        // wakes and outside their 30 minute gap (it moves no Since), delivered by the same roads (a busy manager gets it in
+        // its inbox). Held like the event wakes while Deskbar's own work is stopped by the usage pace: nothing is stored,
+        // so the next tick plans it again. The user's own message to the manager is never held, so "what's waiting on
+        // me?" from the phone still works then.
+        if (sinceLastInput is not null
+            && ManagerWakes.Relay(record, tasks.Board, today(), scheduler.Now, sinceLastInput(), locked()) is ManagerWake.Wake(var relay, var relayed))
+        {
+            if (sessions.StopsAutomaticWork())
+            {
+                if (!relayHeldTraced) trace?.Invoke($"manager: a relay of tasks' questions to {record.SessionId} waits, Deskbar's own work is stopped by the usage pace");
+                relayHeldTraced = true;
+            }
+            else
+            {
+                relayHeldTraced = false;
+                trace?.Invoke($"manager: relaying tasks' questions to {record.SessionId}, the user is away");
+                Wake(record, relay, relayed, listed);
+                return;
+            }
+        }
         switch (ManagerWakes.Plan(record, tasks.Board, listed, today(), scheduler.Now, tasks.RedRuns))
         {
             case ManagerWake.Nothing(var kept) when kept != record:
@@ -823,6 +856,9 @@ public sealed class ManagerActions : IDisposable
                 Since = after.Since,
                 Unread = current.Unread || (sent.IsSuccess && after.Unread),
                 HandedBack = sent.IsSuccess ? after.HandedBack : current.HandedBack,
+                // The relay's mark (task 7290502b) moves like Since, delivered or not: a failed resume leaves the message
+                // in the inbox for the next waiter, and retrying on every 15 second tick would only loop on the failure.
+                RelayedThrough = after.RelayedThrough,
             });
         // A click that came during the wake, then any page message that waited on it (task 6c4c067f).
         Settled();
