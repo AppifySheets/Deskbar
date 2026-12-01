@@ -1286,8 +1286,9 @@ public sealed record ClaudeTaskSeams(
     public Func<Guid, Result<StartedAnyway>> StartAnyway { get; init; } = _ => Result.Failure<StartedAnyway>("No way to start a task anyway");
 
     /// <summary>
-    /// The deliveries in CommentWaker's one-at-a-time queue now, the one being delivered included (CommentWaker.Queued), so
-    /// Start anyway can say how many are ahead of the request it just queued. None by default.
+    /// The user's own deliveries in CommentWaker's one-at-a-time queue now plus the one being delivered (CommentWaker.Queued):
+    /// a user's request goes ahead of the manager's and Deskbar's, so these are what Start anyway's request, itself one of
+    /// them, waits behind. None by default.
     /// </summary>
     public Func<int> DeliveriesQueued { get; init; } = () => 0;
 
