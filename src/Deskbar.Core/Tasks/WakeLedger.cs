@@ -93,6 +93,11 @@ public enum WakeReason
     MachineBusyPause,
     /// <summary>Added for the machine-busy hold: a session that waited out a busy spell told to carry on.</summary>
     MachineBusyResume,
+    /// <summary>
+    /// Added for task 7290502b: the manager handed the questions tasks asked while the user is away (ManagerWakes.Relay),
+    /// apart from its event wakes so the usage investigator can tell the two apart.
+    /// </summary>
+    QuestionRelay,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -136,6 +141,7 @@ public static class WakeLedger
         [WakeReason.ManagerRelay] = "manager-relay",
         [WakeReason.MachineBusyPause] = "machine-busy-pause",
         [WakeReason.MachineBusyResume] = "machine-busy-resume",
+        [WakeReason.QuestionRelay] = "question-relay",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

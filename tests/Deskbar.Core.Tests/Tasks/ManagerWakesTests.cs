@@ -248,6 +248,38 @@ public sealed class ManagerWakesTests
         Assert.DoesNotContain("11111111", wake.Message);
     }
 
+    // The review's bug: Raised moves when a session re-asks the same words or a set-aside question is restored. The same
+    // question must not reach the phone again; a changed one must.
+    [Fact]
+    public void The_same_question_asked_again_is_not_relayed_twice()
+    {
+        var first = Assert.IsType<ManagerWake.Wake>(Relay(Record(), Board(Asked(id1, At(40))), At(42), TimeSpan.FromMinutes(45)));
+        Assert.Equal([ManagerWakes.RelayKey(Asked(id1, At(40)))], first.Record.RelayedQuestions);
+
+        // Re-asked with the same words at minute 50: nothing.
+        Assert.IsType<ManagerWake.Nothing>(Relay(first.Record, Board(Asked(id1, At(50))), At(52), TimeSpan.FromMinutes(55)));
+        // Re-asked with new words: relayed, and the old key is dropped.
+        var changed = Assert.IsType<ManagerWake.Wake>(Relay(first.Record, Board(Asked(id1, At(50), "Merge PR 513?")), At(52), TimeSpan.FromMinutes(55)));
+        Assert.Contains("Merge PR 513?", changed.Message);
+        Assert.Equal([ManagerWakes.RelayKey(Asked(id1, At(50), "Merge PR 513?"))], changed.Record.RelayedQuestions);
+    }
+
+    [Fact]
+    public void The_relay_key_is_stable_across_processes()
+    {
+        // FNV-1a over the trimmed question, not string.GetHashCode (randomised per process): the key is stored.
+        Assert.Equal(ManagerWakes.RelayKey(Asked(id1, At(1), " Ship it? ")), ManagerWakes.RelayKey(Asked(id1, At(9), "Ship it?")));
+        Assert.Equal("11111111000000000000000000000001:cbf29ce484222325", ManagerWakes.RelayKey(Asked(id1, At(1), "")));
+    }
+
+    [Fact]
+    public void A_dialog_question_is_marked_as_needing_the_PC()
+    {
+        var wake = Assert.IsType<ManagerWake.Wake>(
+            Relay(Record(), Board(Asked(id1, At(40), $"{DialogQuestion.Lead} Pick A or B")), At(60), TimeSpan.FromMinutes(45)));
+        Assert.Contains("waits in a dialog: only the PC can answer it", wake.Message);
+    }
+
     [Fact]
     public void A_burst_waits_for_its_last_question_unless_the_first_has_waited_long()
     {

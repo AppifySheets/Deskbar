@@ -6,9 +6,9 @@ namespace Deskbar.Windows.Monitoring;
 // ManagerWakes.Relay). The user picked "away" as no keyboard or mouse for 30 minutes OR the screen locked: Win+L on the
 // way out should send questions to the phone at once, not half an hour later.
 //
-// SystemEvents.SessionSwitch reports SessionLock and SessionUnlock for this user's session. SystemEvents runs its own
-// hidden window on its own thread, so the event arrives off the UI thread; the flag is a volatile bool, read on the UI
-// thread by ManagerActions.Tick. Nothing is known before the first event, so a Deskbar started on a locked screen
+// SystemEvents.SessionSwitch reports SessionLock and SessionUnlock for this user's session. Built on the UI thread (an STA
+// thread), SystemEvents shares that thread for its window, so the event arrives there; were it ever built elsewhere it
+// would come on SystemEvents' own thread, so the flag is a volatile bool either way, read by ManagerActions.Tick. Nothing is known before the first event, so a Deskbar started on a locked screen
 // reads "not locked" until the next lock, and the 30 minute idle rule still covers that case.
 public sealed class ScreenLock : IDisposable
 {
