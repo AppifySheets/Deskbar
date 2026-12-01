@@ -46,7 +46,14 @@ public static class SessionRank
     {
         // Read once per call, not once per comparison: the bar asks this for every task line on each rebuild.
         var words = LastWords(comments);
-        return ordered.ThenByDescending(item => live(item) && words.TryGetValue(sessionOf(item).Id, out var at) ? at : DateTimeOffset.MinValue)
+        // NOR DOES A REPLACED SESSION'S WORD. /clear (or a model switch's copy) carried that conversation on under another
+        // id, so its old ask is the copy's history, not a claim on the task, even when a session list shows the old id
+        // running again and so live (JsonTaskStoreTests, "fields this build does not know": a replaced s1 that asked
+        // "Started" came back live and took the click from its copy, which had not written yet). CommentWake and
+        // ClaudeChatSource leave replaced sessions out altogether; here they keep their place, just without the word.
+        return ordered.ThenByDescending(item => live(item) && !sessionOf(item).Replaced && words.TryGetValue(sessionOf(item).Id, out var at)
+                ? at
+                : DateTimeOffset.MinValue)
             .ThenByDescending(item => sessionOf(item).Joined);
     }
 }
