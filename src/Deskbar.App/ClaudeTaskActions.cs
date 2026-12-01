@@ -891,7 +891,16 @@ public sealed class ClaudeTaskActions : IDisposable
         // Inside the usage reserve his start asks first (task 7b445bda, ReserveAsk); No starts nothing. Before the second
         // session's question (review): that one reads whether a session runs now, which the reserve box, left open, can
         // outlast.
-        if (!seams.GoPastReserve(task, OwnWork.Start)) return null;
+        // From an add box (background) the task was added before this is asked, so No keeps it as a plain note (Deskbar
+        // task b120db86; Petre: "no should still create a task, but not start it"). An add box's start does not select
+        // or scroll to the note it adds (task 7b17a573), so on No nothing showed where it went and it read as dropped:
+        // the task is shown as a start would show it (ShowStartedTask, task 2d3ccb8d, which already opens "even if it's
+        // going to hold due to limits"), its own window or the tasks panel, with no session on it.
+        if (!seams.GoPastReserve(task, background ? OwnWork.AddAndStart : OwnWork.Start))
+        {
+            if (background) seams.ShowStartedTask(task.Id);
+            return null;
+        }
         if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
         return PickFolder(task, folder =>

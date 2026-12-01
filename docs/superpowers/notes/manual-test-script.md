@@ -2371,6 +2371,7 @@ RA1. With usage past the line, Start Claude on this on a task with no session: a
 RA2. A comment on a task with a session, past the line: the same box, "Send it anyway?". No: the comment is not posted and the words are still in the box. Yes: it posts and wakes the session. A comment on a task no Claude works on posts without a box.
 RA3. Reevaluate (panel and bar menus), Wake now on a recurring task, and a session line's Clear each ask first; No leaves things as they were (Clear stops nothing).
 RA4. Under the line none of these ask. Start anyway and Open Claude never ask.
+RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board as a note with no session, and its own window opens on it (or the tasks panel shows it, with "Open a started task in its own window" unticked); nothing starts and no Waits-to-start line. The same from the panel's add box. Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
 RA5. Hold a task, then have the manager pass on your words to it ("The user says: ..."): the task stays held, its thread says the manager's comment has not reached the session because the task is held by you, and the trace has "waits, the task is held by the user". Choose Start anyway (or comment yourself): the hold ends and the relayed comment goes on the next list.
 
 

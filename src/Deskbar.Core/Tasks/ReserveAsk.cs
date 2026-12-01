@@ -18,9 +18,13 @@ namespace Deskbar.Core.Tasks;
 //     task no session works on wakes nothing, so it is not asked about.
 //   * OwnWork.Reevaluate: the Reevaluate item (TasksBoard and the bar's line menu).
 //   * OwnWork.RunNow: "Wake now" on a recurring task between runs, which starts its run.
+//   * OwnWork.AddAndStart: an add box's start (Enter, the play button, the camera) on the task it has just added.
 // Yes goes as before: recorded as his wake, so the reserve stop leaves its turn running. No does nothing: the start does
-// not go, the comment stays in its box unsent. The question names where usage stands (the pace's own words for the
-// reserve, PaceDecision.Why) and what the act would wake.
+// not go, the comment stays in its box unsent. An add box's No keeps the task it added, as a plain note that nothing
+// starts (Deskbar task b120db86; Petre: "no should still create a task, but not start it"): the add has already
+// happened by the time the question is put, and the box said "No starts nothing", which read as if No dropped the task
+// too. The question names where usage stands (the pace's own words for the reserve, PaceDecision.Why) and what the act
+// would wake.
 //
 // NOT ASKED: Start anyway (the line menu, `task start --anyway`), which is the explicit way past every hold and was
 // already a choice; Open Claude, which only opens a terminal on the session and starts no turn until he types in it; and
@@ -42,6 +46,11 @@ public enum OwnWork
     Reevaluate,
     /// <summary>Wake now on a recurring task between runs.</summary>
     RunNow,
+    /// <summary>
+    /// An add box's start on the task it has just added (Deskbar task b120db86): asked as Start is, but No keeps the
+    /// task, so the question says so.
+    /// </summary>
+    AddAndStart,
 }
 
 public static class ReserveAsk
@@ -77,6 +86,8 @@ public static class ReserveAsk
     {
         OwnWork.Comment => "Send it anyway? No keeps your comment in the box, unsent.",
         OwnWork.Reevaluate => "Reevaluate anyway? No leaves the session as it is.",
+        // The add has already happened when this is asked, so No keeps the task and only the start does not go.
+        OwnWork.AddAndStart => "Start anyway? No adds the task without starting Claude.",
         _ => "Start anyway? No starts nothing.",
     };
 }
