@@ -903,7 +903,8 @@ tasks after a restart or a crash**, under the tasks box, turns the resuming off 
 (`deskbar.cmd claude-resume off`). Claude Code keeps sessions for 30 days; raise `cleanupPeriodDays` in
 `~/.claude/settings.json` to keep them longer.
 A faint line at the foot of the bar's task list (Inbox look) shows your Claude usage, as in
-`5h 44% · 4h33m` and `week 7%` (how long until the five-hour window resets; the tooltip gives the reset and start times), from Claude's own meter for the account, so claude.ai and other computers
+`5h 44% · 4h33m` and `week 7%` (how long until the five-hour window resets; the tooltip gives the reset and start times;
+each figure turns bold yellow from 70% and red from 85%, and a coloured week adds its own time to reset, `week 78% · 2d4h`), from Claude's own meter for the account, so claude.ai and other computers
 count too. Deskbar reads it with the same one-word Haiku request, once when it starts and then only while sessions
 work or wait (every ten minutes, every three while work waits or the five-hour window is past 60%, and right after
 a reset), never when nothing runs. `deskbar.cmd usage` prints the last reading. Between readings Deskbar also
