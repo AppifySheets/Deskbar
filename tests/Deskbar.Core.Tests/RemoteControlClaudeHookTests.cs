@@ -1799,6 +1799,25 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
+    // Task adccefa9: the client's --claude goes on the gen file's second line, and the answer the script reads is still the
+    // one line of session id and generation. The first line alone is the generation, which is all the script's `set /p`
+    // reads.
+    [Fact]
+    public void Claude_wait_records_the_waiters_claude_process()
+    {
+        try
+        {
+            var reply = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow))
+                .Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null),
+                    "--claude", "4321:1764600000000"]);
+
+            var lines = File.ReadAllText(Path.Combine(InboxFolder, "s1.gen")).Split("\r\n");
+            Assert.Equal($"s1 {lines[0]}", reply.Output.Trim());
+            Assert.Equal("4321:1764600000000", lines[1]);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // --- a new process retires the session's old waiter (task 36c683c2) -----------------------------------------------
     //
     // Claude Code restarted every background session at once on 2026-12-01 (02:36 local), and each session's waiter from

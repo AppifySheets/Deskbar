@@ -100,9 +100,17 @@ public static class ControlClient
     // waiter registered (CommentInbox.Register; review of the branch: a late retry from a process that has since ended
     // would otherwise take the inbox from the resumed session's live waiter). An older Deskbar skips the option it does
     // not know (ControlArguments.HookOptions) and registers as before.
+    //
+    // It also carries `--claude <pid>:<started>`, the Claude process above this client (task adccefa9, ClaudeProcess.Above:
+    // this client, the waiter script's cmd, Git Bash twice, then the session's claude.exe), so Deskbar can retire the
+    // waiter once that process is gone (CommentInbox.Orphans). Read here, because only this end of the pipe is in that
+    // process tree. Left off when no Claude is found, and an older Deskbar skips it as it skips any option it does not know.
     static async Task<ControlReply> RegisterWaiterAsync(string pipeName, IReadOnlyList<string> args, TimeSpan patience)
     {
-        IReadOnlyList<string> forwarded = [.. args, "--asked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        IReadOnlyList<string> forwarded = [.. args, "--asked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            .. Core.Tasks.ClaudeProcess.Above(new Monitoring.ProcessTree(), Environment.ProcessId)
+                .Map(claude => (IReadOnlyList<string>)["--claude", claude.Text])
+                .GetValueOrDefault([])];
         var deadline = DateTime.UtcNow + patience;
         var reply = await SendAsync(pipeName, forwarded, ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
         while (reply.ExitCode == ControlReply.NotRunning && DateTime.UtcNow + WaiterRetryInterval < deadline)
