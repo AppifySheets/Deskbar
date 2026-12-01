@@ -869,28 +869,61 @@ public sealed partial class ClaudeSessions : IDisposable
     // NoteQueuedResumes would only take it back again on the next poll. Keyed by task, holding the line it had before.
     // In memory only: a CompactingLine no compaction here stands behind (Deskbar closed during one) is taken back on the
     // next poll (ClearStaleCompactingLines).
-    ImmutableDictionary<Guid, string> compactingLines = ImmutableDictionary<Guid, string>.Empty;
+    //
+    // Deskbar's own RECORD lines are never covered (KeepsItsLine, review of the branch). The reserve's and the busy
+    // machine's "Told to carry on" lines are what their carry-on memory is pruned against every poll (carriedOn,
+    // busyCarriedOn): hidden for the 20 to 60 seconds of a compaction, that memory went, and once the line came back the
+    // next poll sent a second "carry on". The same goes, more mildly, for a hold, a reserve stop, a limit stop and a
+    // queued start, which the keeper, keep-warm and the Inbox read off the line. Those tasks keep their line; the thread's
+    // announcement still says the compaction runs.
+    //
+    // Counted per task: two sessions of one task can compact at once (a click on an older session while a comment wakes
+    // the latest), and the line goes back only when the last of them ends, to what it was before the first began.
+    ImmutableDictionary<Guid, (int Running, string Before)> compactingLines =
+        ImmutableDictionary<Guid, (int Running, string Before)>.Empty;
 
-    // Puts CompactingLine on the task, keeping the line it had (on `scheduler`). A second compaction of the same task
-    // while one runs keeps the first one's saved line, not CompactingLine itself.
-    void ShowCompacting(Guid taskId) =>
-        Current(taskId).Execute(task =>
+    // Whether a task's line is a record Deskbar reads back and must not be covered by CompactingLine (see above).
+    static bool KeepsItsLine(TaskItem task) =>
+        ReserveMarked(task)
+        || task.StatusLine.StartsWith(LimitLine, StringComparison.Ordinal)
+        || task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal);
+
+    // Puts CompactingLine on an open task, keeping the line it had (on `scheduler`). A second compaction of the same task
+    // while one runs only counts itself in: the saved line stays the first one's, not CompactingLine. A "Waits to resume"
+    // line is saved as empty (see above).
+    void ShowCompacting(Guid taskId)
+    {
+        if (compactingLines.TryGetValue(taskId, out var running))
         {
-            if (!compactingLines.ContainsKey(taskId))
+            compactingLines = compactingLines.SetItem(taskId, (running.Running + 1, running.Before));
+            return;
+        }
+        Current(taskId)
+            .Where(task => task.IsOpen && !KeepsItsLine(task))
+            .Tap(task =>
+            {
                 compactingLines = compactingLines.SetItem(taskId,
-                    task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal) ? "" : task.StatusLine);
-            tasks.SetStatusLine(taskId, CompactingLine)
-                .TapError(e => trace?.Invoke($"claude sessions: no compacting line on {taskId}: {e}"));
-        });
+                    (1, task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal) ? "" : task.StatusLine));
+                tasks.SetStatusLine(taskId, CompactingLine)
+                    .TapError(e => trace?.Invoke($"claude sessions: no compacting line on {taskId}: {e}"));
+            });
+    }
 
-    // The compaction ended (done, failed or dropped): the task gets its old line back, if it still shows CompactingLine.
+    // A compaction ended (done, failed or dropped). When it was the task's last one, the task gets its old line back, if
+    // it still shows CompactingLine: a line something else wrote meanwhile stands. A task ShowCompacting left alone (a
+    // record line, a closed task) has no entry, so nothing happens.
     void EndCompacting(Guid taskId)
     {
-        if (!compactingLines.TryGetValue(taskId, out var before)) return;
+        if (!compactingLines.TryGetValue(taskId, out var running)) return;
+        if (running.Running > 1)
+        {
+            compactingLines = compactingLines.SetItem(taskId, (running.Running - 1, running.Before));
+            return;
+        }
         compactingLines = compactingLines.Remove(taskId);
         Current(taskId)
             .Where(task => task.IsOpen && task.StatusLine == CompactingLine)
-            .Execute(task => tasks.SetStatusLine(task.Id, before)
+            .Tap(task => tasks.SetStatusLine(task.Id, running.Before)
                 .TapError(e => trace?.Invoke($"claude sessions: compacting line not taken back on {task.Id}: {e}")));
     }
 
