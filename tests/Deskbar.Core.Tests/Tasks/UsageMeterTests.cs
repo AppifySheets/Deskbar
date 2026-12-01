@@ -331,6 +331,23 @@ public class UsageMeterTests
         Assert.Equal(("week 100% · limit for 5d16h", UsageLevel.Near), (line.Right, line.WeekLevel));
     }
 
+    // The refused shape is not measured: a refusal that still reports a low share is red and names the limit all the same,
+    // on both sides of the line.
+    [Fact]
+    public void A_refused_window_with_a_low_share_is_still_red_and_names_the_limit()
+    {
+        var reading = new UsageReading(new UsageWindow(0.40, FiveHourReset, "rejected", Now), new UsageWindow(0.60, WeekReset, "rejected", Now));
+        var line = UsageMeter.Line(reading, Now, Zone).Value;
+
+        Assert.Equal((UsageLevel.Near, UsageLevel.Near), (line.Level, line.WeekLevel));
+        Assert.Equal(("5h 40% · limit for 4h33m", "week 60% · limit for 5d16h"), (line.Left, line.Right));
+    }
+
+    // Seconds short of a day out read "1d0h", never "24h0m".
+    [Fact]
+    public void The_week_countdown_never_says_twenty_four_hours() =>
+        Assert.Equal(" · 1d0h", UsageMeter.Line(Read(week: 0.90), WeekReset.AddSeconds(-(24 * 3600 - 30)), Zone).Value.WeekRest);
+
     // Past its reset the week shows 0%, calm, with no countdown, whatever it read before.
     [Fact]
     public void A_week_past_its_reset_is_calm_with_no_countdown()

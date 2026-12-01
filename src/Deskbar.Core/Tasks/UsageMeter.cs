@@ -255,8 +255,9 @@ public static class UsageMeter
         // The week by the same rule (THE WEEK'S COLOUR): past its reset it shows 0% and is calm, like the five hours.
         var week = reading.SevenDay is { } seven && !seven.ResetBy(now) ? Maybe<UsageWindow>.From(seven) : Maybe<UsageWindow>.None;
         var weekFigure = reading.SevenDay is null ? "" : $"week {week.Map(w => w.Percent).GetValueOrDefault(0)}%";
-        var weekLevel = LevelOf(week.Map(w => w.Percent).GetValueOrDefault(0));
-        // " · 2d4h" only once the week is coloured; a refused week is red, so it always says how long the limit holds.
+        var weekLevel = LevelOf(week);
+        // " · 2d4h" only once the week is coloured. A refused week is red whatever share it reports (LevelOf), so it
+        // always says how long the limit holds, the way it said "· limit" before.
         var weekRest = week.Where(_ => weekLevel != UsageLevel.Calm)
             .Map(w => $" · {(w.Allows ? "" : "limit for ")}{LeftOfWeek(w.ResetsAt - now)}")
             .GetValueOrDefault("");
@@ -264,8 +265,14 @@ public static class UsageMeter
             + $"claude.ai and other computers included.\nFive-hour window: {Describe(reading.FiveHour, now, zone)}"
             + shown.Map(w => $" It began at {Clock(StartOf(w), zone)}, {Since(now - StartOf(w))} ago.").GetValueOrDefault("")
             + $"\nWeek: {Describe(reading.SevenDay, now, zone)}";
-        return new UsageLine(figure, rest, weekFigure, tip, LevelOf(shown.Map(w => w.Percent).GetValueOrDefault(0)), weekLevel, weekRest);
+        return new UsageLine(figure, rest, weekFigure, tip, LevelOf(shown), weekLevel, weekRest);
     }
+
+    // The level of a window still in force (none: past its reset or never read, so calm). A refused window is red
+    // whatever share it reports: the refused shape is not measured yet (see the header), and a refusal carrying a
+    // utilization below 70% must not read as calm. Otherwise the level goes by the percent shown.
+    static UsageLevel LevelOf(Maybe<UsageWindow> window) =>
+        window.Map(w => w.Allows ? LevelOf(w.Percent) : UsageLevel.Near).GetValueOrDefault(UsageLevel.Calm);
 
     /// <summary>The level for a share shown in whole percent, five-hour or week (see THE LINE'S COLOUR).</summary>
     public static UsageLevel LevelOf(int percent) =>
@@ -326,9 +333,11 @@ public static class UsageMeter
 
     // The time left until the week resets (THE WEEK'S COLOUR): "2d4h" from a day out, days and whole hours with the hours
     // rounded UP the way Left rounds its minutes (so 1d0h10m reads "1d1h"), and Left's "6h12m" or "33m" under a day.
+    // "Under a day" is judged on the minutes Left would show, so the last seconds before a day out read "1d0h", never
+    // Left's "24h0m".
     static string LeftOfWeek(TimeSpan left)
     {
-        if (left < TimeSpan.FromDays(1)) return Left(left);
+        if (Math.Ceiling(Math.Max(0, left.TotalMinutes)) < 24 * 60) return Left(left);
         var hours = (int)Math.Ceiling(left.TotalHours);
         return $"{hours / 24}d{hours % 24}h";
     }
