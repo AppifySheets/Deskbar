@@ -17,8 +17,8 @@ public class ClaudeChatProgressTests
     static string Said(string text, string stop, string messageId = "m1", long tokens = 10) =>
         $$$"""{"type":"assistant","uuid":{{{J("a-" + text)}}},"timestamp":"2026-01-02T03:04:06Z","message":{"id":{{{J(messageId)}}},"model":"claude-test","stop_reason":{{{J(stop)}}},"usage":{"output_tokens":{{{tokens}}}},"content":[{"type":"text","text":{{{J(text)}}}}]}}""";
 
-    static string Tool(string id, string name, string inputJson, string cwd = @"C:\work\app", long tokens = 5) =>
-        $$$"""{"type":"assistant","uuid":"a-{{{id}}}","cwd":{{{J(cwd)}}},"timestamp":"2026-01-02T03:04:07Z","message":{"id":"m-{{{id}}}","model":"claude-test","stop_reason":"tool_use","usage":{"output_tokens":{{{tokens}}}},"content":[{"type":"tool_use","id":{{{J(id)}}},"name":{{{J(name)}}},"input":{{{inputJson}}}}]}}""";
+    static string Tool(string id, string name, string inputJson, string cwd = @"C:\work\app", long tokens = 5, string at = "2026-01-02T03:04:07Z") =>
+        $$$"""{"type":"assistant","uuid":"a-{{{id}}}","cwd":{{{J(cwd)}}},"timestamp":{{{J(at)}}},"message":{"id":"m-{{{id}}}","model":"claude-test","stop_reason":"tool_use","usage":{"output_tokens":{{{tokens}}}},"content":[{"type":"tool_use","id":{{{J(id)}}},"name":{{{J(name)}}},"input":{{{inputJson}}}}]}}""";
 
     static string Result(string id, string structuredJson, string content = "output", bool error = false) =>
         $$$"""{"type":"user","uuid":"r-{{{id}}}","timestamp":"2026-01-02T03:04:08Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":{{{J(id)}}},"content":{{{J(content)}}},"is_error":{{{(error ? "true" : "false")}}}}]},"toolUseResult":{{{structuredJson}}}}""";
@@ -410,7 +410,7 @@ public class ClaudeChatProgressTests
         string[] lines =
         [
             Human("Go"), .. AgentLaunch("t1", "agent1"), Notification("agent1", "completed"),
-            Tool("t2", "SendMessage", Input(new { to = "agent1", message = "again" })),
+            Tool("t2", "SendMessage", Input(new { to = "agent1", message = "again" }), at: "2026-01-02T03:20:00Z"),
         ];
         var job = Assert.Single(ProgressOf(lines).Background);
         Assert.Equal("agent1", job.Id);
@@ -440,6 +440,75 @@ public class ClaudeChatProgressTests
         Assert.Equal((BackgroundKind.Monitor, "PR 12 checks"), (timed.Kind, timed.Label));
         Assert.Equal(DateTimeOffset.Parse("2026-01-02T03:05:08Z"), timed.Until.Value);
         Assert.True(Assert.Single(ProgressOf(Human("Go"), tool, Launch(true)).Background).Until.HasNoValue);
+    }
+
+    // ---- old lines written again (the review of task de58043b) ----
+
+    // A copy of an old SendMessage (a step already kept) does not start the finished subagent again.
+    [Fact]
+    public void A_copy_of_an_old_message_starts_nothing()
+    {
+        var message = Tool("t2", "SendMessage", Input(new { to = "agent1", message = "again" }), at: "2026-01-02T03:20:00Z");
+        string[] lines =
+        [
+            Human("Go"), .. AgentLaunch("t1", "agent1"), Notification("agent1", "completed", "2026-01-02T03:05:00Z"),
+            message, Notification("agent1", "completed", "2026-01-02T03:25:00Z"), message,
+        ];
+        Assert.Empty(ProgressOf(lines).Background);
+    }
+
+    // A copy of the launch result for a job that has ended neither brings it back nor loses how it ended.
+    [Fact]
+    public void A_copy_of_an_ended_launch_brings_nothing_back()
+    {
+        var launch = CommandLaunch("t1", "bash1");
+        string[] lines = [Human("Go"), .. launch, Notification("bash1", "completed"), launch[1]];
+        Assert.Empty(ProgressOf(lines).Background);
+        Assert.Equal("finished after 6 m 0 s", StepOf(lines, "t1").Result);
+    }
+
+    // After a restart, a copy of the first run's report (older than the restart) does not end the second run.
+    [Fact]
+    public void An_old_report_does_not_end_a_restarted_subagent()
+    {
+        string[] lines =
+        [
+            Human("Go"), .. AgentLaunch("t1", "agent1"), Notification("agent1", "completed", "2026-01-02T03:05:00Z"),
+            Tool("t2", "SendMessage", Input(new { to = "agent1", message = "again" }), at: "2026-01-02T03:20:00Z"),
+            Notification("agent1", "completed", "2026-01-02T03:05:00Z"),
+        ];
+        Assert.Single(ProgressOf(lines).Background);
+    }
+
+    // Every report comes twice (queue, then prompt): the second copy does not stretch "finished after".
+    [Fact]
+    public void The_second_copy_of_a_report_keeps_the_first_ones_words()
+    {
+        string[] lines =
+        [
+            Human("Go"), .. AgentLaunch("t1", "agent1"),
+            Notification("agent1", "completed", "2026-01-02T03:06:08Z"), Notification("agent1", "completed", "2026-01-02T03:30:08Z"),
+        ];
+        Assert.Equal("finished after 2 m 0 s", StepOf(lines, "t1").Result);
+    }
+
+    // A subagent a turn's end took as finished still gets the words of its own report, a failure included.
+    [Fact]
+    public void A_report_after_the_turns_count_says_how_it_really_ended()
+    {
+        var step = StepOf([Human("Go"), .. AgentLaunch("t1", "agent1"), TurnDuration(null), Notification("agent1", "failed")], "t1");
+        Assert.Equal(("failed", true), (step.Result, step.Failed));
+    }
+
+    // A Monitor's timeout that is not a number is no timeout, and the line does not stop the chat.
+    [Fact]
+    public void A_monitor_with_a_timeout_that_is_not_a_number_has_none()
+    {
+        var job = Assert.Single(ProgressOf(
+            Human("Go"),
+            Tool("t1", "Monitor", Input(new { description = "watch" })),
+            Result("t1", """{"taskId":"mon1","timeoutMs":null,"persistent":false}""", "Monitor started")).Background);
+        Assert.True(job.Until.HasNoValue);
     }
 
     // Words that merely mention a report are not one: only a text that IS a <task-notification> ends a job.
