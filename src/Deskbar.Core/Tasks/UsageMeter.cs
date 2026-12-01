@@ -76,15 +76,30 @@ namespace Deskbar.Core.Tasks;
 // and bold: true yellow from 70%, red from 85%, the faint ink below. Petre: "yellow at 70 and red at 85", "yellow and
 // red bold". The levels go by the PERCENT SHOWN, not the raw fraction, so 69.6% (shown as 70%) is yellow and the colour
 // never disagrees with the number beside it. A refused window reads 100% and is red. A window past its reset shows 0%
-// and is calm. The week figure is never coloured: it is the five-hour window that stops a session within the hour.
+// and is calm.
+//
+// THE WEEK'S COLOUR (task dc8d5422, Petre: "monitor and color weekly limits as we do with 5hour limits"). The week figure
+// ("week 72%") follows the same rule on its own: bold yellow from 70%, bold red from 85%, by the percent shown, red while
+// the week refuses, calm once past its reset (WeekLevel). Until then the week was never coloured, on the reasoning that
+// the five-hour window is what stops a session within the hour; but the week is what stops the whole account for days,
+// and the pace's week reserve (UsagePace, 10% by default) holds Deskbar's own work from 90%, so by the time the week
+// bites it has been red for five points. Each figure keeps its own level, so a full week beside a quiet five-hour window
+// shows a calm "5h" and a red "week".
+//   Once the week figure is coloured it also says how long until the week resets (WeekRest): "week 78% · 2d4h", days and
+// hours from a day out, the five-hour countdown's "6h12m" under a day, and "limit for 1d6h" while the week refuses (it
+// said only "· limit" before). Below 70% the week stays the bare "week 7%": the countdown costs width on a narrow bar,
+// where the five-hour words already trim first, and a week far from its limit has no use for it.
+//   The reading schedule (Due) is NOT changed for the week. The five-hour tier reads every 20 seconds above 85% because
+// that window climbed a point a minute; the week moves several times slower (a 25% five-hour window was 4% of the week
+// on 2026-11-29), and the minute-by-minute reading while sessions run already catches it within a fraction of a point.
 //
 // A PURE CLASS: text, readings and "now" in, readings, reasons and words out. ClaudeSessions runs the probe and keeps
 // the merged reading in state.json (AppState.Usage); RemoteControl's `usage` and the bar read it from there.
 
-/// <summary>How loud the bar's five-hour figure is (see THE LINE'S COLOUR).</summary>
+/// <summary>How loud a figure of the bar's usage line is, the five-hour one or the week's (see THE LINE'S COLOUR).</summary>
 public enum UsageLevel
 {
-    /// <summary>Below 70%, or no five-hour window: the faint ink, normal weight.</summary>
+    /// <summary>Below 70%, or no such window: the faint ink, normal weight.</summary>
     Calm,
     /// <summary>70% to 84%: bold yellow.</summary>
     High,
@@ -93,14 +108,20 @@ public enum UsageLevel
 }
 
 /// <summary>
-/// The bar's usage line. The left side is <see cref="Figure"/> ("5h 72%", the part that is coloured) followed by
-/// <see cref="Rest"/> (" · 4h33m"); <see cref="Right"/> is the week ("week 7%"). A record, so two lines with the
-/// same words and level are equal and the App repaints only when one of them changes.
+/// The bar's usage line. The left side is <see cref="Figure"/> ("5h 72%", coloured by <see cref="Level"/>) followed by
+/// <see cref="Rest"/> (" · 4h33m"); the right side is <see cref="WeekFigure"/> ("week 78%", coloured by
+/// <see cref="WeekLevel"/>) followed by <see cref="WeekRest"/> (" · 2d4h" once the week is coloured, else empty). A
+/// record, so two lines with the same words and levels are equal and the App repaints only when one of them changes.
+/// The week's level and rest come last with defaults, so a line built without them is a calm week with no countdown.
 /// </summary>
-public sealed record UsageLine(string Figure, string Rest, string Right, string Tip, UsageLevel Level)
+public sealed record UsageLine(string Figure, string Rest, string WeekFigure, string Tip, UsageLevel Level,
+    UsageLevel WeekLevel = UsageLevel.Calm, string WeekRest = "")
 {
     /// <summary>The whole left side as shown: "5h 72% · 4h33m".</summary>
     public string Left => Figure + Rest;
+
+    /// <summary>The whole right side as shown: "week 78% · 2d4h", or "week 7%".</summary>
+    public string Right => WeekFigure + WeekRest;
 }
 
 /// <summary>One window of the usage limit as a reading found it.</summary>
@@ -211,16 +232,16 @@ public static class UsageMeter
     public static UsageReading Merge(UsageReading? last, UsageReading next) =>
         new(next.FiveHour ?? last?.FiveHour, next.SevenDay ?? last?.SevenDay);
 
-    /// <summary>The five-hour figure is bold yellow from this share shown (see THE LINE'S COLOUR).</summary>
+    /// <summary>A figure, five-hour or week, is bold yellow from this share shown (see THE LINE'S COLOUR).</summary>
     public const int HighFrom = 70;
 
-    /// <summary>The five-hour figure is bold red from this share shown.</summary>
+    /// <summary>A figure, five-hour or week, is bold red from this share shown.</summary>
     public const int NearFrom = 85;
 
     /// <summary>
     /// The bar's usage line: the five-hour window on the left ("5h 44%" and " · 4h33m"), the week on the right
-    /// ("week 7%"), the tooltip that says both in full, and how loud the five-hour figure is. None while nothing was
-    /// ever read.
+    /// ("week 7%", or "week 78%" and " · 2d4h" once it is coloured), the tooltip that says both in full, and how loud
+    /// each figure is. None while nothing was ever read.
     /// </summary>
     public static Maybe<UsageLine> Line(UsageReading? reading, DateTimeOffset now, TimeZoneInfo zone)
     {
@@ -231,15 +252,22 @@ public static class UsageMeter
         // " · 4h33m": the time left until the NEXT reset, and nothing else (TIME TO THE RESET). The clock times
         // of the reset and of the window's start are in the tooltip.
         var rest = shown.Map(w => $" · {(w.Allows ? "" : "limit for ")}{Left(w.ResetsAt - now)}").GetValueOrDefault("");
-        var right = reading.SevenDay is { } week ? week.ResetBy(now) ? "week 0%" : $"week {week.Percent}%{(week.Allows ? "" : " · limit")}" : "";
+        // The week by the same rule (THE WEEK'S COLOUR): past its reset it shows 0% and is calm, like the five hours.
+        var week = reading.SevenDay is { } seven && !seven.ResetBy(now) ? Maybe<UsageWindow>.From(seven) : Maybe<UsageWindow>.None;
+        var weekFigure = reading.SevenDay is null ? "" : $"week {week.Map(w => w.Percent).GetValueOrDefault(0)}%";
+        var weekLevel = LevelOf(week.Map(w => w.Percent).GetValueOrDefault(0));
+        // " · 2d4h" only once the week is coloured; a refused week is red, so it always says how long the limit holds.
+        var weekRest = week.Where(_ => weekLevel != UsageLevel.Calm)
+            .Map(w => $" · {(w.Allows ? "" : "limit for ")}{LeftOfWeek(w.ResetsAt - now)}")
+            .GetValueOrDefault("");
         var tip = $"Claude usage on this account, read at {Clock(reading.ReadAt, zone)}. It counts every use of the account, "
             + $"claude.ai and other computers included.\nFive-hour window: {Describe(reading.FiveHour, now, zone)}"
             + shown.Map(w => $" It began at {Clock(StartOf(w), zone)}, {Since(now - StartOf(w))} ago.").GetValueOrDefault("")
             + $"\nWeek: {Describe(reading.SevenDay, now, zone)}";
-        return new UsageLine(figure, rest, right, tip, LevelOf(shown.Map(w => w.Percent).GetValueOrDefault(0)));
+        return new UsageLine(figure, rest, weekFigure, tip, LevelOf(shown.Map(w => w.Percent).GetValueOrDefault(0)), weekLevel, weekRest);
     }
 
-    /// <summary>The level for a five-hour share shown in whole percent (see THE LINE'S COLOUR).</summary>
+    /// <summary>The level for a share shown in whole percent, five-hour or week (see THE LINE'S COLOUR).</summary>
     public static UsageLevel LevelOf(int percent) =>
         percent >= NearFrom ? UsageLevel.Near
         : percent >= HighFrom ? UsageLevel.High
@@ -294,6 +322,15 @@ public static class UsageMeter
     {
         var minutes = (int)Math.Ceiling(Math.Max(0, left.TotalMinutes));
         return minutes < 60 ? $"{minutes}m" : $"{minutes / 60}h{minutes % 60}m";
+    }
+
+    // The time left until the week resets (THE WEEK'S COLOUR): "2d4h" from a day out, days and whole hours with the hours
+    // rounded UP the way Left rounds its minutes (so 1d0h10m reads "1d1h"), and Left's "6h12m" or "33m" under a day.
+    static string LeftOfWeek(TimeSpan left)
+    {
+        if (left < TimeSpan.FromDays(1)) return Left(left);
+        var hours = (int)Math.Ceiling(left.TotalHours);
+        return $"{hours / 24}d{hours % 24}h";
     }
 
     static string Ago(TimeSpan age) =>
