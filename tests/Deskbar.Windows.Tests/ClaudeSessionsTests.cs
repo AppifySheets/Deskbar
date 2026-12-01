@@ -1074,6 +1074,70 @@ public class ClaudeSessionsTests
             == "Resumed. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
     }
 
+    // Task a19a4516 (Petre picked "status line only"): while a click's compaction runs, the task's line says so, since the
+    // click otherwise shows nothing for 20 to 60 seconds; once it ends the line the task had comes back.
+    [Fact]
+    public async Task Resuming_now_shows_compacting_on_the_task_line_and_gives_the_old_line_back()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Big and cold, clicked, with a line", transcript: false);
+        Assert.True(rig.Tasks.SetStatusLine(taskId, "watching CI").IsSuccess);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3), cutOff: false);
+        rig.Cli.ListedAfter = Seconds(3);
+        var lineDuring = "";
+        rig.Cli.Compact = (id, _) =>
+        {
+            lineDuring = rig.Task(taskId).StatusLine;
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var clicked = rig.Sessions!.ResumeNow(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        Assert.Equal(sessionId, (await clicked).Value.SessionId);
+        Assert.Equal(ClaudeSessions.CompactingLine, lineDuring);
+        Assert.Equal("watching CI", rig.Task(taskId).StatusLine);
+    }
+
+    // A compaction that fails takes its line back too (the resume still goes, as before).
+    [Fact]
+    public async Task Resuming_now_after_a_failed_compaction_takes_the_compacting_line_back()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Big and cold, compaction fails", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3), cutOff: false);
+        rig.Cli.ListedAfter = Seconds(3);
+        rig.Cli.Compact = (_, _) => Result.Failure<string>("compaction broke");
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var clicked = rig.Sessions!.ResumeNow(taskId, rig.Task(taskId).Sessions.Single());
+        rig.Run(Seconds(15));
+
+        Assert.Equal(sessionId, (await clicked).Value.SessionId);
+        Assert.Single(rig.Cli.Resumes);
+        Assert.Equal("", rig.Task(taskId).StatusLine);
+    }
+
+    // A "Compacting" line with no compaction behind it was left by a Deskbar that closed during one: the next poll clears it.
+    [Fact]
+    public void A_compacting_line_left_from_before_a_restart_is_cleared()
+    {
+        using var rig = new Rig();
+        var (taskId, _) = rig.Dead("Left compacting");
+        Assert.True(rig.Tasks.SetStatusLine(taskId, ClaudeSessions.CompactingLine).IsSuccess);
+        rig.Begin();
+
+        rig.RunTo(Seconds(10));
+
+        Assert.Equal("", rig.Task(taskId).StatusLine);
+    }
+
     // Opened by hand while the click's compaction ran: not resumed (a copy would start), but handed back as listed, so the
     // click still gets its window, and nothing is said as a failure.
     [Fact]
@@ -1222,9 +1286,11 @@ public class ClaudeSessionsTests
         var (taskId, sessionId) = rig.Dead("Big and cold", transcript: false);
         BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3));
         var saidFirst = false;
+        var lineDuring = "";
         rig.Cli.Compact = (id, _) =>
         {
             saidFirst = rig.Task(taskId).Comments.Any(c => c.ByDeskbar && c.Markdown.StartsWith("The session's conversation is 300K tokens", StringComparison.Ordinal));
+            lineDuring = rig.Task(taskId).StatusLine;
             AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
             return Result.Success("");
         };
@@ -1236,6 +1302,9 @@ public class ClaudeSessionsTests
 
         Assert.True((await woken).IsSuccess);
         Assert.True(saidFirst);
+        // Task a19a4516: a message's compaction shows on the task line as a click's does, and the line goes after it.
+        Assert.Equal(ClaudeSessions.CompactingLine, lineDuring);
+        Assert.Equal("", rig.Task(taskId).StatusLine);
         var compaction = Assert.Single(rig.Cli.Compactions);
         Assert.Equal(["-p", "--resume", sessionId, "/compact", "--model", "sonnet"], compaction.Arguments);
         var resume = Assert.Single(rig.Cli.Resumes);
