@@ -749,7 +749,8 @@ public sealed class ClaudeTaskActions : IDisposable
     //
     // Both refuse, with the reason on the task's line, a session Claude is in a turn in (Stop first: neither kills a turn
     // in flight) and one in a VS Code or terminal window (Deskbar does not know its process: /compact or /clear there).
-    // "In a turn" is ClaudeAgent.TurnOver's rule, the halo's and the Stop button's (review of this change): a session busy
+    // "In a turn" is ClaudeAgent.TurnOver's rule overruled by the Stop hook (task c33113c5, ClaudeActivity's header), the
+    // halo's and the Stop button's (review of this change): a session busy
     // only on a background job of its own, such as a pull request watch, has its turn over and shows no Stop, so it is
     // NOT refused; that job ends with the stop. ClaudeSessions checks again on a fresh list, since the poll can be fifteen
     // seconds old. The outcome lands in the task's thread, like the Stop button's.
@@ -845,7 +846,11 @@ public sealed class ClaudeTaskActions : IDisposable
         if (Latest.GetValueOrDefault() is not { } list)
             return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>("Deskbar cannot read Claude Code's list of sessions right now, so it cannot tell whether the session is working.");
         var agent = list.TryFirst(a => a.SessionId == sessionId);
-        if (agent.HasValue && (!agent.Value.TurnOver || activity.Working.Contains(sessionId)))
+        // A row listed in a turn whose Stop hook came after its last prompt is not refused (task c33113c5): the page shows
+        // it idle with no Stop button, so "press Stop first" would leave nothing to press (ClaudeActivity's header).
+        var inTurn = agent.HasValue && !agent.Value.TurnOver
+            && !ClaudeRunning.TurnEndedByHook(sessionId, tasks.TurnsStarted, tasks.TurnsEnded);
+        if (agent.HasValue && (inTurn || activity.Working.Contains(sessionId)))
             return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>("Claude is working in this session: press Stop first, or wait for its turn to end.");
         if (agent.HasValue && !agent.Value.Background)
             return Result.Failure<(TaskSession, Maybe<ClaudeAgent>)>($"This session runs in a VS Code or terminal window: type {command} there.");
@@ -1148,11 +1153,14 @@ public sealed class ClaudeTaskActions : IDisposable
     public void Tell(string message) => seams.Tell(message);
 
     /// <summary>
-    /// Whether the latest list shows the session busy, for `task overview` (TaskSessionCommands.Busy); none when it is not
-    /// listed, and while there is no list (the feature off, or `claude` unreadable).
+    /// Whether the session is working, for `task overview` (TaskSessionCommands.Busy); none when it is not listed, and
+    /// while there is no list (the feature off, or `claude` unreadable).
     /// </summary>
+    // ClaudeActivity's word, not the row's raw Busy (task c33113c5): a session busy only on a background job of its own,
+    // or one whose Stop hook ended its turn while the list still says working, read busy to the manager while its page
+    // showed it idle. Now the overview and the page say the same.
     public Maybe<bool> Busy(string sessionId) =>
-        Latest.Bind(list => list.TryFirst(agent => agent.SessionId == sessionId)).Map(agent => agent.Busy);
+        Latest.Bind(list => list.TryFirst(agent => agent.SessionId == sessionId)).Map(agent => activity.Working.Contains(agent.SessionId));
 
     // Claude Code is not installed: asked first, and on "Yes" the install window opens in the folder on the task's
     // workspace, like the trust window. "No" keeps the reason in the thread, since he chose not to act on it now.

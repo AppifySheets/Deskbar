@@ -116,6 +116,22 @@ public sealed class ClaudeActivityTests
         Assert.Equal(["s1"], activity.Working);
     }
 
+    // A Stop with no prompt heard since Deskbar started ends the turn too (ClaudeRunning.TurnEndedByHook), with or without
+    // a prompt map, and the restart after a gap in the lists keeps the Stop hooks' word.
+    [Fact]
+    public void A_stop_with_no_prompt_heard_ends_the_turn_and_survives_a_gap()
+    {
+        var stops = new Dictionary<string, DateTimeOffset> { ["s1"] = At(-5) };
+        var list = new[] { Agent("s1", busy: true, state: "working") };
+
+        Assert.Empty(ClaudeActivity.None.Next(list, At(0), null, stops).Working);
+        Assert.Empty(ClaudeActivity.None.Next(list, At(0), new Dictionary<string, DateTimeOffset>(), stops).Working);
+
+        var before = ClaudeActivity.None.Next(list, At(0));
+        Assert.Equal(["s1"], before.Working);
+        Assert.Empty(before.Next(list, At(0) + ClaudeActivity.StaleAfter, null, stops).Working);
+    }
+
     // A gap in the lists (the feature off, `claude` unreadable) starts the record over, as at a Deskbar start: the next
     // list is trusted at once, and nothing working before the gap is held.
     [Fact]

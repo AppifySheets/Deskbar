@@ -797,6 +797,14 @@ public sealed partial class ClaudeSessions : IDisposable
     // a measurement, and could not show the cap being passed by the user's own starts.
     int Running() => ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded);
 
+    // Whether a listed session is in a turn, for Compact's and Clear's "press Stop first" refusals (task c33113c5): listed
+    // in a turn (not TurnOver) and no Stop hook since its last prompt, the rule the page's working mark and its Stop button
+    // follow (ClaudeActivity's header). A session whose turn ended while a background job of its own runs on can stay
+    // listed busy/working; refusing it would ask for a Stop the page no longer offers. Safe off the UI thread: TurnsStarted
+    // and TurnsEnded are immutable snapshots.
+    bool InTurn(ClaudeAgent agent) =>
+        !agent.TurnOver && !ClaudeRunning.TurnEndedByHook(agent.SessionId, tasks.TurnsStarted, tasks.TurnsEnded);
+
     /// <summary>
     /// The task sessions running now as the cap counts them, and the cap (task f9b7a6cc): the bar's footer shows these,
     /// "8/10". The Inbox's Claude card showed them too until it counted working lines instead (the pace moves the cap on
@@ -1251,7 +1259,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 if (listed.IsFailure) return Refused($"Claude Code's list of sessions could not be read: {listed.Error}");
                 var row = listed.Value.TryFirst(agent => agent.SessionId == session.Id);
                 if (row.HasValue && !row.Value.Background) return Refused("this session runs in a VS Code or terminal window: type /compact there");
-                if (row.HasValue && !row.Value.TurnOver) return Refused("Claude is working in this session: press Stop first, or wait for its turn to end");
+                if (row.HasValue && InTurn(row.Value)) return Refused("Claude is working in this session: press Stop first, or wait for its turn to end");
                 // Running means listed WITH a process (task 7e59e27c): a row Claude Code goes on listing after the process
                 // ended runs nothing, so it is not stopped and not resumed afterwards, and an ended session stays ended.
                 var running = row.HasValue && row.Value.HasProcess;
@@ -1349,7 +1357,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 if (listed.IsFailure) return Result.Failure($"Claude Code's list of sessions could not be read: {listed.Error}");
                 var rows = listed.Value.Where(agent => ids.Contains(agent.SessionId)).ToList();
                 if (rows.Any(agent => !agent.Background)) return Result.Failure("A session of this task runs in a VS Code or terminal window: type /clear there.");
-                if (rows.Any(agent => !agent.TurnOver)) return Result.Failure("Claude is working on this task: press Stop first, or wait for its turn to end.");
+                if (rows.Any(InTurn)) return Result.Failure("Claude is working on this task: press Stop first, or wait for its turn to end.");
                 foreach (var agent in rows)
                 {
                     var stopped = await cli.Run(["stop", agent.ShortId.GetValueOrDefault(agent.SessionId[..Math.Min(8, agent.SessionId.Length)])], null, LaunchTimeout);
