@@ -19,6 +19,8 @@ A browser window is listed by its tabs, so you find the page, not the window tha
 
 A program that is already running is offered once more as a new window row, which opens another window of it on the desktop you are on, as a middle click on its taskbar button does. Type the program's name (`code`, `edge`) while it has several windows open and that row comes first, so Enter opens the new window. With one window open, Enter still goes to that window and the new window row sits below it.
 
+Workspace bookmarks are in the list as well, under "*workspace*, bookmarks". Type a few letters of the bookmark's name, the program it starts or the site it opens, and Enter switches to the bookmark's workspace and opens it there, exactly as clicking its chip on the bar does. A bookmark found by its own name ranks with the open windows, so it comes first when its name starts with what you typed; typing the workspace's name lists its bookmarks below its windows. A program bookmark whose program is already running is left out, as its chip is hidden on the bar, and its window is listed instead.
+
 ## Settings
 
 Change the chord on Manage's **Shortcuts** tab. It can never be the switcher's. These two chords are the only ones Deskbar registers. Windows' own search is still `Win+S`.

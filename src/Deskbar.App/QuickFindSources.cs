@@ -50,8 +50,24 @@ public static class QuickFindSources
             : null;
 
     // The icon the bar would draw: by window when there is one, so a PWA shows its own and not the browser's.
-    public static ImageSource? IconOf(FindResult result) =>
-        result.Window is { } window ? IconCache.For(window, result.IconPath, result.Title) : IconCache.For(result.IconPath);
+    //
+    // A bookmark row draws its chip's picture (`chipPicture`, the bar's BookmarkIcons): the favicon, the app's icon or the
+    // letter tile Petre sees on the row, so the row and the chip look alike. Without one, or for a bookmark gone since the
+    // catalogue was built, a program bookmark falls back to its exe's icon.
+    public static ImageSource? IconOf(FindResult result, Func<Guid, Guid, ImageSource?>? chipPicture = null) =>
+        result is { Kind: FindKind.Bookmark, BookmarkId: { } bookmark, Place.WorkspaceId: { } home } && chipPicture?.Invoke(home, bookmark) is { } picture
+            ? picture
+            : result.Window is { } window ? IconCache.For(window, result.IconPath, result.Title) : IconCache.For(result.IconPath);
+
+    // EVERY WORKSPACE BOOKMARK QUICK FIND CAN OPEN (Deskbar task 147fc721): the ones whose chips the bar shows, read once
+    // per catalogue build (`showing`, BookmarkOpener.ShowingNow), each placed on its workspace the way open windows on
+    // it are. BookmarkCatalog decides the rows. With no opener (`showing` null) every bookmark is listed, as the bar
+    // draws every chip then.
+    public static IReadOnlyList<FindResult> Bookmarks(WorkspaceManager manager, Func<Workspace, IReadOnlyList<Core.Bookmarks.Bookmark>>? showing)
+    {
+        var state = manager.State;
+        return BookmarkCatalog.Of(state.Workspaces, showing ?? (w => w.Bookmarks), w => Place(state, w));
+    }
 
     // Enter on an open result: go to its window as clicking its icon on the bar does (JumpTo switches only when
     // the window is on another desktop). A window that has closed fails here, and QuickFind drops its row.
@@ -60,8 +76,15 @@ public static class QuickFindSources
     // usually done by the time the window is in front (selection takes 23 to 36 ms, and works on another
     // desktop and while minimised, per the probes). A failed selection leaves Petre on the window, on its old
     // tab, and goes to the trace; the jump itself already succeeded, so it is not reported as a failure.
-    public static Result Go(WorkspaceManager manager, IWindowActivator activator, IBrowserTabs? tabs, FindResult result)
+    //
+    // A BOOKMARK is opened by `openBookmark`, the app's one BookmarkOpener.Open (Deskbar task 147fc721): the same call a
+    // click on its chip makes, so it switches to the bookmark's workspace and starts it there exactly as the chip would.
+    // Null (a copy with no opener) makes the row an ordinary failure, and QuickFind drops it.
+    public static Result Go(WorkspaceManager manager, IWindowActivator activator, IBrowserTabs? tabs, FindResult result,
+        Func<Guid, Guid, Result>? openBookmark = null)
     {
+        if (result is { Kind: FindKind.Bookmark, BookmarkId: { } bookmark, Place.WorkspaceId: { } home })
+            return openBookmark?.Invoke(home, bookmark) ?? Result.Failure("This copy of Deskbar cannot open bookmarks.");
         if (result.Launch is not null) return Launch(manager, result);
         if (result.Window is not { } window) return Result.Failure("Nothing to go to.");
         if (tabs is not null && TabToSelect(result, h => manager.KnownWindows.FirstOrDefault(w => w.Handle == h)?.ProcessName) is { } tab)

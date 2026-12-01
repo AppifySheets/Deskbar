@@ -3262,14 +3262,22 @@ public partial class App : Application
                 return exists.GetOrAdd(argument, a => QuickFindSources.LocalPathExists(a, p => System.IO.File.Exists(p) || System.IO.Directory.Exists(p)));
             };
             quickFind = new QuickFind(new QuickFindWindow(),
+                // Workspace bookmarks too (Deskbar task 147fc721): the ones whose chips show, opened by Enter through the
+                // same BookmarkOpener the chips use, so Enter switches to the bookmark's workspace and starts it there.
                 () => QuickFindSources.Open(manager, floatingBar?.Tabs)
+                    .Concat(QuickFindSources.Bookmarks(manager, bookmarkOpener.ShowingNow()))
                     .Concat(QuickFindSources.Launchable(manager, startMenu.Apps, pathExists,
                         floatingBar?.OpenAppIds ?? new HashSet<string>()))
                     .ToList(),
                 () => QuickFindSources.Recent(manager),
-                result => QuickFindSources.Go(manager, findActivator, floatingBar?.Tabs, result),
+                result => QuickFindSources.Go(manager, findActivator, floatingBar?.Tabs, result, bookmarkOpener.Open),
                 place => QuickFindSources.ColourOf(manager, place),
-                QuickFindSources.IconOf,
+                // A bookmark row wears its chip's picture. A picture still on its way (a favicon being fetched) needs no
+                // callback: the box redraws every second while open and asks again.
+                result => QuickFindSources.IconOf(result, (workspace, bookmark) =>
+                    floatingBar is { } bar && manager.BookmarkOf(workspace, bookmark) is { HasValue: true } found
+                        ? bar.BookmarkIcons.For(found.Value, () => { })
+                        : null),
                 // Fresh tab titles on open and while open: queued for the reader's own thread, never waited on.
                 refresh: () =>
                 {
