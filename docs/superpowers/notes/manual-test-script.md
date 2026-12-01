@@ -2427,3 +2427,14 @@ WM2. Comment on the task so its session works: the line shows the turning workin
 WM3. Have the session ask you something with `task ask`: the line goes to Needs you with the "?" bubble (or the merge glyph for "Merge [link]"), as before.
 WM4. Merge or close the pull request on GitHub: within a minute the line goes back to Idle.
 WM5. Restart Deskbar: the line shows Idle at first and Waiting for merge again once the watch has asked GitHub, within about a minute.
+
+## Background work in the task page's progress
+
+([Deskbar task de58043b](https://deskbar.app/task#de58043b-ed18-46cc-bd1f-3adfc51173e7).) A task whose Claude session is live in the background.
+
+BG1. On a task with a running session, ask Claude to start a subagent in the background (for example "have a subagent build and run the Core tests, in the background, and wait for it"). Once Claude's turn ends, the task's page still shows a card above the comment box: "Running in the background · 1", the subagent's description, its model, a clock and its step count, and under it the step it is on. The working line is gone; the card stays.
+BG2. Watch the card for a minute: the clock ticks every second, the step count grows and the second line follows the subagent's steps. In the chat, the Agent step says "in the background".
+BG3. When the subagent reports back, the card goes within a few seconds and the step says "finished after" its time. A failed one says "failed", a stopped one "stopped".
+BG4. Ask for a background command (run_in_background) and a Monitor: each gets a row ("command" or "monitor" and a clock) and goes when it reports. A Monitor past its timeout goes even if no report came.
+BG5. Ask Claude to send a finished subagent another message (SendMessage): its row comes back with a fresh clock.
+BG6. With a subagent running, end the session and resume it: the card is gone and the step says "ended with the session".
