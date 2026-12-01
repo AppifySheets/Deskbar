@@ -689,7 +689,9 @@ counts as you. The next day a click ends yesterday's and starts a new one.
 
 The manager opens in a panel of its own, docked just inside the tasks panel (just inside the bar while the tasks panel
 is closed), so your tasks stay where they were. It shows what the manager said and did as a chat, drawn like a task's
-page, with a box at the foot that has the keyboard as soon as the panel opens. Type in the box and press Enter to send it
+page, with a box at the foot that has the keyboard as soon as the panel opens. While the manager works, the line above
+the box says so as it does on a task's page: what it is running, how long the turn has taken, and its to-do list if it
+made one. Type in the box and press Enter to send it
 a message (Shift+Enter starts a new line). With no manager running yet that day, your message starts one. If a task's
 page is open in the Inbox as you send, your message names that task as "the current task". Drag the panel's inner edge
 to make it wider or narrower; Deskbar remembers the width, and reopens the panel at the next start if you left it open.
