@@ -1212,22 +1212,49 @@ public partial class App : Application
     // Whether a window is on the desktop in front: a window pinned to every desktop is, one on the current desktop is,
     // and any failure to ask counts as no, so a doubt never moves Petre. Shared by the task list's keyboard hand-back
     // and the tasks window's arrival, both of which must never switch desktops.
-    // A task window to the desktop in front, then on top and active (TasksBoard.BringTaskWindowForward). A move that fails
-    // is traced and the window is left where it is, not activated: activating it on another desktop would switch there.
+    // A task window to its task's workspace, then on top and active (TasksBoard.BringTaskWindowForward, Deskbar task
+    // 6fd73502: "open them in their own workspaces"). The window is moved to that workspace's desktop when it is not
+    // there already, and with `activate` Petre is switched there too, through the manager so the switch counts as his
+    // most recent use of the workspace (Win+Ctrl+Tab's order). A task on no workspace, or on one whose desktop cannot be
+    // found (deleted since, compatibility mode), goes to the desktop in front, as every task window did before.
+    // A move that fails is traced and the window is left where it is, not activated: activating it on another desktop
+    // would switch there. A switch that fails is traced and the activation still goes ahead, since activating the window
+    // on its desktop makes Windows go there anyway.
     // `activate` false is TasksBoard.ShowTaskWindowHere (Deskbar task 2d3ccb8d, an add box's start): the same move and
-    // raise, a minimized window restored without activation, and the keyboard left where Petre is typing.
-    void BringTaskWindowHere(nint hwnd) => BringTaskWindowHere(hwnd, activate: true);
+    // raise but NO switch, a minimized window restored without activation, and the keyboard left where Petre is typing
+    // (task 7b17a573: "don't even take me away from my current thread"). A task added on another workspace than the one
+    // in front therefore opens its window over there, out of sight, waiting for him.
+    void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace) => BringTaskWindowHere(hwnd, workspace, activate: true);
 
-    void BringTaskWindowHere(nint hwnd, bool activate)
+    void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate)
     {
         var window = new WindowHandle(hwnd);
-        if (desktops is { } service && !OnDesktopInFront(hwnd))
+        if (desktops is { } service)
         {
-            // Through the manager when there is one, so the tiler hears of the move (a task window tiles, task 4c746a42).
-            var moved = service.CurrentDesktop().Bind(front =>
-                manager is { } m ? m.MoveWithoutMemory(window, front) : service.MoveWindow(window, front));
-            ClickTrace.Write($"task window 0x{hwnd:X}: moved to the desktop in front: {(moved.IsSuccess ? "ok" : moved.Error)}");
-            if (moved.IsFailure) return;
+            // The task's workspace's desktop when it has one that is live, else the desktop in front.
+            var home = workspace.HasValue && manager is { } owner
+                ? owner.DesktopOfWorkspace(workspace.Value)
+                : Result.Failure<Guid>("the task is on no workspace");
+            var target = home.IsSuccess ? home : service.CurrentDesktop();
+            if (target.IsFailure)
+            {
+                ClickTrace.Write($"task window 0x{hwnd:X}: no desktop to open on: {target.Error}");
+                return;
+            }
+            if (!OnDesktop(hwnd, target.Value))
+            {
+                // Through the manager when there is one, so the tiler hears of the move (a task window tiles, task 4c746a42).
+                var moved = manager is { } m ? m.MoveWithoutMemory(window, target.Value) : service.MoveWindow(window, target.Value);
+                ClickTrace.Write($"task window 0x{hwnd:X}: moved to {(home.IsSuccess ? "its task's workspace" : "the desktop in front")}: {(moved.IsSuccess ? "ok" : moved.Error)}");
+                if (moved.IsFailure) return;
+            }
+            // Petre goes with it on a click (never on a quiet open): only when the workspace is not already in front.
+            if (activate && home.IsSuccess && manager is { } switcher
+                && service.CurrentDesktop().Map(front => front != target.Value).GetValueOrDefault(false))
+            {
+                var switched = switcher.Switch(workspace.Value);
+                ClickTrace.Write($"task window 0x{hwnd:X}: switched to its task's workspace: {(switched.IsSuccess ? "ok" : switched.Error)}");
+            }
         }
         if (!activate)
         {
@@ -1331,6 +1358,13 @@ public partial class App : Application
     bool OnDesktopInFront(nint hwnd) =>
         desktops!.IsPinned(new WindowHandle(hwnd)).Match(pinned => pinned, _ => false)
         || desktops.DesktopOf(new WindowHandle(hwnd)).Bind(on => desktops.CurrentDesktop().Map(front => front == on)).Match(same => same, _ => false);
+
+    // Whether a window is on the given desktop: a window pinned to every desktop is on all of them, and any failure to
+    // ask counts as no, so the window is moved rather than left behind (a move of a window already there is harmless).
+    // For a task window placed on its task's workspace (BringTaskWindowHere, Deskbar task 6fd73502).
+    bool OnDesktop(nint hwnd, Guid desktop) =>
+        desktops!.IsPinned(new WindowHandle(hwnd)).Match(pinned => pinned, _ => false)
+        || desktops.DesktopOf(new WindowHandle(hwnd)).Map(on => on == desktop).Match(same => same, _ => false);
 
     // "Report a problem…" from the tray or the bar's menu (ReportWindow, issue #331). It replaced "Save debug dump":
     // the window's View link writes and opens the dump, and Send carries it to us with the user's words.
@@ -3330,14 +3364,15 @@ public partial class App : Application
                     activate: () => tasksActivator.Activate(new WindowHandle(hwnd)),
                     trace: ClickTrace.Write))
             {
-                // A task window (task dca4ebeb) comes to Petre on the desktop in front (his pick): one left open on another
-                // desktop is moved here first, since activating it there would take Windows to that desktop; then it is
-                // raised and activated through the activator, as the panel is (a `task open` typed in a terminal carries
-                // no foreground right). Each window is an ordinary window, not pinned, so it stays where Petre puts it.
+                // A task window (task dca4ebeb) opens on its task's workspace (Deskbar task 6fd73502), and Petre is taken
+                // there with it; a task on no workspace comes to the desktop in front. One open elsewhere is moved first,
+                // since activating it there would take Windows to that desktop; then it is raised and activated through
+                // the activator, as the panel is (a `task open` typed in a terminal carries no foreground right). Each
+                // window is an ordinary window, not pinned, so between opens it stays where Petre puts it.
                 BringTaskWindowForward = BringTaskWindowHere,
-                // The same without the activation, for an add box's start (Deskbar task 2d3ccb8d): the window comes on top
-                // of the desktop in front while the keyboard stays in the box.
-                ShowTaskWindowHere = hwnd => BringTaskWindowHere(hwnd, activate: false),
+                // The same without the activation or the switch, for an add box's start (Deskbar task 2d3ccb8d): the
+                // window lands on top on its task's workspace while the keyboard stays in the box.
+                ShowTaskWindowHere = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false),
                 // A task window tiles like any app's window (task 4c746a42); on a workspace the tiler acts on, its place
                 // is the grid's and is not saved as the place task windows open at. Asked of the workspace, not of the
                 // board: a minimized or maximized tile is off the board while its normal rectangle is still the tile's,

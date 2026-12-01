@@ -206,19 +206,22 @@ public sealed partial class TasksBoard : IDisposable
     internal Func<string, bool> FolderExists { get; init; } = System.IO.Directory.Exists;
 
     /// <summary>
-    /// Brings a task window to Petre by its handle: the App moves it onto the desktop in front when it is on another one,
-    /// then raises and activates it through an activator (a `deskbar.cmd task open` typed in a terminal carries no right
-    /// to the foreground). None (the tests): the window activates itself where it is.
+    /// Brings a task window to Petre by its handle, with the task's workspace (Deskbar task 6fd73502): the App moves the
+    /// window onto that workspace's desktop when it is elsewhere, switches there, then raises and activates it through an
+    /// activator (a `deskbar.cmd task open` typed in a terminal carries no right to the foreground). A task on no
+    /// workspace, or on one whose desktop cannot be found, comes to the desktop in front instead, as every task window did
+    /// before. None (the tests): the window activates itself where it is.
     /// </summary>
-    internal Action<nint>? BringTaskWindowForward { get; init; }
+    internal Action<nint, Maybe<Guid>>? BringTaskWindowForward { get; init; }
 
     /// <summary>
     /// <see cref="BringTaskWindowForward"/> without the activation, for <see cref="OpenWindow"/> with activate: false
-    /// (Deskbar task 2d3ccb8d, an add box's start): the App moves the window onto the desktop in front when it is on
-    /// another one and raises it to the top, leaving the keyboard where it is. None (the tests): the window shows itself
+    /// (Deskbar task 2d3ccb8d, an add box's start): the App moves the window onto its task's workspace (the desktop in
+    /// front for a task on none) and raises it to the top there, but never switches desktops and leaves the keyboard where
+    /// it is (task 7b17a573: "don't even take me away from my current thread"). None (the tests): the window shows itself
     /// where it is, unminimized, without activating (TaskDetailWindow.ShowHere).
     /// </summary>
-    internal Action<nint>? ShowTaskWindowHere { get; init; }
+    internal Action<nint, Maybe<Guid>>? ShowTaskWindowHere { get; init; }
 
     /// <summary>
     /// Whether the window lives on a workspace the tiler acts on (task 4c746a42: a task window tiles like any app's
@@ -835,9 +838,13 @@ public sealed partial class TasksBoard : IDisposable
     // which is too narrow to read or write a long brief in; this is where a long task is read (mockup approved
     // 2026-11-25, docs/superpowers/specs/2026-11-25-task-window-design.md).
     //
-    // WHERE THEY OPEN. On the desktop in front (Petre's pick): a new window simply shows there; one already open on
-    // another desktop is moved here before it is brought forward (BringTaskWindowForward), since activating it where it
-    // is would take Windows to that desktop. One place, shared by every task window, is remembered across restarts
+    // WHERE THEY OPEN. On the task's own workspace (Deskbar task 6fd73502, Petre: "when opening tasks in their own
+    // windows, open them in their own workspaces"; it replaced his first pick, the desktop in front). A click, `task
+    // open` and the menu's "Open in window" move the window to the workspace's desktop and switch there with it
+    // (BringTaskWindowForward); an add box's start moves it there without switching, so Petre stays where he was typing
+    // (ShowTaskWindowHere). A task on no workspace, or on one whose desktop cannot be found, opens on the desktop in front
+    // as before, and a window already open elsewhere is moved to where it belongs before it is brought forward, since
+    // activating it where it is would take Windows to that desktop. One place, shared by every task window, is remembered across restarts
     // (AppState.TaskWindow, "remember size and position"); a second window opened while one is up is cascaded a little
     // so it does not sit exactly over the first.
     //
@@ -888,15 +895,18 @@ public sealed partial class TasksBoard : IDisposable
         // Opened or brought forward: the manager's "current task" while tasks open in windows (OpenInboxPage, task
         // 2d8215a1), set here as well as on activation, since Windows may not activate it at once.
         lastTaskWindow = id;
+        // Where the window belongs: the task's workspace (task 6fd73502, see WHERE THEY OPEN above), read from the board
+        // now, so a task moved to another workspace since its window opened brings the window along on the next open.
+        var home = task.Value.WorkspaceId;
         if (!activate)
         {
-            // Shown on top without the keyboard (see the activate parameter); a window already open on another desktop is
-            // moved here first, as the activating path does.
-            if (ShowTaskWindowHere is { } show) show(shown.EnsureHandle());
+            // Shown on top without the keyboard (see the activate parameter), on the task's workspace without switching
+            // there; a window already open on another desktop is moved first, as the activating path does.
+            if (ShowTaskWindowHere is { } show) show(shown.EnsureHandle(), home);
             else shown.ShowHere();
             return Result.Success();
         }
-        if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle());
+        if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle(), home);
         else shown.ActivateHere();
         return Result.Success();
     }
