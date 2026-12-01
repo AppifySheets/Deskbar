@@ -3425,10 +3425,9 @@ public partial class App : Application
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // Clear starts a fresh session, so inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs),
-                // before anything is stopped: No leaves the old session as it was. Here and not in ClearSession, which the
-                // pipe's `task clear-session` reaches too, with no one at the desktop to ask.
-                clearSession: (task, session) => !GoPastReserve(task, Core.Tasks.OwnWork.Start) ? Result.Failure(NotPastReserve)
-                    : claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
+                // once its own refusals have passed and before anything is stopped (askPastReserve). The pipe's
+                // `task clear-session` does not ask: no one is at the desktop.
+                clearSession: (task, session) => claudeActions?.ClearSession(task, session, askPastReserve: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // A comment, an answer button and Reevaluate ask first inside the usage reserve too (task 7b445bda).
                 goPastReserve: GoPastReserve,
                 // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it).
@@ -3444,9 +3443,8 @@ public partial class App : Application
                 // on a task between runs runs it (RecurringRunner.RunNow). Both read through their fields, built after this.
                 pickFolder: (task, chosen) => claudeActions?.PickFolder(task, chosen),
                 // "Wake now" is Petre's click, so its run starts uncapped (usage pacing step 3).
-                // Inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs).
-                runNow: id => !GoPastReserve(id, Core.Tasks.OwnWork.RunNow) ? Result.Failure(NotPastReserve)
-                    : recurringRunner?.RunNow(id, byUser: true) ?? Result.Failure("Deskbar is still starting up"),
+                // Inside the usage reserve it asks first (task 7b445bda), in TasksBoard.Wake before the run.
+                runNow: id => recurringRunner?.RunNow(id, byUser: true) ?? Result.Failure("Deskbar is still starting up"),
                 // Brought forward: raised, then activated (TasksBoard.Arrive). Activated through the activator, since a
                 // `tasks-window show` typed in a terminal carries no foreground right. No move to the desktop in front
                 // any more: the panel is pinned to every desktop (above).

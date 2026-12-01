@@ -754,9 +754,12 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <summary>
     /// The session line's Clear (see above): every listed session of the task stopped, then a new background session
     /// started on the task in this session's folder. Refused with the reason; the start's own failures are told as a
-    /// "Start Claude on this" click's are.
+    /// "Start Claude on this" click's are. <paramref name="askPastReserve"/> is the session line's own button (task
+    /// 7b445bda, Core's ReserveAsk): inside the usage reserve it asks Petre first, after every refusal below has had its
+    /// say and before anything is stopped, so a Clear that would be refused anyway asks nothing, and No leaves the old
+    /// session as it was. The pipe's `task clear-session` leaves it false: no one is at the desktop to ask.
     /// </summary>
-    public Result ClearSession(TaskItem task, string sessionId)
+    public Result ClearSession(TaskItem task, string sessionId, bool askPastReserve = false)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
         if (!Current(task.Id).GetValueOrDefault(task).IsOpen) return Result.Failure(RemoteControl.ClosedTaskRefusal);
@@ -766,6 +769,7 @@ public sealed class ClaudeTaskActions : IDisposable
         return Reachable(task, sessionId, "/clear", needsTranscript: false)
             .Ensure(found => System.IO.Directory.Exists(found.Session.Folder),
                 "The session's folder is gone, so a fresh session cannot start there. Use Start Claude on this to pick a folder.")
+            .Ensure(_ => !askPastReserve || seams.GoPastReserve(task, OwnWork.Start), TasksBoard.NotPastReserve)
             .Bind(found =>
             {
                 var shortId = ShortOf(sessionId);
