@@ -2,8 +2,11 @@
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Security.Cryptography;
 using System.Windows.Automation;
+using Deskbar.Core.Browsers;
 using Deskbar.Core.Domain;
+using Deskbar.Windows.Shell;
 
 namespace Deskbar.App;
 
@@ -35,7 +38,15 @@ namespace Deskbar.App;
 // Never on the UI thread: a browser busy enough to answer slowly must not stall the bar. One background
 // worker reads windows as the bar asks for them (Watch), each at most every few seconds unless its title
 // changed, and Changed fires only when a reading differs from the last one.
-public sealed record TabInfo(int Count, bool PlayingAudio);
+//
+// THE ACTIVE TAB'S FAVICON (Petre, 2026-12-01: "instead of edge and chrome icons, show the favicon of the tab that's
+// currently active"). The same pass reads the window's address bar, Chromium's "OmniboxViewViews" Edit, whose value is
+// the shown page's URL: measured at 18 to 73 ms a window for the whole pass, on every desktop. The URL is looked up in
+// the browser's own favicon store (BrowserFavicons, no network), and Favicon names the icon found, by a hash of its
+// PNG, so that two windows on one site share it and a reading changes only when the icon does. Null means "draw the
+// browser's own icon": a web app (no address bar), an internal page (edge://newtab), or a site the store has no icon
+// for yet.
+public sealed record TabInfo(int Count, bool PlayingAudio, string? Favicon = null);
 
 public interface IBrowserTabs
 {
@@ -64,6 +75,9 @@ public interface IBrowserTabs
     // caller's, like every other UI Automation call here. `code` says the window is VS Code, whose editor tabs
     // are found by their class rather than by the browser rule.
     Task<CSharpFunctionalExtensions.Result> Select(WindowHandle window, bool code, int index, string title);
+
+    // The PNG behind a reading's Favicon key, or null once no window shows it any more.
+    byte[]? FaviconPng(string key);
 }
 
 public sealed class BrowserTabs : IBrowserTabs, IDisposable
@@ -79,7 +93,20 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
     readonly ConcurrentDictionary<WindowHandle, IReadOnlyList<string>> names = new();
     readonly ConcurrentDictionary<WindowHandle, (string Title, DateTime At)> lastRead = new();
     readonly ConcurrentDictionary<WindowHandle, byte> queued = new();
-    readonly BlockingCollection<(WindowHandle Window, bool Code)> queue = new();
+    readonly BlockingCollection<(WindowHandle Window, bool Code, string Process)> queue = new();
+
+    // Favicons: the PNGs by key, and per window the address bar text last settled and its key, so an unchanged address
+    // is not looked up again on every pass. A miss is not settled at once (a page's icon reaches the store a few
+    // seconds after the page opens), so it asks again, on the next pass and by retry below; once the retries are spent
+    // it is settled as null, the browser's icon, so a page that never has a favicon stops costing lookups.
+    readonly ConcurrentDictionary<string, byte[]> favicons = new();
+    readonly ConcurrentDictionary<WindowHandle, (string Address, string? Key)> found = new();
+    readonly ConcurrentDictionary<WindowHandle, (string Address, int Tries)> retries = new();
+
+    // A window showing a web page whose icon is not in the store yet is read again this often, this many times:
+    // Chromium writes its favicon store about every ten seconds, so half a minute covers a new page and then stops.
+    static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(5);
+    const int MaxRetries = 6;
     readonly Subject<Unit> changed = new();
     readonly Thread worker;
 
@@ -111,8 +138,10 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
             readings.TryRemove(h, out _);
             names.TryRemove(h, out _);
             lastRead.TryRemove(h, out _);
+            found.TryRemove(h, out _);
+            retries.TryRemove(h, out _);
+            traced.TryRemove(h, out _);
         });
-
         Refresh(windows);
     }
 
@@ -126,40 +155,167 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
             .ForEach(w =>
             {
                 lastRead[w.Handle] = (w.Title, now);
-                queue.Add((w.Handle, IsCode(w)));
+                queue.Add((w.Handle, IsCode(w), w.ProcessName));
             });
     }
 
+    public byte[]? FaviconPng(string key) => favicons.TryGetValue(key, out var png) ? png : null;
+
     void Work()
     {
-        foreach (var (window, code) in queue.GetConsumingEnumerable())
+        foreach (var (window, code, process) in queue.GetConsumingEnumerable())
         {
             queued.TryRemove(window, out _);
-            if ((code ? ReadCode(window) : Read(window)) is not var (reading, titles)) continue;
+            TabInfo reading;
+            IReadOnlyList<string> titles;
+            if (code)
+            {
+                if (ReadCode(window) is not var (info, codeTitles)) continue;
+                (reading, titles) = (info, codeTitles);
+            }
+            else
+            {
+                if (Read(window) is not var (info, tabTitles, address)) continue;
+                var before = readings.TryGetValue(window, out var last) ? last.Favicon : null;
+                string? favicon;
+                // Nothing in the favicon path may end this thread (and with it the process): the tab count and the
+                // audio mark still stand, and the window keeps the icon it had.
+                try { favicon = FaviconOf(window, process, address, before); }
+                catch (Exception e)
+                {
+                    favicon = before;
+                    if (ClickTrace.On) ClickTrace.Write($"favicon: {window.Value:X} failed: {e.GetType().Name} {e.Message}");
+                }
+                (reading, titles) = (info with { Favicon = favicon }, tabTitles);
+            }
             // Titles are kept on every reading; only a change the bar draws fires Changed (see the interface).
             names[window] = titles;
-            if (readings.TryGetValue(window, out var before) && before == reading) continue;
+            if (readings.TryGetValue(window, out var previous) && previous == reading) continue;
             readings[window] = reading;
+            if (previous?.Favicon is { } dropped && dropped != reading.Favicon) LetGo(dropped);
             changed.OnNext(Unit.Default);
         }
     }
 
+    // The favicon key for what the window's address bar says, given the key it had. See the header for what null means.
+    string? FaviconOf(WindowHandle window, string process, Omnibox? address, string? before)
+    {
+        // No address bar: a web app, or a browser whose bar is not Chromium's. Its own icon is the right one.
+        if (address is null || !BrowserFavicons.Knows(process)) return Forget(window);
+        // The bar is being typed in, so its text is not the page: keep whatever was shown.
+        if (address.Focused) return before;
+        if (found.TryGetValue(window, out var known) && known.Address == address.Text) return known.Key;
+        if (TabAddress.Parse(address.Text) is not { HasValue: true } page) return Forget(window);
+
+        var answer = BrowserFavicons.Find(BrowserFavicons.StoresOf(process), page.Value);
+        if (answer.IsSuccess && answer.Value.HasValue)
+        {
+            var key = Convert.ToHexString(SHA1.HashData(answer.Value.Value))[..16];
+            favicons[key] = answer.Value.Value;
+            found[window] = (address.Text, key);
+            retries.TryRemove(window, out _);
+            Trace(window, address.Text, key);
+            return key;
+        }
+
+        // Not there yet, or the store could not be read this time: the browser's own icon meanwhile, never the last
+        // site's, and ask again shortly, a few times. Once those are spent, the miss is settled for this address.
+        Trace(window, address.Text, answer.IsFailure ? $"unread ({answer.Error})" : "none yet");
+        if (!RetryLater(window, process, address.Text)) found[window] = (address.Text, null);
+        else found.TryRemove(window, out _);
+        return null;
+    }
+
+    // The address bar's text, or null when it cannot be read this time. Kept apart from the tab count's reading, so a
+    // bar that goes away mid-read costs only the favicon.
+    static Omnibox? OmniboxOf(AutomationElement edit)
+    {
+        try
+        {
+            return edit.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)
+                ? new Omnibox(((ValuePattern)pattern).Current.Value ?? "", edit.Current.HasKeyboardFocus)
+                : null;
+        }
+        catch (Exception e) when (e is ElementNotAvailableException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
+    // A favicon no window shows any more is let go; the bar keeps its own decoded copy for as long as it needs it. Only
+    // ever on this worker, after the reading that replaced it, so a key is never dropped between its PNG being stored
+    // and the reading that names it. A closed window's last key is not let go: a few KB each, bounded by how many
+    // distinct icons closed windows were showing.
+    void LetGo(string key)
+    {
+        if (!readings.Values.Any(r => r.Favicon == key)) favicons.TryRemove(key, out _);
+    }
+
+    string? Forget(WindowHandle window)
+    {
+        found.TryRemove(window, out _);
+        return null;
+    }
+
+    // False once this address has had all its retries.
+    bool RetryLater(WindowHandle window, string process, string address)
+    {
+        var tries = retries.TryGetValue(window, out var last) && last.Address == address ? last.Tries + 1 : 1;
+        retries[window] = (address, tries);
+        if (tries > MaxRetries) return false;
+        Observable.Timer(RetryAfter).Subscribe(_ =>
+        {
+            if (queue.IsAddingCompleted || !readings.ContainsKey(window) || !queued.TryAdd(window, 0)) return;
+            try { queue.Add((window, false, process)); }
+            catch (InvalidOperationException) { } // the app is closing
+        });
+        return true;
+    }
+
+    // One line per change of a window's favicon, with the trace switch on (ClickTrace's file): the address and what
+    // the store answered, which is the whole story of an icon that did not turn up.
+    void Trace(WindowHandle window, string address, string answer)
+    {
+        if (!ClickTrace.On) return;
+        var line = $"{address} -> {answer}";
+        if (traced.TryGetValue(window, out var last) && last == line) return;
+        traced[window] = line;
+        ClickTrace.Write($"favicon: {window.Value:X} {line}");
+    }
+
+    readonly ConcurrentDictionary<WindowHandle, string> traced = new();
+
+    // A browser window's address bar: its text, and whether it has the keyboard (being typed in).
+    internal sealed record Omnibox(string Text, bool Focused);
+
+    // Chromium's own address bar control, the same class in Edge and Chrome (measured).
+    const string OmniboxClass = "OmniboxViewViews";
+
     // The browser's own tabs: TabItems with no Document between them and the window. A tab whose name says it
     // is playing audio marks the window as the sound's source. Chromium appends this to the tab's accessible
     // name ("... - Audio playing"); "muted" is the tab that would play but has been silenced.
-    internal static (TabInfo Info, IReadOnlyList<string> Titles)? Read(WindowHandle window)
+    //
+    // The address bar comes from the same walk of the tree (one FindAll for both), so reading it costs nothing extra.
+    internal static (TabInfo Info, IReadOnlyList<string> Titles, Omnibox? Address)? Read(WindowHandle window)
     {
         try
         {
             var root = AutomationElement.FromHandle(window.Value);
             var walker = TreeWalker.ControlViewWalker;
-            var tabNames = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem))
-                .Cast<AutomationElement>()
+            var wanted = new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem),
+                new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                    new PropertyCondition(AutomationElement.ClassNameProperty, OmniboxClass)));
+            var elements = root.FindAll(TreeScope.Descendants, wanted).Cast<AutomationElement>().ToList();
+            var tabNames = elements
+                .Where(e => e.Current.ControlType == ControlType.TabItem)
                 .Where(tab => !InsidePage(tab, root, walker))
                 .Select(tab => tab.Current.Name)
                 .ToList();
+            var address = elements.Where(e => e.Current.ControlType == ControlType.Edit).Select(OmniboxOf).FirstOrDefault(a => a is not null);
             var playing = tabNames.Any(PlaysAudio);
-            return (new TabInfo(tabNames.Count, playing), tabNames.Select(TabTitle).ToList());
+            return (new TabInfo(tabNames.Count, playing), tabNames.Select(TabTitle).ToList(), address);
         }
         catch
         {

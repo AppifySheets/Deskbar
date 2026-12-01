@@ -19,8 +19,9 @@ What each icon tells you:
 - Icons fade as they recede: full strength in front, dimmer when covered, dimmest when minimised.
 - An amber dot means the app flashed its taskbar button at you. Apps that only badge their icon (WhatsApp, for one) do not trigger it. Looking at the window clears it.
 - A pulsing green ring means the window is playing sound. The ring holds still when Windows' animations are off.
+- An Edge, Chrome or Brave window shows the favicon of the tab it is on, not the browser's icon, and changes with the tab. The icon comes from the browser's own favicon store on your PC, so nothing is fetched. A new tab page, a settings page or a site the browser has not saved an icon for yet shows the browser's icon, and an installed web app keeps its own.
 - A small number at the top right is a tab count, on browser windows with two or more tabs and on VS Code windows for their editor tabs.
-- Several windows with the same icon each get a short coloured bar along the bottom, so you can tell three Chrome windows apart. The key is the icon's pixels, not the process, so an installed web app next to its browser has its own icon and gets no bar.
+- Several windows with the same icon each get a short coloured bar along the bottom, so you can tell three Chrome windows apart. The key is the app icon's pixels, not the process, so an installed web app next to its browser has its own icon and gets no bar. A browser window showing a site's favicon still counts by its browser's icon, so two Edge windows on different sites still get their bars.
 - An icon you have not touched for fifteen minutes starts to lose its colour and is fully grey after eight hours. The window you are in never ages.
 - A window with no readable icon, an elevated process for example, gets a lettered placeholder.
 

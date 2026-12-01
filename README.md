@@ -1187,6 +1187,9 @@ not have.
   windows; the picture is the one thing two identical-looking windows reliably share.
 - Tab counts come from UI Automation on a background thread, refreshed at most every four seconds
   unless the title changed.
+- A browser window's favicon comes from the same UI Automation pass, which reads the address bar's URL,
+  and from the browser's own `Favicons` file in each profile, read with Windows' built-in SQLite
+  (winsqlite3) in immutable mode, so it takes no lock and makes no network request.
 - Docking uses the shell's app bar registration (`SHAppBarMessage`), the same mechanism the taskbar
   uses to reserve its strip.
 - The volume dial talks to Core Audio; choosing a playback device goes through the undocumented
