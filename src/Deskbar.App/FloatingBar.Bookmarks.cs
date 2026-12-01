@@ -470,7 +470,7 @@ public partial class FloatingBar
 //   * <origin>/favicon.ico first, and only when that does not decode, the icon the bookmarked page declares on its own
 //     origin, following one same-origin redirect of the page (FaviconFetcher.FetchDeclared; four requests at most);
 //   * the bytes come back to the UI thread and are decoded THERE, BOUNDED (Decode): the header is read first and an
-//     image whose frames are all larger than 256 px is refused before a pixel is decoded, so a 256 KB PNG that
+//     image whose frames are all larger than 256 px is refused before a pixel is decoded, so a 1 MB PNG that
 //     declares 60000 x 60000 cannot expand to gigabytes. Then one frame, the one nearest 32 px, is decoded: at most
 //     256 x 256 x 4 bytes. All of it inside a catch, so a body WPF cannot read never throws into the dispatcher. Not
 //     on the pool thread: any WPF bitmap made there gives that thread a Dispatcher and a hidden window (IconCache.
@@ -498,6 +498,16 @@ sealed class BookmarkIcons
 
     // The largest favicon frame, either side, that is decoded at all. A real favicon is 16 to 256 px.
     internal const int MaxFaviconPixels = 256;
+
+    // The most frames an .ico or .cur file may list and still be opened (Decode, step 0). Generous: real favicons list
+    // 1 to about 10 sizes, and 64 entries open in a few milliseconds.
+    internal const int MaxIconEntries = 64;
+
+    // An icon or cursor file's header is six bytes: a reserved 0, the type (1 icon, 2 cursor) and the entry count, all
+    // little-endian 16-bit. Anything that does not start that way is another format and is left to the decoders.
+    internal static bool TooManyIconEntries(byte[] bytes) =>
+        bytes.Length >= 6 && bytes[0] == 0 && bytes[1] == 0 && (bytes[2] is 1 or 2) && bytes[3] == 0
+        && (bytes[4] | (bytes[5] << 8)) > MaxIconEntries;
 
     // Decoded favicons by origin (FaviconKey), app icons by app id, letter tiles by letter and hue.
     readonly Dictionary<string, ImageSource> favicons = new(StringComparer.Ordinal);
@@ -725,15 +735,21 @@ sealed class BookmarkIcons
     // An icon file, a PNG or anything else WPF's decoders read, as the frame nearest 32 px (the bar draws a chip at 20
     // DIP on screens up to 200%), frozen so it can be shared. BOUNDED, because the bytes come from any web server:
     //
+    //   0. an icon or cursor file (.ico, .cur) listing more than MaxIconEntries frames is refused before WPF sees it.
+    //      Opening the decoder walks every entry, and the walk grows faster than the count: with each 16-byte entry
+    //      pointing at one tiny PNG, 16,000 entries (256 KB) took 1.2 s and 65,000 (1 MB, the fetch cap since task
+    //      fecb1600) took 28.8 s and 170 MB, on the UI thread, at every start once the file was stored. Real favicons
+    //      list 1 to about 10 sizes;
     //   1. the decoder is opened with no cache (BitmapCacheOption.None), which reads the header and the frames' sizes
     //      and decodes no pixels;
     //   2. frames larger than MaxFaviconPixels either side are left out, and none left means no icon;
-    //   3. only the chosen frame is decoded, converted to Pbgra32 and copied out, so the work is at most 256 x 256 x 4
-    //      bytes whatever the file declares, and the copy keeps no hold on the stream.
+    //   3. only the chosen frame is decoded, converted to Pbgra32 and copied out, so the pixel work is at most 256 x
+    //      256 x 4 bytes whatever the file declares, and the copy keeps no hold on the stream.
     //
     // Nothing a decoder throws gets out of here.
     internal static Maybe<ImageSource> Decode(byte[] bytes)
     {
+        if (TooManyIconEntries(bytes)) return Maybe<ImageSource>.None;
         try
         {
             using var stream = new MemoryStream(bytes, writable: false);

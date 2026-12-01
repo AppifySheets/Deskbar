@@ -20,7 +20,7 @@ namespace Deskbar.Windows.Shell;
 //   * every other redirect is NOT followed (a 3xx counts as "no icon"): not of /favicon.ico, not of the declared icon,
 //     not a second one of the page, and never one that leaves the origin;
 //   * no cookies, no credentials, user agent "Deskbar", and never the link's user:password;
-//   * an icon is at most 256 KB and must say image/*;
+//   * an icon is at most 1 MB (MaxBytes says why not 256 KB) and must say image/*;
 //   * each request has its own 5 second limit;
 //   * certificate errors are accepted on this handler alone (CreateHandler explains why);
 //   * program and app bookmarks never reach here, so they make no request.
@@ -30,7 +30,15 @@ namespace Deskbar.Windows.Shell;
 // stored either: it is simply asked for again at the next start.
 public sealed class FaviconFetcher(HttpMessageHandler? handler = null, TimeSpan? timeout = null)
 {
-    const int MaxBytes = 262144; // 256 KB, for an icon
+    // 1 MB, for an icon. It was 256 KB until task fecb1600 (2026-12-01): a bookmarked site served a perfectly good
+    // /favicon.ico of 268 KB, ONE uncompressed 32-bit frame of 254 x 256, and its chip showed a letter tile. An
+    // uncompressed 256 px frame alone is 256 x 256 x 4 bytes plus its mask, about 264 KB, so the old cap refused every
+    // icon that carries the 256 px size the plain way, and an icon with several such sizes runs to 400 KB or so. The
+    // cap only bounds the download. The WORK is bounded by BookmarkIcons.Decode, which refuses an icon file listing
+    // more than a few dozen frames before WPF opens it (a 1 MB .ico can list 65,000 entries, and opening that was
+    // measured at 28 s on the UI thread), refuses any frame over 256 px and decodes one frame. The read buffer is
+    // sized to the answer's own length when it gives one, so a small icon does not cost a 1 MB buffer.
+    const int MaxBytes = 1048576;
     const int MaxPageBytes = 524288; // 512 KB of a page, which holds its <head> many times over
     static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(5);
 
@@ -133,7 +141,12 @@ public sealed class FaviconFetcher(HttpMessageHandler? handler = null, TimeSpan?
 
             // Read one byte past the cap so a body of unknown length that is too big is noticed, not truncated.
             await using var body = await response.Content.ReadAsStreamAsync(deadline.Token);
-            var bytes = new byte[max + 1];
+            // When the answer states its length (already checked against the cap above, for an icon), the buffer is
+            // that length plus one, not the whole cap: most favicons are a few KB, and a 1 MB buffer per origin on a
+            // first run with many bookmarks would be a burst of large-object-heap garbage for nothing. A stated length
+            // is the body's framing, so the handler never hands over more than that; with no length the buffer is the
+            // cap plus one, and the extra byte notices a body that is too big.
+            var bytes = new byte[(int)Math.Min(response.Content.Headers.ContentLength ?? max, max) + 1];
             var count = await body.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, deadline.Token);
             return count > max && overflowFails ? No($"The answer is larger than {max / 1024} KB.")
                 : count == 0 ? No("The answer is empty.")

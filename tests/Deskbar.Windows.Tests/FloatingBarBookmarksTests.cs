@@ -787,7 +787,7 @@ public sealed class BookmarkIconsTests : IDisposable
     }
 
     // A small real PNG whose header is rewritten to claim `width` x `height` (CRC fixed), with the original tiny image
-    // data: the "256 KB that expands to gigabytes" case, without the test having to make gigabytes.
+    // data: the "small file that expands to gigabytes" case, without the test having to make gigabytes.
     static byte[] PngClaiming(int width, int height)
     {
         var bytes = Png(1);
@@ -841,6 +841,72 @@ public sealed class BookmarkIconsTests : IDisposable
 
         Assert.Equal(256, image.PixelWidth);
         Assert.True(image.IsFrozen);
+    });
+
+    // Task fecb1600: the shape of hris.ifc.ge's /favicon.ico, rebuilt byte for byte in size. One frame, 254 x 256,
+    // 32-bit, stored uncompressed as a BMP (header, colour rows, then the 1-bit AND mask), 268,350 bytes in all,
+    // which is over the fetcher's old 256 KB cap. The fetcher now lets it through, so the decoder must read it too.
+    static byte[] UncompressedIco(int width, int height)
+    {
+        var maskStride = (width + 31) / 32 * 4;
+        var image = 40 + width * height * 4 + maskStride * height;
+        using var stream = new MemoryStream();
+        using var w = new BinaryWriter(stream);
+        // ICONDIR: reserved, type 1 (icon), one entry.
+        w.Write((short)0); w.Write((short)1); w.Write((short)1);
+        // ICONDIRENTRY: a size of 256 is written as 0.
+        w.Write((byte)(width % 256)); w.Write((byte)(height % 256)); w.Write((byte)0); w.Write((byte)0);
+        w.Write((short)1); w.Write((short)32); w.Write(image); w.Write(22);
+        // BITMAPINFOHEADER: the height counts the colour rows and the mask rows, so it is doubled.
+        w.Write(40); w.Write(width); w.Write(height * 2); w.Write((short)1); w.Write((short)32);
+        w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0); w.Write(0);
+        // Opaque red, BGRA, then an all-clear mask (the alpha channel decides).
+        byte[] red = [0, 0, 0xFF, 0xFF];
+        Enumerable.Range(0, width * height).ToList().ForEach(_ => w.Write(red));
+        w.Write(new byte[maskStride * height]);
+        return stream.ToArray();
+    }
+
+    [Fact]
+    public void An_uncompressed_icon_over_256_KB_decodes() => StaThread.Run(() =>
+    {
+        var bytes = UncompressedIco(254, 256);
+        Assert.Equal(268350, bytes.Length);
+
+        var image = (BitmapSource)BookmarkIcons.Decode(bytes).Value;
+
+        Assert.Equal(254, image.PixelWidth);
+        Assert.Equal(256, image.PixelHeight);
+    });
+
+    // An .ico whose `count` entries all point at the same tiny PNG: 16 bytes an entry, so a 1 MB file can list 65,000
+    // of them, and opening that took 28.8 s on the UI thread (measured for task fecb1600). Decode refuses an icon
+    // listing more than MaxIconEntries before WPF opens it; one at the limit still decodes.
+    static byte[] IcoListing(int count)
+    {
+        var png = Png(16);
+        using var stream = new MemoryStream();
+        using var w = new BinaryWriter(stream);
+        w.Write((short)0); w.Write((short)1); w.Write((short)count);
+        var offset = 6 + 16 * count;
+        Enumerable.Range(0, count).ToList().ForEach(_ =>
+        {
+            w.Write((byte)16); w.Write((byte)16); w.Write((byte)0); w.Write((byte)0);
+            w.Write((short)1); w.Write((short)32); w.Write(png.Length); w.Write(offset);
+        });
+        w.Write(png);
+        return stream.ToArray();
+    }
+
+    [Fact]
+    public void An_icon_listing_too_many_frames_is_refused_before_it_is_opened() => StaThread.Run(() =>
+    {
+        Assert.True(BookmarkIcons.TooManyIconEntries(IcoListing(BookmarkIcons.MaxIconEntries + 1)));
+        Assert.Equal(Maybe<ImageSource>.None, BookmarkIcons.Decode(IcoListing(BookmarkIcons.MaxIconEntries + 1)));
+        Assert.False(BookmarkIcons.TooManyIconEntries(IcoListing(BookmarkIcons.MaxIconEntries)));
+        Assert.True(BookmarkIcons.Decode(IcoListing(BookmarkIcons.MaxIconEntries)).HasValue);
+        // Another format is never read as an icon header, whatever its bytes 4 and 5 say.
+        Assert.False(BookmarkIcons.TooManyIconEntries(Png(16)));
     });
 
     // "github too dim" (task 99d92467): a black favicon comes out of Decode drawn near-white, opacity untouched, so the
