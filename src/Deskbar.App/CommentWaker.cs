@@ -73,6 +73,14 @@ sealed class CommentWaker : IDisposable
     // limit-resume fix, usage pacing step 3). None, always one: nothing is held.
     readonly Func<int> freeSlots;
     bool AtCap() => freeSlots() <= 0;
+
+    // Whether the pace is 0 (UsagePace's PaceDecision.Stops: the reserves, the usage watch's hold, the machine busy) rather
+    // than merely full. ClaudeSessions.StopsAutomaticWork in the app.
+    readonly Func<bool> paceStopped;
+
+    // Whether a delivery goes without waiting for a slot under the pace: the manager's relay of the user's words always
+    // (PastPace), a rebase nudge only while the pace is above 0 (PastFullPace, task ce120532).
+    bool SkipsPace(Delivery delivery) => delivery.PastPace || delivery.PastFullPace && !paceStopped();
     // Whether Petre held the task by hand (ClaudeSessions.HeldByYou, `task hold`; task baf83d68). Deskbar's own messages
     // for such a task are held here whatever the slots say, and released only once the hold is gone; his own comment, and
     // the manager's relay of his words, still go and end the hold. None, no task is held.
@@ -123,8 +131,9 @@ sealed class CommentWaker : IDisposable
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
         Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
-        PendingComments? pending = null)
+        PendingComments? pending = null, Func<bool>? paceStopped = null)
     {
+        this.paceStopped = paceStopped ?? (() => false);
         // The queue's file (Deskbar task 42d9a932): comments waiting for their turn survive a restart. None, they do not.
         this.pending = pending;
         this.userOnlySkill = userOnlySkill;
@@ -220,8 +229,14 @@ sealed class CommentWaker : IDisposable
             Quiet = true,
             // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
             Reason = nudge.Reason,
-            // The same news held twice for one task is delivered once.
-            HeldOnce = "watch:" + nudge.Text,
+            // The same news held twice for one task is delivered once. A rebase nudge (WatchNudge.Rebase) is only held
+            // behind the user's hold, and there one per task is enough: each later move of the base asks for the same
+            // rebase, onto whatever the base is by the time it goes.
+            // Keyed on its pull requests (WatchNudge.PullRequests), so another pull request's rebase is held beside it.
+            HeldOnce = nudge.Rebase ? "watch-rebase:" + string.Join(",", nudge.PullRequests) : "watch:" + nudge.Text,
+            // A PULL REQUEST BEHIND ITS BASE CANNOT BE MERGED (Deskbar task ce120532, WatchNudge.Rebase): the rebase nudge
+            // skips a full pace, but not a pace of 0 (PastFullPace). The usage limit's inbox rule still applies.
+            PastFullPace = nudge.Rebase,
             // The machine-busy pause (task c454d19a, WatchNudge.MidTurnOnly) rides the running turn and starts none, so it
             // takes no slot and goes into the mid-turn file, or nowhere.
             SlotTaken = nudge.SlotTaken || nudge.MidTurnOnly,
@@ -516,6 +531,11 @@ sealed class CommentWaker : IDisposable
         // PastPace: not the user's act, yet never held for a slot under the pace: the manager's comment relaying his own
         // words (task de3fbdb6, ManagerSession.RelaysUser). The usage limit's inbox rule (A5) still applies to it.
         public bool PastPace { get; init; }
+        // PastFullPace: skips the pace only while the pace is above 0 and merely full (SkipsPace); a pace of 0 (the
+        // reserve, the week's reserve, the usage watch's hold, the machine busy) holds it like any other message of
+        // Deskbar's. The rebase nudge (task ce120532): woken inside the reserve, its session would be stopped by the
+        // reserve stop on the next poll, maybe in the middle of its rebase (review finding).
+        public bool PastFullPace { get; init; }
         // SaysHeld: when held for a slot, one line in the thread says so (HeldLine). Only the manager's comment: the other
         // held messages are Quiet, or are often dropped unsent later (a regenerate request after its grace, a deploy notice
         // no longer due), and a line there would promise a delivery that never comes.
@@ -641,7 +661,7 @@ sealed class CommentWaker : IDisposable
         // see the session in its turn (ReserveStop's ClearLine, which a short turn between two polls slips past).
         // Only his own road: the manager's relay no longer lifts it (above).
         if (delivery.ByUser && heldByYou(taskId)) endHold(taskId);
-        if (!delivery.ByUser && !delivery.PastPace && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
+        if (!delivery.ByUser && !SkipsPace(delivery) && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
             Hold(delivery);
             return System.Reactive.Unit.Default;
@@ -999,10 +1019,11 @@ sealed class CommentWaker : IDisposable
         var free = freeSlots();
         // A manager's relay of his words (PastPace) held only by his hold (task 7b445bda) goes as soon as the hold is gone,
         // free slot or not: it skips the pace, as it would have had the task not been held.
-        var relays = held.Where(h => h.PastPace && !heldByYou(h.TaskId)).ToList();
+        // A rebase nudge held while the pace was 0 goes the same way once the pace is above 0 again (SkipsPace).
+        var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId)).ToList();
         if (held.IsEmpty || free <= 0 && relays.Count == 0) return [];
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var going = relays.Concat(SessionKeeper.QueueOrder(held.Where(h => !h.PastPace && !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
+        var going = relays.Concat(SessionKeeper.QueueOrder(held.Where(h => !relays.Contains(h) && !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
             .Take(Math.Max(0, free))).ToList();
         held = held.RemoveRange(going);
         var now = DateTimeOffset.UtcNow;

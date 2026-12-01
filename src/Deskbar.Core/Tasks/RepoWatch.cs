@@ -99,7 +99,8 @@ public static class RepoWatch
     /// One poll of one repository: what gh said (<paramref name="facts"/>, one per pull request asked about) against what
     /// was seen before (<paramref name="state"/>), giving the new memory and the nudges to deliver. See the rules inline.
     /// Everything is judged against the OLD memory and the memory is updated once at the end, so one poll cannot see its
-    /// own changes. A task gets at most one nudge per poll, its texts joined with a newline.
+    /// own changes. A task gets at most two nudges per poll, its rebase texts (WatchNudge.Rebase) in one and the rest in
+    /// the other, each with its texts joined with a newline.
     /// </summary>
     public static RepoWatchStep Poll(RepoWatchState state, TaskBoard board, string repository, IReadOnlyList<PullFacts> facts, DateTimeOffset now)
     {
@@ -118,11 +119,12 @@ public static class RepoWatch
                 .ToArray();
         var tasksOf = (PullRequestLink link) => flying.Where(x => x.Link.Key == link.Key).Select(x => x.Task).ToArray();
 
-        // Why a nudge for each task of a pull request, and only those rules that fire.
-        IEnumerable<(TaskItem Task, string Text)> Nudges(PullFacts f) =>
-            tasksOf(f.Link).SelectMany(task => Texts(f, task).Select(text => (task, text)));
+        // Why a nudge for each task of a pull request, and only those rules that fire. Each text says whether it asks for a
+        // rebase (BASE MOVED, CONFLICTING), which travels as a nudge of its own (WatchNudge.Rebase).
+        IEnumerable<(TaskItem Task, string Text, bool Rebase, string Key)> Nudges(PullFacts f) =>
+            tasksOf(f.Link).SelectMany(task => Texts(f, task).Select(x => (task, x.Text, x.Rebase, f.Link.Key)));
 
-        IEnumerable<string> Texts(PullFacts f, TaskItem task)
+        IEnumerable<(string Text, bool Rebase)> Texts(PullFacts f, TaskItem task)
         {
             var label = f.Link.Label;
             // DEPLOY ENDED (task 1565789d): a deploy pull request is told once, when it is merged or closed, whatever was
@@ -134,25 +136,27 @@ public static class RepoWatch
             if (IsDeployOf(task, f.Link))
             {
                 if (f.State == PullRequestState.Merged)
-                    yield return DeployMergedText(f.Link, DeployOpen(task, f.Link));
+                    yield return (DeployMergedText(f.Link, DeployOpen(task, f.Link)), false);
                 else if (f.State == PullRequestState.Closed)
-                    yield return $"{label} ({f.Link.Url}), your task's deploy pull request, was closed without merging: find out why and carry on, or ask the user. If a later pull request replaced it, put that one on your task with task pr <url> --deploy unless it is there already.";
+                    yield return ($"{label} ({f.Link.Url}), your task's deploy pull request, was closed without merging: find out why and carry on, or ask the user. If a later pull request replaced it, put that one on your task with task pr <url> --deploy unless it is there already.", false);
                 yield break;
             }
             // BASE MOVED: a head other than the one seen last (BaseMoved). A head first seen is only recorded (nothing was
             // seen to move, so the first poll after a start nudges nobody). A snoozed task is spared: its stopped session
             // would otherwise be resumed every time main moves.
             if (BaseMoved(f) && !task.IsSnoozed)
-                yield return $"The base {f.BaseRef} of {label} moved to {f.BaseHead[..Math.Min(7, f.BaseHead.Length)]}: rebase and push it now, by the repository's own rules.";
+                // "Onto the latest": a nudge held behind the user's hold can go after the base moved again, and the head it
+                // names is old news by then; the session rebases onto what the base is when it reads this.
+                yield return ($"The base {f.BaseRef} of {label} moved to {f.BaseHead[..Math.Min(7, f.BaseHead.Length)]}: rebase it onto the latest {f.BaseRef} and push it now, by the repository's own rules.", true);
             // CONFLICTING: once per base head, snoozed tasks too (a conflict is the one thing worth resuming for).
             // UNKNOWN is neither a conflict nor a clear: GitHub is still computing, so nothing fires here.
             if (f.State == PullRequestState.Open && f.Mergeable == Mergeable.Conflicting
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
-                yield return $"{label} conflicts with {f.BaseRef}: rebase, resolve and push it now.";
+                yield return ($"{label} conflicts with {f.BaseRef}: rebase, resolve and push it now.", true);
             // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
             // it merged) is left to its session under the old rule, since nothing says it is not already past this.
             if (IsNewMerge(f))
-                yield return $"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.";
+                yield return ($"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.", false);
         }
 
         // REVIEW FINDING (Deskbar task c8e6967d): the move is judged only for a link whose PREVIOUS look saw it Open. Heads
@@ -168,10 +172,16 @@ public static class RepoWatch
             f.State == PullRequestState.Merged && f.MergeCommit.HasValue
             && state.Seen.TryGetValue(f.Link.Key, out var seen) && seen == PullRequestState.Open;
 
+        // One nudge per task and kind: the rebase texts (a move and a conflict of one poll joined) apart from the rest, so
+        // the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
         var nudges = facts
             .SelectMany(Nudges)
-            .GroupBy(x => x.Task.Id)
-            .Select(g => new WatchNudge(g.Key, string.Join("\n", g.Select(x => x.Text))))
+            .GroupBy(x => (x.Task.Id, x.Rebase))
+            .Select(g => new WatchNudge(g.Key.Id, string.Join("\n", g.Select(x => x.Text)))
+            {
+                Rebase = g.Key.Rebase,
+                PullRequests = g.Select(x => x.Key).Distinct().Order(StringComparer.Ordinal).ToArray(),
+            })
             .ToArray();
 
         var open = facts.Where(f => f.State == PullRequestState.Open).ToArray();
@@ -440,6 +450,24 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// rides this road too and says limit-resume, so the ledger can tell a burst of those apart.
     /// </summary>
     public WakeReason Reason { get; init; } = WakeReason.WatchNudge;
+
+    /// <summary>
+    /// It asks the session to rebase its open pull request: the base moved, or it conflicts (RepoWatch.Poll). Such a nudge
+    /// is not held for a slot when the pace is merely full (CommentWaker's PastFullPace), because a pull request left behind
+    /// its base is one the user cannot merge: GitHub's "Rebase and merge" fails on it, and only a session can do the rebase
+    /// (the user, Deskbar task ce120532, 2026-12-01). Measured that morning: the watch saw main move and wrote the nudges,
+    /// and 18 to 20 of them sat behind the pace while the user waited to merge Deskbar #856 and asked why nothing rebased.
+    /// A pace of 0 (the reserve, the week's reserve, the usage watch's hold, the machine busy) still holds it: there the
+    /// reserve stop would kill the woken session, maybe in the middle of its rebase (review finding). The usage limit's
+    /// inbox rule and the user's hold apply to it as well.
+    /// </summary>
+    public bool Rebase { get; init; }
+
+    /// <summary>
+    /// The pull requests (PullRequestLink.Key, ordered) the nudge is about: a rebase nudge held for a task is held once per
+    /// set of these, so a second pull request's rebase is not dropped as a repeat of the first's (review finding).
+    /// </summary>
+    public IReadOnlyList<string> PullRequests { get; init; } = [];
 
     /// <summary>
     /// The sender already counted the wake against the cap (ClaudeSessions.WakeNoteStops calls Woke and only then sends

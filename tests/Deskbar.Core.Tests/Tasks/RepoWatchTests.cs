@@ -113,6 +113,36 @@ public sealed class RepoWatchTests
         Assert.Equal(conflicted.ConflictNudged, step.State.ConflictNudged);
     }
 
+    // Deskbar task ce120532: a base move and a conflict ask for a rebase, which skips the usage pace (WatchNudge.Rebase);
+    // a merge's news does not.
+    [Fact]
+    public void BaseMoveAndConflictNudgesAskForARebaseAndAMergeDoesNot()
+    {
+        var (board, _) = Board(Pr1);
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
+
+        Assert.True(Assert.Single(Poll(first, board, Open(Pr1, "h2")).Nudges).Rebase);
+        Assert.True(Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Rebase);
+        Assert.False(Assert.Single(Poll(first, board, Merged(Pr1)).Nudges).Rebase);
+    }
+
+    // One task with two pull requests, one merging while the other's base moves in the same poll: the rebase goes as a
+    // nudge of its own, so skipping the pace does not take the merge's news along, nor the merge hold the rebase back.
+    [Fact]
+    public void ARebaseAndAMergeOfOneTaskInOnePollAreTwoNudges()
+    {
+        var made = TaskBoard.Empty.Create("Two pull requests", Maybe<Guid>.None, Session, Now, Guid.NewGuid()).Value;
+        var board = made.Board.AddPullRequest(made.Task.Id, Pr1, Now).Value.AddPullRequest(made.Task.Id, Pr2, Now).Value;
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"), Open(Pr2, "h1")).State;
+
+        var step = Poll(first, board, Merged(Pr1), Open(Pr2, "h2"));
+
+        Assert.Equal(2, step.Nudges.Count);
+        Assert.All(step.Nudges, n => Assert.Equal(made.Task.Id, n.TaskId));
+        Assert.Contains("moved to h2", Assert.Single(step.Nudges, n => n.Rebase).Text);
+        Assert.Contains("merged", Assert.Single(step.Nudges, n => !n.Rebase).Text);
+    }
+
     [Fact]
     public void OpenThenMergedIsFollowedAndNudged()
     {
