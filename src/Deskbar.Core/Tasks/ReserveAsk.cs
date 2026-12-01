@@ -48,10 +48,11 @@ public static class ReserveAsk
 {
     /// <summary>
     /// Whether the act wakes a session at all: a comment only on a task a Claude session works on, or a recurring task
-    /// (whose comment between runs starts a run, CommentWake's FreshRun). The other acts always start work.
+    /// between runs (whose comment starts a run, CommentWake's FreshRun; review: a recurring task that never ran and is
+    /// not between runs wakes nothing). The other acts always start work.
     /// </summary>
     public static bool Wakes(TaskItem task, OwnWork work) =>
-        work != OwnWork.Comment || task.IsClaudes || task.Repeat.HasValue;
+        work != OwnWork.Comment || task.IsClaudes || task.IsBetweenRuns;
 
     /// <summary>
     /// The question to ask before the act, while the window is inside a reserve (<paramref name="inside"/>, the decision
