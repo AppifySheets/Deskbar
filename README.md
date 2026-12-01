@@ -325,9 +325,10 @@ There are three ways to add one:
 - Drop a link, an `.exe`, a `.lnk` or a `.url` on the row. The readout says `→ bookmark in <workspace>` while
   the thing is over the row. A dragged address-bar link is named after the page title when the browser offers
   it, else after the site. An `.exe` is named after its file description. A Start menu shortcut of a Store app
-  or PWA becomes an app bookmark. Only the first file of a drop is taken.
+  or an Edge PWA becomes an app bookmark; one of a site Chrome installed as an app becomes a program bookmark. Only the first file of a drop is taken.
 - Right-click a window and pick **Bookmark in this workspace**. A PWA, a Store app or Windows Terminal
-  gives an app bookmark, and an ordinary desktop program gives a program bookmark. A plain browser window,
+  gives an app bookmark, and an ordinary desktop program gives a program bookmark. That includes a site Chrome
+  installed as an app, as long as it has a Start menu entry. A plain browser window,
   an Explorer or other shell window, an elevated window Deskbar cannot read, a Store app hosted by
   ApplicationFrameHost with no app id, and Deskbar's own windows get no item.
 - Copy a link, right-click the row and pick **Bookmark link from clipboard**. The item is enabled only while
