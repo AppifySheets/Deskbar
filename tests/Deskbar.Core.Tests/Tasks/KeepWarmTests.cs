@@ -160,6 +160,9 @@ public class KeepWarmTests
     {
         Assert.Equal(KeepWarm.Points(15_000), Judge(Candidate(), Call(20, 300_000)).Value.RoundPoints, 9);
         Assert.Equal(KeepWarm.Points(1_200), Judge(Candidate(), Call(20, 300_000), measured: 1_200L).Value.RoundPoints, 9);
+        // Later (it goes on past 97%) once the session has had a round, whatever that round measured.
+        Assert.False(Judge(Candidate(), Call(20, 300_000)).Value.Later);
+        Assert.True(Judge(Candidate(), Call(20, 300_000), measured: 15_000L).Value.Later);
     }
 
     // The cumulative limit: a session is kept while what its rounds cost since the ask, plus the next, stays within one
@@ -243,11 +246,32 @@ public class KeepWarmTests
     public void An_exhausted_budget_stops_every_round() =>
         Assert.Contains("budget", KeepWarm.MayCall(Reading(0.5), 4.9, 0.15, Now).Error);
 
+    // A session's first round waits from 97% on; its later rounds go on until the window is full (task d0b73b28: on
+    // 2026-11-30 the stop let a waiting session go cold two hours before the reset, for want of a 0.02-point ping).
     [Theory]
     [InlineData(0.97)]
     [InlineData(0.99)]
-    public void None_at_97_percent_or_more(double used) =>
-        Assert.Contains("five-hour window is at", KeepWarm.MayCall(Reading(used), 0, 0.01, Now).Error);
+    public void A_first_round_waits_at_97_percent_or_more(double used) =>
+        Assert.Contains("only a session's later rounds go", KeepWarm.MayCall(Reading(used), 0, KeepWarm.Points(KeepWarm.FirstRound), Now).Error);
+
+    // Later regardless of its estimate: after a resume's first round (measured about 15K written) the next is estimated
+    // at that, though it writes about 550 (review of the branch).
+    [Theory]
+    [InlineData(0.97, KeepWarm.LaterRound)]
+    [InlineData(0.99, KeepWarm.LaterRound)]
+    [InlineData(0.97, KeepWarm.FirstRound)]
+    public void A_later_round_goes_on_past_97_percent(double used, long tokens) =>
+        Assert.True(KeepWarm.MayCall(Reading(used), 0, KeepWarm.Points(tokens), Now, later: true).IsSuccess);
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(0.995)]
+    public void No_round_at_all_once_the_window_is_full(double used) =>
+        Assert.Contains("five-hour window is at 100%", KeepWarm.MayCall(Reading(used), 0, 0.005, Now, later: true).Error);
+
+    [Fact]
+    public void Past_97_percent_the_budget_still_counts() =>
+        Assert.Contains("budget", KeepWarm.MayCall(Reading(0.98), 4.99, 0.02, Now, later: true).Error);
 
     [Fact]
     public void Just_under_97_percent_a_round_still_goes() =>

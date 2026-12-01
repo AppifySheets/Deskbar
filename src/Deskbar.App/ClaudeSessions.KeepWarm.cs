@@ -204,8 +204,9 @@ public sealed partial class ClaudeSessions
                 && !Waking(plan.Candidate.Session.Id) && !AnsweredWithinGrace(plan.Candidate.Session.Id)));
         if (due.Count == 0) return;
         // The biggest reload first; a smaller round may still fit what the budget has left. A refusal of the window itself
-        // (limited, or at 97%) refuses every round, and is traced once per change.
-        var allowed = due.Select(plan => (Plan: plan, May: KeepWarm.MayCall(manager.State.Usage, spent, plan.RoundPoints, now))).ToList();
+        // (limited, or full) refuses every round, and is traced once per change. From 97% on a first round waits while a
+        // session's later round still goes (KeepWarmPlan.Later), so TryFirst may skip past the biggest reload to another.
+        var allowed = due.Select(plan => (Plan: plan, May: KeepWarm.MayCall(manager.State.Usage, spent, plan.RoundPoints, now, plan.Later))).ToList();
         if (allowed.TryFirst(a => a.May.IsSuccess) is { HasValue: true } next) StartRound(next.Value.Plan);
         else Hold("keepwarm:budget", $"claude sessions: {due.Count} keep-warm rounds wait: {allowed[0].May.Error}");
     }
