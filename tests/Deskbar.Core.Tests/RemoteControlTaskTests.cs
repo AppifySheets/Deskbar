@@ -1410,6 +1410,10 @@ public class RemoteControlTaskTests
     [Theory]
     [InlineData(ReserveStop.HeldLine)]
     [InlineData(ReserveStop.LegacyHeldLine)]
+    // Since 2026-12-01 (task baf83d68, pick "a"): a plain hold names its moment, and a hold until the limits are back is
+    // his "not now" as well (ReserveStop.HeldByHand).
+    [InlineData("Held by you since Mon 19:20: Start anyway or a comment carries on")]
+    [InlineData(ReserveStop.LimitsHeldLine + " (since 19:20)")]
     public void Task_start_on_a_held_task_refuses_and_names_anyway(string line)
     {
         var manager = Started();

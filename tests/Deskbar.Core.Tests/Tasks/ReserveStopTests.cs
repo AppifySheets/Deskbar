@@ -123,6 +123,10 @@ public sealed class ReserveStopTests
         Assert.Equal("Held by you since Mon 19:20: Start anyway or a comment carries on", ReserveStop.HeldSinceLine("Mon 19:20"));
         Assert.False(ReserveStop.IsHeld(LimitsHeld));
         Assert.True(ReserveStop.StoppedForLimits(LimitsHeld));
+        // Both kinds are his hold (HeldByHand); a stop at the reserve is Deskbar's, not his.
+        Assert.True(ReserveStop.HeldByHand(LimitsHeld));
+        Assert.True(ReserveStop.HeldByHand(ReserveStop.HeldSinceLine("Mon 19:20")));
+        Assert.False(ReserveStop.HeldByHand(Marked));
         Assert.True(ReserveStop.StoppedForLimits(Marked));
         // The session's own line that only starts like a hold is neither.
         Assert.False(ReserveStop.IsHeld("Held by you since Monday, waiting on the review"));

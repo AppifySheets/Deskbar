@@ -657,6 +657,32 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Equal(0, waker.HeldCount);
     }
 
+    // Task baf83d68, review of the hold-until-limits branch: a reserve carry-on waiting for a slot is dropped once a hold
+    // replaces its CarryOnLine, so the hold's own carry-on later is the only one the session gets. Without the hold the
+    // same carry-on goes when the slot frees.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_waiting_reserve_carry_on_goes_only_while_its_task_still_carries_the_carry_on_line(bool heldMeanwhile)
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        Assert.True(tasks.SetStatusLine(id, ReserveStop.CarryOnLine).IsSuccess);
+        atCap = true;
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, ReserveStop.CarryOnMessage) { Reason = WakeReason.ReserveResume });
+        Assert.Equal(1, waker.HeldCount);
+        if (heldMeanwhile) Assert.True(tasks.SetStatusLine(id, ReserveStop.LimitsHeldLine + " (since Tue 10:00)").IsSuccess);
+
+        atCap = false;
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Equal(!heldMeanwhile, File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+        Assert.Equal(0, waker.HeldCount);
+    }
+
     // A busy session reads its inbox at its Stop, inside a turn already counted: at the cap the message still goes there.
     [Fact]
     public void At_the_cap_deskbars_message_for_a_busy_session_goes_into_its_inbox()

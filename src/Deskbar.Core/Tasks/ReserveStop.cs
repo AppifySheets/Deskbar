@@ -186,6 +186,25 @@ public static class ReserveStop
         statusLine.StartsWith(Line, StringComparison.Ordinal) || statusLine.StartsWith(LimitsHeldLine, StringComparison.Ordinal);
 
     /// <summary>
+    /// Whether Petre held the task by hand, either kind (IsHeld, or LimitsHeldLine). Everything that keeps a hold of his
+    /// reads this (review of the branch): Deskbar's own messages wait for it (CommentWaker), a start nobody clicked for is
+    /// refused on it (`task start`, ClaudeSessions.Start), and his comment or his own start lifts it (EndHold). Before, those
+    /// read IsHeld only, so a watch nudge found a free slot near the line and woke a task held until the limits were back,
+    /// and his comment left the line standing until a reset's carry-on told a finished session to carry on.
+    /// </summary>
+    public static bool HeldByHand(string statusLine) =>
+        IsHeld(statusLine) || statusLine.StartsWith(LimitsHeldLine, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Why a hold until the limits are back is refused on a task with no session yet, only a start waiting for a slot:
+    /// nothing would ever carry it on (the reserve stop's carry-on goes to a session), and the pace already keeps that
+    /// start waiting until the limits allow it.
+    /// </summary>
+    public const string LimitsHoldNoSessionRefusal =
+        "The task has no session yet, only a start waiting for a slot, and the pace already keeps that start waiting until "
+        + "the limits allow it. Hold it with a plain `task hold` to keep it from starting at all.";
+
+    /// <summary>
     /// Why a hold until the limits are back is refused while nothing limits: it would be carried on at the next poll, a
     /// few seconds later, so it would hold nothing. A plain hold is the one to use then.
     /// </summary>
@@ -213,6 +232,15 @@ public static class ReserveStop
         "The user held your task until the usage limits were back, and Deskbar stopped your turn for it. The limits are back "
         + "now, so carry on with your task from where you stopped. Background jobs you had started (a Monitor, a build) ended "
         + "with the stop: start again any you still need.";
+
+    /// <summary>
+    /// A carry-on sent again after Deskbar restarted (Step: a CarryOnLine this run did not send). CarryOnLine does not say
+    /// whether the reserve stopped the turn or Petre held it until the limits were back, so these words fit both.
+    /// </summary>
+    public const string CarryOnAgainMessage =
+        "Deskbar stopped your turn for the usage limits, and they allow work again now, so carry on with your task from "
+        + "where you stopped. Background jobs you had started (a Monitor, a build) ended with the stop: start again any you "
+        + "still need.";
 
     /// <summary>
     /// The wakes that are Petre's own work, which the reserve is kept for: a session last woken by one of these inside the

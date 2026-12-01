@@ -49,11 +49,16 @@ public sealed partial class ClaudeSessions
         // Core's ReserveStop): refused, with the plain hold named.
         if (untilLimits && !LimitsHoldBack())
             return Result.Failure<Task<Result>>(ReserveStop.LimitsHoldRefusal);
+        // Only a waiting start, no session: nothing would ever carry a limits hold on (review of the branch).
+        if (untilLimits && (!task.IsClaudes || SessionToStop(task, lastLive).HasNoValue))
+            return Result.Failure<Task<Result>>(ReserveStop.LimitsHoldNoSessionRefusal);
         // Already held this way (for the limits, a reserve stop counts: it lifts the same way): nothing changes. Held the
-        // other way: its session is ended already, so only the line and the thread change (Petre picking the other kind).
+        // other way with its session ended: only the line and the thread change (Petre picking the other kind). A session
+        // that runs again under such a line (his comment woke it, or a keep-warm round) goes the whole way below, so its
+        // turn is really stopped (review of the branch: the line alone said "stopped" over a running turn).
         if (untilLimits ? ReserveStop.StoppedForLimits(task.StatusLine) : ReserveStop.IsHeld(task.StatusLine))
             return Result.Success(Task.FromResult(Result.Success()));
-        if (ReserveStop.IsHeld(task.StatusLine) || ReserveStop.StoppedForLimits(task.StatusLine))
+        if ((ReserveStop.IsHeld(task.StatusLine) || ReserveStop.StoppedForLimits(task.StatusLine)) && !Running(task))
             return Result.Success(Task.FromResult(Mark(taskId, untilLimits)));
         // A task with only a waiting start has no session yet (IsClaudes is false) but has a start to hold.
         if (!task.IsClaudes && !pendingStarts.Any(pending => pending.TaskId == taskId))
@@ -74,11 +79,22 @@ public sealed partial class ClaudeSessions
     // Whether something limits Deskbar's own work now, so a hold until the limits are back would hold: the window is
     // inside a reserve, or the pace gives no carry-on (ReserveStop.MayCarryOn: no slot, or the window too close to the
     // line). The same two tests ReserveStopTick plans its carry-ons with, so the hold lifts exactly when this turns false.
+    //
+    // The machine-busy pause (PaceMode.Busy, task c454d19a) gives a pace of 0 too, but it is not a usage limit: a hold
+    // taken then would lift when the CPU settles, not when the limits are back (review of the branch), so it does not count.
     bool LimitsHoldBack()
     {
         var decision = CurrentPace();
-        return UsagePace.Reserve(PaceInputNow()).HasValue || !ReserveStop.MayCarryOn(decision.Pace, decision.Left);
+        return UsagePace.Reserve(PaceInputNow()).HasValue
+            || decision.Mode != PaceMode.Busy && !ReserveStop.MayCarryOn(decision.Pace, decision.Left);
     }
+
+    // Whether the task's session runs in a process now (SessionToStop's pick, as the list shows it).
+    bool Running(TaskItem task) =>
+        SessionToStop(task, lastLive)
+            .Bind(session => lastLive.TryFirst(agent => agent.SessionId == session.Id))
+            .Map(agent => agent.HasProcess)
+            .GetValueOrDefault(false);
 
     // The line of a hold of either kind, stamped with the moment it is placed (TWO KINDS OF HOLD in Core's ReserveStop).
     string HoldLine(bool untilLimits) =>
@@ -154,13 +170,14 @@ public sealed partial class ClaudeSessions
     public bool CanHold(TaskItem task, bool untilLimits = false) =>
         task.IsOpen
         // Not already held this way. Held the other way, or stopped at the reserve, it can be (Hold changes the kind).
-        && (untilLimits
-            ? !ReserveStop.StoppedForLimits(task.StatusLine) && LimitsHoldBack()
-            : !ReserveStop.IsHeld(task.StatusLine))
+        && (untilLimits ? !ReserveStop.StoppedForLimits(task.StatusLine) : !ReserveStop.IsHeld(task.StatusLine))
         && (ReserveStop.IsHeld(task.StatusLine) || ReserveStop.StoppedForLimits(task.StatusLine)
-            || pendingStarts.Any(pending => pending.TaskId == task.Id)
+            // A waiting start alone can be held plainly, never until the limits (LimitsHoldNoSessionRefusal).
+            || !untilLimits && pendingStarts.Any(pending => pending.TaskId == task.Id)
             || task.IsClaudes && SessionToStop(task, lastLive) is { HasValue: true } latest
-               && !lastLive.Any(agent => agent.SessionId == latest.Value.Id && agent.HasProcess && !agent.Background));
+               && !lastLive.Any(agent => agent.SessionId == latest.Value.Id && agent.HasProcess && !agent.Background))
+        // Last, since it works the pace out: asked only of the lines that pass the cheap tests (every row, every draw).
+        && (!untilLimits || LimitsHoldBack());
 
     /// <summary>
     /// Whether a task line's menu offers Start anyway: an open task Deskbar is holding back, by Petre's hold
