@@ -2217,7 +2217,7 @@ public partial class App : Application
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
                 StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure<string>(ClaudeActionsNotReady),
-                Hold = task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
+                Hold = (task, untilLimits) => claudeActions?.Hold(task, untilLimits) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,
                 // no message box.
@@ -3456,6 +3456,9 @@ public partial class App : Application
                 startAnyway: task => claudeActions is { } actions ? (Result)actions.StartAnyway(task) : Result.Failure(ClaudeActionsNotReady),
                 holds: task => claudeSessions?.CanHold(task) ?? false,
                 hold: task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // "Hold until the limits are back" beside Hold (task baf83d68), the twin of `task hold <id> --until-limits`.
+                holdsUntilLimits: task => claudeSessions?.CanHold(task, untilLimits: true) ?? false,
+                holdUntilLimits: task => claudeActions?.Hold(task, untilLimits: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // Clear starts a fresh session, so inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs),

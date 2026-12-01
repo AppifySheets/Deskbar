@@ -143,7 +143,12 @@ public static class ControlUsage
                 + "      asked to carry on with how many are ahead of it (sessions come up one at a time)"),
             new("task", "hold <id>",
                 "stop the task's Claude session and hold it, as the 85% stop holds one: its turn ends at once, the\n"
-                + "      session is kept warm, and nothing of Deskbar's wakes it until start --anyway or your comment"),
+                + "      session is kept warm, and nothing of Deskbar's wakes it until start --anyway or your comment;\n"
+                + "      its status line says since when"),
+            // Task baf83d68, Petre's pick "a" on 2026-12-01: a hold that lifts by itself once the limits are back.
+            new("task", "hold <id> --until-limits",
+                "the same stop, held only until the usage limits are back: once usage is out of the reserve and the\n"
+                + "      pace has a slot, the session is told to carry on; refused while nothing limits Deskbar's own work"),
             new("task", "open-session <id> <session>",
                 "open one of the task's sessions (its full id or short id) as its thread's Open button does"),
             new("task", "compact-session <id> <session>",

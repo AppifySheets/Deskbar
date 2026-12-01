@@ -3540,6 +3540,12 @@ public partial class TasksWindow : Window
             if (row.Holds && Actions?.Hold is { } hold)
                 menu.Items.Add(Item(HoldText, () => Dispatcher.BeginInvoke(() => hold(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.Hold));
+            // HOLD UNTIL THE LIMITS ARE BACK (task baf83d68, Petre's pick "a" on 2026-12-01), right under Hold: the same
+            // stop, lifted by itself once usage is out of the reserve and the pace has a slot. Offered only while
+            // something limits Deskbar's own work, since it would lift at once otherwise.
+            if (row.HoldsUntilLimits && Actions?.HoldUntilLimits is { } holdUntilLimits)
+                menu.Items.Add(Item(HoldUntilLimitsText, () => Dispatcher.BeginInvoke(() => holdUntilLimits(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.Hold));
             // Subtasks (Petre's pick A): the add box with this line's task as the parent (a sibling on a subtask's line),
             // once this menu has closed so the box can take the keyboard.
             if (Actions?.SubtaskParent is not null)

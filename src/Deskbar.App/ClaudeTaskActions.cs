@@ -170,7 +170,7 @@ public sealed class ClaudeTaskActions : IDisposable
         StartQuietly = (task, folder, model) => Start(task, folder, model, quiet: true),
         // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
         StartAnyway = StartAnyway,
-        Hold = Hold,
+        Hold = (task, untilLimits) => Hold(task, untilLimits),
     };
 
     // --- start anyway and hold (task baf83d68) ----------------------------------------------------------------------
@@ -208,10 +208,11 @@ public sealed class ClaudeTaskActions : IDisposable
     /// (ClaudeSessions.Hold has how). A refusal answers at once; the stop itself lands a few seconds on, and a failure of it
     /// is said in the task's thread, as the Stop button's is.
     /// </summary>
-    public Result Hold(TaskItem task) =>
+    public Result Hold(TaskItem task, bool untilLimits = false) =>
         !manager.State.ClaudeTasksInEffect
             ? Result.Failure(FeatureOff)
-            : seams.Hold(task.Id).Tap(holding => Observable.FromAsync(() => holding)
+            // untilLimits: held until the usage limits are back, then carried on by itself (ClaudeSessions.Hold).
+            : seams.Hold(task.Id, untilLimits).Tap(holding => Observable.FromAsync(() => holding)
                 .ObserveOn(scheduler)
                 .Subscribe(
                     held => held.TapError(error => Note(task.Id, $"The task could not be held: {error}")),
@@ -1358,7 +1359,7 @@ public sealed record ClaudeTaskSeams(
     /// Hold (task baf83d68, ClaudeSessions.Hold): the refusal at once, else the hold landing. Refused by default, so a test
     /// that does not hand one in holds nothing.
     /// </summary>
-    public Func<Guid, Result<Task<Result>>> Hold { get; init; } = _ => Result.Failure<Task<Result>>("No way to hold a task");
+    public Func<Guid, bool, Result<Task<Result>>> Hold { get; init; } = (_, _) => Result.Failure<Task<Result>>("No way to hold a task");
 
     /// <summary>
     /// The Compact button (task 3cd6deba, ClaudeSessions.CompactSession): `/compact` on one session of the task, stopped

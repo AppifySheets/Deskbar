@@ -432,7 +432,11 @@ public static class ManagerSession
         // Deskbar decides by itself (the usage pace, the 85% reserve, the alarm's hold), so only on the user's word. Joined
         // onto this line, since the tests cap the briefing under 40 lines and it is at the cap.
         $"The other task verbs are allowed too (start, flag, order, move, assign, add, rename, describe, and a subtask by add --parent); {shim} task prints them. "
-            + "Only when the user says so: task start <id> --anyway starts a task now, past the usage pace and holds; task hold <id> stops a task's session and holds it until start --anyway or the user's own comment on it (your relay waits).",
+            + "Only when the user says so: task start <id> --anyway starts a task now, past the usage pace and holds; task hold <id> stops a task's session and holds it until start --anyway or the user's own comment on it (your relay waits). "
+            // Task baf83d68, Petre's pick "a" on 2026-12-01: a hold records its reason, so one meant for the limits lifts
+            // by itself ("make it better" sat held ten hours on 2026-11-30 with nothing saying why).
+            + "When the user's reason is the usage limits, hold with task hold <id> --until-limits, which lifts by itself once they are back; "
+            + "a plain hold stays until the user lifts it, so use it only when the user wants the task to wait for them.",
         // Task 56b76f4a: "when asked to do the work, manager session should create a new task for it". "You do not do the
         // tasks" (the first line) told the manager what not to do, never what to do instead, so asked-for work stalled:
         // on 2026-11-25 the user's "manager doesn't have to tell me each merge" went into the manager's memory folder,

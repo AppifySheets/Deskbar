@@ -40,15 +40,24 @@ public sealed partial class ClaudeSessions
     /// session in a window Deskbar cannot stop); the inner task completes on the UI thread once the stop has landed. A task
     /// already held answers success and changes nothing.
     /// </summary>
-    public Result<Task<Result>> Hold(Guid taskId)
+    public Result<Task<Result>> Hold(Guid taskId, bool untilLimits = false)
     {
         if (Current(taskId) is not { HasValue: true } found || !found.Value.IsOpen)
             return Result.Failure<Task<Result>>("The task is closed, so there is nothing to hold.");
         var task = found.Value;
+        // A hold until the limits are back while nothing limits would be carried on at the next poll (TWO KINDS OF HOLD in
+        // Core's ReserveStop): refused, with the plain hold named.
+        if (untilLimits && !LimitsHoldBack())
+            return Result.Failure<Task<Result>>(ReserveStop.LimitsHoldRefusal);
+        // Already held this way (for the limits, a reserve stop counts: it lifts the same way): nothing changes. Held the
+        // other way: its session is ended already, so only the line and the thread change (Petre picking the other kind).
+        if (untilLimits ? ReserveStop.StoppedForLimits(task.StatusLine) : ReserveStop.IsHeld(task.StatusLine))
+            return Result.Success(Task.FromResult(Result.Success()));
+        if (ReserveStop.IsHeld(task.StatusLine) || ReserveStop.StoppedForLimits(task.StatusLine))
+            return Result.Success(Task.FromResult(Mark(taskId, untilLimits)));
         // A task with only a waiting start has no session yet (IsClaudes is false) but has a start to hold.
         if (!task.IsClaudes && !pendingStarts.Any(pending => pending.TaskId == taskId))
             return Result.Failure<Task<Result>>("No Claude session works on this task, so there is nothing to hold.");
-        if (ReserveStop.IsHeld(task.StatusLine)) return Result.Success(Task.FromResult(Result.Success()));
         var latest = SessionToStop(task, lastLive);
         var agent = latest.Bind(session => lastLive.TryFirst(a => a.SessionId == session.Id));
         // A session typed in a VS Code panel or a terminal is Petre's window; `claude stop` cannot reach it.
@@ -59,8 +68,27 @@ public sealed partial class ClaudeSessions
         // the thread said the turn was stopped. Refused for the few seconds until the list shows it; then Hold stops it.
         if (latest.HasValue && Waking(latest.Value.Id))
             return Result.Failure<Task<Result>>("Its session is being woken right now. Hold it again in a few seconds, once it shows as running.");
-        return Result.Success(Holding(taskId, latest, agent));
+        return Result.Success(Holding(taskId, latest, agent, untilLimits));
     }
+
+    // Whether something limits Deskbar's own work now, so a hold until the limits are back would hold: the window is
+    // inside a reserve, or the pace gives no carry-on (ReserveStop.MayCarryOn: no slot, or the window too close to the
+    // line). The same two tests ReserveStopTick plans its carry-ons with, so the hold lifts exactly when this turns false.
+    bool LimitsHoldBack()
+    {
+        var decision = CurrentPace();
+        return UsagePace.Reserve(PaceInputNow()).HasValue || !ReserveStop.MayCarryOn(decision.Pace, decision.Left);
+    }
+
+    // The line of a hold of either kind, stamped with the moment it is placed (TWO KINDS OF HOLD in Core's ReserveStop).
+    string HoldLine(bool untilLimits) =>
+        untilLimits ? $"{ReserveStop.LimitsHeldLine} (since {Clock(scheduler.Now)})" : ReserveStop.HeldSinceLine(Clock(scheduler.Now));
+
+    // A held task turned into the other kind of hold: its session is ended already, so the line and the thread say so.
+    Result Mark(Guid taskId, bool untilLimits) =>
+        tasks.SetStatusLine(taskId, HoldLine(untilLimits))
+            .Tap(() => trace?.Invoke($"claude sessions: task {taskId} now held {(untilLimits ? "until the usage limits are back" : "until the user lifts it")}"))
+            .Tap(() => Say(taskId, untilLimits ? LimitsHeldNote : HeldNote(taskId)));
 
     // The hold itself, once Hold found nothing to refuse.
     //
@@ -70,7 +98,7 @@ public sealed partial class ClaudeSessions
     // this one step on the UI thread, and the stop follows. The reserve stop's grace (reserveStopped) is set before the
     // stop too, so a poll that still lists the session in its turn does not take the new line straight back (ReserveStop's
     // ClearLine). A stop that fails gives both back: the session works on, and the hold would only be a line that lies.
-    async Task<Result> Holding(Guid taskId, Maybe<TaskSession> latest, Maybe<ClaudeAgent> agent)
+    async Task<Result> Holding(Guid taskId, Maybe<TaskSession> latest, Maybe<ClaudeAgent> agent, bool untilLimits)
     {
         // A start still waiting for a slot is dropped: the hold says "not now". Its caller hears why, a recurring run's
         // never does (DropHeldStart).
@@ -80,7 +108,7 @@ public sealed partial class ClaudeSessions
         queue = ImmutableQueue.CreateRange(queue.Where(resume => resume.TaskId != taskId));
         var stops = latest.HasValue && agent is { HasValue: true, Value: { HasProcess: true, Background: true, ShortId.HasValue: true } };
         if (stops) reserveStopped = reserveStopped.SetItem(latest.Value.Id, scheduler.Now);
-        var marked = tasks.SetStatusLine(taskId, ReserveStop.HeldLine);
+        var marked = tasks.SetStatusLine(taskId, HoldLine(untilLimits));
         if (marked.IsFailure)
         {
             if (stops) reserveStopped = reserveStopped.Remove(latest.Value.Id);
@@ -99,7 +127,7 @@ public sealed partial class ClaudeSessions
                 return Result.Failure($"The session could not be stopped, so the task is not held: {stopped.Error}");
             }
         }
-        Say(taskId, HeldNote(taskId));
+        Say(taskId, untilLimits ? LimitsHeldNote : HeldNote(taskId));
         return Result.Success();
     }
 
@@ -123,9 +151,14 @@ public sealed partial class ClaudeSessions
     /// already, and not a session in a window Deskbar cannot stop. The same tests Hold refuses on, so the item shows only
     /// where it would act.
     /// </summary>
-    public bool CanHold(TaskItem task) =>
-        task.IsOpen && !ReserveStop.IsHeld(task.StatusLine)
-        && (pendingStarts.Any(pending => pending.TaskId == task.Id)
+    public bool CanHold(TaskItem task, bool untilLimits = false) =>
+        task.IsOpen
+        // Not already held this way. Held the other way, or stopped at the reserve, it can be (Hold changes the kind).
+        && (untilLimits
+            ? !ReserveStop.StoppedForLimits(task.StatusLine) && LimitsHoldBack()
+            : !ReserveStop.IsHeld(task.StatusLine))
+        && (ReserveStop.IsHeld(task.StatusLine) || ReserveStop.StoppedForLimits(task.StatusLine)
+            || pendingStarts.Any(pending => pending.TaskId == task.Id)
             || task.IsClaudes && SessionToStop(task, lastLive) is { HasValue: true } latest
                && !lastLive.Any(agent => agent.SessionId == latest.Value.Id && agent.HasProcess && !agent.Background));
 
@@ -137,7 +170,7 @@ public sealed partial class ClaudeSessions
     public bool WaitsToGo(TaskItem task) =>
         task.IsOpen
         && (ReserveStop.IsHeld(task.StatusLine)
-            || task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
+            || ReserveStop.StoppedForLimits(task.StatusLine)
             || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)
             || task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal)
             || pendingStarts.Any(pending => pending.TaskId == task.Id));
@@ -146,7 +179,15 @@ public sealed partial class ClaudeSessions
     internal static string HeldNote(Guid taskId) =>
         // Names Start anyway itself (task 80d999cf): "start it again" read as a plain `task start`, which a hold refuses.
         "Held by you: the turn was stopped and nothing of Deskbar's wakes the session. It carries on when you choose Start "
-        + $"anyway on its menu (`task start {taskId.ToString()[..8]} --anyway`) or comment on it. A plain start does not lift it.";
+        + $"anyway on its menu (`task start {taskId.ToString()[..8]} --anyway`) or comment on it. A plain start does not lift it. "
+        // Says that the limits do not lift it (TWO KINDS OF HOLD in Core's ReserveStop), so a hold meant for the limits is
+        // not left standing for hours by mistake, as "make it better" was on 2026-11-30.
+        + "The usage limits coming back do not lift it either: for that, hold it until the limits are back.";
+
+    /// <summary>The thread's line for a hold until the usage limits are back: what holds it and what lifts it.</summary>
+    internal const string LimitsHeldNote =
+        "Held by you until the usage limits are back: the turn was stopped, and Deskbar tells the session to carry on once "
+        + "usage is out of the reserve and the pace has a slot for it. Start anyway or a comment carries it on sooner.";
 
     /// <summary>
     /// Starts or resumes the task now, past the pace and every hold (see the header), and says which road it took
@@ -214,7 +255,7 @@ public sealed partial class ClaudeSessions
             {
                 if (Current(taskId) is { HasValue: true } now
                     && (ReserveStop.IsHeld(now.Value.StatusLine)
-                        || now.Value.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
+                        || ReserveStop.StoppedForLimits(now.Value.StatusLine)
                         || now.Value.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
                     tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {taskId}: {e}"));
             })

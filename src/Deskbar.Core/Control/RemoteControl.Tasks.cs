@@ -267,7 +267,9 @@ public sealed partial class RemoteControl
             // back, since --anyway alone names the folders and a plain start with --folder refuses the hold.
             ["start", var id, "--anyway", "--folder", var folder] => WithSessions(c => TaskStartAnyway(service, c, id, Folder(folder) ?? folder)),
             ["start", var id, "--folder", var folder, "--anyway"] => WithSessions(c => TaskStartAnyway(service, c, id, Folder(folder) ?? folder)),
-            ["hold", var id] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.Hold(t) : Result.Failure(ClosedTaskRefusal))),
+            ["hold", var id] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.Hold(t, false) : Result.Failure(ClosedTaskRefusal))),
+            // Held until the usage limits are back, then carried on by itself (task baf83d68, Petre's pick "a" on 2026-12-01).
+            ["hold", var id, "--until-limits"] => WithSessions(c => TaskChange(service, id, t => t.IsOpen ? c.Hold(t, true) : Result.Failure(ClosedTaskRefusal))),
             ["start", var id, "--folder", var folder] => WithSessions(c => TaskStart(service, c, id, Folder(folder) ?? folder, Maybe<string>.None)),
             ["start", var id, "--model", var model] => WithSessions(c => TaskStart(service, c, id, Maybe<string>.None, model)),
             ["start", var id, "--folder", var folder, "--model", var model] => WithSessions(c => TaskStart(service, c, id, Folder(folder) ?? folder, model)),
@@ -936,7 +938,7 @@ public sealed record TaskSessionCommands(
     /// `task hold &lt;id&gt;` (task baf83d68, ClaudeTaskActions.Hold): the task's session is stopped and held until it is
     /// started again (`task start &lt;id&gt; --anyway`) or the user comments on it. The default refuses.
     /// </summary>
-    public Func<TaskItem, Result> Hold { get; init; } = _ => Result.Failure("Claude sessions cannot be held in this copy of Deskbar");
+    public Func<TaskItem, bool, Result> Hold { get; init; } = (_, _) => Result.Failure("Claude sessions cannot be held in this copy of Deskbar");
 
     /// <summary>
     /// A start nobody clicked for: a session's `task subtask` starting the subtask's own session (task fa056b2f,
