@@ -190,7 +190,9 @@ public static class InboxTabs
         InboxSection.WaitingForMerge => ("Waiting for merge", "pull request open, nothing asked"),
         InboxSection.Idle => ("Idle", "finished a turn, asked nothing"),
         InboxSection.WaitingForSlot => ("Waiting for a slot", "starts when one frees"),
-        InboxSection.UsageLimit => ("Stopped", "usage limit"),
+        // "Usage limit" rather than "Stopped" (task ff885580): the section now holds every wait for the usage, the reserve
+        // stop, a hold until the limits are back and a start the pace keeps back, not only a session the limit stopped.
+        InboxSection.UsageLimit => ("Usage limit", "carries on when the usage allows"),
         InboxSection.DoFirst => ("Do first", "urgent and important"),
         InboxSection.Plan => ("Plan", "important, not urgent"),
         InboxSection.QuickOnes => ("Quick ones", "urgent, not important"),
@@ -211,7 +213,7 @@ public static class InboxTabs
     /// <param name="listed">The groups the List draws, in order, after every filter and fold.</param>
     /// <param name="nested">The subtasks drawn right under their parent (TaskViews.UnderParents).</param>
     /// <param name="board">The board, for the links each line marks.</param>
-    /// <param name="stoppedOnLimit">Whether a task's session is stopped on the usage limit.</param>
+    /// <param name="stoppedOnLimit">Whether a task waits for the usage limit (InboxMarks.WaitsForLimit in the app, task ff885580).</param>
     /// <param name="busy">Whether a session of the task is working right now; none counts every live one as working, as the List does.</param>
     /// <param name="hollow">Whether a Done task's tick is the hollow ring (its change does not run yet).</param>
     /// <param name="tabbed">Whether the tabs apply (<see cref="TabsApply"/>).</param>
@@ -329,8 +331,8 @@ public static class InboxTabs
     /// <summary>
     /// A task's state mark (spec, "A line"). Waiting on you is the question bubble, or the warning triangle when the
     /// question is Deskbar's own "could not be restarted" (SessionKeeper.GivenUp); handed back is the triangle too; Done is
-    /// the filled disc, or the ring while its change does not run here yet; a session stopped on the usage limit is the
-    /// clock; a live session is working or idle by <paramref name="busy"/>; a Claude task with no live session is idle
+    /// the filled disc, or the ring while its change does not run here yet; a task waiting for the usage limit is the
+    /// arrow against a ceiling (task ff885580); a live session is working or idle by <paramref name="busy"/>; a Claude task with no live session is idle
     /// (the pause sign; its text line says "no live session"); a task no session ever worked on is a note, the empty box.
     /// </summary>
     // A permission question on show (asksPermission, Allow / Deny from a task's page) outranks every
@@ -371,8 +373,10 @@ public static class InboxTabs
         : task.Status == TaskStatus.Done ? @unchecked?.Invoke(task) == true ? InboxMark.DeployUnchecked
             : hollow?.Invoke(task) == true ? InboxMark.FinishedNotRunning : InboxMark.Finished
         : HandedBack(task) ? InboxMark.WentQuiet
-        : !task.IsClaudes ? InboxMark.Note
+        // Asked before the note's mark (task ff885580): a start the usage keeps back is written on a task that may have no
+        // session yet, and its line should say "the limit" as its section does, not show the note's tick box.
         : stoppedOnLimit(task) ? InboxMark.UsageLimit
+        : !task.IsClaudes ? InboxMark.Note
         : TaskViews.AtWork(task) && (busy?.Invoke(task) ?? true) ? InboxMark.Working
         // An open pull request and nothing asked of him: it waits for someone else's merge.
         : waitsForMerge?.Invoke(task) == true ? InboxMark.WaitsForMerge

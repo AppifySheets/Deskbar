@@ -2995,6 +2995,8 @@ public partial class App : Application
                 // The row menu's Folders submenu (Deskbar task fe32c1a1): the folders a task there could be offered, and
                 // "Always start here", which stores one as the workspace's folder and trusts it.
                 OfferedClaudeFolders = id => claudeActions?.OfferedFolders(id) ?? [],
+                // Whether a "Waits to" line on a task is kept current, for the limit's mark on the bar's lines (task ff885580).
+                KnowsClaudeActivity = () => claudeActions?.KnowsActivity ?? false,
                 KeepClaudeFolder = (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder),
                 FolderChosen = (id, folder) => claudeActions?.SetUpFolder(id, folder),
                 // The add box's "/" list (task 3a872301): the skills Claude Code lists in the folders a task on the chip's

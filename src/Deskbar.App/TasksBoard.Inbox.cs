@@ -93,7 +93,7 @@ public sealed partial class TasksBoard
     // working or idle by the session list, finished. The one thing Split adds, a replied parent that still asks through a
     // subtask under it (blockReplied), is about where a block is drawn and does not apply to a single tile.
     InboxMark InboxMarkOf(TaskItem task) =>
-        InboxTabs.MarkOf(task, InboxMarks.StoppedOnLimit, busy: knowsActivity() ? Busy : null,
+        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(knowsActivity()), busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
             @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge);
 
@@ -111,7 +111,7 @@ public sealed partial class TasksBoard
         // One split for the lines and, while a filter hides tasks, one more for the totals: the same tests both times, so a
         // line counts in the same tab whether a filter is on or not.
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
-            InboxTabs.Split(groups, moved, tasks.Board, InboxMarks.StoppedOnLimit,
+            InboxTabs.Split(groups, moved, tasks.Board, InboxMarks.WaitsForLimit(knowsActivity()),
                 busy: knowsActivity() ? Busy : null,
                 hollow: t => tasks.DeliveryOf(t).Shipping,
                 tabbed: tabbed, asksPermission: AsksPermission,
@@ -199,7 +199,7 @@ public sealed partial class TasksBoard
     {
         if (!PanelState.Inbox) return detail;
         var group = new TaskGroup(TaskViews.KindOf(detail.Row.Quadrant), [task]);
-        var inbox = InboxTabs.Split([group], new HashSet<Guid>(), tasks.Board, InboxMarks.StoppedOnLimit,
+        var inbox = InboxTabs.Split([group], new HashSet<Guid>(), tasks.Board, InboxMarks.WaitsForLimit(knowsActivity()),
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,

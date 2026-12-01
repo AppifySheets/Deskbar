@@ -400,6 +400,23 @@ public class UsagePaceTests
         Assert.Equal("usage pace allows 3 sessions now, 5 at most", UsagePace.QueuedReason(pace, Maybe.From(Reset), Zone));
     }
 
+    // Task ff885580: the Inbox reads a waiting line's reason to tell a wait for the usage from a wait for a slot. Every
+    // mode's words but the busy machine's are a usage reason, with and without a time; the cap's and the reload spread's
+    // words (ClaudeSessions', ReloadSpread's) are not.
+    [Fact]
+    public void Every_usage_mode_words_its_queued_line_as_a_usage_reason()
+    {
+        var pace = UsagePace.Target(Input(Read(20), Reckoned(null, 5)));
+        var usage = Enum.GetValues<PaceMode>().Where(mode => mode != PaceMode.Busy).ToList();
+
+        Assert.All(usage.SelectMany(mode => new[] { Maybe.From(Reset), Maybe<DateTimeOffset>.None }
+                .Select(until => UsagePace.QueuedReason(pace with { Mode = mode }, until, Zone, Maybe.From("fast-burn")))),
+            reason => Assert.True(UsagePace.IsUsageReason(reason), reason));
+        Assert.False(UsagePace.IsUsageReason(UsagePace.QueuedReason(pace with { Mode = PaceMode.Busy }, Maybe<DateTimeOffset>.None, Zone)));
+        Assert.False(UsagePace.IsUsageReason("10 task sessions are running, the most Deskbar starts at once"));
+        Assert.False(UsagePace.IsUsageReason("cold reloads took 9.6% of the window in the last 15 minutes, 10% at most, so the next goes at 16:42"));
+    }
+
     [Fact]
     public void A_queued_line_inside_the_reserve_says_until_the_reset()
     {

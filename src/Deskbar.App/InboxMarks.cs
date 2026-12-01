@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -16,7 +17,8 @@ namespace Deskbar.App;
 // branches wait only for your merge, two branches reaching for a small clock wait for someone else's merge, a triangle
 // with "!" went quiet, a filled disc with a tick is finished, a ring with a tick is finished but not running here yet, a
 // dashed ring with a tick is finished but its session cannot check the deploy, an
-// arc turns while Claude works, a pause sign in a circle is idle, a clock is the usage limit, an empty rounded box is a
+// arc turns while Claude works, a pause sign in a circle is idle, an arrow against a ceiling waits for the usage limit
+// (task ff885580), an empty rounded box is a
 // note, a ticked box is closed, a moon is snoozed, a shield with a keyhole asks permission. A test checks no two marks
 // share their shapes.
 //
@@ -70,8 +72,8 @@ internal static class InboxMarks
         ["merge"] = [Ring(4.5, 3.5, 1.75), Ring(4.5, 12.5, 1.75), Ring(11.5, 8, 1.75), S("M4.5 5.25v5.5M4.5 5.25c0 2 2.5 2.75 5.25 2.75")],
         // Waits for someone else's merge (InboxMark.WaitsForMerge): the "merge" glyph's two branches, but where they join a
         // small clock stands instead of the node, larger than the node and with two hands, so the merge has not happened and
-        // is waited for. Told from "merge" by the clock's hands and its size, from the usage limit's clock by the branches,
-        // and from "idle" by having no pause bars: a shape of its own in grey.
+        // is waited for. Told from "merge" by the clock's hands and its size, and from "idle" by having no pause bars and by
+        // the branches: a shape of its own in grey.
         ["mergeWait"] = [Ring(4, 3.5, 1.75), Ring(4, 12.5, 1.75), S("M4 5.25v5.5M4 5.25c0 2 2 2.75 4.25 2.75"),
             Ring(11.5, 8, 3.25), S("M11.5 6.3V8l1.2.8")],
         ["working"] = [Faint(Frozen(new EllipseGeometry(new Point(8, 8), 6, 6))), S("M8 2a6 6 0 0 1 6 6")],
@@ -80,7 +82,11 @@ internal static class InboxMarks
         ["note"] = [Box(2.75, 2.75, 10.5, 10.5, 2.6)],
         ["checked"] = [Box(2.75, 2.75, 10.5, 10.5, 2.6), S("M5.3 8.3l1.9 1.9 3.6-3.9")],
         ["snooze"] = [S("M14 8.53A6 6 0 1 1 7.47 2 4.67 4.67 0 0 0 14 8.53z")],
-        ["clock"] = [Ring(8, 8, 6.25), S("M8 4.6V8l2.3 1.5")],
+        // Waits for the usage limit (InboxMark.UsageLimit; task ff885580, the owner's pick from the "limit signs" mockup):
+        // an arrow going up into a ceiling, so the usage hit the top. It replaced a clock, which read as "waiting" like
+        // the pause sign beside it; the owner asked for "something related to the limit, not wait". No ring, so it is
+        // told in grey from every circled mark (idle, done, the working arc), and from "pin" by its arrow head.
+        ["ceiling"] = [S("M2.5 2.5h11"), S("M8 14V5.5"), S("M4.9 8.4L8 5.3l3.1 3.1")],
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
         ["bolt"] = [S("M9 1.8L3.5 9h4l-.5 5.2L12.5 7h-4z")],
         ["open"] = [S("M9.5 2.5h4v4"), S("M13.5 2.5l-6 6"), S("M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3")],
@@ -136,11 +142,38 @@ internal static class InboxMarks
     };
 
     /// <summary>
-    /// Stopped on the usage limit: the status line Deskbar writes for such a stop, and clears once the limit has reset
-    /// (ClaudeSessions.NoteLimits). Only Deskbar's own line, never a session's. The panel's Inbox and the bar's lines both
-    /// read it here (slice 2), so the two marks agree.
+    /// Waits for the usage limit (task ff885580): the task's session runs nothing until the usage allows it again, by one of
+    /// the status lines Deskbar writes for that, and only Deskbar's own lines, never a session's. The panel's Inbox, the
+    /// bar's lines and a page's subtask tiles all read it here, so their marks agree.
     /// </summary>
-    internal static bool StoppedOnLimit(TaskItem task) => task.StatusLine.StartsWith(ClaudeSessions.LimitLine, StringComparison.Ordinal);
+    // WHICH LINES, AND WHY ALL OF THEM. Until task ff885580 only the first one below counted, so a task stopped at the 85%
+    // reserve, one held until the limits are back, or one whose start the pace kept back looked idle (the pause sign under
+    // Idle), the same as a session that had just finished a turn. From where the owner sits they all mean one thing,
+    // nothing runs until the usage comes back, and each line's text already says which kind and until when. So:
+    //   * ClaudeSessions.LimitLine, "Stopped on the usage limit until ...": Anthropic's own limit stopped the session;
+    //     taken back at the reset (ClaudeSessions.NoteLimits).
+    //   * ReserveStop.StoppedForLimits: stopped at the usage reserve (ReserveStop.Line), or held by hand until the limits
+    //     are back (ReserveStop.LimitsHeldLine). Not a plain hold (ReserveStop.IsHeld), which is about the owner's wish,
+    //     not the usage, and keeps the idle look.
+    //   * ReserveStop.CarryOnLine: the reserve is over and the carry-on waits for a slot under the pace, still not running.
+    //   * "Waits to start: " or "Waits to resume: " with a usage reason (UsagePace.IsUsageReason): the usage alarm, the
+    //     reserve, the week reserve or the pace's own sum holds the start back. With the cap's reason, the busy machine's
+    //     or the reload spread's it is a wait for a slot instead (WaitsForSlot), which InboxTabs.SectionOf asks after this.
+    // THE "WAITS TO" HALF ONLY WITH A SESSION LIST (`readsQueue`, review of the branch). Those lines are taken back by
+    // ClaudeSessions' poll (NoteQueuedResumes, RequeueStart), which runs only while Deskbar reads Claude's activity
+    // (ClaudeTaskActions.KnowsActivity). With the feature off, or before the first list, a leftover line would keep the
+    // limit's mark for good, so callers pass that signal, as the panel already does for "Waiting for a slot".
+    internal static Func<TaskItem, bool> WaitsForLimit(bool readsQueue) => task =>
+        task.StatusLine.StartsWith(ClaudeSessions.LimitLine, StringComparison.Ordinal)
+        || ReserveStop.StoppedForLimits(task.StatusLine)
+        || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
+        || readsQueue && QueuedReason(task.StatusLine).Map(UsagePace.IsUsageReason).GetValueOrDefault(false);
+
+    // What follows "Waits to start: " or "Waits to resume: " on a waiting task's line, or None on any other line.
+    static Maybe<string> QueuedReason(string line) =>
+        new[] { ClaudeSessions.StartQueuedLine, ClaudeSessions.ResumeQueuedLine }
+            .TryFirst(start => line.StartsWith(start, StringComparison.Ordinal))
+            .Map(start => line[start.Length..]);
 
     /// <summary>
     /// Waiting for a slot under the cap on running sessions (task f9b7a6cc): the status line ClaudeSessions writes on a task
@@ -167,7 +200,7 @@ internal static class InboxMarks
         InboxMark.WaitsForDeploy => "doneWait",
         InboxMark.Working => "working",
         InboxMark.Idle => "idle",
-        InboxMark.UsageLimit => "clock",
+        InboxMark.UsageLimit => "ceiling",
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
@@ -187,14 +220,14 @@ internal static class InboxMarks
         InboxMark.WaitsForDeploy => "Waits for your deploy",
         InboxMark.Working => "Claude is working",
         InboxMark.Idle => "Idle",
-        InboxMark.UsageLimit => "Stopped: usage limit",
+        InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Asks permission",
         _ => "A note",
     };
 
-    /// <summary>The mark's colour: amber needs you, blue is Claude at work, a light grey is finished, the rest quiet.</summary>
+    /// <summary>The mark's colour: amber needs you, blue is Claude at work, a light grey is finished, red waits for the usage limit, the rest quiet.</summary>
     // WaitsForMerge is quiet (Ink3, as Idle): the merge is someone else's, so nothing is asked of the user, and amber here
     // means "your step".
     internal static Brush InkOf(InboxMark mark) => mark switch
@@ -202,6 +235,9 @@ internal static class InboxMarks
         InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission or InboxMark.WaitsForDeploy => InboxLook.Amber,
         InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked => InboxLook.DoneInk,
         InboxMark.Working => InboxLook.Blue,
+        // The usage line's red (task ff885580, the owner: "but of a different color"): the bar's usage figure turns this red
+        // from 85%, where the reserve stop starts, so the mark and the meter agree. No other mark is red.
+        InboxMark.UsageLimit => InboxLook.UsageRed,
         _ => InboxLook.Ink3,
     };
 

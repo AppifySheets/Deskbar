@@ -109,7 +109,7 @@ public partial class TasksBoardTests
     // A session stopped on the usage limit: Deskbar's own status line says so, and the line moves to the Claude tab's
     // last part.
     [Fact]
-    public void A_task_stopped_on_the_usage_limit_is_under_stopped() => StaThread.Run(() =>
+    public void A_task_stopped_on_the_usage_limit_is_under_usage_limit() => StaThread.Run(() =>
     {
         using var t = Build(workingOf: _ => 0);
         var limited = t.Tasks.Create("Store icons", t.Gepha, Session("s1")).Value.Id;
@@ -121,6 +121,61 @@ public partial class TasksBoardTests
         Assert.Equal(InboxSection.UsageLimit, line.Section);
         Assert.Equal(InboxMark.UsageLimit, line.Mark);
     });
+
+    // Task ff885580: every wait for the usage gets the limit's mark and section, not the idle pause sign: the 85% reserve
+    // stop, a hold until the limits are back, the carry-on after the reserve, and a start or resume the usage keeps back.
+    // A start the cap keeps back still waits for a slot, and a plain hold of the owner's is still idle.
+    [Theory]
+    [InlineData(ReserveStop.Line + "Tue 18:00", InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ReserveStop.LimitsHeldLine + " (since Mon 19:20)", InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ReserveStop.CarryOnLine, InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ClaudeSessions.ResumeQueuedLine + "usage reserve until the 18:00 reset", InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ClaudeSessions.StartQueuedLine + "usage held (fast-burn) until 20:36", InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ClaudeSessions.ResumeQueuedLine + "usage pace allows 1 session now, 6 at most", InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ClaudeSessions.ResumeQueuedLine + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(ClaudeSessions.ResumeQueuedLine + "machine busy", InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(ReserveStop.HeldSince + "Mon 19:20: Start anyway or a comment carries on", InboxSection.Idle, InboxMark.Idle)]
+    public void A_wait_for_the_usage_is_under_usage_limit_and_others_are_not(string statusLine, InboxSection section, InboxMark mark) => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var id = t.Tasks.Create("Store icons", t.Gepha, Session("s1")).Value.Id;
+        t.Tasks.SetStatusLine(id, statusLine);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        var line = Assert.Single(t.Window.InboxShown!.In(InboxTab.Claude));
+        Assert.Equal((section, mark), (line.Section, line.Mark));
+    });
+
+    // Task ff885580, review of the branch: without a session list nothing keeps a "Waits to" line current, so a usage
+    // reason on one does not give the limit's mark (a leftover line would keep it for good). The reserve stop's line, which
+    // the reserve poll keeps, still does.
+    [Fact]
+    public void Without_a_session_list_a_waiting_line_is_not_under_usage_limit() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var queued = t.Tasks.Create("Queued", t.Gepha, Session("s1")).Value.Id;
+        t.Tasks.SetStatusLine(queued, ClaudeSessions.ResumeQueuedLine + "usage reserve until the 18:00 reset");
+        var stopped = t.Tasks.Create("Stopped", t.Gepha, Session("s2")).Value.Id;
+        t.Tasks.SetStatusLine(stopped, ReserveStop.Line + "Tue 18:00");
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        var lines = t.Window.InboxShown!.Lines;
+        Assert.NotEqual(InboxMark.UsageLimit, lines.Single(l => l.Id == queued).Mark);
+        Assert.NotEqual(InboxSection.UsageLimit, lines.Single(l => l.Id == queued).Section);
+        Assert.Equal((InboxSection.UsageLimit, InboxMark.UsageLimit), (lines.Single(l => l.Id == stopped).Section, lines.Single(l => l.Id == stopped).Mark));
+    });
+
+    // Task ff885580: the limit's mark has a colour of its own, the usage line's red, so it is not the quiet grey of an idle
+    // line nor the amber of a question; its words say it waits.
+    [Fact]
+    public void The_usage_limit_mark_is_red_and_says_it_waits()
+    {
+        Assert.Same(InboxLook.UsageRed, InboxMarks.InkOf(InboxMark.UsageLimit));
+        Assert.Equal("ceiling", InboxMarks.IconOf(InboxMark.UsageLimit));
+        Assert.Equal("Waits for the usage limit", InboxMarks.WordsOf(InboxMark.UsageLimit));
+    }
 
     // Under a search the tabs do not apply: one list of the matches.
     [Fact]
