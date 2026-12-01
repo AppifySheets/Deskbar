@@ -48,7 +48,9 @@ public sealed record LaunchTarget(ProgramLaunch Launch, string? ExpectedProcess)
 //   TabsStandIn  on a browser window whose tabs are listed too: the window is shown only when a search finds
 //                none of its tabs, so a tab and the window holding it never both appear.
 //
-// BookmarkId is set on a Bookmark row only: the bookmark Enter opens, on the workspace Place names.
+// BookmarkId is set on a Bookmark row only: the bookmark Enter opens, on the workspace Place names. RanksWithOpen is
+// set on a program or app bookmark, which is listed only while not running, so ranking it with the open things can
+// never put "start a second copy" on top (BookmarkCatalog has why a link is left out).
 public sealed record FindResult(
     string Key,
     FindKind Kind,
@@ -62,7 +64,8 @@ public sealed record FindResult(
     LaunchTarget? Launch = null,
     int OpenWindows = 0,
     bool TabsStandIn = false,
-    Guid? BookmarkId = null)
+    Guid? BookmarkId = null,
+    bool RanksWithOpen = false)
 {
     public bool IsOpen => Kind is FindKind.Window or FindKind.Tab;
 }

@@ -31,11 +31,11 @@ namespace Deskbar.Core.QuickFind;
 // And one for workspace bookmarks (Deskbar task 147fc721). Petre typed "rustdesk" to reach the RustDesk bookmark on his
 // Rustdesk workspace, and an Edge window that only sat on that workspace came first:
 //
-//   * A BOOKMARK FOUND BY ITS OWN NAME (or what it opens) RANKS WITH THE OPEN THINGS, so the workspace's recency and a
+//   * A PROGRAM OR APP BOOKMARK RANKS WITH THE OPEN THINGS (FindResult.RanksWithOpen), so the workspace's recency and a
 //     title starting with what was typed decide between it and a window, and "rustdesk" puts "RustDesk Remote Desktop"
-//     above "Antarctica Day". It cannot start a second copy by accident: a program or app bookmark is only listed
-//     while it is not running (BookmarkCatalog). A bookmark found only through its workspace's name sits just below
-//     everything open, with the new window rows.
+//     above "Antarctica Day". It cannot start a second copy by accident: it is only listed while its program is not
+//     running (BookmarkCatalog). A LINK bookmark sits just below everything open, with the new window rows: its page
+//     may be open in a tab already, and the tab must win.
 public static class FindRanking
 {
     // At most this many rows of things that would have to be started. Open things are never capped. The Start
@@ -70,8 +70,7 @@ public static class FindRanking
     {
         FindKind.NewWindow when result.OpenWindows > 1 && query.Names(result.SearchText) => 0,
         FindKind.Window or FindKind.Tab => 1,
-        // Title and Detail are the bookmark's own words: its name, "bookmark" and what it opens, without the workspace.
-        FindKind.Bookmark when query.Matches($"{result.Title} {result.Detail}") => 1,
+        FindKind.Bookmark when result.RanksWithOpen => 1,
         FindKind.NewWindow or FindKind.Bookmark => 2,
         FindKind.Remembered => 3,
         _ => 4,
