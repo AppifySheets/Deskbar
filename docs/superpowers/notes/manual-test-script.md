@@ -2406,6 +2406,17 @@ PB4. Click the plus on a long chat: the page scrolls up to the subtask box, whic
 PB5. While Claude works on the task in the background, the Reevaluate arrow stands right after Open Claude at the comment box's left, and not in the row at the top of the thread. Stop is inside the box, a grey disc with a white square just left of send (task e58a63c4). A note's page has neither.
 PB6. Open the task in its own window: the same buttons on its top row, without Open in window.
 
+## A long title flows around the page's buttons
+
+([Deskbar task 5046fbdb](https://deskbar.app/task#5046fbdb-eb26-49a7-befd-ae059e7b1dfd).) The panel in the Inbox look at its default width, and a task whose title runs to several lines (dictate one, or rename a task to a long sentence).
+
+LT1. Open the task's page: the title's first line sits between the state tile and the buttons and stops before them. The second line starts under the tile, level with the state words below, and runs right to the panel's edge, under the buttons. Nothing is left blank under the buttons.
+LT2. The title is folded to those two lines, the second ending in "…". Click it: all of it shows, every line after the first at full width. Click again: two lines.
+LT3. A short title ("Read the extension") looks as it did: one line beside the buttons, centred on them.
+LT4. Drag the panel narrower and wider: the buttons come and go as in PB2, and the first line always ends before the first button. At the narrowest the first line still has room for a few words.
+LT5. Open the task in its own window: the same, with no back arrow; the later lines start just left of where the first one does, level with the state words.
+LT6. Press F2 on a long title: the editor sits beside the buttons, as it did before.
+
 ## Waits for merge
 
 Needs the Inbox view, `gh` signed in, and a Claude task with a pull request of its own (`task pr <url>`) that is open and that you do not merge yourself.

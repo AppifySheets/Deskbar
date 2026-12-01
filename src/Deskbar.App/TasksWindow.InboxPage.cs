@@ -572,10 +572,12 @@ public partial class TasksWindow
 
     UIElement PageTop(TaskRowView row, InboxMark mark)
     {
-        var first = new DockPanel { LastChildFill = true };
+        // THE TOP ROW IS A PageHeadFlow (task 5046fbdb): the back arrow and the tile on the left, the strip on the right, and
+        // a long title flowing around the strip, its first line beside the buttons and the rest at full width under them.
+        // The parts are made here and handed to it at the end; its remarks say how it lays them out.
+        var lead = new List<UIElement>();
         var back = GlyphButton("back", InboxPageBackText, BackFromPage, "Back (Esc)");
-        DockPanel.SetDock(back, Dock.Left);
-        if (!pageInWindow) first.Children.Add(back);
+        if (!pageInWindow) lead.Add(back);
         var tile = new Border
         {
             Tag = InboxMarkTag, Width = 28, Height = 28, CornerRadius = new CornerRadius(9), Background = InboxLook.Raised,
@@ -594,10 +596,11 @@ public partial class TasksWindow
             recheckTile.HorizontalAlignment = HorizontalAlignment.Stretch;
             tile.Child = recheckTile;
         }
-        DockPanel.SetDock(tile, Dock.Left);
-        first.Children.Add(tile);
-        // "⋯" ends the strip of the menu's everyday actions (task 36df8809, PageButtons), which keeps the title its floor.
+        lead.Add(tile);
+        // "⋯" ends the strip of the menu's everyday actions (task 36df8809, PageButtons); PageHeadFlow keeps the title's
+        // first line its floor beside it.
         pageButtons = null;
+        FitStrip? strip = null;
         if (!row.Closing)
         {
             var more = GlyphButton("more", "More", () => OpenMenuFor(row.Id), "Edit, status, move, delete");
@@ -605,9 +608,7 @@ public partial class TasksWindow
             menuButtons[row.Id] = more;
             // A finished task's page ends with its own Close task (DrawInboxPage, FinishedRow), so the strip has none.
             var finishedRow = mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked;
-            var strip = new PageTitleRoom { Room = PageTitleFloor, Child = PageButtons(row, more, finishedRow), VerticalAlignment = VerticalAlignment.Top };
-            DockPanel.SetDock(strip, Dock.Right);
-            first.Children.Add(strip);
+            strip = PageButtons(row, more, finishedRow);
         }
         // THE TITLE SHOWS TWO LINES AT MOST (task e487e2e6; the owner: "this top bar is taking too much space sometimes").
         // People dictate a whole request as a title, and nine lines of it pushed the chat down. A long title is folded to two
@@ -616,9 +617,14 @@ public partial class TasksWindow
         // from it. Which titles are open is kept here by task id, in memory only, because Draw builds the block again and
         // would fold it on every redraw. A title that fits in two lines has no click, hand or tooltip: it is as it was.
         // LineHeight is the font's own natural one (at 16 DIP, as the block had before), so a title that fits is no taller.
-        first.Children.Add(renaming == row.Id ? TextOf(row).Title : TitleBlock(row));
+        // A long title's later lines start where the state row under it does (PageStateLeft), under the tile.
+        var first = new PageHeadFlow(lead, strip, renaming == row.Id ? TextOf(row).Title : TitleBlock(row))
+        {
+            TitleFloor = PageTitleFloor,
+            TextLeft = PageStateLeft,
+        };
 
-        var second = new WrapPanel { Margin = new Thickness(36, 6, 0, 0) };
+        var second = new WrapPanel { Margin = new Thickness(PageStateLeft, 6, 0, 0) };
         var words = Text(PageStateWords(row, mark), 12, mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission ? InboxLook.Amber : InboxLook.Ink2,
             FontWeights.SemiBold, new Thickness(0, 0, 10, 4));
         AutomationProperties.SetName(words, "State");
