@@ -1,7 +1,9 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.IO;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Deskbar.Core.Domain;
 using Deskbar.Core.Overview;
@@ -104,6 +106,45 @@ public partial class FloatingBar
             })
             .Select(w => w.Handle)
             .ToHashSet();
+
+    // THE ACTIVE TAB'S FAVICON in place of the browser's icon (Petre: "instead of edge and chrome icons, show the
+    // favicon of the tab that's currently active"). BrowserTabs finds it in the browser's own store and names it by a
+    // hash of its PNG; it is decoded here, on the UI thread, once per key. The same ImageSource instance comes back
+    // every time, which the aging's grey copy (keyed by instance, FloatingBar.Aging.cs) relies on to be made once.
+    //
+    // Only the picture changes. The ordinal band still groups the window with its browser's other windows
+    // (IconCache.ArtworkKeyOf reads the window's own icon, not this), and the tab count stays on top.
+    readonly Dictionary<string, ImageSource?> faviconImages = new();
+
+    ImageSource? FaviconOf(WindowRow row) =>
+        tabs?.Of(row.Window.Handle)?.Favicon is { } key ? FaviconImage(key) : null;
+
+    ImageSource? FaviconImage(string key)
+    {
+        if (faviconImages.TryGetValue(key, out var known)) return known;
+        // Gone from BrowserTabs already (the window moved on): nothing to draw, and nothing remembered.
+        if (tabs?.FaviconPng(key) is not { } png) return null;
+        // A day of browsing is a few hundred icons at most; past that, start again rather than keep every one.
+        if (faviconImages.Count > 512) faviconImages.Clear();
+        // A PNG that will not decode is remembered as null: the key is a hash of these very bytes, so it never will.
+        return faviconImages[key] = Decode(png);
+    }
+
+    internal static ImageSource? Decode(byte[] png)
+    {
+        try
+        {
+            var frame = BitmapDecoder.Create(new MemoryStream(png), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            frame.Freeze();
+            return frame;
+        }
+        // Any exception: these are another program's bytes, and WIC reports what WPF does not map as a COMException or an
+        // OverflowException, which must not escape into the bar's rebuild.
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     // The two marks around an icon that WithState has already dressed: the count and the ring on top, neither
     // hit-testable, both overlaying the 24 DIP cell so a row measures as before.
