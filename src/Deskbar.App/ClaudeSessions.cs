@@ -889,7 +889,9 @@ public sealed partial class ClaudeSessions : IDisposable
         EndRoundFor(session.Id)
             .SelectMany(_ => OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
-                list => list.TryFirst(agent => agent.SessionId == session.Id) is { HasValue: true } listed
+                // Listed WITH a process (task 7e59e27c, ClaudeAgents.Runs): a row with none is an ended session, woken here
+                // like an unlisted one, so the window attaches to a running process and never wakes it by itself.
+                list => list.TryFirst(agent => agent.SessionId == session.Id && agent.HasProcess) is { HasValue: true } listed
                     ? Observable.Return(Result.Success(listed.Value))
                     : WakeNow(taskId, session, reason),
                 // Cannot tell (Global Constraints): nothing is resumed on a list that could not be read.
@@ -920,7 +922,8 @@ public sealed partial class ClaudeSessions : IDisposable
         return EndRoundFor(session.Id)
             .SelectMany(_ => OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse).Match(
-                list => list.Any(agent => agent.SessionId == session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
+                // Running means listed with a process (task 7e59e27c, ClaudeAgents.Runs): a row with none is resumed.
+                list => ClaudeAgents.Runs(list, session.Id) || Waking(session.Id) || AnsweredWithinGrace(session.Id)
                     ? Observable.Return(Result.Failure("The session is running or being resumed already."))
                     : WakeWith(taskId, session, message, chrome, reason),
                 error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read: {error}"))))
@@ -1221,7 +1224,9 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         var listed = (await cli.Run(AgentsArguments, null, ReadTimeout)).Bind(ClaudeAgents.Parse);
         if (listed.IsFailure) return false;
-        if (listed.Value.All(agent => agent.SessionId != sessionId)) return true;
+        // Gone means no process runs it (task 7e59e27c, ClaudeAgents.Runs): a stopped session Claude Code goes on listing
+        // with no pid is as stopped as one it dropped.
+        if (!ClaudeAgents.Runs(listed.Value, sessionId)) return true;
         if (checks <= 1) return false;
         await Task.Delay(GonePause);
         return await Gone(sessionId, checks - 1);
@@ -1442,7 +1447,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 return OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
                     .Select(read => read.Bind(ClaudeAgents.Parse)
                         .MapError(error => $"the list could not be read: {error}")
-                        .Ensure(fresh => fresh.All(agent => agent.SessionId != session.Id), "the list shows it again")
+                        // Running again, that is with a process (task 7e59e27c): an ended row still listed is resumed.
+                        .Ensure(fresh => !ClaudeAgents.Runs(fresh, session.Id), "the list shows it again")
                         .Map(_ => compaction));
             });
     }
@@ -1465,6 +1471,13 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // Reads the list until it shows the session, a pause between reads (about ten seconds in all, as Start's Find).
     // Not found in time is said in the task's thread, so a click that opened nothing has its reason where Petre looks.
+    //
+    // TASK 7e59e27c: found means listed WITH a process (ClaudeAgents.Runs). The ended row a resume is bringing back is
+    // listed with none until the new process shows, and handing that row to the caller would attach a window whose
+    // `claude attach` wakes the session itself, beside the resume. And while the session is still being woken (Waking:
+    // another click's resume, or a message's, whose big cold conversation is compacted first, 35 seconds on 2026-12-01),
+    // a read that does not find it spends no attempt: the look waits for that wake to answer, however long its
+    // compaction takes (it has its own timeout), and only then counts the ten seconds for the list to show the session.
     IObservable<Result<ClaudeAgent>> Listed(Guid taskId, string sessionId, int attemptsLeft) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .SelectMany(read => FailedMeanwhile(sessionId) is { HasValue: true } failed
@@ -1472,9 +1485,11 @@ public sealed partial class ClaudeSessions : IDisposable
                 // be listed, its reason is in the thread already, and "was resumed" would be untrue (review of 0bdf74d0).
                 ? Observable.Return(Result.Failure<ClaudeAgent>(failed.Value))
                 : read.Bind(ClaudeAgents.Parse)
-                    .Map(list => list.TryFirst(agent => agent.SessionId == sessionId))
+                    .Map(list => list.TryFirst(agent => agent.SessionId == sessionId && agent.HasProcess))
                     .GetValueOrDefault(Maybe<ClaudeAgent>.None) is { HasValue: true } found
                 ? Observable.Return(Result.Success(found.Value))
+                : Waking(sessionId)
+                    ? Observable.Timer(FindPause, scheduler).SelectMany(_ => Listed(taskId, sessionId, attemptsLeft))
                 : attemptsLeft > 1
                     ? Observable.Timer(FindPause, scheduler).SelectMany(_ => Listed(taskId, sessionId, attemptsLeft - 1))
                     : Observable.Return(Said(taskId, Result.Failure<ClaudeAgent>(

@@ -350,6 +350,26 @@ public class ClaudeTaskActionsTests
         Assert.Empty(expired.Launches);
     }
 
+    // Task 7e59e27c: Claude Code goes on listing a background session whose process has ended, with no pid. A window's
+    // `claude attach` on such a row has Claude Code wake the session itself, beside whatever Deskbar is doing to it (that
+    // morning, taking Petre's comment to it, compaction first), and the window printed "Couldn't wake ... this session is
+    // running in another terminal". So such a row goes the ended session's way: Deskbar resumes it (ClaudeSessions.ResumeNow,
+    // which joins a wake under way), and the window opens only on the running session that hands back.
+    [Fact]
+    public void Going_to_a_task_whose_session_is_listed_without_a_process_resumes_it_before_attaching()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true) with { HasProcess = false });
+
+        Assert.True(rig.Actions.Go(task).IsSuccess);
+        Assert.Empty(rig.Launches);
+        rig.Settle();
+
+        Assert.Equal([(task.Id, SessionId)], rig.Resumes);
+        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, "Fix the bar · Claude"), Assert.Single(rig.Launches), LaunchComparer.Instance);
+    }
+
     // Task 6a57f59b: CanOpen answers what Go would do, so a line offers Open Claude only where the click opens something.
     // A listed session opens, an ended one with its transcript resumes, and with no list at all the editor is tried. An
     // ended session that cannot be resumed (the App's seam also says no once its worktree is gone) and a task with no
