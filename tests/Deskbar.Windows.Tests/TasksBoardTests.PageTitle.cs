@@ -47,9 +47,11 @@ public partial class TasksBoardTests
         Assert.True(title.IsCut);
         Assert.True(title.Folded);
         Assert.Equal(2 * block.LineHeight, block.ActualHeight, 1);
-        // The block is still the one the tests and screen readers find, with the whole title as its text.
+        // The block is still the one the tests and screen readers find, with the whole title as its name. Its Text has the
+        // break that sends the rest under the buttons (task 5046fbdb), so the whole title is Title.
         Assert.Equal("task-title", block.Tag);
-        Assert.Equal(LongTitle, block.Text);
+        Assert.Equal(LongTitle, title.Title);
+        Assert.Equal(LongTitle, System.Windows.Automation.AutomationProperties.GetName(block));
         Assert.Equal(TextTrimming.CharacterEllipsis, block.TextTrimming);
         Assert.Equal(Cursors.Hand, block.Cursor);
         Assert.Equal(LongTitle, block.ToolTip);
@@ -114,6 +116,8 @@ public partial class TasksBoardTests
         Assert.Null(block.Cursor);
         Assert.Equal("Read the extension", block.Text);
         Assert.True(block.ActualHeight <= block.LineHeight + 0.5);
+        // It fits beside the buttons, so it stays in the column there, one plain run (task 5046fbdb).
+        Assert.False(title.Flows);
         // A click on it does nothing: it stays folded (the default) and uncut.
         PressTitle(title);
         t.Window.UpdateLayout();
@@ -156,5 +160,46 @@ public partial class TasksBoardTests
         var row = 300 * 4;
         Assert.True(a.AsSpan(0, 22 * row).SequenceEqual(b.AsSpan(0, 22 * row)));
         Assert.False(a.AsSpan(22 * row, 22 * row).SequenceEqual(b.AsSpan(22 * row, 22 * row)));
+    });
+
+    // A LONG TITLE FLOWS AROUND THE PAGE'S BUTTONS (task 5046fbdb; the owner: "long title, space not utilized correctly",
+    // option C). Its first line sits between the tile and the buttons and ends before them; the rest starts under the tile,
+    // on the state row's edge, and runs to the header's right end, under the buttons. Opened, it takes fewer lines than
+    // the same title in the old column beside the buttons.
+    [Fact]
+    public void A_long_title_runs_under_the_buttons_after_its_first_line() => StaThread.Run(() =>
+    {
+        using var t = OpenPageTitled(LongTitle, out _);
+        var title = PageTitleOf(t);
+        var block = title.Block;
+        var head = Inside(t.Window.InboxPageContent!).OfType<PageHeadFlow>().Single();
+        var strip = PageStrip(t);
+        var stripLeft = PlaceIn(strip, head).X;
+        var blockLeft = PlaceIn(block, head).X;
+        // Where the first line ends: the break that follows it, in the block's own coordinates.
+        var firstLineEnd = block.Inlines.OfType<System.Windows.Documents.LineBreak>().Single().ContentStart
+            .GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward).X;
+        var spacer = ((System.Windows.Documents.InlineUIContainer)block.Inlines.FirstInline).Child.RenderSize.Width;
+        Console.WriteLine($"MEASURED: head {head.ActualWidth:0.#}, block at {blockLeft:0.#} {block.ActualWidth:0.#} wide, " +
+            $"spacer {spacer:0.#}, first line ends at {blockLeft + firstLineEnd:0.#}, strip at {stripLeft:0.#}");
+
+        Assert.True(title.Flows);
+        Assert.Equal(TasksWindow.PageStateLeft, blockLeft, 1);
+        Assert.True(blockLeft + block.ActualWidth >= head.ActualWidth - 5);
+        Assert.True(blockLeft + firstLineEnd <= stripLeft);
+        // The first line starts after the tile, where the title started before.
+        Assert.True(blockLeft + spacer >= TasksWindow.PageStateLeft + 28);
+
+        PressTitle(title);
+        t.Window.UpdateLayout();
+        // The same title in the column the buttons used to leave it.
+        var column = new TextBlock
+        {
+            Text = LongTitle, FontFamily = block.FontFamily, FontSize = block.FontSize, FontWeight = block.FontWeight,
+            LineHeight = block.LineHeight, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, TextWrapping = TextWrapping.Wrap,
+        };
+        column.Measure(new Size(stripLeft - blockLeft - spacer - 4, double.PositiveInfinity));
+        Console.WriteLine($"MEASURED: opened {block.ActualHeight / block.LineHeight:0.#} lines, the column {column.DesiredSize.Height / block.LineHeight:0.#}");
+        Assert.True(block.ActualHeight < column.DesiredSize.Height);
     });
 }

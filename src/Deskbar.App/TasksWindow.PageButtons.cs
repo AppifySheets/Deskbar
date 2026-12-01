@@ -14,8 +14,8 @@ namespace Deskbar.App;
 //   Close  Snooze  Pin to top (Unpin)  Add subtask  Open in window  Edit  Copy link
 //
 // That is also the order they are kept in as the page narrows: the strip is a mirrored FitStrip, so the button nearest
-// "⋯" goes last. The title keeps PageTitleFloor DIP whatever the strip would like (PageTitleRoom), so a long title wraps
-// rather than shrinking to a sliver. Measured on the test board: two buttons at the narrowest panel, six at the default
+// "⋯" goes last. The title's first line keeps PageTitleFloor DIP whatever the strip would like (PageHeadFlow), so a long
+// title never starts in a sliver; its later lines run at full width under the strip (task 5046fbdb). Measured on the test board: two buttons at the narrowest panel, six at the default
 // 460 DIP, all seven a little wider. "⋯" keeps every item, for the buttons left off and for what has no button here:
 // Status, Repeat, Assign to, Move to (the workspace chip under the title is the same move), Duplicate of, Related to,
 // Goal, Mark deployed and Delete. A button whose action does not apply is left out (no gaps: unlike the List's lines,
@@ -34,6 +34,10 @@ public partial class TasksWindow
 
     // The least the page's title keeps beside the strip: a title of two or three short words on a line at 16 DIP.
     internal const double PageTitleFloor = 160;
+
+    // Where the state row under a page's title starts, under the tile; a long title's later lines start there too
+    // (PageHeadFlow.TextLeft, task 5046fbdb).
+    internal const double PageStateLeft = 36;
 
     // A page button's slot: GlyphButton's 30 DIP square, "⋯" included, so every slot is a button wide.
     const double PageButtonSlot = 30;
@@ -131,27 +135,4 @@ public partial class TasksWindow
 
     // For the tests: how many of the page's menu buttons its header shows now (null with no page drawn).
     internal int? PageButtonsShown => pageButtons?.Shown;
-}
-
-/// <summary>
-/// Measures its child with <see cref="Room"/> DIP less than it is offered, so what is laid out after it keeps that much
-/// (task 36df8809: the page's title beside its strip of buttons, which a DockPanel would otherwise give every DIP the strip
-/// asked for).
-/// </summary>
-internal sealed class PageTitleRoom : Decorator
-{
-    public double Room { get; init; }
-
-    protected override Size MeasureOverride(Size available)
-    {
-        if (Child is null) return new Size();
-        Child.Measure(new Size(Math.Max(0, available.Width - Room), available.Height));
-        return Child.DesiredSize;
-    }
-
-    protected override Size ArrangeOverride(Size finalSize)
-    {
-        Child?.Arrange(new Rect(finalSize));
-        return finalSize;
-    }
 }
