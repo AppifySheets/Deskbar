@@ -31,8 +31,8 @@ public partial class TasksWindow
         parts.Children.Insert(parts.Children.IndexOf(body) + 1, FullBubble.Guard(body, size, streamState.OpenMessages, key, GuardButton));
     }
 
-    // The description on a page, in full under the same guard. It takes no hits itself (a click falls through to the line,
-    // DescriptionBlock), so the button under it is a separate element.
+    // The description on a page, in full under the same guard. The guard's button is a separate element under the text
+    // box, which on a page takes presses for its own links (PageBody, task 2e21bddf).
     UIElement FullText(RichTextBox text, string key, double size) =>
         new StackPanel { Children = { text, FullBubble.Guard(text, size, streamState.OpenMessages, key, GuardButton) } };
 }
