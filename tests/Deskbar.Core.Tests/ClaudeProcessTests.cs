@@ -98,12 +98,59 @@ public sealed class ClaudeProcessTests : IDisposable
 
     string Gen(string session) => Path.Combine(folder, session + ".gen");
 
+    string ProcessFile(string session) => Path.Combine(folder, session + ".claude");
+
+    // The gen file stays the one number every Deskbar and every waiter script reads; the process has a file of its own.
     [Fact]
-    public void The_gen_file_keeps_the_generation_first_and_the_process_second()
+    public void The_process_goes_beside_the_gen_file_which_keeps_one_number()
     {
         var waiter = Inbox().Register("s1", process: new ClaudeProcess(14, 99)).Value;
 
-        Assert.Equal($"{waiter.Generation}\r\n14:99\r\n", File.ReadAllText(Gen("s1")));
+        Assert.Equal(waiter.Generation.ToString(), File.ReadAllText(Gen("s1")));
+        Assert.Equal("14:99", File.ReadAllText(ProcessFile("s1")));
+    }
+
+    // A later waiter with no process found must not inherit the earlier one's: its process file goes.
+    [Fact]
+    public void A_registration_without_a_process_drops_the_earlier_one()
+    {
+        var inbox = Inbox();
+        inbox.Register("s1", process: new ClaudeProcess(14, 1));
+
+        inbox.Register("s1");
+
+        Assert.False(File.Exists(ProcessFile("s1")));
+        Assert.False(inbox.Lapsed("s1"));
+        Assert.Empty(inbox.Orphans());
+    }
+
+    // Two looks a thread hop apart: a process that only failed to open the first time is alive at the retire, and stays.
+    [Fact]
+    public void A_process_seen_again_at_the_retire_keeps_its_waiter()
+    {
+        var inbox = Inbox();
+        inbox.Register("s1", process: new ClaudeProcess(14, Morning.ToUnixTimeMilliseconds()));
+        var orphan = Assert.Single(inbox.Orphans());
+
+        tree.Processes[14] = new ProcessFacts(14, "claude", 0, Morning);
+
+        Assert.False(inbox.RetireOrphan(orphan));
+        Assert.True(File.Exists(Gen("s1")));
+    }
+
+    // Retire and Forget take the process file with the gen file.
+    [Fact]
+    public void Retire_and_forget_take_the_process_file_too()
+    {
+        var inbox = Inbox();
+        inbox.Register("s1", process: new ClaudeProcess(14, 1));
+        inbox.Register("s2", process: new ClaudeProcess(15, 1));
+
+        inbox.Retire("s1");
+        inbox.Forget("s2");
+
+        Assert.False(File.Exists(ProcessFile("s1")));
+        Assert.False(File.Exists(ProcessFile("s2")));
     }
 
     [Fact]
@@ -122,6 +169,7 @@ public sealed class ClaudeProcessTests : IDisposable
         Assert.Equal("s1", orphan.SessionId);
         Assert.True(inbox.RetireOrphan(orphan));
         Assert.False(File.Exists(Gen("s1")));
+        Assert.False(File.Exists(ProcessFile("s1")));
     }
 
     // A waiter with no process recorded (an older client, or none found above it) keeps the roads it had: never an orphan.

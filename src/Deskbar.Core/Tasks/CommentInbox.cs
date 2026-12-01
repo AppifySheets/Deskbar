@@ -14,11 +14,12 @@ namespace Deskbar.Core.Tasks;
 //                     can win), prints it and exits 2, which is what wakes the session.
 //   <session id>.gen  the newest waiter's generation: the moment it registered, in milliseconds since 1970. Each Stop
 //                     starts a waiter, and every waiter but the newest exits 0 when it sees a number that is not its own,
-//                     so one session never has two waiters fighting over one inbox. A second line names the Claude
-//                     process the waiter belongs to, "<pid>:<started>" (task adccefa9, ClaudeProcess), when its client
-//                     found one. The script reads only the first line (`set /p` stops at the CRLF, measured with a
-//                     two-line file), and Deskbar retires the waiter once that process is gone (Orphans), so the loop
-//                     does not outlive it.
+//                     so one session never has two waiters fighting over one inbox.
+//   <session id>.claude  the Claude process that newest waiter belongs to, "<pid>:<started>" (task adccefa9,
+//                     ClaudeProcess), when its client found one. Deskbar retires the waiter once that process is gone
+//                     (Orphans), so its loop does not outlive it. A file of its own rather than a second line in the gen
+//                     file, because every Deskbar built before it parses the whole gen file as one number (review of
+//                     the branch: a test build beside a release would have read every live waiter as lapsed).
 //
 // And, for a session in the middle of a turn (task 7bd78518), a third:
 //
@@ -63,8 +64,10 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
     // claim the next comment and type it to nobody. A gen file written at or after `asked` means a later Stop's waiter
     // registered (or Retire cleared it and one did since), so this ask is stale. A refusal makes the script exit 0.
     //
-    // `process`, the Claude process above the waiter's client (task adccefa9, ClaudeProcess), goes on the gen file's second
-    // line, so the waiter is retired once that process is gone (Orphans). Without one the file holds the generation alone.
+    // `process`, the Claude process above the waiter's client (task adccefa9, ClaudeProcess), goes into the session's
+    // .claude file, so the waiter is retired once that process is gone (Orphans). Without one that file goes, so a process
+    // recorded for an earlier waiter never speaks for this one. Written BEFORE the gen file, and both on the UI thread,
+    // where RetireOrphan reads them, so the two always describe the same waiter when it looks.
     public Result<(string InboxPath, string GenPath, long Generation)> Register(string sessionId, long? asked = null, ClaudeProcess? process = null) =>
         Named(sessionId)
             .Ensure(name => asked is not { } since || GenerationOf(GenPath(name)).GetValueOrDefault(0) < since,
@@ -74,8 +77,9 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
             Directory.CreateDirectory(folder);
             var gen = GenPath(name);
             var generation = Math.Max(now().ToUnixTimeMilliseconds(), GenerationOf(gen).GetValueOrDefault(0) + 1);
-            // CRLF after the first line: `set /p` in the script stops there (an LF alone it reads past, review C1).
-            File.WriteAllText(gen, process is null ? generation.ToString() : $"{generation}\r\n{process.Text}\r\n");
+            if (process is null) File.Delete(ProcessPath(name));
+            else File.WriteAllText(ProcessPath(name), process.Text);
+            File.WriteAllText(gen, generation.ToString());
             // The turn has ended: a claim a killed mail script left behind, then whatever still waits for a mid-turn
             // hand-over, go into the inbox (oldest first), so this waiter hands them over. After the gen file is written,
             // so a waiter before this one (an orphan of an ended process among them) has already lost its claim to them.
@@ -88,47 +92,58 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
     /// belonging to a Claude process that has gone (task adccefa9; the sweep retires such a waiter within a minute, and
     /// until then it must not be handed a message, since it would type it to nobody).</summary>
     public bool Lapsed(string sessionId) =>
-        Named(sessionId).Map(name => ReadGen(GenPath(name))
-                .Map(gen => now() > DateTimeOffset.FromUnixTimeMilliseconds(gen.Generation) + WaiterTimeout || Gone(gen.Process))
+        Named(sessionId).Map(name => GenerationOf(GenPath(name))
+                .Map(generation => now() > DateTimeOffset.FromUnixTimeMilliseconds(generation) + WaiterTimeout || Gone(ProcessOf(name)))
                 .GetValueOrDefault(true))
             .GetValueOrDefault(true);
 
     /// <summary>How often the app looks for waiters whose Claude process has gone (<see cref="Orphans"/>). A loop costs a
-    /// ping.exe every 2 seconds, so a minute of it after its process ends is nothing; the look reads every gen file.</summary>
+    /// ping.exe every 2 seconds, so a minute of it after its process ends is nothing.</summary>
     public static readonly TimeSpan OrphanSweep = TimeSpan.FromMinutes(1);
 
     /// <summary>A waiter whose Claude process has gone: its session, and the gen file's text when it was found so.</summary>
     public sealed record Orphan(string SessionId, string GenText);
 
     /// <summary>
-    /// The waiters whose Claude process has gone (task adccefa9): every gen file that names a process no longer running.
-    /// It only READS, so it may run off the UI thread; <see cref="RetireOrphan"/> then retires each where registrations run.
+    /// The waiters whose Claude process has gone (task adccefa9): every session whose .claude file names a process no
+    /// longer running and that still has a gen file. It only READS, and shares every file it opens with writers and
+    /// deleters, so it may run off the UI thread; <see cref="RetireOrphan"/> then retires each where registrations run.
     /// </summary>
-    // A gen file with no process line (an older client, or one that found no Claude above it) is never an orphan here: its
-    // waiter keeps the roads it had before, retired by its session's end, its next start, or a resume.
+    // A waiter with no process recorded (an older client, or one that found no Claude above it) is never an orphan here: it
+    // keeps the roads it had before, retired by its session's end, its next start, or a resume.
+    //
+    // The reads are SHARED (review of the branch): File.ReadAllText opens with FileShare.Read alone, so a read in progress
+    // here would make the UI thread's Register fail to write the gen file (the session would get no waiter for the turn) or
+    // Retire fail to delete it (an orphan would keep the inbox, the bug of task 36c683c2). Every other read of these files
+    // runs on the UI thread with the writes, so only these need it.
     public IReadOnlyList<Orphan> Orphans() =>
         processes is null || !Directory.Exists(folder)
             ? []
-            : Result.Try(() => Directory.EnumerateFiles(folder, "*.gen")
-                    .Select(path => (Name: Path.GetFileNameWithoutExtension(path), Text: Result.Try(() => File.ReadAllText(path)).GetValueOrDefault("")))
-                    .Where(gen => PlainName.IsMatch(gen.Name) && Gone(ParseGen(gen.Text).Bind(found => found.Process)))
-                    .Select(gen => new Orphan(gen.Name, gen.Text))
+            : Result.Try(() => Directory.EnumerateFiles(folder, "*" + ProcessExtension)
+                    .Select(path => Path.GetFileNameWithoutExtension(path))
+                    .Where(name => PlainName.IsMatch(name) && Gone(SharedRead(ProcessPath(name)).Bind(ClaudeProcess.Parse)))
+                    .Select(name => (Name: name, Gen: SharedRead(GenPath(name))))
+                    .Where(found => found.Gen.HasValue)
+                    .Select(found => new Orphan(found.Name, found.Gen.Value))
                     .ToList())
                 .Map(found => (IReadOnlyList<Orphan>)found)
                 .GetValueOrDefault([]);
 
     /// <summary>
-    /// The orphan's waiter retired (its gen file deleted, so its loop exits at its next look), but only while the gen file
-    /// still holds what <see cref="Orphans"/> read: a registration since then (the session resumed in a new process) is a
-    /// live waiter and stays. Run it where registrations run (the UI thread), so none can land between the look and the
-    /// delete. True when it was retired.
+    /// The orphan's waiter retired (its gen file and process file deleted, so its loop exits at its next look), but only
+    /// while the gen file still holds what <see cref="Orphans"/> read AND the process it records is still gone, looked at
+    /// again here. A registration since then (the session resumed in a new process) is a live waiter and stays, and so is
+    /// one whose process only failed to open for a moment the first time (review of the branch: handle or desktop heap
+    /// pressure, as on 2026-11-25, must take two looks a thread hop apart to retire a live waiter). Run it where
+    /// registrations run (the UI thread), so none can land between the look and the delete. True when it was retired.
     /// </summary>
     public bool RetireOrphan(Orphan orphan) =>
         Named(orphan.SessionId).Map(name => Result.Try(() =>
             {
                 var gen = GenPath(name);
-                if (!File.Exists(gen) || File.ReadAllText(gen) != orphan.GenText) return false;
+                if (!File.Exists(gen) || File.ReadAllText(gen) != orphan.GenText || !Gone(ProcessOf(name))) return false;
                 File.Delete(gen);
+                File.Delete(ProcessPath(name));
                 return true;
             }).GetValueOrDefault(false))
         .GetValueOrDefault(false);
@@ -337,17 +352,23 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
     /// comment meant for the resumed session during its first turn, before that turn's Stop starts a waiter of its own.
     /// Until then the session counts as having no waiter (Lapsed), which is true.
     /// </summary>
+    // The waiter's process file goes with it (task adccefa9): no waiter is left for it to describe.
     public void Retire(string sessionId) =>
-        Named(sessionId).Tap(name => Result.Try(() => File.Delete(GenPath(name))));
+        Named(sessionId).Tap(name =>
+        {
+            Result.Try(() => File.Delete(GenPath(name)));
+            Result.Try(() => File.Delete(ProcessPath(name)));
+        });
 
-    /// <summary>A session that ended: its inbox, mid-turn file, gen file and any mail claims go. A file that will not go
-    /// (held open) is left.</summary>
+    /// <summary>A session that ended: its inbox, mid-turn file, gen file, process file and any mail claims go. A file that
+    /// will not go (held open) is left.</summary>
     public void Forget(string sessionId) =>
         Named(sessionId).Tap(name =>
         {
             Result.Try(() => File.Delete(InboxPath(name)));
             Result.Try(() => File.Delete(NowPath(name)));
             Result.Try(() => File.Delete(GenPath(name)));
+            Result.Try(() => File.Delete(ProcessPath(name)));
             Result.Try(() => Directory.EnumerateDirectories(folder, name + ".mail-*")
                 .Where(path => ClaimName.IsMatch(Path.GetFileName(path)))
                 .ToList()
@@ -360,17 +381,32 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
 
     string GenPath(string name) => Path.Combine(folder, name + ".gen");
 
-    static Maybe<long> GenerationOf(string genPath) => ReadGen(genPath).Map(gen => gen.Generation);
+    // The newest waiter's Claude process (task adccefa9), beside its gen file.
+    const string ProcessExtension = ".claude";
 
-    // The gen file: the generation on its first line, the waiter's Claude process on the second when one was recorded.
-    static Maybe<(long Generation, Maybe<ClaudeProcess> Process)> ReadGen(string genPath) =>
-        Result.Try(() => File.Exists(genPath) ? ParseGen(File.ReadAllText(genPath)) : Maybe<(long, Maybe<ClaudeProcess>)>.None)
-            .GetValueOrDefault(Maybe<(long, Maybe<ClaudeProcess>)>.None);
+    string ProcessPath(string name) => Path.Combine(folder, name + ProcessExtension);
 
-    static Maybe<(long Generation, Maybe<ClaudeProcess> Process)> ParseGen(string text) =>
-        text.Split('\n') is var lines && long.TryParse(lines[0].Trim(), out var generation)
-            ? (generation, ClaudeProcess.Parse(lines.Length > 1 ? lines[1].Trim() : null))
-            : Maybe<(long, Maybe<ClaudeProcess>)>.None;
+    Maybe<ClaudeProcess> ProcessOf(string name) =>
+        Result.Try(() => File.Exists(ProcessPath(name)) ? File.ReadAllText(ProcessPath(name)) : null)
+            .GetValueOrDefault(null)
+            is { } text ? ClaudeProcess.Parse(text.Trim()) : Maybe<ClaudeProcess>.None;
+
+    // A read that lets a writer or a deleter in while it holds the file (Orphans, off the UI thread). None when the file is
+    // not there or cannot be read.
+    static Maybe<string> SharedRead(string path) =>
+        Result.Try(() =>
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            })
+            .Map(Maybe.From)
+            .GetValueOrDefault(Maybe<string>.None);
+
+    static Maybe<long> GenerationOf(string genPath) =>
+        Result.Try(() => File.Exists(genPath) && long.TryParse(File.ReadAllText(genPath).Trim(), out var g) ? g : (long?)null)
+            .Map(g => g.HasValue ? Maybe.From(g.Value) : Maybe<long>.None)
+            .GetValueOrDefault(Maybe<long>.None);
 
     static Result<string> Named(string sessionId) =>
         PlainName.IsMatch(sessionId ?? "") ? sessionId! : Result.Failure<string>($"\"{sessionId}\" is not a session id");
