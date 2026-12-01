@@ -418,6 +418,11 @@ public static class ClaudeChat
                     // A launch into the background (a subagent, a command, a Monitor) ends its step at once but goes on
                     // working: the lane keeps it as running until its report comes (task de58043b).
                     if (!failed) lane.Launched(toolId, tool, structured, ClaudeTranscript.TimestampOf(root));
+                    // A job Claude stopped itself: TaskStop (or the older KillShell / KillBash) names it in its result, and
+                    // Claude Code writes no report for it (the review measured 348 of 349 stopped commands without one).
+                    if (!failed && tool is "TaskStop" or "KillShell" or "KillBash" && structured.ValueKind == JsonValueKind.Object
+                        && (Str(structured, "task_id") ?? Str(structured, "shell_id")) is { Length: > 0 } stopped)
+                        lane.Stopped(stopped, ClaudeTranscript.TimestampOf(root));
                     if (tool == "TaskCreate" && structured.ValueKind == JsonValueKind.Object && structured.TryGetProperty("task", out var task))
                         lane.PlanCreated(toolId, Str(task, "id"));
                 }
@@ -520,10 +525,13 @@ public static class ClaudeChat
         static void AddQueued(Lane lane, JsonElement root)
         {
             if (!root.TryGetProperty("attachment", out var attachment) || attachment.ValueKind != JsonValueKind.Object) return;
-            if (Str(attachment, "type") != "queued_command" || Str(attachment, "commandMode") != "prompt") return;
-            if (!attachment.TryGetProperty("prompt", out var prompt)) return;
-            var origin = attachment.TryGetProperty("origin", out var o) ? o : default;
+            if (Str(attachment, "type") != "queued_command" || !attachment.TryGetProperty("prompt", out var prompt)) return;
+            // A background job's report queued for Claude has commandMode "task-notification", not "prompt" (the review of
+            // task de58043b measured 984 of 984), and for many jobs it is the ONLY copy written (no queue-operation line,
+            // no user line), so it is read before the prompt-only rule below.
             lane.Notified(PromptText(prompt), ClaudeTranscript.TimestampOf(root));
+            if (Str(attachment, "commandMode") != "prompt") return;
+            var origin = attachment.TryGetProperty("origin", out var o) ? o : default;
             // A queued prompt is a new turn's words, so a keep-warm round (were one ever under way) is over.
             if (IsPeer(origin) || IsHuman(origin))
             {
@@ -933,8 +941,32 @@ public static class ClaudeChat
         {
             if (text is null || !text.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal)) return;
             foreach (Match report in Report.Matches(text))
+            {
+                // ONE REPORT, ONE END. Each report is written up to twice (queue, then prompt), and the later copy can come
+                // after a SendMessage restarted the subagent: it is still the earlier run's report and must not end the new
+                // run. A report is known by its own block's text (a restarted run's report says other things), so a copy
+                // already handled is skipped. The set is cut back when it grows, oldest first.
+                var block = BlockOf(text, report.Index);
+                if (!handled.Add(block)) continue;
+                handledOrder.Enqueue(block);
+                if (handledOrder.Count > MaxHandled) handled.Remove(handledOrder.Dequeue());
                 End(report.Groups["id"].Value.Trim(), report.Groups["status"].Value.Trim(), at);
+            }
         }
+
+        const int MaxHandled = 200;
+        readonly HashSet<string> handled = new(StringComparer.Ordinal);
+        readonly Queue<string> handledOrder = new();
+
+        // The report's whole <task-notification> block from where it starts, to its closing tag or the text's end.
+        static string BlockOf(string text, int start)
+        {
+            var close = text.IndexOf("</task-notification>", start, StringComparison.Ordinal);
+            return close < 0 ? text[start..] : text[start..close];
+        }
+
+        /// <summary>Claude stopped a job itself (TaskStop): no report follows, so it ends here.</summary>
+        public void Stopped(string id, Maybe<DateTimeOffset> at) => End(id, "stopped", at);
 
         // A report. Every report comes twice (the queue's copy, then the prompt's), and an old line can be written again, so:
         //   * for a running job, a report older than its clock is an earlier run's (a subagent a SendMessage restarted) and
@@ -1267,7 +1299,9 @@ public sealed class ClaudeChatReader
     // subagent gets a small reader of its own, kept while it runs and let go once it has reported, so a poll reads only
     // what each file gained, and a session with no subagent out costs nothing more. A file not written yet reads as
     // nothing (the reader's rule for a missing file). The update counts as changed when a subagent's progress changed even
-    // if the session's own file did not grow: a subagent can work for minutes while its parent waits in silence.
+    // if the session's own file did not grow: a subagent can work for minutes while its parent waits in silence. A reader
+    // that starts on a subagent's file already past SubagentTailBytes counts only that tail's steps, so a page opened late on
+    // a long subagent shows fewer steps than it took; accepted, as the step it is on is what the row is for.
     const int SubagentItems = 20;
     const long SubagentTailBytes = 1024 * 1024;
     readonly Dictionary<string, ClaudeChatReader> subagents = new(StringComparer.Ordinal);

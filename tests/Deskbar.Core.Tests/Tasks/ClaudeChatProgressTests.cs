@@ -315,12 +315,12 @@ public class ClaudeChatProgressTests
     //
     // Lines in the shapes measured on 2026-12-01 (ClaudeChat.Lane's comment on the background); ids and words made up.
 
-    static string Report(string id, string status) =>
-        $"<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>{status}</status>\n<summary>Agent \"x\" finished</summary>\n</task-notification>";
+    static string Report(string id, string status, string result = "done") =>
+        $"<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>{status}</status>\n<summary>Agent \"x\" finished</summary>\n<result>{result}</result>\n</task-notification>";
 
     // The report taken as a prompt: a user line from a task-notification.
     static string Notification(string id, string status, string at = "2026-01-02T03:10:08Z") =>
-        $$$"""{"type":"user","uuid":{{{J("n-" + id + status)}}},"timestamp":{{{J(at)}}},"origin":{"kind":"task-notification"},"message":{"role":"user","content":{{{J(Report(id, status))}}}}}""";
+        $$$"""{"type":"user","uuid":{{{J("n-" + id + status)}}},"timestamp":{{{J(at)}}},"origin":{"kind":"task-notification"},"message":{"role":"user","content":{{{J(Report(id, status, "done at " + at))}}}}}""";
 
     // The report as it arrives, before Claude takes it.
     static string Queued(string id, string status) =>
@@ -509,6 +509,32 @@ public class ClaudeChatProgressTests
             Tool("t1", "Monitor", Input(new { description = "watch" })),
             Result("t1", """{"taskId":"mon1","timeoutMs":null,"persistent":false}""", "Monitor started")).Background);
         Assert.True(job.Until.HasNoValue);
+    }
+
+    // The second review's shapes: for many jobs the only copy of the report is a queued_command whose commandMode is
+    // "task-notification" (not "prompt"), and a job Claude stops with TaskStop gets no report at all.
+    [Fact]
+    public void A_report_queued_as_a_task_notification_command_ends_its_job()
+    {
+        var queued = """{"type":"attachment","uuid":"q1","timestamp":"2026-01-02T03:09:00Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"""
+            + J(Report("bash1", "completed")) + ""","origin":{"kind":"task-notification"}}}""";
+        string[] lines = [Human("Go"), .. CommandLaunch("t1", "bash1"), queued];
+        Assert.Empty(ProgressOf(lines).Background);
+        // It is a report, not the owner's words: no message appears for it.
+        Assert.DoesNotContain(ClaudeChat.Parse(lines).OfType<ChatMessage>(), m => m.Text.Contains("task-notification", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_job_claude_stops_with_task_stop_ends_there()
+    {
+        string[] lines =
+        [
+            Human("Go"), .. CommandLaunch("t1", "bash1"),
+            Tool("t2", "TaskStop", Input(new { task_id = "bash1" })),
+            Result("t2", """{"message":"Successfully stopped task: bash1","task_id":"bash1","task_type":"local_bash"}""", "stopped"),
+        ];
+        Assert.Empty(ProgressOf(lines).Background);
+        Assert.Equal("stopped", StepOf(lines, "t1").Result);
     }
 
     // Words that merely mention a report are not one: only a text that IS a <task-notification> ends a job.
