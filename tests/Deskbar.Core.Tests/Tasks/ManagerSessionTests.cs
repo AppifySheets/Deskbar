@@ -36,6 +36,18 @@ public class ManagerSessionTests
     public void Next_resumes_todays_unlisted_manager_with_transcript() =>
         Assert.Equal(new ManagerStep.Resume(Id), ManagerSession.Next(Stored(today), today, [], _ => true, InFolder));
 
+    // Task 7e59e27c: Claude Code goes on listing an ended manager with no pid. Attaching to that row would make `claude
+    // attach` wake it beside Deskbar; it is resumed like an unlisted one, and never claimed from the folder either.
+    [Fact]
+    public void Next_resumes_todays_manager_listed_without_a_process() =>
+        Assert.Equal(new ManagerStep.Resume(Id),
+            ManagerSession.Next(Stored(today), today, [Agent(Id) with { HasProcess = false }], _ => true, InFolder));
+
+    [Fact]
+    public void Next_starts_new_rather_than_stop_yesterdays_manager_listed_without_a_process() =>
+        Assert.Equal(new ManagerStep.StartNew(Maybe<ClaudeAgent>.None),
+            ManagerSession.Next(Stored(today.AddDays(-1)), today, [Agent(Id) with { HasProcess = false }], _ => true, InFolder));
+
     [Fact]
     public void Next_starts_new_when_todays_transcript_is_gone() =>
         Assert.Equal(new ManagerStep.StartNew(Maybe<ClaudeAgent>.None), ManagerSession.Next(Stored(today), today, [], _ => false, InFolder));

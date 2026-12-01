@@ -81,8 +81,10 @@ public static partial class ClaudeAgents
     // stayed listed with no pid, so every comment and wake for it until 09:50 was refused as "running or being resumed
     // already" and parked in an inbox nobody read, and a click on Open Claude attached a window straight to the row,
     // whose `claude attach` then woke the session itself beside Deskbar's own wake of it and failed ("Couldn't wake ...
-    // this session is running in another terminal"). Every "does it run?" in ClaudeSessions and ClaudeTaskActions asks
-    // this instead.
+    // this session is running in another terminal"). The resume, wake, compact, open and reopen roads in ClaudeSessions,
+    // ClaudeTaskActions and ManagerActions (and ManagerSession.Next) ask this, or HasProcess, instead. The keeper's queue
+    // (SessionKeeper.Plan, ClaudeSessions.Rechecked and StillWanted) still counts any listed session as running on
+    // purpose: counting these rows as ended there would let the keeper wake every task session that ended this way.
     public static bool Runs(IEnumerable<ClaudeAgent> listed, string sessionId) =>
         listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess);
 

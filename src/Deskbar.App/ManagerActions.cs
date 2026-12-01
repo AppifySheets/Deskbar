@@ -796,11 +796,12 @@ public sealed class ManagerActions : IDisposable
     public static readonly TimeSpan ResumePause = TimeSpan.FromSeconds(1);
 
     // Whether a fresh `claude agents --json` no longer lists the session, read up to `checks` times. A list that cannot be
-    // read is "cannot tell", which never resumes.
+    // read is "cannot tell", which never resumes. A row listed with no process counts as gone (task 7e59e27c): it runs
+    // nothing, so a resume of it starts no copy, and a wake parked for it would wait for a turn that never comes.
     IObservable<bool> Gone(string sessionId, int checks) =>
         OnScheduler(sessions.ListNow).SelectMany(listed =>
             listed.IsFailure ? Observable.Return(false)
-            : listed.Value.All(agent => agent.SessionId != sessionId) ? Observable.Return(true)
+            : !ClaudeAgents.Runs(listed.Value, sessionId) ? Observable.Return(true)
             : checks > 1 ? Observable.Timer(ResumePause, scheduler).SelectMany(_ => Gone(sessionId, checks - 1))
             : Observable.Return(false));
 

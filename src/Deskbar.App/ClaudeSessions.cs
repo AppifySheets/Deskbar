@@ -1094,7 +1094,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 var row = listed.Value.TryFirst(agent => agent.SessionId == session.Id);
                 if (row.HasValue && !row.Value.Background) return Refused("this session runs in a VS Code or terminal window: type /compact there");
                 if (row.HasValue && !row.Value.TurnOver) return Refused("Claude is working in this session: press Stop first, or wait for its turn to end");
-                var running = row.HasValue;
+                // Running means listed WITH a process (task 7e59e27c): a row Claude Code goes on listing after the process
+                // ended runs nothing, so it is not stopped and not resumed afterwards, and an ended session stays ended.
+                var running = row.HasValue && row.Value.HasProcess;
                 if (running)
                 {
                     var stopped = await cli.Run(["stop", row.Value.ShortId.GetValueOrDefault(session.Id[..Math.Min(8, session.Id.Length)])], null, LaunchTimeout);
@@ -1989,7 +1991,9 @@ public sealed partial class ClaudeSessions : IDisposable
         reopen = reopen.RemoveRange(expired);
         reopen
             .Select(pair => (SessionId: pair.Key, Task: tasks.Board.Tasks.TryFirst(t => t.Id == pair.Value.TaskId && t.IsOpen),
-                Agent: listed.TryFirst(agent => agent.SessionId == pair.Key)))
+                // Running again, not merely listed (task 7e59e27c): the poll right after a stop can still show the old row
+                // with no process, and a window attached to that row wakes the session itself beside the wake under way.
+                Agent: listed.TryFirst(agent => agent.SessionId == pair.Key && agent.HasProcess)))
             .Where(item => item.Agent.HasValue && (item.Task.HasNoValue || !windowOpen(item.Task.Value)))
             .ToList()
             .ForEach(item =>
@@ -3214,11 +3218,13 @@ public sealed partial class ClaudeSessions : IDisposable
             .Select(found => found.Bind(agent => JoinStarted(shortId, agent)));
 
     // Reads the list until it shows the session named by `id` (its short id, or its full id: Matches takes either), a
-    // pause between reads, about ten seconds in all. Shared by a task's start (Find) and the manager's (RunAndFind).
+    // pause between reads, about ten seconds in all. Shared by a task's start (Find) and the manager's (RunAndFind). Only
+    // a row with a process (task 7e59e27c): a resumed manager's old row, listed with no pid until the resume comes up,
+    // would otherwise be "found" on the first read and attached to.
     IObservable<Result<ClaudeAgent>> Found(string id, int attemptsLeft, string notFound) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .SelectMany(read => read.Bind(ClaudeAgents.Parse)
-                    .Map(list => list.TryFirst(agent => Matches(agent, id)))
+                    .Map(list => list.TryFirst(agent => Matches(agent, id) && agent.HasProcess))
                     .GetValueOrDefault(Maybe<ClaudeAgent>.None) is { HasValue: true } found
                 ? Observable.Return(Result.Success(found.Value))
                 : attemptsLeft > 1
