@@ -503,7 +503,9 @@ sessions included, since each is a tab named after the session). Type a few lett
 in the title, in any order: `inv 10` finds "Invoice 2026-10". Results sit under the workspace they are in, in its colour, the workspaces you
 used most recently first. Enter takes you there, Esc closes the box. A browser window is listed by
 its tabs, so you find the page, not the window that happens to show it. A tab is found by its own
-title or its workspace, so `code` does not list every tab of every VS Code window.
+title or its workspace, so `code` does not list every tab of every VS Code window. Workspace
+bookmarks are listed too, under "*workspace*, bookmarks": Enter switches to the bookmark's workspace
+and opens it there, as clicking its chip does.
 
 More in [Quick find](docs/features/quick-find.md).
 

@@ -1934,6 +1934,17 @@ QT3. Leave the box open with text in it for a few seconds, then type: no letter 
 QT4. A search that took 100 ms or more writes a `quick find:` line to the trace naming the catalogue, ranking and draw
      times and how long it waited after the key.
 
+## Quick find lists workspace bookmarks
+
+([Deskbar task 147fc721](https://deskbar.app/task#147fc721-2b62-45a3-93b7-dbbbe2e6e162).) A workspace with a program
+bookmark whose program is not running (RustDesk on Rustdesk) and a link bookmark, and you on another workspace.
+
+QB1. Press `Win+Alt+Space` and type `rustdesk`: the bookmark is the top row, under "Rustdesk, bookmarks", with its chip's
+     picture and "bookmark, RustDesk.exe" on the right. A window that only sits on Rustdesk comes below it.
+QB2. Press Enter: Deskbar switches to Rustdesk and RustDesk starts there, as clicking the chip does.
+QB3. Type `rustdesk` again while RustDesk's window is open: its window is listed and the bookmark is not.
+QB4. Type a link bookmark's host (`100.65`): the link is listed with "bookmark, <host>"; Enter opens it on its workspace.
+
 ## The question is in the chat
 
 (Task 968c2216.) The tasks panel open on the List, and a Claude session on a task of its own.
