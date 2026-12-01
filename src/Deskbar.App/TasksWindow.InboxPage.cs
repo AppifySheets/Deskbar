@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using Deskbar.Core.Tasks;
 
@@ -915,7 +916,17 @@ public partial class TasksWindow
                 description.Document.FontSize = 13;
                 description.Document.Foreground = InboxLook.Ink2;
                 description.Margin = new Thickness(0, 0, 0, 8);
+                // LINKS CLICK ON A PAGE (task 2e21bddf, Petre: "links in here are not clickable; should be"). The box is
+                // the List's (DescriptionBlock), made to take no hits so a press falls through to its line, whose own
+                // hand-made hit test (DescriptionLinkAt) finds the link. A page has no line under its description, so
+                // here the box takes the press itself, as a comment's bubble does: hits on, and IsDocumentEnabled, without
+                // which WPF keeps every Hyperlink in a RichTextBox disabled (measured: IsEnabled false on both links of a
+                // page's description). Focus and the arrow cursor follow the bubbles, so the text can also be selected
+                // and copied the way a comment's can.
                 description.IsHitTestVisible = true;
+                description.IsDocumentEnabled = true;
+                description.Focusable = true;
+                description.Cursor = Cursors.Arrow;
                 body.Children.Add(FullText(description, "description:" + row.Id, 13));
             }
             if (TaskImageRow.Of(StateDir, parts.Images, OpenImage) is { } pictures) body.Children.Add(pictures);
