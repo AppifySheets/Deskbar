@@ -375,11 +375,12 @@ public static class ClaudeChat
                     case "tool_use" when Str(block, "name") is { Length: > 0 } name:
                         var input = block.TryGetProperty("input", out var i) ? i : default;
                         var stepId = Str(block, "id") ?? IdOf(root, lane);
-                        lane.AddStep(stepId, KindOf(name), LabelOf(name, input), at, IsHousekeeping(name, input), name,
+                        var added = lane.AddStep(stepId, KindOf(name), LabelOf(name, input), at, IsHousekeeping(name, input), name,
                             ChatStepResults.DetailOf(name, input, Str(root, "cwd")));
                         lane.PlanStep(name, stepId, input);
-                        // A message to a subagent that has finished starts it again (Lane.Messaged).
-                        if (name == "SendMessage" && input.ValueKind == JsonValueKind.Object && Str(input, "to") is { } to) lane.Messaged(to, at);
+                        // A message to a subagent that has finished starts it again (Lane.Messaged); a copy of an old message
+                        // (a step already kept) starts nothing.
+                        if (added && name == "SendMessage" && input.ValueKind == JsonValueKind.Object && Str(input, "to") is { } to) lane.Messaged(to, at);
                         break;
                 }
             }
@@ -725,15 +726,17 @@ public static class ClaudeChat
             Append(new Node { MessageId = messageId, Item = new ChatMessage(id, ChatRole.Claude, Cut(text.Trim()), 0, isError, at) });
         }
 
-        public void AddStep(string id, StepKind kind, string label, Maybe<DateTimeOffset> at, bool housekeeping, string tool = "", string detail = "")
+        /// <summary>Adds a step; false for a step already kept (a line written again), which changes nothing.</summary>
+        public bool AddStep(string id, StepKind kind, string label, Maybe<DateTimeOffset> at, bool housekeeping, string tool = "", string detail = "")
         {
-            if (steps.ContainsKey(id)) return;
+            if (steps.ContainsKey(id)) return false;
             if (nodes.Count == 0 || nodes[^1].Run is null) Append(new Node { Run = [], Id = id, At = at });
             var run = nodes[^1];
             var step = new StepState(id, kind, label, at) { Housekeeping = housekeeping, Tool = tool, Detail = detail };
             run.Run!.Add(step);
             steps[id] = step;
             if (!housekeeping) stepCount++;
+            return true;
         }
 
         // Every step the lane has seen, housekeeping left out, trimmed ones included: a subagent's "23 steps" (task de58043b).
@@ -897,17 +900,33 @@ public static class ClaudeChat
                     new Job(monitor, BackgroundKind.Monitor, step.Label, toolUseId, at)
                     {
                         // A Monitor that is not persistent stops at its timeout; past it, it is not shown even if no report came.
-                        Until = !IsTrue(result, "persistent") && at.HasValue && result.TryGetProperty("timeoutMs", out var t) && t.TryGetInt64(out var ms)
+                        // A value that is not a number (null, a string) is no timeout; TryGetInt64 would throw on it.
+                        Until = !IsTrue(result, "persistent") && at.HasValue && result.TryGetProperty("timeoutMs", out var t)
+                                && t.ValueKind == JsonValueKind.Number && t.TryGetInt64(out var ms)
                             ? at.Value.AddMilliseconds(ms) : Maybe<DateTimeOffset>.None,
                     },
                 _ => null,
             };
             if (job is null) return;
-            ended.Remove(job.Id);
-            background[job.Id] = job;
-            if (background.Count > MaxBackground) background.Remove(background.Values.OrderBy(j => j.Since.GetValueOrDefault()).First().Id);
+            // A COPY OF THE LAUNCH (Claude Code re-appends old lines, see Seen). The ids never repeat for a new launch (a
+            // subagent's restart is a SendMessage, Messaged), so a launch already ended is that job's old line: it brings
+            // nothing back, and the step keeps saying how the job ended (Finish has just put the launch's own result there).
+            if (ended.TryGetValue(job.Id, out var gone))
+            {
+                Say(gone, gone.Outcome, gone.Failed);
+                return;
+            }
+            // A copy while the job still runs keeps the first launch's clock.
+            if (!background.ContainsKey(job.Id)) background[job.Id] = job;
+            if (background.Count > MaxBackground)
+                Retire(background.Values.OrderBy(j => j.Since.GetValueOrDefault()).First(), Assumed, "", failed: false, at);
             Say(job, "in the background", failed: false);
         }
+
+        // How a job ended: by its own report (Claude Code's status), by Claude Code's count at a turn's end saying none is
+        // pending (Assumed, which a later report may still put in words), or with the process (Session).
+        const string Assumed = "assumed";
+        const string Session = "session";
 
         /// <summary>A report of Claude Code's: every <c>&lt;task-notification&gt;</c> in the text with a task id and a status ends that job.</summary>
         public void Notified(string? text, Maybe<DateTimeOffset> at)
@@ -917,20 +936,26 @@ public static class ClaudeChat
                 End(report.Groups["id"].Value.Trim(), report.Groups["status"].Value.Trim(), at);
         }
 
+        // A report. Every report comes twice (the queue's copy, then the prompt's), and an old line can be written again, so:
+        //   * for a running job, a report older than its clock is an earlier run's (a subagent a SendMessage restarted) and
+        //     ends nothing;
+        //   * for an ended job, only a job whose end was Assumed takes the report's words; a second copy of the report that
+        //     ended it changes nothing (it would stretch "finished after" to the later copy's time), and a job that ended
+        //     with the session keeps saying so (after a resume Claude Code reports each one as stopped).
         void End(string id, string status, Maybe<DateTimeOffset> at)
         {
             if (status is "running" or "pending" or "") return;
-            var job = background.Remove(id, out var running) ? running : ended.GetValueOrDefault(id);
-            if (job is null) return;
-            Forget(job);
-            Say(job, status switch
+            var job = background.TryGetValue(id, out var running) ? running
+                : ended.TryGetValue(id, out var gone) && gone.EndedAs == Assumed ? gone
+                : null;
+            if (job is null || (at.HasValue && job.Since.HasValue && at.Value < job.Since.Value)) return;
+            Retire(job, status, status switch
             {
-                "completed" => "finished" + (at.HasValue && job.Since.HasValue && at.Value >= job.Since.Value
-                    ? " after " + ChatStepResults.Duration(at.Value - job.Since.Value) : ""),
+                "completed" => "finished" + (at.HasValue && job.Since.HasValue ? " after " + ChatStepResults.Duration(at.Value - job.Since.Value) : ""),
                 "failed" => "failed",
                 "killed" or "stopped" => "stopped",
                 _ => status,
-            }, failed: status == "failed");
+            }, failed: status == "failed", at);
         }
 
         /// <summary>Claude Code says how many subagents it still waits on at a turn's end; none means none runs.</summary>
@@ -939,36 +964,36 @@ public static class ClaudeChat
             if (pending > 0) return;
             // A copy of an old turn's end (see Seen) is older than a subagent launched since, which it does not end.
             foreach (var job in background.Values.Where(j => j.Kind == BackgroundKind.Agent && !(at.HasValue && j.Since.HasValue && at.Value < j.Since.Value)).ToList())
-            {
-                background.Remove(job.Id);
-                Forget(job);
-                Say(job, "finished", failed: false);
-            }
+                Retire(job, Assumed, "finished", failed: false, at);
         }
 
         /// <summary>A new process on the transcript: what the old one ran in the background is gone.</summary>
         public void ProcessStarted(Maybe<DateTimeOffset> at)
         {
             foreach (var job in background.Values.Where(j => !(at.HasValue && j.Since.HasValue && at.Value < j.Since.Value)).ToList())
-            {
-                background.Remove(job.Id);
-                Forget(job);
-                Say(job, "ended with the session", failed: false);
-            }
+                Retire(job, Session, "ended with the session", failed: false, at);
         }
 
-        /// <summary>SendMessage to a subagent that has finished starts it again (measured: it then reports once more).</summary>
+        /// <summary>SendMessage to a subagent that has finished starts it again (measured: it then reports once more). The caller
+        /// passes only a SendMessage step seen for the first time, so a copy of an old one restarts nothing; and a message older
+        /// than the job's end is from before it ended.</summary>
         public void Messaged(string to, Maybe<DateTimeOffset> at)
         {
-            if (!ended.Remove(to, out var job) || job.Kind != BackgroundKind.Agent) return;
-            background[to] = job with { Since = at };
+            if (!ended.TryGetValue(to, out var job) || job.Kind != BackgroundKind.Agent) return;
+            if (at.HasValue && job.EndedAt.HasValue && at.Value < job.EndedAt.Value) return;
+            ended.Remove(to);
+            background[to] = job with { Since = at, EndedAs = "", Outcome = "", Failed = false, EndedAt = Maybe<DateTimeOffset>.None };
             Say(job, "in the background", failed: false);
         }
 
-        void Forget(Job job)
+        // A job stops running: kept in `ended` with how it ended, and its step says so.
+        void Retire(Job job, string endedAs, string outcome, bool failed, Maybe<DateTimeOffset> at)
         {
-            ended[job.Id] = job;
+            background.Remove(job.Id);
+            var gone = job with { EndedAs = endedAs, Outcome = outcome, Failed = failed, EndedAt = at };
+            ended[job.Id] = gone;
             if (ended.Count > MaxBackground * 2) ended.Remove(ended.Values.OrderBy(j => j.Since.GetValueOrDefault()).First().Id);
+            Say(gone, outcome, failed);
         }
 
         // The launching step's result line; a step trimmed from the lane is simply not there to change.
@@ -1002,6 +1027,11 @@ public static class ClaudeChat
         {
             public string Model { get; init; } = "";
             public Maybe<DateTimeOffset> Until { get; init; }
+            // Set once it has ended (Retire): how, the step's words for it, whether it failed, and when.
+            public string EndedAs { get; init; } = "";
+            public string Outcome { get; init; } = "";
+            public bool Failed { get; init; }
+            public Maybe<DateTimeOffset> EndedAt { get; init; }
         }
 
         public ChatProgress Progress() => new(working, since, spent.Values.Sum() + spentUnnamed,

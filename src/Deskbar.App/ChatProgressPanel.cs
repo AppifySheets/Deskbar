@@ -183,29 +183,73 @@ internal sealed class ChatProgressPanel : StackPanel
     static IEnumerable<BackgroundJob> Running(IReadOnlyList<BackgroundJob> all, DateTimeOffset at) =>
         all.Where(j => !(j.Until.HasValue && j.Until.Value <= at));
 
-    // The background card, redrawn with the clock (a few rows of text, once a second): the title, a row per job, and a count
-    // of what is left out. Shapes and words, never colour alone: the turning arc and the words say "running".
+    // The rows on screen, one per job shown, and the key of the list they were built for (each job's id and kind, and how
+    // many were left out). A row's turning arc starts its turn when it is loaded, so the rows are built again only when the
+    // key changes; every other tick only rewrites their words, or each arc would snap back to its start every second.
+    readonly List<(StackPanel Row, TextBlock Name, TextBlock Meta, TextBlock Doing)> jobViews = [];
+    string jobKey = "";
+
+    // The background card: the title, a row per job, and a count of what is left out. Shapes and words, never colour alone:
+    // the turning arc and the words say "running".
     void Jobs(IReadOnlyList<BackgroundJob> all, DateTimeOffset at)
     {
         var list = Running(all, at).ToList();
         jobs.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        jobRows.Children.Clear();
         // The last Monitor timed out between two polls and no turn is under way: nothing is left to show.
         if (list.Count == 0 && !shown.Progress.Working)
         {
             Visibility = Visibility.Collapsed;
             tick.Stop();
         }
+        var shownJobs = list.Take(BackgroundShown).ToList();
+        var more = list.Count - shownJobs.Count;
+        var key = string.Join("|", shownJobs.Select(j => j.Kind + ":" + j.Id)) + "+" + more;
+        if (key != jobKey)
+        {
+            jobKey = key;
+            jobRows.Children.Clear();
+            jobViews.Clear();
+            foreach (var view in shownJobs.Select(_ => JobRow()))
+            {
+                jobViews.Add(view);
+                jobRows.Children.Add(view.Row);
+            }
+            if (more > 0) jobRows.Children.Add(Counted(more == 1 ? "1 more" : $"{more} more"));
+        }
         if (list.Count == 0) return;
         jobsTitle.Text = $"Running in the background · {list.Count}";
-        foreach (var job in list.Take(BackgroundShown)) jobRows.Children.Add(JobRow(job, at));
-        var more = list.Count - BackgroundShown;
-        if (more > 0) jobRows.Children.Add(Counted(more == 1 ? "1 more" : $"{more} more"));
+        foreach (var (job, view) in shownJobs.Zip(jobViews)) Fill(view, job, at);
     }
 
-    // One job: arc, name, then "Sonnet · 6 m 12 s · 23 steps" (a subagent), "command · 2 m 30 s" or "monitor · 2 m"; and, for a
-    // subagent, a second line with what it does now.
-    static FrameworkElement JobRow(BackgroundJob job, DateTimeOffset at)
+    // One job's row: arc, name and meta on the first line, what a subagent does now on the second.
+    static (StackPanel Row, TextBlock Name, TextBlock Meta, TextBlock Doing) JobRow()
+    {
+        var first = new WrapPanel { Orientation = Orientation.Horizontal };
+        var arc = InboxMarks.Icon("working", 12, InboxLook.Blue, turning: true);
+        arc.VerticalAlignment = VerticalAlignment.Center;
+        arc.Margin = new Thickness(0, 0, 8, 0);
+        first.Children.Add(arc);
+        var name = new TextBlock
+        {
+            FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+        };
+        var meta = new TextBlock { FontSize = 12.5, Foreground = InboxLook.Ink3, VerticalAlignment = VerticalAlignment.Center };
+        first.Children.Add(name);
+        first.Children.Add(meta);
+        var doing = new TextBlock
+        {
+            FontSize = 12.5, Foreground = InboxLook.Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(20, 0, 0, 0),
+        };
+        var row = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
+        row.Children.Add(first);
+        row.Children.Add(doing);
+        return (row, name, meta, doing);
+    }
+
+    // A row's words: the name, then "Sonnet · 6 m 12 s · 23 steps" (a subagent), "command · 2 m 30 s" or "monitor · 2 m"; and, for
+    // a subagent, what it does now ("running Ran dotnet test · 1 m 4 s", "thinking" between steps, "starting" before its first).
+    static void Fill((StackPanel Row, TextBlock Name, TextBlock Meta, TextBlock Doing) view, BackgroundJob job, DateTimeOffset at)
     {
         var ran = job.Since.HasValue ? ChatStepResults.Duration(Positive(at - job.Since.Value)) : "";
         var meta = job.Kind switch
@@ -215,29 +259,14 @@ internal sealed class ChatProgressPanel : StackPanel
             _ => ["monitor", ran],
         };
         var metaText = string.Join(" · ", meta.Where(m => m.Length > 0));
-        var first = new WrapPanel { Orientation = Orientation.Horizontal };
-        var arc = InboxMarks.Icon("working", 12, InboxLook.Blue, turning: true);
-        arc.VerticalAlignment = VerticalAlignment.Center;
-        arc.Margin = new Thickness(0, 0, 8, 0);
-        first.Children.Add(arc);
-        first.Children.Add(new TextBlock
-        {
-            Text = job.Label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink,
-            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
-        });
-        first.Children.Add(new TextBlock { Text = metaText, FontSize = 12.5, Foreground = InboxLook.Ink3, VerticalAlignment = VerticalAlignment.Center });
-        var row = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
-        row.Children.Add(first);
         var doingNow = job.Kind != BackgroundKind.Agent ? ""
             : job.Doing is { } step ? "running " + ChatStepIcons.TextOf(step) + (step.At.HasValue ? " · " + ChatStepResults.Duration(Positive(at - step.At.Value)) : "")
             : job.Steps > 0 ? "thinking" : "starting";
-        if (doingNow.Length > 0)
-            row.Children.Add(new TextBlock
-            {
-                Text = doingNow, FontSize = 12.5, Foreground = InboxLook.Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(20, 0, 0, 0),
-            });
-        AutomationProperties.SetName(row, job.Label + " · " + metaText + (doingNow.Length > 0 ? " · " + doingNow : ""));
-        return row;
+        view.Name.Text = job.Label;
+        view.Meta.Text = metaText;
+        view.Doing.Text = doingNow;
+        view.Doing.Visibility = doingNow.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(view.Row, job.Label + " · " + metaText + (doingNow.Length > 0 ? " · " + doingNow : ""));
     }
 
     // A clock behind the transcript's own (the file's times are the API's, this PC's may differ by a second) reads 1 s.
