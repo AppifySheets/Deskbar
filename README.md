@@ -522,7 +522,7 @@ has no folder to start in (a workspace with no repo, Claude sessions turned off,
 add it anywhere, press Ctrl+Enter instead (it asks for the workspace the same way): the new note is selected and glows
 blue for a moment, so you can see where it landed. The play button after the flag toggles starts Claude as Enter does,
 and asks for a folder when the workspace has none; the tasks panel's own add box works the same. When Claude starts, no
-terminal opens and you stay on your workspace: the task opens in its own window on top, without taking the keyboard, which goes back to where you
+terminal opens and you stay on your workspace: the task opens in its own window on top, on the task's workspace, without taking the keyboard, which goes back to where you
 were typing. The window opens at once, so it is there even when the start is held back or fails. The camera beside the flag toggles does the same with a picture of the window you were working in: the task gets the picture and the window's name, and Claude starts on it. Type `/` at the start of the box to pick one of the repo's own Claude Code
 skills for that workspace, the ones its repos keep in `.claude/skills` (the list comes from Claude Code itself), and the session starts by running it. A line on the bar has no tick box, so a long title
 gets its whole second row; click a line to open its task in the tasks panel, and close it there or
@@ -614,7 +614,8 @@ the bar), or the button at the top of its open thread, and the task opens in an 
 maximize and Alt+Tab to: the whole description with its links and pictures, the question or status line in full,
 every comment with none cut short, its Claude sessions, its subtasks and its details. Edit (or F2) turns the title and
 description into large boxes, with a Preview tab for the markdown; Ctrl+S or Ctrl+Enter saves and Esc cancels. Ctrl+Enter
-posts a comment. Each task has one window, which opens on the desktop you are on, and every task window opens where you
+posts a comment. Each task has one window, which opens on the task's own workspace and takes you there (a task on no workspace
+opens on the desktop you are on), and every task window opens where you
 last left one, at the size you gave it. On a tiled workspace a task window takes a tile like any other app's window,
 rather than floating over the grid. A script opens one with `deskbar.cmd task open <id>`. To open every task this way
 instead of as a page in the Inbox, tick "Open in windows" in the Inbox's Filter sheet (off until you tick it): a click
