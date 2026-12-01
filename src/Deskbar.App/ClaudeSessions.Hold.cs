@@ -153,6 +153,17 @@ public sealed partial class ClaudeSessions
     /// (StartedAnyway): a waiting start launched, a session already working, a session asked to carry on (queued behind
     /// CommentWaker's other deliveries), or no session to bring back, so the caller starts a new one.
     /// </summary>
+    /// <summary>
+    /// Start anyway's fourth road, once the caller's new session has gone (ClaudeTaskActions.StartAnyway): the usage log's
+    /// line, with the pace now, and the mark that counts the session apart on the footer.
+    /// </summary>
+    public void NewSessionStartedAnyway(Guid taskId)
+    {
+        Log(UsageEventKind.Anyway, Maybe.From(taskId),
+            UsageEvents.StartedAnyway(TitleOf(taskId), "it had no session to bring back, so a new one started", CurrentPace()));
+        MarkStartedAnyway(taskId);
+    }
+
     public Result<StartedAnyway> StartAnyway(Guid taskId)
     {
         if (Current(taskId) is not { HasValue: true } found || !found.Value.IsOpen)
@@ -181,11 +192,10 @@ public sealed partial class ClaudeSessions
         // No session to bring back: the caller starts a new one, uncapped, and Launch ends the hold as it goes. Nothing is
         // taken back here (review of PR 2), since the caller may still refuse (no single folder to start in), and the
         // task would then have lost its hold for a start that never went.
+        // Not logged or marked here (review of PR 1): the caller may still refuse, and the log would then say a start went
+        // that never did. ClaudeTaskActions.StartAnyway calls NewSessionStartedAnyway once its start has gone.
         if (!task.IsClaudes || SessionToStop(task, lastLive) is not { HasValue: true } latest)
-        {
-            Went("it had no session to bring back, so a new one starts", mark: true);
             return Result.Success(StartedAnyway.NothingToBringBack);
-        }
         // Already in a turn: nothing to start, and nothing holds it any more.
         if (lastLive.TryFirst(agent => agent.SessionId == latest.Value.Id) is { HasValue: true, Value: { HasProcess: true, TurnOver: false } })
         {

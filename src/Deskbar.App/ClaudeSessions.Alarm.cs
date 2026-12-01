@@ -125,7 +125,7 @@ public sealed partial class ClaudeSessions
             Log(UsageEventKind.Hold, Maybe<Guid>.None, UsageEvents.HoldStarted(before, hold.Value, TimeZoneInfo.Local));
             holdLoggedEnd = hold.Value.EndsAt;
         }
-        else if (hold.HasValue && UsageEvents.HoldMoved(holdLoggedEnd, hold.Value))
+        else if (hold.HasValue && UsageEvents.HoldMoved(holdLoggedEnd, hold.Value, now))
         {
             Log(UsageEventKind.Hold, Maybe<Guid>.None, UsageEvents.HoldMovedTo(hold.Value, TimeZoneInfo.Local));
             holdLoggedEnd = hold.Value.EndsAt;

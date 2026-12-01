@@ -2608,6 +2608,7 @@ public partial class App : Application
                 StopTurn = claudeSessions.StopTurn,
                 // Start anyway and Hold (task baf83d68, ClaudeSessions.Hold.cs).
                 StartAnyway = claudeSessions.StartAnyway,
+                NewSessionStartedAnyway = claudeSessions.NewSessionStartedAnyway,
                 // How many of CommentWaker's deliveries a Start anyway's reevaluate request waits behind (its reply says so).
                 DeliveriesQueued = () => commentWaker?.Queued ?? 0,
                 Hold = claudeSessions.Hold,

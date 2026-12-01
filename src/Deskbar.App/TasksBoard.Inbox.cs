@@ -271,10 +271,11 @@ public sealed record ClaudeSlots(int Running, int Cap, int Anyway = 0, string An
 
     /// <summary>The tooltip's sentence about them, else "".</summary>
     // They still take slots: FreeSlots counts every running session, these included, so Deskbar's own starts and
-    // resumes wait until fewer than the cap run. The tip says so, rather than letting "+6 anyway" read as free.
+    // resumes wait behind them. The tip says so, rather than letting "+6 anyway" read as free. No number: the footer's
+    // Cap is the setting, and the pace can be lower (0 under a hold), so "until fewer than 6 run" could be false.
     public string AnywayTip => Anyway > 0
         ? $" {Anyway} of them {(Anyway == 1 ? "was" : "were")} started anyway, past the usage pace: {AnywayNames}. "
-          + $"{(Anyway == 1 ? "It still takes a slot" : "They still take slots")}, so Deskbar's own starts wait until fewer than {Cap} run."
+          + $"{(Anyway == 1 ? "It still takes a slot" : "They still take slots")}, so Deskbar's own starts wait behind {(Anyway == 1 ? "it" : "them")}."
         : "";
 }
 
