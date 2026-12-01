@@ -85,14 +85,21 @@ Write-Summary "Newest Store package: $($candidate.Name), from Release run $($can
 
 # --- 2. What Partner Center has ------------------------------------------------------------------
 
-# A token for the submission API, from the Entra app's client credentials.
-$token = (Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$env:STORE_TENANT_ID/oauth2/token" -Body @{
-        grant_type    = 'client_credentials'
-        client_id     = $env:STORE_CLIENT_ID
-        client_secret = $env:STORE_CLIENT_SECRET
-        resource      = 'https://manage.devcenter.microsoft.com'
-    }).access_token
-$headers = @{ Authorization = "Bearer $token" }
+# A token for the submission API, from the Entra app's client credentials, into $script:headers.
+# It lasts about an hour. Taken once here and again before a cleanup, which may come after a slow
+# upload, so a draft is never left open just because the first token ran out.
+function Connect-PartnerCenter {
+    $token = (Invoke-StoreRetry 'Getting a token' {
+            Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$env:STORE_TENANT_ID/oauth2/token" -Body @{
+                grant_type    = 'client_credentials'
+                client_id     = $env:STORE_CLIENT_ID
+                client_secret = $env:STORE_CLIENT_SECRET
+                resource      = 'https://manage.devcenter.microsoft.com'
+            }
+        }).access_token
+    $script:headers = @{ Authorization = "Bearer $token" }
+}
+Connect-PartnerCenter
 $api = "https://manage.devcenter.microsoft.com/v1.0/my/applications/$AppId"
 
 # A GET against the submission API, tried again when Partner Center fails it.
@@ -100,19 +107,37 @@ function Get-PartnerCenter([string] $What, [string] $Uri) {
     Invoke-StoreRetry $What { Invoke-RestMethod -Uri $Uri -Headers $headers }
 }
 
+# The status of the app's pending submission, or empty when there is none.
+function Get-PendingStatus {
+    $current = Get-PartnerCenter 'Reading the app' $api
+    if (-not $current.pendingApplicationSubmission) { return '' }
+    (Get-PartnerCenter 'Reading the pending submission' "$api/submissions/$($current.pendingApplicationSubmission.id)").status
+}
+
 # Deletes the app's pending submission if, and only if, it is a draft (PendingCommit): anything
 # further along (committing, in certification, failed) is left for a person. $Why goes into the
-# summary. Returns whether a draft was deleted.
+# summary. Returns whether no submission is pending afterwards: true when the draft was deleted or
+# there was none, false when something further along is still there.
 function Remove-OpenDraft([string] $Why) {
+    Connect-PartnerCenter
     $current = Get-PartnerCenter 'Reading the app' $api
-    if (-not $current.pendingApplicationSubmission) { return $false }
+    if (-not $current.pendingApplicationSubmission) { return $true }
     $id = $current.pendingApplicationSubmission.id
     $submission = Get-PartnerCenter 'Reading the pending submission' "$api/submissions/$id"
     if ($submission.status -ne 'PendingCommit') {
         Write-Summary "The pending submission $id is $($submission.status), not a draft, so it is left alone."
         return $false
     }
-    Invoke-StoreRetry 'Deleting the draft' { Invoke-RestMethod -Method Delete -Uri "$api/submissions/$id" -Headers $headers } | Out-Null
+    # A retry that finds the draft gone (404) means an earlier try deleted it and only its answer
+    # was lost, so that counts as deleted rather than as a failure.
+    # A hashtable, because the scriptblock runs in a scope of its own: a plain counter would be
+    # copied, not counted, on every try.
+    $tries = @{ Count = 0 }
+    Invoke-StoreRetry 'Deleting the draft' {
+        $tries.Count++
+        try { Invoke-RestMethod -Method Delete -Uri "$api/submissions/$id" -Headers $headers }
+        catch { if ($tries.Count -gt 1 -and [int]$_.Exception.Response.StatusCode -eq 404) { return }; throw }
+    } | Out-Null
     Write-Summary "Deleted the draft submission $id ($Why)."
     $true
 }
@@ -156,7 +181,12 @@ Write-Summary "Decision: $($decision.Action), because $($decision.Reason)."
 # The open draft goes first when a person asked for it, whatever the versions then decide.
 if ($decision.Discard) {
     if ($env:DRY_RUN -eq 'true') { Write-Summary 'Dry run: the open draft would be deleted, as discard_draft asks.' }
-    else { Remove-OpenDraft 'discard_draft was ticked' | Out-Null }
+    # Someone may have committed the draft in Partner Center since it was read: then it is in
+    # flight, must not be replaced, and the run stops instead of submitting over it.
+    elseif (-not (Remove-OpenDraft 'discard_draft was ticked')) {
+        Write-Host '::error::Store submission needs a person: the draft to discard is no longer a draft, so nothing was deleted or submitted'
+        exit 1
+    }
 }
 
 if ($decision.Action -eq 'Skip') { exit 0 }
@@ -213,8 +243,15 @@ try {
         exit 0
     }
     # A commit that went through although msstore reported a failure leaves the submission
-    # CommitStarted or further, not PendingCommit, so the cleanup below never deletes it.
-    Invoke-StoreRetry 'Committing the submission' { Invoke-Checked 'Committing the submission' { msstore submission publish $AppId } } | Write-Host
+    # CommitStarted or further, not PendingCommit, so the cleanup below never deletes it, and a
+    # retry looks first: once the submission is past being a draft, the earlier try went through
+    # and committing again would only fail on it.
+    $commits = @{ Count = 0 }
+    Invoke-StoreRetry 'Committing the submission' {
+        $commits.Count++
+        if ($commits.Count -gt 1 -and (Get-PendingStatus) -ne 'PendingCommit') { return 'The earlier try went through after all.' }
+        Invoke-Checked 'Committing the submission' { msstore submission publish $AppId }
+    } | Write-Host
 }
 catch {
     $failure = $_
