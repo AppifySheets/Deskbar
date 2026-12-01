@@ -111,7 +111,9 @@ internal sealed class PageTitleBlock : Decorator
         block.Inlines.Add(new InlineUIContainer(new Border { Width = Math.Max(0, indent), Height = 0 }));
         block.Inlines.Add(new Run(head));
         block.Inlines.Add(new LineBreak());
-        block.Inlines.Add(new Run(string.Join(' ', words.Skip(low))));
+        // Trimmed: a dictated title's blank line becomes two spaces (ReplaceLineEndings), and a break between them would
+        // start the second line one space in, since a TextBlock keeps the spaces after an explicit LineBreak.
+        block.Inlines.Add(new Run(string.Join(' ', words.Skip(low)).TrimStart()));
         InvalidateMeasure();
         return true;
     }
