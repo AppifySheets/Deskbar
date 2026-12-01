@@ -2350,6 +2350,17 @@ RS6. With tracing on, the log has `claude sessions: <id> (task <id>) works insid
 RS7. Work that outlives the turn (task 7b445bda): give a throwaway background task a job that hands out two background subagents and ends its turn ("start two background agents that each read the repo for five minutes, then stop"). Once its turn ends the bar shows it idle while the subagents run. Raise the reserve: within a poll it is stopped like RS1, its subagents end with the process (no hand-back turns arrive), and the trace names it with "stopping its turn". A second task whose turn ended on a Monitor waiting for CI is left running.
 RS8. A task with an older running session: on a task with two sessions on record, resume the FIRST one by commenting while the second has ended, then raise the reserve (or use the line menu's Hold): the session stopped is the running first one, and the trace line names its id, not the ended second one.
 
+## Past the reserve, your own start or comment asks first
+
+Task 7b445bda. Needs the five-hour window past the reserve (85%, or less in the last two hours before the reset).
+
+RA1. With usage past the line, Start Claude on this on a task with no session: a box says where usage stands ("The five-hour window is at 9x%, inside the 15% kept for you."), names the task, and asks "Start anyway?" with No as the default. No: nothing starts, no Waits-to-start line. Yes: it starts as before, and the next reserve poll leaves it running.
+RA2. A comment on a task with a session, past the line: the same box, "Send it anyway?". No: the comment is not posted and the words are still in the box. Yes: it posts and wakes the session. A comment on a task no Claude works on posts without a box.
+RA3. Reevaluate (panel and bar menus), Wake now on a recurring task, and a session line's Clear each ask first; No leaves things as they were (Clear stops nothing).
+RA4. Under the line none of these ask. Start anyway and Open Claude never ask.
+RA5. Hold a task, then have the manager pass on your words to it ("The user says: ..."): the task stays held, its thread says the manager's comment has not reached the session because the task is held by you, and the trace has "waits, the task is held by the user". Choose Start anyway (or comment yourself): the hold ends and the relayed comment goes on the next list.
+
+
 ## Cold resumes spread out, warm and small ones first
 
 (Pacing step 4, section 6 of `docs/superpowers/specs/2026-11-29-usage-pacing-design.md`; the rule is Core's `ReloadSpread`.)

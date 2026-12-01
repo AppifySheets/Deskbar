@@ -157,6 +157,32 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("your merge's runs finished", resumed[1].Message);
     }
 
+    // Task 7b445bda (2026-11-30 23:20: a relay two seconds after `task hold` lifted it): the manager's relay of the user's
+    // words on a held task waits and says so, and the hold stands. Once the hold is gone (here his Start anyway, which takes
+    // the line), the relay goes on the next list even at the cap, since a relay skips the pace.
+    [Fact]
+    public void A_relay_of_the_user_waits_on_a_held_task_and_goes_once_the_hold_is_gone()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        heldByHand.Add(id);
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "The user says: stop");
+
+        Assert.Empty(resumed);
+        Assert.Contains(id, heldByHand);
+        Assert.Equal(CommentWaker.HeldByYouLine("the manager's comment"),
+            Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+
+        heldByHand.Remove(id);
+        live.OnNext([]);
+
+        Assert.Contains("stop", Assert.Single(resumed).Message);
+        Assert.Equal(WakeReason.ManagerRelay, Assert.Single(resumeReasons));
+    }
+
     // The wake ledger's entries (WakeLedger, Deskbar task ec5efb52), in the order the waker recorded them.
     readonly List<WakeEntry> wakes = [];
 

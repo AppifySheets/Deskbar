@@ -143,6 +143,11 @@ public sealed partial class TasksBoard : IDisposable
     // None for either: Repeat finds no folder, and Wake only ends the sleep.
     readonly Func<TaskItem, Action<string>, ContextMenu?>? pickFolder;
     readonly Func<Guid, Result>? runNow;
+    // Whether Petre's own comment or Reevaluate goes ahead (task 7b445bda, Core's ReserveAsk): inside the usage reserve the
+    // App asks him first (App.ReserveAsk.cs). None (the tests): it always goes.
+    readonly Func<Guid, OwnWork, bool> goPastReserve;
+    // What a line shows when he answered No to that question: nothing went.
+    internal const string NotPastReserve = "Nothing done: usage is inside the reserve and you said no.";
     // "Stop Claude and close" (task 37cd7081): the App's ClaudeTaskActions.StopAndClose. None (the tests): the close alone.
     readonly Func<TaskItem, Result>? stopClaudeAndClose;
     // The Stop button (task e58a63c4): whether a task has a turn to stop, and the stop (the App's ClaudeTaskActions
@@ -342,8 +347,10 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
         Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
-        Func<TaskItem, bool>? starting = null)
+        Func<TaskItem, bool>? starting = null,
+        Func<Guid, OwnWork, bool>? goPastReserve = null)
     {
+        this.goPastReserve = goPastReserve ?? ((_, _) => true);
         this.takingMessage = takingMessage ?? (_ => false);
         this.starting = starting ?? (_ => false);
         this.startAnyway = startAnyway;
@@ -501,7 +508,8 @@ public sealed partial class TasksBoard : IDisposable
             // "Mark deployed" on a Done line (task 8470d176, phase 2): Petre saw it running, so the ring fills.
             MarkDeployed = id => Report(tasks.MarkDeployed(id, TaskService.MarkedByHand), id),
             // "Reevaluate" (task 3dd07539): the task's session looks at the task again; a refusal shows on the task's line.
-            Reevaluate = id => Report(tasks.Reevaluate(id), id),
+            // Inside the usage reserve it asks first (task 7b445bda); No does nothing and says so on the line.
+            Reevaluate = id => Report(this.goPastReserve(id, OwnWork.Reevaluate) ? tasks.Reevaluate(id) : Result.Failure(NotPastReserve), id),
             // The Stop button (task e58a63c4): ClaudeTaskActions.StopTurn; a refusal (nothing working any more, only a
             // terminal session) shows on the task's line, how the stop went lands in its thread.
             StopClaude = stopClaude is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
@@ -1647,9 +1655,14 @@ public sealed partial class TasksBoard : IDisposable
         window.ScrollToSelected();
     }
 
-    /// <summary>A comment from Petre (no session), shown as "you". Its thread stays open to show it.</summary>
+    /// <summary>
+    /// A comment from Petre (no session), shown as "you". Its thread stays open to show it. Inside the usage reserve, on a
+    /// task whose session it would wake, it asks first (task 7b445bda, Core's ReserveAsk): No posts nothing, and the
+    /// failure keeps the words in the box (TasksWindow.Post, TaskDetailWindow.Post put them back on a refusal).
+    /// </summary>
     public Result Comment(Guid id, string markdown)
     {
+        if (!goPastReserve(id, OwnWork.Comment)) return Report(Result.Failure(NotPastReserve), id);
         expanded.Add(id);
         return Report(tasks.Comment(id, Maybe<string>.None, markdown), id);
     }

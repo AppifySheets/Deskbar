@@ -2553,6 +2553,8 @@ public partial class App : Application
                 // A start in flight hides the task window's Start button until its session is found (task ef2b68c9).
                 Starting = claudeSessions.Starting,
                 Confirm =question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
+                // Inside the usage reserve his own start asks first (task 7b445bda, App.ReserveAsk.cs).
+                GoPastReserve = GoPastReserve,
                 PickFolder = PickClaudeFolder,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).
                 TrustFolder = folder => ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, folder),
@@ -2921,6 +2923,8 @@ public partial class App : Application
                 SessionWindow = SessionWindowOf,
                 // A line menu's "Start Claude on this" (Task 9): ClaudeTaskActions.Offer, which may open a pick list.
                 StartClaude = id => claudeActions?.Offer(id),
+                // The bar's Reevaluate asks first inside the usage reserve (task 7b445bda, App.ReserveAsk.cs).
+                GoPastReserve = GoPastReserve,
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
                 // same start in the background, with no terminal; the task's own window opens without the keyboard (task 2d3ccb8d).
                 StartClaudeInBackground = id => claudeActions?.OfferInBackground(id),
@@ -3420,7 +3424,13 @@ public partial class App : Application
                 hold: task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
-                clearSession: (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
+                // Clear starts a fresh session, so inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs),
+                // before anything is stopped: No leaves the old session as it was. Here and not in ClearSession, which the
+                // pipe's `task clear-session` reaches too, with no one at the desktop to ask.
+                clearSession: (task, session) => !GoPastReserve(task, Core.Tasks.OwnWork.Start) ? Result.Failure(NotPastReserve)
+                    : claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
+                // A comment, an answer button and Reevaluate ask first inside the usage reserve too (task 7b445bda).
+                goPastReserve: GoPastReserve,
                 // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it).
                 transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,
@@ -3434,7 +3444,9 @@ public partial class App : Application
                 // on a task between runs runs it (RecurringRunner.RunNow). Both read through their fields, built after this.
                 pickFolder: (task, chosen) => claudeActions?.PickFolder(task, chosen),
                 // "Wake now" is Petre's click, so its run starts uncapped (usage pacing step 3).
-                runNow: id => recurringRunner?.RunNow(id, byUser: true) ?? Result.Failure("Deskbar is still starting up"),
+                // Inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs).
+                runNow: id => !GoPastReserve(id, Core.Tasks.OwnWork.RunNow) ? Result.Failure(NotPastReserve)
+                    : recurringRunner?.RunNow(id, byUser: true) ?? Result.Failure("Deskbar is still starting up"),
                 // Brought forward: raised, then activated (TasksBoard.Arrive). Activated through the activator, since a
                 // `tasks-window show` typed in a terminal carries no foreground right. No move to the desktop in front
                 // any more: the panel is pinned to every desktop (above).

@@ -105,8 +105,9 @@ public sealed partial class ClaudeSessions
 
     /// <summary>
     /// Ends Petre's hold on a task (ReserveStop.HeldLine) when something of his goes to it (task baf83d68, review of PR 2):
-    /// his comment or the manager's relay of his words (CommentWaker, which lets those through a hold), or his own start
-    /// (Launch). Before this only the reserve stop's ClearLine took the line back, on seeing the session in a turn, so a
+    /// his comment (CommentWaker, which lets it through a hold), or his own start (Launch). Not the manager's relay of his
+    /// words any more (task 7b445bda): on 2026-11-30 a relay two seconds after a hold lifted it, so a relay now waits for
+    /// the hold to go. Before this only the reserve stop's ClearLine took the line back, on seeing the session in a turn, so a
     /// short turn between two polls, or one inside the stop's grace, left the task "held" for good: his comment had woken
     /// it, yet Deskbar's own messages for it kept waiting. Only Deskbar's hold line; any other line is left alone.
     /// </summary>
