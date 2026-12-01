@@ -109,9 +109,9 @@ public static class ManagerSession
     // By the title, for the reason IsSessionWindow gives: Windows Terminal draws every window from one process, so the
     // title is all that tells this window from a task's. The "Deskbar Claude" profile keeps it fixed. A second tab opened
     // in the window takes the title with it, and the window then stops being the manager's, which is right: it shows
-    // that tab. A task cannot take the title: AttachTitle cuts a task's title to its first line plus " · Claude", so
-    // only a task titled exactly "Deskbar manager" would, and its window would then be drawn and pinned as the manager's.
-    // Rare enough to leave: renaming the task gives the window back its task look the next time it opens.
+    // that tab. A task cannot take the title: a task's window carries its task's id before " · Claude"
+    // (ClaudeStart.AttachTitle(string, Guid), task 8d3cb8a2). Only a window an older build opened on a task titled
+    // exactly "Deskbar manager" had it, and ClaudeTaskActions.OnTask never takes the manager's window for a task.
     public static bool IsWindow(string? processPath, string? title) =>
         ClaudeStart.IsSessionWindow(processPath, title) && title == WindowTitle;
 

@@ -41,8 +41,8 @@ namespace Deskbar.App;
 // With no list at all ("cannot tell": the feature off, or `claude` unreadable) nothing is resumed or attached; only the
 // editor window is brought forward, as the bar did before.
 //
-// The window's title is ClaudeStart.AttachTitle (`<title> · Claude`); the "Deskbar Claude" profile keeps it
-// (suppressApplicationTitle), so the same title finds the window again. A window launched a moment ago and not yet
+// The window's title is ClaudeStart.AttachTitle (`<title> · <task id> · Claude`); the "Deskbar Claude" profile keeps it
+// (suppressApplicationTitle), so the task's id in it finds the window again, however the task is renamed (OnTask). A window launched a moment ago and not yet
 // shown counts as open for AttachPending, so a second click during wt's start does not launch a second attach.
 //
 // STARTING CLAUDE ON A TASK (Offer for the menus and the thread's button, Start for them and, quiet, for the pipe). A
@@ -328,7 +328,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // free task). A launch that fails (wt missing from the PATH, say) is said in the thread AND to Petre at once (final
     // review, item 12): he clicked and no window came, and the thread is not where he is looking.
     void Attach(TaskItem task, ClaudeAgent agent) =>
-        AttachTo(ClaudeStart.AttachTitle(task.Title), task.WorkspaceId, agent, e => SayAndTell(task.Id, e));
+        AttachTo(ClaudeStart.AttachTitle(task.Title, task.Id), w => OnTask(manager, w, task), task.WorkspaceId, agent, e => SayAndTell(task.Id, e));
 
     /// <summary>
     /// The window on a background session (see the header): the open one with <paramref name="title"/> brought forward,
@@ -336,9 +336,14 @@ public sealed class ClaudeTaskActions : IDisposable
     /// implementation for a task's session and the manager's (ManagerActions), which has no task and so no thread: a
     /// launch that fails goes to <paramref name="failed"/>, with the reason.
     /// </summary>
-    public void AttachTo(string title, Maybe<Guid> workspace, ClaudeAgent agent, Action<string> failed)
+    public void AttachTo(string title, Maybe<Guid> workspace, ClaudeAgent agent, Action<string> failed) =>
+        AttachTo(title, w => Titled(manager, w, title), workspace, agent, failed);
+
+    // The same, with the rule that tells the window already open: a task's window is found by the task's id in its title
+    // (OnTask), the manager's by its fixed title (Titled). The title is the one a new window gets.
+    void AttachTo(string title, Func<WindowInfo, bool> isOpen, Maybe<Guid> workspace, ClaudeAgent agent, Action<string> failed)
     {
-        if (manager.KnownWindows.FirstOrDefault(w => Titled(manager, w, title)) is { } open)
+        if (manager.KnownWindows.FirstOrDefault(isOpen) is { } open)
         {
             seams.BringForward(open.Handle).TapError(e => trace?.Invoke($"claude actions: window on {agent.SessionId} not brought forward: {e}"));
             return;
@@ -358,21 +363,15 @@ public sealed class ClaudeTaskActions : IDisposable
     /// Attach finds it. ClaudeSessions leaves a finished task's session running while one is (job 5 there), so a stop
     /// never closes the window Petre is reading.
     /// </summary>
-    public static bool HasWindow(WorkspaceManager manager, TaskItem task)
-    {
-        var title = ClaudeStart.AttachTitle(task.Title);
-        return manager.KnownWindows.Any(w => Titled(manager, w, title));
-    }
+    public static bool HasWindow(WorkspaceManager manager, TaskItem task) =>
+        manager.KnownWindows.Any(w => OnTask(manager, w, task));
 
     /// <summary>
     /// Whether the window Deskbar opened on the task's session is the one in <paramref name="front"/> (task 2eeb5589):
     /// Petre is in it, maybe typing, so a usage-limit restart, which closes it, waits until he has left it.
     /// </summary>
-    public static bool WindowInFront(WorkspaceManager manager, TaskItem task, WindowHandle front)
-    {
-        var title = ClaudeStart.AttachTitle(task.Title);
-        return manager.KnownWindows.Any(w => w.Handle == front && Titled(manager, w, title));
-    }
+    public static bool WindowInFront(WorkspaceManager manager, TaskItem task, WindowHandle front) =>
+        manager.KnownWindows.Any(w => w.Handle == front && OnTask(manager, w, task));
 
     /// <summary>
     /// Opens the window on a task's background session again after a usage-limit restart closed it (task 2eeb5589,
@@ -384,25 +383,25 @@ public sealed class ClaudeTaskActions : IDisposable
     public void Reopen(TaskItem task, ClaudeAgent agent)
     {
         var current = Current(task.Id).GetValueOrDefault(task);
-        AttachTo(ClaudeStart.AttachTitle(current.Title), current.WorkspaceId, agent, e => Say(current.Id, e));
+        AttachTo(ClaudeStart.AttachTitle(current.Title, current.Id), w => OnTask(manager, w, current), current.WorkspaceId, agent, e => Say(current.Id, e));
     }
 
     /// <summary>
     /// The task a window is on, when it is a window Deskbar opened on a task's session: the open task whose
-    /// <see cref="ClaudeStart.AttachTitle"/> the window carries, by the same rule Attach finds it by. The App selects
+    /// id the window's title carries (<see cref="ClaudeStart.NamesTask"/>), by the same rule Attach finds it by. The App selects
     /// that task whenever the window comes to the front (task 4846fde1, Petre: "active claude terminal window should
     /// highlight the current task in deskbar"), so the line of the session he is typing into is the one lit on the bar
     /// and in the tasks panel.
     /// </summary>
     /// <remarks>
-    /// Only open tasks count, since a closed one is never selected (TaskSelection.KeepOnly). The title is cut to
-    /// ClaudeStart.MaxTitle, so two tasks can give the same window title; then the one with a session is meant (the
-    /// window is on a session), and with both or neither having one there is no answer, never a guess that lights the
-    /// wrong line. A VS Code window is never an answer: one folder holds the sessions of many tasks.
+    /// Only open tasks count, since a closed one is never selected (TaskSelection.KeepOnly). A window an older build
+    /// opened carries no id, only the title cut to ClaudeStart.MaxTitle, so two tasks can give it; then the one with a
+    /// session is meant (the window is on a session), and with both or neither having one there is no answer, never a
+    /// guess that lights the wrong line. A VS Code window is never an answer: one folder holds the sessions of many tasks.
     /// </remarks>
     public Maybe<Guid> TaskOfWindow(WindowHandle window) =>
         manager.KnownWindows.TryFirst(w => w.Handle == window)
-            .Bind(info => OnlyOne(tasks.Board.Tasks.Where(t => t.IsOpen && Titled(manager, info, ClaudeStart.AttachTitle(t.Title))).ToList()))
+            .Bind(info => OnlyOne(tasks.Board.Tasks.Where(t => t.IsOpen && OnTask(manager, info, t)).ToList()))
             .Map(task => task.Id);
 
     // The one task a window's title names: the only one, else the only one of them with a session, else none.
@@ -414,9 +413,29 @@ public sealed class ClaudeTaskActions : IDisposable
     // A Windows Terminal window with this title, or the console window Deskbar opens where there is no Windows Terminal
     // (claude.exe's own), as it reads now or read before a rename rule shortened it.
     static bool Titled(WorkspaceManager manager, WindowInfo window, string title) =>
-        (window.ProcessName.Equals(TerminalProcess, StringComparison.OrdinalIgnoreCase)
-            || window.ProcessName.Equals(ConsoleProcess, StringComparison.OrdinalIgnoreCase))
-        && (window.Title == title || manager.OriginalTitle(window.Handle).Map(t => t == title).GetValueOrDefault(false));
+        IsTerminal(window) && TitlesOf(manager, window).Contains(title);
+
+    // A window Deskbar opened on this task's session: a terminal whose title, as it reads now or read before a rename rule
+    // shortened it, carries the task's id (ClaudeStart.NamesTask), whatever the task is called now (task 8d3cb8a2: a
+    // session renames its task seconds after a clicked start opened the window under the old title).
+    //
+    // Or, the old rule, a window titled with the task's CURRENT title and no id: what a build before the id opened. Such
+    // windows outlive an update of Deskbar, so without this half an open terminal would be lost on the first start of the
+    // new build. It finds them only while the task keeps the title it had, which is all it ever did. Once no build
+    // without the id is in use this half can go. The manager's window is never one of them, though a task titled exactly
+    // "Deskbar manager" gives its title (ManagerSession.WindowTitle): that task would otherwise hold the manager's
+    // window as its own (HasWindow keeping its session alive, Open Claude bringing the manager forward).
+    static bool OnTask(WorkspaceManager manager, WindowInfo window, TaskItem task) =>
+        IsTerminal(window) && TitlesOf(manager, window).Any(t =>
+            ClaudeStart.NamesTask(t, task.Id) || (t == ClaudeStart.AttachTitle(task.Title) && t != ManagerSession.WindowTitle));
+
+    static bool IsTerminal(WindowInfo window) =>
+        window.ProcessName.Equals(TerminalProcess, StringComparison.OrdinalIgnoreCase)
+        || window.ProcessName.Equals(ConsoleProcess, StringComparison.OrdinalIgnoreCase);
+
+    // The window's title now and, when a rename rule changed it, the one it had before.
+    static IReadOnlyList<string> TitlesOf(WorkspaceManager manager, WindowInfo window) =>
+        manager.OriginalTitle(window.Handle).Map(t => (IReadOnlyList<string>)[window.Title, t]).GetValueOrDefault([window.Title]);
 
     // A terminal window started for the task: Windows Terminal's when wt.exe is installed, else a console window on
     // claude.exe (task abfe1db8: Windows Server 2022 has no Windows Terminal, and every window here failed with "Could not

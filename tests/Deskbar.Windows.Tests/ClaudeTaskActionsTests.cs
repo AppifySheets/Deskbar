@@ -206,7 +206,7 @@ public class ClaudeTaskActionsTests
 
         Assert.Equal(rig.SparrowDesktop, rig.Harness.Desktops.CurrentId);
         var launch = Assert.Single(rig.Launches);
-        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, "Fix the bar · Claude"), launch, LaunchComparer.Instance);
+        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, ClaudeStart.AttachTitle("Fix the bar", task.Id)), launch, LaunchComparer.Instance);
         Assert.True(rig.Harness.Manager.AwaitsAny("WindowsTerminal"));
         Assert.Empty(rig.Resumes);
     }
@@ -227,7 +227,7 @@ public class ClaudeTaskActionsTests
         Assert.Single(rig.Launches);
         Assert.Empty(rig.BroughtForward);
 
-        var window = rig.TerminalWindow("Fix the bar · Claude");
+        var window = rig.TerminalWindow(ClaudeStart.AttachTitle("Fix the bar", task.Id));
         rig.Actions.Go(task);
 
         Assert.Single(rig.Launches);
@@ -250,7 +250,7 @@ public class ClaudeTaskActionsTests
         var console = Assert.Single(rig.Consoles);
         Assert.Equal(["attach", "884c127f"], console.Arguments);
         Assert.Equal(Folder, console.WorkingDirectory);
-        Assert.Equal("Fix the bar · Claude", console.Title.GetValueOrDefault());
+        Assert.Equal(ClaudeStart.AttachTitle("Fix the bar", task.Id), console.Title.GetValueOrDefault());
         Assert.True(rig.Harness.Manager.AwaitsAny("claude"));
         Assert.False(rig.Harness.Manager.AwaitsAny("WindowsTerminal"));
     }
@@ -265,7 +265,7 @@ public class ClaudeTaskActionsTests
         rig.Listed(Agent(SessionId, background: true));
         rig.Actions.Go(task);
 
-        var window = new WindowInfo(new WindowHandle(0x7171), 71, "claude", @"C:\Users\me\.local\bin\claude.exe", "Fix the bar · Claude", null);
+        var window = new WindowInfo(new WindowHandle(0x7171), 71, "claude", @"C:\Users\me\.local\bin\claude.exe", ClaudeStart.AttachTitle("Fix the bar", task.Id), null);
         rig.Harness.Desktops.Placements[window.Handle] = rig.SparrowDesktop;
         rig.Harness.Monitor.Pump.OnNext(new WindowEvent(WindowEventKind.Appeared, window));
         rig.Actions.Go(task);
@@ -284,7 +284,7 @@ public class ClaudeTaskActionsTests
         using var rig = new Rig();
         var task = rig.ClaudeTask();
         rig.ClaudeTask("Another task", "11111111-2222-3333-4444-555555555555");
-        var window = rig.TerminalWindow("Fix the bar · Claude");
+        var window = rig.TerminalWindow(ClaudeStart.AttachTitle("Fix the bar", task.Id));
 
         Assert.Equal(task.Id, rig.Actions.TaskOfWindow(window.Handle).GetValueOrDefault());
 
@@ -296,17 +296,18 @@ public class ClaudeTaskActionsTests
 
         using var console = new Rig { HasTerminal = false };
         var onConsole = console.ClaudeTask();
-        var claudeWindow = new WindowInfo(new WindowHandle(0x7171), 71, "claude", @"C:\Users\me\.local\bin\claude.exe", "Fix the bar · Claude", null);
+        var claudeWindow = new WindowInfo(new WindowHandle(0x7171), 71, "claude", @"C:\Users\me\.local\bin\claude.exe", ClaudeStart.AttachTitle("Fix the bar", onConsole.Id), null);
         console.Harness.Desktops.Placements[claudeWindow.Handle] = console.SparrowDesktop;
         console.Harness.Monitor.Pump.OnNext(new WindowEvent(WindowEventKind.Appeared, claudeWindow));
         Assert.Equal(onConsole.Id, console.Actions.TaskOfWindow(claudeWindow.Handle).GetValueOrDefault());
     }
 
-    // A closed task's window names nothing (a closed task is never selected, TaskSelection.KeepOnly). Two open tasks
-    // whose titles give the same window title: the one with a session, and with both or neither, no answer rather than
-    // a guess that would highlight the wrong line.
+    // A closed task's window names nothing (a closed task is never selected, TaskSelection.KeepOnly). A window an older
+    // build opened carries no id, only "<title> · Claude", so two open tasks whose titles give that window title can both
+    // claim it: the one with a session, and with both or neither, no answer rather than a guess that would highlight the
+    // wrong line.
     [Fact]
-    public void A_session_window_names_no_task_when_the_title_is_ambiguous_or_closed()
+    public void An_older_window_names_no_task_when_the_title_is_ambiguous_or_closed()
     {
         using var rig = new Rig();
         var first = rig.ClaudeTask();
@@ -325,6 +326,51 @@ public class ClaudeTaskActionsTests
         Assert.Equal(note.Id, rig.Actions.TaskOfWindow(window.Handle).GetValueOrDefault());
     }
 
+    // Task 8d3cb8a2 (Petre: "don't we have unique task ids?"): a window keeps the title it opened with, and a session
+    // renames its task seconds after a clicked start opened that window (PR 829's first message asks it to). Found by the
+    // task's current title, the window was lost: Open Claude attached a second window (which closes the first), the task
+    // no longer lit up with its terminal in front, and HasWindow and WindowInFront stopped guarding it. Found by the
+    // task's id in its title, the window is the task's whatever the task is called now. A window titled for another
+    // task's id is never this task's, even when the words agree.
+    [Fact]
+    public void A_renamed_task_still_finds_the_window_opened_under_its_old_title()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask("a long dictated request about the bar and why it blinks when windows switch");
+        rig.Listed(Agent(SessionId, background: true));
+        rig.Actions.Go(task);
+        var opened = Assert.Single(rig.Launches);
+        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, ClaudeStart.AttachTitle(task.Title, task.Id)), opened, LaunchComparer.Instance);
+        var window = rig.TerminalWindow(ClaudeStart.AttachTitle(task.Title, task.Id));
+
+        Assert.True(rig.Tasks.Rename(task.Id, "Bar blink").IsSuccess);
+        var renamed = rig.TaskOf(task.Id);
+
+        Assert.True(ClaudeTaskActions.HasWindow(rig.Harness.Manager, renamed));
+        Assert.True(ClaudeTaskActions.WindowInFront(rig.Harness.Manager, renamed, window.Handle));
+        Assert.Equal(task.Id, rig.Actions.TaskOfWindow(window.Handle).GetValueOrDefault());
+        rig.Actions.Go(renamed);
+        Assert.Single(rig.Launches);
+        Assert.Equal([window.Handle], rig.BroughtForward);
+
+        var other = rig.ClaudeTask("Bar blink", "11111111-2222-3333-4444-555555555555");
+        Assert.False(ClaudeTaskActions.HasWindow(rig.Harness.Manager, other));
+        Assert.Equal(task.Id, rig.Actions.TaskOfWindow(window.Handle).GetValueOrDefault());
+    }
+
+    // The old-title fallback never takes the manager's window: a task titled exactly "Deskbar manager" gives that window's
+    // title, and would otherwise keep its session alive while the manager's window is open and select itself with it.
+    [Fact]
+    public void A_task_named_like_the_manager_never_takes_the_managers_window()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask(ManagerSession.Name);
+        var manager = rig.TerminalWindow(ManagerSession.WindowTitle);
+
+        Assert.False(ClaudeTaskActions.HasWindow(rig.Harness.Manager, task));
+        Assert.True(rig.Actions.TaskOfWindow(manager.Handle).HasNoValue);
+    }
+
     // Spec: an ended session is resumed in its folder, then a window opens on it. ClaudeSessions.ResumeNow does the
     // resume under the keeper's guards; the window opens with the short id the list gives once it shows the session.
     // A session whose transcript is gone is expired: nothing is resumed and nothing opens.
@@ -339,7 +385,7 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([(task.Id, SessionId)], rig.Resumes);
-        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, "Fix the bar · Claude"), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, ClaudeStart.AttachTitle("Fix the bar", task.Id)), Assert.Single(rig.Launches), LaunchComparer.Instance);
 
         using var expired = new Rig { Transcript = _ => false };
         var old = expired.ClaudeTask("Old one");
@@ -437,7 +483,7 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
-        Assert.Equal(ClaudeStart.AttachWindow("6785e6b5", Folder, "Fix the bar · Claude"), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        Assert.Equal(ClaudeStart.AttachWindow("6785e6b5", Folder, ClaudeStart.AttachTitle("Fix the bar", task.Id)), Assert.Single(rig.Launches), LaunchComparer.Instance);
     });
 
     // Spec, "Choosing the folder": a task with no sessions offers the repos its workspace knows (its tasks' sessions'
