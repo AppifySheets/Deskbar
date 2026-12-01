@@ -762,7 +762,8 @@ public sealed partial class RemoteControl
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         service.Board.Find(id)
             .Ensure(task => task.IsOpen, ClosedTaskRefusal)
-            .Ensure(task => !ReserveStop.IsHeld(task.StatusLine), task => ReserveStop.HeldStartRefusal(task.Id))
+            // Either kind of his hold (ReserveStop.HeldByHand): one until the limits are back is his "not now" too.
+            .Ensure(task => !ReserveStop.HeldByHand(task.StatusLine), task => ReserveStop.HeldStartRefusal(task.Id))
             .Bind(task => model.Match(name => ClaudeStart.Model(name).Map(Maybe.From), () => Maybe<string>.None)
                 .Bind(named => given.Or(() => commands.Folders(task) is [var only] ? only : Maybe<string>.None)
                     .ToResult(FolderRefusal(commands.Folders(task)))

@@ -146,15 +146,23 @@ public sealed partial class ClaudeSessions
                 // Deskbar: the same carry-on, worded for which it was. Read before the line below replaces it.
                 var byHand = tasks.Board.Tasks.Any(task => task.Id == carryOn.TaskId
                     && task.StatusLine.StartsWith(ReserveStop.LimitsHeldLine, StringComparison.Ordinal));
+                // SENT AGAIN AFTER A RESTART (Core's Step: a CarryOnLine this run did not send). The line no longer says
+                // which kind of stop it was, so the session gets words true of both, and the thread, which said it before
+                // the restart, is not told twice (review of the branch: it read "the reserve is over" for a hand hold).
+                var again = tasks.Board.Tasks.Any(task => task.Id == carryOn.TaskId
+                    && task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal));
                 trace?.Invoke($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) was "
-                    + (byHand ? "held by the user until the usage limits were back, which they are" : "stopped at the usage reserve, which is over")
+                    + (again ? "told to carry on before a restart, told again"
+                        : byHand ? "held by the user until the usage limits were back, which they are" : "stopped at the usage reserve, which is over")
                     + "; told to carry on (paced)");
-                Say(carryOn.TaskId, byHand
-                    ? "The usage limits are back, so the hold lifts and the session is told to carry on as soon as the pace has a slot for it."
-                    : "The usage reserve is over, so it is told to carry on as soon as the pace has a slot for it.");
+                if (!again)
+                    Say(carryOn.TaskId, byHand
+                        ? "The usage limits are back, so the hold lifts and the session is told to carry on as soon as the pace has a slot for it."
+                        : "The usage reserve is over, so it is told to carry on as soon as the pace has a slot for it.");
                 tasks.SetStatusLine(carryOn.TaskId, ReserveStop.CarryOnLine)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {carryOn.TaskId}: {e}"));
-                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId, byHand ? ReserveStop.LimitsCarryOnMessage : ReserveStop.CarryOnMessage)
+                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId,
+                        again ? ReserveStop.CarryOnAgainMessage : byHand ? ReserveStop.LimitsCarryOnMessage : ReserveStop.CarryOnMessage)
                     { Reason = WakeReason.ReserveResume });
                 break;
             case ReserveStep.ClearLine clear:
@@ -263,8 +271,11 @@ public sealed partial class ClaudeSessions
         || ReserveStop.IsHeld(task.StatusLine)
         || BusyPause.Marked(task.StatusLine);
 
-    /// <summary>Whether Petre held the task by hand (ReserveStop.HeldLine): Deskbar's own messages for it wait (CommentWaker).</summary>
-    public bool HeldByYou(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && task.IsOpen && ReserveStop.IsHeld(task.StatusLine));
+    /// <summary>
+    /// Whether Petre held the task by hand, either kind (ReserveStop.HeldByHand): Deskbar's own messages for it wait
+    /// (CommentWaker), a start nobody clicked for is refused, and his comment or start lifts it (EndHold).
+    /// </summary>
+    public bool HeldByYou(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && task.IsOpen && ReserveStop.HeldByHand(task.StatusLine));
 
     /// <summary>
     /// The latest sessions of open tasks stopped at the reserve and not working since: keep-warm counts them as held work,
