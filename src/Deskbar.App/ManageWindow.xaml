@@ -123,7 +123,7 @@
                             <TextBlock TextWrapping="Wrap" Text="Keep waiting sessions' caches warm"/>
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
-                                   Text="While a task asks you something, or its work waits behind the cap, its session gets one tiny turn about every 50 minutes, so your answer does not reload the whole conversation. At most 5% of a five-hour window, none past 97%."/>
+                                   Text="While a task asks you something, or its work waits behind the cap, its session gets one tiny turn about every 50 minutes, so your answer does not reload the whole conversation. At most 5% of a five-hour window. Past 97% a session gets no first turn, only later ones, and none once the window is full."/>
 
                         <!-- The pace (usage pacing step 3, AppState.UsagePaceOff, UsagePace): under the cap above, Deskbar's
                              own work is held to what the five-hour window can afford until it resets, and the two reserves

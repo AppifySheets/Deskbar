@@ -34,9 +34,19 @@ namespace Deskbar.Core.Tasks;
 // Deskbar measured for its last round.
 //
 // THE BUDGET (MayCall). Keep-warm writes at most Budget points per five-hour window, counted from Deskbar's own estimate
-// of each call, and none once the meter reads StopAt percent or more, or a window already refuses (a call then is refused
-// and the cache goes cold anyway). When the budget cannot cover every due round, the biggest reload goes first
-// (ByReload), since keeping it saves the most.
+// of each call, and none once a window already refuses (a call then is refused and the cache goes cold anyway). From
+// StopAt percent on, only a session's later rounds go (KeepWarmPlan.Later: it has had a round before), up to Full; its
+// first round waits. When the budget cannot cover every due round, the biggest reload goes first (ByReload), since
+// keeping it saves the most.
+//
+// WHY LATER ROUNDS GO ON PAST StopAt (task d0b73b28, the user's "yes" on 2026-12-01). On 2026-11-30 the window reached
+// 97% at 12:44, two hours before its 14:50 reset. A waiting session's third round, due at 12:52, would have cost about
+// 0.02 points; it waited, the cache went cold at 12:57, and the user's answer the next day reloaded 112K tokens cold,
+// about 1.1 points. A later round's ping is so small that the user's own last turns lose nothing to it, while a first
+// round (about 0.15 points, FirstRound) is still kept back for them. The test is "has had a round", not the round's
+// estimate: a resumed session's first round writes about 15K (resume 1 of the probe wrote 14.8K), and the next round
+// is estimated from that measurement, though it writes about 550 (resume 2); an estimate threshold would hold exactly
+// the second round. A round that missed its cache does not get here at all (Judge refuses it until a real turn).
 //
 // A MISS (Missed). A model change, or Anthropic's cache rules changing, turns a round into a full reload. The reply says
 // so: one that read less than half of its prompt wrote most of it. Such a session is not kept warm again until its next
@@ -64,8 +74,14 @@ public static class KeepWarm
     /// <summary>The most meter points keep-warm rounds may write in one five-hour window.</summary>
     public const double Budget = 5;
 
-    /// <summary>No round once the five-hour window is used this much (percent): the user's own last turns come first.</summary>
+    /// <summary>
+    /// From this much of the five-hour window used (percent), a session's first round waits and only its later rounds go
+    /// (see the header): the user's own last turns come first, and a later round's ping costs them next to nothing.
+    /// </summary>
     public const int StopAt = 97;
+
+    /// <summary>No round at all once the five-hour window reads this much (percent), first or later.</summary>
+    public const int Full = 100;
 
     /// <summary>
     /// How long after its ask a session is kept warm at most, answered or not. The user, 2026-11-29: "let the sessions that
@@ -230,7 +246,7 @@ public static class KeepWarm
         var round = Points(RoundTokens(measured));
         var reload = Points(last.Prompt);
         return spentSince + round <= reload
-            ? new KeepWarmPlan(candidate, last.Prompt, last.At + RoundAfter, round, reload, spentSince)
+            ? new KeepWarmPlan(candidate, last.Prompt, last.At + RoundAfter, round, reload, spentSince, Later: measured.HasValue)
             : Result.Failure<KeepWarmPlan>($"not worth it: its rounds cost {spentSince:0.00} points so far, one more ({round:0.00}) passes a reload ({reload:0.00})");
     }
 
@@ -239,12 +255,17 @@ public static class KeepWarm
 
     /// <summary>
     /// Whether a round estimated at <paramref name="round"/> points may go now: no window refuses, the five-hour window
-    /// is under StopAt, and the window's keep-warm spend plus this round stays within Budget.
+    /// is under StopAt (or under Full for a <paramref name="later"/> round, one of a session that has had a round before),
+    /// and the window's keep-warm spend plus this round stays within Budget.
     /// </summary>
-    public static Result MayCall(UsageReading? reading, double spent, double round, DateTimeOffset now) =>
+    public static Result MayCall(UsageReading? reading, double spent, double round, DateTimeOffset now, bool later = false) =>
         reading?.FiveHour is { } five && !five.ResetBy(now) && !five.Allows ? Result.Failure("the five-hour window is limited")
         : reading?.SevenDay is { } week && !week.ResetBy(now) && !week.Allows ? Result.Failure("the weekly window is limited")
-        : reading?.FiveHour is { } used && !used.ResetBy(now) && used.Percent >= StopAt ? Result.Failure($"the five-hour window is at {used.Percent}%")
+        : reading?.FiveHour is { } full && !full.ResetBy(now) && full.Percent >= Full ? Result.Failure($"the five-hour window is at {full.Percent}%")
+        // Past StopAt a first round waits and a later one goes (see the header): the message says so, since the same
+        // window lets another session's later round through.
+        : reading?.FiveHour is { } used && !used.ResetBy(now) && used.Percent >= StopAt && !later
+            ? Result.Failure($"the five-hour window is at {used.Percent}%, where only a session's later rounds go")
         : spent + round > Budget ? Result.Failure($"the keep-warm budget of {Budget:0} points this window is spent ({spent:0.00})")
         : Result.Success();
 
@@ -285,9 +306,11 @@ public sealed record KeepWarmCandidate(Guid TaskId, string Title, TaskSession Se
 
 /// <summary>
 /// A session judged worth keeping warm: its context (the last call's whole prompt), when its next round is due, what one
-/// round is estimated to cost and what a reload would cost, in meter points, and what its rounds have cost so far.
+/// round is estimated to cost and what a reload would cost, in meter points, what its rounds have cost so far, and
+/// whether the session has had a round before (<paramref name="Later"/>: only such a round goes past StopAt).
 /// </summary>
-public sealed record KeepWarmPlan(KeepWarmCandidate Candidate, long Context, DateTimeOffset NextAt, double RoundPoints, double ReloadPoints, double SpentPoints)
+public sealed record KeepWarmPlan(KeepWarmCandidate Candidate, long Context, DateTimeOffset NextAt, double RoundPoints, double ReloadPoints, double SpentPoints,
+    bool Later = false)
 {
     public bool Due(DateTimeOffset now) => now >= NextAt;
 }
