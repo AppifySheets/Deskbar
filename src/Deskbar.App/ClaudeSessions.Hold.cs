@@ -204,7 +204,7 @@ public sealed partial class ClaudeSessions
     /// <summary>The thread's line for a hold until the usage limits are back: what holds it and what lifts it.</summary>
     internal const string LimitsHeldNote =
         "Held by you until the usage limits are back: the turn was stopped, and Deskbar tells the session to carry on once "
-        + "usage is out of the reserve and the pace has a slot for it. Start anyway or a comment carries it on sooner.";
+        + "usage is out of the reserve and the pace has a slot for it. Start anyway or your own comment carries it on sooner.";
 
     /// <summary>
     /// Starts or resumes the task now, past the pace and every hold (see the header), and says which road it took
