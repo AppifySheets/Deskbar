@@ -884,9 +884,11 @@ public sealed class ClaudeTaskActions : IDisposable
             seams.Tell(RemoteControl.ClosedTaskRefusal);
             return null;
         }
-        if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
-        // Inside the usage reserve his start asks first (task 7b445bda, ReserveAsk); No starts nothing.
+        // Inside the usage reserve his start asks first (task 7b445bda, ReserveAsk); No starts nothing. Before the second
+        // session's question (review): that one reads whether a session runs now, which the reserve box, left open, can
+        // outlast.
         if (!seams.GoPastReserve(task, OwnWork.Start)) return null;
+        if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
         return PickFolder(task, folder =>
         {

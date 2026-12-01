@@ -19,7 +19,9 @@ public partial class App
     // (the panel, a task window), so it stays above it rather than behind a topmost window.
     bool GoPastReserve(TaskItem task, OwnWork work)
     {
-        if (claudeSessions is not { } sessions || ReserveAsk.Question(sessions.InReserve(), task, work) is not { HasValue: true } question)
+        // With Claude tasks off nothing is woken (CommentWaker sends nothing, Offer refuses), so nothing is asked.
+        if (claudeSessions is not { } sessions || manager?.State.ClaudeTasksInEffect != true
+            || ReserveAsk.Question(sessions.InReserve(), task, work) is not { HasValue: true } question)
             return true;
         var owner = Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive);
         var answer = owner is null
