@@ -406,6 +406,32 @@ public partial class FloatingBarTaskListTests
         Assert.Equal("5h 0% · resets 16:10 | week 7%", t.Bar.InboxUsageWords);
     });
 
+    // Task dc8d5422: the week figure is coloured by its own level, the same inks and weight as the five-hour one, and its
+    // countdown follows it in the line's faint ink. The five-hour figure is untouched by the week's level.
+    [Fact]
+    public void The_week_figure_takes_its_own_level_s_ink_and_weight() => StaThread.Run(() =>
+    {
+        var words = Maybe<Deskbar.Core.Tasks.UsageLine>.None;
+        using var t = Build(usageLine: () => words);
+        t.Tasks.AddNote("One", t.Gepha);
+        InboxLook(t);
+
+        void Show(string week, Deskbar.Core.Tasks.UsageLevel level, string rest)
+        {
+            words = new Deskbar.Core.Tasks.UsageLine("5h 20%", " · 4h33m", week, "tip", Deskbar.Core.Tasks.UsageLevel.Calm, level, rest);
+            t.Bar.RepaintUsage();
+        }
+
+        Show("week 7%", Deskbar.Core.Tasks.UsageLevel.Calm, "");
+        Assert.Equal(("week 7%", Deskbar.App.InboxLook.Ink3, FontWeights.Normal), t.Bar.InboxUsageWeekFigure);
+        Show("week 78%", Deskbar.Core.Tasks.UsageLevel.High, " · 2d4h");
+        Assert.Equal(("week 78%", Deskbar.App.InboxLook.UsageYellow, FontWeights.Bold), t.Bar.InboxUsageWeekFigure);
+        Show("week 91%", Deskbar.Core.Tasks.UsageLevel.Near, " · 1d6h");
+        Assert.Equal(("week 91%", Deskbar.App.InboxLook.UsageRed, FontWeights.Bold), t.Bar.InboxUsageWeekFigure);
+        Assert.Equal(("5h 20%", Deskbar.App.InboxLook.Ink3, FontWeights.Normal), t.Bar.InboxUsageFigure);
+        Assert.Equal("5h 20% · 4h33m | week 91% · 1d6h", t.Bar.InboxUsageWords);
+    });
+
     // The session cap on the usage line (task c7e0f4d4, option A of its mockup): "3/8" (once "sessions 3/8") between the five-hour words
     // and the week once the App hands in a count, even with no usage reading; minus and plus set the cap one apart through
     // SetSessionCap and the line shows the new number at once; minus is greyed at 1 and a click on it then sets nothing.

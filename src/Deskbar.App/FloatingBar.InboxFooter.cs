@@ -53,13 +53,21 @@ public partial class FloatingBar
     //
     // The five-hour figure ("5h 72%") is its own Run so it alone can be coloured: bold true yellow from 70% and bold red
     // from 85% (UsageLevel, task a80cf9fd, option A of its mockup). The yellow is NOT InboxLook.Amber, which means "needs
-    // you" on the task lines; this one means "the window is filling". The reset time and the week stay faint.
+    // you" on the task lines; this one means "the window is filling". The reset time stays faint.
+    //
+    // The week figure ("week 78%") is a Run of its own on the right for the same reason, coloured by the same rule from
+    // its own level (UsageLine.WeekLevel, task dc8d5422: "monitor and color weekly limits as we do with 5hour limits").
+    // Once coloured, the week says how long until it resets (" · 2d4h", UsageLine.WeekRest), faint like the five-hour
+    // countdown. The two figures are independent: a full week beside a quiet five-hour window is a calm "5h" and a red
+    // "week".
     StackPanel? inboxFooterStack;
     Grid? inboxUsage;
     TextBlock? inboxUsageLeft;
     TextBlock? inboxUsageRight;
     System.Windows.Documents.Run? inboxUsageFigure;
     System.Windows.Documents.Run? inboxUsageRest;
+    System.Windows.Documents.Run? inboxUsageWeekFigure;
+    System.Windows.Documents.Run? inboxUsageWeekRest;
 
     /// <summary>The usage line's words (UsageMeter.Line), or none while there is no reading; left null, no line.</summary>
     internal Func<CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine>>? UsageLine { get; init; }
@@ -240,7 +248,11 @@ public partial class FloatingBar
         inboxUsageRest = new System.Windows.Documents.Run();
         inboxUsageLeft = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink3, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         inboxUsageLeft.Inlines.AddRange(new[] { inboxUsageFigure, inboxUsageRest });
+        // The week: its figure and its countdown as two Runs, so the figure alone takes its level's ink.
+        inboxUsageWeekFigure = new System.Windows.Documents.Run();
+        inboxUsageWeekRest = new System.Windows.Documents.Run();
         inboxUsageRight = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink3, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        inboxUsageRight.Inlines.AddRange(new[] { inboxUsageWeekFigure, inboxUsageWeekRest });
         Grid.SetColumn(inboxUsageRight, 2);
         // The session cap's stepper (THE SESSION CAP ON THE USAGE LINE above), between the five-hour words and the week.
         inboxCapWords = new TextBlock { FontSize = Text(8), Foreground = InboxLook.Ink2, VerticalAlignment = VerticalAlignment.Center };
@@ -347,31 +359,41 @@ public partial class FloatingBar
 
     // The usage line as UsageLine says it now (see THE USAGE LINE above); collapsed while there is no reading. Its size
     // follows the bar's text size like the buttons' words.
-    // The figure takes its level's ink and weight; the rest of the line keeps the TextBlock's faint ink.
+    // Each figure (the five hours' and the week's) takes its own level's ink and weight; the rest of the line keeps the
+    // TextBlocks' faint ink.
     // The session cap's stepper shares the line (THE SESSION CAP ON THE USAGE LINE), so the line shows while either has
     // something to say; with a count and no reading, the usage words are emptied and only the stepper shows.
+    // The right TextBlock holds two Runs, so its own Text is never set: setting it would replace them with one plain Run.
     void PaintUsage(CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine> usage, CSharpFunctionalExtensions.Maybe<ClaudeSlots> slots)
     {
-        if (inboxUsage is null || inboxUsageLeft is null || inboxUsageRight is null || inboxUsageFigure is null || inboxUsageRest is null) return;
+        if (inboxUsage is null || inboxUsageLeft is null || inboxUsageRight is null || inboxUsageFigure is null || inboxUsageRest is null
+            || inboxUsageWeekFigure is null || inboxUsageWeekRest is null) return;
         inboxUsage.Visibility = usage.HasValue || slots.HasValue ? Visibility.Visible : Visibility.Collapsed;
         PaintSessionCap(slots);
         if (usage.HasNoValue)
         {
-            inboxUsageFigure.Text = inboxUsageRest.Text = inboxUsageRight.Text = "";
+            inboxUsageFigure.Text = inboxUsageRest.Text = inboxUsageWeekFigure.Text = inboxUsageWeekRest.Text = "";
             inboxUsage.ToolTip = null;
             return;
         }
         var line = usage.Value;
         inboxUsageLeft.FontSize = inboxUsageRight.FontSize = Text(8);
-        inboxUsageFigure.Text = line.Figure;
-        inboxUsageFigure.Foreground = UsageInk(line.Level);
-        inboxUsageFigure.FontWeight = line.Level == Deskbar.Core.Tasks.UsageLevel.Calm ? FontWeights.Normal : FontWeights.Bold;
+        PaintFigure(inboxUsageFigure, line.Figure, line.Level);
         inboxUsageRest.Text = line.Rest;
-        inboxUsageRight.Text = line.Right;
+        PaintFigure(inboxUsageWeekFigure, line.WeekFigure, line.WeekLevel);
+        inboxUsageWeekRest.Text = line.WeekRest;
         inboxUsage.ToolTip = line.Tip;
     }
 
-    // The five-hour figure's ink for its level (see THE USAGE LINE above).
+    // One figure's words in its level's ink, bold unless calm (THE USAGE LINE above).
+    static void PaintFigure(System.Windows.Documents.Run figure, string words, Deskbar.Core.Tasks.UsageLevel level)
+    {
+        figure.Text = words;
+        figure.Foreground = UsageInk(level);
+        figure.FontWeight = level == Deskbar.Core.Tasks.UsageLevel.Calm ? FontWeights.Normal : FontWeights.Bold;
+    }
+
+    // A figure's ink for its level (see THE USAGE LINE above).
     static Brush UsageInk(Deskbar.Core.Tasks.UsageLevel level) => level switch
     {
         Deskbar.Core.Tasks.UsageLevel.Near => InboxLook.UsageRed,
@@ -380,13 +402,18 @@ public partial class FloatingBar
     };
 
     /// <summary>For the tests: the five-hour figure's words, ink and weight as painted.</summary>
-    internal (string Words, Brush? Ink, FontWeight Weight) InboxUsageFigure =>
-        (inboxUsageFigure?.Text ?? "", inboxUsageFigure?.Foreground, inboxUsageFigure?.FontWeight ?? FontWeights.Normal);
+    internal (string Words, Brush? Ink, FontWeight Weight) InboxUsageFigure => Painted(inboxUsageFigure);
+
+    /// <summary>For the tests: the week figure's words, ink and weight as painted.</summary>
+    internal (string Words, Brush? Ink, FontWeight Weight) InboxUsageWeekFigure => Painted(inboxUsageWeekFigure);
+
+    static (string Words, Brush? Ink, FontWeight Weight) Painted(System.Windows.Documents.Run? figure) =>
+        (figure?.Text ?? "", figure?.Foreground, figure?.FontWeight ?? FontWeights.Normal);
 
     /// <summary>For the tests: the usage line's words as shown ("5h 44% · 4h33m | week 7%"), "" while it does not show.</summary>
     internal string InboxUsageWords =>
         inboxFooter is { Visibility: Visibility.Visible } && inboxUsage is { Visibility: Visibility.Visible }
-            ? $"{inboxUsageFigure?.Text}{inboxUsageRest?.Text} | {inboxUsageRight?.Text}"
+            ? $"{inboxUsageFigure?.Text}{inboxUsageRest?.Text} | {inboxUsageWeekFigure?.Text}{inboxUsageWeekRest?.Text}"
             : "";
 
     // The panel button's words, its quieter count, and its one-sentence tooltip (see the header).

@@ -268,10 +268,77 @@ public class UsageMeterTests
     public void A_window_past_its_reset_is_calm_however_full_it_was() =>
         Assert.Equal(UsageLevel.Calm, UsageMeter.Line(Read(fiveHour: 0.95), FiveHourReset.AddMinutes(1), Zone).Value.Level);
 
-    // The week never colours the line: a full week with a quiet five-hour window stays calm.
+    // THE WEEK'S COLOUR (task dc8d5422): each figure has its own level, so a full week beside a quiet five-hour window is
+    // a calm "5h" and a red "week", and the other way round.
     [Fact]
-    public void Only_the_five_hour_window_sets_the_level() =>
-        Assert.Equal(UsageLevel.Calm, UsageMeter.Line(Read(fiveHour: 0.10, week: 0.95), Now, Zone).Value.Level);
+    public void Each_window_sets_its_own_level()
+    {
+        var weekFull = UsageMeter.Line(Read(fiveHour: 0.10, week: 0.95), Now, Zone).Value;
+        var fiveFull = UsageMeter.Line(Read(fiveHour: 0.95, week: 0.10), Now, Zone).Value;
+
+        Assert.Equal((UsageLevel.Calm, UsageLevel.Near), (weekFull.Level, weekFull.WeekLevel));
+        Assert.Equal((UsageLevel.Near, UsageLevel.Calm), (fiveFull.Level, fiveFull.WeekLevel));
+    }
+
+    // The week by the five hours' rule: the percent shown, yellow from 70, red from 85.
+    [Theory]
+    [InlineData(0.0, UsageLevel.Calm)]
+    [InlineData(0.694, UsageLevel.Calm)]
+    [InlineData(0.696, UsageLevel.High)]
+    [InlineData(0.844, UsageLevel.High)]
+    [InlineData(0.85, UsageLevel.Near)]
+    [InlineData(1.0, UsageLevel.Near)]
+    public void The_week_figure_turns_yellow_from_seventy_and_red_from_eighty_five(double used, UsageLevel level) =>
+        Assert.Equal(level, UsageMeter.Line(Read(week: used), Now, Zone).Value.WeekLevel);
+
+    // Below 70% the week is the bare figure, as before: no countdown spends the bar's width.
+    [Fact]
+    public void A_calm_week_has_no_countdown()
+    {
+        var line = UsageMeter.Line(Read(week: 0.69), Now, Zone).Value;
+
+        Assert.Equal(("week 69%", ""), (line.WeekFigure, line.WeekRest));
+        Assert.Equal("week 69%", line.Right);
+    }
+
+    // Coloured, the week says how long until it resets. Now is 07:37 UTC on 29 Nov and the week resets at 23:00 UTC on
+    // 4 Dec, 5d15h23m away; the hours round up, like the five-hour countdown's minutes.
+    [Fact]
+    public void A_coloured_week_says_how_long_until_it_resets()
+    {
+        var line = UsageMeter.Line(Read(week: 0.78), Now, Zone).Value;
+
+        Assert.Equal(("week 78%", " · 5d16h"), (line.WeekFigure, line.WeekRest));
+        Assert.Equal("week 78% · 5d16h", line.Right);
+    }
+
+    // From a day out it is days and hours; under a day it is the five-hour countdown's hours and minutes.
+    [Theory]
+    [InlineData(24 * 60 + 10, "1d1h")]
+    [InlineData(24 * 60, "1d0h")]
+    [InlineData(6 * 60 + 12, "6h12m")]
+    [InlineData(33, "33m")]
+    public void The_week_countdown_is_days_and_hours_then_hours_and_minutes(int minutesLeft, string left) =>
+        Assert.Equal($" · {left}", UsageMeter.Line(Read(week: 0.90), WeekReset.AddMinutes(-minutesLeft), Zone).Value.WeekRest);
+
+    // A refused week is red and says how long the limit holds (it said only "· limit" before).
+    [Fact]
+    public void A_refused_week_is_red_and_says_how_long_the_limit_holds()
+    {
+        var reading = new UsageReading(new UsageWindow(0.30, FiveHourReset, "allowed", Now), new UsageWindow(1, WeekReset, "rejected", Now));
+        var line = UsageMeter.Line(reading, Now, Zone).Value;
+
+        Assert.Equal(("week 100% · limit for 5d16h", UsageLevel.Near), (line.Right, line.WeekLevel));
+    }
+
+    // Past its reset the week shows 0%, calm, with no countdown, whatever it read before.
+    [Fact]
+    public void A_week_past_its_reset_is_calm_with_no_countdown()
+    {
+        var line = UsageMeter.Line(Read(week: 0.95), WeekReset.AddMinutes(1), Zone).Value;
+
+        Assert.Equal(("week 0%", UsageLevel.Calm), (line.Right, line.WeekLevel));
+    }
 
     [Fact]
     public void No_reading_means_no_line() =>
