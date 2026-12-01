@@ -855,6 +855,54 @@ public sealed partial class ClaudeSessions : IDisposable
     /// <summary>The status line a resume the cap holds puts on its task (NoteQueuedResumes), before the reason.</summary>
     internal const string ResumeQueuedLine = "Waits to resume: ";
 
+    /// <summary>
+    /// The status line a task carries while its big, cold session is compacted before a click or a message resumes it
+    /// (CompactBeforeWake, task a19a4516). Taken back once the compaction ends.
+    /// </summary>
+    internal const string CompactingLine = "Compacting the conversation before resuming";
+
+    // THE TASK LINE SAYS "COMPACTING" WHILE IT RUNS (task a19a4516; Petre picked "status line only", no Shift+click skip).
+    // A click on a big, cold session compacts it first (task 9368d342), and that takes 20 to 60 seconds in which the click
+    // shows nothing: the thread's announcement is seen only with the task's page open. So CompactBeforeWake puts
+    // CompactingLine on the task for the compaction and gives the line it had back afterwards, unless something wrote
+    // another one meanwhile. A "Waits to resume" line is not given back: the wake took the session out of the queue, so
+    // NoteQueuedResumes would only take it back again on the next poll. Keyed by task, holding the line it had before.
+    // In memory only: a CompactingLine no compaction here stands behind (Deskbar closed during one) is taken back on the
+    // next poll (ClearStaleCompactingLines).
+    ImmutableDictionary<Guid, string> compactingLines = ImmutableDictionary<Guid, string>.Empty;
+
+    // Puts CompactingLine on the task, keeping the line it had (on `scheduler`). A second compaction of the same task
+    // while one runs keeps the first one's saved line, not CompactingLine itself.
+    void ShowCompacting(Guid taskId) =>
+        Current(taskId).Execute(task =>
+        {
+            if (!compactingLines.ContainsKey(taskId))
+                compactingLines = compactingLines.SetItem(taskId,
+                    task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal) ? "" : task.StatusLine);
+            tasks.SetStatusLine(taskId, CompactingLine)
+                .TapError(e => trace?.Invoke($"claude sessions: no compacting line on {taskId}: {e}"));
+        });
+
+    // The compaction ended (done, failed or dropped): the task gets its old line back, if it still shows CompactingLine.
+    void EndCompacting(Guid taskId)
+    {
+        if (!compactingLines.TryGetValue(taskId, out var before)) return;
+        compactingLines = compactingLines.Remove(taskId);
+        Current(taskId)
+            .Where(task => task.IsOpen && task.StatusLine == CompactingLine)
+            .Execute(task => tasks.SetStatusLine(task.Id, before)
+                .TapError(e => trace?.Invoke($"claude sessions: compacting line not taken back on {task.Id}: {e}")));
+    }
+
+    // Every poll: a CompactingLine with no compaction behind it was left by a Deskbar that closed during one. Open tasks
+    // only, as in NoteQueuedResumes (task f9b7a6cc). The line it had before is lost with that process, so it goes empty.
+    void ClearStaleCompactingLines() =>
+        tasks.Board.Tasks
+            .Where(task => task.IsOpen && task.StatusLine == CompactingLine && !compactingLines.ContainsKey(task.Id))
+            .ToList()
+            .ForEach(task => tasks.SetStatusLine(task.Id, "")
+                .TapError(e => trace?.Invoke($"claude sessions: stale compacting line not cleared on {task.Id}: {e}")));
+
     // A RESUME THE CAP HOLDS SAYS SO (task 777a8519). After the 23:10 reset on 2026-11-28 a session waited an hour behind
     // the cap with nothing on its task to say why: Deskbar takes its "Stopped on the usage limit until ..." line back at the
     // reset (ClearLimitLines), so the task only looked asleep, and Petre asked "why sleeping?". Now every poll, while the
@@ -1503,7 +1551,11 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         // Said BEFORE it runs, so the minute with no reply is explained while it passes (the task's ask, 2026-11-29).
         Say(taskId, announce(prompt));
+        // And on the task's line for as long as it runs (task a19a4516): the thread is seen only with the page open, the
+        // line wherever the task shows. Taken back however the compaction ends, on `scheduler` (OffThread observes there).
+        ShowCompacting(taskId);
         return OffThread(() => RunCompaction(session, at, prompt, new WakeEntry(at, session.Id, Maybe.From(taskId), reason)))
+            .Finally(() => EndCompacting(taskId))
             .SelectMany(compaction =>
             {
                 trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");
@@ -1748,6 +1800,8 @@ public sealed partial class ClaudeSessions : IDisposable
         // NoteLimits, which takes back a "Stopped on the usage limit" line at the reset, so the poll that clears that line
         // writes this one at once instead of one poll later.
         NoteQueuedResumes();
+        // Task a19a4516: a "Compacting" line no compaction stands behind, left by a Deskbar that closed during one.
+        ClearStaleCompactingLines();
         // Task e948b383: sessions that stopped on a wrap_up note are told to carry on, and the signs read for the next poll.
         WakeNoteStops(keeperView, now, resuming);
         // Task 543e147b: inside the usage reserve, running turns of Deskbar's own work are stopped too, and told to carry
