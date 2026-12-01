@@ -1019,7 +1019,7 @@ public sealed record TaskSessionCommands(
 
     /// <summary>
     /// The usage watch's hold (section 3 of the same design; Core's UsageHold, ClaudeSessions.HoldReason in the app): its
-    /// reason while fast burn, reload storm or early limit holds Deskbar's own work, none otherwise. Read when `usage-hold`
+    /// reason while reload storm or early limit holds Deskbar's own work, none otherwise. Read when `usage-hold`
     /// arrives. An init property for the same reason as Transcript; the default holds nothing.
     /// </summary>
     public Func<Maybe<string>> UsageHoldReason { get; init; } = () => Maybe<string>.None;

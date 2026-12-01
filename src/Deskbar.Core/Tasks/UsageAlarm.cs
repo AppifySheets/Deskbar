@@ -81,9 +81,20 @@ public static class UsageAlarm
     /// <summary>An empty wake still cost at least this many points (the design's "1 point or more each").</summary>
     public const double EmptyWakePoints = 1;
 
-    /// <summary>The signals the hold (section 3, built after pacing step 3) holds Deskbar's automatic roads on.</summary>
+    /// <summary>
+    /// The signals the hold (section 3, built after pacing step 3) holds Deskbar's automatic roads on: the two that say
+    /// something is wrong, not merely busy. Reload storm is waste (cold contexts written again), early limit means the
+    /// window is nearly gone long before its reset.
+    /// </summary>
+    // Fast burn is NOT here (Deskbar task 37051396, Petre, 2026-12-01: "i don't see a good reason to hold a task simply
+    // because of the burn", "this would still consume the limit after 13:55"). A fast burn is usually a lot of real work,
+    // and holding it only moves the same work half an hour later: the held start spends the same points once the hold
+    // lets go. The pace already answers spending, from the points left (UsagePace), and the investigator still gets every
+    // fast-burn trip, so a burn that is a bug is still looked at; it just no longer stops Deskbar's own starts on its own.
+    // Measured that day: after an account switch the hold sat at 13:55 while the pace alone allowed one session with three
+    // running, so the hold changed nothing a start could see.
     public static readonly IReadOnlySet<UsageSignal> HoldSignals =
-        ImmutableHashSet.Create(UsageSignal.FastBurn, UsageSignal.ReloadStorm, UsageSignal.EarlyLimit);
+        ImmutableHashSet.Create(UsageSignal.ReloadStorm, UsageSignal.EarlyLimit);
 
     /// <summary>The design's first guesses (section 2's table).</summary>
     public static readonly IReadOnlyDictionary<UsageSignal, double> Defaults = new Dictionary<UsageSignal, double>

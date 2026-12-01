@@ -504,9 +504,9 @@ public static class ControlUsage
                 + "      spent-elsewhere (points between two readings this computer does not explain, 10)"),
             new("usage-alarm", "test <signal>",
                 "trip a signal by hand, as the live check of the alarm: the usage investigator gets it as a real trip,\n"
-                + "      its cooldown and day's cap included, and fast-burn, reload-storm and early-limit hold as a real trip does"),
+                + "      its cooldown and day's cap included, and reload-storm and early-limit hold as a real trip does"),
             new("usage-hold", "",
-                "whether the usage alarm holds Deskbar's own work and why: fast-burn, reload-storm or early-limit\n"
+                "whether the usage alarm holds Deskbar's own work and why: reload-storm or early-limit\n"
                 + "      tripping sets the usage pace to 0 for every start and resume but yours, until 30 minutes after none is\n"
                 + "      tripped any more. Nothing that runs is stopped"),
             new("usage-hold", "off",

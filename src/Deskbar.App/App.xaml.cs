@@ -2677,7 +2677,7 @@ public partial class App : Application
         // the cooldown and the day's cap and says what it decided. ObserveOn posts the hand-off to the dispatcher, so the
         // investigator never starts a session from inside the reckoning's own callback. Both live as long as the app.
         claudeSessions.WakeEntries = () => wakes!.Entries;
-        // The hold (section 3): while fast burn, reload storm or early limit holds, the pace is 0 for Deskbar's own work
+        // The hold (section 3): while reload storm or early limit holds, the pace is 0 for Deskbar's own work
         // and its reason is the pace's "why", on the bar's tooltip and in `deskbar.cmd usage`.
         claudeSessions.PaceHold = claudeSessions.HoldReason;
         claudeSessions.AlarmTrips
