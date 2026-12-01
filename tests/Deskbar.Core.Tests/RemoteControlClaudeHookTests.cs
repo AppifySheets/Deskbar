@@ -1754,6 +1754,84 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
+    // --- a new process retires the session's old waiter (task 36c683c2) -----------------------------------------------
+    //
+    // Claude Code restarted every background session at once on 2026-12-01 (02:36 local), and each session's waiter from
+    // its last turn lived on as an orphan that Deskbar still counted as alive: the manager's claimed the next wake and the
+    // user's page messages after it went into an inbox nothing read. The SessionStart of a new process now retires it.
+
+    // A waiter registered by a Stop for `session`, then a SessionStart of `source` (null: the field left out) for
+    // `started` (the same session unless said), against one control and one inbox; true when the waiter survives.
+    // `starter` is the client's arguments before --from: an attended VS Code session unless said.
+    bool WaiterSurvives(string? source, string[]? starter = null, string session = "s1", string? started = null)
+    {
+        try
+        {
+            var inbox = new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow);
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: inbox);
+            control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", session, null)]);
+            Assert.False(inbox.Lapsed(session));
+            var reply = control.Execute(["claude-hook", .. starter ?? ["--entry", "claude-vscode", "--attended", "1"], "--from", Repo,
+                "--json", HookOf("SessionStart", started ?? session, source)]);
+            Assert.Equal(ControlReply.Ok, reply.ExitCode);
+            return !inbox.Lapsed(session);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A new process: a resume from a terminal, a startup, or a SessionStart that names no source. Each leaves the old
+    // waiter an orphan, so it is retired.
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("startup")]
+    [InlineData(null)]
+    public void A_new_process_retires_the_sessions_old_waiter(string? source) =>
+        Assert.False(WaiterSurvives(source));
+
+    // The incident's own case: Claude Code restarting a BACKGROUND session, whose hooks run with ATTENDED=0 and the
+    // session's own job folder (named after the id's first 8 characters), so it is not headless and its waiter goes.
+    [Fact]
+    public void Claude_Code_restarting_a_background_session_retires_its_old_waiter() =>
+        Assert.False(WaiterSurvives("resume", ["--entry", "cli", "--attended", "0", "--job", @"C:\jobs\884c127f"],
+            session: "884c127f-0000-4000-8000-000000000001"));
+
+    // A compaction and a /clear happen inside the process whose waiter is still the live one, and a fork starts under a
+    // new id; an unknown source is not assumed to be a new process. The waiter stays for each.
+    [Theory]
+    [InlineData("compact")]
+    [InlineData("clear")]
+    [InlineData("fork")]
+    [InlineData("something-new")]
+    public void An_in_process_or_unknown_start_keeps_the_live_waiter(string source) =>
+        Assert.True(WaiterSurvives(source));
+
+    // A headless resume (`claude -p --resume`, Deskbar's cold compaction among them) never takes the waiter away.
+    [Fact]
+    public void A_headless_resume_keeps_the_waiter() =>
+        Assert.True(WaiterSurvives("resume", ["--entry", "sdk-cli", "--attended", "0"]));
+
+    // Another session's start leaves this session's waiter alone.
+    [Fact]
+    public void Another_sessions_start_keeps_the_waiter() =>
+        Assert.True(WaiterSurvives("resume", started: "s2"));
+
+    // The orphan's claim signature is the gen file: retiring removes it, and the waiter script exits once it is gone.
+    [Fact]
+    public void Retiring_on_a_new_process_removes_the_gen_file_the_orphan_watches()
+    {
+        try
+        {
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow));
+            control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null)]);
+            Assert.True(File.Exists(Path.Combine(InboxFolder, "s1.gen")));
+
+            control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", "s1", "resume")]);
+
+            Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.gen")));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // --- claude-mail: a comment reaches a working session at its next step (task 7bd78518) ----------------------------
     //
     // The mail script claims the session's mid-turn file by moving it into a folder of its own (ClaudeSkill.MailScript)

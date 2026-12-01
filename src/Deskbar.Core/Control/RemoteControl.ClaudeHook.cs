@@ -63,10 +63,39 @@ public sealed partial class RemoteControl
     ControlReply ClaudeHook(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
             .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
+            // Before the keep-warm split: a new process orphans the old waiter whatever started it (OrphanedWaiterRetired).
+            .Tap(found => OrphanedWaiterRetired(found.hook))
             // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
             // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
             // ended, a question settled, a nudge, a delivery, a blink).
             .Match(found => KeptWarm(found.hook, found.request.From) ? Quiet : Heard(found.request, found.hook), ControlReply.Fail);
+
+    // A NEW CLAUDE PROCESS FOR A SESSION ORPHANS ITS COMMENT WAITER (task 36c683c2). The waiter a turn's Stop starts
+    // (claude-wait-hook.cmd) outlives the process that started it, and its generation stays in the gen file, so Deskbar
+    // keeps counting it as alive (CommentInbox.Lapsed false) and sends the session's next message into the inbox, where
+    // the orphan claims it and prints it to nobody (it is left behind as <id>.md.<its generation>). Deskbar's own resumes
+    // retire the waiter first (ManagerActions.ResumeRetiringWaiter, ClaudeSessions.WakeNow), but a process Deskbar did not
+    // start was not covered. Measured on 2026-12-01: at 02:36 local Claude Code restarted every background session itself
+    // (a burst of SessionStart hooks within two minutes, 2.1.332 before and 2.1.333 after), the manager among them. The
+    // manager's 02:04 waiter claimed the 02:52 wake and the session never saw it, and the user's two page messages of
+    // 08:52 sat in the inbox until a typed message's turn ended; nine task sessions restarted in the same burst lost
+    // their keep-warm rounds the same way.
+    //
+    // So a SessionStart that means a new process (startup, resume, or none named) retires the session's waiter:
+    // the orphan sees its gen file gone and exits within one poll, and the session counts as having no waiter until its
+    // next turn's Stop registers one. A message in that gap takes the lapsed waiter's road (CommentWake.PlanFor): an idle
+    // background session is stopped and resumed with it, and any other keeps it in the inbox for its next turn, where no
+    // orphan can take it first. A compact or a /clear happens INSIDE the running process, whose waiter is still the live
+    // one, so those leave it alone; so does a fork, which starts under a new id, and any source a later Claude Code adds,
+    // since only the sources named here are known to mean a new process (review of the branch). A headless run (`claude -p --resume`, Deskbar's own compaction among them) gets
+    // no waiter of its own (ClaudeWait) and is left out too, so it never takes the live process's waiter away; a
+    // subagent never starts a session.
+    void OrphanedWaiterRetired(ClaudeHookEvent hook)
+    {
+        if (inbox is { } box && hook.Event == "SessionStart" && !hook.Headless && !hook.FromSubagent
+            && hook.Source.Map(source => source is "startup" or "resume").GetValueOrDefault(true))
+            box.Retire(hook.SessionId);
+    }
 
     // Every hook that is not a keep-warm round's, as before keep-warm existed.
     ControlReply Heard(ClaudeHookRequest request, ClaudeHookEvent hook) =>
