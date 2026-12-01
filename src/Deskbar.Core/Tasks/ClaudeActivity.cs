@@ -29,6 +29,9 @@ namespace Deskbar.Core.Tasks;
 //     read the task as stuck. The next prompt (a comment, a wake, the watch's own notice) is later than that Stop, so the
 //     session counts as working again from it. A session the hooks have not been heard from falls back to the list.
 //     The hold below still applies, so the mark turns idle about 30 seconds after the Stop, not on the poll it lands in.
+//     The cap's KNOWN UNDERCOUNT (ClaudeRunning's header) comes with it: a Stop hook of the user's own or a plugin's that
+//     blocks the stop, or a prompt whose hook call Deskbar never received, shows a running turn as idle until the next
+//     Stop or prompt.
 //   * HELD: a session shown working stays working until HoldPolls lists IN A ROW find it not raw-working, so a line does
 //     not jump between the panel's two parts on one quiet poll (a list is read every 15 seconds, ClaudeSessions.Poll, so
 //     the hold is about 30 seconds).
