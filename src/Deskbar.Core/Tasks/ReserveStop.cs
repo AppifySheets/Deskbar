@@ -143,8 +143,55 @@ public static class ReserveStop
     /// </summary>
     public const string LegacyHeldLine = "Held by you: start it again to carry on";
 
-    /// <summary>Whether a status line is Petre's hold (HeldLine, or its words before task 80d999cf).</summary>
-    public static bool IsHeld(string statusLine) => statusLine is HeldLine or LegacyHeldLine;
+    // TWO KINDS OF HOLD, AND SINCE WHEN (task baf83d68, Petre's pick "a" on 2026-12-01, after "i think holds that are
+    // because of the limits should be lifted as soon as the limits are back"). On 2026-11-30 at 19:20 UTC the manager held
+    // "make it better" on his word, and the task then sat under "Held by you" for about ten hours until he asked "why is it
+    // on hold?": nothing on it said since when, or whether the limits were the reason, and Deskbar could not tell "the
+    // limits" from "I do not want this running". So a hold now says which it is when it is placed:
+    //   * A plain hold (HeldSinceLine, `task hold <id>`, Hold on the line's menu) stays until he lifts it, as before, and
+    //     its line names the moment it was placed ("Held by you since Mon 19:20: ...").
+    //   * A hold until the limits are back (LimitsHeldLine, `task hold <id> --until-limits`, "Hold until the limits are
+    //     back" on the menu) is the reserve stop placed by hand: StoppedForLimits counts it with Line, so the poll tells
+    //     the session to carry on (CarryOn) once usage is out of the reserve and the pace gives Deskbar's own work a slot,
+    //     and the keeper, the stalled rules and keep-warm treat it as they treat a reserve stop.
+
+    /// <summary>The start of a plain hold's line placed since 2026-12-01, before the moment it was placed (HeldSinceLine).</summary>
+    public const string HeldSince = "Held by you since ";
+
+    // What every plain hold's line ends with: the two ways back (HeldLine's own words after "Held by you").
+    const string HeldTail = ": Start anyway or a comment carries on";
+
+    /// <summary>A plain hold's line, naming when it was placed ("Mon 19:20", local, as the reserve stop's reset is said).</summary>
+    public static string HeldSinceLine(string placedAt) => HeldSince + placedAt + HeldTail;
+
+    /// <summary>
+    /// Whether a status line is Petre's plain hold: HeldSinceLine, or HeldLine and LegacyHeldLine on a task held before
+    /// they were replaced (both stored in tasks.json, so both still mean held). Not LimitsHeldLine, which is a reserve stop.
+    /// </summary>
+    public static bool IsHeld(string statusLine) =>
+        statusLine is HeldLine or LegacyHeldLine
+        || statusLine.StartsWith(HeldSince, StringComparison.Ordinal) && statusLine.EndsWith(HeldTail, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The start of the line of a hold placed until the usage limits are back (see TWO KINDS OF HOLD above), followed by
+    /// " (since Mon 19:20)". A record in tasks.json like Line, so it must not change between releases.
+    /// </summary>
+    public const string LimitsHeldLine = "Held by you until the usage limits are back";
+
+    /// <summary>
+    /// Whether a status line says the session is stopped until the limits allow it again: stopped at the reserve (Line),
+    /// or held by hand until the limits are back (LimitsHeldLine). Both are carried on alike once they do.
+    /// </summary>
+    public static bool StoppedForLimits(string statusLine) =>
+        statusLine.StartsWith(Line, StringComparison.Ordinal) || statusLine.StartsWith(LimitsHeldLine, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Why a hold until the limits are back is refused while nothing limits: it would be carried on at the next poll, a
+    /// few seconds later, so it would hold nothing. A plain hold is the one to use then.
+    /// </summary>
+    public const string LimitsHoldRefusal =
+        "Usage is not at its limits now (outside the reserve, and the pace gives Deskbar's own work a slot), so a hold until "
+        + "the limits are back would lift at once. Hold it with a plain `task hold` instead, which stays until you lift it.";
 
     /// <summary>
     /// Why a start nobody clicked for (the pipe's plain `task start`, a recurring run, a subtask's session) does not go on a
@@ -160,6 +207,12 @@ public static class ReserveStop
         "Deskbar stopped your turn when the usage window reached the reserve kept for the user. The reserve is over now, so "
         + "carry on with your task from where you stopped. Background jobs you had started (a Monitor, a build) ended with the "
         + "stop: start again any you still need.";
+
+    /// <summary>What a session held until the limits are back (LimitsHeldLine) is told once they are.</summary>
+    public const string LimitsCarryOnMessage =
+        "The user held your task until the usage limits were back, and Deskbar stopped your turn for it. The limits are back "
+        + "now, so carry on with your task from where you stopped. Background jobs you had started (a Monitor, a build) ended "
+        + "with the stop: start again any you still need.";
 
     /// <summary>
     /// The wakes that are Petre's own work, which the reserve is kept for: a session last woken by one of these inside the
@@ -218,7 +271,8 @@ public static class ReserveStop
 
     static Maybe<ReserveStep> Step(bool inReserve, bool mayResume, DateTimeOffset ownSince, ReserveCandidate c)
     {
-        var stopped = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
+        // Stopped at the reserve, or held by hand until the limits are back (TWO KINDS OF HOLD): carried on alike.
+        var stopped = StoppedForLimits(c.StatusLine);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
         // Held by Petre's own hand (HeldLine): never carried on below, only cleared once the session works again.
         var held = IsHeld(c.StatusLine);

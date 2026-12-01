@@ -161,6 +161,11 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, Result>? startAnyway;
     readonly Func<TaskItem, bool> holds;
     readonly Func<TaskItem, Result>? hold;
+    // "Hold until the limits are back" beside Hold (task baf83d68, Petre's pick "a" on 2026-12-01): whether it applies
+    // (ClaudeSessions.CanHold with untilLimits) and the act (ClaudeTaskActions.Hold with untilLimits, the twin of `task
+    // hold <id> --until-limits`). None (the tests): no item.
+    readonly Func<TaskItem, bool> holdsUntilLimits;
+    readonly Func<TaskItem, Result>? holdUntilLimits;
     // A session line's Compact and Clear (task 3cd6deba): the App's ClaudeTaskActions.CompactSession and ClearSession,
     // given the task and the session's id. None (the tests): no Compact or Clear buttons.
     readonly Func<TaskItem, string, Result>? compactSession;
@@ -348,9 +353,12 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
         Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
         Func<TaskItem, bool>? starting = null,
-        Func<Guid, OwnWork, bool>? goPastReserve = null)
+        Func<Guid, OwnWork, bool>? goPastReserve = null,
+        Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null)
     {
         this.goPastReserve = goPastReserve ?? ((_, _) => true);
+        this.holdUntilLimits = holdUntilLimits;
+        this.holdsUntilLimits = holdUntilLimits is null ? _ => false : holdsUntilLimits ?? (_ => false);
         this.takingMessage = takingMessage ?? (_ => false);
         this.starting = starting ?? (_ => false);
         this.startAnyway = startAnyway;
@@ -519,6 +527,8 @@ public sealed partial class TasksBoard : IDisposable
                 .ToResult($"No task with id {id}").Bind(startAnyway), id),
             Hold = hold is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(hold), id),
+            HoldUntilLimits = holdUntilLimits is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(holdUntilLimits), id),
             ShowInbox = ShowInbox,
             OpenPage = OpenPage,
             Select = Select,
@@ -2089,6 +2099,7 @@ public sealed partial class TasksBoard : IDisposable
         // memory, no disk, so every open line can ask.
         StartsAnyway = task.Status != TaskStatus.Closed && startsAnyway(task),
         Holds = task.Status != TaskStatus.Closed && holds(task),
+        HoldsUntilLimits = task.Status != TaskStatus.Closed && holdsUntilLimits(task),
         // Subtasks (Petre's pick A): the parent's title in front of a subtask's, and a parent's open subtasks' count.
         ParentTitle = tasks.Board.ParentOf(task).Map(p => (string?)FloatingBar.FirstLine(p.Title)).GetValueOrDefault(),
         // ...and the parent's id, for the subtask's way back to it (task 54b39c4c: "Subtask of" in the thread, "Open
@@ -2546,6 +2557,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public bool Holds { get; init; }
 
     /// <summary>
+    /// Whether the line's menu offers "Hold until the limits are back" (task baf83d68): as Holds, while something limits
+    /// Deskbar's own work and the task is not already held that way (ClaudeSessions.CanHold with untilLimits in the app).
+    /// </summary>
+    public bool HoldsUntilLimits { get; init; }
+
+    /// <summary>
     /// How many of the task's live sessions Claude is working in right now (tasks panel plan, Task 8): the first that many
     /// live squares on the line wear a halo. From the board's `workingOf`, 0 with none or before the first agents list.
     /// </summary>
@@ -2989,6 +3006,12 @@ internal sealed partial record TasksWindowActions(
     /// "Hold" on a line's menu (task baf83d68): ClaudeTaskActions.Hold, the twin of `task hold <id>`. None, no item.
     /// </summary>
     public Action<Guid>? Hold { get; init; }
+
+    /// <summary>
+    /// "Hold until the limits are back" on a line's menu (task baf83d68): ClaudeTaskActions.Hold with untilLimits, the twin
+    /// of `task hold <id> --until-limits`. None, no item.
+    /// </summary>
+    public Action<Guid>? HoldUntilLimits { get; init; }
 
     /// <summary>
     /// "Reevaluate", the icon after a Claude task's Claude icon (task 3dd07539): TaskService.Reevaluate, which asks the task's

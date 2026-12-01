@@ -76,6 +76,7 @@ public partial class TasksWindow
     // The line menu's Start anyway and Hold (task baf83d68; ClaudeTaskActions.StartAnyway and .Hold).
     internal const string StartAnywayText = "Start anyway";
     internal const string HoldText = "Hold";
+    internal const string HoldUntilLimitsText = "Hold until the limits are back";
 
     internal const string StopClaudeTip =
         "Stop Claude: end the turn it is working on, as Esc does in a terminal. The session stays, idle, and your next comment picks it up";

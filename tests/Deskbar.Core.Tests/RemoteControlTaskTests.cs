@@ -1196,7 +1196,7 @@ public class RemoteControlTaskTests
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
              "go <id>", "open <id>",
              // Task 5016d533: "Copy link"'s twin.
-             "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway [--folder <path>]", "hold <id>", "open-session <id> <session>",
+             "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway [--folder <path>]", "hold <id>", "hold <id> --until-limits", "open-session <id> <session>",
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
              "compact-session <id> <session>", "clear-session <id> <session>",
              // The manager session: the bar's Manager button's twin.
@@ -1276,7 +1276,7 @@ public class RemoteControlTaskTests
             // `task start <id> --anyway` and `task hold <id>` (task baf83d68): each records its call.
             // The App's answer is the sentence saying what went, which the reply carries as `outcome`.
             StartAnyway = (t, folder) => Done($"start-anyway:{t.Title}{folder.Match(f => ":" + f, () => "")}").Map(() => "Asked to carry on, 3 ahead."),
-            Hold = t => Done($"hold:{t.Title}"),
+            Hold = (t, untilLimits) => Done(untilLimits ? $"hold-until-limits:{t.Title}" : $"hold:{t.Title}"),
         };
 
         // What the fake's StopTurn refuses with, as ClaudeTaskActions.StopTurn does when nothing is working; null, it stops.
@@ -1390,13 +1390,16 @@ public class RemoteControlTaskTests
         Assert.Equal("Asked to carry on, 3 ahead.", reply.GetProperty("outcome").GetString());
         Assert.Equal("Fix the bar", reply.GetProperty("title").GetString());
         Ok(RunWith(manager, commands, "task", "hold", prefix));
-        Assert.Equal(["start-anyway:Fix the bar", "hold:Fix the bar"], commands.Calls);
+        // The hold until the usage limits are back (Petre's pick "a" on 2026-12-01) reaches the same command, saying so.
+        Ok(RunWith(manager, commands, "task", "hold", prefix, "--until-limits"));
+        Assert.Equal(["start-anyway:Fix the bar", "hold:Fix the bar", "hold-until-limits:Fix the bar"], commands.Calls);
 
         // Past the still-working refusal, as `close --stop-claude` closes: its session has not ended.
         Assert.True(tasks.Close(id, stoppingClaude: true).IsSuccess);
         Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "start", prefix, "--anyway").ExitCode);
         Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "hold", prefix).ExitCode);
-        Assert.Equal(2, commands.Calls.Count);
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "hold", prefix, "--until-limits").ExitCode);
+        Assert.Equal(3, commands.Calls.Count);
 
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "hold", prefix).ExitCode);
     }

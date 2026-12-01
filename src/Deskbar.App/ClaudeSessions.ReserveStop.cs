@@ -142,16 +142,25 @@ public sealed partial class ClaudeSessions
                 break;
             case ReserveStep.CarryOn carryOn:
                 carriedOn = carriedOn.SetItem(carryOn.SessionId, now);
-                trace?.Invoke($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) was stopped at the usage reserve, which is over; told to carry on (paced)");
-                Say(carryOn.TaskId, "The usage reserve is over, so it is told to carry on as soon as the pace has a slot for it.");
+                // Held by Petre until the limits are back (LimitsHeldLine, task baf83d68), or stopped at the reserve by
+                // Deskbar: the same carry-on, worded for which it was. Read before the line below replaces it.
+                var byHand = tasks.Board.Tasks.Any(task => task.Id == carryOn.TaskId
+                    && task.StatusLine.StartsWith(ReserveStop.LimitsHeldLine, StringComparison.Ordinal));
+                trace?.Invoke($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) was "
+                    + (byHand ? "held by the user until the usage limits were back, which they are" : "stopped at the usage reserve, which is over")
+                    + "; told to carry on (paced)");
+                Say(carryOn.TaskId, byHand
+                    ? "The usage limits are back, so the hold lifts and the session is told to carry on as soon as the pace has a slot for it."
+                    : "The usage reserve is over, so it is told to carry on as soon as the pace has a slot for it.");
                 tasks.SetStatusLine(carryOn.TaskId, ReserveStop.CarryOnLine)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {carryOn.TaskId}: {e}"));
-                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId, ReserveStop.CarryOnMessage) { Reason = WakeReason.ReserveResume });
+                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId, byHand ? ReserveStop.LimitsCarryOnMessage : ReserveStop.CarryOnMessage)
+                    { Reason = WakeReason.ReserveResume });
                 break;
             case ReserveStep.ClearLine clear:
                 carriedOn = carriedOn.Remove(clear.SessionId);
                 tasks.Board.Tasks.TryFirst(task => task.Id == clear.TaskId)
-                    .Where(task => task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
+                    .Where(task => ReserveStop.StoppedForLimits(task.StatusLine)
                         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
                         || ReserveStop.IsHeld(task.StatusLine))
                     .Tap(task => tasks.SetStatusLine(task.Id, "")
@@ -249,7 +258,7 @@ public sealed partial class ClaudeSessions
     // busy machine (BusyPause's lines, task c454d19a): the keeper leaves its session alone, the stalled rules leave the task
     // with Claude, and keep-warm keeps its cache warm, so the carry-on finds it warm however long the spell lasts.
     static bool ReserveMarked(TaskItem task) =>
-        task.StatusLine.StartsWith(ReserveStop.Line, StringComparison.Ordinal)
+        ReserveStop.StoppedForLimits(task.StatusLine)
         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
         || ReserveStop.IsHeld(task.StatusLine)
         || BusyPause.Marked(task.StatusLine);

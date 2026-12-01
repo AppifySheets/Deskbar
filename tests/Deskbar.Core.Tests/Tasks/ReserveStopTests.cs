@@ -86,6 +86,48 @@ public sealed class ReserveStopTests
     public void A_session_already_in_hand_is_skipped() =>
         Assert.Empty(Plan(Candidate(), busy: ImmutableHashSet.Create("s1")));
 
+    // TWO KINDS OF HOLD (task baf83d68, Petre's pick "a" on 2026-12-01): a hold until the limits are back is carried on
+    // exactly as a stop at the reserve is, once usage is out of the reserve and the pace has a slot.
+    const string LimitsHeld = ReserveStop.LimitsHeldLine + " (since 19:20)";
+
+    [Fact]
+    public void A_hold_until_the_limits_are_back_is_carried_on_once_they_are() =>
+        Assert.Equal([new ReserveStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: false, line: LimitsHeld), inReserve: false, mayResume: true));
+
+    [Fact]
+    public void A_hold_until_the_limits_are_back_waits_while_they_still_limit()
+    {
+        Assert.Empty(Plan(Candidate(inTurn: false, line: LimitsHeld)));
+        Assert.Empty(Plan(Candidate(inTurn: false, line: LimitsHeld), inReserve: false, mayResume: false));
+    }
+
+    [Fact]
+    public void A_hold_until_the_limits_are_back_has_its_line_taken_back_once_the_session_works() =>
+        Assert.Equal([new ReserveStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: LimitsHeld), inReserve: false, mayResume: true));
+
+    // A plain hold never lifts with the limits, in either of its wordings, old or with the moment it was placed.
+    [Theory]
+    [InlineData(ReserveStop.HeldLine)]
+    [InlineData(ReserveStop.LegacyHeldLine)]
+    [InlineData("Held by you since Mon 19:20: Start anyway or a comment carries on")]
+    public void A_plain_hold_is_never_carried_on(string line)
+    {
+        Assert.True(ReserveStop.IsHeld(line));
+        Assert.False(ReserveStop.StoppedForLimits(line));
+        Assert.Empty(Plan(Candidate(inTurn: false, line: line), inReserve: false, mayResume: true));
+    }
+
+    [Fact]
+    public void The_two_kinds_of_hold_are_told_apart()
+    {
+        Assert.Equal("Held by you since Mon 19:20: Start anyway or a comment carries on", ReserveStop.HeldSinceLine("Mon 19:20"));
+        Assert.False(ReserveStop.IsHeld(LimitsHeld));
+        Assert.True(ReserveStop.StoppedForLimits(LimitsHeld));
+        Assert.True(ReserveStop.StoppedForLimits(Marked));
+        // The session's own line that only starts like a hold is neither.
+        Assert.False(ReserveStop.IsHeld("Held by you since Monday, waiting on the review"));
+    }
+
     // Only a line Deskbar wrote is ever read as a stop; the session's own words are never touched.
     [Fact]
     public void A_line_that_only_mentions_the_reserve_is_not_a_stop() =>

@@ -146,7 +146,7 @@ public static class BusyPause
     }
 
     static bool OtherRecord(string line) =>
-        line.StartsWith(ReserveStop.Line, StringComparison.Ordinal) || line.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
+        ReserveStop.StoppedForLimits(line) || line.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
         || ReserveStop.IsHeld(line);
 
     /// <summary>Whether a task carries one of the soft pause's lines (the keeper, the stalled rules and keep-warm read it).</summary>

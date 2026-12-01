@@ -2635,6 +2635,28 @@ public class ClaudeSessionsTests
         Assert.Equal("", rig.Task(note.Id).StatusLine);
     }
 
+    // A hold until the limits are back while nothing limits Deskbar's own work (no reading, so no reserve, and the pace
+    // has its slot) is refused, naming the plain hold, and the menu does not offer it (task baf83d68, pick "a").
+    [Fact]
+    public void Hold_until_the_limits_are_back_is_refused_while_nothing_limits()
+    {
+        using var rig = new Rig();
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+        _ = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(10));
+
+        Assert.False(sessions.CanHold(rig.Task(note.Id), untilLimits: true));
+        var refused = sessions.Hold(note.Id, untilLimits: true);
+
+        Assert.True(refused.IsFailure);
+        Assert.Equal(ReserveStop.LimitsHoldRefusal, refused.Error);
+        Assert.False(ReserveStop.IsHeld(rig.Task(note.Id).StatusLine));
+    }
+
     // Task baf83d68, item 5: Hold on a task whose start waits drops the start, marks the task held, and offers Start
     // anyway, not Hold, on its menu. Its caller hears the start will not go.
     [Fact]
@@ -2659,7 +2681,9 @@ public class ClaudeSessionsTests
         Assert.True(held.IsSuccess);
         Assert.True((await held.Value).IsSuccess);
         Assert.True((await waiting).IsFailure);
-        Assert.Equal(ReserveStop.HeldLine, rig.Task(note.Id).StatusLine);
+        // Since 2026-12-01 the line says when the hold was placed (task baf83d68, pick "a").
+        Assert.True(ReserveStop.IsHeld(rig.Task(note.Id).StatusLine));
+        Assert.StartsWith(ReserveStop.HeldSince, rig.Task(note.Id).StatusLine);
         Assert.True(sessions.HeldByYou(note.Id));
         Assert.True(sessions.WaitsToGo(rig.Task(note.Id)));
         Assert.False(sessions.CanHold(rig.Task(note.Id)));
