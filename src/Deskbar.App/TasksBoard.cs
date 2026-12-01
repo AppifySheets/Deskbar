@@ -1374,7 +1374,8 @@ public sealed partial class TasksBoard : IDisposable
         if (id == ManagerSession.PageId) return ManagerChat?.Invoke() ?? ChatSource.Nothing;
         if (transcriptOf is not { } pathOf || tasks.Board.Tasks.TryFirst(t => t.Id == id) is not { HasValue: true } found) return ChatSource.Nothing;
         var states = sessionsOf(found.Value).ToDictionary(s => s.Id, s => s.State);
-        return ClaudeChatSource.Choose(found.Value.Sessions, s => states.GetValueOrDefault(s.Id, SessionState.Ended), pathOf);
+        // The thread goes along so the page follows the session that last wrote on it, the one a comment reaches (SessionRank).
+        return ClaudeChatSource.Choose(found.Value.Sessions, s => states.GetValueOrDefault(s.Id, SessionState.Ended), pathOf, found.Value.Comments);
     }
     /// <summary>
     /// A session's Open in the thread (see the header): what going to that session does, through `openSession`. The

@@ -2450,7 +2450,7 @@ public partial class TasksWindow : Window
         // The session lines stay as the record of who worked on the task. With Open Claude in the row above and the task
         // having ONE session in all, that line's own Open would be the same click twice, so it is left off. With two or
         // more, each line keeps its Open, since Open Claude goes to one of them only (TaskViews.SessionToGoTo: live first,
-        // then the newest), and that one may be an expired session with nothing to open (review of this change).
+        // then the live one that last wrote on the thread, then the newest; SessionRank), and that one may be an expired session with nothing to open (review of this change).
         var onlySession = hasOpenClaude && row.SessionList.Count == 1;
         // Clear acts on the whole task (ClaudeTaskActions.ClearSession), so only its newest session's line offers it.
         var newest = NewestSession(row.SessionList);

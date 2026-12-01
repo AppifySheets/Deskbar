@@ -246,6 +246,18 @@ public class ClaudeChatStreamTests
     static ChatSource Choose(TaskSession[] sessions, IReadOnlyDictionary<string, SessionState> states, params string[] withTranscript) =>
         ClaudeChatSource.Choose(sessions, s => states[s.Id], s => withTranscript.Contains(s.Id) ? "C:\\t\\" + s.Id + ".jsonl" : Maybe<string>.None);
 
+    // Of two live sessions the page follows the one that last wrote on the thread, the one a comment reaches (SessionRank,
+    // Deskbar task 34de1617), not the newer one that joined without a word.
+    [Fact]
+    public void Of_two_live_sessions_the_page_follows_the_one_that_last_wrote()
+    {
+        var states = new Dictionary<string, SessionState> { ["asker"] = SessionState.Idle, ["newcomer"] = SessionState.Idle };
+        var source = ClaudeChatSource.Choose([Session("asker", 0), Session("newcomer", 100)], s => states[s.Id],
+            s => "C:\\t\\" + s.Id + ".jsonl", [new TaskComment(Guid.NewGuid(), "asker", T0.AddSeconds(50), "a question")]);
+
+        Assert.Equal("asker", source.SessionId);
+    }
+
     [Fact]
     public void A_live_session_comes_before_a_newer_ended_one()
     {

@@ -275,4 +275,81 @@ public sealed class CommentWakeTests
             CommentWake.Plan(Recurring(status, Session("aaaaaaaa-1", 0)), [Listed("aaaaaaaa-1")], Everyone, NeverLapsed));
         Assert.IsType<WakePlan.Nothing>(CommentWake.Plan(Recurring(status), [], Everyone, NeverLapsed));
     }
+
+    // ---- two live sessions on one task (SessionRank, Deskbar task 34de1617, Deskbar #868) ----------------------------
+
+    static TaskComment Wrote(string by, int minutes) => new(Guid.NewGuid(), by, At.AddMinutes(minutes), "words");
+
+    static TaskItem Talked(TaskSession[] sessions, params TaskComment[] thread) => Task(TaskStatus.WaitingOnYou, sessions) with { Comments = thread };
+
+    // The case measured on 2026-12-01: the terminal session asked at 14:24, a VS Code session in the same worktree joined
+    // at 14:49 without writing anything, and the user's answer at 14:53 went to the newcomer's unread inbox. The answer
+    // belongs to the session that asked.
+    [Fact]
+    public void A_comment_goes_to_the_session_that_asked_not_to_one_that_joined_later()
+    {
+        var task = Talked([Session("asker-01", 0), Session("joined-later", 25)], Wrote("asker-01", 24));
+
+        var plan = CommentWake.Plan(task, [Listed("asker-01"), Listed("joined-later", background: false)], Everyone, NeverLapsed);
+
+        Assert.Equal(new WakePlan.Inbox("asker-01"), plan);
+    }
+
+    // Both wrote: the one that wrote last is the one talking to the user now.
+    [Fact]
+    public void Of_two_sessions_that_wrote_the_later_writer_gets_the_comment()
+    {
+        var task = Talked([Session("first-01", 0), Session("second-01", 5)], Wrote("second-01", 10), Wrote("first-01", 20));
+
+        var plan = CommentWake.Plan(task, [Listed("first-01"), Listed("second-01")], Everyone, NeverLapsed);
+
+        Assert.Equal(new WakePlan.Inbox("first-01"), plan);
+    }
+
+    // Deskbar's own lines and the manager's carry reserved authors, not a session's id, and Petre's carry none: none of
+    // them makes a session the one that last wrote, so with no session's word the newest joined still wins, as before.
+    [Fact]
+    public void Lines_by_Deskbar_the_manager_or_the_user_do_not_rank_a_session()
+    {
+        var task = Talked([Session("older-01", 0), Session("newer-01", 5)],
+            Wrote(TaskComment.DeskbarAuthor, 30), Wrote(TaskComment.ManagerAuthor, 31), new TaskComment(Guid.NewGuid(), Maybe<string>.None, At.AddMinutes(32), "hi"));
+
+        var plan = CommentWake.Plan(task, [Listed("older-01"), Listed("newer-01")], Everyone, NeverLapsed);
+
+        Assert.Equal(new WakePlan.Inbox("newer-01"), plan);
+    }
+
+    // A live session still beats one that wrote but has ended: the rule ranks within the live ones first.
+    [Fact]
+    public void A_live_session_still_comes_before_an_ended_one_that_wrote()
+    {
+        var task = Talked([Session("ended-01", 0, live: false), Session("live-0001", 5)], Wrote("ended-01", 20));
+
+        var plan = CommentWake.Plan(task, [Listed("live-0001")], Everyone, NeverLapsed);
+
+        Assert.Equal(new WakePlan.Inbox("live-0001"), plan);
+    }
+
+    // Review of the branch: among ENDED sessions the newest joined still wins, whoever wrote. A resumed copy under a new id
+    // (or the session after a /clear) may never write, and the older one's word is stale; resuming it would bring back
+    // the conversation that was carried on, or cleared, elsewhere.
+    [Fact]
+    public void Among_ended_sessions_the_newest_joined_wins_even_if_an_older_one_wrote()
+    {
+        var older = Session("older-01", 0, live: false);
+        var copy = Session("copy-0001", 5, live: false);
+        var task = Talked([older, copy], Wrote("older-01", 4));
+
+        Assert.Equal(new WakePlan.Resume(copy), CommentWake.Plan(task, [], Everyone, NeverLapsed));
+        Assert.Equal("copy-0001", TaskViews.SessionToGoTo(task).Value.Id);
+    }
+
+    // Open Claude and the bar's icon pick the same session the comment goes to.
+    [Fact]
+    public void Open_Claude_goes_to_the_session_that_asked()
+    {
+        var task = Talked([Session("asker-01", 0), Session("joined-later", 25)], Wrote("asker-01", 24));
+
+        Assert.Equal("asker-01", TaskViews.SessionToGoTo(task).Value.Id);
+    }
 }

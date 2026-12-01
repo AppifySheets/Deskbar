@@ -161,7 +161,8 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
 }
 
 // WHICH SESSION'S TRANSCRIPT A TASK'S PAGE FOLLOWS. One session, the same one a comment goes to (CommentWake.PlanFor) and a
-// double-click opens (TaskViews.SessionToGoTo): a running one first, then the newest joined; a session /clear replaced
+// double-click opens (TaskViews.SessionToGoTo): a running one first, then the one that last wrote on the thread, then the
+// newest joined (SessionRank, Deskbar task 34de1617; `comments`, none for the manager's page); a session /clear replaced
 // (TaskSession.Replaced) is over and its id lives on in the new one, so it is skipped. Running is the LISTED state
 // (Working or Idle, TaskViews.SessionList), the one the thread's session lines show.
 //
@@ -170,12 +171,13 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
 // path, and the page looks again at its next poll instead of calling it expired.
 public static class ClaudeChatSource
 {
-    public static ChatSource Choose(IReadOnlyList<TaskSession> sessions, Func<TaskSession, SessionState> stateOf, Func<TaskSession, Maybe<string>> pathOf)
+    public static ChatSource Choose(IReadOnlyList<TaskSession> sessions, Func<TaskSession, SessionState> stateOf, Func<TaskSession, Maybe<string>> pathOf,
+        IReadOnlyList<TaskComment>? comments = null)
     {
         var candidates = sessions.Where(s => !s.Replaced)
             .Select(s => (Session: s, State: stateOf(s)))
             .OrderByDescending(x => x.State is SessionState.Working or SessionState.Idle)
-            .ThenByDescending(x => x.Session.Joined)
+            .ThenByLastWord(x => x.Session, x => x.State is SessionState.Working or SessionState.Idle, comments ?? [])
             .ToList();
         if (candidates.Count == 0) return ChatSource.Nothing;
         foreach (var (session, state) in candidates)
