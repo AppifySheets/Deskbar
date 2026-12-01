@@ -20,7 +20,7 @@ public sealed class ManagerWakesTests
     static ManagerRecord Record(DateTimeOffset? since = null, IReadOnlyList<Guid>? handedBack = null) =>
         new(Manager, today, since ?? t0, HandedBack: handedBack);
 
-    static DateTimeOffset At(int minutes) => t0.AddMinutes(minutes);
+    static DateTimeOffset At(double minutes) => t0.AddMinutes(minutes);
 
     static TaskItem Task(Guid id, string title, TaskStatus status = TaskStatus.InProgress) =>
         new(id, title, Maybe<Guid>.None, status, "", Maybe<string>.None, t0.AddDays(-1), t0.AddDays(-1), t0.AddDays(-1), [], []);
@@ -183,5 +183,101 @@ public sealed class ManagerWakesTests
         Assert.Contains("handed back AGAIN today. Do not nudge", wake.Message);
         Assert.DoesNotContain("PR 512 green", wake.Message);
         Assert.Equal([id1], wake.Record.HandedBack);
+    }
+
+    // ---- the relay while away (task 7290502b, ManagerWakes.Relay) -----------------------------------------------------
+    //
+    // The user's pick: tasks' questions go to the manager, for the phone, only while they are away from the PC (30
+    // minutes without input, or the screen locked). At the desk the bar shows them and nothing is repeated (6a87df67).
+
+    // A task waiting on the user with `question`, asked at `at` (TaskBoard.Ask sets Raised on every ask).
+    static TaskItem Asked(Guid id, DateTimeOffset at, string question = "Merge [PR 512](https://example.test/pull/512)?") =>
+        Task(id, "Bar blink", TaskStatus.WaitingOnYou) with { Question = question, Raised = at, WaitingSince = at };
+
+    static ManagerWake Relay(ManagerRecord record, TaskBoard board, DateTimeOffset now, TimeSpan idle, bool locked = false) =>
+        ManagerWakes.Relay(record, board, today, now, idle, locked);
+
+    [Fact]
+    public void At_the_desk_no_question_is_relayed()
+    {
+        var record = Record();
+        Assert.Equal(new ManagerWake.Nothing(record), Relay(record, Board(Asked(id1, At(50))), At(60), TimeSpan.FromMinutes(29)));
+    }
+
+    [Fact]
+    public void Away_for_30_minutes_the_new_questions_go_to_the_manager()
+    {
+        var record = Record(since: At(55));
+        var wake = Assert.IsType<ManagerWake.Wake>(Relay(record, Board(Asked(id1, At(40))), At(60), TimeSpan.FromMinutes(30)));
+
+        Assert.StartsWith(ManagerWakes.Prefix, wake.Message);
+        Assert.Contains("no keyboard or mouse for 30 minutes", wake.Message);
+        Assert.Contains("- 11111111 \"Bar blink\": Merge [PR 512](https://example.test/pull/512)?", wake.Message);
+        Assert.Contains($"starting \"{ManagerSession.QuoteMarker}\"", wake.Message);
+        Assert.Contains("Not with task ask", wake.Message);
+        // The relay keeps its own mark and leaves the event wakes' rhythm alone (it is not held by MinGap either: Since
+        // was five minutes ago).
+        Assert.Equal(At(60), wake.Record.RelayedThrough);
+        Assert.Equal(At(55), wake.Record.Since);
+    }
+
+    [Fact]
+    public void A_question_asked_before_the_last_input_is_not_relayed()
+    {
+        var record = Record();
+        // Last input at minute 20 (40 minutes before 60); the question came at minute 10, while the user was at the desk.
+        Assert.Equal(new ManagerWake.Nothing(record), Relay(record, Board(Asked(id1, At(10))), At(60), TimeSpan.FromMinutes(40)));
+    }
+
+    [Fact]
+    public void A_locked_screen_counts_as_away_at_once()
+    {
+        // Locked at minute 57 (the last input); the question came at minute 58.
+        var wake = Assert.IsType<ManagerWake.Wake>(Relay(Record(), Board(Asked(id1, At(58))), At(60), TimeSpan.FromMinutes(3), locked: true));
+        Assert.Contains("the screen is locked", wake.Message);
+    }
+
+    [Fact]
+    public void A_relayed_question_is_not_relayed_again_but_a_new_ask_is()
+    {
+        var record = Record() with { RelayedThrough = At(45) };
+        Assert.Equal(new ManagerWake.Nothing(record), Relay(record, Board(Asked(id1, At(40))), At(60), TimeSpan.FromMinutes(50)));
+
+        var wake = Assert.IsType<ManagerWake.Wake>(Relay(record, Board(Asked(id1, At(40)), Asked(id2, At(50), "Pick A or B")), At(60), TimeSpan.FromMinutes(50)));
+        Assert.Contains("22222222", wake.Message);
+        Assert.DoesNotContain("11111111", wake.Message);
+    }
+
+    [Fact]
+    public void A_burst_waits_for_its_last_question_unless_the_first_has_waited_long()
+    {
+        var record = Record();
+        // The newest is 30 seconds old and the oldest 2 minutes: wait.
+        Assert.Equal(new ManagerWake.Nothing(record),
+            Relay(record, Board(Asked(id1, At(58)), Asked(id2, At(59.5))), At(60), TimeSpan.FromMinutes(45)));
+        // The oldest has waited 5 minutes: go, with both.
+        var wake = Assert.IsType<ManagerWake.Wake>(Relay(record, Board(Asked(id1, At(55)), Asked(id2, At(59.5))), At(60), TimeSpan.FromMinutes(45)));
+        Assert.Contains("11111111", wake.Message);
+        Assert.Contains("22222222", wake.Message);
+    }
+
+    [Fact]
+    public void Snoozed_tasks_and_yesterdays_manager_relay_nothing()
+    {
+        var record = Record();
+        Assert.Equal(new ManagerWake.Nothing(record),
+            Relay(record, Board(Asked(id1, At(40)) with { SnoozedUntil = At(600) }), At(60), TimeSpan.FromMinutes(45)));
+        var yesterday = Record() with { Day = today.AddDays(-1) };
+        Assert.Equal(new ManagerWake.Nothing(yesterday), Relay(yesterday, Board(Asked(id1, At(40))), At(60), TimeSpan.FromMinutes(45)));
+    }
+
+    [Fact]
+    public void A_question_keeps_its_lines_and_a_failed_input_reading_counts_as_away()
+    {
+        // GetLastInputInfo failing reads as TimeSpan.MaxValue (InputActivity); that must not overflow.
+        var wake = Assert.IsType<ManagerWake.Wake>(
+            Relay(Record(), Board(Asked(id1, At(40), "Pick one:\n1. Ship it\n2. Wait")), At(60), TimeSpan.MaxValue));
+        Assert.Contains("Pick one:\n  1. Ship it\n  2. Wait", wake.Message);
+        Assert.Contains("no input for a long time", wake.Message);
     }
 }

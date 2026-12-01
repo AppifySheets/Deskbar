@@ -105,6 +105,9 @@ public partial class App : Application
     // The manager session's one click (ManagerActions): the bar's Manager button and the pipe's `task manager`. Built
     // right after claudeActions, whose window it shares; disposed with it.
     ManagerActions? managerActions;
+    // Whether the screen is locked, for the manager's relay of tasks' questions while the user is away (task 7290502b,
+    // ManagerWakes.Relay). Built with managerActions, disposed with it.
+    Deskbar.Windows.Monitoring.ScreenLock? screenLock;
 
     // The usage investigator (usage watch step 2, docs/superpowers/specs/2026-11-29-usage-watch-design.md sections 4 to 6):
     // `usage investigate` opens an investigation, a digest and a Sonnet session on a task, stopped once its question is up.
@@ -2631,12 +2634,18 @@ public partial class App : Application
         // one too, pointing at its alias), by its full path, which is what the manager's allow rule matches.
         // With the board and the comment inbox it also wakes the manager on events (ManagerActions.Tick, on the sessions
         // poll; docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md): a hand-back (no question wakes, task 6a87df67).
+        // While the user is away (30 minutes without input, or the screen locked) it also hands the manager the questions
+        // tasks asked since they left, so they reach the phone (task 7290502b, ManagerWakes.Relay).
+        screenLock = new Deskbar.Windows.Monitoring.ScreenLock();
+        var lockWatch = screenLock;
         managerActions = new ManagerActions(manager, claudeSessions, claudeActions, AppPaths.NewStateDir,
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null, tasks: tasks, inbox: commentInbox,
             // The manager's event wakes and page messages, in the wake ledger (WakeLog above).
-            recordWake: wakes!.Record);
+            recordWake: wakes!.Record,
+            sinceLastInput: new InputActivity().SinceLastInput,
+            locked: () => lockWatch.Locked);
 
         // ...and the usage investigator (UsageInvestigationActions): its sessions start through the same ClaudeSessions, in
         // the state folder's usage-investigator folder, naming the same shim the manager names; each call in its digest
@@ -3666,6 +3675,7 @@ public partial class App : Application
             classNameSlots?.Dispose();
             // No more `claude` polls or resumes once the session is ending; running Claude sessions are not touched.
             managerActions?.Dispose();
+            screenLock?.Dispose();
             usageInvestigations?.Dispose();
             claudeActions?.Dispose();
             commentWaker?.Dispose();
@@ -4194,6 +4204,7 @@ public partial class App : Application
         classNameSlots?.Dispose();
         // No more `claude` polls or resumes once the app is going; running Claude sessions are not touched.
         managerActions?.Dispose();
+        screenLock?.Dispose();
         usageInvestigations?.Dispose();
         claudeActions?.Dispose();
         commentWaker?.Dispose();

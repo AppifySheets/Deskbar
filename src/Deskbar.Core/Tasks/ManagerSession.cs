@@ -36,13 +36,18 @@ namespace Deskbar.Core.Tasks;
 /// <list type="bullet">
 /// <item><paramref name="Messages"/>: the newest ManagerSession.MessagesKept of them, oldest first; null for none.</item>
 /// </list>
+/// And the questions relayed to the user while away (task 7290502b, ManagerWakes.Relay), optional for the same reason:
+/// <list type="bullet">
+/// <item><paramref name="RelayedThrough"/>: when the last relay wake went out. A question asked at or before it was
+/// relayed already and is not handed to the manager again; null before the first relay.</item>
+/// </list>
 /// A new manager (StartNew, Claim) is a new record, so a new day's manager starts without yesterday's question (or messages:
 /// a new session is a new chat).
 /// </summary>
 public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffset? Since = null, bool Unread = false,
     IReadOnlyList<Guid>? HandedBack = null, string? Question = null, DateTimeOffset? AskedAt = null,
     bool Replying = false, string? Answer = null, DateTimeOffset? AnsweredAt = null,
-    IReadOnlyList<ManagerMessage>? Messages = null)
+    IReadOnlyList<ManagerMessage>? Messages = null, DateTimeOffset? RelayedThrough = null)
 {
     // A record compares by its list's CONTENTS, not the list's reference, so a record loaded from state.json equals the
     // one saved, and ManagerWaker can tell a changed record from the same one to skip a needless save.
@@ -52,11 +57,13 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
         && Question == other.Question && AskedAt == other.AskedAt
         && Replying == other.Replying && Answer == other.Answer && AnsweredAt == other.AnsweredAt
         // The page messages (task 6c4c067f) by content too, for the same reason as HandedBack.
-        && (Messages ?? []).SequenceEqual(other.Messages ?? []);
+        && (Messages ?? []).SequenceEqual(other.Messages ?? [])
+        // Task 7290502b: the relay's mark, so a relay wake's record is saved.
+        && RelayedThrough == other.RelayedThrough;
 
     public override int GetHashCode() =>
         HashCode.Combine(HashCode.Combine(SessionId, Day, Since, Unread, (HandedBack ?? []).Count, Question, AskedAt),
-            Replying, Answer, AnsweredAt, (Messages ?? []).Count);
+            Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough);
 }
 
 /// <summary>
@@ -410,8 +417,13 @@ public static class ManagerSession
         $"- {shim} task ask - : your own question to the user, on stdin. It shows above every task's question; a new one replaces the last.",
         $"- {shim} task answered : clear your question once it is settled.",
         "Ask rarely: only a call no task's session can make (two tasks that look like one job, which waiting thing comes first,",
-        "  a hand-back nudging did not fix). Never relay a task's own question: it already reaches the user.",
-        "The user's message to you clears your question. If it leaves the question open, ask again.",
+        // Task 7290502b: a task's question reaches the phone only through the manager, and only while the user is away
+        // (ManagerWakes.Relay). The wake carries its own instructions; these two lines lift the "never relay" for it and
+        // say where the user's answer goes, which can come turns later, after a compaction has dropped the wake. Joined
+        // onto the lines that were here: the tests cap the briefing under 40 lines.
+        "  a hand-back nudging did not fix). Never relay a task's own question yourself; a Deskbar wake hands you them while the user is away.",
+        "The user's message to you clears your question. If it leaves the question open, ask again. "
+            + $"Their answer to a task's question you relayed goes on that task: task comment <id> - starting \"{QuoteMarker}\", their words unchanged.",
         // Task baf83d68: the user, "add that verb" and "a verb to stop the session too, to hold it rather". Both go past what
         // Deskbar decides by itself (the usage pace, the 85% reserve, the alarm's hold), so only on the user's word. Joined
         // onto this line, since the tests cap the briefing under 40 lines and it is at the cap.
@@ -467,7 +479,7 @@ public static class ManagerSession
         // its own question, pull request and status line on the bar and in the tasks panel, so a manager that lists them
         // again only adds a second copy to read. It reports what no single task can show: how tasks bear on each other.
         "The bar already shows every task's question, pull request to merge and status line. Never repeat them to the user:",
-        "  no list of what waits on the user, no merge reminders, no \"needs you now\".",
+        "  no list of what waits on the user unless they ask for one, no merge reminders, no \"needs you now\".",
         "Report only what the bar cannot show: sessions that collide or do the same work, work stuck on another task or person,",
         "  one decision that blocks several tasks, a session that stopped twice. If there is none, say so in one line.",
         // Task 2c5de076: the user asked that the manager's answer ask for their attention in the Inbox. Deskbar does that
