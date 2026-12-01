@@ -881,6 +881,8 @@ public sealed class ClaudeTaskActions : IDisposable
             return null;
         }
         if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
+        // Inside the usage reserve his start asks first (task 7b445bda, ReserveAsk); No starts nothing.
+        if (!seams.GoPastReserve(task, OwnWork.Start)) return null;
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
         return PickFolder(task, folder =>
         {
@@ -1279,6 +1281,13 @@ public sealed record ClaudeTaskSeams(
 
     /// <summary>A Yes/No question (the second session's); no means no.</summary>
     public Func<string, bool> Confirm { get; init; } = _ => false;
+
+    /// <summary>
+    /// Whether Petre's own act on a task goes ahead (task 7b445bda, ReserveAsk): inside the usage reserve the App asks him
+    /// first and answers his Yes or No; outside it, yes without asking. Yes by default, which is what the tests that do
+    /// not care see.
+    /// </summary>
+    public Func<TaskItem, OwnWork, bool> GoPastReserve { get; init; } = (_, _) => true;
 
     /// <summary>Windows' folder picker; none when cancelled.</summary>
     public Func<Maybe<string>> PickFolder { get; init; } = () => Maybe<string>.None;

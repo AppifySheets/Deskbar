@@ -50,6 +50,12 @@ public partial class FloatingBar
     internal Func<Guid, ContextMenu?>? StartClaude { get; init; }
 
     /// <summary>
+    /// Whether Petre's own act on a task goes ahead (task 7b445bda, Core's ReserveAsk): the App asks him first inside the
+    /// usage reserve. Unset (the tests), it always goes.
+    /// </summary>
+    internal Func<Guid, OwnWork, bool>? GoPastReserve { get; init; }
+
+    /// <summary>
     /// The add box's Enter (Ctrl+Enter before task 64c9eb8f) and play button (task 7b17a573): the App's
     /// ClaudeTaskActions.OfferInBackground, which starts the session with no terminal and opens the task's own window
     /// without taking the keyboard (Deskbar task 2d3ccb8d). Unset (the tests), the add box falls back to <see cref="StartClaude"/>.
@@ -150,9 +156,13 @@ public partial class FloatingBar
             System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.AddSubtask));
         // REEVALUATE (task 3dd07539), after "Add subtask…" as in the panel's menu (TasksWindow.OpenMenuFor), on a Claude
         // task: its session checks where the task stands and fixes its question, status and status line. A refusal (a
-        // closed task) is reported as the bar's other refusals are.
+        // closed task) is reported as the bar's other refusals are. Inside the usage reserve it asks first (task 7b445bda);
+        // No does nothing.
         if (line.Claudes)
-            menu.Items.Add(TaskMenuItem(TasksWindow.ReevaluateText, () => Report(taskService.Reevaluate(id))).WithIcon(TaskMenuIcons.Reevaluate));
+            menu.Items.Add(TaskMenuItem(TasksWindow.ReevaluateText, () =>
+            {
+                if (GoPastReserve?.Invoke(id, OwnWork.Reevaluate) ?? true) Report(taskService.Reevaluate(id));
+            }).WithIcon(TaskMenuIcons.Reevaluate));
         // OPEN PARENT (task 54b39c4c; Petre: "subtask should show its parent and have a way to open the parent easily"):
         // a subtask's line on the bar shows only "↳", so this item reaches the parent, shown in the tasks panel with its
         // thread open, as the panel's own "Open parent" does. Run once this menu has closed, as the items above are.

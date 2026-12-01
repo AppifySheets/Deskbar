@@ -72,7 +72,9 @@ namespace Deskbar.Core.Tasks;
 // process by hand. Now an own wake counts only when it came after the window entered the reserve (`ownSince`, which
 // ClaudeSessions.ReserveStop.cs keeps as the moment this run of Deskbar first saw the reserve): what he starts or answers
 // while already past the line is a choice made knowing the cost, and runs; what he woke before is stopped when the line
-// is crossed, like Deskbar's own work, and told to carry on after the reset. A Deskbar terminal attached to the session
+// is crossed, like Deskbar's own work, and told to carry on after the reset. Since 2026-12-01 (task 7b445bda, his "ask me
+// first") such a start or comment of his is asked about before it goes (ReserveAsk); his Yes is what this exempts. A
+// Deskbar terminal attached to the session
 // and the usage investigator still count as "now" (ExemptWakeAt), so neither is ever stopped.
 //
 // A PURE CLASS: the pace's verdict, the window and the candidates in, the steps out. ClaudeSessions.ReserveStop.cs takes
@@ -125,7 +127,8 @@ public static class ReserveStop
     /// `claude stop` and left ended, the keeper does not resume it, the stalled rules leave it with Claude, keep-warm keeps
     /// its cache warm, and Deskbar's own messages for it wait (CommentWaker). Unlike Line it is never followed by a
     /// carry-on: it ends only when Petre (or the manager on his word) starts it again with `task start --anyway` or Start
-    /// anyway, or he comments on it, and the session working again takes the line back (ClearLine). A record like Line.
+    /// anyway, or he comments on it himself (the manager's relay of his words waits, task 7b445bda), and the session
+    /// working again takes the line back (ClearLine). A record like Line.
     ///
     /// IT NAMES WHAT REALLY LIFTS IT (task 80d999cf). It used to read "Held by you: start it again to carry on", and on
     /// 2026-11-30 the manager did just that: a plain `task start` on two held tasks, which a hold refuses (it is not
@@ -166,7 +169,8 @@ public static class ReserveStop
     [
         WakeReason.UserComment, WakeReason.UserStart, WakeReason.UserOpen, WakeReason.Reevaluate, WakeReason.UserMessage,
         // The manager relaying the user's own words (task de3fbdb6): it skips the pace as his comment does, so a turn it
-        // starts inside the reserve must not be stopped on the next poll.
+        // starts inside the reserve must not be stopped on the next poll. Unlike his comment it never lifts his hold and is
+        // not asked about first (ReserveAsk, task 7b445bda): no one is at the desktop to ask when the manager relays.
         WakeReason.ManagerRelay,
     ];
 

@@ -126,7 +126,8 @@ public static class ManagerSession
     // later. A comment that opens with the marker carries the user's own words, verbatim (the briefing forbids a
     // paraphrased quote), so CommentWaker delivers it as the user's own act: past the pace and the usage limit's hold,
     // as his comment on that task would go. Only the opening counts, so a summary that quotes him further down stays the
-    // manager's and waits for a slot.
+    // manager's and waits for a slot. One thing his comment does that the relay does not (task 7b445bda): it never lifts
+    // a task he held (`task hold`); only his own comment or Start anyway does, so a relay waits for the hold to go.
     public static bool RelaysUser(string markdown) => markdown.TrimStart().StartsWith(QuoteMarker, StringComparison.Ordinal);
 
     // What the task verbs answer when the caller is the manager and the verb would end a task.
@@ -415,7 +416,7 @@ public static class ManagerSession
         // Deskbar decides by itself (the usage pace, the 85% reserve, the alarm's hold), so only on the user's word. Joined
         // onto this line, since the tests cap the briefing under 40 lines and it is at the cap.
         $"The other task verbs are allowed too (start, flag, order, move, assign, add, rename, describe, and a subtask by add --parent); {shim} task prints them. "
-            + "Only when the user says so: task start <id> --anyway starts a task now, past the usage pace and holds; task hold <id> stops a task's session and holds it until start --anyway or the user's comment.",
+            + "Only when the user says so: task start <id> --anyway starts a task now, past the usage pace and holds; task hold <id> stops a task's session and holds it until start --anyway or the user's own comment on it (your relay waits).",
         // Task 56b76f4a: "when asked to do the work, manager session should create a new task for it". "You do not do the
         // tasks" (the first line) told the manager what not to do, never what to do instead, so asked-for work stalled:
         // on 2026-11-25 the user's "manager doesn't have to tell me each merge" went into the manager's memory folder,

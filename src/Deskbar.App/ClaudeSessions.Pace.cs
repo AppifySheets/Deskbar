@@ -51,6 +51,13 @@ public sealed partial class ClaudeSessions
             // The machine-busy hold (task c454d19a, ClaudeSessions.MachineBusy.cs): 0 while the machine is busy.
             BusyHold());
 
+    /// <summary>
+    /// The pace's decision while the window is inside a reserve (UsagePace.Reserve, whatever the alarm's hold or the
+    /// machine-busy hold say), none otherwise: what Petre's own start or comment asks about first (ReserveAsk, task
+    /// 7b445bda). Called on the UI thread.
+    /// </summary>
+    public Maybe<PaceDecision> InReserve() => UsagePace.Reserve(PaceInputNow());
+
     public PaceDecision CurrentPace()
     {
         var next = UsagePace.Next(pace, PaceInputNow());

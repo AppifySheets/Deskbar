@@ -160,6 +160,7 @@ sealed class CommentWaker : IDisposable
         // as manager-relay, which the reserve stop leaves running. It is still not his act: a session stopped on a usage
         // limit gets it in its inbox (A5), where the keeper's resume after the reset reads it, and a refused resume is not
         // retried past the cap (Strand remembers only ByUser). The manager can fan one instruction out to many tasks.
+        // Nor does it lift a task he held (task 7b445bda): it waits for the hold to go, as Deskbar's own messages do.
         // Each comment is written to the queue's file as it joins the queue (PendingComments, QUEUED AGAIN AFTER A RESTART
         // below), so a restart before its turn does not lose it.
         var comments = tasks.Commented.Select(commented => CommentDelivery(commented.TaskId, commented.Comment));
@@ -616,8 +617,13 @@ sealed class CommentWaker : IDisposable
         }
         // HELD BY HAND (task baf83d68, `task hold`): Deskbar's own message for a task Petre held waits here whatever the
         // slots say, even one whose sender counted its slot (SlotTaken): the hold means nothing of Deskbar's wakes it.
-        // Released (below) skips it until the hold is gone. His own comment and the manager's relay of his words go on.
-        if (!delivery.ByUser && !delivery.PastPace && heldByYou(taskId))
+        // Released (below) skips it until the hold is gone. His own comment goes on.
+        // THE MANAGER'S RELAY WAITS TOO (task 7b445bda, his "ask me first" on 2026-12-01). It used to go on and lift the
+        // hold as his comment does. On 2026-11-30 at 23:20 the manager held a task at his word and, two seconds later,
+        // posted his "stop" words on it as a relay, which lifted the very hold it had just put on. Now only his own
+        // comment or Start anyway lifts a hold; the relay waits here, says so in the thread (HeldByYouLine), and goes once
+        // the hold is gone (Released lets a relay go without waiting for a slot, as it skips the pace).
+        if (!delivery.ByUser && heldByYou(taskId))
         {
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} waits, the task is held by the user");
             // A manager's comment says so in the thread, in the hold's own words rather than the pace's (HeldByYouLine).
@@ -628,7 +634,8 @@ sealed class CommentWaker : IDisposable
         // HIS ROAD ENDS HIS HOLD (review of PR 2): the hold's note promises that his comment carries the task on, and it
         // does go through above; the hold's line goes with it here, as it goes, and not only when a later poll happens to
         // see the session in its turn (ReserveStop's ClearLine, which a short turn between two polls slips past).
-        if ((delivery.ByUser || delivery.PastPace) && heldByYou(taskId)) endHold(taskId);
+        // Only his own road: the manager's relay no longer lifts it (above).
+        if (delivery.ByUser && heldByYou(taskId)) endHold(taskId);
         if (!delivery.ByUser && !delivery.PastPace && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
         {
             Hold(delivery);
@@ -932,10 +939,13 @@ sealed class CommentWaker : IDisposable
         releasing = releasing.RemoveRange(releasing.Where(pair => DateTimeOffset.UtcNow - pair.Value.Since > ReleasingFor).Select(pair => pair.Key).ToArray());
         ReportHeld();
         var free = freeSlots();
-        if (held.IsEmpty || free <= 0) return [];
+        // A manager's relay of his words (PastPace) held only by his hold (task 7b445bda) goes as soon as the hold is gone,
+        // free slot or not: it skips the pace, as it would have had the task not been held.
+        var relays = held.Where(h => h.PastPace && !heldByYou(h.TaskId)).ToList();
+        if (held.IsEmpty || free <= 0 && relays.Count == 0) return [];
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var going = SessionKeeper.QueueOrder(held.Where(h => !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
-            .Take(free).ToList();
+        var going = relays.Concat(SessionKeeper.QueueOrder(held.Where(h => !h.PastPace && !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
+            .Take(Math.Max(0, free))).ToList();
         held = held.RemoveRange(going);
         var now = DateTimeOffset.UtcNow;
         releasing = releasing.SetItems(going.Select(h => KeyValuePair.Create(h.HeldAs!.Value, (h.TaskId, now))));
