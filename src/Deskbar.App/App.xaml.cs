@@ -1214,34 +1214,63 @@ public partial class App : Application
     // and the tasks window's arrival, both of which must never switch desktops.
     // A task window to its task's workspace, then on top and active (TasksBoard.BringTaskWindowForward, Deskbar task
     // 6fd73502: "open them in their own workspaces"). The window is moved to that workspace's desktop when it is not
-    // there already, and with `activate` Petre is switched there too, through the manager so the switch counts as his
-    // most recent use of the workspace (Win+Ctrl+Tab's order). A task on no workspace, or on one whose desktop cannot be
-    // found (deleted since, compatibility mode), goes to the desktop in front, as every task window did before.
+    // there already, and with `activate` Petre is switched there too, through the manager, landing in this window
+    // (WorkspaceManager.SwitchInto: otherwise the arrival's own focus restore activates the workspace's last-used window
+    // over it) and counting as his most recent use of the workspace (Win+Ctrl+Tab's order). A task on no workspace, or
+    // on one whose desktop is gone (deleted, closed, compatibility mode), goes to the desktop in front, as every task
+    // window did before.
+    //
+    // A NEW WINDOW IS ON NO DESKTOP FOR A MOMENT. The shell places a window a little after it is shown (the trace in
+    // TasksBoard.Arrival.cs: "Window is not on any desktop", then "Element not found" for a pin), and a move asked in that
+    // moment fails. So a window the shell has not placed yet is asked again, TaskWindowPlaceRetry apart, up to
+    // TaskWindowPlaceTries times, and only then moved, switched to, raised and activated. A newer open of the same window
+    // replaces a wait in flight. A click on a task whose window is new has already switched before the first show
+    // (GoToTaskWorkspaceBeforeShow), so its window appears on the right desktop and the wait ends with no move at all.
+    //
     // A move that fails is traced and the window is left where it is, not activated: activating it on another desktop
     // would switch there. A switch that fails is traced and the activation still goes ahead, since activating the window
     // on its desktop makes Windows go there anyway.
+    //
     // `activate` false is TasksBoard.ShowTaskWindowHere (Deskbar task 2d3ccb8d, an add box's start): the same move and
     // raise but NO switch, a minimized window restored without activation, and the keyboard left where Petre is typing
     // (task 7b17a573: "don't even take me away from my current thread"). A task added on another workspace than the one
-    // in front therefore opens its window over there, out of sight, waiting for him.
+    // in front therefore shows its window here for the moment the shell takes to place it, then goes over there.
     void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace) => BringTaskWindowHere(hwnd, workspace, activate: true);
 
-    void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate)
+    void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate, int triesLeft = TaskWindowPlaceTries)
     {
+        if (taskWindowPlacing.Remove(hwnd, out var waiting)) waiting.Dispose();
+        if (!NativeMethods.IsWindow(hwnd)) return;
         var window = new WindowHandle(hwnd);
         if (desktops is { } service)
         {
             // The task's workspace's desktop when it has one that is live, else the desktop in front.
-            var home = workspace.HasValue && manager is { } owner
-                ? owner.DesktopOfWorkspace(workspace.Value)
-                : Result.Failure<Guid>("the task is on no workspace");
+            var home = HomeDesktopOf(workspace);
             var target = home.IsSuccess ? home : service.CurrentDesktop();
             if (target.IsFailure)
             {
                 ClickTrace.Write($"task window 0x{hwnd:X}: no desktop to open on: {target.Error}");
                 return;
             }
-            if (!OnDesktop(hwnd, target.Value))
+            // Where the window is: wherever it is wanted when it is pinned to every desktop.
+            var pinned = service.IsPinned(window).Match(yes => yes, _ => false);
+            var on = pinned ? target : service.DesktopOf(window);
+            if (on.IsFailure)
+            {
+                if (triesLeft > 1)
+                {
+                    // Not placed by the shell yet: asked again shortly (see the header).
+                    taskWindowPlacing[hwnd] = Observable.Timer(TaskWindowPlaceRetry)
+                        .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+                        .Subscribe(_ => BringTaskWindowHere(hwnd, workspace, activate, triesLeft - 1));
+                    return;
+                }
+                ClickTrace.Write($"task window 0x{hwnd:X}: still on no desktop after {TaskWindowPlaceTries} tries ({on.Error}), left where it is");
+                return;
+            }
+            if (triesLeft < TaskWindowPlaceTries)
+                ClickTrace.Write($"task window 0x{hwnd:X}: placed by the shell on try {TaskWindowPlaceTries - triesLeft + 1}");
+            if (on.Value != target.Value)
             {
                 // Through the manager when there is one, so the tiler hears of the move (a task window tiles, task 4c746a42).
                 var moved = manager is { } m ? m.MoveWithoutMemory(window, target.Value) : service.MoveWindow(window, target.Value);
@@ -1252,7 +1281,7 @@ public partial class App : Application
             if (activate && home.IsSuccess && manager is { } switcher
                 && service.CurrentDesktop().Map(front => front != target.Value).GetValueOrDefault(false))
             {
-                var switched = switcher.Switch(workspace.Value);
+                var switched = switcher.SwitchInto(window, workspace.Value);
                 ClickTrace.Write($"task window 0x{hwnd:X}: switched to its task's workspace: {(switched.IsSuccess ? "ok" : switched.Error)}");
             }
         }
@@ -1279,6 +1308,36 @@ public partial class App : Application
     }
 
     readonly WindowActivator taskWindowActivator = new();
+
+    // The wait for the shell to place a just-shown task window (BringTaskWindowHere's header): ten tries 200 ms apart, as
+    // the tasks panel's arrival waits (TasksBoard.ArriveTries), since the trace there shows the shell placing a window
+    // within a second of its show.
+    const int TaskWindowPlaceTries = TasksBoard.ArriveTries;
+    static readonly TimeSpan TaskWindowPlaceRetry = TasksBoard.ArriveRetry;
+
+    // The wait in flight for each task window, so a newer open of the same window replaces it rather than running twice.
+    readonly Dictionary<nint, IDisposable> taskWindowPlacing = new();
+
+    // The live desktop of the task's workspace (WorkspaceManager.DesktopOfWorkspace), or why there is none: no workspace,
+    // no manager, or a workspace whose desktop is gone. The caller then uses the desktop in front.
+    Result<Guid> HomeDesktopOf(Maybe<Guid> workspace) =>
+        workspace.HasValue && manager is { } owner
+            ? owner.DesktopOfWorkspace(workspace.Value)
+            : Result.Failure<Guid>("the task is on no workspace");
+
+    // TasksBoard.GoToTaskWorkspace (Deskbar task 6fd73502): a click on a task whose window is not open yet switches to the
+    // task's workspace BEFORE the window is first shown, so it appears there, as any new window does on the desktop in
+    // front, and nothing has to move a window the shell has not placed yet. Landing in this window's handle
+    // (WorkspaceManager.SwitchInto), so the arrival activates it rather than the workspace's last-used window. Nothing
+    // when the task is on no workspace, its desktop is gone, or it is the one in front.
+    void GoToTaskWorkspaceBeforeShow(nint hwnd, Maybe<Guid> workspace)
+    {
+        if (desktops is not { } service || manager is not { } switcher) return;
+        var home = HomeDesktopOf(workspace);
+        if (home.IsFailure || !service.CurrentDesktop().Map(front => front != home.Value).GetValueOrDefault(false)) return;
+        var switched = switcher.SwitchInto(new WindowHandle(hwnd), workspace.Value);
+        ClickTrace.Write($"task window 0x{hwnd:X}: switched to its task's workspace before its first show: {(switched.IsSuccess ? "ok" : switched.Error)}");
+    }
 
     // How long after a quiet task window opens it is raised again, past the add box's keyboard hand-back (see above).
     static readonly TimeSpan TaskWindowRaiseAgain = TimeSpan.FromMilliseconds(400);
@@ -1358,14 +1417,6 @@ public partial class App : Application
     bool OnDesktopInFront(nint hwnd) =>
         desktops!.IsPinned(new WindowHandle(hwnd)).Match(pinned => pinned, _ => false)
         || desktops.DesktopOf(new WindowHandle(hwnd)).Bind(on => desktops.CurrentDesktop().Map(front => front == on)).Match(same => same, _ => false);
-
-    // Whether a window is on the given desktop: a window pinned to every desktop is on all of them, and any failure to
-    // ask counts as no, so the window is moved rather than left behind (a move of a window already there is harmless).
-    // For a task window placed on its task's workspace (BringTaskWindowHere, Deskbar task 6fd73502).
-    bool OnDesktop(nint hwnd, Guid desktop) =>
-        desktops!.IsPinned(new WindowHandle(hwnd)).Match(pinned => pinned, _ => false)
-        || desktops.DesktopOf(new WindowHandle(hwnd)).Map(on => on == desktop).Match(same => same, _ => false);
-
     // "Report a problem…" from the tray or the bar's menu (ReportWindow, issue #331). It replaced "Save debug dump":
     // the window's View link writes and opens the dump, and Send carries it to us with the user's words.
     //
@@ -3373,6 +3424,9 @@ public partial class App : Application
                 // The same without the activation or the switch, for an add box's start (Deskbar task 2d3ccb8d): the
                 // window lands on top on its task's workspace while the keyboard stays in the box.
                 ShowTaskWindowHere = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false),
+                // A click on a task whose window is new goes to the task's workspace before the window first shows, so it
+                // appears there (Deskbar task 6fd73502).
+                GoToTaskWorkspace = GoToTaskWorkspaceBeforeShow,
                 // A task window tiles like any app's window (task 4c746a42); on a workspace the tiler acts on, its place
                 // is the grid's and is not saved as the place task windows open at. Asked of the workspace, not of the
                 // board: a minimized or maximized tile is off the board while its normal rectangle is still the tile's,
