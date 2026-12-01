@@ -118,7 +118,9 @@ public partial class App : Application
 
     // A comment wakes its session (plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md): the per-session inbox
     // files under the state folder, which `claude-wait` registers waiters on, and the waker that delivers Petre's comments.
-    readonly Core.Tasks.CommentInbox commentInbox = new(Path.Combine(AppPaths.NewStateDir, Core.Tasks.CommentInbox.FolderName), () => DateTimeOffset.UtcNow);
+    // The process tree tells it whether a waiter's Claude process still runs (task adccefa9, CommentInbox.Orphans).
+    readonly Core.Tasks.CommentInbox commentInbox = new(Path.Combine(AppPaths.NewStateDir, Core.Tasks.CommentInbox.FolderName), () => DateTimeOffset.UtcNow,
+        new ProcessTree());
 
     // Where the hooks (RemoteControl, through TaskSessionCommands.KeepWarm) and ClaudeSessions meet over a keep-warm round
     // (task c7626c04, KeepWarmDesk): one for the process, made here since the pipe is built before the sessions are.
@@ -132,6 +134,8 @@ public partial class App : Application
 
     // The five-second settle of the questions sessions' dialogs put on tasks (RemoteControl.SettlePrompts, task b310a649).
     IDisposable? promptSettle;
+    // The minute's look for comment waiters whose Claude process has gone (task adccefa9).
+    IDisposable? orphanSweep;
 
     // A merged pull request settles the question that asked for the merge (PullRequestWatch, task b7f987b4): it looks at
     // the pull requests linked in waiting questions through `gh` and takes the task off the bar once they are merged or
@@ -2321,6 +2325,18 @@ public partial class App : Application
         promptSettle = System.Reactive.Linq.Observable.Interval(Core.Tasks.PermissionKeeper.ExpireEvery,
                 new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
             .Subscribe(_ => control.SettlePrompts());
+        // A COMMENT WAITER ENDS WITH ITS CLAUDE PROCESS (task adccefa9, CommentInbox.Orphans). Every minute, and once soon
+        // after the start (a waiter keeps polling through Deskbar's restarts, so the ones whose process ended meanwhile are
+        // found then), the gen files are read OFF the UI thread for waiters whose recorded Claude process is gone, and each
+        // is retired ON it, where `claude-wait` registers: so a session resumed in a new process between the look and the
+        // delete keeps its fresh waiter (RetireOrphan compares the file first). A retired waiter exits at its next look,
+        // within 2 seconds, and stops starting a ping.exe every 2 seconds for as long as the machine runs.
+        orphanSweep = Observable.Timer(TimeSpan.FromSeconds(10), Core.Tasks.CommentInbox.OrphanSweep, System.Reactive.Concurrency.TaskPoolScheduler.Default)
+            .Select(_ => commentInbox.Orphans())
+            .Where(orphans => orphans.Count > 0)
+            .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+            .Subscribe(orphans => orphans.Where(commentInbox.RetireOrphan).ToList()
+                .ForEach(orphan => ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone")));
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
             args => Dispatcher.InvokeAsync(() =>
             {
@@ -3707,6 +3723,7 @@ public partial class App : Application
             // Every permission question released: its hook script ends printing nothing, and the terminal asks.
             permissionKeeper?.Dispose();
             promptSettle?.Dispose();
+            orphanSweep?.Dispose();
             pullRequestWatch?.Dispose();
             runningChangeWatch?.Dispose();
             deployRecipeWatch?.Dispose();
@@ -4237,6 +4254,7 @@ public partial class App : Application
         // printing nothing, and the terminal asks.
         permissionKeeper?.Dispose();
         promptSettle?.Dispose();
+        orphanSweep?.Dispose();
         pullRequestWatch?.Dispose();
         runningChangeWatch?.Dispose();
         deployRecipeWatch?.Dispose();
