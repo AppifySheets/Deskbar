@@ -1158,7 +1158,9 @@ sealed class CommentWaker : IDisposable
         typedWaits = typedWaits.RemoveRange(expired);
         bool Free(Guid taskId) =>
             tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
-            && task.Sessions.Where(s => !s.Replaced && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined)
+            // The session CommentWake.PlanFor would pick (SessionRank: live, then the last to write on the thread, then the
+            // newest joined), so the typed comment waits on the session it will reach.
+            && task.Sessions.Where(s => !s.Replaced && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments)
                 .TryFirst() is var chosen
             && !chosen.Map(session => listed.Any(agent => agent.SessionId == session.Id && agent.Busy)).GetValueOrDefault(false);
         var due = typedWaits.Where(d => Free(d.TaskId)).ToList();

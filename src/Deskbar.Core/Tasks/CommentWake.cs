@@ -44,8 +44,8 @@ public abstract record WakePlan
 //     takes it off the list; harmless on a session with no process) and resumed with the comment; any other is resumed.
 //   * no session with a transcript left: nothing to wake, said in the thread.
 //
-// ONE comment goes to ONE session: the one a double-click goes to (TaskViews.SessionToGoTo: live first, then the newest
-// joined), among those whose transcript still exists (an ended session without one cannot be resumed) and that /clear did
+// ONE comment goes to ONE session: the one a double-click goes to (TaskViews.SessionToGoTo: live first, then the one that
+// last wrote on the thread, then the newest joined; SessionRank, Deskbar task 34de1617), among those whose transcript still exists (an ended session without one cannot be resumed) and that /clear did
 // not replace (its conversation is over; the session id lives on in the new one).
 //
 // A RECURRING TASK BETWEEN RUNS is asked first (task 0b78269e, spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md,
@@ -90,16 +90,20 @@ public static class CommentWake
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
-            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst);
+            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst, task.Comments);
 
     /// <summary>
     /// The same roads for sessions that belong to no task: the manager's one session, which Deskbar's event wakes reach
     /// this way (ManagerActions.Tick; docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md).
     /// </summary>
+    // `comments`: the task's thread, so that among live sessions the one that last wrote on it (asked the question being
+    // answered) takes the comment rather than a session that joined later (SessionRank, Deskbar task 34de1617). None, as for
+    // the manager, ranks by the newest joined alone, as before.
     public static WakePlan PlanFor(IReadOnlyList<TaskSession> sessions, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
-        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null) =>
+        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null,
+        IReadOnlyList<TaskComment>? comments = null) =>
         sessions.Where(s => !s.Replaced && hasTranscript(s))
-                .OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).TryFirst() is not { HasValue: true } chosen
+                .OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst() is not { HasValue: true } chosen
             ? new WakePlan.Nothing("No session of this task can be resumed, so the comment was not sent to Claude.")
             : toInbox?.Invoke(chosen.Value) == true
                 ? new WakePlan.Inbox(chosen.Value.Id)

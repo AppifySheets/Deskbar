@@ -262,12 +262,14 @@ public static class TaskViews
 
     /// <summary>
     /// The session a click on a Claude task goes to (spec, "Going to a session": the one waiting on Petre, else the
-    /// most recent). Nothing records which session asked, and while a task waits it is a live session that asked, so
-    /// the latest joined live session comes first; with none live, the latest joined. None for a note. The bar's
-    /// line uses the same rule for the icon it shows, so the icon and the click agree.
+    /// most recent). A live session comes first; among those, the one that last wrote on the thread (its ask or comment,
+    /// so the one waiting on Petre), then the latest joined (SessionRank, Deskbar task 34de1617: a second session that
+    /// joined later took the click away from the terminal that had asked). With none live, the same order over all. None
+    /// for a note. The bar's line uses the same rule for the icon it shows, so the icon and the click agree, and so do a
+    /// comment (CommentWake.PlanFor) and the page's transcript (ClaudeChatSource.Choose).
     /// </summary>
     public static Maybe<TaskSession> SessionToGoTo(TaskItem task) =>
-        task.Sessions.OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).TryFirst();
+        task.Sessions.OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments).TryFirst();
 
     /// <summary>
     /// The first non-blank line of a markdown text as plain text, for the bar's one-line description: leading list, quote
