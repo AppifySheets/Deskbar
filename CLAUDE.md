@@ -61,8 +61,18 @@ Add new detail there, and keep a rule here to a line or two.
   geometry from PowerShell (or every rect is virtualised), and declare P/Invokes
   `CharSet.Unicode` (a `FindWindowW` without it silently returns 0, and the probe "proves"
   whatever you hoped).
-- **C# symbol work goes through Serena** (from `.mcp.json`): references, implementations, renames
-  follow overloads and interfaces that Grep misses. Grep for text, or when Serena is not connected.
+- **C# goes through Serena first** (from `.mcp.json`), because it costs a fraction of the tokens:
+  the overview of the 40 KB `TaskItem.cs` is 302 characters and one method's body 525. Its tools
+  are deferred, so load them once with ToolSearch
+  `select:mcp__serena__get_symbols_overview,mcp__serena__find_symbol,mcp__serena__find_referencing_symbols,mcp__serena__rename_symbol`.
+  To read, call `get_symbols_overview` with `depth: 2` (depth 0 shows only the file-scoped
+  namespace), then `find_symbol` with `include_body: true` for the member you need; read a whole
+  file only when you need most of it. To find callers, `find_referencing_symbols` instead of Grep;
+  to rename, `rename_symbol`. Small edits stay with Edit, which a ranged Read is enough for.
+  Grep for text that is not a symbol (XAML, strings, docs), or when Serena is not connected.
+  `.claude/settings.json` runs Serena's own hooks: at start the session is told to read Serena's
+  instructions, and after three reads or greps without a Serena call one is refused with a
+  reminder (once per two minutes; the next try goes through).
 - He asks to be pushed back on. Do it with reasons, then do what he decides.
 - **Every reference is a link he can click**, every time it comes up: a pull request is
   [Deskbar #306](https://github.com/AppifySheets/Deskbar/pull/306), not "#306", and the same goes
