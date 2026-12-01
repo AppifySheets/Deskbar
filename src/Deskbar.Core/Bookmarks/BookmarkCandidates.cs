@@ -14,6 +14,22 @@ public static class BookmarkCandidates
     public static bool IsStartableAppId(string appId) =>
         !string.IsNullOrWhiteSpace(appId) && appId.Contains('!');
 
+    // A CHROMIUM APP WINDOW THAT IS NOT PACKAGED (Deskbar-reports #15, "iam.ge doesn't get a bookmark in the context
+    // menu"). Chrome installs a site as an app ("Install page as app") with a Start menu shortcut whose
+    // AppUserModelID is `Chrome._crx_<id>`, and the app's window carries the same id. On the reporter's machine the
+    // iam.ge window was such a window, its taskbar pin `appId=Chrome._crx_pkhifimbkgchaghhadejldkmnp` with
+    // chrome_proxy.exe behind it. That id has no "!", so the rule above refused it and the menu had no Bookmark item;
+    // on Petre's machine every PWA was an Edge one, packaged, which is why the probes never met it.
+    //
+    // shell:AppsFolder addresses a desktop shortcut by its AppUserModelID when the shortcut carries one (measured
+    // 2026-12-01: "Chrome" parses to Google Chrome, "Anysphere.Cursor" to Cursor), so such an app starts the way
+    // a packaged one does. Only an id Start actually lists counts (`listed`, NameOfApp answering): Chrome shortens
+    // the id to fit a length limit, so it cannot be turned back into an `--app-id` command line, and an app
+    // installed without a Start menu shortcut has nothing to start it by. Then the window offers nothing, as before.
+    // The plain browser's own id ("Chrome", "Chrome.<profile>") has no `_crx_` and stays out, on purpose.
+    public static bool IsChromiumAppId(string appId) =>
+        !string.IsNullOrWhiteSpace(appId) && appId.Contains("._crx_", StringComparison.OrdinalIgnoreCase);
+
     // The App first (it covers a PWA that shares the browser's process, which has no roster identity), then a
     // Program for a window with a roster identity, else nothing: a plain browser window, the shell and an
     // elevated window with no readable path cannot say what to start.
@@ -26,8 +42,8 @@ public static class BookmarkCandidates
     // AppUserModelID and becomes an App bookmark, started through the Start menu entry the way quick find starts
     // it, which brings a tray-hidden Teams back. A packaged process whose id cannot be read offers nothing.
     public static Maybe<Bookmark> FromWindow(WindowInfo window, string? appId, IBookmarkSources sources) =>
-        StartableId(window, appId, sources) is { } id
-            ? new Bookmark(Guid.NewGuid(), sources.NameOfApp(id) ?? window.DisplayName, BookmarkKind.App, id)
+        StartableApp(window, appId, sources) is { } app
+            ? new Bookmark(Guid.NewGuid(), app.Name ?? window.DisplayName, BookmarkKind.App, app.Id)
             : window.ProcessPath is { } path && !PackagedPaths.IsPackaged(path) && RosterIdentity.Of(window).HasValue
                 ? new Bookmark(
                     Guid.NewGuid(),
@@ -37,14 +53,18 @@ public static class BookmarkCandidates
                     CommandLines.ArgumentsOf(window.CommandLine, path) is { Length: > 0 } args ? args : null)
                 : Maybe<Bookmark>.None;
 
-    // The window's own id when it has a startable one, else, for a packaged program only, its process's.
-    static string? StartableId(WindowInfo window, string? appId, IBookmarkSources sources) =>
+    // The window's own id when it has a startable one (packaged, or a Chromium app Start lists), else, for a packaged
+    // program only, its process's; with the name Start gives it, or null. NameOfApp is a shell parse on the UI thread
+    // (the menu is being built), so a Chromium id's lookup doubles as its name and is not asked twice.
+    static (string Id, string? Name)? StartableApp(WindowInfo window, string? appId, IBookmarkSources sources) =>
         !string.IsNullOrWhiteSpace(appId) && IsStartableAppId(appId)
-            ? appId
-            : window.ProcessPath is { } path && PackagedPaths.IsPackaged(path)
-                && sources.AppIdOfProcess(window.ProcessId) is { } own && IsStartableAppId(own)
-                ? own
-                : null;
+            ? (appId, sources.NameOfApp(appId))
+            : !string.IsNullOrWhiteSpace(appId) && IsChromiumAppId(appId) && sources.NameOfApp(appId) is { } listed
+                ? (appId, listed)
+                : window.ProcessPath is { } path && PackagedPaths.IsPackaged(path)
+                    && sources.AppIdOfProcess(window.ProcessId) is { } own && IsStartableAppId(own)
+                    ? (own, sources.NameOfApp(own))
+                    : null;
 
     // HEALING a bookmark saved before the rule above: a Program bookmark on an exe in a WindowsApps folder. Its
     // package family is the one to look up (PackageToHeal, read by the app off the UI thread), and Healed turns it

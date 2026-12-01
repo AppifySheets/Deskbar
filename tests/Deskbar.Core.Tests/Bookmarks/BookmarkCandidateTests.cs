@@ -106,6 +106,56 @@ public sealed class BookmarkCandidateTests
         Assert.Equal(id, bookmark.Target);
     }
 
+    // Deskbar-reports #15: a site Chrome installed as an app. Its window shares chrome.exe and carries
+    // `Chrome._crx_<id>` (no "!"); Start lists that id because the app's Start menu shortcut carries it.
+    const string ChromeAppId = "Chrome._crx_pkhifimbkgchaghhadejldkmnp";
+
+    [Fact]
+    public void A_chrome_app_window_that_start_lists_becomes_an_app()
+    {
+        var sources = new FakeSources();
+        sources.AppNames[ChromeAppId] = "iam.ge";
+        var window = Window(@"C:\Chrome\chrome.exe", @"""C:\Chrome\chrome.exe"" --profile-directory=Default", title: "iam.ge");
+
+        var bookmark = BookmarkCandidates.FromWindow(window, ChromeAppId, sources).Value;
+
+        Assert.Equal(BookmarkKind.App, bookmark.Kind);
+        Assert.Equal("iam.ge", bookmark.Name);
+        Assert.Equal(ChromeAppId, bookmark.Target);
+    }
+
+    [Fact]
+    public void A_chrome_app_window_start_does_not_list_offers_nothing()
+    {
+        // Installed without a Start menu shortcut: shell:AppsFolder has nothing to start it by, and the shortened
+        // id cannot be turned back into an --app-id command line.
+        var window = Window(@"C:\Chrome\chrome.exe", title: "iam.ge");
+
+        Assert.True(BookmarkCandidates.FromWindow(window, ChromeAppId, new FakeSources()).HasNoValue);
+    }
+
+    [Fact]
+    public void A_plain_chrome_window_stays_out_even_though_start_lists_chrome()
+    {
+        // "Chrome" parses in shell:AppsFolder (it is Google Chrome's own shortcut), but a plain browser window is
+        // left out on purpose: its bookmark would only open an empty browser, not the page.
+        var sources = new FakeSources();
+        sources.AppNames["Chrome"] = "Google Chrome";
+        sources.AppNames["Chrome.Default.abc"] = "Google Chrome";
+
+        Assert.True(BookmarkCandidates.FromWindow(Window(@"C:\Chrome\chrome.exe"), "Chrome", sources).HasNoValue);
+        Assert.True(BookmarkCandidates.FromWindow(Window(@"C:\Chrome\chrome.exe"), "Chrome.Default.abc", sources).HasNoValue);
+    }
+
+    [Theory]
+    [InlineData("Chrome._crx_pkhifimbkgchaghhadejldkmnp", true)]
+    [InlineData("MSEdge._crx_abcdef", true)]
+    [InlineData("Chrome", false)]
+    [InlineData("Chrome.Default.abc", false)]
+    [InlineData("", false)]
+    public void The_chromium_app_form_is_recognised(string id, bool chromiumApp) =>
+        Assert.Equal(chromiumApp, BookmarkCandidates.IsChromiumAppId(id));
+
     [Fact]
     public void An_elevated_window_with_no_path_offers_nothing()
     {
