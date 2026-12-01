@@ -108,6 +108,14 @@ public sealed class UsageLogTests : IDisposable
     public void Since_takes_minutes_hours_or_days(string text, int minutes) =>
         Assert.Equal(TimeSpan.FromMinutes(minutes), UsageEvents.Span(text).Value);
 
+    // Past the 14 days kept is the 14 days: "1000000d" or "1e300d" overflowed a TimeSpan or a date before.
+    [Theory]
+    [InlineData("1000000d")]
+    [InlineData("1e300d")]
+    [InlineData("15d")]
+    public void Since_past_what_is_kept_is_what_is_kept(string text) =>
+        Assert.Equal(UsageEvents.KeptFor, UsageEvents.Span(text).Value);
+
     [Theory]
     [InlineData("")]
     [InlineData("h")]
@@ -135,8 +143,13 @@ public sealed class UsageLogTests : IDisposable
         var trip = new UsageTrip(clock, "fast-burn", "15.1 points in 15 minutes");
         var logged = new UsageHold([trip], clock).EndsAt;
 
-        Assert.False(UsageEvents.HoldMoved(logged, new UsageHold([trip], clock.AddMinutes(4.5))));
-        Assert.True(UsageEvents.HoldMoved(logged, new UsageHold([trip], clock.AddMinutes(5))));
+        // Still tripped at this check (LastTripped is now): only a move of five minutes or more is said.
+        Assert.False(UsageEvents.HoldMoved(logged, new UsageHold([trip], clock.AddMinutes(4.5)), clock.AddMinutes(4.5)));
+        Assert.True(UsageEvents.HoldMoved(logged, new UsageHold([trip], clock.AddMinutes(5)), clock.AddMinutes(5)));
+        // Stopped moving at an end not yet said (20:32 logged, 20:36 now, nothing tripped this check): said once.
+        var stopped = new UsageHold([trip], clock.AddMinutes(4));
+        Assert.True(UsageEvents.HoldMoved(logged, stopped, clock.AddMinutes(4.5)));
+        Assert.False(UsageEvents.HoldMoved(stopped.EndsAt, stopped, clock.AddMinutes(5)));
     }
 
     [Fact]
@@ -149,7 +162,7 @@ public sealed class UsageLogTests : IDisposable
             UsageEvents.HoldStarted(Maybe<UsageHold>.None, hold, Zone));
         Assert.StartsWith("Hold now also for reload-storm:",
             UsageEvents.HoldStarted(Maybe.From(hold), hold with { Trips = [trip, trip with { Signal = "reload-storm" }] }, Zone));
-        Assert.Equal("Hold moved to 20:36: fast-burn still tripped at 20:06, and it lets go 30 minutes after the last trip",
+        Assert.Equal("Hold moved to 20:36: fast-burn last tripped at 20:06, and it lets go 30 minutes after the last trip",
             UsageEvents.HoldMovedTo(hold, Zone));
         Assert.Equal("Hold off (quiet): it held for fast-burn from 20:00, last tripped at 20:06, 36 minutes in all",
             UsageEvents.HoldEnded(hold, "quiet", clock.AddMinutes(36), Zone));
@@ -237,6 +250,26 @@ public sealed class UsageLogTests : IDisposable
 
         Assert.Empty(after);
         Assert.Equal(["Usage log goes after under a minute waiting (Waits to resume: usage held)"], events.Select(e => e.Text));
+    }
+
+    // After a restart a wait still under way is dated from its last "waits" line, so its "goes" line says the whole wait;
+    // one whose last line was "goes" (an older wait that ended) starts from the first poll.
+    [Fact]
+    public void A_wait_across_a_restart_keeps_its_first_time()
+    {
+        var (seen, _) = UsageWaits.Step(ImmutableDictionary<Guid, UsageWait>.Empty,
+            Lines((Task, "Waits to resume: usage held"), (Other, "Waits to resume: usage held")), Prefixes, clock);
+        var logged = new[]
+        {
+            At(-40, UsageEventKind.Waits, Maybe.From(Task)),
+            At(-50, UsageEventKind.Waits, Maybe.From(Other)),
+            At(-45, UsageEventKind.Goes, Maybe.From(Other)),
+        };
+
+        var seeded = UsageWaits.Seeded(seen, logged);
+
+        Assert.Equal(clock.AddMinutes(-40), seeded[Task].Since);
+        Assert.Equal(clock, seeded[Other].Since);
     }
 
     // THE FILE: appended as events come, read back at the next start, old lines dropped then.

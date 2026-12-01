@@ -139,17 +139,20 @@ public static class UsageEvents
             .ToList();
 
     /// <summary>
-    /// `--since`'s span: a number and a unit, m, h or d ("30m", "2h", "1d"). A bare number is minutes.
+    /// `--since`'s span: a number and a unit, m, h or d ("30m", "2h", "1d"). A bare number is minutes. Anything past
+    /// KeptFor is KeptFor, since nothing older is kept, and so "1000000d" cannot overflow a TimeSpan or a date (review
+    /// of PR 1).
     /// </summary>
     public static Result<TimeSpan> Span(string text) =>
         text.Trim().ToLowerInvariant() is var t && t.Length > 0
-        && double.TryParse(t.TrimEnd('m', 'h', 'd'), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number > 0
-            ? t[^1] switch
+        && double.TryParse(t.TrimEnd('m', 'h', 'd'), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+        && number > 0 && double.IsFinite(number)
+            ? Result.Success(TimeSpan.FromMinutes(Math.Min(KeptFor.TotalMinutes, number * t[^1] switch
             {
-                'h' => Result.Success(TimeSpan.FromHours(number)),
-                'd' => Result.Success(TimeSpan.FromDays(number)),
-                _ => Result.Success(TimeSpan.FromMinutes(number)),
-            }
+                'h' => 60,
+                'd' => 24 * 60,
+                _ => 1,
+            })))
             : Result.Failure<TimeSpan>($"--since takes a span such as 30m, 2h or 1d, not \"{text}\".");
 
     /// <summary>
@@ -218,12 +221,18 @@ public static class UsageEvents
     /// <summary>How far the hold's end must move past the end last logged before it is logged again.</summary>
     public static readonly TimeSpan HoldMoveLogged = TimeSpan.FromMinutes(5);
 
-    /// <summary>Whether the hold's end moved far enough past the one last logged to be logged again.</summary>
-    public static bool HoldMoved(DateTimeOffset logged, UsageHold hold) => hold.EndsAt - logged >= HoldMoveLogged;
+    /// <summary>
+    /// Whether the hold's end is logged again at this check: once it moved HoldMoveLogged or more past the end last
+    /// logged, and once more when it stops moving (no hold signal tripped at this check, so LastTripped is older than
+    /// <paramref name="now"/>) at an end the log has not said. Without the second, an end that crept from 20:32 to 20:36
+    /// and stopped left the log at 20:32 while the bar said 20:36 (review of PR 1).
+    /// </summary>
+    public static bool HoldMoved(DateTimeOffset logged, UsageHold hold, DateTimeOffset now) =>
+        hold.EndsAt - logged >= HoldMoveLogged || (hold.EndsAt != logged && hold.LastTripped < now);
 
-    /// <summary>"Hold moved to 20:36: fast-burn still tripped at 20:06".</summary>
+    /// <summary>"Hold moved to 20:36: fast-burn last tripped at 20:06".</summary>
     public static string HoldMovedTo(UsageHold hold, TimeZoneInfo zone) =>
-        $"Hold moved to {Clock(hold.EndsAt, zone)}: {Signals(hold)} still tripped at {Clock(hold.LastTripped, zone)}, "
+        $"Hold moved to {Clock(hold.EndsAt, zone)}: {Signals(hold)} last tripped at {Clock(hold.LastTripped, zone)}, "
         + $"and it lets go {UsageHold.QuietFor.TotalMinutes:0} minutes after the last trip";
 
     /// <summary>The hold ends, by itself or let go; how long it held, from its first trip.</summary>
@@ -239,9 +248,17 @@ public static class UsageEvents
     public static string MessageGoes(string what, string title, TimeSpan waited) =>
         $"{Capital(what)} to {title} goes after {Minutes(waited)}, a slot is free";
 
-    /// <summary>A held message dropped because it was no longer due.</summary>
-    public static string MessageDropped(string what, string title, TimeSpan waited) =>
-        $"{Capital(what)} to {title} dropped after {Minutes(waited)} waiting: no longer due";
+    /// <summary>"The manager's comment to Search waits for you: you held the task, and it goes once you start it anyway or comment".</summary>
+    public static string MessageHeldByYou(string what, string title) =>
+        $"{Capital(what)} to {title} waits for you: you held the task, and it goes once you start it anyway or comment";
+
+    /// <summary>A message let go for a slot found it taken when its turn came, and waits again in its old place.</summary>
+    public static string MessageHeldAgain(string what, string title) =>
+        $"{Capital(what)} to {title} waits again: the slot it went for was taken by the time its turn came";
+
+    /// <summary>A held message dropped, and why ("no longer due", "its task closed").</summary>
+    public static string MessageDropped(string what, string title, TimeSpan waited, string why) =>
+        $"{Capital(what)} to {title} dropped after {Minutes(waited)} waiting: {why}";
 
     /// <summary>"Started anyway, past the pace (pace 0 of 6, held): Chat live progress; its session is asked to carry on".</summary>
     public static string StartedAnyway(string title, string road, PaceDecision pace) =>
@@ -321,6 +338,18 @@ public static class UsageWaits
             .SetItems(started.Select(item => KeyValuePair.Create(item.Id, item.Wait)));
         return (after, events);
     }
+
+    /// <summary>
+    /// The waits read at Deskbar's first poll, each dated from the task's last "waits" line in the log when no "goes" line
+    /// followed it: the wait began before the restart, and its "goes" line should say the whole of it.
+    /// </summary>
+    public static ImmutableDictionary<Guid, UsageWait> Seeded(ImmutableDictionary<Guid, UsageWait> waits, IReadOnlyList<UsageEvent> logged) =>
+        waits.ToImmutableDictionary(pair => pair.Key, pair => logged
+            .Where(entry => entry.TaskId == Maybe.From(pair.Key) && entry.Kind is UsageEventKind.Waits or UsageEventKind.Goes)
+            .TryLast()
+            .Where(last => last.Kind == UsageEventKind.Waits && last.At < pair.Value.Since)
+            .Map(last => pair.Value with { Since = last.At })
+            .GetValueOrDefault(pair.Value));
 
     static string Minutes(TimeSpan span) =>
         span.TotalMinutes < 1 ? "under a minute" : span.ToString(span.TotalHours >= 1 ? @"h\h\ mm\m" : @"m\ \m\i\n", CultureInfo.InvariantCulture);

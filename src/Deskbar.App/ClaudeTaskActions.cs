@@ -192,7 +192,10 @@ public sealed class ClaudeTaskActions : IDisposable
             : seams.StartAnyway(task.Id).Bind(went => went switch
             {
                 StartedAnyway.NothingToBringBack => folder.Or(() => Folders(task) is [var only] ? only : Maybe<string>.None).Match(
-                    where => Start(task, where, quiet: true, clicked: true).Map(() => StartedAnywaySaid.NewSession(where)),
+                    where => Start(task, where, quiet: true, clicked: true)
+                        // The usage log's line and the footer's mark (task 3206e543), only once the start went.
+                        .Tap(() => seams.NewSessionStartedAnyway(task.Id))
+                        .Map(() => StartedAnywaySaid.NewSession(where)),
                     () => Result.Failure<string>(RemoteControl.FolderRefusal(Folders(task)))),
                 StartedAnyway.WaitingStartWent => Result.Success(StartedAnywaySaid.WaitingStartWent),
                 StartedAnyway.AlreadyWorking => Result.Success(StartedAnywaySaid.AlreadyWorking),
@@ -1344,6 +1347,12 @@ public sealed record ClaudeTaskSeams(
     /// them, waits behind. None by default.
     /// </summary>
     public Func<int> DeliveriesQueued { get; init; } = () => 0;
+
+    /// <summary>
+    /// Start anyway started a new session (ClaudeSessions.NewSessionStartedAnyway, task 3206e543): the usage log's line and
+    /// the footer's "anyway" mark, told only after the start went. Nothing by default.
+    /// </summary>
+    public Action<Guid> NewSessionStartedAnyway { get; init; } = _ => { };
 
     /// <summary>
     /// Hold (task baf83d68, ClaudeSessions.Hold): the refusal at once, else the hold landing. Refused by default, so a test

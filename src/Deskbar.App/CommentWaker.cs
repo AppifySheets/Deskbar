@@ -909,12 +909,18 @@ sealed class CommentWaker : IDisposable
         var placed = delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence };
         held = held.Add(placed);
         ReportHeld();
-        // The usage log, the first time only: a released message held again in its old place keeps its first line and time.
+        // The usage log. The first time, why it waits: for a slot, or for Petre when he held the task (review of PR 1:
+        // that one was logged as waiting for a slot, "(0 messages wait)", since HeldCount leaves held-by-you tasks out). A
+        // released message held again in its old place keeps its first time, and its line says the slot it went for was
+        // taken, so the second "goes" line that follows reads as what it is.
         if (delivery.HeldAs is null)
         {
             heldSince = heldSince.SetItem(placed.HeldAs!.Value, DateTimeOffset.UtcNow);
-            LogMessage(delivery.TaskId, UsageEvents.MessageHeld(delivery.What, LogTitleOf(delivery.TaskId), HeldCount));
+            LogMessage(delivery.TaskId, heldByYou(delivery.TaskId)
+                ? UsageEvents.MessageHeldByYou(delivery.What, LogTitleOf(delivery.TaskId))
+                : UsageEvents.MessageHeld(delivery.What, LogTitleOf(delivery.TaskId), HeldCount));
         }
+        else LogMessage(delivery.TaskId, UsageEvents.MessageHeldAgain(delivery.What, LogTitleOf(delivery.TaskId)));
         // Its entry in the queue's file stays while it is held (Park, Finished).
         Park(delivery);
         if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
@@ -942,7 +948,9 @@ sealed class CommentWaker : IDisposable
     {
         if (delivery.HeldAs is not { } place || !releasing.ContainsKey(place)) return;
         releasing = releasing.Remove(place);
-        heldSince = heldSince.Remove(place);
+        // Deliver calls this in a finally, also when DeliverOnce found no slot and held the message again in its old
+        // place (review of PR 1): it keeps its first time then, so its next "goes" line counts from when it was first held.
+        if (!held.Any(h => h.HeldAs == place)) heldSince = heldSince.Remove(place);
         ReportHeld();
     }
 
@@ -960,7 +968,14 @@ sealed class CommentWaker : IDisposable
     // old place.
     IEnumerable<Delivery> Released(IReadOnlyCollection<ClaudeAgent> listed)
     {
-        held = held.Where(h => tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToImmutableList();
+        // A task closed or gone: its messages are dropped, and the usage log says so (review of PR 1: they left no line).
+        var closed = held.Where(h => !tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToList();
+        closed.ForEach(h =>
+        {
+            LogMessage(h.TaskId, UsageEvents.MessageDropped(h.What, LogTitleOf(h.TaskId), Waited(h), "its task closed"));
+            if (h.HeldAs is { } place) heldSince = heldSince.Remove(place);
+        });
+        held = held.RemoveRange(closed);
         // One no longer due goes now rather than when its turn comes (Deskbar task bb52a87a): while it is held its task counts
         // as waiting for a slot, so a stall ask the session has answered meanwhile would keep the task out of the quiet
         // rule, and under "Waiting for a slot", for as long as the pace holds. Deliver would drop it anyway.
@@ -968,11 +983,13 @@ sealed class CommentWaker : IDisposable
         moot.ForEach(h =>
         {
             trace?.Invoke($"comment waker: {h.What} on {h.TaskId} dropped while it waited for a slot, no longer due");
-            LogMessage(h.TaskId, UsageEvents.MessageDropped(h.What, LogTitleOf(h.TaskId), Waited(h)));
+            LogMessage(h.TaskId, UsageEvents.MessageDropped(h.What, LogTitleOf(h.TaskId), Waited(h), "no longer due"));
             if (h.HeldAs is { } place) heldSince = heldSince.Remove(place);
         });
         held = held.RemoveRange(moot);
-        releasing = releasing.RemoveRange(releasing.Where(pair => DateTimeOffset.UtcNow - pair.Value.Since > ReleasingFor).Select(pair => pair.Key).ToArray());
+        var lapsed = releasing.Where(pair => DateTimeOffset.UtcNow - pair.Value.Since > ReleasingFor).Select(pair => pair.Key).ToArray();
+        releasing = releasing.RemoveRange(lapsed);
+        heldSince = heldSince.RemoveRange(lapsed.Where(place => !held.Any(h => h.HeldAs == place)));
         ReportHeld();
         var free = freeSlots();
         // A manager's relay of his words (PastPace) held only by his hold (task 7b445bda) goes as soon as the hold is gone,

@@ -53,17 +53,31 @@ public sealed partial class ClaudeSessions
 
     ImmutableDictionary<Guid, UsageWait> usageWaits = ImmutableDictionary<Guid, UsageWait>.Empty;
 
+    // Whether the first poll since Deskbar started has read the waiting lines (review of PR 1): the status lines are kept
+    // in tasks.json across a restart and the waits here are not, so without this every task still waiting got a second
+    // "waits" line at each restart, and its "goes" line counted from the restart.
+    bool usageWaitsSeeded;
+
     // Once a poll, after every road that writes a waiting line has run: the waits and goes since the last poll, and the
-    // starts past the pace brought up to date.
+    // starts past the pace brought up to date. The marks are kept whether or not a log is set (review of PR 1), since the
+    // footer's count reads them too.
     void NoteUsageLogTick(DateTimeOffset now)
     {
-        if (UsageLog is null) return;
+        NoteStartedAnyway(now);
+        if (UsageLog is not { } log) return;
         var lines = tasks.Board.Tasks.Where(task => task.IsOpen)
             .ToDictionary(task => task.Id, task => (task.StatusLine, LogTitle(task.Title)));
         var (after, events) = UsageWaits.Step(usageWaits, lines, WaitPrefixes, now);
+        if (!usageWaitsSeeded)
+        {
+            // The first poll: no lines for what was already waiting, and each wait dated from its last "waits" line before
+            // the restart when the log has one, so its "goes" line says the whole wait.
+            usageWaitsSeeded = true;
+            usageWaits = UsageWaits.Seeded(after, log.Events);
+            return;
+        }
         usageWaits = after;
-        events.ToList().ForEach(UsageLog.Record);
-        NoteStartedAnyway(now);
+        events.ToList().ForEach(log.Record);
     }
 
     // --- started past the pace -----------------------------------------------------------------------------------------
