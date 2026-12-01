@@ -342,7 +342,7 @@ public static class UsagePace
     /// <param name="until">When the hold, the reserve or the week reserve ends, when known; ignored by the pace's words.</param>
     /// <param name="zone">The zone the times are shown in (Petre's local).</param>
     /// <param name="heldFor">
-    /// While the usage alarm holds: the signals it holds for ("fast-burn"), said before the time (task 3206e543). On
+    /// While the usage alarm holds: the signals it holds for ("reload-storm"), said before the time (task 3206e543). On
     /// 2026-11-30 "usage held until 20:36" left Petre asking "20:36? Why?": the time was the hold's end, moved forward on
     /// every check while fast burn stayed tripped, and nothing on the line named the alarm. Now it reads "usage held
     /// (fast-burn) until 20:36", and the usage log (`deskbar.cmd usage log`) has each move of the end and why.

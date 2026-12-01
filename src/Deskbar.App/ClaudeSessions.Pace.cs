@@ -94,7 +94,7 @@ public sealed partial class ClaudeSessions
     string HeldBecause(string verb) =>
         CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
             ? UsagePace.QueuedReason(decision, HeldUntil(decision.Mode), TimeZoneInfo.Local,
-                // The hold's signals (task 3206e543): "usage held (fast-burn) until 20:36", so the time says what it ends.
+                // The hold's signals (task 3206e543): "usage held (reload-storm) until 20:36", so the time says what it ends.
                 decision.Mode == PaceMode.Held ? LiveHold(scheduler.Now).Map(h => string.Join(", ", h.Trips.Select(trip => trip.Signal))) : Maybe<string>.None)
             : $"{Cap} task sessions are running, the most Deskbar {verb} at once";
 

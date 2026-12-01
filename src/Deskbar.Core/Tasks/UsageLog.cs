@@ -230,7 +230,7 @@ public static class UsageEvents
     public static bool HoldMoved(DateTimeOffset logged, UsageHold hold, DateTimeOffset now) =>
         hold.EndsAt - logged >= HoldMoveLogged || (hold.EndsAt != logged && hold.LastTripped < now);
 
-    /// <summary>"Hold moved to 20:36: fast-burn last tripped at 20:06".</summary>
+    /// <summary>"Hold moved to 20:36: reload-storm last tripped at 20:06".</summary>
     public static string HoldMovedTo(UsageHold hold, TimeZoneInfo zone) =>
         $"Hold moved to {Clock(hold.EndsAt, zone)}: {Signals(hold)} last tripped at {Clock(hold.LastTripped, zone)}, "
         + $"and it lets go {UsageHold.QuietFor.TotalMinutes:0} minutes after the last trip";

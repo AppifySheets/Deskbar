@@ -137,7 +137,7 @@ Every 30 seconds while a Claude session works, when Deskbar works out your usage
 
 #### The hold
 
-When `fast-burn`, `reload-storm` or `early-limit` trips, Deskbar holds its own work as well: the usage pace drops to 0, so nothing of Deskbar's own starts or resumes (queued starts, keep-going resumes, comment deliveries, the manager's event wakes). Your own starts, comments and clicks are not held, and a session that is already working is not stopped. The bar's usage line says "held", and its tooltip lists each sign that holds it, when it tripped and what it measured. The other three signs do not hold: `runaway` and `empty-wakes` are about one session, and `spent-elsewhere` is not this computer's doing.
+When `reload-storm` or `early-limit` trips, Deskbar holds its own work as well: the usage pace drops to 0, so nothing of Deskbar's own starts or resumes (queued starts, keep-going resumes, comment deliveries, the manager's event wakes). Your own starts, comments and clicks are not held, and a session that is already working is not stopped. The bar's usage line says "held", and its tooltip lists each sign that holds it, when it tripped and what it measured. The other four signs do not hold: `runaway` and `empty-wakes` are about one session, `spent-elsewhere` is not this computer's doing, and `fast-burn` is usually a lot of real work. Holding a fast burn would only move the same work half an hour later, and the usage pace already slows Deskbar's own starts as the window empties. A fast-burn trip still goes to the investigator, so a burn that is a bug still gets looked at.
 
 #### Waiting, stopped at the reserve, and held by you
 
@@ -155,9 +155,9 @@ Their commands are `task start <id> --anyway`, `task hold <id>` and `task hold <
 
 The reply of `task start <id> --anyway` has an `outcome` line saying what went: a new session is starting, the waiting start went, the session was already working, or the session is asked to carry on. Sessions asked to carry on come up one at a time, and one whose conversation is long is compacted first, which takes about 40 seconds. So after a start anyway on many tasks at once, the board shows the later ones as ended for a few minutes. The outcome says how many are ahead of each one. A start anyway counts as your own request, so it waits only behind your own requests and the one being brought up, not behind the manager's or Deskbar's.
 
-The hold ends by itself 30 minutes after no holding sign is tripped any more. `deskbar.cmd usage-hold` says whether it holds and why; `deskbar.cmd usage-hold off` lets go at once, and a sign that is still over its threshold then does not hold again until it drops back and trips anew. The investigator can offer letting go as one of its choices. Work that waited is not lost: it starts as soon as the pace allows. A restart forgets the hold, and a burst still going trips it again on the first sum. `usage-alarm test fast-burn` holds like a real trip, to try it.
+The hold ends by itself 30 minutes after no holding sign is tripped any more. `deskbar.cmd usage-hold` says whether it holds and why; `deskbar.cmd usage-hold off` lets go at once, and a sign that is still over its threshold then does not hold again until it drops back and trips anew. The investigator can offer letting go as one of its choices. Work that waited is not lost: it starts as soon as the pace allows. A restart forgets the hold, and a burst still going trips it again on the first sum. `usage-alarm test reload-storm` holds like a real trip, to try it.
 
-The waiting line names what holds it: "Waits to resume: usage held (fast-burn) until 20:36". While a holding sign stays tripped the hold's end moves forward on every check, so that time can move; the usage log below records each move of five minutes or more and why.
+The waiting line names what holds it: "Waits to resume: usage held (reload-storm) until 20:36". While a holding sign stays tripped the hold's end moves forward on every check, so that time can move; the usage log below records each move of five minutes or more and why.
 
 The bar's footer counts tasks started anyway apart from the rest: `8/6 +6 anyway` instead of `14/6`, and its tooltip names them. They still take slots, so Deskbar's own starts wait until fewer than the cap run. A task stops being counted apart when its session ends its turn or the task closes.
 
@@ -166,9 +166,9 @@ The bar's footer counts tasks started anyway apart from the rest: `8/6 +6 anyway
 Every usage and throttling decision is one line in the usage log, with when and why: each meter reading that moves a whole percent or resets, each pace change, each alarm trip, the hold starting, moving its end and ending, each task held back and let go (with the line it waited under and for how long), each of Deskbar's messages held for a slot and let go, each start anyway, each keep-warm ping and what it cost, each compaction before a resume, and each wake. `deskbar.cmd usage log` prints the last two hours, oldest first in local time:
 
 ```
-20:06:12  alarm      Usage alarm: fast-burn, 15.1 points in 15 minutes
-20:06:12  hold       Hold on for fast-burn: Deskbar's own starts, resumes and messages wait until 20:36. ...
-20:06:40  waits      Chat live progress waits: Waits to resume: usage held (fast-burn) until 20:36
+20:06:12  alarm      Usage alarm: reload-storm, 5 cold reloads of 100K tokens or more in 10 minutes
+20:06:12  hold       Hold on for reload-storm: Deskbar's own starts, resumes and messages wait until 20:36. ...
+20:06:40  waits      Chat live progress waits: Waits to resume: usage held (reload-storm) until 20:36
 20:09:43  anyway     Started anyway, past the pace (pace 0 of 6, held): Chat live progress; its session is asked to carry on
 ```
 

@@ -24,7 +24,8 @@ namespace Deskbar.App;
 //
 //
 // THE HOLD (section 3; when it starts and ends is Core's UsageHold). Each check hands its trips and checks to UsageHold.Next
-// right after Step: a trip of fast burn, reload storm or early limit starts or widens the hold, a hold signal still
+// right after Step: a trip of reload storm or early limit (not fast burn, UsageAlarm.HoldSignals says why) starts or
+// widens the hold, a hold signal still
 // tripped keeps it going. The pace reads it through PaceHold (the App sets PaceHold = HoldReason), so while it is in force
 // the pace is 0 and only Petre's own roads start work. It ends 30 minutes after no hold signal is tripped, checked
 // whenever anything asks (the pace asks on every gate, the bar on every redraw), so it needs no timer of its own, or at

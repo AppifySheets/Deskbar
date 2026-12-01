@@ -4,7 +4,7 @@ using CSharpFunctionalExtensions;
 namespace Deskbar.Core.Tasks;
 
 // THE HOLD (section 3 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, Deskbar task ec5efb52, the last part of
-// the usage watch's step 1). When fast burn, reload storm or early limit trips (UsageAlarm.HoldSignals), Deskbar stops
+// the usage watch's step 1). When reload storm or early limit trips (UsageAlarm.HoldSignals), Deskbar stops
 // starting its own automatic work at once: the pace of the usage pacing design (UsagePace, pacing step 3) goes to 0
 // through its seam, ClaudeSessions.PaceHold, with this hold's reason in words. Every gate the pace feeds (the keeper's
 // resumes, queued starts, wrap_up and held wakes, CommentWaker's deliveries, the stalled ask, the manager's event wakes,
@@ -13,7 +13,9 @@ namespace Deskbar.Core.Tasks;
 // context it already paid for.
 //
 // Runaway, empty wakes and spent elsewhere do not hold: the first two are about particular sessions, and the third is not
-// this machine's doing, so a hold for everything would only punish the rest (section 3).
+// this machine's doing, so a hold for everything would only punish the rest (section 3). Fast burn does not hold either
+// since Deskbar task 37051396: a burn is usually real work, holding it only delays the same spend, and the pace already
+// answers spending (UsageAlarm.HoldSignals says more).
 //
 // HOW IT ENDS, whichever comes first:
 //   * Petre lets go: `deskbar.cmd usage-hold off`, which the investigator also runs when he picks that option.
@@ -43,7 +45,7 @@ public sealed record UsageHold(IReadOnlyList<UsageTrip> Trips, DateTimeOffset La
     /// <summary>When the hold ends by itself unless a hold signal is seen tripped again before then.</summary>
     public DateTimeOffset EndsAt => LastTripped + QuietFor;
 
-    /// <summary>Whether a trip's signal is one the hold holds on (fast burn, reload storm, early limit).</summary>
+    /// <summary>Whether a trip's signal is one the hold holds on (reload storm, early limit).</summary>
     public static bool Holds(UsageTrip trip) =>
         UsageAlarm.Named(trip.Signal).Map(UsageAlarm.HoldSignals.Contains).GetValueOrDefault(false);
 
@@ -73,8 +75,8 @@ public sealed record UsageHold(IReadOnlyList<UsageTrip> Trips, DateTimeOffset La
 
     /// <summary>
     /// The hold's reason, which the pace takes as its "why": in `deskbar.cmd usage`, the bar's tooltip and the trace.
-    /// "the usage alarm holds Deskbar's own work (fast-burn at 10:04: 21.7 points in 15 minutes); it lets go at 10:41 if
-    /// nothing trips again, or now with usage-hold off".
+    /// "the usage alarm holds Deskbar's own work (reload-storm at 10:04: 6 cold reloads of 100K tokens or more in 10
+    /// minutes); it lets go at 10:41 if nothing trips again, or now with usage-hold off".
     /// </summary>
     public string Reason(TimeZoneInfo zone) =>
         $"the usage alarm holds Deskbar's own work ({string.Join("; ", Trips.Select(trip => $"{trip.Signal} at {Clock(trip.At, zone)}: {trip.Summary}"))}); "
