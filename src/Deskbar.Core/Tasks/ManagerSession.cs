@@ -208,16 +208,26 @@ public static class ManagerSession
     // where the user already sees the message (WithoutEcho: the manager's page draws the stored bubble, the Inbox line
     // shows the answer). A resume delivers the message as a prompt, which the terminal shows as the user's own line, so
     // only the waiter's roads add the request (ByWaiter). The user picked this over typing into the terminal (2026-11-28).
+    //
+    // BEFORE THE FIRST TOOL CALL (task 826349ed, "deskbar in the terminal instead of the message, why?"). The first wording
+    // said "begin your reply with" the line, and the manager read "reply" as its answer's text: it looked things up first
+    // and wrote the echo with the answer. Measured on 2026-12-01 over every manager transcript on this machine: 117 page
+    // messages came by the waiter, and in 103 of them one or more tool calls (84 of them a deskbar.cmd lookup) ran before
+    // the echo, which arrived a median of about 17 s after the wake and up to 3.5 minutes after it. All that while the
+    // terminal showed only "● Deskbar" and the running commands. So the request now names the tool call. An echo written
+    // on its own, before the steps, is a message by itself: the page already skips an echo-only message
+    // (ClaudeChatStream.Visible), and the Inbox line reads the turn's LAST message (AfterStop), which is the answer.
 
     /// <summary>The start of the reply line that repeats the user's page message in the manager's terminal.</summary>
     public const string EchoMarker = "> From your page:";
 
     /// <summary>What the waiter's copy of a page message adds, asking the manager to repeat the user's words first.</summary>
     public static readonly string EchoRequest =
-        "Deskbar's hook brought you this, so your terminal showed the user only \"Deskbar\", not their words. Begin your "
-        + $"reply with one line, \"{EchoMarker} \" followed by their words copied unchanged on that one line (their lines "
-        + "joined with \" / \", cut with … after 200 characters), then a blank line and your answer. Deskbar hides that line "
-        + "on your page and in the Inbox.";
+        "Deskbar's hook brought you this, so your terminal shows the user only \"Deskbar\", not their words, until you write "
+        + "them. So write them before anything else, before your first tool call too: one line, "
+        + $"\"{EchoMarker} \" followed by their words copied unchanged on that one line (their lines joined with \" / \", cut "
+        + "with … after 200 characters). Then do what the message needs and answer; if your answer comes right after that "
+        + "line in the same text, leave a blank line between. Deskbar hides that line on your page and in the Inbox.";
 
     /// <summary>
     /// A message as the comment waiter delivers it: a page message gets EchoRequest after it (once), anything else (a
