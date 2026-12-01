@@ -1244,17 +1244,22 @@ public partial class App : Application
     // raise but NO switch, a minimized window restored without activation, and the keyboard left where Petre is typing
     // (task 7b17a573: "don't even take me away from my current thread"). A task added on another workspace than the one
     // in front therefore shows its window here for the moment the shell takes to place it, then goes over there.
+    //
+    // `raise` false is TasksBoard.PutTaskWindowBack (Deskbar task de17bc89, a window reopened at start where it was left):
+    // only the move, with no switch, no activation and no raise either, so the windows coming back at a start neither
+    // take the keyboard nor cover the window Petre is working in. Only with `activate` false.
     void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace) => BringTaskWindowHere(hwnd, workspace, activate: true);
 
     void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate, int triesLeft = TaskWindowPlaceTries,
-        Maybe<Guid> frontAtFirst = default)
+        Maybe<Guid> frontAtFirst = default, bool raise = true)
     {
         // A newer open replaces a wait in flight, but keeps a click's activation (review of task 6fd73502): a quiet open
-        // of the same window arriving during a click's wait must not quietly drop the click.
+        // of the same window arriving during a click's wait must not quietly drop the click, nor its raise.
         if (taskWindowPlacing.Remove(hwnd, out var waiting))
         {
             waiting.Wait.Dispose();
             activate |= waiting.Activate;
+            raise |= waiting.Raise;
         }
         if (!NativeMethods.IsWindow(hwnd)) return;
         var window = new WindowHandle(hwnd);
@@ -1294,9 +1299,9 @@ public partial class App : Application
                         {
                             // This wait is over: its own entry goes, so the retry below starts with nothing to merge.
                             taskWindowPlacing.Remove(hwnd);
-                            BringTaskWindowHere(hwnd, workspace, activate, triesLeft - 1, first);
+                            BringTaskWindowHere(hwnd, workspace, activate, triesLeft - 1, first, raise);
                         });
-                    taskWindowPlacing[hwnd] = (again, activate);
+                    taskWindowPlacing[hwnd] = (again, activate, raise);
                     return;
                 }
                 ClickTrace.Write($"task window 0x{hwnd:X}: still on no desktop after {TaskWindowPlaceTries} tries ({on.Error}), left where it is");
@@ -1319,6 +1324,8 @@ public partial class App : Application
                 ClickTrace.Write($"task window 0x{hwnd:X}: switched to its task's workspace: {(switched.IsSuccess ? "ok" : switched.Error)}");
             }
         }
+        // A window put back at start stays as it opened: minimized if it was, under whatever is on top (see `raise`).
+        if (!activate && !raise) return;
         if (!activate)
         {
             if (NativeMethods.IsIconic(hwnd))
@@ -1351,7 +1358,7 @@ public partial class App : Application
 
     // The wait in flight for each task window, so a newer open of the same window replaces it rather than running twice,
     // with whether that wait was for a click (Activate), which the replacing open keeps.
-    readonly Dictionary<nint, (IDisposable Wait, bool Activate)> taskWindowPlacing = new();
+    readonly Dictionary<nint, (IDisposable Wait, bool Activate, bool Raise)> taskWindowPlacing = new();
 
     // The live desktop of the task's workspace (WorkspaceManager.DesktopOfWorkspace), or why there is none: no workspace,
     // no manager, or a workspace whose desktop is gone. The caller then uses the desktop in front.
@@ -3525,6 +3532,11 @@ public partial class App : Application
                 // The same without the activation or the switch, for an add box's start (Deskbar task 2d3ccb8d): the
                 // window lands on top on its task's workspace while the keyboard stays in the box.
                 ShowTaskWindowHere = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false),
+                // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
+                // no switch, activation or raise, so a start takes nothing from where Petre is working.
+                PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
+                // The workspace a task window sits on, saved with it so a start puts it back there (task de17bc89).
+                WorkspaceOfWindow = hwnd => manager is { } m ? m.WorkspaceOf(new WindowHandle(hwnd)).Map(w => w.Id) : Maybe<Guid>.None,
                 // A click on a task whose window is new goes to the task's workspace before the window first shows, so it
                 // appears there (Deskbar task 6fd73502).
                 GoToTaskWorkspace = GoToTaskWorkspaceBeforeShow,
@@ -3558,6 +3570,10 @@ public partial class App : Application
             // The manager's docked panel (task 71aae045) the same way: handed to the board, and reopened when left open.
             tasksBoard.DockManager(managerWindow, managerPanel);
             if (manager.State.ManagerDockOpen) tasksBoard.RestoreManager();
+            // The task windows open at the last exit (AppState.OpenTaskWindows, Deskbar task de17bc89, "open tasks should
+            // return to their places after deskbar is restarted") open again, each at its place and on its workspace,
+            // without the keyboard.
+            tasksBoard.RestoreWindows();
 
             hotkeys = new HotkeyService(direction => switcher.Step(direction), boundSwitcher,
                 () => quickFind.Show(), boundQuickFind);

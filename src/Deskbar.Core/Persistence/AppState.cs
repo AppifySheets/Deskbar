@@ -681,6 +681,14 @@ public sealed record AppState(
     // centred on the screen in front. See TaskWindowState for the coordinates.
     public TaskWindowState? TaskWindow { get; init; }
 
+    // The task windows open when the app was last left, each with its own place (Deskbar task de17bc89, Petre: "open
+    // tasks should return to their places after deskbar is restarted"). TaskWindow above is the one place a NEW task
+    // window opens at; this is the list a start reopens, every window where it was. Kept current as windows open, move
+    // and close (so a crash loses only the last moves), and written whole by the board's Shutdown just before the
+    // windows close with the app, which is when each one's workspace is read. Empty in every state.json written
+    // before this key: nothing reopens.
+    public IReadOnlyList<OpenTaskWindow> OpenTaskWindows { get; init; } = [];
+
     // Whether the tasks window shows its Matrix (Covey's 2 by 2) rather than its List (Task 12, Ruling 28: "a List /
     // Matrix switch in the toolbar (remembered)"). False, the List, in every state.json written before this key.
     public bool TasksMatrix { get; init; }
@@ -975,6 +983,12 @@ public sealed record TasksWindowState(int Left, int Top, int Width, int Height, 
 // screen coordinates, so the workspace-versus-screen offset (NativeMethods.WINDOWPLACEMENT) cancels out; and
 // SetWindowPlacement itself pulls a rectangle no screen holds any more back onto one.
 public sealed record TaskWindowState(int Left, int Top, int Right, int Bottom, bool Maximized);
+
+// One task window left open (AppState.OpenTaskWindows, Deskbar task de17bc89): which task, where the window sat (its
+// own rectangle, in TaskWindowState's coordinates), whether it was minimized, and the workspace whose desktop it was
+// on. Workspace is null when the window was on an unnamed desktop or had not been placed yet; a start then puts the
+// window on its task's workspace, as a quiet open does. A workspace deleted since is read the same way.
+public sealed record OpenTaskWindow(Guid Task, TaskWindowState Place, Guid? Workspace, bool Minimized);
 
 public sealed record TasksPanelState(bool Open, double Width)
 {

@@ -244,6 +244,20 @@ public sealed partial class TasksBoard : IDisposable
     internal Action<nint, Maybe<Guid>>? GoToTaskWorkspace { get; init; }
 
     /// <summary>
+    /// Puts a task window reopened at start back on the workspace it was left on (Deskbar task de17bc89, RestoreWindows):
+    /// the App moves it onto that workspace's desktop once the shell has placed it, and does nothing else: no switch, no
+    /// activation and no raise, since a start must not take the keyboard or cover the window Petre is working in. A
+    /// workspace with no live desktop sends it to the desktop in front. None (the tests): it stays where it opened.
+    /// </summary>
+    internal Action<nint, Maybe<Guid>>? PutTaskWindowBack { get; init; }
+
+    /// <summary>
+    /// The workspace whose desktop a task window is on now (Deskbar task de17bc89), saved with the window so a start puts
+    /// it back there. None for an unnamed desktop or a window the shell has not placed yet. None (the tests): never known.
+    /// </summary>
+    internal Func<nint, Maybe<Guid>>? WorkspaceOfWindow { get; init; }
+
+    /// <summary>
     /// Whether the window lives on a workspace the tiler acts on (task 4c746a42: a task window tiles like any app's
     /// window). A task window there does not save its place, since the grid chose it, even while it is minimized or
     /// maximized and so off the grid. The app asks the window's workspace; the tests and a copy with no tiling: never.
@@ -874,7 +888,8 @@ public sealed partial class TasksBoard : IDisposable
     // as before, and a window already open elsewhere is moved to where it belongs before it is brought forward, since
     // activating it where it is would take Windows to that desktop. One place, shared by every task window, is remembered across restarts
     // (AppState.TaskWindow, "remember size and position"); a second window opened while one is up is cascaded a little
-    // so it does not sit exactly over the first.
+    // so it does not sit exactly over the first. The windows open when the app closes come back at the next start, each
+    // where it was (Deskbar task de17bc89, see REOPENED AT START below).
     //
     // HOW THEY STAY CURRENT. Every redraw of the board (a task changed, a session list arrived, a workspace renamed)
     // redraws each open task window from the board as it is, whether or not the panel is open, and the window skips a
@@ -892,30 +907,45 @@ public sealed partial class TasksBoard : IDisposable
     /// be adding the next note (task 7b17a573: "don't even take me away from my current thread"). Every click on "Open
     /// in window" activates, as before.
     /// </param>
-    public Result OpenWindow(Guid id, bool activate = true)
+    public Result OpenWindow(Guid id, bool activate = true) => OpenWindow(id, activate, restore: null);
+
+    // OpenWindow, or with `restore` a window reopened at start where it was left (RestoreWindows, Deskbar task de17bc89):
+    // its own place instead of the shared one, never cascaded, minimized again when it was, on the workspace it was on
+    // (the task's own when that workspace is gone or was never known), and put there without a switch, an activation
+    // or a raise (PutTaskWindowBack).
+    Result OpenWindow(Guid id, bool activate, OpenTaskWindow? restore)
     {
         if (shutDown) return Result.Failure("Deskbar is closing");
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
         if (task.HasNoValue) return Report(Result.Failure($"No task with id {id}"));
         // Where the window belongs: the task's workspace (task 6fd73502, see WHERE THEY OPEN above), read from the board
-        // now, so a task moved to another workspace since its window opened brings the window along on the next open.
-        var home = task.Value.WorkspaceId;
+        // now, so a task moved to another workspace since its window opened brings the window along on the next open. A
+        // reopened window goes back to the workspace it was left on, while that workspace still exists.
+        var home = restore is { Workspace: { } left } && manager.State.Workspaces.Any(w => w.Id == left)
+            ? Maybe<Guid>.From(left)
+            : task.Value.WorkspaceId;
         if (!taskWindows.TryGetValue(id, out var shown))
         {
             shown = NewTaskWindow();
             shown.Actions = actions;
             // Each move, resize or close saves the one shared place (a no-op when unchanged); a close also lets go of it.
             // Not while the window is on a tiled workspace (task 4c746a42): the grid chose that rectangle, not Petre, and
-            // saving it would make the next task window on an untiled workspace open at a tile's size.
+            // saving it would make the next task window on an untiled workspace open at a tile's size. Every one also
+            // updates the list of open windows a start reopens (Deskbar task de17bc89), tiled or not: a tiled window is
+            // reopened on its workspace, where the grid places it again.
             var window = shown;
             shown.PlaceChanged = place =>
             {
                 if (!OnTiledWorkspace(window.EnsureHandle())) _ = manager.SaveTaskWindow(place);
+                RememberOpenWindows();
             };
             shown.Leaving = () =>
             {
                 taskWindows.Remove(id);
                 if (lastTaskWindow == id) lastTaskWindow = null;
+                // A window Petre closed (or whose task was deleted) is not reopened; RememberOpenWindows does nothing once
+                // the app is shutting down, so the windows closing with it stay listed (see Shutdown).
+                RememberOpenWindows();
             };
             // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage).
             shown.Activated += (_, _) => lastTaskWindow = id;
@@ -926,10 +956,18 @@ public sealed partial class TasksBoard : IDisposable
             // Listed BEFORE it opens (review of task 6fd73502): the switch in beforeShow is a COM call, which pumps messages
             // on this thread, and a second open of the same task arriving in that pump (a double click, `task open`) must
             // find this window rather than make another. The cascade counts the windows open before this one.
-            var cascade = taskWindows.Count;
+            var cascade = restore is null ? taskWindows.Count : 0;
             taskWindows[id] = shown;
-            shown.Open(manager.State.TaskWindow, cascade: cascade, activate: activate,
-                beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null);
+            shown.Open(restore?.Place ?? manager.State.TaskWindow, cascade: cascade, activate: activate,
+                beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null,
+                minimized: restore?.Minimized ?? false);
+            RememberOpenWindows();
+        }
+        if (restore is not null)
+        {
+            // Back on its workspace and nothing more (see PutTaskWindowBack); the tests have none and leave it here.
+            PutTaskWindowBack?.Invoke(shown.EnsureHandle(), home);
+            return Result.Success();
         }
         // Opened or brought forward: the manager's "current task" while tasks open in windows (OpenInboxPage, task
         // 2d8215a1), set here as well as on activation, since Windows may not activate it at once.
@@ -945,6 +983,62 @@ public sealed partial class TasksBoard : IDisposable
         if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle(), home);
         else shown.ActivateHere();
         return Result.Success();
+    }
+
+    // REOPENED AT START (Deskbar task de17bc89, Petre: "open tasks should return to their places after deskbar is
+    // restarted"). The windows open when the app was last left are listed in AppState.OpenTaskWindows, each with its own
+    // place, whether it was minimized, and the workspace it was on. The list is kept as windows open, move and close,
+    // and written whole by Shutdown just before they close with the app, which is the only moment a window moved to
+    // another desktop with Win+Tab or a drag on the bar is noticed (nothing tells the board of that move). A crash keeps
+    // the list as it was at the last open, move or close. A start reopens each one quietly: at its place, on its
+    // workspace, without a switch, the keyboard or a raise (OpenWindow with `restore`). Two things cannot come back as
+    // they were. A maximized window reopens at its normal size, since Windows cannot maximize a window without
+    // activating it (TaskDetailWindow.OnSourceInitialized), and that would take the keyboard, or take Petre to its
+    // desktop. And one on an unnamed desktop goes to its task's workspace, since only workspaces are saved.
+
+    /// <summary>
+    /// Reopens the task windows open when the app was last left (AppState.OpenTaskWindows), each where it was, without
+    /// taking the keyboard. A window whose task has been deleted since is dropped from the list. Called once at start.
+    /// </summary>
+    public void RestoreWindows()
+    {
+        var reopened = manager.State.OpenTaskWindows.Where(w => tasks.Board.Tasks.Any(t => t.Id == w.Task)).ToList();
+        // Not listed again one by one while they open: a window just shown sits on the desktop in front until it is put
+        // back (PutTaskWindowBack, a little later), and listing it then would save that desktop's workspace as its own.
+        restoring = true;
+        try
+        {
+            reopened.ForEach(w => OpenWindow(w.Task, activate: false, restore: w));
+        }
+        finally
+        {
+            restoring = false;
+        }
+        // The list as it was, less the windows whose task is gone.
+        _ = manager.SaveOpenTaskWindows(reopened);
+    }
+
+    // Set while RestoreWindows reopens the windows (see there).
+    bool restoring;
+
+    // The open task windows saved as the list a start reopens (see REOPENED AT START), unless the app is shutting down
+    // (the windows then close with it and must stay listed) or reopening them (RestoreWindows). Each window's place is read from the window; its workspace
+    // from the desktop it is on, else the one saved for it before, since a window just opened or reopened is on no
+    // desktop for a moment. A window with no place yet keeps its saved entry too.
+    void RememberOpenWindows()
+    {
+        if (shutDown || restoring) return;
+        var before = manager.State.OpenTaskWindows;
+        var open = taskWindows.Select(pair =>
+        {
+            var was = before.FirstOrDefault(w => w.Task == pair.Key);
+            var workspace = (WorkspaceOfWindow?.Invoke(pair.Value.EnsureHandle()) ?? Maybe<Guid>.None)
+                .Map(id => (Guid?)id).GetValueOrDefault(was?.Workspace);
+            return pair.Value.Place() is { } now
+                ? new OpenTaskWindow(pair.Key, now.Place, workspace, now.Minimized)
+                : was is null ? null : was with { Workspace = workspace };
+        }).OfType<OpenTaskWindow>().ToList();
+        _ = manager.SaveOpenTaskWindows(open);
     }
 
     /// <summary>Whether the task has a window open (for the tests and the bar's menu).</summary>
@@ -1713,11 +1807,14 @@ public sealed partial class TasksBoard : IDisposable
     public void Shutdown()
     {
         if (shutDown) return;
+        // The open task windows listed as they are now, each on the desktop it sits on, before shutDown is set (so the
+        // list is written) and before they close (Deskbar task de17bc89): the next start reopens them where they were.
+        RememberOpenWindows();
         shutDown = true;
         Remember(open: panel.IsShown);
         Dispose();
-        // The task windows close with the app (their place is already saved, on every move and close); they are not
-        // reopened at the next start.
+        // The task windows close with the app; the list written above is what the next start reopens (RestoreWindows),
+        // and their closing here leaves it alone (RememberOpenWindows does nothing once shutDown is set).
         taskWindows.Values.ToList().ForEach(w => w.CloseForGood());
         taskWindows.Clear();
         panel.Shutdown();
