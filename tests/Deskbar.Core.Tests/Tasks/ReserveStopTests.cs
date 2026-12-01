@@ -253,4 +253,21 @@ public sealed class ReserveStopTests
     [Fact]
     public void The_reserve_resume_reason_has_its_name() =>
         Assert.Equal("reserve-resume", WakeLedger.Name(WakeReason.ReserveResume));
+
+    // ANOTHER WINDOW (task baf83d68): after an account switch or a reset by hand the reading names another reset, so the
+    // moment the old window entered the reserve is forgotten; the same window, either the five hours' or the week's, keeps it.
+    [Fact]
+    public void Only_the_same_window_keeps_the_moment_the_reserve_began()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        var until = now.AddHours(2);
+        UsageReading Reading(DateTimeOffset fiveHour, DateTimeOffset week) =>
+            new(new UsageWindow(0.4, fiveHour, "allowed", now), new UsageWindow(0.5, week, "allowed", now));
+
+        Assert.True(ReserveStop.StillTheWindow(until, Reading(until.AddSeconds(30), now.AddDays(3))));
+        Assert.True(ReserveStop.StillTheWindow(until, Reading(now.AddHours(5), until)));
+        // The account switch of 2026-12-01: the five hours reset at 18:00 on the old account, 21:00 on the new one.
+        Assert.False(ReserveStop.StillTheWindow(until, Reading(until.AddHours(3), now.AddDays(3))));
+        Assert.False(ReserveStop.StillTheWindow(until, null));
+    }
 }

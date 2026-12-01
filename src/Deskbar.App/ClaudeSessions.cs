@@ -2383,8 +2383,10 @@ public sealed partial class ClaudeSessions : IDisposable
         if (probeRunning) return;
         var limitWait = resuming && LimitStops(now).Any(stop => !stop.Refuted && !LimitLifted.Map(at => at > stop.At).GetValueOrDefault(false));
         var runs = ClaudeRunning.Count(lastLive.ToList(), wokenAt, now, tasks.TurnsStarted, tasks.TurnsEnded) > 0;
-        // Deskbar's own messages held for a slot (CommentWaker, usage pacing step 3) wait too.
-        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0;
+        // Deskbar's own messages held for a slot (CommentWaker, usage pacing step 3) wait too, and so do sessions stopped for
+        // the usage limits (StoppedForLimitsWait, task baf83d68): with every session stopped and nothing running, nothing
+        // else would read, and an account switch or a reset by hand would go unseen until the old window's reset.
+        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0 || StoppedForLimitsWait();
         var reason = UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait));
         if (reason.HasNoValue) return;
         probeRunning = true;

@@ -119,4 +119,89 @@ public class UsageHoldTests
     {
         Assert.True(UsageHold.Next(None, [], [Tripped(UsageSignal.ReloadStorm)], T0.AddMinutes(1)).HasNoValue);
     }
+
+    // EARLY LIMIT LETS GO ON A FRESH READING (task baf83d68, Petre: "holding should reevaluate based on limit changes. i am
+    // changing claude accounts or resetting manually"). On 2026-12-01 the hold held for early-limit from 15:37 at 98%; he
+    // switched accounts at 16:00, the reading said 0%, and the hold still sat until 16:30.
+
+    static AlarmCheck Early(double percent, double? threshold = 95) => new(UsageSignal.EarlyLimit, percent, threshold, $"{percent:0}% used");
+
+    static Maybe<UsageHold> EarlyHold() =>
+        UsageHold.Next(None, [Trip(UsageSignal.EarlyLimit, T0, "98% used with 2h to the reset")], [Early(98)], T0, T0.AddMinutes(-1));
+
+    [Fact]
+    public void An_account_switch_reading_0_percent_ends_an_early_limit_hold_at_once()
+    {
+        var hold = UsageHold.Next(EarlyHold(), [], [Early(0)], T0.AddMinutes(23), T0.AddMinutes(23));
+
+        Assert.True(hold.HasNoValue);
+    }
+
+    // The reading that tripped it, or any older one, says nothing new: the hold stays until a reading after the trip.
+    [Fact]
+    public void A_reading_older_than_the_trip_does_not_lift_it()
+    {
+        var hold = UsageHold.Next(EarlyHold(), [], [Early(0)], T0.AddMinutes(1), T0.AddMinutes(-1));
+
+        Assert.True(hold.HasValue);
+    }
+
+    // A trip made by hand (`usage-alarm test early-limit`) has no reading behind it and no checks: it holds as before.
+    [Fact]
+    public void A_check_with_no_reading_time_does_not_lift_it()
+    {
+        var hold = UsageHold.Next(EarlyHold(), [], [Early(0)], T0.AddMinutes(1));
+
+        Assert.True(hold.HasValue);
+    }
+
+    // 95% then 94% must not hold, let go and hold again: the reading has to be LiftMargin under the line.
+    [Theory]
+    [InlineData(94, true)]
+    [InlineData(90.5, true)]
+    [InlineData(90, false)]
+    [InlineData(40, false)]
+    public void It_lifts_only_once_the_reading_is_well_under_the_line(double percent, bool stillHeld)
+    {
+        var hold = UsageHold.Next(EarlyHold(), [], [Early(percent)], T0.AddMinutes(5), T0.AddMinutes(5));
+
+        Assert.Equal(stillHeld, hold.HasValue);
+    }
+
+    // Early limit turned off while it holds: nothing it measures can hold any more.
+    [Fact]
+    public void Early_limit_turned_off_lifts_its_hold()
+    {
+        Assert.True(UsageHold.Next(EarlyHold(), [], [Early(98, null)], T0.AddMinutes(5), T0.AddMinutes(5)).HasNoValue);
+    }
+
+    // A reload storm in the same hold keeps it: only early limit's reason leaves.
+    [Fact]
+    public void A_reload_storm_in_the_same_hold_keeps_holding()
+    {
+        var hold = UsageHold.Next(EarlyHold(), [Trip(UsageSignal.ReloadStorm, T0.AddMinutes(2))], [], T0.AddMinutes(2));
+
+        hold = UsageHold.Next(hold, [], [Early(0), Clear(UsageSignal.ReloadStorm)], T0.AddMinutes(5), T0.AddMinutes(5));
+
+        Assert.Equal(["reload-storm"], hold.Value.Trips.Select(trip => trip.Signal));
+        Assert.False(hold.Value.ForEarlyLimit);
+        Assert.Equal(T0.AddMinutes(2) + UsageHold.QuietFor, hold.Value.EndsAt);
+    }
+
+    // A reload storm hold is never lifted by a reading: the half hour is its rule.
+    [Fact]
+    public void A_reload_storm_hold_alone_is_not_lifted_by_a_low_reading()
+    {
+        var hold = UsageHold.Next(None, [Trip(UsageSignal.ReloadStorm, T0)], [], T0);
+
+        Assert.True(UsageHold.Next(hold, [], [Early(0)], T0.AddMinutes(5), T0.AddMinutes(5)).HasValue);
+    }
+
+    // The words say a reading can lift it sooner, only when early limit is among its reasons.
+    [Fact]
+    public void The_reason_says_a_reading_lifts_an_early_limit_hold_sooner()
+    {
+        Assert.Contains("sooner once a reading shows the limit back", EarlyHold().Value.Reason(Zone));
+        Assert.DoesNotContain("sooner", UsageHold.Next(None, [Trip(UsageSignal.ReloadStorm, T0)], [], T0).Value.Reason(Zone));
+    }
 }

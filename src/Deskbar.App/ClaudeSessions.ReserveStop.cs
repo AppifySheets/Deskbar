@@ -59,7 +59,13 @@ public sealed partial class ClaudeSessions
         // Memory only: after a restart inside the reserve it starts again at the first poll, so a session Petre woke inside
         // the reserve just before the restart can be stopped once and is told to carry on after the reset; the other way
         // round (a session running unstopped) is the failure this exists to prevent.
-        if (reserveSince is { } began && now >= began.Until) reserveSince = null;
+        // ANOTHER WINDOW (task baf83d68, Petre switches accounts or resets the limits by hand): once the window is out of the
+        // reserve and the reading names a reset that is not this moment's window's, the moment belongs to a window that is
+        // gone, so it is forgotten too. Otherwise a new account reaching the reserve before the old reset would count every
+        // wake since the OLD account crossed the line as made inside the reserve. Inside the reserve it stays, and so does
+        // the same window flickering out of it (the review case above): only a different reset forgets it.
+        if (reserveSince is { } began && (now >= began.Until || (!inReserve && !ReserveStop.StillTheWindow(began.Until, usage))))
+            reserveSince = null;
         // A reset already behind (a reading from the window before, the reckoning past it) gives five hours from now, so the
         // moment is not forgotten on the very next poll.
         if (inReserve && reserveSince is null)
@@ -276,6 +282,18 @@ public sealed partial class ClaudeSessions
     /// (CommentWaker), a start nobody clicked for is refused, and his comment or start lifts it (EndHold).
     /// </summary>
     public bool HeldByYou(Guid taskId) => tasks.Board.Tasks.Any(task => task.Id == taskId && task.IsOpen && ReserveStop.HeldByHand(task.StatusLine));
+
+    /// <summary>
+    /// Whether an open task's session waits for the usage limits to allow work again: stopped at the reserve, held by hand
+    /// until the limits are back (ReserveStop.StoppedForLimits), or told to carry on and not yet delivered (CarryOnLine).
+    /// The usage meter counts it as work that waits (ReadUsageIfDue, task baf83d68), so it keeps reading every
+    /// UsageMeter.WhileWaiting while nothing runs, and an account switch or a reset by hand is seen within minutes, not at
+    /// the old window's reset. A plain hold is left out: it waits for Petre, not for the limits, so reading for it would
+    /// only cost.
+    /// </summary>
+    bool StoppedForLimitsWait() =>
+        tasks.Board.Tasks.Any(task => task.IsOpen && task.IsClaudes
+            && (ReserveStop.StoppedForLimits(task.StatusLine) || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)));
 
     /// <summary>
     /// The latest sessions of open tasks stopped at the reserve and not working since: keep-warm counts them as held work,

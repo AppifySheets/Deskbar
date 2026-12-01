@@ -216,7 +216,10 @@ public static class UsageEvents
     public static string HoldStarted(Maybe<UsageHold> before, UsageHold hold, TimeZoneInfo zone) =>
         (before.HasValue ? $"Hold now also for {string.Join(", ", hold.Trips.Select(t => t.Signal).Except(before.Value.Trips.Select(t => t.Signal)))}" : $"Hold on for {Signals(hold)}")
         + $": Deskbar's own starts, resumes and messages wait until {Clock(hold.EndsAt, zone)}. "
-        + $"It lets go {UsageHold.QuietFor.TotalMinutes:0} minutes after the last trip, later if a hold signal stays tripped, or now with usage-hold off";
+        + $"It lets go {UsageHold.QuietFor.TotalMinutes:0} minutes after the last trip, later if a hold signal stays tripped, "
+        // Early limit lets go sooner, on the first reading that shows the limit back (UsageHold.LimitsBack, task baf83d68).
+        + (hold.ForEarlyLimit ? "sooner once a reading shows the limit back, " : "")
+        + "or now with usage-hold off";
 
     /// <summary>How far the hold's end must move past the end last logged before it is logged again.</summary>
     public static readonly TimeSpan HoldMoveLogged = TimeSpan.FromMinutes(5);
