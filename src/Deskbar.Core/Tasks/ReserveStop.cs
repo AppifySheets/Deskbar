@@ -339,6 +339,15 @@ public static class ReserveStop
     /// <summary>Whether carry-ons may go: Deskbar's own work goes at all (pace above 0) and the window has the margin left.</summary>
     public static bool MayCarryOn(int pace, double? left) => pace > 0 && (left ?? CarryOnMargin) >= CarryOnMargin;
 
+    /// <summary>
+    /// Whether the reading still names the window whose reset is <paramref name="until"/>, the five-hour one or the week's
+    /// (their resets within UsageReckoning.SameWindow of it). False after an account switch or a reset by hand, which give
+    /// another reset (task baf83d68), and with no reading at all.
+    /// </summary>
+    public static bool StillTheWindow(DateTimeOffset until, UsageReading? usage) =>
+        new[] { usage?.FiveHour?.ResetsAt, usage?.SevenDay?.ResetsAt }
+            .Any(reset => reset is { } at && (at - until).Duration() <= UsageReckoning.SameWindow);
+
     /// <summary>How recently a subagent must have written to its transcript to count as working (SubagentsWorking).</summary>
     public static readonly TimeSpan SubagentsWithin = TimeSpan.FromMinutes(2);
 

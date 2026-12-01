@@ -28,7 +28,10 @@ namespace Deskbar.Core.Tasks;
 // WHEN IT READS (Due), from the design's list. Each reading is a Haiku request of about $0.0006, so the meter reads only
 // while there is something to know it for:
 //   * once when Deskbar starts;
-//   * every 3 minutes while work waits for a slot (a queued start or resume);
+//   * every 3 minutes while work waits for a slot (a queued start or resume), or a session stopped for the usage limits
+//     waits for them to allow work again (the reserve stop's Line, a hold until the limits are back, a carry-on not yet
+//     delivered; task baf83d68). Petre switches accounts or resets the limits by hand, and with every session stopped
+//     and nothing running nothing else would read, so the old account's figure would stand until its window reset;
 //   * every minute while any Claude session runs, the manager included. It was 10 minutes until 2026-11-29, when the
 //     window climbed about a point a minute (75% to 88% in 14 minutes) and Petre asked to read more often even when
 //     usage is low, "just so it doesn't run away", then "read every minute": a 10-minute gap could hide 10 points.

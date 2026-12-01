@@ -30,7 +30,10 @@ namespace Deskbar.App;
 // the pace is 0 and only Petre's own roads start work. It ends 30 minutes after no hold signal is tripped, checked
 // whenever anything asks (the pace asks on every gate, the bar on every redraw), so it needs no timer of its own, or at
 // once with `usage-hold off` (ReleaseHold). A trip made by hand with `usage-alarm test` holds too (HoldFor), so the hold
-// can be tried without a real burst. The trace gets a line when it starts, widens and ends.
+// can be tried without a real burst. The trace gets a line when it starts, widens and ends. Early limit lets go sooner:
+// its trip leaves the hold on the first reading after it that shows the limit back (UsageHold.LimitsBack, task baf83d68,
+// after an account switch at 16:00 on 2026-12-01 left the hold standing until 16:30), so each check hands Next the
+// latest reading's time.
 public sealed partial class ClaudeSessions
 {
     /// <summary>How often the alarm's values go to the trace while nothing changes.</summary>
@@ -74,7 +77,9 @@ public sealed partial class ClaudeSessions
         }
         // The usage log (task 3206e543): each trip, before the hold it may start.
         trips.ToList().ForEach(trip => Log(UsageEventKind.Alarm, Maybe<Guid>.None, UsageEvents.Trip(trip)));
-        Hold(trips, checks, now);
+        // The latest reading's time lets early limit's trip leave the hold once a reading after it shows the limit back
+        // (UsageHold.LimitsBack, task baf83d68: an account switch or a reset by hand).
+        Hold(trips, checks, now, readings.Select(reading => reading.ReadAt).OrderBy(at => at).TryLast());
         trips.ToList().ForEach(alarmTrips.OnNext);
     }
 
@@ -110,13 +115,26 @@ public sealed partial class ClaudeSessions
             .Map(was => $"Let go: Deskbar's own work goes by the usage pace again (it held for {string.Join(", ", was.Trips.Select(trip => trip.Signal))}).");
 
     // The hold after this check, with a trace line when it starts or takes another signal.
-    void Hold(IReadOnlyList<UsageTrip> trips, IReadOnlyList<AlarmCheck> checks, DateTimeOffset now)
+    void Hold(IReadOnlyList<UsageTrip> trips, IReadOnlyList<AlarmCheck> checks, DateTimeOffset now, Maybe<DateTimeOffset> readAt = default)
     {
         var before = LiveHold(now);
-        hold = UsageHold.Next(before, trips, checks, now);
+        hold = UsageHold.Next(before, trips, checks, now, readAt);
+        // THE LIMIT BACK (task baf83d68): a fresh reading lifted early limit's trip (UsageHold.LimitsBack). When that was the
+        // hold's only reason the hold ends here, said as LiveHold says a hold that ran out; when a reload storm still holds,
+        // the trace says it narrowed. The pace reads the hold on its next gate, so the reserve stop's carry-ons and the
+        // waiting starts go at the next poll instead of half an hour later.
+        if (before.HasValue && hold.HasNoValue)
+        {
+            trace?.Invoke(UsageHold.TraceEnded(before.Value, UsageHold.LimitsBackHow));
+            Log(UsageEventKind.Hold, Maybe<Guid>.None, UsageEvents.HoldEnded(before.Value, UsageHold.LimitsBackHow, now, TimeZoneInfo.Local));
+        }
+        else if (before.Map(was => was.ForEarlyLimit).GetValueOrDefault(false) && hold.Map(h => !h.ForEarlyLimit).GetValueOrDefault(false))
+            trace?.Invoke($"usage hold: early-limit let go ({UsageHold.LimitsBackHow}); it still holds for {string.Join(", ", hold.Value.Trips.Select(t => t.Signal))}");
         // A new signal (not a fresh trip of one it already holds for) is a start in the log; the trace keeps its old rule.
-        var startsOrWidens = hold.HasValue && before.Map(was => !hold.Value.Trips.Select(t => t.Signal).ToHashSet().SetEquals(was.Trips.Select(t => t.Signal))).GetValueOrDefault(true);
-        if (hold.HasValue && before.Map(was => !was.Trips.SequenceEqual(hold.Value.Trips)).GetValueOrDefault(true))
+        // A signal that left (early limit lifted above) is not a start: only a signal the hold did not have before is.
+        var startsOrWidens = hold.HasValue && before.Map(was => !hold.Value.Trips.Select(t => t.Signal).ToHashSet().IsSubsetOf(was.Trips.Select(t => t.Signal))).GetValueOrDefault(true);
+        // Only a trip changes the trips in a way worth a start line; early limit leaving was said above.
+        if (hold.HasValue && trips.Any(UsageHold.Holds) && before.Map(was => !was.Trips.SequenceEqual(hold.Value.Trips)).GetValueOrDefault(true))
             trace?.Invoke(UsageHold.TraceStarted(hold.Value));
         // THE USAGE LOG (task 3206e543): the start, and every move of the end by HoldMoveLogged or more. On 2026-11-30 the
         // end moved on each 30-second check while fast burn stayed tripped, from 20:22 to 20:36, and nothing said so; a
