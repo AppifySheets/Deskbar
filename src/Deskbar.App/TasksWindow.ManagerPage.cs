@@ -206,10 +206,10 @@ public partial class TasksWindow
             Focusable = false,
             Content = body,
         };
-        // The box only where a message can go (the App wired SendToManager); docked before the scroller, which fills the rest.
-        if (Actions?.SendToManager is not null)
+        // The docked bottom: the working line (while the manager is in a turn) and the box (only where a message can go, the
+        // App wired SendToManager). Docked before the scroller, which fills the rest.
+        if (ManagerBoxArea(pageScroller) is { } area)
         {
-            var area = ManagerBoxArea();
             DockPanel.SetDock(area, Dock.Bottom);
             dock.Children.Add(area);
         }
@@ -347,34 +347,42 @@ public partial class TasksWindow
         };
     }
 
-    // The box docked under the chat: a task page's comment box (CommentBox) keyed by PageId, styled as KeepBoxForDock styles
-    // a page's (no minimum height, the chat's text size), in the same framed area DockBottom puts a task's box in, with the
-    // manager's Claude button on its left as a task's has (WithClaudeButton).
-    UIElement ManagerBoxArea()
+    // The area docked under the chat, built as DockBottom builds a task page's:
+    //   * THE WORKING LINE AND TO-DO CARD (task 0ee8fd8a; the owner: "manager working should show as do the regular tasks"):
+    //     the same ChatProgressPanel a task's page docks (ProgressFor, task e89c5fa8), fed by the same poll, so while the
+    //     manager is in a turn the page says "Working", what is running, the turn's clock and tokens, and its plan. It was
+    //     left off this page when it was built for tasks, so the manager's page showed a finished-looking chat while it worked.
+    //   * THE BOX: a task page's comment box (CommentBox) keyed by PageId, styled as KeepBoxForDock styles a page's (no
+    //     minimum height, the chat's text size), in the same frame DockBottom puts a task's box in, with the manager's Claude
+    //     button on its left as a task's has (WithClaudeButton). Only where a message can go (the App wired SendToManager).
+    // Null when neither applies (no transcript to follow and no box).
+    StackPanel? ManagerBoxArea(ScrollViewer scroller)
     {
-        var box = WithClaudeButton(ManagerClaude(), CommentBox(ManagerSession.PageId));
-        if (commentBoxes.TryGetValue(ManagerSession.PageId, out var text))
+        var area = new StackPanel { Tag = DockedAreaTag };
+        if (ProgressFor(ManagerSession.PageId) is { } progress) area.Children.Add(progress);
+        if (Actions?.SendToManager is not null)
         {
-            text.MinHeight = 0;
-            text.Padding = new Thickness(0);
-            text.FontSize = InboxLook.ChatText;
-            TextBlock.SetLineHeight(text, Math.Round(InboxLook.ChatText * 1.5));
-        }
-        return new StackPanel
-        {
-            Tag = DockedAreaTag,
-            Children =
+            var box = WithClaudeButton(ManagerClaude(), CommentBox(ManagerSession.PageId));
+            if (commentBoxes.TryGetValue(ManagerSession.PageId, out var text))
             {
-                new Border
-                {
-                    Tag = DockedBoxTag,
-                    Padding = new Thickness(10, 6, 10, 8),
-                    BorderBrush = InboxLook.Hairline,
-                    BorderThickness = new Thickness(0, 1, 0, 0),
-                    Child = box,
-                },
-            },
-        };
+                text.MinHeight = 0;
+                text.Padding = new Thickness(0);
+                text.FontSize = InboxLook.ChatText;
+                TextBlock.SetLineHeight(text, Math.Round(InboxLook.ChatText * 1.5));
+            }
+            area.Children.Add(new Border
+            {
+                Tag = DockedBoxTag,
+                Padding = new Thickness(10, 6, 10, 8),
+                BorderBrush = InboxLook.Hairline,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Child = box,
+            });
+        }
+        if (area.Children.Count == 0) return null;
+        // The working line comes and goes with each turn and takes room from the chat: a chat at its end stays at its end.
+        KeepEndInView(scroller);
+        return area;
     }
 
     // Post's road for the manager's box: the text to the manager, with the task page it was opened over. In the docked

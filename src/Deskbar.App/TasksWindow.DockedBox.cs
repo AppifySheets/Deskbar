@@ -100,14 +100,18 @@ public partial class TasksWindow
             Limit();
             dock.SizeChanged += (_, _) => Limit();
         }
-        // The chat keeps its end in view while the box (or a card) changes the room it has.
+        KeepEndInView(scroller);
+    }
+
+    // The chat keeps its end in view while the box (or a card, or the working line) changes the room it has. Shared by a task's
+    // page (DockBottom) and the manager's (ManagerBoxArea).
+    static void KeepEndInView(ScrollViewer scroller) =>
         scroller.ScrollChanged += (_, e) =>
         {
             if (e.ViewportHeightChange == 0 || e.ViewportHeightChange == e.ViewportHeight) return;
             var wasAtEnd = e.VerticalOffset - e.VerticalChange >= e.ExtentHeight - e.ExtentHeightChange - (e.ViewportHeight - e.ViewportHeightChange) - 1;
             if (wasAtEnd) scroller.ScrollToEnd();
         };
-    }
 
     // The docked Claude button's square, the size of the icon buttons in the page's row at the top (ThreadActions).
     const double DockedClaudeSize = 26;

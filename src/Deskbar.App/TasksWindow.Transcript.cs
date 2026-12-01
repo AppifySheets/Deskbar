@@ -138,11 +138,11 @@ public partial class TasksWindow
         // What the page is held at wins over where the scroller is now: a stream that was empty has pulled its offset to the top.
         var pinned = pageHold is { } held ? held.AtEnd : scroller is null || AtPageEnd(scroller.VerticalOffset, scroller.ScrollableHeight);
         stream.Apply(transcript.Latest?.Items ?? [], NoteOf(transcript), transcript.Source.Kind == ChatSourceKind.Live, transcript.Latest?.Progress);
-        if (!managerPage)
-        {
-            ShowProgress(transcript);
-            ApplyTerminal();
-        }
+        // The working line and to-do card above the box follow every page that has them, the manager's too (task 0ee8fd8a,
+        // the owner: "manager working should show as do the regular tasks"; ManagerBoxArea docks it there). The Terminal
+        // tab is a task page's only: the manager has its own terminal window.
+        ShowProgress(transcript);
+        if (!managerPage) ApplyTerminal();
         if (scroller is not null && pinned)
         {
             scroller.UpdateLayout();

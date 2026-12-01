@@ -2201,6 +2201,7 @@ MD4. Close the tasks panel while the manager's panel is open: the manager's pane
 MD5. Drag the manager panel's inner edge: it takes the new width, and the next open uses it.
 MD6. Leave the manager's panel open and restart Deskbar: it comes back docked, without taking the keyboard.
 MD7. The Claude button left of the box: the panel closes and the manager's terminal docks in its place. A terminal opened another way (`deskbar.cmd task manager`) closes the panel the same way.
+MD8. ([Deskbar task 0ee8fd8a](https://deskbar.app/task#0ee8fd8a-fa14-4012-9928-7f6d5a4d5636)) Send the manager a message that makes it read or run something. Within a couple of seconds a line above the box says "Working", what is running or "thinking", and the turn's clock, as on a task's page; a to-do card sits above it if the manager made a list. The chat stays at its end as the line appears. When the manager's answer lands, the line goes.
 
 ## A page opens ready to type
 

@@ -253,4 +253,56 @@ public partial class TasksBoardTests
         Assert.Same(stream, t.Window.StreamShown);
         Assert.True(PageSays(t, "thanks"));
     });
+
+    // Task 0ee8fd8a (the owner: "manager working should show as do the regular tasks"): while the manager is in a turn, its
+    // page docks the working line and to-do card above the box, as a task's page does (ManagerBoxArea, ProgressFor).
+    [Fact]
+    public void A_turn_under_way_docks_the_working_line_above_the_managers_box() => StaThread.Run(() =>
+    {
+        var transcript = new FakeTranscript { Progress = new ChatProgress(true, Moment(0), 1200, [new PlanItem("Check the open PRs", PlanState.Active)]) };
+        transcript.Add(StepsRun("r1", 1, new ChatStep("t1", StepKind.Run, "gh pr list", false, false, Moment(1)) { Tool = "Bash" }));
+        var fake = new ManagerFake();
+        using var t = BuildWithManager(fake, () => new ChatSource(ChatSourceKind.Live, "C:\\made\\up\\manager.jsonl", "5a1e0c2b"), TranscriptPath);
+        t.Window.TranscriptInline = true;
+        t.Window.TranscriptTimer = t.Timers.Start;
+        t.Window.TranscriptReader = () => transcript.Read;
+
+        t.Controller.ShowManager();
+
+        var progress = Assert.IsType<ChatProgressPanel>(t.Window.ProgressShown);
+        Assert.Equal(Visibility.Visible, progress.Visibility);
+        Assert.Contains("running Ran gh pr list", progress.WorkingWords);
+        Assert.Equal("Claude's plan · 0 of 1 done", progress.PlanWords);
+        // In the page's docked area, right above the framed box.
+        var area = Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.DockedAreaTag));
+        Assert.Same(progress, area.Children[0]);
+        Assert.Equal(TasksWindow.DockedBoxTag, ((FrameworkElement)area.Children[1]).Tag);
+    });
+
+    // A turn that starts while the page is open shows at the poll's next read, and the line goes when the turn ends.
+    [Fact]
+    public void The_working_line_comes_and_goes_with_the_managers_turn() => StaThread.Run(() =>
+    {
+        var transcript = new FakeTranscript();
+        transcript.Add(ClaudeSaid("Nothing collides today.", 5));
+        var fake = new ManagerFake();
+        using var t = BuildWithManager(fake, () => new ChatSource(ChatSourceKind.Live, "C:\\made\\up\\manager.jsonl", "5a1e0c2b"), TranscriptPath);
+        t.Window.TranscriptInline = true;
+        t.Window.TranscriptTimer = t.Timers.Start;
+        t.Window.TranscriptReader = () => transcript.Read;
+        t.Controller.ShowManager();
+        Assert.Equal(Visibility.Collapsed, t.Window.ProgressShown!.Visibility);
+
+        transcript.Progress = new ChatProgress(true, Moment(6), 0, []);
+        transcript.Add(ClaudeSaid("Looking at the open PRs.", 6));
+        t.Timers.FireAll();
+        PumpUntil(t.Window, () => t.Window.ProgressShown!.Visibility == Visibility.Visible);
+        Assert.StartsWith(" · thinking", t.Window.ProgressShown!.WorkingWords);
+
+        transcript.Progress = ChatProgress.None;
+        transcript.Add(ClaudeSaid("Done for now.", 7));
+        t.Timers.FireAll();
+        PumpUntil(t.Window, () => t.Window.ProgressShown!.Visibility == Visibility.Collapsed);
+        Assert.Equal(Visibility.Collapsed, t.Window.ProgressShown!.Visibility);
+    });
 }
