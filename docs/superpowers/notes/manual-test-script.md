@@ -1943,7 +1943,8 @@ QB1. Press `Win+Alt+Space` and type `rustdesk`: the bookmark is the top row, und
      picture and "bookmark, RustDesk.exe" on the right. A window that only sits on Rustdesk comes below it.
 QB2. Press Enter: Deskbar switches to Rustdesk and RustDesk starts there, as clicking the chip does.
 QB3. Type `rustdesk` again while RustDesk's window is open: its window is listed and the bookmark is not.
-QB4. Type a link bookmark's host (`100.65`): the link is listed with "bookmark, <host>"; Enter opens it on its workspace.
+QB4. Type a link bookmark's host (`100.65`): the link is listed under "<workspace>, links" with "bookmark, <host>"; Enter
+     opens it on its workspace. With a tab of that page open, the tab is the top row and the link sits below it.
 
 ## The question is in the chat
 

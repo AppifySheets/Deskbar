@@ -37,9 +37,10 @@ public class BookmarkCatalogTests
     }
 
     [Fact]
-    public void Only_bookmarks_whose_chips_show_are_listed()
+    public void Only_the_bookmarks_handed_in_as_showing_are_listed()
     {
-        // A running program's chip hides on the bar, and its window is listed instead: no second copy by accident.
+        // The app hands in BookmarkOpener.ShowingNow, which hides a running program's bookmark as the bar hides its chip
+        // (BookmarkRunning, tested on its own). The catalogue must not add any back.
         var rows = Catalog(w => w.Bookmarks.Where(b => b != AnyDesk).ToList());
 
         Assert.DoesNotContain(rows, r => r.Title == "AnyDesk");
@@ -62,54 +63,61 @@ public class BookmarkCatalogTests
         Assert.Null(rows.Single(r => r.Title == "Portainer").IconPath);
     }
 
-    [Theory]
-    [InlineData("rustdesk")]   // its name
-    [InlineData("100.65")]     // a link's host
-    [InlineData("rust remote")]
-    public void It_is_found_by_its_name_and_what_it_opens(string typed) =>
-        Assert.NotEmpty(FindRanking.Rank(FindQuery.Parse(typed), Catalog(), []));
-
     [Fact]
-    public void Typing_a_workspace_name_lists_its_bookmarks() =>
-        Assert.Equal(["AnyDesk", "RustDesk Remote Desktop"],
-            FindRanking.Rank(FindQuery.Parse("rustdesk"), Catalog(), []).Where(r => r.Place.WorkspaceId == Rustdesk.Id).Select(r => r.Title).Order());
+    public void Program_and_app_bookmarks_rank_with_open_things_and_links_do_not() =>
+        Assert.Equal([true, true, false, true], Catalog().Select(r => r.RanksWithOpen));
+
+    [Theory]
+    [InlineData("rustdesk", "RustDesk Remote Desktop")]   // its name
+    [InlineData("rust remote", "RustDesk Remote Desktop")]
+    [InlineData("anydesk (12)", "AnyDesk")]               // its exe
+    [InlineData("100.65", "Portainer")]                   // a link's host
+    public void It_is_found_by_its_name_and_what_it_opens(string typed, string title) =>
+        Assert.Equal([title], FindRanking.Rank(FindQuery.Parse(typed), Catalog(), []).Select(r => r.Title));
+
+    // A review of the first version: the word "bookmark" and the workspace's name were in the search text, so "mark" or
+    // "ma" listed every bookmark, and typing a workspace's name listed bookmarks that only sat there.
+    [Theory]
+    [InlineData("mark")]
+    [InlineData("gph")]
+    public void Neither_the_word_bookmark_nor_the_workspace_finds_a_bookmark(string typed) =>
+        Assert.Empty(FindRanking.Rank(FindQuery.Parse(typed), Catalog(), []));
 
     // The screenshot: "rustdesk" found the bookmark and an Edge window that matched only through the workspace's name,
-    // and the window came first. A bookmark found by its own name now ranks with the open things, and its title
-    // starting with what was typed puts it on top, where Enter takes it.
+    // and the window came first. A program bookmark ranks with the open things, and its title starting with what was
+    // typed puts it on top, where Enter takes it.
     [Fact]
-    public void A_bookmark_named_by_the_query_comes_before_a_window_found_only_by_its_workspace()
+    public void A_program_bookmark_named_by_the_query_comes_before_a_window_found_only_by_its_workspace()
     {
         var edge = new FindResult("w:1", FindKind.Window, "Antarctica Day", PlaceOf(Rustdesk), "Antarctica Day Rustdesk");
 
         var ranked = FindRanking.Rank(FindQuery.Parse("rustdesk"), [edge, .. Catalog()], [Rustdesk.Id]);
 
-        Assert.Equal("RustDesk Remote Desktop", ranked[0].Title);
-        Assert.Equal("Antarctica Day", ranked[1].Title);
-        // AnyDesk matched only through its workspace: below everything open.
-        Assert.Equal("AnyDesk", ranked[2].Title);
+        Assert.Equal(["RustDesk Remote Desktop", "Antarctica Day"], ranked.Select(r => r.Title));
+    }
+
+    // A review of the first version: a link bookmark named like an open tab won the top row, and Enter opened the page a
+    // second time. Its chip shows while the page is open, so it ranks below everything open.
+    [Fact]
+    public void A_link_bookmark_ranks_below_its_open_tab_and_above_programs_not_running()
+    {
+        var tab = new FindResult("t:1:0:Portainer | Home", FindKind.Tab, "Portainer | Home", PlaceOf(Rustdesk), "Portainer | Home");
+        var program = new FindResult("s:x", FindKind.StartMenu, "Portainer tool", new FindPlace(null, "this desktop"), "Portainer tool");
+
+        var ranked = FindRanking.Rank(FindQuery.Parse("portainer"), [program, .. Catalog(), tab], [Gph.Id, Rustdesk.Id]);
+
+        Assert.Equal(["Portainer | Home", "Portainer", "Portainer tool"], ranked.Select(r => r.Title));
     }
 
     [Fact]
-    public void A_bookmark_found_only_by_its_workspace_sits_below_open_windows_and_above_programs_not_running()
+    public void Program_bookmarks_and_links_get_headers_of_their_own()
     {
-        var window = new FindResult("w:1", FindKind.Window, "Notes", PlaceOf(Gph), "Notes GPH");
-        var program = new FindResult("s:x", FindKind.StartMenu, "GPH tool", new FindPlace(null, "this desktop"), "GPH tool");
+        var window = new FindResult("w:1", FindKind.Window, "RustDesk", PlaceOf(Gph), "RustDesk GPH");
+        var rows = Catalog();
 
-        var ranked = FindRanking.Rank(FindQuery.Parse("gph"), [program, .. Catalog(), window], [Gph.Id]);
+        var groups = FindGrouping.Group([window, rows.Single(r => r.Title == "Teams"), rows.Single(r => r.Title == "Portainer")]);
 
-        Assert.Equal(["Notes", "Portainer", "Teams", "GPH tool"], ranked.Select(r => r.Title));
-    }
-
-    [Fact]
-    public void Bookmarks_get_a_header_of_their_own()
-    {
-        var window = new FindResult("w:1", FindKind.Window, "RustDesk", PlaceOf(Rustdesk), "RustDesk Rustdesk");
-        var launch = new FindResult("s:x", FindKind.StartMenu, "RustDesk tools", PlaceOf(Rustdesk), "RustDesk tools");
-
-        var groups = FindGrouping.Group([window, .. Catalog().Take(1), launch]);
-
-        Assert.Equal(["Rustdesk", "Rustdesk, bookmarks", "Rustdesk, would start here"], groups.Select(g => g.Header));
-        Assert.False(groups[1].Open);
+        Assert.Equal(["GPH", "GPH, bookmarks", "GPH, links"], groups.Select(g => g.Header));
+        Assert.All(groups.Skip(1), g => Assert.False(g.Open));
     }
 }

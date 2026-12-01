@@ -16,10 +16,14 @@ namespace Deskbar.Core.QuickFind;
 // BookmarkOpener.Open, the same call a click on the chip makes, which switches to the workspace and starts the bookmark
 // there (and on its remembered screen, in its own browser window for a link, and so on: whatever the chip does).
 //
-// Matching: the bookmark's name, what it opens (the exe's file name, the link's host) and the word "bookmark", plus the
-// workspace's name, so typing a workspace's name lists its bookmarks with its windows. A workspace has a handful of
-// bookmarks, not the five hundred programs of the Start menu that keep the workspace out of a launch row's search text.
-// Ranking (FindRanking) tells a bookmark found by its own name from one found only through its workspace.
+// Matching: the bookmark's name and what it opens (the exe's name, the link's host), nothing else. Not the word
+// "bookmark" on the row (a review found "mark", "ma" or "o" then pulled every bookmark up and filled the cap on rows
+// that would start something), and not the workspace's name: a bookmark found only through its workspace shared a
+// header with one found by name and was drawn above open windows with it.
+//
+// Ranking (FindRanking): a PROGRAM or APP bookmark found by its name ranks with the open things (RanksWithOpen), since
+// it is only listed while its program is not running. A LINK does not: its chip shows while its page is open, so a
+// link named like an open tab would otherwise win the top row and Enter would open the page a second time.
 public static class BookmarkCatalog
 {
     //   workspaces  every named workspace, in the bar's order
@@ -33,28 +37,30 @@ public static class BookmarkCatalog
 
     static FindResult Row(Bookmark bookmark, FindPlace place)
     {
-        var detail = Detail(bookmark);
         return new FindResult(
             $"b:{bookmark.Id}",
             FindKind.Bookmark,
             bookmark.Name,
             place,
-            $"{bookmark.Name} {detail} {place.Label}",
-            Detail: detail,
+            $"{bookmark.Name} {Opens(bookmark)}".Trim(),
+            Detail: Detail(bookmark),
             // The exe gives a program bookmark an icon even before the bar's own chip picture is asked for; the app
             // draws the chip's picture when it has one (QuickFindSources.IconOf).
             IconPath: bookmark.Kind == BookmarkKind.Program ? bookmark.Target : null,
-            BookmarkId: bookmark.Id);
+            BookmarkId: bookmark.Id,
+            RanksWithOpen: bookmark.Kind != BookmarkKind.Link);
     }
 
-    // The line beside the title: that it is a bookmark, and what it opens, short. A link's host rather than its whole
-    // address, which would crowd the row; the exe's file name rather than its folder.
-    public static string Detail(Bookmark bookmark) => bookmark.Kind switch
+    // The line beside the title: that it is a bookmark, and what it opens.
+    public static string Detail(Bookmark bookmark) =>
+        Opens(bookmark) is { Length: > 0 } opens ? $"bookmark, {opens}" : "bookmark";
+
+    // What it opens, short: a link's host rather than its whole address, which would crowd the row; the exe's file name
+    // rather than its folder (the row shows it with ".exe", a search matches it either way). Empty for an app.
+    static string Opens(Bookmark bookmark) => bookmark.Kind switch
     {
-        BookmarkKind.Link => Uri.TryCreate(bookmark.Target, UriKind.Absolute, out var uri) && uri.Host.Length > 0
-            ? $"bookmark, {uri.Host}"
-            : "bookmark",
-        BookmarkKind.Program => $"bookmark, {Path.GetFileName(bookmark.Target)}",
-        _ => "bookmark",
+        BookmarkKind.Link => Uri.TryCreate(bookmark.Target, UriKind.Absolute, out var uri) ? uri.Host : "",
+        BookmarkKind.Program => Path.GetFileName(bookmark.Target),
+        _ => "",
     };
 }
