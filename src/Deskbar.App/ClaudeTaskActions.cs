@@ -299,7 +299,9 @@ public sealed class ClaudeTaskActions : IDisposable
     public bool CanOpen(TaskItem task) =>
         TaskViews.SessionToGoTo(task).Map(session =>
                 Latest is not { HasValue: true } listed
-                || listed.Value.Any(a => a.SessionId == session.Id)
+                // Running, not merely listed (task 7e59e27c): Open resumes a row with no process, which needs the transcript,
+                // so such a row answers through TranscriptExists like an unlisted session.
+                || ClaudeAgents.Runs(listed.Value, session.Id)
                 || seams.TranscriptExists(session))
             .GetValueOrDefault(false);
 

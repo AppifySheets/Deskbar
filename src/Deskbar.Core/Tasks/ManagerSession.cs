@@ -511,13 +511,16 @@ public static class ManagerSession
     public static ManagerStep Next(Maybe<ManagerRecord> stored, DateOnly today, IReadOnlyCollection<ClaudeAgent> listed,
         Func<string, bool> transcriptExists, Func<ClaudeAgent, bool> inManagerFolder)
     {
-        var agent = stored.Bind(record => listed.TryFirst(a => a.SessionId == record.SessionId));
+        // Only rows a process runs (task 7e59e27c): Claude Code goes on listing an ended background session with no pid,
+        // and attaching a window to that row makes `claude attach` wake the session itself, beside any wake of Deskbar's.
+        // Such a manager counts as not listed, so it is resumed (today's, transcript on disk) or replaced.
+        var agent = stored.Bind(record => listed.TryFirst(a => a.SessionId == record.SessionId && a.HasProcess));
         // Task review, Important: a start whose session Claude Code did not list within the search stored nothing, yet
         // runs on. Starting again would put a second Fable manager beside it that nothing ever stops (the keeper leaves
         // the manager folder alone), so a manager found in the folder is today's. Only background sessions: the trust
         // terminal of the first start runs an interactive `claude` there, and no window can be attached to it.
         if (agent.HasNoValue
-            && listed.Where(a => a.Background && inManagerFolder(a))
+            && listed.Where(a => a.Background && a.HasProcess && inManagerFolder(a))
                 .OrderByDescending(a => a.Busy)
                 .ThenByDescending(a => a.StartedAt.GetValueOrDefault(DateTimeOffset.MinValue))
                 .TryFirst() is { HasValue: true } found)
