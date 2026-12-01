@@ -1237,13 +1237,32 @@ public partial class App : Application
     // in front therefore shows its window here for the moment the shell takes to place it, then goes over there.
     void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace) => BringTaskWindowHere(hwnd, workspace, activate: true);
 
-    void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate, int triesLeft = TaskWindowPlaceTries)
+    void BringTaskWindowHere(nint hwnd, Maybe<Guid> workspace, bool activate, int triesLeft = TaskWindowPlaceTries,
+        Maybe<Guid> frontAtFirst = default)
     {
-        if (taskWindowPlacing.Remove(hwnd, out var waiting)) waiting.Dispose();
+        // A newer open replaces a wait in flight, but keeps a click's activation (review of task 6fd73502): a quiet open
+        // of the same window arriving during a click's wait must not quietly drop the click.
+        if (taskWindowPlacing.Remove(hwnd, out var waiting))
+        {
+            waiting.Wait.Dispose();
+            activate |= waiting.Activate;
+        }
         if (!NativeMethods.IsWindow(hwnd)) return;
         var window = new WindowHandle(hwnd);
         if (desktops is { } service)
         {
+            // THE DESKTOP IN FRONT WHEN THE OPEN WAS ASKED, kept across the wait (review of task 6fd73502). A retry runs up to
+            // two seconds after the click; if Petre has gone to another desktop meanwhile (Win+Ctrl+Tab, a row click), the
+            // retry must not switch him back or activate the window, which would take Windows there just the same. It
+            // then only puts the window on its workspace and raises it there, as a quiet open does.
+            var first = triesLeft == TaskWindowPlaceTries ? service.CurrentDesktop().Map(Maybe<Guid>.From).GetValueOrDefault(Maybe<Guid>.None) : frontAtFirst;
+            var movedOn = triesLeft < TaskWindowPlaceTries && first.HasValue
+                && service.CurrentDesktop().Map(front => front != first.Value).GetValueOrDefault(false);
+            if (activate && movedOn)
+            {
+                ClickTrace.Write($"task window 0x{hwnd:X}: you went to another desktop during the wait, so it is placed without taking you there");
+                activate = false;
+            }
             // The task's workspace's desktop when it has one that is live, else the desktop in front.
             var home = HomeDesktopOf(workspace);
             var target = home.IsSuccess ? home : service.CurrentDesktop();
@@ -1260,9 +1279,15 @@ public partial class App : Application
                 if (triesLeft > 1)
                 {
                     // Not placed by the shell yet: asked again shortly (see the header).
-                    taskWindowPlacing[hwnd] = Observable.Timer(TaskWindowPlaceRetry)
+                    var again = Observable.Timer(TaskWindowPlaceRetry)
                         .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
-                        .Subscribe(_ => BringTaskWindowHere(hwnd, workspace, activate, triesLeft - 1));
+                        .Subscribe(_ =>
+                        {
+                            // This wait is over: its own entry goes, so the retry below starts with nothing to merge.
+                            taskWindowPlacing.Remove(hwnd);
+                            BringTaskWindowHere(hwnd, workspace, activate, triesLeft - 1, first);
+                        });
+                    taskWindowPlacing[hwnd] = (again, activate);
                     return;
                 }
                 ClickTrace.Write($"task window 0x{hwnd:X}: still on no desktop after {TaskWindowPlaceTries} tries ({on.Error}), left where it is");
@@ -1315,8 +1340,9 @@ public partial class App : Application
     const int TaskWindowPlaceTries = TasksBoard.ArriveTries;
     static readonly TimeSpan TaskWindowPlaceRetry = TasksBoard.ArriveRetry;
 
-    // The wait in flight for each task window, so a newer open of the same window replaces it rather than running twice.
-    readonly Dictionary<nint, IDisposable> taskWindowPlacing = new();
+    // The wait in flight for each task window, so a newer open of the same window replaces it rather than running twice,
+    // with whether that wait was for a click (Activate), which the replacing open keeps.
+    readonly Dictionary<nint, (IDisposable Wait, bool Activate)> taskWindowPlacing = new();
 
     // The live desktop of the task's workspace (WorkspaceManager.DesktopOfWorkspace), or why there is none: no workspace,
     // no manager, or a workspace whose desktop is gone. The caller then uses the desktop in front.
