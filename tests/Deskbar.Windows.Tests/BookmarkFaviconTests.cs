@@ -99,26 +99,38 @@ public sealed class BookmarkFaviconTests : IDisposable
         Assert.True((await new FaviconFetcher(Serving(HttpStatusCode.NotFound)).Fetch(new Uri("http://a.local/"), default)).IsFailure);
 
     [Fact]
-    public async Task A_body_over_256_KB_is_no_icon()
+    public async Task A_body_over_1_MB_is_no_icon()
     {
-        var content = new UnsizedContent(300 * 1024);
+        var content = new UnsizedContent(1100 * 1024);
         content.Headers.ContentType = new("image/x-icon");
         Assert.True((await new FaviconFetcher(Serving(content: content)).Fetch(new Uri("http://a.local/"), default)).IsFailure);
     }
 
     [Fact]
-    public async Task A_declared_length_over_256_KB_is_no_icon()
+    public async Task A_declared_length_over_1_MB_is_no_icon()
     {
-        var content = new ByteArrayContent(new byte[262145]) { Headers = { { "Content-Type", "image/png" } } };
+        var content = new ByteArrayContent(new byte[1048577]) { Headers = { { "Content-Type", "image/png" } } };
         Assert.True((await new FaviconFetcher(Serving(content: content)).Fetch(new Uri("http://a.local/"), default)).IsFailure);
     }
 
     [Fact]
-    public async Task A_body_of_exactly_256_KB_is_an_icon()
+    public async Task A_body_of_exactly_1_MB_is_an_icon()
     {
-        var content = new UnsizedContent(262144);
+        var content = new UnsizedContent(1048576);
         content.Headers.ContentType = new("image/x-icon");
         Assert.True((await new FaviconFetcher(Serving(content: content)).Fetch(new Uri("http://a.local/"), default)).IsSuccess);
+    }
+
+    // Task fecb1600: hris.ifc.ge's /favicon.ico is 268,350 bytes, sent WITH its Content-Length, one uncompressed
+    // 254 x 256 frame. Under the old 256 KB cap it was refused on the header alone and both of its bookmarks showed a
+    // letter tile. An icon carrying the 256 px size uncompressed is always about that big, so it must come through.
+    [Fact]
+    public async Task An_icon_with_an_uncompressed_256_px_frame_is_an_icon()
+    {
+        var content = new ByteArrayContent(new byte[268350]) { Headers = { { "Content-Type", "image/x-icon" } } };
+        var result = await new FaviconFetcher(Serving(content: content)).Fetch(new Uri("https://hris.ifc.ge/"), default);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(268350, result.Value.Length);
     }
 
     [Fact]
