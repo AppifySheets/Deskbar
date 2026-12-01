@@ -164,8 +164,9 @@ public sealed partial class RemoteControl
     //     the parent's CLAUDE_CODE_SESSION_ID and no variable of its own (measured), so the script cannot tell; while a
     //     comment waits, each of a subagent's tool calls costs one call here, which answers at once;
     //   * the hook is headless, or sessions do not keep tasks: nobody delivers there (ClaudeWait's rule);
-    //   * the session is the MANAGER: its page messages ask for a reply that begins by echoing them
-    //     (ManagerSession.EchoRequest), which only makes sense as a reply of its own, so they wait for the manager's turn;
+    //   * the session is the MANAGER: its page messages ask it to echo them before its first tool call
+    //     (ManagerSession.EchoRequest), which only makes sense at the start of a turn of its own, so they wait for the
+    //     manager's turn;
     //   * a keep-warm round touches the session (KeepWarmDesk.Touches): that turn is a ping, not work.
     // The JSON is written by System.Text.Json, which escapes every character outside ASCII, so the console's code page
     // cannot garble it on the way through cmd.
