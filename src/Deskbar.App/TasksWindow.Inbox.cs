@@ -426,7 +426,7 @@ public partial class TasksWindow
         // Dimmed while the tabs do not apply (a search, Closed or Snoozed): the list is the matches, whatever tab is chosen.
         button.Opacity = tabbed ? 1 : 0.45;
         button.ToolTip = slots.HasValue
-            ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}.{slots.Value.AnywayTip}"
+            ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}{(slots.Value.Anyway > 0 ? "." + slots.Value.AnywayTip : "")}"
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");
