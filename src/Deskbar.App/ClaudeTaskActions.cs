@@ -146,7 +146,9 @@ public sealed class ClaudeTaskActions : IDisposable
             live.Subscribe(list =>
             {
                 latest = Maybe.From(list);
-                activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted);
+                // The Stop hooks' times too (task c33113c5): a session whose turn ended while a background job of its own
+                // runs on can stay listed busy/working, and only its Stop hook says it is idle (ClaudeActivity's header).
+                activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded);
                 changed.OnNext(Unit.Default);
             }),
             // A session starting or stopping to take a message (task 573d3323) changes TakingMessage between two lists, so

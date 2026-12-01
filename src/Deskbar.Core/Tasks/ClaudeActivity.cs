@@ -20,6 +20,15 @@ namespace Deskbar.Core.Tasks;
 //     grace too: a session whose UserPromptSubmit hook fired since shortly before it was first listed (TaskService.
 //     TurnsStarted, every prompt, Deskbar's own included) has a turn running, so a session Petre just started with
 //     "Start Claude on this", or one he typed into, shows working at once instead of idle for 30 to 45 seconds.
+//   * THE HOOKS OVERRULE A "WORKING" ROW (task c33113c5, 2026-12-01), as they already do for the cap (ClaudeRunning's
+//     header, task 777a8519). A session whose Stop hook came after its last prompt (ClaudeRunning.TurnEndedByHook over
+//     TaskService.TurnsStarted and TurnsEnded) is not raw-working, whatever the list says. Measured that day: the
+//     /iam-check-data session ended its turn at 13:22:05 UTC (Stop hook, then Claude Code's idle notification a minute
+//     later) with a background watch of its own still running, and `claude agents --json` listed it busy/WORKING for
+//     over an hour after, not the busy/done TurnOver reads. Its page said "Claude is working" the whole time and Petre
+//     read the task as stuck. The next prompt (a comment, a wake, the watch's own notice) is later than that Stop, so the
+//     session counts as working again from it. A session the hooks have not been heard from falls back to the list.
+//     The hold below still applies, so the mark turns idle about 30 seconds after the Stop, not on the poll it lands in.
 //   * HELD: a session shown working stays working until HoldPolls lists IN A ROW find it not raw-working, so a line does
 //     not jump between the panel's two parts on one quiet poll (a list is read every 15 seconds, ClaudeSessions.Poll, so
 //     the hold is about 30 seconds).
@@ -52,11 +61,13 @@ public sealed record ClaudeActivity(
 
     /// <summary>The record after <paramref name="list"/>, read at <paramref name="now"/>.</summary>
     /// <param name="turnsStarted">When each session last had a prompt (TaskService.TurnsStarted); none, no waiver.</param>
+    /// <param name="turnsEnded">When each session's turn last ended by its Stop hook (TaskService.TurnsEnded); none, the
+    /// list alone decides whether a turn is over.</param>
     public ClaudeActivity Next(IReadOnlyCollection<ClaudeAgent> list, DateTimeOffset now,
-        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null)
+        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null)
     {
         // After a gap the record starts over, as at a Deskbar start (see the header).
-        if (Started && now - LastList >= StaleAfter) return None.Next(list, now, turnsStarted);
+        if (Started && now - LastList >= StaleAfter) return None.Next(list, now, turnsStarted, turnsEnded);
         // One row per session id: a duplicate row (two processes on one id) counts as working if either is.
         var rows = list.GroupBy(agent => agent.SessionId).ToArray();
         // Each listed session keeps the moment it was first listed; the first list's are trusted at once (see the header).
@@ -66,8 +77,11 @@ public sealed record ClaudeActivity(
         bool Trusted(string id) =>
             now - firstSeen[id] >= Grace
             || (turnsStarted is not null && turnsStarted.TryGetValue(id, out var prompt) && prompt >= firstSeen[id] - Grace);
+        // The Stop hook after the last prompt says the turn is over even when the list still says working (see the header).
+        bool EndedByHook(string id) =>
+            turnsEnded is not null && ClaudeRunning.TurnEndedByHook(id, turnsStarted ?? ImmutableDictionary<string, DateTimeOffset>.Empty, turnsEnded);
         bool RawWorking(IGrouping<string, ClaudeAgent> g) =>
-            g.Any(agent => agent.Busy && !agent.TurnOver) && Trusted(g.Key);
+            g.Any(agent => agent.Busy && !agent.TurnOver) && Trusted(g.Key) && !EndedByHook(g.Key);
         // Quiet lists in a row for every listed session that was showing working and is not raw-working now.
         var states = rows.Select(g => (Id: g.Key, Raw: RawWorking(g),
                 Quiet: Working.Contains(g.Key) ? QuietLists.GetValueOrDefault(g.Key) + 1 : HoldPolls))

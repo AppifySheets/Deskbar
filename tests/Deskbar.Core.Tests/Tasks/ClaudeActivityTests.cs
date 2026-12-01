@@ -72,6 +72,50 @@ public sealed class ClaudeActivityTests
         Assert.Equal(["fresh"], joined.Working);
     }
 
+    // Task c33113c5: a session whose turn ended with a background watch of its own still running stayed listed
+    // busy/WORKING for over an hour, and its page said "Claude is working". Its Stop hook, later than its last prompt,
+    // says the turn is over: after the usual hold it shows idle while the list still says working.
+    [Fact]
+    public void A_stop_hook_after_the_last_prompt_overrules_a_working_row()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["watching"] = At(-120), ["turn"] = At(-60) };
+        var stops = new Dictionary<string, DateTimeOffset> { ["watching"] = At(-30) };
+        var list = new[] { Agent("watching", busy: true, state: "working"), Agent("turn", busy: true, state: "working") };
+
+        var first = ClaudeActivity.None.Next(list, At(0), prompts, stops);
+
+        Assert.Equal(["turn"], first.Working);
+    }
+
+    // The hold still applies: a session shown working turns idle two quiet lists after its Stop, so a Stop followed at
+    // once by a waiter's prompt does not flicker the line to idle.
+    [Fact]
+    public void A_stop_hook_turns_a_working_session_idle_after_the_hold()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["s1"] = At(-60) };
+        var list = new[] { Agent("s1", busy: true, state: "working") };
+        var working = ClaudeActivity.None.Next(list, At(0), prompts, new Dictionary<string, DateTimeOffset>());
+        var stops = new Dictionary<string, DateTimeOffset> { ["s1"] = At(5) };
+
+        var oneQuiet = working.Next(list, At(15), prompts, stops);
+        Assert.Equal(["s1"], oneQuiet.Working);
+
+        var twoQuiet = oneQuiet.Next(list, At(30), prompts, stops);
+        Assert.Empty(twoQuiet.Working);
+    }
+
+    // A prompt after the Stop (a comment, a wake, the job's own notice) starts a new turn: working again.
+    [Fact]
+    public void A_prompt_after_the_stop_hook_counts_as_working_again()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["s1"] = At(10) };
+        var stops = new Dictionary<string, DateTimeOffset> { ["s1"] = At(5) };
+
+        var activity = ClaudeActivity.None.Next([Agent("s1", busy: true, state: "working")], At(15), prompts, stops);
+
+        Assert.Equal(["s1"], activity.Working);
+    }
+
     // A gap in the lists (the feature off, `claude` unreadable) starts the record over, as at a Deskbar start: the next
     // list is trusted at once, and nothing working before the gap is held.
     [Fact]
