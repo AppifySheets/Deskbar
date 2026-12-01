@@ -2505,6 +2505,8 @@ public partial class App : Application
             // C3 and usage pacing step 3: with no free slot under the pace, a message Deskbar wrote that would start a turn
             // waits in the waker until one frees, instead of in an inbox a live waiter would read at once.
             freeSlots: claudeSessions.FreeSlotsForMessages,
+            // Task ce120532: a rebase nudge skips a full pace but not a pace of 0 (CommentWaker.SkipsPace).
+            paceStopped: claudeSessions.StopsAutomaticWork,
             woke: claudeSessions.NoteWoken,
             // An @browser comment does not restart a session Deskbar last resumed with --chrome (task 3c321bab).
             runsWithChrome: claudeSessions.RunsWithChrome,

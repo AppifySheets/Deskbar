@@ -98,7 +98,8 @@ public sealed class CommentWakerTests : IDisposable
         recordWake: wakes.Add,
         heldByYou: heldByHand.Contains,
         endHold: id => heldByHand.Remove(id),
-        pending: pendingComments);
+        pending: pendingComments,
+        paceStopped: () => paceStopped);
 
     // The queue's file (Deskbar task 42d9a932, PendingComments): what a restart must not lose.
     // One instance, shared by every waker a test builds, as the app has one per run.
@@ -489,6 +490,9 @@ public sealed class CommentWakerTests : IDisposable
 
     // The cap on running task sessions reached (ClaudeSessions.AtCap), and the sessions told to the cap as woken.
     bool atCap;
+
+    // The pace is 0 (the reserve, the usage watch's hold), not merely full: a rebase nudge waits then too (task ce120532).
+    bool paceStopped;
     readonly List<string> wokenAt = [];
 
     // Usage pacing step 3 (section 4): at the cap a message Deskbar wrote for a session that does not run waits in the
@@ -628,6 +632,91 @@ public sealed class CommentWakerTests : IDisposable
 
         Assert.Equal(1, waker.HeldCount);
         Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
+    }
+
+    // Deskbar task ce120532 (2026-12-01): a pull request behind main cannot be merged, and 18 to 20 rebase nudges sat behind
+    // the pace that morning. A rebase nudge (WatchNudge.Rebase) skips the pace and resumes the session at once; the watch's
+    // other news at the same cap still waits for a slot.
+    [Fact]
+    public void At_the_cap_a_rebase_nudge_goes_at_once_while_other_watch_news_is_held()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+        tasks.SendWatchNudge(new WatchNudge(id, "the base main moved: rebase it") { Rebase = true });
+
+        Assert.Contains("rebase it", Assert.Single(resumed).Message);
+        Assert.Equal(1, waker.HeldCount);
+    }
+
+    // The rebase nudge skips the pace, not the usage limit's inbox rule (A5): a session stopped on a limit gets it in its
+    // inbox, where the keeper's resume after the reset reads it, as a relay of the user's words does.
+    [Fact]
+    public void A_rebase_nudge_for_a_limit_held_session_waits_in_its_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        heldByLimit.Add("aaaaaaaa-1");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base main moved: rebase it") { Rebase = true });
+
+        Assert.Empty(resumed);
+        Assert.Contains("rebase it", InboxText("aaaaaaaa-1"));
+    }
+
+    // Review finding (task ce120532): inside the reserve or the usage watch's hold the pace is 0, and a session woken there
+    // is stopped by the reserve stop on the next poll, maybe mid-rebase. So a rebase nudge waits then, and goes without a
+    // slot once the pace is above 0 again, even while it is still full.
+    [Fact]
+    public void A_rebase_nudge_waits_while_the_pace_is_0_and_goes_once_it_is_above_0_though_full()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        paceStopped = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base main moved: rebase it") { Rebase = true });
+
+        Assert.Empty(resumed);
+        Assert.Equal(1, waker.HeldCount);
+
+        paceStopped = false;
+        live.OnNext([]);
+
+        Assert.Contains("rebase it", Assert.Single(resumed).Message);
+        Assert.Equal(0, waker.HeldCount);
+    }
+
+    // Review finding (task ce120532): one task's rebase nudges for two pull requests, held behind the user's hold, are both
+    // kept; the second is not dropped as a repeat of the first, while a repeat for the same pull request is.
+    [Fact]
+    public void Held_rebase_nudges_are_kept_once_per_pull_request()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        heldByHand.Add(id);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "x moved to h1: rebase it") { Rebase = true, PullRequests = ["o/x#1"] });
+        tasks.SendWatchNudge(new WatchNudge(id, "x moved to h2: rebase it") { Rebase = true, PullRequests = ["o/x#1"] });
+        tasks.SendWatchNudge(new WatchNudge(id, "y moved to h3: rebase it") { Rebase = true, PullRequests = ["o/y#2"] });
+
+        Assert.Empty(resumed);
+        heldByHand.Remove(id);
+        live.OnNext([]);
+
+        // The first resumes the session; the second finds it being woken and goes into its inbox. Either way both arrive,
+        // and the repeat for x does not.
+        var inboxPath = Path.Combine(folder, "aaaaaaaa-1.md");
+        var told = string.Join(" | ", resumed.Select(r => r.Message)) + (File.Exists(inboxPath) ? File.ReadAllText(inboxPath) : "");
+        Assert.Contains("x moved to h1", told);
+        Assert.Contains("y moved to h3", told);
+        Assert.DoesNotContain("x moved to h2", told);
     }
 
     // THE LEAK THIS CLOSES (usage pacing step 3): an idle session with a live waiter reads its inbox at once and starts a
