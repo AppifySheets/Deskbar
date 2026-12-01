@@ -30,9 +30,9 @@ public class TaskDetailWindowTests
         public required TasksWindow Panel { get; init; }
         public required TasksBoard Board { get; init; }
         public required TaskService Tasks { get; init; }
-        public required List<nint> Brought { get; init; }
+        public required List<(nint Window, Maybe<Guid> Workspace)> Brought { get; init; }
         // The windows shown without activation (Deskbar task 2d3ccb8d, TasksBoard.ShowTaskWindowHere).
-        public required List<nint> ShownQuietly { get; init; }
+        public required List<(nint Window, Maybe<Guid> Workspace)> ShownQuietly { get; init; }
         public required List<Uri> Opened { get; init; }
 
         public void Dispose()
@@ -52,17 +52,17 @@ public class TaskDetailWindowTests
 #pragma warning restore WPF0001
         Assert.True(harness.Manager.SaveTasksPanel(new TasksPanelState(false, 1000) { Inbox = false }).IsSuccess);
         var rig = new TasksPanelRig(panel).Docked("right", null);
-        var brought = new List<nint>();
-        var shownQuietly = new List<nint>();
+        var brought = new List<(nint Window, Maybe<Guid> Workspace)>();
+        var shownQuietly = new List<(nint Window, Maybe<Guid> Workspace)>();
         var opened = new List<Uri>();
         var board = new TasksBoard(panel, rig.Panel, tasks, harness.Manager, _ => Result.Success(), now: () => Start.AddHours(1))
         {
             // A scratch picture folder, and a click on a picture recorded rather than opening a viewer.
             NewTaskWindow = () => new TaskDetailWindow { StateDir = scratch, OpenImage = _ => { }, Now = () => Start.AddHours(1) },
             // Recorded instead of moved between desktops and activated: the App's seam.
-            BringTaskWindowForward = brought.Add,
+            BringTaskWindowForward = (window, workspace) => brought.Add((window, workspace)),
             // The same for an add box's start, which shows the window without activating it (task 2d3ccb8d).
-            ShowTaskWindowHere = shownQuietly.Add,
+            ShowTaskWindowHere = (window, workspace) => shownQuietly.Add((window, workspace)),
             // A link's final open (task 26f15d70) recorded, never a real browser.
             OpenUri = opened.Add,
         };
@@ -119,6 +119,32 @@ public class TaskDetailWindowTests
         Assert.Same(window, t.Board.WindowOf(id));
         Assert.Equal(2, t.ShownQuietly.Count);
         Assert.Empty(t.Brought);
+    });
+
+    // Deskbar task 6fd73502 (Petre: "when opening tasks in their own windows, open them in their own workspaces"): the
+    // board hands the App the task's workspace with the window, on a click and on a quiet open alike, and none for a task
+    // on no workspace, which the App then opens on the desktop in front. Read from the board at each open, so a task
+    // moved to another workspace since its window opened takes the window there on the next open.
+    [Fact]
+    public void A_task_window_goes_to_its_tasks_workspace() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var sparrow = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow");
+        var onSparrow = t.Tasks.AddNote("Services ticket", sparrow.Id).Value.Id;
+        var free = t.Tasks.AddNote("Store listing refresh", Maybe<Guid>.None).Value.Id;
+
+        Assert.True(t.Board.OpenWindow(onSparrow).IsSuccess);
+        Assert.True(t.Board.OpenWindow(free).IsSuccess);
+        Assert.True(t.Board.OpenWindow(onSparrow, activate: false).IsSuccess);
+
+        var sparrowWindow = t.Board.WindowOf(onSparrow)!.EnsureHandle();
+        Assert.Equal([(sparrowWindow, Maybe<Guid>.From(sparrow.Id)), (t.Board.WindowOf(free)!.EnsureHandle(), Maybe<Guid>.None)], t.Brought);
+        Assert.Equal([(sparrowWindow, Maybe<Guid>.From(sparrow.Id))], t.ShownQuietly);
+
+        // Moved to no workspace while its window is open: the next open hands none, so it comes to the desktop in front.
+        Assert.True(t.Tasks.MoveTo(onSparrow, Maybe<Guid>.None).IsSuccess);
+        Assert.True(t.Board.OpenWindow(onSparrow).IsSuccess);
+        Assert.Equal((sparrowWindow, Maybe<Guid>.None), t.Brought[^1]);
     });
 
     // Task 26f15d70: a link in the task window's description goes to the task's workspace first, as in the panel.

@@ -33,7 +33,7 @@ public partial class TaskDetailWindowInboxTests
         public required TasksBoard Board { get; init; }
         public required TaskService Tasks { get; init; }
         public required string Scratch { get; init; }
-        public required List<nint> Brought { get; init; }
+        public required List<(nint Window, Maybe<Guid> Workspace)> Brought { get; init; }
         public required List<Uri> Opened { get; init; }
 
         public Guid Sparrow => Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow").Id;
@@ -55,7 +55,7 @@ public partial class TaskDetailWindowInboxTests
 #pragma warning restore WPF0001
         Assert.True(harness.Manager.SaveTasksPanel(new TasksPanelState(false, 1000) { Inbox = inbox }).IsSuccess);
         var rig = new TasksPanelRig(panel).Docked("right", null);
-        var brought = new List<nint>();
+        var brought = new List<(nint Window, Maybe<Guid> Workspace)>();
         var opened = new List<Uri>();
         var seconds = 0;
         var board = new TasksBoard(panel, rig.Panel, tasks, harness.Manager, _ => Result.Success(), now: () => Start.AddHours(1),
@@ -68,7 +68,7 @@ public partial class TaskDetailWindowInboxTests
                 StateDir = scratch, OpenImage = _ => { }, Now = () => Start.AddHours(1),
                 PageClickClock = pageClock ?? (() => Start.UtcDateTime.AddSeconds(seconds++)),
             },
-            BringTaskWindowForward = brought.Add,
+            BringTaskWindowForward = (window, workspace) => brought.Add((window, workspace)),
             // A link's final open recorded, never a real browser.
             OpenUri = opened.Add,
         };

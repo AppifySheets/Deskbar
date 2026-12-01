@@ -5012,6 +5012,14 @@ public sealed class WorkspaceManager(
     // floated over the arriving workspace's grid at the old tile's rectangle until something unrelated re-tiled.
     public Result MoveWithoutMemory(WindowHandle window, Guid desktopId) => MoveWindowTo(window, desktopId);
 
+    // The desktop a workspace lives on now, the way Switch finds it: a desktop that vanished is bound again first
+    // (WithLiveDesktop). Fails for a workspace that is gone or has no desktop (compatibility mode). For a task window,
+    // which opens on its task's workspace (Deskbar task 6fd73502, App.BringTaskWindowHere).
+    public Result<Guid> DesktopOfWorkspace(Guid workspaceId) =>
+        Workspace(workspaceId).Bind(WithLiveDesktop).Bind(w => w.DesktopId is { } id
+            ? Result.Success(id)
+            : Result.Failure<Guid>("Workspace has no desktop (compatibility mode)."));
+
     public Result UnpinWindow(WindowHandle window) =>
         desktops.Unpin(window).Tap(() => ForgetPlacement(window));
 
