@@ -131,6 +131,7 @@ public static class ClaudeChat
             "ToolSearch" or "WebSearch" => Str("query"),
             "WebFetch" => Str("url") is { } url ? Regex.Replace(url, @"^[a-zA-Z][a-zA-Z0-9+.-]*://", "") : null,
             "Agent" or "Task" => Str("description") ?? Str("subagent_type"),
+            "Monitor" => Str("description") ?? CommandLabel(Str("command")),
             "TaskCreate" => Str("subject"),
             "Skill" => Str("skill") is { } skill ? "Skill " + skill : null,
             _ => null,
@@ -306,10 +307,19 @@ public static class ClaudeChat
                 {
                     case "assistant": AddAssistant(lane, root); break;
                     case "user": AddUser(lane, root); break;
-                    case "attachment": AddQueued(lane, root); break;
+                    case "attachment": AddQueued(lane, root); AddSessionStart(lane, root); break;
                     case "system" when Str(root, "subtype") == "compact_boundary":
                         lane.EndRound();
                         lane.AddItem(new ChatMarker(IdOf(root, lane), ChatMarkerKind.Compacted, ClaudeTranscript.TimestampOf(root)));
+                        break;
+                    // The end of a turn, with how many background subagents Claude Code still waits on (see Lane.TurnEnded).
+                    case "system" when Str(root, "subtype") == "turn_duration":
+                        lane.TurnEnded(Int(root, "pendingBackgroundAgentCount") ?? 0, ClaudeTranscript.TimestampOf(root));
+                        break;
+                    // A background job's report as it ARRIVES (task de58043b): Claude Code queues it here at once and writes
+                    // it as a prompt only when Claude takes it, which may be a turn later. Only "enqueue" carries the text.
+                    case "queue-operation" when Str(root, "operation") == "enqueue":
+                        lane.Notified(Str(root, "content"), ClaudeTranscript.TimestampOf(root));
                         break;
                 }
             }
@@ -368,6 +378,8 @@ public static class ClaudeChat
                         lane.AddStep(stepId, KindOf(name), LabelOf(name, input), at, IsHousekeeping(name, input), name,
                             ChatStepResults.DetailOf(name, input, Str(root, "cwd")));
                         lane.PlanStep(name, stepId, input);
+                        // A message to a subagent that has finished starts it again (Lane.Messaged).
+                        if (name == "SendMessage" && input.ValueKind == JsonValueKind.Object && Str(input, "to") is { } to) lane.Messaged(to, at);
                         break;
                 }
             }
@@ -402,6 +414,9 @@ public static class ClaudeChat
                     var failed = ClaudeTranscript.IsTrue(block, "is_error");
                     if (lane.ToolOf(toolId) is not { } tool) continue;
                     lane.Finish(toolId, failed, ChatStepResults.OutcomeOf(tool, block, structured, failed));
+                    // A launch into the background (a subagent, a command, a Monitor) ends its step at once but goes on
+                    // working: the lane keeps it as running until its report comes (task de58043b).
+                    if (!failed) lane.Launched(toolId, tool, structured, ClaudeTranscript.TimestampOf(root));
                     if (tool == "TaskCreate" && structured.ValueKind == JsonValueKind.Object && structured.TryGetProperty("task", out var task))
                         lane.PlanCreated(toolId, Str(task, "id"));
                 }
@@ -415,6 +430,9 @@ public static class ClaudeChat
             // two shapes have different origins. A prompt that carries other work too is not a round (OnlyKeepWarm), and
             // only the two exact shapes count (IsRound): a prompt that merely QUOTES the message is the owner's words.
             var origin = root.TryGetProperty("origin", out var o) ? o : default;
+            // A background job's report taken as a prompt (its copy in the queue may have been read already; Notified
+            // ends a job once). Only the report shape counts, never words that merely mention one.
+            lane.Notified(PromptText(content), ClaudeTranscript.TimestampOf(root));
             if (IsRound(root, origin, content))
             {
                 lane.AddRound(IdOf(root, lane), ClaudeTranscript.TimestampOf(root));
@@ -504,6 +522,7 @@ public static class ClaudeChat
             if (Str(attachment, "type") != "queued_command" || Str(attachment, "commandMode") != "prompt") return;
             if (!attachment.TryGetProperty("prompt", out var prompt)) return;
             var origin = attachment.TryGetProperty("origin", out var o) ? o : default;
+            lane.Notified(PromptText(prompt), ClaudeTranscript.TimestampOf(root));
             // A queued prompt is a new turn's words, so a keep-warm round (were one ever under way) is over.
             if (IsPeer(origin) || IsHuman(origin))
             {
@@ -513,6 +532,21 @@ public static class ClaudeChat
             if (IsPeer(origin)) AddPeerText(lane, IdOf(root, lane), prompt, ClaudeTranscript.TimestampOf(root));
             else if (IsHuman(origin)) AddHumanText(lane, IdOf(root, lane), prompt, ClaudeTranscript.TimestampOf(root));
         }
+
+        // A NEW PROCESS ON THIS TRANSCRIPT (task de58043b): Claude Code runs the SessionStart hooks and writes their outcome as
+        // an attachment of type hook_success named "SessionStart:<source>" (measured 2026-12-01 on this machine: startup,
+        // resume, fork, compact, clear). On startup, resume and fork the process is new, so nothing the old one ran in the
+        // background still runs. A compaction keeps the process, and /clear goes on in a new file. Deskbar's own SessionStart
+        // hook is installed for every task session, so the line is there whenever a task's session (re)starts.
+        static void AddSessionStart(Lane lane, JsonElement root)
+        {
+            if (!root.TryGetProperty("attachment", out var attachment) || attachment.ValueKind != JsonValueKind.Object) return;
+            if (Str(attachment, "type") == "hook_success" && Str(attachment, "hookName") is "SessionStart:startup" or "SessionStart:resume" or "SessionStart:fork")
+                lane.ProcessStarted(ClaudeTranscript.TimestampOf(root));
+        }
+
+        static int? Int(JsonElement element, string name) =>
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
 
         // origin absent (older versions, and every human prompt before origin existed) or kind "human".
         static bool IsHuman(JsonElement origin) =>
@@ -699,7 +733,11 @@ public static class ClaudeChat
             var step = new StepState(id, kind, label, at) { Housekeeping = housekeeping, Tool = tool, Detail = detail };
             run.Run!.Add(step);
             steps[id] = step;
+            if (!housekeeping) stepCount++;
         }
+
+        // Every step the lane has seen, housekeeping left out, trimmed ones included: a subagent's "23 steps" (task de58043b).
+        int stepCount;
 
         /// <summary>The tool a kept step called, so its result can be read by that tool's shape; null for a step not kept.</summary>
         public string? ToolOf(string toolUseId) => steps.TryGetValue(toolUseId, out var step) ? step.Tool : null;
@@ -821,8 +859,159 @@ public static class ClaudeChat
             _ => PlanState.Pending,
         };
 
+        // ---- what runs in the background (task de58043b) ------------------------------------------------------------------
+        //
+        // "when task has subagents running, i want to see it in the progress as well". Claude can start work that goes on
+        // after its own step, and even its turn, has ended: a subagent (Agent with run_in_background, or any Agent in a
+        // session that runs them in the background), a command (Bash or PowerShell with run_in_background) or a Monitor.
+        // Measured 2026-12-01 over this machine's transcripts:
+        //   * THE LAUNCH is the step's result, at once. Its toolUseResult says which job it started: a subagent's carries
+        //     status "async_launched", agentId, description and resolvedModel; a command's carries backgroundTaskId; a
+        //     Monitor's carries taskId, timeoutMs and persistent.
+        //   * THE END is Claude Code's report, a <task-notification> naming the job's <task-id> and its <status>
+        //     (completed, failed, killed, stopped). It is written when it arrives, as a queue-operation "enqueue" line, and
+        //     again as a prompt (a user line or a queued_command) when Claude takes it, so a job ends at the first copy.
+        //     A subagent reports each time it stops, so one that a SendMessage started again reports again.
+        //   * THE CHECKS. A turn's turn_duration line carries pendingBackgroundAgentCount, written only when it is above
+        //     0: Claude Code's own count of subagents still out. Counting launches, restarts and reports this way agreed
+        //     with it at 3,984 of 4,048 turn ends; the rest were a report written just after the turn's end or a restart
+        //     that never ran, so a count of 0 ends every subagent kept as running. And a new process (Session start lines,
+        //     ChatBuilder.AddSessionStart) ends every job, since the old process took them with it; after a resume Claude
+        //     Code also reports each as stopped.
+        // The step that launched a job says "in the background" while it runs and how it ended after.
+        const int MaxBackground = 50;
+        readonly Dictionary<string, Job> background = new(StringComparer.Ordinal);
+        // Jobs that ended, so a late report can still say how (failed, stopped) and a message can start a subagent again.
+        readonly Dictionary<string, Job> ended = new(StringComparer.Ordinal);
+
+        public void Launched(string toolUseId, string tool, JsonElement result, Maybe<DateTimeOffset> at)
+        {
+            if (result.ValueKind != JsonValueKind.Object || !steps.TryGetValue(toolUseId, out var step)) return;
+            var job = tool switch
+            {
+                "Agent" or "Task" when Text(result, "status") == "async_launched" && Text(result, "agentId") is { Length: > 0 } agent =>
+                    new Job(agent, BackgroundKind.Agent, Text(result, "description") ?? step.Label, toolUseId, at) { Model = ModelName(Text(result, "resolvedModel")) },
+                "Bash" or "PowerShell" when Text(result, "backgroundTaskId") is { Length: > 0 } command =>
+                    new Job(command, BackgroundKind.Command, step.Label, toolUseId, at),
+                "Monitor" when Text(result, "taskId") is { Length: > 0 } monitor =>
+                    new Job(monitor, BackgroundKind.Monitor, step.Label, toolUseId, at)
+                    {
+                        // A Monitor that is not persistent stops at its timeout; past it, it is not shown even if no report came.
+                        Until = !IsTrue(result, "persistent") && at.HasValue && result.TryGetProperty("timeoutMs", out var t) && t.TryGetInt64(out var ms)
+                            ? at.Value.AddMilliseconds(ms) : Maybe<DateTimeOffset>.None,
+                    },
+                _ => null,
+            };
+            if (job is null) return;
+            ended.Remove(job.Id);
+            background[job.Id] = job;
+            if (background.Count > MaxBackground) background.Remove(background.Values.OrderBy(j => j.Since.GetValueOrDefault()).First().Id);
+            Say(job, "in the background", failed: false);
+        }
+
+        /// <summary>A report of Claude Code's: every <c>&lt;task-notification&gt;</c> in the text with a task id and a status ends that job.</summary>
+        public void Notified(string? text, Maybe<DateTimeOffset> at)
+        {
+            if (text is null || !text.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal)) return;
+            foreach (Match report in Report.Matches(text))
+                End(report.Groups["id"].Value.Trim(), report.Groups["status"].Value.Trim(), at);
+        }
+
+        void End(string id, string status, Maybe<DateTimeOffset> at)
+        {
+            if (status is "running" or "pending" or "") return;
+            var job = background.Remove(id, out var running) ? running : ended.GetValueOrDefault(id);
+            if (job is null) return;
+            Forget(job);
+            Say(job, status switch
+            {
+                "completed" => "finished" + (at.HasValue && job.Since.HasValue && at.Value >= job.Since.Value
+                    ? " after " + ChatStepResults.Duration(at.Value - job.Since.Value) : ""),
+                "failed" => "failed",
+                "killed" or "stopped" => "stopped",
+                _ => status,
+            }, failed: status == "failed");
+        }
+
+        /// <summary>Claude Code says how many subagents it still waits on at a turn's end; none means none runs.</summary>
+        public void TurnEnded(int pending, Maybe<DateTimeOffset> at)
+        {
+            if (pending > 0) return;
+            // A copy of an old turn's end (see Seen) is older than a subagent launched since, which it does not end.
+            foreach (var job in background.Values.Where(j => j.Kind == BackgroundKind.Agent && !(at.HasValue && j.Since.HasValue && at.Value < j.Since.Value)).ToList())
+            {
+                background.Remove(job.Id);
+                Forget(job);
+                Say(job, "finished", failed: false);
+            }
+        }
+
+        /// <summary>A new process on the transcript: what the old one ran in the background is gone.</summary>
+        public void ProcessStarted(Maybe<DateTimeOffset> at)
+        {
+            foreach (var job in background.Values.Where(j => !(at.HasValue && j.Since.HasValue && at.Value < j.Since.Value)).ToList())
+            {
+                background.Remove(job.Id);
+                Forget(job);
+                Say(job, "ended with the session", failed: false);
+            }
+        }
+
+        /// <summary>SendMessage to a subagent that has finished starts it again (measured: it then reports once more).</summary>
+        public void Messaged(string to, Maybe<DateTimeOffset> at)
+        {
+            if (!ended.Remove(to, out var job) || job.Kind != BackgroundKind.Agent) return;
+            background[to] = job with { Since = at };
+            Say(job, "in the background", failed: false);
+        }
+
+        void Forget(Job job)
+        {
+            ended[job.Id] = job;
+            if (ended.Count > MaxBackground * 2) ended.Remove(ended.Values.OrderBy(j => j.Since.GetValueOrDefault()).First().Id);
+        }
+
+        // The launching step's result line; a step trimmed from the lane is simply not there to change.
+        void Say(Job job, string result, bool failed)
+        {
+            if (!steps.TryGetValue(job.StepId, out var step)) return;
+            step.Result = result;
+            step.Output = "";
+            step.More = 0;
+            step.Failed = failed;
+        }
+
+        // "claude-sonnet-5-5" is "Sonnet", as the terminal names a subagent's model; anything else stays as written.
+        static string ModelName(string? model) =>
+            model is null ? "" : ModelFamily.Match(model) is { Success: true } m ? char.ToUpperInvariant(m.Groups[1].Value[0]) + m.Groups[1].Value[1..] : model;
+
+        static readonly Regex ModelFamily = new(@"^claude-([a-z]+)", RegexOptions.Compiled);
+
+        // One report: its task id and its status, both inside the same <task-notification> block.
+        static readonly Regex Report = new(
+            @"<task-notification>(?:(?!</task-notification>).)*?<task-id>(?<id>[^<]+)</task-id>(?:(?!</task-notification>).)*?<status>(?<status>[^<]+)</status>",
+            RegexOptions.Singleline | RegexOptions.Compiled);
+
+        static string? Text(JsonElement e, string name) =>
+            e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        static bool IsTrue(JsonElement e, string name) =>
+            e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+        sealed record Job(string Id, BackgroundKind Kind, string Label, string StepId, Maybe<DateTimeOffset> Since)
+        {
+            public string Model { get; init; } = "";
+            public Maybe<DateTimeOffset> Until { get; init; }
+        }
+
         public ChatProgress Progress() => new(working, since, spent.Values.Sum() + spentUnnamed,
-            plan.Select(p => new PlanItem(p.Text, p.State)).ToList());
+            plan.Select(p => new PlanItem(p.Text, p.State)).ToList())
+        {
+            StepCount = stepCount,
+            Background = background.Values.OrderBy(j => j.Since.GetValueOrDefault())
+                .Select(j => new BackgroundJob(j.Id, j.Kind, j.Label, j.Since) { Model = j.Model, Until = j.Until })
+                .ToList(),
+        };
 
         sealed class PlanEntry(string? taskId, string text, PlanState state)
         {
@@ -962,11 +1151,37 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
 {
     public static readonly ChatProgress None = new(false, Maybe<DateTimeOffset>.None, 0, []);
 
-    // By value, the plan included: the page compares two polls' progress to know whether to draw again.
-    public bool Equals(ChatProgress? other) =>
-        other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan);
+    /// <summary>What Claude started that still runs after its step ended (task de58043b), oldest first. Unlike
+    /// <see cref="Working"/> it outlives the turn: a subagent goes on after Claude has said "I'll wait for the tests".</summary>
+    public IReadOnlyList<BackgroundJob> Background { get; init; } = [];
 
-    public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count);
+    /// <summary>How many steps the transcript has shown in all, Deskbar's housekeeping left out (a subagent's "23 steps").</summary>
+    public int StepCount { get; init; }
+
+    // By value, the plan and the background included: the page compares two polls' progress to know whether to draw again.
+    public bool Equals(ChatProgress? other) =>
+        other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan)
+        && StepCount == other.StepCount && Background.SequenceEqual(other.Background);
+
+    public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);
+}
+
+/// <summary>What kind of work runs in the background: a subagent, a shell command, or a Monitor.</summary>
+public enum BackgroundKind { Agent, Command, Monitor }
+
+/// <summary>
+/// One piece of work Claude started in the background and that has not reported back (task de58043b). <see cref="Id"/> is
+/// Claude Code's own (a subagent's agentId, a command's or Monitor's task id). <see cref="Label"/> is the subagent's
+/// description or the command's first words. For a subagent, <see cref="Model"/> is its model's family ("Sonnet"), and
+/// <see cref="Steps"/> and <see cref="Doing"/> come from its own transcript (ClaudeChatReader): how many steps it has taken
+/// and the one under way, null between steps. <see cref="Until"/> is when a Monitor times out, if it does.
+/// </summary>
+public sealed record BackgroundJob(string Id, BackgroundKind Kind, string Label, Maybe<DateTimeOffset> Since)
+{
+    public string Model { get; init; } = "";
+    public Maybe<DateTimeOffset> Until { get; init; }
+    public int Steps { get; init; }
+    public ChatStep? Doing { get; init; }
 }
 
 /// <summary>What one <see cref="ClaudeChatReader.Read"/> found. <see cref="Items"/> is the chat as it is now (the last
@@ -1013,7 +1228,48 @@ public sealed class ClaudeChatReader
     /// <summary>The offset in the file just after the last line consumed.</summary>
     public long Position { get; private set; }
 
-    public ChatUpdate Read(string path)
+    /// <summary>The chat after whatever was added to <paramref name="path"/>, with each running subagent's own progress.</summary>
+    public ChatUpdate Read(string path) => WithSubagents(path, ReadMain(path));
+
+    // A RUNNING SUBAGENT'S OWN PROGRESS (task de58043b): its steps so far and the one under way. Claude Code keeps a subagent's
+    // turns in its own file beside the session's, <folder>/<session>/subagents/agent-<agentId>.jsonl (measured 2026-12-01:
+    // every line there is a sidechain line, which a reader of that file alone shows, see ClaudeChat's header). Each running
+    // subagent gets a small reader of its own, kept while it runs and let go once it has reported, so a poll reads only
+    // what each file gained, and a session with no subagent out costs nothing more. A file not written yet reads as
+    // nothing (the reader's rule for a missing file). The update counts as changed when a subagent's progress changed even
+    // if the session's own file did not grow: a subagent can work for minutes while its parent waits in silence.
+    const int SubagentItems = 20;
+    const long SubagentTailBytes = 1024 * 1024;
+    readonly Dictionary<string, ClaudeChatReader> subagents = new(StringComparer.Ordinal);
+    ChatProgress shown = ChatProgress.None;
+
+    ChatUpdate WithSubagents(string path, ChatUpdate update)
+    {
+        var running = update.Progress.Background.Where(j => j.Kind == BackgroundKind.Agent).Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in subagents.Keys.Where(id => !running.Contains(id)).ToList()) subagents.Remove(gone);
+        var progress = update.Progress;
+        if (running.Count > 0)
+        {
+            var folder = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path), "subagents");
+            progress = progress with
+            {
+                Background = progress.Background.Select(job =>
+                {
+                    if (job.Kind != BackgroundKind.Agent) return job;
+                    if (!subagents.TryGetValue(job.Id, out var reader))
+                        subagents[job.Id] = reader = new ClaudeChatReader(SubagentItems, SubagentTailBytes);
+                    var own = reader.Read(Path.Combine(folder, "agent-" + job.Id + ".jsonl"));
+                    var doing = own.Items.LastOrDefault() is ChatSteps run && run.Steps.LastOrDefault(s => !s.Housekeeping) is { Done: false } step ? step : null;
+                    return job with { Steps = own.Progress.StepCount, Doing = doing };
+                }).ToList(),
+            };
+        }
+        var changed = update.Changed || !progress.Equals(shown);
+        shown = progress;
+        return update with { Progress = progress, Changed = changed };
+    }
+
+    ChatUpdate ReadMain(string path)
     {
         try
         {

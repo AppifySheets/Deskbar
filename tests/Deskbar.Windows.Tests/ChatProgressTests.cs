@@ -135,6 +135,75 @@ public class ChatProgressTests
         Assert.Contains("[ ]", words);
     });
 
+    // ---- what runs in the background (task de58043b) ----------------------------------------------------------------
+
+    static BackgroundJob Agent(string id, string label, int since, int steps = 0, ChatStep? doing = null) =>
+        new(id, BackgroundKind.Agent, label, At(since)) { Model = "Sonnet", Steps = steps, Doing = doing };
+
+    // Claude's turn has ended ("I'll wait for the tests"), yet a subagent runs: the card shows without the working line.
+    [Fact]
+    public void After_the_turn_the_background_card_names_each_job_and_what_a_subagent_does_now() => StaThread.Run(() =>
+    {
+        var line = new ChatProgressPanel(() => Now);
+        var progress = ChatProgress.None with
+        {
+            Background =
+            [
+                Agent("a1", "Build and run tests", since: -372, steps: 23, doing: Step("s", "dotnet test", done: false, at: -64)),
+                new BackgroundJob("b1", BackgroundKind.Command, "dotnet build -c Release", At(-150)),
+            ],
+        };
+        line.Show(progress, [], live: true);
+
+        Assert.Equal(Visibility.Visible, line.Visibility);
+        Assert.False(line.WorkingShown);
+        Assert.Equal(
+            "Running in the background · 2\n"
+            + "Build and run tests · Sonnet · 6 m 12 s · 23 steps · running Ran dotnet test · 1 m 4 s\n"
+            + "dotnet build -c Release · command · 2 m 30 s",
+            line.BackgroundWords);
+    });
+
+    [Fact]
+    public void A_subagent_with_no_step_yet_is_starting_and_between_steps_it_is_thinking() => StaThread.Run(() =>
+    {
+        var line = new ChatProgressPanel(() => Now);
+        line.Show(ChatProgress.None with { Background = [Agent("a1", "Review", since: -3)] }, [], live: true);
+        Assert.EndsWith("Review · Sonnet · 3 s · starting", line.BackgroundWords);
+
+        line.Show(ChatProgress.None with { Background = [Agent("a1", "Review", since: -30, steps: 1)] }, [], live: true);
+        Assert.EndsWith("Review · Sonnet · 30 s · 1 step · thinking", line.BackgroundWords);
+    });
+
+    // While the turn runs too, both show; a session that is not live shows neither; a Monitor past its timeout is gone.
+    [Fact]
+    public void The_card_needs_a_live_session_and_a_job_still_running() => StaThread.Run(() =>
+    {
+        var line = new ChatProgressPanel(() => Now);
+        line.Show(Working() with { Background = [Agent("a1", "Review", since: -10)] }, [], live: true);
+        Assert.True(line.WorkingShown);
+        Assert.StartsWith("Running in the background · 1", line.BackgroundWords);
+
+        line.Show(ChatProgress.None with { Background = [Agent("a1", "Review", since: -10)] }, [], live: false);
+        Assert.Equal(Visibility.Collapsed, line.Visibility);
+
+        var expired = new BackgroundJob("m1", BackgroundKind.Monitor, "PR checks", At(-120)) { Until = At(-1) };
+        line.Show(ChatProgress.None with { Background = [expired] }, [], live: true);
+        Assert.Equal(Visibility.Collapsed, line.Visibility);
+    });
+
+    [Fact]
+    public void A_long_background_list_counts_what_it_leaves_out() => StaThread.Run(() =>
+    {
+        var line = new ChatProgressPanel(() => Now);
+        var many = Enumerable.Range(1, ChatProgressPanel.BackgroundShown + 2).Select(i => Agent("a" + i, "Job " + i, since: -i)).ToList();
+        line.Show(ChatProgress.None with { Background = many }, [], live: true);
+
+        var rows = line.BackgroundWords.Split('\n');
+        Assert.Equal($"Running in the background · {many.Count}", rows[0]);
+        Assert.Contains("2 more", Words(line));
+    });
+
     // A long list keeps the item Claude is on in view and counts what it leaves out.
     [Fact]
     public void A_long_to_do_list_shows_the_items_around_the_one_under_way() => StaThread.Run(() =>

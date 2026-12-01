@@ -16,8 +16,14 @@ namespace Deskbar.App;
 //     colour alone (the owner is colourblind; the Inbox's rule, InboxMarks).
 //   * THE WORKING LINE: a turning arc, "Working", what is happening ("running dotnet test · 18 s", or "thinking" between
 //     steps), and the turn's clock and tokens ("turn 1 m 12 s · ↓ 3.1k tokens").
-// Both show only while a LIVE session is in a turn (ChatProgress.Working): the transcript cannot tell a killed process
-// from a busy one, the session's state can.
+//   * WHAT RUNS IN THE BACKGROUND (task de58043b, option 1 of its mockup: "when task has subagents running, i want to see
+//     it in the progress as well"): "Running in the background · 2", then one row per subagent, command or Monitor that
+//     Claude started and that has not reported back (ChatProgress.Background). A subagent's row says its model, how long
+//     it has run and its step count, and under it the step it is on ("running dotnet test · 1 m 04 s"), read from its own
+//     transcript. This card outlives the turn: Claude often ends its turn saying it waits for the tests while a subagent
+//     runs them, and the page then still shows that something works.
+// All of it shows only for a LIVE session: the transcript cannot tell a killed process from a busy one, the session's
+// state can. The plan and the working line need a turn under way (ChatProgress.Working); the background card does not.
 //
 // The transcript poll (InboxTranscript) brings new progress only when the file grows, every two seconds at most, so the
 // clock would stand still between steps; a one-second timer runs while the line shows and only rewrites its words. It is
@@ -36,6 +42,12 @@ internal sealed class ChatProgressPanel : StackPanel
     /// <summary>How many items of a long to-do list are listed; the rest are counted.</summary>
     internal const int PlanShown = 8;
 
+    /// <summary>The Tag of the background card, for the tests.</summary>
+    internal const string BackgroundTag = "chat-background";
+
+    /// <summary>How many background jobs get a row; the rest are counted.</summary>
+    internal const int BackgroundShown = 6;
+
     readonly Func<DateTimeOffset> now;
     readonly Border plan = new() { Tag = PlanTag };
     readonly StackPanel planRows = new();
@@ -44,6 +56,9 @@ internal sealed class ChatProgressPanel : StackPanel
     readonly WrapPanel working = new() { Tag = WorkingTag, Orientation = Orientation.Horizontal };
     readonly TextBlock doing = new() { FontSize = 12.5, Foreground = InboxLook.Ink2, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock clock = new() { FontSize = 12.5, Foreground = InboxLook.Ink3, VerticalAlignment = VerticalAlignment.Center };
+    readonly Border jobs = new() { Tag = BackgroundTag };
+    readonly StackPanel jobRows = new();
+    readonly TextBlock jobsTitle = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink3, Margin = new Thickness(0, 0, 0, 3) };
     readonly DispatcherTimer tick;
     (ChatProgress Progress, ChatStep? Running) shown = (ChatProgress.None, null);
 
@@ -65,6 +80,19 @@ internal sealed class ChatProgressPanel : StackPanel
         plan.Padding = new Thickness(11, 8, 11, 8);
         plan.Margin = new Thickness(10, 6, 10, 0);
 
+        // The background card: the same surface, its title and a row per job (Jobs).
+        var jobsCard = new StackPanel();
+        jobsCard.Children.Add(jobsTitle);
+        jobsCard.Children.Add(jobRows);
+        jobs.Child = jobsCard;
+        jobs.Background = InboxLook.Surface;
+        jobs.BorderBrush = InboxLook.Hairline;
+        jobs.BorderThickness = new Thickness(1);
+        jobs.CornerRadius = new CornerRadius(10);
+        jobs.Padding = new Thickness(11, 8, 11, 8);
+        jobs.Margin = new Thickness(10, 6, 10, 0);
+        AutomationProperties.SetName(jobs, "Running in the background");
+
         // The line: arc, "Working", what now, the clock.
         var arc = InboxMarks.Icon("working", 14, InboxLook.Blue, turning: true);
         arc.VerticalAlignment = VerticalAlignment.Center;
@@ -80,6 +108,7 @@ internal sealed class ChatProgressPanel : StackPanel
         AutomationProperties.SetName(working, "Claude is working");
 
         Children.Add(plan);
+        Children.Add(jobs);
         Children.Add(working);
 
         tick = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
@@ -95,25 +124,36 @@ internal sealed class ChatProgressPanel : StackPanel
 
     internal string PlanWords => Visibility == Visibility.Visible && plan.Visibility == Visibility.Visible ? planTitle.Text : "";
 
+    /// <summary>For the tests: the background card's title and each row's words, one line each ("" when it does not show).</summary>
+    internal string BackgroundWords => Visibility == Visibility.Visible && jobs.Visibility == Visibility.Visible
+        ? string.Join("\n", new[] { jobsTitle.Text }.Concat(jobRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName)))
+        : "";
+
+    /// <summary>For the tests: whether the working line shows.</summary>
+    internal bool WorkingShown => Visibility == Visibility.Visible && working.Visibility == Visibility.Visible;
+
     /// <summary>
     /// Takes the poll's latest: the progress, the items (whose newest unfinished step is what "running" names) and whether
-    /// the session is live. Shows nothing for a session that is not live or not in a turn.
+    /// the session is live. Shows nothing for a session that is not live, or that is neither in a turn nor running anything in
+    /// the background.
     /// </summary>
     public void Show(ChatProgress? progress, IReadOnlyList<ChatItem> items, bool live)
     {
         var p = progress ?? ChatProgress.None;
-        var on = live && p.Working;
+        var on = live && (p.Working || Running(p.Background, now()).Any());
         Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on)
         {
             tick.Stop();
             return;
         }
+        working.Visibility = p.Working ? Visibility.Visible : Visibility.Collapsed;
         // The step under way: the newest run's last step with no result, Deskbar's own housekeeping left out as the chat
         // leaves it out (ClaudeChatStream).
         var running = items.LastOrDefault() is ChatSteps run && run.Steps.LastOrDefault(s => !s.Housekeeping) is { Done: false } step ? step : null;
         shown = (p, running);
-        Plan(p.Plan);
+        // The plan is the turn's: once the turn is over, the card left is the background one.
+        Plan(p.Working ? p.Plan : []);
         Words();
         Clock();
     }
@@ -136,6 +176,68 @@ internal sealed class ChatProgressPanel : StackPanel
         if (p.OutputTokens > 0) parts.Add("↓ " + Tokens(p.OutputTokens) + " tokens");
         clock.Text = parts.Count > 0 ? " · " + string.Join(" · ", parts) : "";
         AutomationProperties.SetHelpText(working, doing.Text.TrimStart(' ', '·') + clock.Text);
+        Jobs(p.Background, at);
+    }
+
+    // The jobs still running at `at`: a Monitor past its timeout has ended even if its report has not been read yet.
+    static IEnumerable<BackgroundJob> Running(IReadOnlyList<BackgroundJob> all, DateTimeOffset at) =>
+        all.Where(j => !(j.Until.HasValue && j.Until.Value <= at));
+
+    // The background card, redrawn with the clock (a few rows of text, once a second): the title, a row per job, and a count
+    // of what is left out. Shapes and words, never colour alone: the turning arc and the words say "running".
+    void Jobs(IReadOnlyList<BackgroundJob> all, DateTimeOffset at)
+    {
+        var list = Running(all, at).ToList();
+        jobs.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        jobRows.Children.Clear();
+        // The last Monitor timed out between two polls and no turn is under way: nothing is left to show.
+        if (list.Count == 0 && !shown.Progress.Working)
+        {
+            Visibility = Visibility.Collapsed;
+            tick.Stop();
+        }
+        if (list.Count == 0) return;
+        jobsTitle.Text = $"Running in the background · {list.Count}";
+        foreach (var job in list.Take(BackgroundShown)) jobRows.Children.Add(JobRow(job, at));
+        var more = list.Count - BackgroundShown;
+        if (more > 0) jobRows.Children.Add(Counted(more == 1 ? "1 more" : $"{more} more"));
+    }
+
+    // One job: arc, name, then "Sonnet · 6 m 12 s · 23 steps" (a subagent), "command · 2 m 30 s" or "monitor · 2 m"; and, for a
+    // subagent, a second line with what it does now.
+    static FrameworkElement JobRow(BackgroundJob job, DateTimeOffset at)
+    {
+        var ran = job.Since.HasValue ? ChatStepResults.Duration(Positive(at - job.Since.Value)) : "";
+        var meta = job.Kind switch
+        {
+            BackgroundKind.Agent => new[] { job.Model.Length > 0 ? job.Model : "subagent", ran, job.Steps == 1 ? "1 step" : job.Steps > 1 ? $"{job.Steps} steps" : "" },
+            BackgroundKind.Command => ["command", ran],
+            _ => ["monitor", ran],
+        };
+        var metaText = string.Join(" · ", meta.Where(m => m.Length > 0));
+        var first = new WrapPanel { Orientation = Orientation.Horizontal };
+        var arc = InboxMarks.Icon("working", 12, InboxLook.Blue, turning: true);
+        arc.VerticalAlignment = VerticalAlignment.Center;
+        arc.Margin = new Thickness(0, 0, 8, 0);
+        first.Children.Add(arc);
+        first.Children.Add(new TextBlock
+        {
+            Text = job.Label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+        });
+        first.Children.Add(new TextBlock { Text = metaText, FontSize = 12.5, Foreground = InboxLook.Ink3, VerticalAlignment = VerticalAlignment.Center });
+        var row = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
+        row.Children.Add(first);
+        var doingNow = job.Kind != BackgroundKind.Agent ? ""
+            : job.Doing is { } step ? "running " + ChatStepIcons.TextOf(step) + (step.At.HasValue ? " · " + ChatStepResults.Duration(Positive(at - step.At.Value)) : "")
+            : job.Steps > 0 ? "thinking" : "starting";
+        if (doingNow.Length > 0)
+            row.Children.Add(new TextBlock
+            {
+                Text = doingNow, FontSize = 12.5, Foreground = InboxLook.Ink2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(20, 0, 0, 0),
+            });
+        AutomationProperties.SetName(row, job.Label + " · " + metaText + (doingNow.Length > 0 ? " · " + doingNow : ""));
+        return row;
     }
 
     // A clock behind the transcript's own (the file's times are the API's, this PC's may differ by a second) reads 1 s.

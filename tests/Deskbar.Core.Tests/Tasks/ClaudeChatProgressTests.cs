@@ -310,4 +310,184 @@ public class ClaudeChatProgressTests
             File.Delete(path);
         }
     }
+
+    // ---- what runs in the background (task de58043b) ----------------------------------------------------------------
+    //
+    // Lines in the shapes measured on 2026-12-01 (ClaudeChat.Lane's comment on the background); ids and words made up.
+
+    static string Report(string id, string status) =>
+        $"<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>{status}</status>\n<summary>Agent \"x\" finished</summary>\n</task-notification>";
+
+    // The report taken as a prompt: a user line from a task-notification.
+    static string Notification(string id, string status, string at = "2026-01-02T03:10:08Z") =>
+        $$$"""{"type":"user","uuid":{{{J("n-" + id + status)}}},"timestamp":{{{J(at)}}},"origin":{"kind":"task-notification"},"message":{"role":"user","content":{{{J(Report(id, status))}}}}}""";
+
+    // The report as it arrives, before Claude takes it.
+    static string Queued(string id, string status) =>
+        $$$"""{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-02T03:09:00Z","content":{{{J(Report(id, status))}}}}""";
+
+    static string TurnDuration(int? pending, string at = "2026-01-02T03:05:00Z") =>
+        $$$"""{"type":"system","subtype":"turn_duration","durationMs":1000,"timestamp":{{{J(at)}}}{{{(pending is { } p ? $",\"pendingBackgroundAgentCount\":{p}" : "")}}}}""";
+
+    static string SessionStart(string source, string at = "2026-01-02T03:20:00Z") =>
+        $$$"""{"type":"attachment","uuid":{{{J("s-" + source + at)}}},"timestamp":{{{J(at)}}},"attachment":{"type":"hook_success","hookName":"SessionStart:{{{source}}}","hookEvent":"SessionStart"}}""";
+
+    static string[] AgentLaunch(string toolId, string agentId, string description = "Build and test") =>
+    [
+        Tool(toolId, "Agent", Input(new { description, prompt = "p", run_in_background = true })),
+        Result(toolId, $$$"""{"isAsync":true,"status":"async_launched","agentId":{{{J(agentId)}}},"description":{{{J(description)}}},"resolvedModel":"claude-sonnet-5-5"}""", "Async agent launched successfully."),
+    ];
+
+    static string[] CommandLaunch(string toolId, string taskId, string command = "dotnet test") =>
+    [
+        Tool(toolId, "Bash", Input(new { command, run_in_background = true })),
+        Result(toolId, $$$"""{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":{{{J(taskId)}}}}""", "Command running in background"),
+    ];
+
+    static ChatStep StepOf(IEnumerable<string> lines, string id) =>
+        ClaudeChat.Parse(lines).OfType<ChatSteps>().SelectMany(r => r.Steps).Single(s => s.Id == id);
+
+    [Fact]
+    public void A_subagent_launched_into_the_background_runs_until_its_report_comes()
+    {
+        string[] launched = [Human("Go"), .. AgentLaunch("t1", "agent1"), Said("I'll wait for the tests", "end_turn")];
+
+        var running = Assert.Single(ProgressOf(launched).Background);
+        Assert.Equal(new BackgroundJob("agent1", BackgroundKind.Agent, "Build and test", DateTimeOffset.Parse("2026-01-02T03:04:08Z")) { Model = "Sonnet" }, running);
+        Assert.False(ProgressOf(launched).Working);
+        Assert.Equal("in the background", StepOf(launched, "t1").Result);
+
+        string[] reported = [.. launched, Notification("agent1", "completed")];
+        Assert.Empty(ProgressOf(reported).Background);
+        Assert.Equal("finished after 6 m 0 s", StepOf(reported, "t1").Result);
+    }
+
+    [Fact]
+    public void A_report_ends_its_job_as_it_arrives_in_the_queue() =>
+        Assert.Empty(ProgressOf([Human("Go"), .. AgentLaunch("t1", "agent1"), Queued("agent1", "completed")]).Background);
+
+    [Fact]
+    public void A_background_command_is_kept_too_and_a_killed_one_reads_stopped()
+    {
+        string[] launched = [Human("Go"), .. CommandLaunch("t1", "bash1")];
+        var job = Assert.Single(ProgressOf(launched).Background);
+        Assert.Equal((BackgroundKind.Command, "dotnet test"), (job.Kind, job.Label));
+
+        string[] killed = [.. launched, Notification("bash1", "killed")];
+        Assert.Empty(ProgressOf(killed).Background);
+        Assert.Equal("stopped", StepOf(killed, "t1").Result);
+    }
+
+    [Fact]
+    public void A_failed_subagent_marks_its_step_failed()
+    {
+        var step = StepOf([Human("Go"), .. AgentLaunch("t1", "agent1"), Notification("agent1", "failed")], "t1");
+        Assert.True(step.Failed);
+        Assert.Equal("failed", step.Result);
+    }
+
+    // Claude Code's own count at a turn's end: none pending ends every subagent (not the commands it does not count), and a
+    // count above none changes nothing.
+    [Fact]
+    public void A_turn_end_with_no_subagent_pending_ends_the_subagents_only()
+    {
+        string[] lines = [Human("Go"), .. AgentLaunch("t1", "agent1"), .. CommandLaunch("t2", "bash1")];
+
+        Assert.Equal(2, ProgressOf([.. lines, TurnDuration(1)]).Background.Count);
+        var left = Assert.Single(ProgressOf([.. lines, TurnDuration(null)]).Background);
+        Assert.Equal("bash1", left.Id);
+        Assert.Equal("finished", StepOf([.. lines, TurnDuration(null)], "t1").Result);
+    }
+
+    // A copy of an old turn's end, written again later, is older than the subagent and does not end it.
+    [Fact]
+    public void An_old_turn_end_does_not_end_a_subagent_launched_after_it() =>
+        Assert.Single(ProgressOf([Human("Go"), .. AgentLaunch("t1", "agent1"), TurnDuration(null, at: "2026-01-02T03:00:00Z")]).Background);
+
+    [Fact]
+    public void A_message_to_a_finished_subagent_starts_it_again()
+    {
+        string[] lines =
+        [
+            Human("Go"), .. AgentLaunch("t1", "agent1"), Notification("agent1", "completed"),
+            Tool("t2", "SendMessage", Input(new { to = "agent1", message = "again" })),
+        ];
+        var job = Assert.Single(ProgressOf(lines).Background);
+        Assert.Equal("agent1", job.Id);
+        Assert.Equal("in the background", StepOf(lines, "t1").Result);
+        // A message to a name that never ran is not a subagent of this session.
+        Assert.Empty(ProgressOf([Human("Go"), Tool("t3", "SendMessage", Input(new { to = "someone", message = "hi" }))]).Background);
+    }
+
+    [Fact]
+    public void A_new_process_ends_everything_the_old_one_ran_but_a_compaction_does_not()
+    {
+        string[] lines = [Human("Go"), .. AgentLaunch("t1", "agent1"), .. CommandLaunch("t2", "bash1")];
+
+        Assert.Equal(2, ProgressOf([.. lines, SessionStart("compact")]).Background.Count);
+        Assert.Empty(ProgressOf([.. lines, SessionStart("resume")]).Background);
+        Assert.Empty(ProgressOf([.. lines, SessionStart("startup")]).Background);
+        Assert.Equal("ended with the session", StepOf([.. lines, SessionStart("resume")], "t2").Result);
+    }
+
+    [Fact]
+    public void A_monitor_carries_when_it_times_out_unless_it_is_persistent()
+    {
+        string Launch(bool persistent) => Result("t1", $$$"""{"taskId":"mon1","timeoutMs":60000,"persistent":{{{(persistent ? "true" : "false")}}}}""", "Monitor started");
+        var tool = Tool("t1", "Monitor", Input(new { description = "PR 12 checks", command = "gh pr checks 12", timeout_ms = 60000 }));
+
+        var timed = Assert.Single(ProgressOf(Human("Go"), tool, Launch(false)).Background);
+        Assert.Equal((BackgroundKind.Monitor, "PR 12 checks"), (timed.Kind, timed.Label));
+        Assert.Equal(DateTimeOffset.Parse("2026-01-02T03:05:08Z"), timed.Until.Value);
+        Assert.True(Assert.Single(ProgressOf(Human("Go"), tool, Launch(true)).Background).Until.HasNoValue);
+    }
+
+    // Words that merely mention a report are not one: only a text that IS a <task-notification> ends a job.
+    [Fact]
+    public void A_prompt_that_quotes_a_report_ends_nothing() =>
+        Assert.Single(ProgressOf([Human("Go"), .. AgentLaunch("t1", "agent1"), Human("look: " + Report("agent1", "completed"), "2026-01-02T03:06:00Z")]).Background);
+
+    // The subagent's own file sits beside the session's: <folder>/<session>/subagents/agent-<id>.jsonl, all sidechain lines.
+    static string Sidechain(string line) => line.Replace("{\"type\":", "{\"isSidechain\":true,\"type\":", StringComparison.Ordinal);
+
+    [Fact]
+    public void The_reader_adds_each_running_subagents_steps_and_the_one_under_way()
+    {
+        var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"chat-agents-{Guid.NewGuid():N}");
+        var path = System.IO.Path.Combine(folder, "session1.jsonl");
+        var own = System.IO.Path.Combine(folder, "session1", "subagents", "agent-agent1.jsonl");
+        try
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(own)!);
+            File.WriteAllText(path, string.Join("\n", [Human("Go"), .. AgentLaunch("t1", "agent1"), Said("Waiting", "end_turn")]) + "\n", NoMark);
+            var reader = new ClaudeChatReader();
+
+            // No file of its own yet: it is starting.
+            var first = Assert.Single(reader.Read(path).Progress.Background);
+            Assert.Equal((0, (ChatStep?)null), (first.Steps, first.Doing));
+
+            // The subagent works while the session's own file stands still: the read still counts as a change.
+            File.WriteAllText(own, string.Join("\n",
+                Sidechain(Human("Build and test")),
+                Sidechain(Tool("s1", "Bash", Input(new { command = "dotnet build" }))),
+                Sidechain(Result("s1", """{"stdout":"Build succeeded.","stderr":"","interrupted":false}""")),
+                Sidechain(Tool("s2", "Bash", Input(new { command = "dotnet test" })))) + "\n", NoMark);
+            var update = reader.Read(path);
+            Assert.True(update.Changed);
+            var job = Assert.Single(update.Progress.Background);
+            Assert.Equal(2, job.Steps);
+            Assert.Equal("dotnet test", job.Doing?.Label);
+
+            // Nothing new anywhere: no change.
+            Assert.False(reader.Read(path).Changed);
+
+            // Its report ends it, and its file is not read again.
+            File.AppendAllText(path, Notification("agent1", "completed") + "\n", NoMark);
+            Assert.Empty(reader.Read(path).Progress.Background);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }
