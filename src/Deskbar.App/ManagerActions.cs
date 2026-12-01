@@ -526,7 +526,7 @@ public sealed class ManagerActions : IDisposable
             {
                 relayHeldTraced = false;
                 trace?.Invoke($"manager: relaying tasks' questions to {record.SessionId}, the user is away");
-                Wake(record, relay, relayed, listed);
+                Wake(record, relay, relayed, listed, WakeReason.QuestionRelay);
                 return;
             }
         }
@@ -859,6 +859,7 @@ public sealed class ManagerActions : IDisposable
                 // The relay's mark (task 7290502b) moves like Since, delivered or not: a failed resume leaves the message
                 // in the inbox for the next waiter, and retrying on every 15 second tick would only loop on the failure.
                 RelayedThrough = after.RelayedThrough,
+                RelayedQuestions = after.RelayedQuestions,
             });
         // A click that came during the wake, then any page message that waited on it (task 6c4c067f).
         Settled();

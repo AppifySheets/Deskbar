@@ -116,6 +116,14 @@ public static class ManagerWakes
     //     asked after the user's last input is one they cannot have read at the desk; one asked before it they may have,
     //     and "what's waiting on me?" (the briefing) covers those. A task that asks again gets a new Raised, so a changed
     //     question is relayed again.
+    //   * NEVER THE SAME QUESTION TWICE: Raised also moves without a new question (a session re-running `task ask` with
+    //     the same words, a set-aside question restored by RepliedTasks or by the session's re-ask), so the time alone
+    //     would send it to the phone again on every such cycle (the review of this task found it). ManagerRecord
+    //     .RelayedQuestions keeps each relayed question by content (RelayKey), and a question whose key is there is
+    //     skipped. The list is pruned to the questions still open whenever a relay goes out.
+    //   * A DIALOG QUESTION (DialogQuestion's two leads) waits in Claude Code's AskUserQuestion dialog, which only the
+    //     terminal or the card on the task's page can answer; a comment does nothing there. It is relayed so the user
+    //     knows of it, marked as needing the PC.
     //   * A BATCH: questions often come in bursts (a stack of PRs, a round of tasks), and each wake is a manager turn. So
     //     the relay waits until the newest new question is RelaySettle old, unless the oldest has waited RelayLongest.
     //   * NOT UNDER MinGap, and it does not move Since: a question an hour late on the phone is the failure this fixes.
@@ -155,16 +163,36 @@ public static class ManagerWakes
         var lastInput = now - (sinceLastInput > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : sinceLastInput);
         var floor = record.RelayedThrough is { } relayed && relayed > lastInput ? relayed : lastInput;
 
-        var asked = board.Tasks
-            .Where(t => t.IsOpen && !t.IsSnoozed && t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue && t.Raised > floor)
+        var open = board.Tasks
+            .Where(t => t.IsOpen && !t.IsSnoozed && t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue)
+            .ToList();
+        var relayedBefore = (record.RelayedQuestions ?? []).ToHashSet(StringComparer.Ordinal);
+        var asked = open
+            .Where(t => t.Raised > floor && !relayedBefore.Contains(RelayKey(t)))
             .OrderBy(t => t.Raised)
             .ToList();
         if (asked.Count == 0) return new ManagerWake.Nothing(record);
         // The burst rule: wait while questions are still arriving, but never past RelayLongest for the first one.
         if (now - asked[^1].Raised < RelaySettle && now - asked[0].Raised < RelayLongest) return new ManagerWake.Nothing(record);
 
-        return new ManagerWake.Wake(RelayMessage(asked, sinceLastInput, locked), record with { RelayedThrough = now });
+        // What stays remembered: the earlier keys whose question is still open (an answered one is dropped, so the list
+        // cannot grow over the day), then the ones relayed now.
+        var openKeys = open.Select(RelayKey).ToHashSet(StringComparer.Ordinal);
+        var remembered = (record.RelayedQuestions ?? []).Where(openKeys.Contains).Concat(asked.Select(RelayKey)).Distinct().ToList();
+        return new ManagerWake.Wake(RelayMessage(asked, sinceLastInput, locked),
+            record with { RelayedThrough = now, RelayedQuestions = remembered });
     }
+
+    /// <summary>
+    /// A relayed question by content: the task's id and a stable hash of its trimmed question (64-bit FNV-1a, since
+    /// string.GetHashCode differs from one process to the next and the key is stored in state.json).
+    /// </summary>
+    public static string RelayKey(TaskItem task) =>
+        $"{task.Id:N}:{task.Question.GetValueOrDefault("").Trim().Aggregate(14695981039346656037UL, (hash, c) => (hash ^ c) * 1099511628211UL):x16}";
+
+    // A question that waits in Claude Code's dialog (see the header): the comment road cannot answer it.
+    static bool InDialog(string question) =>
+        question.StartsWith(DialogQuestion.Lead, StringComparison.Ordinal) || question.StartsWith(DialogQuestion.PageLead, StringComparison.Ordinal);
 
     // The relay's text: why the questions come (away, and how), each question whole with its task's short id and title,
     // then what to do with them and with the user's answer. ManagerSession.QuoteMarker is the marker a task's session takes
@@ -177,7 +205,9 @@ public static class ManagerWakes
                     $"{Prefix} The user is away from the PC ({AwayReason(sinceLastInput, locked)}) and reads you on the phone.",
                     "These tasks asked them something since they left:",
                 },
-                asked.Select(t => $"- {Name(t)}{(t.QuestionIsDeploy ? " (a deploy to do)" : "")}: {Indented(t.Question.Value)}"),
+                asked.Select(t => $"- {Name(t)}{(t.QuestionIsDeploy ? " (a deploy to do)" : "")}"
+                    + $"{(InDialog(t.Question.Value) ? " (waits in a dialog: only the PC can answer it, so do not post an answer)" : "")}"
+                    + $": {Indented(t.Question.Value)}"),
                 new[]
                 {
                     "Write them in your reply, numbered, each with its task's title and short id, the question whole with its links.",

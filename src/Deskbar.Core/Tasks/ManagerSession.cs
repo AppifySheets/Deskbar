@@ -40,6 +40,9 @@ namespace Deskbar.Core.Tasks;
 /// <list type="bullet">
 /// <item><paramref name="RelayedThrough"/>: when the last relay wake went out. A question asked at or before it was
 /// relayed already and is not handed to the manager again; null before the first relay.</item>
+/// <item><paramref name="RelayedQuestions"/>: what was relayed, by content (ManagerWakes.RelayKey: the task and a stable
+/// hash of its question). A question's ask time moves without a new question (a session re-asking the same words, a
+/// set-aside question restored), so the time alone would send the same question to the phone again; null for none.</item>
 /// </list>
 /// A new manager (StartNew, Claim) is a new record, so a new day's manager starts without yesterday's question (or messages:
 /// a new session is a new chat).
@@ -47,7 +50,8 @@ namespace Deskbar.Core.Tasks;
 public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffset? Since = null, bool Unread = false,
     IReadOnlyList<Guid>? HandedBack = null, string? Question = null, DateTimeOffset? AskedAt = null,
     bool Replying = false, string? Answer = null, DateTimeOffset? AnsweredAt = null,
-    IReadOnlyList<ManagerMessage>? Messages = null, DateTimeOffset? RelayedThrough = null)
+    IReadOnlyList<ManagerMessage>? Messages = null, DateTimeOffset? RelayedThrough = null,
+    IReadOnlyList<string>? RelayedQuestions = null)
 {
     // A record compares by its list's CONTENTS, not the list's reference, so a record loaded from state.json equals the
     // one saved, and ManagerWaker can tell a changed record from the same one to skip a needless save.
@@ -59,11 +63,11 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
         // The page messages (task 6c4c067f) by content too, for the same reason as HandedBack.
         && (Messages ?? []).SequenceEqual(other.Messages ?? [])
         // Task 7290502b: the relay's mark, so a relay wake's record is saved.
-        && RelayedThrough == other.RelayedThrough;
+        && RelayedThrough == other.RelayedThrough && (RelayedQuestions ?? []).SequenceEqual(other.RelayedQuestions ?? []);
 
     public override int GetHashCode() =>
         HashCode.Combine(HashCode.Combine(SessionId, Day, Since, Unread, (HandedBack ?? []).Count, Question, AskedAt),
-            Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough);
+            Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough, (RelayedQuestions ?? []).Count);
 }
 
 /// <summary>
