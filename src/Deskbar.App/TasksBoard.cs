@@ -1499,9 +1499,12 @@ public sealed partial class TasksBoard : IDisposable
     // "Wake now" on a recurring task between runs RUNS it (task 0b78269e, spec "Wake now"): ending the sleep alone would
     // leave a task awake with nothing working on it, which is not what the words promise. RecurringRunner.RunNow starts the
     // run quietly and moves the task on exactly as a due run does. Any other snoozed task just wakes.
+    // Inside the usage reserve the run asks first (task 7b445bda, Core's ReserveAsk), BEFORE Moving: the box's own message
+    // loop would otherwise run with the held list's arrangement taken from the board, so other tasks' changes redrew it
+    // under his pointer while he read the question. No runs nothing and says so on the line.
     public Result Wake(Guid id) =>
         runNow is { } run && tasks.Board.Tasks.Any(t => t.Id == id && t.IsBetweenRuns)
-            ? Report(Moving(() => run(id)), id)
+            ? Report(goPastReserve(id, OwnWork.RunNow) ? Moving(() => run(id)) : Result.Failure(NotPastReserve), id)
             : Report(Moving(() => tasks.Wake(id)), id);
 
     // PIN TO TOP (task be98c892; TaskBoard.PinOnTop): the line menu's "Pin to top" and "Unpin". One of Petre's own moves,
