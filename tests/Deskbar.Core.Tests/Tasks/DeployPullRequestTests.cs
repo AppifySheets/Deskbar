@@ -70,7 +70,8 @@ public sealed class DeployPullRequestTests : IDisposable
 
         var step = Poll(RepoWatchState.Empty, board, Facts(PullRequestState.Merged));
 
-        Assert.Equal([new WatchNudge(id, RepoWatch.DeployMergedText(Deploy))], step.Nudges);
+        // Every nudge of a poll names the pull requests it is about (WatchNudge.PullRequests), not only a rebase nudge.
+        Assert.Equal([new WatchNudge(id, RepoWatch.DeployMergedText(Deploy)) { PullRequests = [Deploy.Key] }], step.Nudges);
         Assert.Equal([new DeployEnd(id, Deploy.Key)], step.DeployEnded);
         Assert.Contains("task deployed", step.Nudges.Single().Text);
         // Its merge commit's runs are not followed: the deploy is what the session watches next.

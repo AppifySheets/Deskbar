@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 
 namespace Deskbar.Core.Tasks;
 
@@ -180,7 +181,7 @@ public static class RepoWatch
             .Select(g => new WatchNudge(g.Key.Id, string.Join("\n", g.Select(x => x.Text)))
             {
                 Rebase = g.Key.Rebase,
-                PullRequests = g.Select(x => x.Key).Distinct().Order(StringComparer.Ordinal).ToArray(),
+                PullRequests = g.Select(x => x.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             })
             .ToArray();
 
@@ -466,8 +467,10 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// <summary>
     /// The pull requests (PullRequestLink.Key, ordered) the nudge is about: a rebase nudge held for a task is held once per
     /// set of these, so a second pull request's rebase is not dropped as a repeat of the first's (review finding).
+    /// A ValueList, not an array: a record compares an array by reference, so two nudges with the same keys were unequal,
+    /// which failed DeployPullRequestTests on main and on every pull request after Deskbar 0442d644.
     /// </summary>
-    public IReadOnlyList<string> PullRequests { get; init; } = [];
+    public ValueList<string> PullRequests { get; init; } = [];
 
     /// <summary>
     /// The sender already counted the wake against the cap (ClaudeSessions.WakeNoteStops calls Woke and only then sends
