@@ -2327,7 +2327,7 @@ public partial class App : Application
             .Subscribe(_ => control.SettlePrompts());
         // A COMMENT WAITER ENDS WITH ITS CLAUDE PROCESS (task adccefa9, CommentInbox.Orphans). Every minute, and once soon
         // after the start (a waiter keeps polling through Deskbar's restarts, so the ones whose process ended meanwhile are
-        // found then), the gen files are read OFF the UI thread for waiters whose recorded Claude process is gone, and each
+        // found then), the .claude files are read OFF the UI thread for waiters whose recorded Claude process is gone, and each
         // is retired ON it, where `claude-wait` registers: so a session resumed in a new process between the look and the
         // delete keeps its fresh waiter (RetireOrphan compares the file first). A retired waiter exits at its next look,
         // within 2 seconds, and stops starting a ping.exe every 2 seconds for as long as the machine runs.

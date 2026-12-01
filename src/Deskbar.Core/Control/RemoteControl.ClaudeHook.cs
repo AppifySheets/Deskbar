@@ -129,7 +129,7 @@ public sealed partial class RemoteControl
             // the cap holds. Such a message stays there for the session's next real turn, as before the round.
             .Match(found => inbox is { } box && !found.hook.Headless && manager.State.ClaudeTasksInEffect
                     && !(taskSessions?.KeepWarm?.HoldsWaiter(found.hook.SessionId) ?? false)
-                    // The waiter's Claude process (task adccefa9) goes on its gen file, so the waiter is retired once
+                    // The waiter's Claude process (task adccefa9) goes into its .claude file, so the waiter is retired once
                     // that process is gone (CommentInbox.Orphans) instead of polling for as long as the machine runs.
                     ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude).Match(
                         waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),

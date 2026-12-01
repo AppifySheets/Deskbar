@@ -11,7 +11,7 @@ namespace Deskbar.Core.Tasks;
 // behind them, the oldest from the day before, each starting a ping.exe every 2 seconds for as long as the machine ran.
 //
 // So the waiter's client (ControlClient.RegisterWaiterAsync) names the Claude process above it when it registers
-// (`--claude <pid>:<started>`), CommentInbox keeps it on the gen file's second line, and Deskbar retires the waiter of a
+// (`--claude <pid>:<started>`), CommentInbox keeps it in the session's .claude file, and Deskbar retires the waiter of a
 // process that is gone (CommentInbox.Orphans, swept every minute by the app): the gen file goes, and the loop exits at
 // its next look, as it does for any retired waiter.
 //
@@ -31,7 +31,7 @@ public sealed record ClaudeProcess(int Pid, long StartedMs)
 
     static readonly IReadOnlyList<string> Names = ["claude", "node"];
 
-    /// <summary>The option's text, "pid:started", as `--claude` carries it and the gen file keeps it.</summary>
+    /// <summary>The option's text, "pid:started", as `--claude` carries it and the .claude file keeps it.</summary>
     public string Text => $"{Pid.ToString(CultureInfo.InvariantCulture)}:{StartedMs.ToString(CultureInfo.InvariantCulture)}";
 
     /// <summary>A process from its text (<see cref="Text"/>); none for anything else, so a malformed value records no

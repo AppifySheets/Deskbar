@@ -1799,9 +1799,8 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
-    // Task adccefa9: the client's --claude goes on the gen file's second line, and the answer the script reads is still the
-    // one line of session id and generation. The first line alone is the generation, which is all the script's `set /p`
-    // reads.
+    // Task adccefa9: the client's --claude goes into the session's .claude file, and the gen file and the answer the script
+    // reads are what they always were.
     [Fact]
     public void Claude_wait_records_the_waiters_claude_process()
     {
@@ -1811,9 +1810,8 @@ public class RemoteControlClaudeHookTests
                 .Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null),
                     "--claude", "4321:1764600000000"]);
 
-            var lines = File.ReadAllText(Path.Combine(InboxFolder, "s1.gen")).Split("\r\n");
-            Assert.Equal($"s1 {lines[0]}", reply.Output.Trim());
-            Assert.Equal("4321:1764600000000", lines[1]);
+            Assert.Equal($"s1 {File.ReadAllText(Path.Combine(InboxFolder, "s1.gen"))}", reply.Output.Trim());
+            Assert.Equal("4321:1764600000000", File.ReadAllText(Path.Combine(InboxFolder, "s1.claude")));
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
