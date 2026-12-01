@@ -422,7 +422,8 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([(task.Id, SessionId)], rig.Resumes);
-        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, "Fix the bar · Claude"), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        // The window's title carries the task's id (ClaudeStart.AttachTitle), as the attach test above has it.
+        Assert.Equal(ClaudeStart.AttachWindow("884c127f", Folder, ClaudeStart.AttachTitle("Fix the bar", task.Id)), Assert.Single(rig.Launches), LaunchComparer.Instance);
     }
 
     // Task 6a57f59b: CanOpen answers what Go would do, so a line offers Open Claude only where the click opens something.
