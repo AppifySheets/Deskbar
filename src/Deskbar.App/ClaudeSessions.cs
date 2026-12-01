@@ -803,7 +803,13 @@ public sealed partial class ClaudeSessions : IDisposable
     /// queued resumes and idle sessions in it) as sessions running past his cap of 10. Running can pass the cap, since the
     /// user's own starts, clicks and comments are not held.
     /// </summary>
-    public ClaudeSlots Slots() => new(Running(), Cap);
+    // Started anyway counted apart (task 3206e543, ClaudeSessions.UsageLog.cs), never more than the running count.
+    public ClaudeSlots Slots()
+    {
+        var running = Running();
+        var anyway = RunningAnyway();
+        return new(running, Cap, Math.Min(running, anyway.Count), string.Join(", ", anyway.Select(TitleOf)));
+    }
 
     /// <summary>
     /// Whether the cap on running task sessions is reached (C3 of the limit-resume fix): a message Deskbar wrote then goes
@@ -1843,6 +1849,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // Task c454d19a: while the machine is busy, working background sessions are asked once to finish their step and
         // wait, and told to carry on, paced, once it calms down (ClaudeSessions.MachineBusy.cs).
         BusyPauseTick(listed, now);
+        // Task 3206e543: the usage log's waits and goes, read from the lines every road above has written by now, and the
+        // starts past the pace brought up to date (ClaudeSessions.UsageLog.cs).
+        NoteUsageLogTick(now);
         ScanLimitSignsIfDue(now, resuming);
         // The usage meter (step 1 of the usage pacing design): the probe, when the meter's schedule says a reading is due.
         // After the limit scan, which drops an old proof once no session is stopped on the limit.
@@ -2434,6 +2443,10 @@ public sealed partial class ClaudeSessions : IDisposable
             read =>
             {
                 var kept = UsageMeter.Merge(manager.State.Usage, read);
+                // The usage log (task 3206e543): a reading that moved a whole percent, reset a window or changed whether
+                // the limit holds. Not every minute's same figure.
+                if (UsageEvents.ReadingMoved(manager.State.Usage, kept))
+                    Log(UsageEventKind.Reading, Maybe<Guid>.None, UsageEvents.Reading(kept, Estimate?.Percent, TimeZoneInfo.Local));
                 manager.RecordUsage(kept);
                 // The dead reckoning's readings (ClaudeSessions.Reckoning.cs) take the fresh five-hour window only.
                 NoteReckoningReading(read.FiveHour);
@@ -2951,9 +2964,13 @@ public sealed partial class ClaudeSessions : IDisposable
         if (ran.IsFailure) return new(true, Maybe<(long, long)>.None, $"was not compacted before its resume ({prompt} tokens): {ran.Error}");
         recordWake(wake);
         var sizes = TranscriptOf(session).Map(ReadTail).Bind(lines => ResumeCompaction.Boundary(lines, at));
-        return new(true, sizes, sizes.HasValue
+        var compaction = new Compaction(true, sizes, sizes.HasValue
             ? $"compacted before its resume, {sizes.Value.Before} to {sizes.Value.After} tokens"
             : $"compaction before its resume wrote no boundary ({prompt} tokens), claude said: {ran.Value}");
+        // The usage log (task 3206e543): a compaction is a turn of its own and costs the window; the wake it ran for follows.
+        Log(UsageEventKind.Compact, wake.TaskId,
+            UsageEvents.Compacted(wake.TaskId.Map(TitleOf).GetValueOrDefault("the manager"), compaction.Trace));
+        return compaction;
     }
 
     /// <summary>

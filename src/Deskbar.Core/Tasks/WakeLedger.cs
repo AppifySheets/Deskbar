@@ -241,6 +241,7 @@ public sealed class WakeLog
     readonly string path;
     readonly Func<DateTimeOffset> now;
     readonly Action<string>? trace;
+    readonly Action<WakeEntry>? recorded;
     readonly object gate = new();
     ImmutableList<WakeEntry> entries;
 
@@ -248,8 +249,13 @@ public sealed class WakeLog
     // weeks prunes again once this is a day old, and the file stays about a week long.
     DateTimeOffset pruned;
 
-    public WakeLog(string path, Func<DateTimeOffset> now, Action<string>? trace = null)
+    /// <param name="recorded">
+    /// Told of every entry once it is kept (task 3206e543: the usage log writes each wake as a line of its own). Called
+    /// outside the lock, on the recording thread.
+    /// </param>
+    public WakeLog(string path, Func<DateTimeOffset> now, Action<string>? trace = null, Action<WakeEntry>? recorded = null)
     {
+        this.recorded = recorded;
         this.path = path;
         this.now = now;
         this.trace = trace;
@@ -287,16 +293,21 @@ public sealed class WakeLog
                 entries = WakeLedger.Kept(entries, now()).ToImmutableList();
                 pruned = now();
                 Rewrite();
-                return;
             }
-            Result.Try(() =>
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.AppendAllText(path, WakeLedger.Line(entry) + "\n");
-                })
-                .TapError(e => trace?.Invoke($"wakes: {path} could not be appended to: {e}"));
+            else
+                Result.Try(() =>
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                        File.AppendAllText(path, WakeLedger.Line(entry) + "\n");
+                    })
+                    .TapError(e => trace?.Invoke($"wakes: {path} could not be appended to: {e}"));
         }
+        Told(entry);
     }
+
+    // The listener told, outside the lock; its failure costs its own record, never the wake's.
+    void Told(WakeEntry entry) =>
+        Result.Try(() => recorded?.Invoke(entry)).TapError(e => trace?.Invoke($"wakes: the listener failed on {entry.SessionId}: {e}"));
 
     // The whole file written again from memory, through a temporary file so a crash mid-write leaves the old one whole.
     void Rewrite() =>

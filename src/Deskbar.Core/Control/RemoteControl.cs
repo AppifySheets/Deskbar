@@ -118,7 +118,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // Whether Deskbar's own automatic work is stopped (usage pacing step 3: the pace is 0, inside a reserve or the usage
     // watch's hold). The Stop hook's set-aside and parked nudges then let the Stop through without a nudge. Left null,
     // never.
-    Func<bool>? automaticWorkStopped = null)
+    Func<bool>? automaticWorkStopped = null,
+    // `usage log` (task 3206e543, RemoteControl.Usage.cs): the usage log's events as kept now (UsageLog.Events). Left
+    // null, `usage log` refuses.
+    Func<IReadOnlyList<Tasks.UsageEvent>>? usageEvents = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -234,6 +237,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // RemoteControl.Usage.cs): a trip by hand, the investigator's one alert, and its two settings.
         ("usage", ["investigate", .. var note]) => UsageInvestigate(note),
         ("usage", ["alert", .. var words]) => UsageAlert(words),
+        // The usage log (task 3206e543): what happened to usage and throttling, when and why.
+        ("usage", ["log", .. var options]) => UsageLogCommand(options),
         ("usage-investigator-model", []) => UsageInvestigatorModel(Maybe<string>.None),
         ("usage-investigator-model", [var model]) => UsageInvestigatorModel(model),
         ("usage-investigations-per-day", []) => UsageInvestigationsPerDay(Maybe<string>.None),

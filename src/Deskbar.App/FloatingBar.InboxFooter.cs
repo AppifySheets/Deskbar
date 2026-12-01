@@ -157,7 +157,8 @@ public partial class FloatingBar
         if (slots.HasNoValue) return;
         var (running, cap) = (slots.Value.Running, slots.Value.Cap);
         inboxCapWords.FontSize = Text(8);
-        inboxCapWords.Text = $"{running}/{cap}";
+        // Started anyway counted apart (task 3206e543): "8/6 +6 anyway", not "14/6".
+        inboxCapWords.Text = $"{slots.Value.Paced}/{cap}{slots.Value.AnywayWords}";
         var side = Math.Round(Text(8) * 1.6);
         new[] { inboxCapDown, inboxCapUp }.ToList().ForEach(b =>
         {
@@ -170,7 +171,7 @@ public partial class FloatingBar
         inboxCapDown.Opacity = cap > 1 ? 1 : 0.4;
         inboxCap.ToolTip = $"{running} task {(running == 1 ? "session" : "sessions")} running; Deskbar runs at most {cap} at once and the rest wait their turn. "
                            + "Minus and plus change the most. While the usage pace shows on this line, Deskbar runs fewer than that for its own work. "
-                           + "Your own starts and comments are never held, so the count can pass it.";
+                           + "Your own starts and comments are never held, so the count can pass it." + slots.Value.AnywayTip;
     }
 
     /// <summary>For the tests: the stepper's words as shown ("3/8"), "" while it does not show.</summary>

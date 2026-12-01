@@ -202,7 +202,7 @@ public partial class TasksWindow
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The Claude card's running count and cap (task f9b7a6cc): a session going idle changes no line, only the card.
-          + $"{view.ClaudeSlots.Map(s => $"{s.Running}/{s.Cap}").GetValueOrDefault("")}|"
+          + $"{view.ClaudeSlots.Map(s => $"{s.Running}/{s.Cap}+{s.Anyway}").GetValueOrDefault("")}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}"))
           + InboxPageSignature(view) + ManagerPageSignature();
@@ -372,11 +372,12 @@ public partial class TasksWindow
         var chosen = tab == inboxTab && tabbed;
         var (name, mark, ink) = TabFace(tab);
         var numbers = Row(InboxMarks.Icon(mark, 18, ink, chosen ? InboxLook.Raised : InboxLook.Surface),
-            Text(slots.HasValue ? $"{slots.Value.Running}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
+            Text(slots.HasValue ? $"{slots.Value.Paced}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
         if (slots.HasValue)
         {
             // Baseline-ish: the small "/10" sits low beside the large number rather than centred on it, 11 pt, no spaces.
-            var cap = Text($"/{slots.Value.Cap}", 11, InboxLook.Ink2, FontWeights.Normal, new Thickness(2, 0, 0, 2));
+            // Started anyway counted apart after it (task 3206e543): "8/6 +6 anyway".
+            var cap = Text($"/{slots.Value.Cap}{slots.Value.AnywayWords}", 11, InboxLook.Ink2, FontWeights.Normal, new Thickness(2, 0, 0, 2));
             cap.VerticalAlignment = VerticalAlignment.Bottom;
             numbers.Children.Add(cap);
         }
@@ -425,7 +426,7 @@ public partial class TasksWindow
         // Dimmed while the tabs do not apply (a search, Closed or Snoozed): the list is the matches, whatever tab is chosen.
         button.Opacity = tabbed ? 1 : 0.45;
         button.ToolTip = slots.HasValue
-            ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}"
+            ? $"{name}: {count}. {slots.Value.Running} task sessions running, the most Deskbar runs at once is {slots.Value.Cap}.{slots.Value.AnywayTip}"
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");

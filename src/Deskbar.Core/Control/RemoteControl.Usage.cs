@@ -61,6 +61,36 @@ public sealed partial class RemoteControl
         });
     }
 
+    // `usage log [--since <span>] [--task <id>] [--kind <kind>]` (task 3206e543, UsageLog): the log's lines, oldest first,
+    // in local time, as plain text rather than JSON, since it is read by eye and pasted into a task. The span is minutes,
+    // hours or days (UsageEvents.Span); the task an id or a prefix of one (TaskBoard.Find), which may be a task since
+    // deleted only by its full id; the kind one of UsageEvents.KindNames.
+    ControlReply UsageLogCommand(string[] options)
+    {
+        if (usageEvents is null) return ControlReply.Fail("The usage log is not available in this copy of Deskbar");
+        Result<(TimeSpan Since, Maybe<Guid> Task, Maybe<UsageEventKind> Kind)> Parse(string[] rest,
+            (TimeSpan Since, Maybe<Guid> Task, Maybe<UsageEventKind> Kind) so) => rest switch
+            {
+                [] => Result.Success(so),
+                ["--since", var span, .. var more] => UsageEvents.Span(span).Bind(since => Parse(more, so with { Since = since })),
+                ["--task", var id, .. var more] => (Guid.TryParse(id, out var full) ? Result.Success(full)
+                        : tasks is { } service ? service.Board.Find(id).Map(task => task.Id) : Result.Failure<Guid>($"No task {id}"))
+                    .Bind(task => Parse(more, so with { Task = Maybe.From(task) })),
+                ["--kind", var kind, .. var more] => UsageEvents.KindNamed(kind)
+                    .ToResult($"--kind takes one of {string.Join(", ", UsageEvents.KindNames)}, not \"{kind}\".")
+                    .Bind(known => Parse(more, so with { Kind = Maybe.From(known) })),
+                _ => Result.Failure<(TimeSpan, Maybe<Guid>, Maybe<UsageEventKind>)>(ControlUsage.LineFor("usage")),
+            };
+        var now = DateTimeOffset.Now;
+        return Parse(options, (UsageEvents.DefaultSince, Maybe<Guid>.None, Maybe<UsageEventKind>.None))
+            .Map(asked => UsageEvents.Select(usageEvents(), now - asked.Since, asked.Task, asked.Kind))
+            .Match(
+                shown => Said(shown.Count == 0
+                    ? "Nothing in the usage log for that span."
+                    : string.Join("\n", shown.Select(entry => UsageEvents.Show(entry, now, TimeZoneInfo.Local)))),
+                ControlReply.Fail);
+    }
+
     // The investigator's model (AppState.UsageInvestigatorModel), read or set like claude-model.
     ControlReply UsageInvestigatorModel(Maybe<string> model) =>
         model.Match(name => Reply(manager.SetUsageInvestigatorModel(name), DescribeUsageInvestigatorModel),

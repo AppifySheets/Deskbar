@@ -478,6 +478,11 @@ public static class ControlUsage
             new("usage", "alert <text>|- --session <session>",
                 "for the usage investigator only, once per investigation: wake today's manager to put <text> to you (no\n"
                 + "      manager today: the investigation's task is marked urgent instead)"),
+            new("usage", "log [--since <span>] [--task <id>] [--kind <kind>]",
+                "the usage log: every reading, pace change, alarm trip, hold, task held back and let go, message held for\n"
+                + "      a slot, start past the pace, keep-warm ping, compaction and wake, each with why, oldest first in local\n"
+                + "      time. --since takes 30m, 2h or 1d (2h when left out); --task keeps one task's lines; --kind one of\n"
+                + "      reading, pace, alarm, hold, waits, goes, message, anyway, keep-warm, compact, wake. Kept 14 days"),
             new("usage-investigator-model", "[<model>]",
                 "the model the usage investigator runs on, an alias (sonnet, haiku, opus) or a full name; sonnet until set"),
             new("usage-investigations-per-day", "[<n>]",

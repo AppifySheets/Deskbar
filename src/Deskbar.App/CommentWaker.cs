@@ -863,6 +863,29 @@ sealed class CommentWaker : IDisposable
     ImmutableList<Delivery> held = ImmutableList<Delivery>.Empty;
     long heldSequence;
 
+    /// <summary>
+    /// The usage log (task 3206e543, Core's UsageLog): each message held for a slot, let go, or dropped while held, in
+    /// words, so `deskbar.cmd usage log` shows why the manager's comment took twenty minutes to arrive. Set by the App;
+    /// none, nothing is logged.
+    /// </summary>
+    public UsageLog? UsageLog { get; set; }
+
+    // When each held message was first held, by its place in line, so its "goes" line can say how long it waited. A
+    // message released and held again keeps its first time (it keeps its place, HeldAs). UI thread only.
+    ImmutableDictionary<long, DateTimeOffset> heldSince = ImmutableDictionary<long, DateTimeOffset>.Empty;
+
+    // A task's title for a log line (ClaudeSessions.LogTitle), the id's start for one gone.
+    string LogTitleOf(Guid taskId) =>
+        tasks.Board.Tasks.TryFirst(t => t.Id == taskId).Map(t => ClaudeSessions.LogTitle(t.Title)).GetValueOrDefault($"task {taskId.ToString()[..8]}");
+
+    void LogMessage(Guid taskId, string text) =>
+        UsageLog?.Record(new UsageEvent(DateTimeOffset.UtcNow, UsageEventKind.Message, Maybe.From(taskId), text));
+
+    // How long the message in this place has waited since it was first held. Its time is forgotten once it is delivered
+    // or dropped (Delivered, Released), not when it is let go: one let go and held again keeps its first time.
+    TimeSpan Waited(Delivery delivery) =>
+        delivery.HeldAs is { } place && heldSince.TryGetValue(place, out var since) ? DateTimeOffset.UtcNow - since : TimeSpan.Zero;
+
     /// <summary>How many of Deskbar's own messages wait here for a slot (the bar's "4 wait", ClaudeSessions.Waiting).</summary>
     // Not those of a task he held (review of PR 2): they wait for him, not for a slot, and a hold never ends by itself, so
     // counting them kept the usage meter reading every few minutes, and the bar's "N wait" up, for as long as it lasted.
@@ -883,8 +906,15 @@ sealed class CommentWaker : IDisposable
         // HELD FIRST, SAID AFTER (task 80d999cf). On 2026-11-30 the note went into the thread, then the board's redraw for it
         // threw (the delivery ran off the UI thread, see AtHome) before the message was held: the thread said "waits for a
         // free slot" while nothing waited, and the manager's comments on six tasks were never delivered.
-        held = held.Add(delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence });
+        var placed = delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence };
+        held = held.Add(placed);
         ReportHeld();
+        // The usage log, the first time only: a released message held again in its old place keeps its first line and time.
+        if (delivery.HeldAs is null)
+        {
+            heldSince = heldSince.SetItem(placed.HeldAs!.Value, DateTimeOffset.UtcNow);
+            LogMessage(delivery.TaskId, UsageEvents.MessageHeld(delivery.What, LogTitleOf(delivery.TaskId), HeldCount));
+        }
         // Its entry in the queue's file stays while it is held (Park, Finished).
         Park(delivery);
         if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
@@ -912,6 +942,7 @@ sealed class CommentWaker : IDisposable
     {
         if (delivery.HeldAs is not { } place || !releasing.ContainsKey(place)) return;
         releasing = releasing.Remove(place);
+        heldSince = heldSince.Remove(place);
         ReportHeld();
     }
 
@@ -934,7 +965,12 @@ sealed class CommentWaker : IDisposable
         // as waiting for a slot, so a stall ask the session has answered meanwhile would keep the task out of the quiet
         // rule, and under "Waiting for a slot", for as long as the pace holds. Deliver would drop it anyway.
         var moot = held.Where(h => h.StillDue is { } due && !due()).ToList();
-        moot.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} dropped while it waited for a slot, no longer due"));
+        moot.ForEach(h =>
+        {
+            trace?.Invoke($"comment waker: {h.What} on {h.TaskId} dropped while it waited for a slot, no longer due");
+            LogMessage(h.TaskId, UsageEvents.MessageDropped(h.What, LogTitleOf(h.TaskId), Waited(h)));
+            if (h.HeldAs is { } place) heldSince = heldSince.Remove(place);
+        });
         held = held.RemoveRange(moot);
         releasing = releasing.RemoveRange(releasing.Where(pair => DateTimeOffset.UtcNow - pair.Value.Since > ReleasingFor).Select(pair => pair.Key).ToArray());
         ReportHeld();
@@ -950,7 +986,11 @@ sealed class CommentWaker : IDisposable
         var now = DateTimeOffset.UtcNow;
         releasing = releasing.SetItems(going.Select(h => KeyValuePair.Create(h.HeldAs!.Value, (h.TaskId, now))));
         ReportHeld();
-        going.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, a slot is free"));
+        going.ForEach(h =>
+        {
+            trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, a slot is free");
+            LogMessage(h.TaskId, UsageEvents.MessageGoes(h.What, LogTitleOf(h.TaskId), Waited(h)));
+        });
         return going;
     }
 

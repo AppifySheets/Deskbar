@@ -312,6 +312,8 @@ public sealed partial class ClaudeSessions
     {
         keptRounds = keptRounds.Add(new KeepWarmRound(call.TaskId, call.SessionId, call.IssuedAt, plan.RoundPoints));
         trace?.Invoke($"claude sessions: keep-warm of {call.SessionId} (task {call.TaskId}, {plan.Context} tokens) sent {how}");
+        // The usage log (task 3206e543): the ping, at its estimate; its cost follows once its reply is read (Measured).
+        Log(UsageEventKind.KeepWarm, Maybe.From(call.TaskId), UsageEvents.KeepWarmSent(TitleOf(call.TaskId), plan.RoundPoints));
         // At once, so a restart in the middle of this round knows to stop its session (RestoreKeepWarm).
         SaveKeepWarm();
     }
@@ -348,6 +350,8 @@ public sealed partial class ClaudeSessions
             + $"read {used.Read}, wrote {used.Written} of {used.Prompt} tokens{(missed ? ", a MISS: left cold until its next real turn" : "")}");
         ids.ForEach(id => keepWarmMeasured = keepWarmMeasured.SetItem(id, used.Written));
         if (missed) ids.ForEach(id => keepWarmMissed = keepWarmMissed.SetItem(id, scheduler.Now));
+        Log(UsageEventKind.KeepWarm, Maybe.From(call.TaskId),
+            UsageEvents.KeepWarmCost(TitleOf(call.TaskId), used.Read, used.Written, used.Prompt, KeepWarm.Points(used.Written), missed));
         keptRounds = keptRounds.Select(r => r.TaskId == call.TaskId && r.At == call.IssuedAt ? r with { Points = KeepWarm.Points(used.Written) } : r)
             .ToImmutableList();
     }
