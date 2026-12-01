@@ -156,6 +156,23 @@ The reply of `task start <id> --anyway` has an `outcome` line saying what went: 
 
 The hold ends by itself 30 minutes after no holding sign is tripped any more. `deskbar.cmd usage-hold` says whether it holds and why; `deskbar.cmd usage-hold off` lets go at once, and a sign that is still over its threshold then does not hold again until it drops back and trips anew. The investigator can offer letting go as one of its choices. Work that waited is not lost: it starts as soon as the pace allows. A restart forgets the hold, and a burst still going trips it again on the first sum. `usage-alarm test fast-burn` holds like a real trip, to try it.
 
+The waiting line names what holds it: "Waits to resume: usage held (fast-burn) until 20:36". While a holding sign stays tripped the hold's end moves forward on every check, so that time can move; the usage log below records each move of five minutes or more and why.
+
+The bar's footer counts tasks started anyway apart from the rest: `8/6 +6 anyway` instead of `14/6`, and its tooltip names them. They still take slots, so Deskbar's own starts wait until fewer than the cap run. A task stops being counted apart when its session ends its turn or the task closes.
+
+#### The usage log
+
+Every usage and throttling decision is one line in the usage log, with when and why: each meter reading that moves a whole percent or resets, each pace change, each alarm trip, the hold starting, moving its end and ending, each task held back and let go (with the line it waited under and for how long), each of Deskbar's messages held for a slot and let go, each start anyway, each keep-warm ping and what it cost, each compaction before a resume, and each wake. `deskbar.cmd usage log` prints the last two hours, oldest first in local time:
+
+```
+20:06:12  alarm      Usage alarm: fast-burn, 15.1 points in 15 minutes
+20:06:12  hold       Hold on for fast-burn: Deskbar's own starts, resumes and messages wait until 20:36. ...
+20:06:40  waits      Chat live progress waits: Waits to resume: usage held (fast-burn) until 20:36
+20:09:43  anyway     Started anyway, past the pace (pace 0 of 6, held): Chat live progress; its session is asked to carry on
+```
+
+`--since 30m`, `2h` or `1d` reads further back, `--task <id>` keeps one task's lines and `--kind <kind>` one kind (`reading`, `pace`, `alarm`, `hold`, `waits`, `goes`, `message`, `anyway`, `keep-warm`, `compact`, `wake`). The log is always on and keeps 14 days in `usage.log` in Deskbar's folder.
+
 ## Recurring tasks
 
 A [recurring task](tasks.md#recurring-tasks) starts a fresh Claude session at each time it is due. Deskbar starts it in the background, in the task's folder, on Sonnet unless the repeat names another model, and it opens no window and takes no focus. The session reads the task, does the work, comments and marks the task done. About a minute after it goes idle Deskbar stops it, unless you have it open in a window, so finished runs do not pile up in `claude agents`.

@@ -256,7 +256,27 @@ public sealed record InboxFilterChip(InboxFilter Filter, string Label);
 
 /// <summary>Running task sessions as the cap counts them, and the cap (task f9b7a6cc). Running can pass the cap: the
 /// user's own starts and comments are not held.</summary>
-public sealed record ClaudeSlots(int Running, int Cap);
+/// <param name="Anyway">
+/// How many of the running were started past the pace with Start anyway (task 3206e543), counted apart on the footer and
+/// the Inbox card: "8/6 +6 anyway" where "14/6" read as the cap broken. Never more than Running.
+/// </param>
+/// <param name="AnywayNames">Those tasks' titles, comma-separated, for the tooltip; a string so the record compares by value.</param>
+public sealed record ClaudeSlots(int Running, int Cap, int Anyway = 0, string AnywayNames = "")
+{
+    /// <summary>The running sessions not started anyway: the number shown over the cap.</summary>
+    public int Paced => Math.Max(0, Running - Anyway);
+
+    /// <summary>" +6 anyway" after the count while any run, else "".</summary>
+    public string AnywayWords => Anyway > 0 ? $" +{Anyway} anyway" : "";
+
+    /// <summary>The tooltip's sentence about them, else "".</summary>
+    // They still take slots: FreeSlots counts every running session, these included, so Deskbar's own starts and
+    // resumes wait until fewer than the cap run. The tip says so, rather than letting "+6 anyway" read as free.
+    public string AnywayTip => Anyway > 0
+        ? $" {Anyway} of them {(Anyway == 1 ? "was" : "were")} started anyway, past the usage pace: {AnywayNames}. "
+          + $"{(Anyway == 1 ? "It still takes a slot" : "They still take slots")}, so Deskbar's own starts wait until fewer than {Cap} run."
+        : "";
+}
 
 internal sealed partial record TasksWindowActions
 {

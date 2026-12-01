@@ -81,6 +81,8 @@ public partial class App : Application
     // road that starts or wakes a Claude session records why, in wakes.log in the state folder (a week of it). Built in
     // OnStartup beside the tasks board, so its trace follows the trace switch; the roads get its Record.
     Core.Tasks.WakeLog? wakes;
+    // The usage log (task 3206e543, Core's UsageLog): every usage and throttling decision in words, `deskbar.cmd usage log`.
+    Core.Tasks.UsageLog? usageLog;
     // The goals planner (docs/superpowers/specs/2026-11-22-goals-planner-design.md): weekly and monthly goals the tasks
     // count toward, in goals.json beside tasks.json. Built right after `tasks` and handed to the remote control.
     Core.Goals.GoalService? goals;
@@ -1957,8 +1959,17 @@ public partial class App : Application
         // The tasks board (docs/superpowers/specs/2026-11-22-tasks-board-design.md), in tasks.json beside state.json.
         // A failed load is traced and leaves the board empty, never fatal. The state folder is also where pasted images
         // live (task-images\<task id>\; docs/superpowers/specs/2026-11-24-task-images-design.md).
-        wakes = new Core.Tasks.WakeLog(Path.Combine(stateDir, Core.Tasks.WakeLog.FileName), () => DateTimeOffset.UtcNow,
+        // The usage log first (task 3206e543): each wake the ledger keeps is a line of it too, with the task's title (read
+        // when the wake is recorded, so the board, built just below, is there by then).
+        usageLog = new Core.Tasks.UsageLog(Path.Combine(stateDir, Core.Tasks.UsageLog.FileName), () => DateTimeOffset.UtcNow,
             ClickTrace.On ? ClickTrace.Write : null);
+        wakes = new Core.Tasks.WakeLog(Path.Combine(stateDir, Core.Tasks.WakeLog.FileName), () => DateTimeOffset.UtcNow,
+            ClickTrace.On ? ClickTrace.Write : null,
+            recorded: entry => usageLog.Record(new Core.Tasks.UsageEvent(entry.At, Core.Tasks.UsageEventKind.Wake, entry.TaskId,
+                Core.Tasks.UsageEvents.Woke(entry.TaskId
+                    .Bind(id => tasks?.Board.Tasks.TryFirst(task => task.Id == id) ?? Maybe<Core.Tasks.TaskItem>.None)
+                    .Map(task => ClaudeSessions.LogTitle(task.Title))
+                    .GetValueOrDefault(entry.TaskId.HasValue ? $"task {entry.TaskId.Value.ToString()[..8]}" : "the manager"), entry.Reason))));
         tasks = new Core.Tasks.TaskService(new Core.Tasks.JsonTaskStore(stateDir, ClickTrace.On ? ClickTrace.Write : null, saves.Write),() => DateTimeOffset.UtcNow,
             trace: ClickTrace.On ? ClickTrace.Write : null, filesRoot: stateDir,
             // A repeat's "daily 09:00" is 09:00 on this machine's clock (recurring tasks spec, task 0b78269e), named here
@@ -2288,7 +2299,9 @@ public partial class App : Application
             automaticWorkStopped: () => claudeSessions?.StopsAutomaticWork() ?? false,
             // `usage`'s dead reckoning (usage pacing step 2): read when the command arrives, since ClaudeSessions is
             // built further down.
-            usageEstimate: () => claudeSessions?.Estimate);
+            usageEstimate: () => claudeSessions?.Estimate,
+            // `usage log` (task 3206e543): the usage log's events, built with the wake ledger above.
+            usageEvents: () => usageLog?.Events ?? []);
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
@@ -2510,6 +2523,9 @@ public partial class App : Application
                 ClickTrace.On ? ClickTrace.Write : null));
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
+        // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.
+        claudeSessions.UsageLog = usageLog;
+        commentWaker.UsageLog = usageLog;
         permissionKeeper = new Core.Tasks.PermissionKeeper(PermissionDesk,
             // A profile with no panel state yet is on the Inbox, the default since task 43a11881 (AppState.TasksInbox).
             manager.StateChanged.Select(_ => manager.State.ClaudePermissionsInEffect
@@ -2910,7 +2926,7 @@ public partial class App : Application
                 // setting of 8 into a setting of 2 at one click on minus. The pace itself the line already says ("pace 3 of 8").
                 // Repainted by the subscription after the bar is up.
                 SessionSlots = () => claudeActions?.KnowsActivity == true && claudeSessions is { } capSessions
-                    ? Maybe.From(new ClaudeSlots(capSessions.Slots().Running, manager.State.ClaudeMaxSessionsInEffect)) : Maybe<ClaudeSlots>.None,
+                    ? Maybe.From(capSessions.Slots() with { Cap = manager.State.ClaudeMaxSessionsInEffect }) : Maybe<ClaudeSlots>.None,
                 SetSessionCap = manager.SetClaudeMaxSessions,
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
                 ManagerAsks = () => ManagerAskOf(manager.State.Manager),

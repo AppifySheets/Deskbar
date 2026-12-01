@@ -158,6 +158,14 @@ public sealed partial class ClaudeSessions
         if (Current(taskId) is not { HasValue: true } found || !found.Value.IsOpen)
             return Result.Failure<StartedAnyway>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal);
         var task = found.Value;
+        // THE USAGE LOG (task 3206e543): each road below is a line saying the task went past the pace and what held the pace
+        // then, and all but "already working" mark the task so the footer counts its session apart ("8/6 +6 anyway").
+        var paceThen = CurrentPace();
+        void Went(string road, bool mark)
+        {
+            Log(UsageEventKind.Anyway, Maybe.From(taskId), UsageEvents.StartedAnyway(TitleOf(taskId), road, paceThen));
+            if (mark) MarkStartedAnyway(taskId);
+        }
         // A start waiting for a slot goes now, as Petre's own start (recorded as user-start, so the reserve leaves it).
         if (pendingStarts.TryFirst(pending => pending.TaskId == taskId) is { HasValue: true } waiting)
         {
@@ -167,16 +175,22 @@ public sealed partial class ClaudeSessions
             // Launch never faults (its errors are failed Results), so the result is all there is to pass on.
             Launch(task, waiting.Value.Folder, waiting.Value.Model, WakeReason.UserStart)
                 .ContinueWith(went => waiting.Value.Done.TrySetResult(went.Result), TaskContinuationOptions.ExecuteSynchronously);
+            Went("its waiting start goes now", mark: true);
             return Result.Success(StartedAnyway.WaitingStartWent);
         }
         // No session to bring back: the caller starts a new one, uncapped, and Launch ends the hold as it goes. Nothing is
         // taken back here (review of PR 2), since the caller may still refuse (no single folder to start in), and the
         // task would then have lost its hold for a start that never went.
-        if (!task.IsClaudes || SessionToStop(task, lastLive) is not { HasValue: true } latest) return Result.Success(StartedAnyway.NothingToBringBack);
+        if (!task.IsClaudes || SessionToStop(task, lastLive) is not { HasValue: true } latest)
+        {
+            Went("it had no session to bring back, so a new one starts", mark: true);
+            return Result.Success(StartedAnyway.NothingToBringBack);
+        }
         // Already in a turn: nothing to start, and nothing holds it any more.
         if (lastLive.TryFirst(agent => agent.SessionId == latest.Value.Id) is { HasValue: true, Value: { HasProcess: true, TurnOver: false } })
         {
             EndHold(taskId);
+            Went("its session was already working, so only its hold, if any, was lifted", mark: false);
             return Result.Success(StartedAnyway.AlreadyWorking);
         }
         queue = ImmutableQueue.CreateRange(queue.Where(resume => resume.TaskId != taskId));
@@ -194,6 +208,7 @@ public sealed partial class ClaudeSessions
                         || now.Value.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
                     tasks.SetStatusLine(taskId, "").TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {taskId}: {e}"));
             })
+            .Tap(() => Went("its session is asked to carry on, after the messages already on their way", mark: true))
             .Map(() => StartedAnyway.AskedToCarryOn);
     }
 }

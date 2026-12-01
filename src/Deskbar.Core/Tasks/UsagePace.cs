@@ -341,14 +341,20 @@ public static class UsagePace
     /// <param name="decision">The pace now.</param>
     /// <param name="until">When the hold, the reserve or the week reserve ends, when known; ignored by the pace's words.</param>
     /// <param name="zone">The zone the times are shown in (Petre's local).</param>
-    public static string QueuedReason(PaceDecision decision, Maybe<DateTimeOffset> until, TimeZoneInfo zone)
+    /// <param name="heldFor">
+    /// While the usage alarm holds: the signals it holds for ("fast-burn"), said before the time (task 3206e543). On
+    /// 2026-11-30 "usage held until 20:36" left Petre asking "20:36? Why?": the time was the hold's end, moved forward on
+    /// every check while fast burn stayed tripped, and nothing on the line named the alarm. Now it reads "usage held
+    /// (fast-burn) until 20:36", and the usage log (`deskbar.cmd usage log`) has each move of the end and why.
+    /// </param>
+    public static string QueuedReason(PaceDecision decision, Maybe<DateTimeOffset> until, TimeZoneInfo zone, Maybe<string> heldFor = default)
     {
         string At(string format) => until.Map(at => " " + string.Format(CultureInfo.InvariantCulture, format,
             TimeZoneInfo.ConvertTime(at, zone).ToString(decision.Mode == PaceMode.WeekReserve ? "ddd HH:mm" : "HH:mm", CultureInfo.InvariantCulture)))
             .GetValueOrDefault("");
         return decision.Mode switch
         {
-            PaceMode.Held => "usage held" + At("until {0}"),
+            PaceMode.Held => "usage held" + heldFor.Map(signals => $" ({signals})").GetValueOrDefault("") + At("until {0}"),
             PaceMode.Reserve => "usage reserve" + At("until the {0} reset"),
             PaceMode.WeekReserve => "week reserve" + At("until {0}"),
             // The machine-busy hold (task c454d19a): no time, it ends when the load does.

@@ -62,7 +62,11 @@ public sealed partial class ClaudeSessions
     {
         var next = UsagePace.Next(pace, PaceInputNow());
         if (pace.HasNoValue || pace.Value.Pace != next.Pace || pace.Value.Mode != next.Mode)
+        {
             trace?.Invoke(UsagePace.TraceLine(next));
+            // The usage log (task 3206e543): every change, with its why.
+            Log(UsageEventKind.Pace, Maybe<Guid>.None, UsageEvents.Pace(pace, next));
+        }
         pace = next;
         return next;
     }
@@ -89,7 +93,9 @@ public sealed partial class ClaudeSessions
     // else the plain cap's as before.
     string HeldBecause(string verb) =>
         CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
-            ? UsagePace.QueuedReason(decision, HeldUntil(decision.Mode), TimeZoneInfo.Local)
+            ? UsagePace.QueuedReason(decision, HeldUntil(decision.Mode), TimeZoneInfo.Local,
+                // The hold's signals (task 3206e543): "usage held (fast-burn) until 20:36", so the time says what it ends.
+                decision.Mode == PaceMode.Held ? LiveHold(scheduler.Now).Map(h => string.Join(", ", h.Trips.Select(trip => trip.Signal))) : Maybe<string>.None)
             : $"{Cap} task sessions are running, the most Deskbar {verb} at once";
 
     // When what holds the work ends, for HeldBecause: the usage watch's hold its EndsAt (renewed by a new trip, so it can

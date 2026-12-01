@@ -71,6 +71,8 @@ public sealed partial class ClaudeSessions
             trace?.Invoke(UsageAlarm.TraceLine(checks, trips));
             alarmTraced = now;
         }
+        // The usage log (task 3206e543): each trip, before the hold it may start.
+        trips.ToList().ForEach(trip => Log(UsageEventKind.Alarm, Maybe<Guid>.None, UsageEvents.Trip(trip)));
         Hold(trips, checks, now);
         trips.ToList().ForEach(alarmTrips.OnNext);
     }
@@ -102,6 +104,7 @@ public sealed partial class ClaudeSessions
             {
                 hold = Maybe<UsageHold>.None;
                 trace?.Invoke(UsageHold.TraceEnded(was, "let go with usage-hold off"));
+                Log(UsageEventKind.Hold, Maybe<Guid>.None, UsageEvents.HoldEnded(was, "let go with usage-hold off", scheduler.Now, TimeZoneInfo.Local));
             })
             .Map(was => $"Let go: Deskbar's own work goes by the usage pace again (it held for {string.Join(", ", was.Trips.Select(trip => trip.Signal))}).");
 
@@ -110,16 +113,38 @@ public sealed partial class ClaudeSessions
     {
         var before = LiveHold(now);
         hold = UsageHold.Next(before, trips, checks, now);
+        // A new signal (not a fresh trip of one it already holds for) is a start in the log; the trace keeps its old rule.
+        var startsOrWidens = hold.HasValue && before.Map(was => !hold.Value.Trips.Select(t => t.Signal).ToHashSet().SetEquals(was.Trips.Select(t => t.Signal))).GetValueOrDefault(true);
         if (hold.HasValue && before.Map(was => !was.Trips.SequenceEqual(hold.Value.Trips)).GetValueOrDefault(true))
             trace?.Invoke(UsageHold.TraceStarted(hold.Value));
+        // THE USAGE LOG (task 3206e543): the start, and every move of the end by HoldMoveLogged or more. On 2026-11-30 the
+        // end moved on each 30-second check while fast burn stayed tripped, from 20:22 to 20:36, and nothing said so; a
+        // line every check would bury the rest, so it is said once each five minutes it moved.
+        if (startsOrWidens)
+        {
+            Log(UsageEventKind.Hold, Maybe<Guid>.None, UsageEvents.HoldStarted(before, hold.Value, TimeZoneInfo.Local));
+            holdLoggedEnd = hold.Value.EndsAt;
+        }
+        else if (hold.HasValue && UsageEvents.HoldMoved(holdLoggedEnd, hold.Value))
+        {
+            Log(UsageEventKind.Hold, Maybe<Guid>.None, UsageEvents.HoldMovedTo(hold.Value, TimeZoneInfo.Local));
+            holdLoggedEnd = hold.Value.EndsAt;
+        }
     }
+
+    // The hold's end as the usage log last said it, so its moves are said at most once each HoldMoveLogged.
+    DateTimeOffset holdLoggedEnd;
 
     // The hold if it is still in force; one that has run out is dropped here, with its trace line.
     Maybe<UsageHold> LiveHold(DateTimeOffset now)
     {
         var live = UsageHold.Live(hold, now);
         if (hold.HasValue && live.HasNoValue)
+        {
             trace?.Invoke(UsageHold.TraceEnded(hold.Value, $"no hold signal tripped for {UsageHold.QuietFor.TotalMinutes:0} minutes"));
+            Log(UsageEventKind.Hold, Maybe<Guid>.None,
+                UsageEvents.HoldEnded(hold.Value, $"no hold signal tripped for {UsageHold.QuietFor.TotalMinutes:0} minutes", now, TimeZoneInfo.Local));
+        }
         hold = live;
         return live;
     }
