@@ -542,7 +542,9 @@ internal static class MarkdownBlocks
         tip.Content = text;
         // The box the document sits in, so the popup opens on that window's screen and DPI. Null (a document not shown
         // anywhere) still opens at the pointer.
-        tip.PlacementTarget = HostOf(element);
+        // A box a redraw has already replaced (a "Copy link" picked from a menu that stayed open over a refresh) is no
+        // longer shown, so the window under the pointer stands in for it.
+        tip.PlacementTarget = HostOf(element) is FrameworkElement { IsLoaded: true } host ? host : OwnMenus.WindowUnderPointer();
         tip.IsOpen = true;
         timer.Stop();
         timer.Start();
@@ -621,20 +623,48 @@ internal static class MarkdownBlocks
         // A web address is copied in its escaped form (AbsoluteUri), so one with a space or a non-Latin letter pastes
         // whole into a browser, a terminal or a markdown link; a file is copied as the path Windows writes, which is
         // what Explorer's address bar and a terminal take.
-        var address = copied ?? FileLink.LocalPath(uri).GetValueOrDefault(uri.AbsoluteUri);
+        // A task's link copies its markdown link whether it was written as a bare id (TaskLinkOf hands that in) or as a
+        // markdown link to the task's address, so two links that look alike copy alike.
+        var address = copied ?? TaskMarkdownOf(uri) ?? FileLink.LocalPath(uri).GetValueOrDefault(uri.AbsoluteUri);
         linkMenus.AddOrUpdate(link, () => CopyLinkMenu(link, address, reading.LinkCopy));
         link.ContextMenuOpening += (_, e) =>
         {
             // Taken here, on the link, before the event bubbles on to the box the text sits in: a read-only RichTextBox
-            // would otherwise show its own Copy, Cut and Paste, and a task line its line menu. Opened by hand, at the
-            // pointer, on the window under it (OwnMenus.AtPointer has why a menu needs that window).
+            // would otherwise show its own Copy, Cut and Paste. A host that takes the right-click before any
+            // ContextMenuOpening is raised (the tasks panel's line, on its PreviewMouseRightButtonUp) asks LinkAt and
+            // calls OpenLinkMenu itself.
             e.Handled = true;
-            if (LinkMenuOf(link) is not { } menu) return;
-            menu.PlacementTarget = OwnMenus.WindowUnderPointer();
-            menu.IsOpen = true;
+            OpenLinkMenu(link);
         };
         return link;
     }
+
+    // The markdown link of a task's address ([Deskbar task 30a1e404](https://deskbar.app/task#...)), as TaskLinkClipboard
+    // copies it; null for any other address. A link naming the task by a start of its id keeps the address as written.
+    static string? TaskMarkdownOf(Uri uri) =>
+        TaskLink.TaskIdOf(uri.OriginalString).Map(id => Guid.TryParse(id, out var whole)
+            ? TaskLink.Markdown(whole)
+            : $"[Deskbar task {id[..8]}]({uri.AbsoluteUri})").GetValueOrDefault();
+
+    /// <summary>Opens the link's "Copy link" menu at the pointer, on the window under it (OwnMenus.AtPointer has why a
+    /// menu needs that window). False for a hyperlink this file did not make.</summary>
+    internal static bool OpenLinkMenu(Hyperlink link)
+    {
+        if (LinkMenuOf(link) is not { } menu) return false;
+        menu.PlacementTarget = OwnMenus.WindowUnderPointer();
+        menu.IsOpen = true;
+        return true;
+    }
+
+    /// <summary>The link a mouse event's original source is part of: the source itself, or the hyperlink around the run
+    /// that was hit. Null when the source is not inside a link.</summary>
+    internal static Hyperlink? LinkAt(object? source) =>
+        source switch
+        {
+            Hyperlink link => link,
+            FrameworkContentElement element => LinkAt(element.Parent),
+            _ => null,
+        };
 
     // "COPY LINK" ON A RIGHT-CLICK (task ed98ac02, Petre, a screenshot of a right-click on a link in a chat bubble that
     // offered only Copy, Cut and Paste: "link right click should give me copy link"). Every link this file makes has it:

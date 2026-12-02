@@ -150,7 +150,9 @@ public class MarkdownBlocksTests
         var document = MarkdownBlocks.Render("Recipes (30a1e404)", _ => { }, copies.Add, _ => { }, Deskbar.Core.Tasks.TaskMentions.On(board));
 
         CopyLinkFrom(Assert.Single(InlinesOf(document).OfType<Hyperlink>()));
-        Assert.Equal([Deskbar.Core.Tasks.TaskLink.Markdown(id)], copies);
+        // The same task written as a markdown link to its address copies the same markdown link.
+        CopyLinkFrom(Assert.Single(InlinesOf(MarkdownBlocks.Render($"see [it]({Deskbar.Core.Tasks.TaskLink.Web(id)})", _ => { }, copies.Add, _ => { })).OfType<Hyperlink>()));
+        Assert.Equal([Deskbar.Core.Tasks.TaskLink.Markdown(id), Deskbar.Core.Tasks.TaskLink.Markdown(id)], copies);
     });
 
     // A link in a TextBlock (a task line's question) has the menu too.
