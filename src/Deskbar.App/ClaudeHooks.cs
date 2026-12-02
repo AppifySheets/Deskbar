@@ -7,7 +7,7 @@ namespace Deskbar.App;
 
 // Deskbar's entries in Claude Code's ~/.claude/settings.json (see ClaudeSkill for why they exist): two that ask for the
 // user (Notification, Stop) while "Teach Claude Code about Deskbar" is on, and four more (SessionStart,
-// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create` only, see PullRequestTools, and PreToolUse plus PostToolUse
+// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create` and `gh issue create` only, see CreatingCommands, and PreToolUse plus PostToolUse
 // for the AskUserQuestion dialog, see DialogEntry) while Claude Code sessions also keep their tasks (AppState.ClaudeTasksInEffect; design
 // docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). Each runs a script that hands the event's
 // JSON to `claude-hook`; the event's name is in the JSON.
@@ -138,7 +138,7 @@ static class ClaudeHooks
         ("PreToolUse", on && tasks ? [DialogEntry(taskCommand)] : []),
         // The mail entry last (task 7bd78518): it is the only one that prints for the session, and the order does not change
         // what each entry does.
-        ("PostToolUse", on && tasks ? [.. PullRequestTools.Select(tool => ToolEntry(tool, taskCommand)), DialogEntry(taskCommand),
+        ("PostToolUse", on && tasks ? [.. CreatingCommands.SelectMany(created => PullRequestTools.Select(tool => ToolEntry(tool, created, taskCommand))), DialogEntry(taskCommand),
             .. mailCommand is not null ? [Entry(mailCommand)] : Array.Empty<JsonObject>()] : []),
         // PermissionRequest: the card's entry while the card is on (its verb notes the dialog's detail too), otherwise a
         // plain task-script entry that only notes it. Elicitation: an MCP server asking for input, noted the same way.
@@ -185,7 +185,12 @@ static class ClaudeHooks
     // handler checks the command again (TaskPullRequests.Created).
     static readonly string[] PullRequestTools = ["Bash", "PowerShell"];
 
-    static JsonObject ToolEntry(string tool, string command) =>
+    // The commands whose output the PostToolUse handler reads, each filtered the same way: `gh pr create` puts the pull
+    // request on the task (TaskPullRequests.Created), and `gh issue create` (task 4c1efc97) puts the issue on it as the
+    // side that filed it, so Deskbar watches it for the other side's comments (TaskIssues.Created, IssueWatchPoll).
+    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*"];
+
+    static JsonObject ToolEntry(string tool, string created, string command) =>
         new()
         {
             ["matcher"] = tool,
@@ -193,7 +198,7 @@ static class ClaudeHooks
             {
                 ["type"] = "command",
                 ["command"] = command,
-                ["if"] = $"{tool}(gh pr create*)",
+                ["if"] = $"{tool}({created})",
             }),
         };
 
