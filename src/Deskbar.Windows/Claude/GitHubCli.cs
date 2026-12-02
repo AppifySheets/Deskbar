@@ -76,6 +76,31 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<IReadOnlyList<RunFacts>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>
+    /// One watched issue (Deskbar task 4c1efc97, IssueWatchPoll): its state from <c>gh api repos/o/r/issues/N</c>, then
+    /// every comment, as one JSON object per line (<see cref="TaskIssues.CommentsJq"/>), from the comments endpoint,
+    /// paginated so a long thread is read to its end. Read together by TaskIssues.Parse. A failure as for
+    /// <see cref="Repository"/>; the issue's memory then stays as it was.
+    /// </summary>
+    public static Task<Result<IssueFacts>> Issue(IssueLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}"], null, Timeout)
+                .Bind(issue => new ClaudeCli(gh.Value)
+                    .Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/comments?per_page=100", "--jq", TaskIssues.CommentsJq], null, Timeout)
+                    .Bind(comments => TaskIssues.Parse(issue, comments)))
+            : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
+    /// The GitHub login gh is signed in as (<c>gh api user --jq .login</c>): the issue watch counts an unmarked comment as
+    /// the other side's only when another login wrote it. A failure when gh is missing, signed out or offline.
+    /// </summary>
+    public static Task<Result<string>> Login() =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "user", "--jq", ".login"], null, Timeout)
+                .Map(output => output.Trim())
+                .Ensure(login => login.Length > 0, "gh answered no login")
+            : Task.FromResult(Result.Failure<string>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
     /// The full path of gh.exe: on Deskbar's own PATH, then the user's and the machine's as the registry holds them now,
     /// then the folder GitHub's installer (and winget) puts it in. None when it is in none of them.
     /// </summary>

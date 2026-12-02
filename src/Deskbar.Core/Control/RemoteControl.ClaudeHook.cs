@@ -308,12 +308,21 @@ public sealed partial class RemoteControl
     // search must still find it there). A session with no task at all, or a command that is no `gh pr create`
     // (TaskPullRequests.Created checks again, since the hook's filter is best effort), changes nothing. Silent either way:
     // the session needs to hear nothing, and a hook's output would only clutter its transcript.
+    //
+    // The same entry hears `gh issue create` (task 4c1efc97): the issue it printed goes on the same task as the side that
+    // FILED it (TaskIssues.Created checks the command again), and from then on the issue watch (IssueWatchPoll) tells the
+    // session when the other side comments, so it needs no polling loop of its own.
     static ControlReply PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
     {
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
-        if (links.Count > 0)
+        var issues = TaskIssues.Created(hook.ToolCommand, hook.ToolOutput);
+        if (links.Count > 0 || issues.Count > 0)
             service.Board.TaskOf(hook.SessionId).Or(() => service.Board.LastTaskOf(hook.SessionId))
-                .Tap(task => links.ToList().ForEach(link => service.AddPullRequest(task.Id, link)));
+                .Tap(task =>
+                {
+                    links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
+                    issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
+                });
         return Quiet;
     }
 
@@ -767,6 +776,9 @@ public sealed partial class RemoteControl
 //   task pr <url> --deploy --session <sid>  a DEPLOY pull request of the session's own task, one it did not open (CI's
 //                                           release pull request in a stacks repository): watched for its merge, which is
 //                                           told to the session once and settles no question (task 1565789d)
+//   task issue <url> --session <sid>        a GitHub issue the session picked up, on its own task: Deskbar watches it and
+//                                           wakes the session on the other side's comments (task 4c1efc97; the hook
+//                                           records `gh issue create` by itself, as the filing side)
     //   task deployed <note> --session <sid>    the session's own task's change was seen running where its app is deployed,
     //                                           the note the evidence (task 8470d176, phase 2; TaskBoard.MarkDeployed)
     //   task deployed <reason> --unknown --session <sid>
@@ -877,6 +889,12 @@ public sealed partial class RemoteControl
             ["pr", var url, "--deploy"] => AskedPullRequests.In(url) is [var link]
                 ? Changed(Own().Bind(t => service.AddDeployPullRequest(t.Id, link).Map(() => t)))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
+            // An issue the session PICKED UP (task 4c1efc97): one another side filed, which its task now works on. Deskbar
+            // watches it from here on and wakes the session when the other side comments (IssueWatchPoll); the comments
+            // already on it count as read. One the session filed itself with `gh issue create` is recorded by the hook.
+            ["issue", var url] => TaskIssues.In(url) is [var issue]
+                ? Changed(Own().Bind(t => service.AddIssue(t.Id, issue, IssueSide.Picked).Map(() => t)))
+                : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
             // A DEPLOY SEEN RUNNING (task 8470d176, phase 2; RunningChanges' header). The session checked the deployed
             // app's logs, health page or deploy output for the version carrying its merge, and the note is what it saw
             // ("2026.11.25.39-3749d21 in the portal logs"), usually on stdin. Every recorded pull request of its own task

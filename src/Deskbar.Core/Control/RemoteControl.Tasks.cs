@@ -140,7 +140,7 @@ public sealed partial class RemoteControl
                 "task deployed <reason> --unknown is a session's form and needs --session <id>; for a task by its id it is task deployed <id> <reason>|- --unknown"),
             // A session's form typed without its --session: it cannot know whose task is meant.
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
-                or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _] =>
+                or ["issue", _] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
             // In the bar's order, the Done tasks' full discs before their hollow rings (task a1debf34, TaskBoard.Pinned).
             ["list"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping).Select(Listed).ToArray()),
@@ -210,6 +210,11 @@ public sealed partial class RemoteControl
             ["pr", var id, var url, "--deploy"] => AskedPullRequests.In(url) is [var link]
                 ? TaskChange(service, id, t => service.AddDeployPullRequest(t.Id, link))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
+            // A picked-up GitHub issue on a task by hand (task 4c1efc97, TaskIssues): the user's or the manager's way to have
+            // Deskbar watch it for that task, the link read before the task is looked up.
+            ["issue", var id, var url] => TaskIssues.In(url) is [var issue]
+                ? TaskChange(service, id, t => service.AddIssue(t.Id, issue, IssueSide.Picked))
+                : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
             // A deploy seen running, by the task (task 8470d176, phase 2): the remote twin of "Mark deployed" on a line's
             // menu, and the user's or the manager's way to report one a session could not (TaskBoard.MarkDeployed).
             // Its session cannot tell whether it deployed (task 485ba96b, TaskBoard.MarkDeployUnknown), by the task: the
@@ -559,6 +564,9 @@ public sealed partial class RemoteControl
         // Its deploy pull requests (task 1565789d), as URLs, oldest first, and the keys of those whose end the session was told.
         deployPullRequests = task.DeployPullRequests.Select(p => p.Url).ToArray(),
         deployPullRequestsEnded = task.DeployPullRequestsEnded,
+        // The GitHub issues Deskbar watches for it (task 4c1efc97, TaskItem.Issues), oldest first, each as {url, side,
+        // closed}: side is "filed" (this end opened it) or "picked" (this end works on one another side filed).
+        issues = task.Issues.Select(i => new { url = i.Link.Url, side = i.Side == IssueSide.Picked ? "picked" : "filed", closed = i.Closed }).ToArray(),
         // The deploys reported running (task 8470d176, phase 2; `task deployed`), each as {key, at, note}, oldest first;
         // key is the pull request's owner/repo#number in lower case.
         deployed = task.Deployed.Select(d => new { key = d.Key, at = d.At, note = d.Note }).ToArray(),

@@ -211,6 +211,11 @@ public static class ControlUsage
                 "a pull request you ask the user to merge but did not open (a release's pull request in a stacks\n"
                 + "      repository), as the deploy step of your own task: Deskbar tells you once when it is merged or\n"
                 + "      closed, and its merge settles no question, since the deploy still follows"),
+            // Task 4c1efc97: a picked-up issue, watched for the other side's comments (TaskItem.Issues, IssueWatchPoll).
+            new("task", "issue <url> --session <session>",
+                "a GitHub issue the session picked up (another side filed it), on its own task: Deskbar asks gh about\n"
+                + "      it every minute, writes the other side's new comments onto the task and wakes the session, so it\n"
+                + "      needs no polling loop. A `gh issue create` is recorded by itself, as the side that filed it"),
             // Task 8470d176, phase 2: a session reports the deploy it checked (RunningChanges, TaskBoard.MarkDeployed).
             new("task", "deployed <note>|- --session <session>",
                 "the session's own task's change runs where its app is deployed: the note is the evidence (the version\n"
@@ -296,6 +301,7 @@ public static class ControlUsage
                 + "      or ended session as a comment does; a task no session worked on is refused"),
             new("task", "pr <id> <url>", "put a GitHub pull request on a task, so the tasks panel's search finds the task by its number"),
             new("task", "pr <id> <url> --deploy", "put a deploy pull request on a task: its Claude session is told once when it is merged or closed"),
+            new("task", "issue <id> <url>", "put a GitHub issue someone else filed on a task: Deskbar watches it and wakes the task's session on their comments"),
             new("task", "deployed <id> <note>|-",
                 "record that a task's change runs where its app is deployed, as \"Mark deployed\" on a line's menu does;\n"
                 + "      the note says how you know. Needs a pull request recorded on the task (task pr)"),

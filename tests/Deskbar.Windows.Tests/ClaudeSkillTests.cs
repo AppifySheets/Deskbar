@@ -362,9 +362,9 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.All(TaskEvents, e => Assert.Single(Ours(File.ReadAllText(Settings), e)));
     }
 
-    // A PULL REQUEST GOES ON ITS TASK (task e7aa49b1): with the task events come two PostToolUse entries, one per shell
-    // tool, each filtered by Claude Code's `if` to `gh pr create`, on the task script; with the setting off both go, and a
-    // second sync writes nothing new.
+    // A PULL REQUEST GOES ON ITS TASK (task e7aa49b1), and so does an issue (task 4c1efc97): with the task events come
+    // four PostToolUse entries, one per shell tool and command, each filtered by Claude Code's `if` to `gh pr create` or
+    // `gh issue create`, on the task script; with the setting off they all go, and a second sync writes nothing new.
     [Fact]
     public void The_pull_request_hooks_come_and_go_with_the_task_events()
     {
@@ -373,12 +373,14 @@ public sealed class ClaudeSkillTests : IDisposable
         ClaudeSkill.Sync(true, true, home, Deskbar);
         var all = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["PostToolUse"]!.AsArray();
         // The mail entry (task 7bd78518) comes last and has a test of its own below.
-        var on = all.Take(3).ToList();
-        // The two shell entries, then the dialog's (task 493b7ba9), which has no `if`: its matcher is the tool itself.
-        Assert.Equal(["Bash", "PowerShell", "AskUserQuestion"], on.Select(e => (string)e!["matcher"]!));
-        Assert.Equal(["Bash(gh pr create*)", "PowerShell(gh pr create*)", null], on.Select(e => (string?)e!["hooks"]![0]!["if"]));
+        var on = all.Take(5).ToList();
+        // The two shell entries for pull requests, the two for issues (task 4c1efc97), then the dialog's (task 493b7ba9),
+        // which has no `if`: its matcher is the tool itself.
+        Assert.Equal(["Bash", "PowerShell", "Bash", "PowerShell", "AskUserQuestion"], on.Select(e => (string)e!["matcher"]!));
+        Assert.Equal(["Bash(gh pr create*)", "PowerShell(gh pr create*)", "Bash(gh issue create*)", "PowerShell(gh issue create*)", null],
+            on.Select(e => (string?)e!["hooks"]![0]!["if"]));
         Assert.All(on, e => Assert.Contains("claude-task-hook.cmd", (string)e!["hooks"]![0]!["command"]!));
-        Assert.Equal(4, all.Count);
+        Assert.Equal(6, all.Count);
 
         var before = File.ReadAllText(Settings);
         ClaudeSkill.Sync(true, true, home, Deskbar);

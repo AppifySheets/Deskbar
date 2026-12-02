@@ -144,6 +144,7 @@ public partial class App : Application
     Core.Tasks.RunningChangeWatch? runningChangeWatch;
     Core.Tasks.DeployRecipeWatch? deployRecipeWatch;
     Core.Tasks.RepoWatchPoll? repoWatchPoll;
+    Core.Tasks.IssueWatchPoll? issueWatchPoll;
 
     // Tiling (docs/superpowers/specs/2026-11-08-tiling-design.md): the Tiler decides, the surface does the
     // Win32. Both live for the process, both are null in compatibility mode (there are no desktops to tile),
@@ -2518,6 +2519,14 @@ public partial class App : Application
             trace: ClickTrace.On ? ClickTrace.Write : null,
             enabled: () => manager.State.ClaudeTasksInEffect);
 
+        // The issue watch (Deskbar task 4c1efc97): once a minute it asks gh about every open issue on an open task, writes
+        // the other side's new comments onto the task and wakes its session through the same WatchNudges CommentWaker
+        // delivers (below). With no issue on any open task it runs no gh at all.
+        issueWatchPoll = new Core.Tasks.IssueWatchPoll(tasks!, Deskbar.Windows.Claude.GitHubCli.Issue, Deskbar.Windows.Claude.GitHubCli.Login,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            trace: ClickTrace.On ? ClickTrace.Write : null,
+            enabled: () => manager.State.ClaudeTasksInEffect);
+
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
             claudeSessions.ResumeWith, claudeSessions.StopNow, ClickTrace.On ? ClickTrace.Write : null,
             // A comment on a recurring task between runs starts a run (WakePlan.FreshRun, task 0b78269e). The runner is
@@ -3747,6 +3756,7 @@ public partial class App : Application
             runningChangeWatch?.Dispose();
             deployRecipeWatch?.Dispose();
             repoWatchPoll?.Dispose();
+            issueWatchPoll?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
             // it): saved open if it was, so it opens again at the next sign-in, and its strip given back. Without
@@ -4278,6 +4288,7 @@ public partial class App : Application
         runningChangeWatch?.Dispose();
         deployRecipeWatch?.Dispose();
         repoWatchPoll?.Dispose();
+        issueWatchPoll?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();
         hotkeys?.Dispose(); // unregisters RegisterHotKey chords before the process exits
