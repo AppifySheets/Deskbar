@@ -454,6 +454,16 @@ public sealed record TaskItem(
     public IReadOnlyList<PullRequestLink> PullRequests { get; init; } = [];
 
     /// <summary>
+    /// The GitHub issues on the task, oldest first, each once (Deskbar task 4c1efc97, TaskIssues): the shared task space
+    /// where a business user's Claude and an executor's Claude talk for their people. One the task's session filed
+    /// (`gh issue create`, seen by the PostToolUse hook) is on the filing side; one added with `task issue &lt;url&gt;` is
+    /// on the picking-up side. Deskbar asks GitHub about each open one every minute (IssueWatchPoll), and each entry
+    /// remembers the newest comment seen and whether it closed, so a restart neither replays nor loses a comment. Stored
+    /// as an optional `issues` list; absent in a file means none.
+    /// </summary>
+    public IReadOnlyList<TaskIssue> Issues { get; init; } = [];
+
+    /// <summary>
     /// The task's DEPLOY pull requests, oldest first, each once (task 1565789d). Petre, on an iam.ge task whose release
     /// build opened a pull request in the stacks repository that he had to merge before redeploying in Portainer: "we need
     /// to watch that pr as the deploy pr". Such a pull request is not the task's own work: the session did not open it
