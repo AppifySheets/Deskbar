@@ -47,8 +47,7 @@ public static class ClaudeStart
     {
         var join = task.Repeat
             .Map(repeat => ScheduledRun(task.Id, repeat))
-            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}) and start on it."
-                + (shorten && task.Title.Length > LongTitle ? ShortenTitle(task.Id) : ""));
+            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}) and start on it." + (shorten ? TitleAsk(task) : ""));
         var head = string.Join("\n", new[] { $"Deskbar task {task.Id}: {task.Title}", task.StatusLine }
             .Where(line => !string.IsNullOrWhiteSpace(line)));
         // The room in front of the last line is the limit less that line and the newline that joins them.
@@ -74,6 +73,25 @@ public static class ClaudeStart
     static string ShortenTitle(Guid id) =>
         $" Once joined, first give it a title of a few words: deskbar task rename {id} - (the title on stdin). "
         + "Deskbar keeps the user's words as the chat's first message.";
+
+    // THE TITLE ASK, IF ANY, THAT ENDS THE JOIN LINE: a long title is asked to be shortened (above), and a task of
+    // pictures alone, still titled "Picture" or "Pictures" (TaskImages.HasStandInTitle), is asked to be named.
+    static string TitleAsk(TaskItem task) =>
+        TaskImages.HasStandInTitle(task.Title, task.Description) ? NameStandIn(task.Id)
+        : task.Title.Length > LongTitle ? ShortenTitle(task.Id)
+        : "";
+
+    // A TASK OF PICTURES ALONE IS ASKED TO BE NAMED IN ITS FIRST MESSAGE (task 5d4aa972, the user: "why didn't it rename
+    // the task from the screenshot?"). Task a662f8c3 put that ask only in the hook's briefing (SessionBriefing.StandInTitle),
+    // as the last clause of the long "Your task is ..." line, and a session on the team server read the picture, drafted a
+    // brief from it and asked the user to correct it, all under "Picture": the instruction it followed was its repository's
+    // CLAUDE.md and the first message, not a trailing clause of hook context. The first message is the session's own
+    // prompt, the place a long title's ask (ShortenTitle) already sits, so the picture's ask goes there too, and "first",
+    // so the bar and the list show what the work is from the first turn on, not after the user's first answer. No
+    // "Deskbar keeps the user's words" here: "Picture" is Deskbar's stand-in, not the user's words, and TaskBoard keeps
+    // none for it (TaskBoard.Rename, FirstWords).
+    static string NameStandIn(Guid id) =>
+        $" Its title only stands in for its pictures, so once joined, read them and first give the task a title of a few words naming the work: deskbar task rename {id} - (the title on stdin).";
 
     // THE LAST LINE OF A SCHEDULED RUN'S FIRST MESSAGE (task 0b78269e, spec
     // docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, "A run starts"). Nobody is watching a run: the

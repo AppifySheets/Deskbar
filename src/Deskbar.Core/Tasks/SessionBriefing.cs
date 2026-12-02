@@ -984,10 +984,12 @@ public static class SessionBriefing
     // alone is titled "Picture" (TaskImages.TitleFor), which tells nobody what the work is. Only the session's OWN task
     // gets this (it follows `expand`, like Images): the session is about to read the picture anyway, so naming the work
     // costs it one command. The line comes with every prompt until the rename lands, then stops by itself, because the
-    // title is no longer the stand-in.
+    // title is no longer the stand-in. Task 5d4aa972: a trailing clause of hook context lost to a repository's own flow (a
+    // session drafted a brief from the picture and asked about it, still under "Picture"), so a session Deskbar starts is
+    // also asked in its first message (ClaudeStart.NameStandIn), and this line says the rename comes before any question.
     static string StandInTitle(TaskItem t) =>
         TaskImages.HasStandInTitle(t.Title, t.Description)
-            ? $"; its title is only the stand-in for pictures pasted with no words typed, so once you have read them, name the work in a few words with {Shim} task rename {t.Id.ToString()[..8]} - (the title on stdin)"
+            ? $"; its title is only the stand-in for pictures pasted with no words typed, so once you have read them, and before you ask the user anything, name the work in a few words with {Shim} task rename {t.Id.ToString()[..8]} - (the title on stdin)"
             : "";
 
     // Images in tasks (docs/superpowers/specs/2026-11-24-task-images-design.md): the description's pictures, each path made
