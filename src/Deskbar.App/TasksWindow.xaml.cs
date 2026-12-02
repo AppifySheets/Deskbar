@@ -1258,6 +1258,12 @@ public partial class TasksWindow : Window
         {
             if (renaming == row.Id) return; // a right-click in the editor is the editor's own
             e.Handled = true;
+            // A RIGHT-CLICK ON A LINK IS THE LINK'S (task ed98ac02: "link right click should give me copy link"). This
+            // handler takes the right-click on the tunnel, so the link's own ContextMenuOpening never runs; the line
+            // asks first whether the click is on a link, in the question or status line (the run that was hit is inside
+            // it) or in the open line's description (which takes no hits, DescriptionLinkAt), and opens its menu.
+            if ((MarkdownBlocks.LinkAt(e.OriginalSource) ?? DescriptionLinkAt(line, e.GetPosition)) is { } link
+                && MarkdownBlocks.OpenLinkMenu(link)) return;
             OpenMenuFor(row.Id, atPointer: true);
         };
         line.Click += (_, _) =>

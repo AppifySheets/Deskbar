@@ -4365,6 +4365,44 @@ public partial class TasksBoardTests
         Assert.Equal(2, Links().Length);
     });
 
+    // Task ed98ac02 ("link right click should give me copy link"): the line takes every right-click on its tunnelling
+    // release, before the link could see it, so the line asks whether the click was on a link first. A right-click on a
+    // run of the question's link opens that link's "Copy link"; one on the question's plain words opens the line's menu.
+    [Fact]
+    public void A_right_click_on_a_questions_link_opens_copy_link_not_the_lines_menu() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.Create("Snooze", t.Gepha, Session("s1")).Value.Id;
+        t.Tasks.Ask(id, "Merge [Deskbar #490](https://github.com/AppifySheets/Deskbar/pull/490) now");
+        t.Controller.Show();
+        t.Window.UpdateLayout();
+        var line = LineOf(t.Window, id);
+        var detail = Inside(line).OfType<TextBlock>().Single(b => Equals(b.Tag, TasksWindow.DetailTag));
+        var link = detail.Inlines.OfType<Hyperlink>().Single();
+        MouseButtonEventArgs RightReleaseOn(object hit) =>
+            new(Mouse.PrimaryDevice, 0, MouseButton.Right) { RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent, Source = hit };
+
+        line.RaiseEvent(RightReleaseOn(link.Inlines.OfType<Run>().First()));
+
+        var copyLink = Assert.IsType<ContextMenu>(MarkdownBlocks.LinkMenuOf(link));
+        try
+        {
+            Assert.True(copyLink.IsOpen);
+            Assert.Equal("Copy link", Assert.IsType<MenuItem>(Assert.Single(copyLink.Items)).Header);
+            Assert.Null(t.Window.OpenedMenu);
+        }
+        finally
+        {
+            copyLink.IsOpen = false;
+        }
+
+        line.RaiseEvent(RightReleaseOn(detail.Inlines.OfType<Run>().Last()));
+
+        var lineMenu = Assert.IsAssignableFrom<ContextMenu>(t.Window.OpenedMenu);
+        Assert.True(lineMenu.IsOpen);
+        lineMenu.IsOpen = false;
+    });
+
     // Task 26f15d70 ("when opening links from the tasks, they should be opened in the task's workspace"): a link in a
     // task's question goes to the task's workspace first, then opens, so the browser puts the page on that desktop. The
     // open is recorded with the desktop in front at that moment, which is the order that matters.
