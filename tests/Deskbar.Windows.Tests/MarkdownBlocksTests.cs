@@ -108,6 +108,90 @@ public class MarkdownBlocksTests
         Assert.Equal([new Uri("https://github.com/AppifySheets/Deskbar/pull/398")], opened);
     });
 
+    // "COPY LINK" ON A RIGHT-CLICK (task ed98ac02: "link right click should give me copy link"). The menu's one item
+    // copies the address, through the copy the tests hand in, and says "Copied" at the pointer.
+    static string CopyLinkFrom(Hyperlink link)
+    {
+        var menu = Assert.IsType<System.Windows.Controls.ContextMenu>(MarkdownBlocks.LinkMenuOf(link));
+        var item = Assert.IsType<System.Windows.Controls.MenuItem>(Assert.Single(menu.Items));
+        Assert.Equal("Copy link", item.Header);
+        item.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent, item));
+        return (string)item.ToolTip;
+    }
+
+    [Theory]
+    [InlineData("see [the PR](https://github.com/AppifySheets/Deskbar/pull/398) now", "https://github.com/AppifySheets/Deskbar/pull/398")]
+    [InlineData("at https://example.com/a b", "https://example.com/a")]
+    // A space or a non-Latin letter is copied escaped, so the address pastes whole.
+    [InlineData("[page](<https://example.com/my page?q=ჯ>)", "https://example.com/my%20page?q=%E1%83%AF")]
+    // A file is copied as the path Windows writes, the same as its hover text.
+    [InlineData("[variants](file:///C:/Projects/design/index.html)", @"C:\Projects\design\index.html")]
+    public void A_right_click_on_a_link_offers_copy_link(string markdown, string copied) => StaThread.Run(() =>
+    {
+        var copies = new List<string>();
+        var notes = new List<string>();
+        var link = Assert.Single(InlinesOf(MarkdownBlocks.Render(markdown, _ => { }, copies.Add, notes.Add)).OfType<Hyperlink>());
+
+        Assert.Equal(copied, CopyLinkFrom(link));
+        Assert.Equal([copied], copies);
+        Assert.Equal([MarkdownBlocks.CopiedNote], notes);
+        // Asked again, it is the same menu: made once, on the first right-click.
+        Assert.Same(MarkdownBlocks.LinkMenuOf(link), MarkdownBlocks.LinkMenuOf(link));
+    });
+
+    // A task id's link copies its markdown link, as "Copy link" on a task line does.
+    [Fact]
+    public void Copy_link_on_a_task_id_copies_the_markdown_link() => StaThread.Run(() =>
+    {
+        var id = Guid.Parse("30a1e404-aaaa-4bbb-8ccc-ddddeeeeffff");
+        var board = Deskbar.Core.Tasks.TaskBoard.Empty
+            .AddNote("Deploy recipes", CSharpFunctionalExtensions.Maybe<Guid>.None, DateTimeOffset.UnixEpoch, id).Value.Board;
+        var copies = new List<string>();
+        var document = MarkdownBlocks.Render("Recipes (30a1e404)", _ => { }, copies.Add, _ => { }, Deskbar.Core.Tasks.TaskMentions.On(board));
+
+        CopyLinkFrom(Assert.Single(InlinesOf(document).OfType<Hyperlink>()));
+        Assert.Equal([Deskbar.Core.Tasks.TaskLink.Markdown(id)], copies);
+    });
+
+    // A link in a TextBlock (a task line's question) has the menu too.
+    [Fact]
+    public void A_link_in_a_text_block_has_copy_link_too() => StaThread.Run(() =>
+    {
+        var link = Assert.Single(MarkdownBlocks.InlinesOf("Merge [PR 22](https://example.com/22)").SelectMany(Deep).OfType<Hyperlink>());
+
+        Assert.NotNull(MarkdownBlocks.LinkMenuOf(link));
+    });
+
+    // The right-click is the link's own: taken on the link, so it never bubbles on to the read-only box's Copy, Cut and
+    // Paste, and the link's menu opens. ContextMenuEventArgs has no public constructor, so it is made the way WPF's
+    // popup service makes it.
+    [Fact]
+    public void A_right_click_on_a_link_is_taken_by_the_link() => StaThread.Run(() =>
+    {
+        var document = MarkdownBlocks.Render("see [the PR](https://example.com/22) now", _ => { }, _ => { }, _ => { });
+        var box = new System.Windows.Controls.RichTextBox { Document = document, IsReadOnly = true, IsDocumentEnabled = true };
+        var link = Assert.Single(InlinesOf(document).OfType<Hyperlink>());
+        var reachedBox = false;
+        box.ContextMenuOpening += (_, _) => reachedBox = true;
+
+        var args = (System.Windows.Controls.ContextMenuEventArgs)Activator.CreateInstance(typeof(System.Windows.Controls.ContextMenuEventArgs),
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, [link, true], null)!;
+        args.RoutedEvent = System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent;
+        link.RaiseEvent(args);
+
+        var menu = MarkdownBlocks.LinkMenuOf(link)!;
+        try
+        {
+            Assert.True(args.Handled);
+            Assert.False(reachedBox);
+            Assert.True(menu.IsOpen);
+        }
+        finally
+        {
+            menu.IsOpen = false;
+        }
+    });
+
     // Task 7f151ba3: a link whose text is itself an address, [https://...](https://...), read its text again, found a
     // bare address there and put a Hyperlink inside the Hyperlink, which WPF refuses with an exception that closed the
     // app. A link's text is one link; an address in it, bold or not, is text. The same holds in a TextBlock's inlines.

@@ -1278,6 +1278,19 @@ QL3. The bar's line for the task reads "Merge Deskbar #1, see https://deskbar.ap
 QL4. Start a new Claude session and ask it to ask you to merge a pull request: its question names the pull request as
      a link you can click.
 
+## Copy link on a right-click
+
+(Task ed98ac02.) A task whose thread has a comment with a web link, a file link (`file:///C:/Windows/win.ini`) and
+another task's id, and whose question holds a link as in "Links in a question".
+
+CL-1. Right-click the comment's web link: a menu with one item, "Copy link", and not Copy, Cut and Paste. Pick it:
+      "Copied" shows at the pointer, and a paste anywhere gives the full address.
+CL-2. The same on the file link: the paste is `C:\Windows\win.ini`.
+CL-3. The same on the task id: the paste is the markdown link, `[Deskbar task xxxxxxxx](https://deskbar.app/task#...)`.
+CL-4. Right-click the question's link on the tasks panel line: "Copy link", not the line's own menu. Right-click the
+      line's other words: the line's menu, as before.
+CL-5. Right-click plain text in the comment: Copy, Cut and Paste, as before.
+
 ## Links open in the task's workspace
 
 (Task 26f15d70.) Two workspaces, A and B, with a browser window open on each. A task on workspace B whose question or
