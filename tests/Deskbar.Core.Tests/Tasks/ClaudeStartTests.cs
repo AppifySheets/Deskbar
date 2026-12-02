@@ -272,6 +272,22 @@ public class ClaudeStartTests
         Assert.Contains("rename", ClaudeStart.FirstMessage(Task(taskId, new string('x', 61), Maybe<Guid>.None)));
     }
 
+    // Task 5d4aa972 (the user: "why didn't it rename the task from the screenshot?"): a task of a picture alone, titled
+    // "Picture", is asked in its first message to be named, after the join line like a long title's ask, and without the
+    // "Deskbar keeps the user's words" sentence, since "Picture" is not his words. Once it has a real title, nothing is
+    // asked; a "Picture" title with no picture in the description is a title he typed, and is left alone too.
+    [Fact]
+    public void A_picture_task_is_asked_for_a_title_in_its_first_message()
+    {
+        var picture = Task(taskId, "Picture", Maybe<Guid>.None) with { Description = "![image](task-images/t/1.png)" };
+        var ask = $" Its title only stands in for its pictures, so once joined, read them and first give the task a title of a few words naming the work: deskbar task rename {taskId} - (the title on stdin).";
+
+        Assert.Equal($"Deskbar task {taskId}: Picture\n{JoinLine(taskId)}{ask}", ClaudeStart.FirstMessage(picture));
+        Assert.Contains(ask, ClaudeStart.FirstMessage(picture with { Title = "Pictures" }));
+        Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(picture with { Title = "Sign-up code from the SMS" }));
+        Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(picture with { Description = "" }));
+    }
+
     [Fact]
     public void A_long_title_with_the_ask_stays_within_1000_characters_and_the_title_is_what_is_cut()
     {

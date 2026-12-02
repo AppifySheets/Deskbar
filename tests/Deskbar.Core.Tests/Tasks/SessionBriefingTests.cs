@@ -501,7 +501,9 @@ public sealed class SessionBriefingTests
     public void A_picture_task_asks_its_own_session_for_a_title()
     {
         var own = Task("Picture") with { Description = "![image](task-images/t/1.png)" };
-        var ask = $"so once you have read them, name the work in a few words with deskbar.cmd task rename {own.Id.ToString()[..8]} - (the title on stdin)";
+        // Task 5d4aa972: "before you ask the user anything", because a session asked about the picture first and left the
+        // task titled "Picture" while it waited.
+        var ask = $"so once you have read them, and before you ask the user anything, name the work in a few words with deskbar.cmd task rename {own.Id.ToString()[..8]} - (the title on stdin)";
 
         Assert.Contains(ask, SessionBriefing.Start(Start(), own, [], Absolute));
         Assert.Contains(ask, SessionBriefing.Prompt(Sid, own, Maybe<TaskItem>.None, Absolute));
