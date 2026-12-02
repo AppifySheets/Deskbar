@@ -1,0 +1,113 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using Xunit;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The pure rules of issues on tasks (TaskIssues): which links count, which comments are the other side's, and what one
+// look at an issue tells the task's session.
+public sealed class TaskIssuesTests
+{
+    static readonly IssueLink Issue3 = new("octo-org", "briefs", 3);
+
+    static IssueComment Comment(long id, string login, string body) => new(id, login, body, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}");
+
+    [Fact]
+    public void Issue_links_are_read_and_pull_request_links_are_not()
+    {
+        var links = TaskIssues.In("see https://github.com/octo-org/briefs/issues/3 and https://github.com/octo-org/briefs/pull/4, again https://github.com/Octo-Org/Briefs/issues/3");
+        Assert.Equal([Issue3], links);
+        Assert.Equal("https://github.com/octo-org/briefs/issues/3", Issue3.Url);
+        Assert.Equal("briefs#3", Issue3.Label);
+    }
+
+    [Fact]
+    public void Only_gh_issue_create_files_an_issue()
+    {
+        const string output = "Creating issue in octo-org/briefs\n\nhttps://github.com/octo-org/briefs/issues/3\n";
+        Assert.Equal([Issue3], TaskIssues.Created("gh issue create --repo octo-org/briefs --title x --body-file b.md", output));
+        Assert.Equal([Issue3], TaskIssues.Created("cd x && gh issue create -t x", output));
+        Assert.Empty(TaskIssues.Created("gh issue view 3", output));
+        Assert.Empty(TaskIssues.Created("echo gh issue create", output));
+        Assert.Empty(TaskIssues.Created(Maybe<string>.None, output));
+    }
+
+    [Fact]
+    public void A_marker_decides_the_side_even_under_one_login()
+    {
+        var executor = Comment(1, "jane", TaskIssues.ExecutorMarker + "\n**Question for @jane:** which shop?");
+        var business = Comment(2, "jane", TaskIssues.BusinessMarker + "\nThe GPC shop.");
+        Assert.True(TaskIssues.FromOtherSide(executor, IssueSide.Filed, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(business, IssueSide.Filed, "jane"));
+        Assert.True(TaskIssues.FromOtherSide(business, IssueSide.Picked, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(executor, IssueSide.Picked, "jane"));
+    }
+
+    [Fact]
+    public void Without_a_marker_another_login_counts_and_ones_own_does_not()
+    {
+        Assert.True(TaskIssues.FromOtherSide(Comment(1, "bob", "Looks good"), IssueSide.Filed, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(Comment(2, "Jane", "a note to self"), IssueSide.Filed, "jane"));
+    }
+
+    [Fact]
+    public void A_first_look_at_a_picked_up_issue_only_learns_where_the_comments_stand()
+    {
+        var issue = new TaskIssue(Issue3, IssueSide.Picked, null, false);
+        var step = TaskIssues.Step(issue, new IssueFacts(false, "", [Comment(10, "bob", "old"), Comment(11, "bob", "older still")]), "jane");
+        Assert.False(step.Tells);
+        Assert.Equal(11, step.Issue.LastComment);
+    }
+
+    [Fact]
+    public void New_comments_from_the_other_side_are_told_oldest_first_and_own_ones_are_not()
+    {
+        var issue = new TaskIssue(Issue3, IssueSide.Filed, 10, false);
+        var facts = new IssueFacts(false, "", [
+            Comment(10, "jane", "seen before"),
+            Comment(13, "jane", TaskIssues.ExecutorMarker + "\nThe result is live."),
+            Comment(12, "jane", TaskIssues.BusinessMarker + "\nmy own answer"),
+            Comment(11, "jane", TaskIssues.ExecutorMarker + "\nPicked up."),
+        ]);
+        var step = TaskIssues.Step(issue, facts, "jane");
+        Assert.Equal([11, 13], step.NewComments.Select(c => c.Id));
+        Assert.Equal(13, step.Issue.LastComment);
+        Assert.Equal("Picked up.", TaskIssues.Text(step.NewComments[0]));
+    }
+
+    [Fact]
+    public void An_issue_closing_is_told_once()
+    {
+        var issue = new TaskIssue(Issue3, IssueSide.Filed, 5, false);
+        var step = TaskIssues.Step(issue, new IssueFacts(true, "completed", []), "jane");
+        Assert.Equal("completed", step.ClosedReason.Value);
+        Assert.True(step.Issue.Closed);
+        Assert.Equal(5, step.Issue.LastComment);
+        Assert.False(TaskIssues.Step(step.Issue, new IssueFacts(true, "completed", []), "jane").Tells);
+        Assert.Contains("was closed as completed", TaskIssues.Nudge(Issue3, step));
+    }
+
+    [Fact]
+    public void The_note_names_the_issue_and_the_writer_without_the_marker()
+    {
+        var note = TaskIssues.Note(Issue3, Comment(7, "jane", TaskIssues.ExecutorMarker + "\r\nDone, see the PR."));
+        Assert.Equal("On [briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-7), jane wrote:\n\nDone, see the PR.", note);
+    }
+
+    [Fact]
+    public void Gh_answers_are_read_and_a_bad_one_is_a_failure()
+    {
+        var facts = TaskIssues.Parse("""{"state":"closed","state_reason":"not_planned"}""",
+            """
+            {"id":7,"login":"jane","body":"hi","url":"https://x/7"}
+            {"id":8,"login":"bob","body":null,"url":"https://x/8"}
+            """).Value;
+        Assert.True(facts.Closed);
+        Assert.Equal("not_planned", facts.StateReason);
+        Assert.Equal([7L, 8L], facts.Comments.Select(c => c.Id));
+        Assert.Equal("", facts.Comments[1].Body);
+
+        Assert.True(TaskIssues.Parse("""{"state":"open","state_reason":null}""", "").Value is { Closed: false, Comments.Count: 0 });
+        Assert.True(TaskIssues.Parse("<html>", "").IsFailure);
+    }
+}

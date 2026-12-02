@@ -248,7 +248,17 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // while empty and read tolerantly like Description, so a wrong-typed value reads as none. Still version 2: an older
         // build drops it on its next save, which costs the user's words on that page and never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringConverter))]
-        string? FirstWords = null);
+        string? FirstWords = null,
+        // TaskItem.Issues (Deskbar task 4c1efc97, TaskIssues): `[{"url":..,"side":"filed|picked","lastComment":n,
+        // "closed":true}]`, `lastComment` left out until the first look and `closed` while open. Left out while none and
+        // read tolerantly (TolerantIssueListConverter): an entry without an issue link is dropped, a side that is not
+        // "picked" reads as filed, a lastComment that is not a number reads as unlooked-at. Still version 2: an older build
+        // drops it on its next save, which stops Deskbar watching those issues and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantIssueListConverter))]
+        IReadOnlyList<IssueDto>? Issues = null);
+
+    // TaskItem.Issues as stored (see the field above).
+    sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -395,7 +405,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.DeployRecipe.HasValue ? RecipeDtoOf(t.DeployRecipe.Value) : null,
             t.HandBackAsked ? true : null,
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
-            t.FirstWords.Length > 0 ? t.FirstWords : null);
+            t.FirstWords.Length > 0 ? t.FirstWords : null,
+            t.Issues.Count > 0
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side == IssueSide.Picked ? "picked" : "filed", i.LastComment, i.Closed ? true : null)).ToArray()
+                : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -506,6 +519,13 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             DeployRecipe = RecipeOf(d.DeployRecipe),
             AnsweredInReply = d.AnsweredInReply is { } answered ? answered.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             FirstWords = d.FirstWords ?? "",
+            // Each stored issue read back with its side and memory; one whose url is no issue link is dropped, and two
+            // spellings of one issue are one (TaskIssues.In).
+            Issues = (d.Issues ?? [])
+                .SelectMany(i => TaskIssues.In(i.Url).Take(1).Select(link => new TaskIssue(link,
+                    i.Side == "picked" ? IssueSide.Picked : IssueSide.Filed, i.LastComment, i.Closed == true)))
+                .DistinctBy(i => i.Link.Key)
+                .ToArray(),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit
@@ -625,6 +645,48 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // The `deployed` array (task 8470d176, phase 2, TaskItem.Deployed): anything that is not an array reads as absent,
     // and an entry that is not an object with a string key, a date-time string at and a string note is skipped, so one
     // hand-edited entry never fails the whole file. The key is kept lower case, as PullRequestLink.Key makes it.
+    // The `issues` list (Deskbar task 4c1efc97): anything but an array reads as none, and an entry is kept only when it is
+    // an object with a string `url`; its other parts read as missing when they have the wrong type (property names in any
+    // case). One wrong-typed value never fails the whole file.
+    sealed class TolerantIssueListConverter : JsonConverter<IReadOnlyList<IssueDto>?>
+    {
+        public override IReadOnlyList<IssueDto>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var document = JsonDocument.ParseValue(ref reader);
+            return document.RootElement.ValueKind != JsonValueKind.Array
+                ? null
+                : document.RootElement.EnumerateArray().Select(Entry).Where(e => e is not null).Select(e => e!).ToArray();
+        }
+
+        static IssueDto? Entry(JsonElement entry) =>
+            entry.ValueKind == JsonValueKind.Object && Part(entry, "url") is { ValueKind: JsonValueKind.String } url
+                ? new IssueDto(url.GetString()!,
+                    Part(entry, "side") is { ValueKind: JsonValueKind.String } side ? side.GetString()!.ToLowerInvariant() : "filed",
+                    Part(entry, "lastComment") is { ValueKind: JsonValueKind.Number } last && last.TryGetInt64(out var n) ? n : null,
+                    Part(entry, "closed") is { ValueKind: JsonValueKind.True } ? true : null)
+                : null;
+
+        static JsonElement? Part(JsonElement entry, string name) =>
+            entry.EnumerateObject().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: not JsonValueKind.Undefined } property
+                ? property.Value
+                : null;
+
+        public override void Write(Utf8JsonWriter writer, IReadOnlyList<IssueDto>? value, JsonSerializerOptions options)
+        {
+            writer.WriteStartArray();
+            (value ?? []).ToList().ForEach(i =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("url", i.Url);
+                writer.WriteString("side", i.Side);
+                if (i.LastComment is { } last) writer.WriteNumber("lastComment", last);
+                if (i.Closed == true) writer.WriteBoolean("closed", true);
+                writer.WriteEndObject();
+            });
+            writer.WriteEndArray();
+        }
+    }
+
     sealed class TolerantDeployedListConverter : JsonConverter<IReadOnlyList<DeployedDto>?>
     {
         public override IReadOnlyList<DeployedDto>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

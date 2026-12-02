@@ -1,0 +1,129 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using Xunit;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// Issues on a task (TaskItem.Issues): added once, remembered between looks, kept in tasks.json, and a look that tells
+// something writes a Deskbar line and wakes the session through the watch's quiet road.
+public sealed class TaskIssueStoreTests : IDisposable
+{
+    static readonly DateTimeOffset clock = new(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+    static readonly IssueLink Issue3 = new("octo-org", "briefs", 3);
+
+    readonly string dir = Path.Combine(Path.GetTempPath(), "deskbar-issues-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+    }
+
+    sealed class MemoryStore : ITaskStore
+    {
+        public TaskBoard Stored { get; set; } = TaskBoard.Empty;
+
+        public Result<TaskBoard> Load() => Stored;
+
+        public Result Save(TaskBoard board) => Result.Success();
+    }
+
+    static (TaskBoard Board, TaskItem Task) Made()
+    {
+        var made = TaskBoard.Empty.Create("Shop task", Maybe<Guid>.None, new TaskSession("s1", @"C:\briefs", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
+        return (made.Board, made.Task);
+    }
+
+    static (TaskService Service, Guid Id, List<WatchNudge> Nudges) Service(TaskBoard board, Guid id)
+    {
+        var service = new TaskService(new MemoryStore { Stored = board }, () => clock);
+        service.Load();
+        var nudges = new List<WatchNudge>();
+        service.WatchNudges.Subscribe(nudges.Add);
+        return (service, id, nudges);
+    }
+
+    [Fact]
+    public void An_issue_is_added_once_with_its_side()
+    {
+        var (board, task) = Made();
+        var added = board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value;
+        var again = added.AddIssue(task.Id, new IssueLink("Octo-Org", "Briefs", 3), IssueSide.Picked, clock).Value;
+        Assert.Same(added, again);
+        Assert.Equal([new TaskIssue(Issue3, IssueSide.Filed, 0, false)], again.Tasks.Single().Issues);
+    }
+
+    [Fact]
+    public void A_picked_up_issue_starts_unlooked_at()
+    {
+        var (board, task) = Made();
+        Assert.Null(board.AddIssue(task.Id, Issue3, IssueSide.Picked, clock).Value.Tasks.Single().Issues.Single().LastComment);
+    }
+
+    [Fact]
+    public void A_look_that_tells_writes_a_line_wakes_the_session_and_is_remembered()
+    {
+        var (board, task) = Made();
+        var (service, id, nudges) = Service(board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value, task.Id);
+        var comment = new IssueComment(41, "jane", TaskIssues.ExecutorMarker + "\nWhich shop?", "https://github.com/octo-org/briefs/issues/3#issuecomment-41");
+
+        service.IssueLooked(id, Issue3, new IssueFacts(false, "", [comment]), "jane");
+
+        var after = service.Board.Tasks.Single();
+        Assert.Equal(41, after.Issues.Single().LastComment);
+        Assert.Contains(after.Comments, c => c.ByDeskbar && c.Markdown.Contains("Which shop?"));
+        Assert.Contains("Which shop?", Assert.Single(nudges).Text);
+        Assert.Equal(id, nudges[0].TaskId);
+    }
+
+    [Fact]
+    public void A_look_with_nothing_new_writes_and_wakes_nothing()
+    {
+        var (board, task) = Made();
+        var (service, id, nudges) = Service(board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value, task.Id);
+        var before = service.Board.Tasks.Single().Comments.Count;
+
+        service.IssueLooked(id, Issue3, new IssueFacts(false, "", [new IssueComment(5, "jane", TaskIssues.BusinessMarker + "\nmine", "u")]), "jane");
+
+        Assert.Empty(nudges);
+        Assert.Equal(before, service.Board.Tasks.Single().Comments.Count);
+        Assert.Equal(5, service.Board.Tasks.Single().Issues.Single().LastComment);
+    }
+
+    [Fact]
+    public void The_issues_survive_a_save_and_a_load()
+    {
+        var (board, task) = Made();
+        var saved = board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value
+            .RememberIssue(task.Id, new TaskIssue(Issue3, IssueSide.Filed, 77, true)).Value
+            .AddIssue(task.Id, new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, clock).Value;
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(saved).IsSuccess);
+        Assert.Contains("\"issues\"", File.ReadAllText(Path.Combine(dir, "tasks.json")));
+        Assert.Equal(saved.Tasks.Single().Issues, store.Load().Value.Tasks.Single().Issues);
+    }
+
+    [Fact]
+    public void No_issues_write_no_field()
+    {
+        var (board, _) = Made();
+        Assert.True(new JsonTaskStore(dir).Save(board).IsSuccess);
+        Assert.DoesNotContain("\"issues\"", File.ReadAllText(Path.Combine(dir, "tasks.json")));
+    }
+
+    [Theory]
+    [InlineData("\"issues\": 5", 0)]
+    [InlineData("\"issues\": [5, {\"url\":\"nonsense\"}, {\"url\":\"https://github.com/octo-org/briefs/issues/3\",\"side\":\"picked\",\"lastComment\":\"x\"}]", 1)]
+    public void An_odd_field_never_fails_the_file(string field, int expected)
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "tasks.json"), $$"""
+            {"version":2,"tasks":[{"id":"6e4dc116-25fd-4f3a-9c1e-0d2b3a4c5d6e","title":"t","status":"InProgress",
+             "created":"2026-11-25T10:00:00Z","updatedAt":"2026-11-25T10:00:00Z",{{field}}}]}
+            """);
+
+        var loaded = new JsonTaskStore(dir).Load();
+        Assert.True(loaded.IsSuccess, loaded.IsFailure ? loaded.Error : "");
+        Assert.Equal(expected, loaded.Value.Tasks.Single().Issues.Count);
+    }
+}

@@ -128,6 +128,27 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A pull request the task's session opened (task e7aa49b1); one it already lists saves and pulses nothing.
     public Result AddPullRequest(Guid id, PullRequestLink link) => ApplyIfChanged(Board.AddPullRequest(id, link, now()));
 
+    // An issue on the task (Deskbar task 4c1efc97, TaskIssues): filed by its session or picked up; one it already lists
+    // saves and pulses nothing.
+    public Result AddIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.AddIssue(id, link, side, now()));
+
+    // ONE LOOK AT AN ISSUE, APPLIED (IssueWatchPoll calls it with gh's answer; TaskIssues.Step holds the rules). The issue
+    // as it now stands is remembered first, so a failure further on never makes the next look tell the same thing again.
+    // Then each new comment from the other side becomes a Deskbar line in the thread (the person reads it where they read
+    // everything else), and one quiet watch nudge wakes the task's session with all of it (CommentWaker, held for the pace
+    // like the pull request nudges). The issue closing is told the same way, once. A task or issue no longer on the board
+    // (deleted, or removed while the look was out) is skipped.
+    public void IssueLooked(Guid taskId, IssueLink link, IssueFacts facts, string me)
+    {
+        if (Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
+        var step = TaskIssues.Step(issue, facts, me);
+        ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
+        if (!step.Tells) return;
+        step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));
+        if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value));
+        SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step)));
+    }
+
     // A deploy pull request for the task (task 1565789d, `task pr <url> --deploy`); one it already lists saves nothing.
     // REVIEW FINDING: a link moved over from the task's own pull requests whose end the session already heard (the minute
     // poll saw it merged or closed, or a settled question told it and marked it seen merged, SettleQuestion) is kept as

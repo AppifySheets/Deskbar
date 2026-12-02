@@ -183,6 +183,27 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : Replaced(task with { PullRequests = [.. task.PullRequests, link], DeployUnknown = Maybe<DeployUnknownReport>.None, UpdatedAt = now }));
 
     /// <summary>
+    /// An issue on this task (Deskbar task 4c1efc97, TaskItem.Issues): appended once, so the same issue again (in any
+    /// spelling) returns this same board. Filed by the task's session, it starts at comment 0: it is new, and everything
+    /// said on it from now on is news. Picked up, it starts unlooked-at: what was said before is in the description, so
+    /// the first look only learns where the comments stand (TaskIssues.Step). A closed task takes it too, like a pull request.
+    /// </summary>
+    public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now) =>
+        Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
+            ? this
+            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side == IssueSide.Filed ? 0 : null, false)], UpdatedAt = now }));
+
+    /// <summary>
+    /// What the issue watch learned about one of the task's issues (TaskIssues.Step's issue): stored in place of the
+    /// entry with the same key. The same entry returns this same board, and UpdatedAt is left alone: a minute's look is
+    /// not a change of the task's own.
+    /// </summary>
+    public Result<TaskBoard> RememberIssue(Guid id, TaskIssue issue) =>
+        Lookup(id).Map(task => task.Issues.FirstOrDefault(i => i.Link.Key == issue.Link.Key) is not { } old || old == issue
+            ? this
+            : Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == issue.Link.Key ? issue : i).ToArray() }));
+
+    /// <summary>
     /// A deploy pull request for this task (task 1565789d, TaskItem.DeployPullRequests): appended once, so the same link
     /// again returns this same board. One the task already records as its own work (PullRequests) moves over: the session
     /// says it is the deploy step, and as a code pull request the poll would ask the session to rebase a branch CI owns.
