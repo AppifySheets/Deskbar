@@ -342,12 +342,27 @@ public class KeepWarmTests
         Assert.Contains("window", KeepWarm.RoadOf(Listed(background: false), () => true, () => true).Error);
 
     [Fact]
-    public void A_busy_session_a_lapsed_waiter_or_a_waiting_inbox_gets_no_round()
+    public void A_busy_session_or_a_waiting_inbox_gets_no_round()
     {
         Assert.True(KeepWarm.RoadOf(Listed(busy: true), () => true, () => true).IsFailure);
-        Assert.True(KeepWarm.RoadOf(Listed(), () => false, () => true).IsFailure);
         Assert.True(KeepWarm.RoadOf(Listed(), () => true, () => false).IsFailure);
     }
+
+    // Task 81f679fe: after Claude Code restarted its background sessions (a self-update), an idle session had no waiter, and
+    // every round was refused until its cache went cold. It is now stopped and resumed for the round.
+    [Fact]
+    public void An_idle_background_session_without_a_live_waiter_is_restarted_for_its_round() =>
+        Assert.Equal(KeepWarmRoad.Restart, KeepWarm.RoadOf(Listed(), () => false, () => true).Value);
+
+    // Its inbox belongs to CommentWaker's stranded retry, which restarts the session with what waits there.
+    [Fact]
+    public void A_session_without_a_waiter_and_a_message_in_its_inbox_gets_no_round() =>
+        Assert.Contains("inbox", KeepWarm.RoadOf(Listed(), () => false, () => false).Error);
+
+    // A window's session is never restarted for a round either: the stop would close what the user reads.
+    [Fact]
+    public void An_interactive_session_without_a_waiter_gets_no_round() =>
+        Assert.Contains("window", KeepWarm.RoadOf(Listed(background: false), () => false, () => true).Error);
 
     // --- the marked message ---------------------------------------------------------------------------------------
 

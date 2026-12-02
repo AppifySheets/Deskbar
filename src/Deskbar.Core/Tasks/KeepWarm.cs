@@ -188,13 +188,23 @@ public static class KeepWarm
     /// BACKGROUND session with a live waiter and an empty inbox, the message goes through that waiter (a second resume
     /// of a running session would fork it). Anything else gets no round, said why. An interactive session (a VS Code
     /// panel, a terminal) never does (review of the branch): the user would see the wake and the "OK" in a window he reads.
+    /// <para>
+    /// AN IDLE BACKGROUND SESSION WITHOUT A LIVE WAITER is restarted for the round (task 81f679fe): stopped, then resumed
+    /// plainly with the message, the way CommentWaker reaches such a session with a comment. Measured on 2026-12-02: Claude
+    /// Code updated itself (2.1.333 to 2.1.334) at 02:18 and restarted its background sessions; the SessionStart retired
+    /// each one's waiter (task 36c683c2), no turn ended overnight to start a new one, and four asking sessions were refused
+    /// every round ("it runs without a live waiter") until their caches went cold, so the user's next reply paid for a
+    /// compaction. A plain resume inside the hour reads the cache (74 of 75 measured), so the restart keeps it warm, and
+    /// FinishRound stops the session after its reply as on the Resume road. A message already in such a session's inbox
+    /// still refuses the round: CommentWaker's stranded retry owns that inbox and restarts the session with it.
+    /// </para>
     /// </summary>
     public static Result<KeepWarmRoad> RoadOf(Maybe<ClaudeAgent> listed, Func<bool> waiterAlive, Func<bool> inboxEmpty) =>
         listed.HasNoValue ? KeepWarmRoad.Resume
         : !listed.Value.Background ? Result.Failure<KeepWarmRoad>("it runs in a window (a VS Code panel or a terminal), where the round would show")
         : !listed.Value.HasProcess || listed.Value.Busy ? Result.Failure<KeepWarmRoad>("it is listed, but not idle in a running process")
-        : !waiterAlive() ? Result.Failure<KeepWarmRoad>("it runs without a live waiter to hand the message to")
         : !inboxEmpty() ? Result.Failure<KeepWarmRoad>("a message already waits in its inbox")
+        : !waiterAlive() ? KeepWarmRoad.Restart
         : KeepWarmRoad.Inbox;
 
     /// <summary>
@@ -295,8 +305,11 @@ public static class KeepWarm
     public static bool Missed(UsageCall reply) => reply.Read * 2 < reply.Prompt;
 }
 
-/// <summary>How a round reaches its session (KeepWarm.RoadOf): resumed for it, or through its live waiter's inbox.</summary>
-public enum KeepWarmRoad { Resume, Inbox }
+/// <summary>
+/// How a round reaches its session (KeepWarm.RoadOf): resumed for it (it does not run), through its live waiter's inbox,
+/// or restarted for it (it runs idle with no live waiter: stopped, then resumed as on the Resume road).
+/// </summary>
+public enum KeepWarmRoad { Resume, Inbox, Restart }
 
 /// <summary>
 /// A session that may be kept warm: its task, its latest session, and since when it waits (the ask's moment when

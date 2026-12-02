@@ -19,7 +19,11 @@ namespace Deskbar.App;
 //          waiter hands it over as a new turn, the way a comment reaches it (no second process, no fork);
 //        * not listed: `claude --bg --resume <id> <message>`, plain, no flag (a flag forks it and a model change misses
 //          the cache). A copy it prints is claimed for the task (NoteCopy) and told to the desk;
-//        * listed any other way (busy, or no live waiter): not this round; traced once.
+//        * listed, idle, in the background, with NO live waiter and nothing in its inbox (task 81f679fe: Claude Code's
+//          self-update restarts its sessions, which retires their waiters): `claude stop`, then the plain resume above.
+//          The stop runs inside the round, while it counts as starting, so a comment arriving meanwhile waits for it
+//          (EndRoundFor) instead of resuming beside it;
+//        * listed any other way (busy, a window's session, or a message waiting): not this round; traced once.
 //   3. THE REPLY (KeepWarmReplied, from the desk when the round's Stop hook comes): the reply's call is read from the
 //      transcript off the UI thread, ONE trace line says what it read and wrote (a miss shows at once: it read less than
 //      half its prompt, and the session is then left cold until its next real turn), the round's estimate is replaced by
@@ -245,7 +249,7 @@ public sealed partial class ClaudeSessions
                         return;
                     }
                     if (road.Value == KeepWarmRoad.Inbox) ThroughInbox(checkedAgain.Verdict.Value);
-                    else Resume(checkedAgain.Verdict.Value);
+                    else Resume(checkedAgain.Verdict.Value, stopFirst: road.Value == KeepWarmRoad.Restart);
                 },
                 error =>
                 {
@@ -272,19 +276,28 @@ public sealed partial class ClaudeSessions
             });
     }
 
-    // A session that does not run: resumed with the message, plain (see the header).
-    void Resume(KeepWarmPlan plan)
+    // A session that does not run: resumed with the message, plain (see the header). With `stopFirst` (KeepWarmRoad.Restart)
+    // the session runs idle with no live waiter, and is stopped first, since a resume of a running session starts a copy.
+    void Resume(KeepWarmPlan plan, bool stopFirst)
     {
         var session = plan.Candidate.Session;
         var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: true, scheduler.Now);
-        // Starting until the resume has answered: a wake that ends the round waits for that first (EndRoundFor).
+        // Starting until the resume has answered: a wake that ends the round waits for that first (EndRoundFor). The stop
+        // of a restart sits inside that window too, so a comment arriving during the stop never resumes beside the round.
         keepWarmStarting = true;
         keepWarm!.Begin(call);
         keepWarmInboxHad = inbox?.Waiting(session.Id) ?? false;
         // As before every resume: a waiter orphaned by the session's ended process must not claim its inbox (task daeaa26c).
         retireWaiter(session.Id);
-        Issued(plan, call, "by a resume");
-        OffThread(() => cli.Run(["--bg", "--resume", session.Id, SessionBriefing.KeepWarm(plan.Candidate.TaskId)], session.Folder, LaunchTimeout))
+        Issued(plan, call, stopFirst ? "by a stop and a resume, it had no live waiter" : "by a resume");
+        var message = SessionBriefing.KeepWarm(plan.Candidate.TaskId);
+        OffThread(async () =>
+            {
+                // A stop that fails is no resume either: the session still runs, and a resume would start a copy beside it.
+                if (stopFirst && await cli.Run(["stop", Some(session.Id)], null, LaunchTimeout) is { IsFailure: true } stop)
+                    return Result.Failure<string>($"its stop failed: {stop.Error}");
+                return await cli.Run(["--bg", "--resume", session.Id, message], session.Folder, LaunchTimeout);
+            })
             .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
             .TakeUntil(stopping)
             .Subscribe(resumed =>
