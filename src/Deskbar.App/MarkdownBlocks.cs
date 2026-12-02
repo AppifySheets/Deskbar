@@ -165,7 +165,9 @@ internal static class MarkdownBlocks
         // A copy handed in by a caller (the tests) always succeeds; the clipboard can be busy (CopyToClipboard).
         var put = copy is null ? (Func<string, bool>)CopyToClipboard : text => { copy(text); return true; };
         var tell = note is null ? (Action<TextElement, string>)ShowNote : (_, text) => note(text);
-        var reading = new Reading(open ?? Open, new Copier(put, tell), TaskOf: taskOf);
+        var copier = new Copier(put, tell);
+        // The same copier serves a link's "Copy link" (see LinkMenuOf), so the tests' copy sees that too.
+        var reading = new Reading(open ?? Open, copier, copier, TaskOf: taskOf);
         var document = new FlowDocument { PagePadding = new Thickness(0), FontFamily = TextFont, TextAlignment = TextAlignment.Left };
         Blocks((markdown ?? "").Replace("\r\n", "\n").Split('\n'), reading).ToList().ForEach(document.Blocks.Add);
         return document;
@@ -181,14 +183,18 @@ internal static class MarkdownBlocks
     /// </summary>
     /// <remarks><paramref name="taskOf"/> turns task ids in the text into links, as in Render.</remarks>
     public static IReadOnlyList<Inline> InlinesOf(string text, Action<Uri>? open = null, Func<string, Maybe<TaskItem>>? taskOf = null) =>
-        Inlines(text ?? "", new Reading(open ?? Open, null, TaskOf: taskOf)).ToArray();
+        // Nothing in a TextBlock copies on a press (see the header), but its links still offer "Copy link" on a
+        // right-click, straight to the clipboard with the note at the pointer.
+        Inlines(text ?? "", new Reading(open ?? Open, null, new Copier(CopyToClipboard, ShowNote), TaskOf: taskOf)).ToArray();
 
     // What a reading hands down to every construct: where a link's click goes, and where a copy goes. Copy is null
-    // where nothing copies: in a TextBlock (InlinesOf) and inside a link's text (see the header). InLink is set while a
+    // where nothing copies: in a TextBlock (InlinesOf) and inside a link's text (see the header). LinkCopy is where a
+    // link's "Copy link" puts its address (task ed98ac02, see LinkMenuOf); it is never null, since every link has the
+    // menu, in a TextBlock too. InLink is set while a
     // link's own text is read: a bare address there stays text, because WPF throws when a Hyperlink is placed anywhere
     // inside another one (task 7f151ba3, [https://...](https://...) closed the app); a task id there stays text for the
     // same reason. TaskOf is the board's lookup for a task id in plain text (task 1789d0e3); null, ids stay text.
-    sealed record Reading(Action<Uri> Open, Copier? Copy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null)
+    sealed record Reading(Action<Uri> Open, Copier? Copy, Copier LinkCopy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null)
     {
         public Reading InsideLink => this with { Copy = null, InLink = true };
     }
@@ -428,7 +434,7 @@ internal static class MarkdownBlocks
         foreach (var found in TaskMentions.In(text, taskOf))
         {
             if (found.Start > at) yield return new Run(text[at..found.Start]);
-            yield return TaskLinkOf(text.Substring(found.Start, found.Length), found.Task, open.Open);
+            yield return TaskLinkOf(text.Substring(found.Start, found.Length), found.Task, open);
             at = found.Start + found.Length;
         }
         if (at < text.Length) yield return new Run(text[at..]);
@@ -445,9 +451,11 @@ internal static class MarkdownBlocks
     // A task id as a link: the id as written, the task's web link behind it (TaskLink.Web, which every opener reads as
     // "open this task in its own window", TasksBoard.OpenLink), and the task's title on hover, so Petre sees which task
     // it is before he clicks. Tagged, for the tests.
-    static Hyperlink TaskLinkOf(string written, TaskItem task, Action<Uri> open)
+    // Its "Copy link" copies the markdown link, [Deskbar task 30a1e404](https://...), as every other "Copy link" on a
+    // task does (TaskLinkClipboard).
+    static Hyperlink TaskLinkOf(string written, TaskItem task, Reading reading)
     {
-        var link = Link([new Run(written)], new Uri(TaskLink.Web(task.Id)), open);
+        var link = Link([new Run(written)], new Uri(TaskLink.Web(task.Id)), reading, TaskLink.Markdown(task.Id));
         link.ToolTip = task.Title.Split('\n')[0].Trim();
         link.Tag = TaskLinkTag;
         return link;
@@ -459,7 +467,7 @@ internal static class MarkdownBlocks
         {
             // A code span that is nothing but a task's id is that task's link, drawn like a bare id (task 82a48eb6, see
             // "Task ids" in the header). Anything more in the span, a command naming an id, stays code to copy.
-            if (TaskNamedWhole(match.Value[1..^1].Trim(), open) is { } named) return TaskLinkOf(named.Written, named.Task, open.Open);
+            if (TaskNamedWhole(match.Value[1..^1].Trim(), open) is { } named) return TaskLinkOf(named.Written, named.Task, open);
             var code = new Run(match.Value[1..^1]) { Tag = CodeTag, FontFamily = CodeFont, Background = CodeFill };
             if (open.Copy is { } copy) Copyable(code, code.Text, copy);
             return code;
@@ -474,9 +482,9 @@ internal static class MarkdownBlocks
         // holds no ], but a bare address can, and it stays the text it is, underlined by the link around it.
         if (match.Groups["link"].Success)
             return Address(match.Groups["linkUrl"].Value) is { } uri && !open.InLink
-                ? Link(Inlines(match.Groups["linkText"].Value, open.InsideLink), uri, open.Open)
+                ? Link(Inlines(match.Groups["linkText"].Value, open.InsideLink), uri, open)
                 : new Run(match.Value);
-        return Address(match.Value) is { } bare && !open.InLink ? Link([new Run(match.Value)], bare, open.Open) : new Run(match.Value);
+        return Address(match.Value) is { } bare && !open.InLink ? Link([new Run(match.Value)], bare, open) : new Run(match.Value);
     }
 
     // A quoted phrase: its marks as plain text either side of its words, the words copyable on their own. Where nothing
@@ -599,16 +607,67 @@ internal static class MarkdownBlocks
 
     // A hyperlink whose click goes to the opener. Click rather than RequestNavigate: there is no navigation host in a
     // RichTextBox, and Click is raised on a press in a read-only box with IsDocumentEnabled set.
-    static Hyperlink Link(IEnumerable<Inline> content, Uri uri, Action<Uri> open)
+    // `copied` is what "Copy link" puts on the clipboard; left null, the same text as the hover (see LinkMenuOf).
+    static Hyperlink Link(IEnumerable<Inline> content, Uri uri, Reading reading, string? copied = null)
     {
         // The hover text is what the click goes to: a file's path as Windows writes it, an address as it is.
-        var link = new Hyperlink { NavigateUri = uri, ToolTip = FileLink.LocalPath(uri).GetValueOrDefault(uri.ToString()), Foreground = LinkInk }.With(content);
+        var shown = FileLink.LocalPath(uri).GetValueOrDefault(uri.ToString());
+        var link = new Hyperlink { NavigateUri = uri, ToolTip = shown, Foreground = LinkInk }.With(content);
         link.Click += (_, e) =>
         {
             e.Handled = true;
-            open(uri);
+            reading.Open(uri);
+        };
+        // A web address is copied in its escaped form (AbsoluteUri), so one with a space or a non-Latin letter pastes
+        // whole into a browser, a terminal or a markdown link; a file is copied as the path Windows writes, which is
+        // what Explorer's address bar and a terminal take.
+        var address = copied ?? FileLink.LocalPath(uri).GetValueOrDefault(uri.AbsoluteUri);
+        linkMenus.AddOrUpdate(link, () => CopyLinkMenu(link, address, reading.LinkCopy));
+        link.ContextMenuOpening += (_, e) =>
+        {
+            // Taken here, on the link, before the event bubbles on to the box the text sits in: a read-only RichTextBox
+            // would otherwise show its own Copy, Cut and Paste, and a task line its line menu. Opened by hand, at the
+            // pointer, on the window under it (OwnMenus.AtPointer has why a menu needs that window).
+            e.Handled = true;
+            if (LinkMenuOf(link) is not { } menu) return;
+            menu.PlacementTarget = OwnMenus.WindowUnderPointer();
+            menu.IsOpen = true;
         };
         return link;
+    }
+
+    // "COPY LINK" ON A RIGHT-CLICK (task ed98ac02, Petre, a screenshot of a right-click on a link in a chat bubble that
+    // offered only Copy, Cut and Paste: "link right click should give me copy link"). Every link this file makes has it:
+    // in a comment, a chat bubble, a task's description, and in a task line's question and status line (InlinesOf).
+    // Copy there copied the SELECTION, and nothing was selected; the address itself could only be had from the hover
+    // text, which cannot be copied, or by opening the link and copying it from the browser.
+    //   What lands on the clipboard: a web address as AbsoluteUri, a file as its Windows path (the same text the hover
+    //   shows), and a task id's link as its markdown link, as "Copy link" on a task line has it (TaskLinkClipboard).
+    //   The copy says "Copied" at the pointer, like a click on code, or that the clipboard was busy.
+    //   The menu is made the first time it is asked for, not with the link: a document is rendered again on every
+    //   refresh of its window and holds many links, and nearly none is ever right-clicked (FloatingBar.LazyMenus has the
+    //   same reasoning and its measurements). The table holds the maker only while the link lives.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Hyperlink, Func<System.Windows.Controls.ContextMenu>> linkMenus = new();
+
+    /// <summary>The link's "Copy link" menu, the one a right-click opens; made on the first ask. Null for a hyperlink
+    /// this file did not make. Internal for the tests, which ask the way the right-click does.</summary>
+    internal static System.Windows.Controls.ContextMenu? LinkMenuOf(Hyperlink link) =>
+        linkMenus.TryGetValue(link, out var make) ? make() : null;
+
+    static System.Windows.Controls.ContextMenu CopyLinkMenu(Hyperlink link, string address, Copier copy)
+    {
+        // Its window is named each time it opens (in the ContextMenuOpening handler), not here.
+        var menu = OwnMenus.AtPointer(null);
+        var item = new System.Windows.Controls.MenuItem { Header = TaskLinkClipboard.CopyLinkText, ToolTip = address }.WithIcon(TaskMenuIcons.CopyLink);
+        item.Click += (_, _) =>
+        {
+            var copied = copy.Put(address);
+            copy.Note(link, copied ? CopiedNote : NotCopiedNote);
+        };
+        menu.Items.Add(item);
+        // Once made it stays: the second right-click opens the same menu rather than building another.
+        linkMenus.AddOrUpdate(link, () => menu);
+        return menu;
     }
 
     // Only absolute http and https addresses, and files on a drive of this machine, are links (see the header).
