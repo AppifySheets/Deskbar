@@ -12,6 +12,38 @@ public sealed class TaskIssuesTests
 
     static IssueComment Comment(long id, string login, string body) => new(id, login, body, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}");
 
+    static readonly DateTimeOffset PickedAt = new(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+
+    // Review finding 2: a picked-up issue's first look counts what the other side wrote AFTER the pick-up, so an answer
+    // that lands before that look (a minute later, or after a run of gh failures) is not swallowed as already read.
+    [Fact]
+    public void A_picked_issue_tells_what_came_after_the_pick_up_on_its_first_look()
+    {
+        var picked = new TaskIssue(Issue3, IssueSide.Picked, null, false, PickedAt);
+        var before = Comment(5, "jane", TaskIssues.BusinessMarker + "\nThe brief itself.") with { Created = PickedAt.AddMinutes(-5) };
+        var after = Comment(7, "jane", TaskIssues.BusinessMarker + "\nThe GPC shop.") with { Created = PickedAt.AddSeconds(30) };
+
+        var step = TaskIssues.Step(picked, new IssueFacts(false, "", [before, after]), "jane");
+
+        Assert.Equal([after], step.NewComments);
+        Assert.Equal(7, step.Issue.LastComment);
+    }
+
+    // Review finding 3: a closed issue that is opened again is told once, and remembered open.
+    [Fact]
+    public void A_reopened_issue_is_told_once()
+    {
+        var closed = new TaskIssue(Issue3, IssueSide.Picked, 7, true);
+
+        var step = TaskIssues.Step(closed, new IssueFacts(false, "reopened", []), "jane");
+
+        Assert.True(step.Reopened);
+        Assert.True(step.Tells);
+        Assert.False(step.Issue.Closed);
+        Assert.Contains("reopened", TaskIssues.Nudge(Issue3, step));
+        Assert.False(TaskIssues.Step(step.Issue, new IssueFacts(false, "reopened", []), "jane").Tells);
+    }
+
     [Fact]
     public void Issue_links_are_read_and_pull_request_links_are_not()
     {

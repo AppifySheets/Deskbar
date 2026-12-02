@@ -244,7 +244,8 @@ sealed class CommentWaker : IDisposable
             MidTurnOnly = nudge.MidTurnOnly,
             // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
             // another delivery. A nudge reaching a finished task resumes its session for nothing.
-            StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && t.Status != Deskbar.Core.Tasks.TaskStatus.Done
+            // An issue's news (WatchNudge.ReachesDone, task 4c1efc97) still reaches a Done task.
+            StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && (t.Status != Deskbar.Core.Tasks.TaskStatus.Done || nudge.ReachesDone)
                 // A reserve carry-on (WakeReason.ReserveResume) is due only while its task still carries the carry-on line
                 // (task baf83d68, review of the hold-until-limits branch). A hold placed while it waited for a slot replaces
                 // that line, and the hold's own carry-on comes later in other words: without this the old one, kept back by

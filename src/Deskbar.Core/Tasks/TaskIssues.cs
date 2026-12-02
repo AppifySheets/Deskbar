@@ -79,14 +79,22 @@ public static class TaskIssues
     /// (<see cref="TaskIssue.LastComment"/> null, as a picked-up issue starts) only learns where its comments stand: what
     /// was said before the pick-up is in the task's description already, and must not wake anyone.
     /// </summary>
+    //
+    // Review finding 2: a picked-up issue remembers WHEN it was picked up (TaskIssue.Since), and its first look counts the
+    // other side's comments written after that moment, so an answer that lands before the first look (up to a minute,
+    // longer while gh fails) is told, not swallowed. One from before this existed (no Since) still only seeds.
+    // Review finding 3: an issue closed before and open now was REOPENED, told once like a close.
     public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me)
     {
         var newest = facts.Comments.Count == 0 ? issue.LastComment ?? 0 : Math.Max(facts.Comments.Max(c => c.Id), issue.LastComment ?? 0);
         var fresh = issue.LastComment is { } last
             ? facts.Comments.Where(c => c.Id > last && FromOtherSide(c, issue.Side, me)).OrderBy(c => c.Id).ToArray()
-            : [];
+            : issue.Since is { } since
+                ? facts.Comments.Where(c => c.Created > since && FromOtherSide(c, issue.Side, me)).OrderBy(c => c.Id).ToArray()
+                : [];
         var closed = facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
-        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed);
+        var reopened = !facts.Closed && issue.Closed;
+        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed) { Reopened = reopened };
     }
 
     /// <summary>A comment's text as Deskbar shows and sends it: the marker line, if any, taken off.</summary>
@@ -105,9 +113,13 @@ public static class TaskIssues
     public static string ClosedNote(IssueLink link, string reason) =>
         $"[{link.Label}]({link.Url}) was closed{ReasonWords(reason)}.";
 
-    /// <summary>What the task's session is woken with: the new comments of one issue, or its closing, in one message.</summary>
+    /// <summary>The thread line the issue being opened again becomes on the task.</summary>
+    public static string ReopenedNote(IssueLink link) => $"[{link.Label}]({link.Url}) was reopened.";
+
+    /// <summary>What the task's session is woken with: the new comments of one issue, its closing or reopening, in one message.</summary>
     public static string Nudge(IssueLink link, IssueStep step) =>
-        string.Join("\n\n", step.NewComments.Select(c => $"New on the issue [{link.Label}]({c.Url}), from the other side ({c.Login}):\n\n{Text(c)}")
+        string.Join("\n\n", (step.Reopened ? [$"The issue [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
+            .Concat(step.NewComments.Select(c => $"New on the issue [{link.Label}]({c.Url}), from the other side ({c.Login}):\n\n{Text(c)}"))
             .Concat(step.ClosedReason.HasValue ? [$"The issue [{link.Label}]({link.Url}) was closed{ReasonWords(step.ClosedReason.Value)}."] : []))
         + "\n\nDeskbar watches this issue for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again.";
 
@@ -139,7 +151,11 @@ public static class TaskIssues
                     var e = c.RootElement;
                     return new IssueComment(e.GetProperty("id").GetInt64(), e.GetProperty("login").GetString() ?? "",
                         e.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()! : "",
-                        e.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString()! : "");
+                        e.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString()! : "",
+                        e.TryGetProperty("created", out var t) && t.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(t.GetString(),
+                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                            ? at
+                            : null);
                 })
                 .ToArray();
             return new IssueFacts(closed, reason, comments);
@@ -151,7 +167,7 @@ public static class TaskIssues
     }
 
     /// <summary>The --jq that turns the comments list into one JSON line per comment, as <see cref="Parse"/> reads it.</summary>
-    public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url}";
+    public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at}";
 }
 
 /// <summary>A GitHub issue, as a task records it. <see cref="Key"/> is the lower-cased "owner/repo#n".</summary>
@@ -169,12 +185,13 @@ public enum IssueSide { Filed, Picked }
 
 /// <summary>
 /// An issue on a task and what the watch remembers about it: the newest comment id seen (null until the first look),
-/// and whether it is closed (a closed issue is no longer asked about).
+/// whether it is closed (a closed issue is asked about less often, IssueWatchPoll), and for a picked-up one when it was
+/// picked up (<see cref="Since"/>: its first look tells the other side's comments written after that).
 /// </summary>
-public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed);
+public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null);
 
-/// <summary>One comment on an issue: GitHub's id, who wrote it, its text and its link.</summary>
-public sealed record IssueComment(long Id, string Login, string Body, string Url);
+/// <summary>One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written.</summary>
+public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null);
 
 /// <summary>What GitHub says about one issue now: closed or not, why (completed, not_planned, or ""), and every comment.</summary>
 public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments);
@@ -182,6 +199,9 @@ public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<I
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
 public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewComments, Maybe<string> ClosedReason)
 {
+    /// <summary>Whether the issue was closed at the last look and is open now.</summary>
+    public bool Reopened { get; init; }
+
     /// <summary>Whether the task's session has anything to hear.</summary>
-    public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue;
+    public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened;
 }
