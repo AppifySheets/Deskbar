@@ -340,6 +340,8 @@ public static class SessionBriefing
         // The deploy pull requests (another repository's change that ships this task's) are listed apart: the session
         // follows their merge for the deploy, it does not rebase them unless it opened them.
         + (task.DeployPullRequests.Count > 0 ? $"- deploy pull requests: {string.Join(", ", task.DeployPullRequests.Select(p => p.Url))}\n" : "")
+        // The GitHub issues Deskbar watches for the task (task 4c1efc97); a closed one is no longer watched.
+        + (task.Issues.Count > 0 ? $"- issues: {string.Join(", ", task.Issues.Select(i => i.Link.Url + (i.Closed ? " (closed)" : "")))}\n" : "")
         + "\nCheck each against the facts (gh pr view, gh pr checks, gh run list, git log), not from memory.\n"
         + "\nFirst, each pull request of yours that is still open: look at what is in it and where it stands "
         + "(gh pr view <url> --json state,mergeable,mergeStateStatus,baseRefName,reviewDecision,statusCheckRollup, its review comments, and whether its base moved), then do your part now:\n"
@@ -568,7 +570,7 @@ public static class SessionBriefing
         // Ruling 49: a prompt never settles a question (a /loop or scheduled check-in is not the user answering), so while
         // the task waits the reminder keeps it open and tells the session how to resolve it.
         own is { HasValue: true, Value: { Status: TaskStatus.WaitingOnYou } waiting }
-            ? $"Deskbar: your question \"{Cut(waiting.Question.GetValueOrDefault(waiting.Title))}\" is still open, and your task waits on the user. If this message answers it, or the question no longer matters, run {Shim} task answered --session {sessionId}{(watched ? WatchedHint : "")}\n"
+            ? $"Deskbar: your question \"{Cut(waiting.Question.GetValueOrDefault(waiting.Title))}\" is still open, and your task waits on the user. If this message answers it, or the question no longer matters, run {Shim} task answered --session {sessionId}{(watched ? WatchedHint : "")}{IssuesHint(waiting)}\n"
         // Review finding (task c8e6967d): the waiting branch carries the hint too. A task whose pull request waits to be
         // merged is the usual waiting task, and without the hint its session never learns Deskbar watches and keeps its loop.
         // A prompt leaves a Done task Done (RemoteControl.Prompted): a question about finished work must not reopen it.
@@ -576,7 +578,7 @@ public static class SessionBriefing
         : own is { HasValue: true, Value: { Status: TaskStatus.Done } done }
             ? $"Deskbar: your task is {Describe(done, expand ?? Same)}. If this message gives you more work on it, run {Shim} task join {done.Id.ToString()[..8]} --session {sessionId} to put it back in progress; if it only asks about the finished work, leave it done.\n"
         : own.HasValue
-            ? $"Deskbar: your task is {Describe(own.Value, expand ?? Same)}. Keep its status line current: {Shim} task status-line - --session {sessionId}, the line on stdin (a heredoc).{SubtaskHint(own.Value, sessionId)}{(watched ? WatchedHint : "")}\n"
+            ? $"Deskbar: your task is {Describe(own.Value, expand ?? Same)}. Keep its status line current: {Shim} task status-line - --session {sessionId}, the line on stdin (a heredoc).{SubtaskHint(own.Value, sessionId)}{(watched ? WatchedHint : "")}{IssuesHint(own.Value)}\n"
         // The user closed the task while the session was still live on it (task 327e3cd0). As for a Done task, the session
         // tells a message that carries on with the work from one about something else: `task join` reopens its own closed
         // task (TaskBoard.Join), and only other work needs a new task. It used to say every prompt needed a new task, and
@@ -591,6 +593,15 @@ public static class SessionBriefing
     // away with the watch and the briefing's "unless your prompt line says" fallback applies again.
     const string WatchedHint =
         " Deskbar watches your pull request and nudges you when its base moves, it conflicts or its merge's runs finish: do not run your own watch loop, and stop one that runs.";
+
+    // DESKBAR WATCHES THE ISSUE (task 4c1efc97, IssueWatchPoll): appended to the prompt line of a task with an open GitHub
+    // issue on it, filed by its `gh issue create` or picked up with `task issue`. Deskbar asks gh about it every minute and
+    // wakes the session with the other side's new comments, so a session that ran a polling loop for its issue drops it.
+    // Nothing for a task without one, so other sessions read no extra words.
+    static string IssuesHint(TaskItem task) =>
+        task.Issues.Where(i => !i.Closed).Select(i => i.Link.Label).ToArray() is { Length: > 0 } open
+            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
+            : "";
 
     static string Same(string markdown) => markdown;
 

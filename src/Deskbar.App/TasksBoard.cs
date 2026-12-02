@@ -2202,6 +2202,7 @@ public sealed partial class TasksBoard : IDisposable
         NextRun = task.NextRun.Map(next => (DateTimeOffset?)next).GetValueOrDefault(),
         RepeatModel = task.Repeat.Map(r => r.Model).GetValueOrDefault(),
         PullRequests = task.PullRequests,
+        Issues = task.Issues,
         Cost = task.Cost.GetValueOrDefault(),
         DeployPullRequests = task.DeployPullRequests,
         DeployBuilt = DeployWait.Built(task).Map(built => (bool?)built).GetValueOrDefault(),
@@ -2591,6 +2592,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// "Pull requests" section, one link each.
     /// </summary>
     public IReadOnlyList<PullRequestLink> PullRequests { get; init; } = [];
+
+    /// <summary>
+    /// The GitHub issues Deskbar watches for the task (task 4c1efc97, TaskItem.Issues), oldest first: a chip each beside
+    /// the pull requests on its page, and the task window's "Issues" section.
+    /// </summary>
+    public IReadOnlyList<TaskIssue> Issues { get; init; } = [];
 
     /// <summary>
     /// What the task's Claude sessions spent on it (task b0fd7957, TaskItem.Cost): the task window's cost chip. Null until

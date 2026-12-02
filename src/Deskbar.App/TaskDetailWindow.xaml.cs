@@ -396,6 +396,8 @@ public partial class TaskDetailWindow : Window
             r.Delivery.Stage, r.Delivery.Note,
             // The pull requests section (task e7aa49b1): a new one redraws.
             string.Join('\u001e', r.PullRequests.Select(p => p.Key)),
+            // The issues section (task 4c1efc97): a new one, or one that closed, redraws.
+            string.Join('\u001e', r.Issues.Select(i => i.Link.Key + (i.Closed ? "!" : ""))),
             // The cost chip (task b0fd7957): a newly counted call redraws it.
             r.Cost is { } cost ? TaskCostText.Chip(cost) : "",
             // The deploy pull requests section (task 1565789d).
@@ -731,6 +733,15 @@ public partial class TaskDetailWindow : Window
         {
             side.Children.Add(Section("Pull requests"));
             row.PullRequests.ToList().ForEach(p => side.Children.Add(Rendered($"[{p.Label}]({p.Url})", 12.5)));
+            side.Children.Add(new Border { Height = 12 });
+        }
+
+        // THE TASK'S GITHUB ISSUES (task 4c1efc97): the ones Deskbar watches for it, drawn as the pull requests are, a
+        // closed one marked so (no longer watched).
+        if (row.Issues.Count > 0)
+        {
+            side.Children.Add(Section("Issues"));
+            row.Issues.ToList().ForEach(i => side.Children.Add(Rendered($"[{i.Link.Label}]({i.Link.Url})" + (i.Closed ? " (closed)" : ""), 12.5)));
             side.Children.Add(new Border { Height = 12 });
         }
 

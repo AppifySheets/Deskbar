@@ -565,7 +565,11 @@ Deskbar remembers the width and whether the panel was open. A search box (Ctrl+F
 tasks by every word you type, in titles, status lines, questions, descriptions and comments. Type a task's id, or a
 pull request's number (`523`, `#523`, `PR 523`, `Deskbar #523` or its link), and it finds that task in every
 section, closed ones included, along with the tasks the filters show whose text has it. A Claude session's `gh pr create` puts the new pull request on its task by itself, and the task
-window lists them under "Pull requests". Tasks with a live Claude session sit in their
+window lists them under "Pull requests". GitHub issues work the same way: a session's `gh issue create` puts the
+issue on its task, and `deskbar.cmd task issue <url> --session <id>` (or `task issue <task id> <url>`) adds one
+someone else filed. Deskbar then asks gh about each open issue once a minute, writes the other side's new comments
+onto the task and wakes its session, so neither end needs a polling loop; your own comments wake nothing. Each
+issue is a chip beside the pull requests on the task's page, and the task window lists them under "Issues". Tasks with a live Claude session sit in their
 own "Claude working" group right under "Waiting on you": the ones whose session is working right now first, then
 the idle ones, dimmer, under a dashed "idle" line. The "Claude | working | idle" switch next to the status chips
 shows only the tasks with a live Claude session, only the working ones or only the idle ones, and stays on across
