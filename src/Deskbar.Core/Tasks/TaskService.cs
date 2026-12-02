@@ -144,9 +144,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var step = TaskIssues.Step(issue, facts, me);
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
         if (!step.Tells) return;
+        if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));
         if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value));
-        SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step)));
+        // ReachesDone (review finding 1): a Done task still hears its issue, since the comment is remembered as seen now.
+        SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step)) { ReachesDone = true });
     }
 
     // A deploy pull request for the task (task 1565789d, `task pr <url> --deploy`); one it already lists saves nothing.

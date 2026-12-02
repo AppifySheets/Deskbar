@@ -446,6 +446,14 @@ public sealed record RunFacts(string Name, string Url, bool Finished, string Con
 public sealed record WatchNudge(Guid TaskId, string Text)
 {
     /// <summary>
+    /// It is delivered to a task its session marked Done as well (CommentWaker's StillDue), where the pull request watch's
+    /// news stops. The issue watch's news sets it (Deskbar task 4c1efc97, review finding 1): the other side asking for more
+    /// after the work was handed over is exactly what a Done task must still hear, and the comment is already remembered
+    /// as seen, so a dropped nudge would never come again.
+    /// </summary>
+    public bool ReachesDone { get; init; }
+
+    /// <summary>
     /// What the wake ledger records for the turn it starts (WakeLedger, Deskbar task ec5efb52). The watch's own news, a
     /// settled deploy question and a folded-in duplicate are all watch-nudge; the keeper's "carry on" after the usage limit
     /// rides this road too and says limit-resume, so the ledger can tell a burst of those apart.

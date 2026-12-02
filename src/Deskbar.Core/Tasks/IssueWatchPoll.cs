@@ -60,18 +60,27 @@ public sealed class IssueWatchPoll : IDisposable
         subscriptions.Add(lookCall);
     }
 
-    // The open issues of open tasks, as (task, issue) pairs, on the board as it stands now.
-    IReadOnlyList<(Guid TaskId, IssueLink Link)> Watched() =>
+    /// <summary>A closed issue is asked about on every this-many-th tick only (review finding 3).</summary>
+    public const int ClosedEvery = 5;
+
+    // The ticks so far, so a closed issue is asked about on every ClosedEvery-th one (the first tick included).
+    long ticks;
+
+    // The issues of open tasks, as (task, issue) pairs, on the board as it stands now: the open ones on every tick, the
+    // closed ones too when `withClosed` (review finding 3: an issue closed by a merge can be reopened, or commented on,
+    // by the other side, and that must still be heard; asking less often keeps gh's hourly limit for the open ones).
+    IReadOnlyList<(Guid TaskId, IssueLink Link)> Watched(bool withClosed) =>
         tasks.Board.Tasks.Where(t => t.IsOpen)
-            .SelectMany(t => t.Issues.Where(i => !i.Closed).Select(i => (t.Id, i.Link)))
+            .SelectMany(t => t.Issues.Where(i => withClosed || !i.Closed).Select(i => (t.Id, i.Link)))
             .ToArray();
 
     // One tick: the watch list is read HERE, on `scheduler`, so the board is never read from the thread pool the gh
     // calls run on; the list is then fixed for this tick, and a look lands against the board as it stands by then.
     void Look()
     {
+        var tick = ticks++;
         if (looking || !enabled()) return;
-        var watched = Watched();
+        var watched = Watched(tick % ClosedEvery == 0);
         if (watched.Count == 0) return;
         looking = true;
         lookCall.Disposable = Me()

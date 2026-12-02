@@ -110,14 +110,33 @@ public sealed class IssueWatchPollTests
         Assert.Equal(0, poll.Tasks.Board.Tasks.Single().Issues.Single().LastComment);
     }
 
+    // Review finding 1: an issue's news reaches a task its session already marked Done (the other side asks for more
+    // after the work was handed over), where the pull request watch's nudges stop.
     [Fact]
-    public void Closed_issues_closed_tasks_and_a_switched_off_watch_ask_nothing()
+    public void An_issue_nudge_reaches_a_done_task()
     {
-        using (var closedIssue = new Poll(closedIssue: true) { Answer = Said() })
-        {
-            closedIssue.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
-            Assert.Empty(closedIssue.Looks);
-        }
+        using var poll = new Poll { Answer = Said(Executor(9, "Which shop?")) };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.True(Assert.Single(poll.Nudges).ReachesDone);
+    }
+
+    // Review finding 3: a closed issue is still asked about, every fifth minute, so a reopen or a late comment is heard.
+    [Fact]
+    public void A_closed_issue_is_asked_every_fifth_minute()
+    {
+        // GitHub still says closed (an open answer would be a reopen, asked about every minute from then on).
+        using var poll = new Poll(closedIssue: true) { Answer = new IssueFacts(true, "completed", []) };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Single(poll.Looks);
+        poll.Clock.AdvanceBy(IssueWatchPoll.Every.Ticks * 4);
+        Assert.Single(poll.Looks);
+        poll.Clock.AdvanceBy(IssueWatchPoll.Every.Ticks);
+        Assert.Equal(2, poll.Looks.Count);
+    }
+
+    [Fact]
+    public void Closed_tasks_and_a_switched_off_watch_ask_nothing()
+    {
         using (var closedTask = new Poll(closedTask: true) { Answer = Said() })
         {
             closedTask.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);

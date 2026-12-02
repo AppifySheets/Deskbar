@@ -258,7 +258,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         IReadOnlyList<IssueDto>? Issues = null);
 
     // TaskItem.Issues as stored (see the field above).
-    sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed);
+    // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
+    sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed, DateTimeOffset? Since = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -407,7 +408,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side == IssueSide.Picked ? "picked" : "filed", i.LastComment, i.Closed ? true : null)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side == IssueSide.Picked ? "picked" : "filed", i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
                 : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
@@ -523,7 +524,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             // spellings of one issue are one (TaskIssues.In).
             Issues = (d.Issues ?? [])
                 .SelectMany(i => TaskIssues.In(i.Url).Take(1).Select(link => new TaskIssue(link,
-                    i.Side == "picked" ? IssueSide.Picked : IssueSide.Filed, i.LastComment, i.Closed == true)))
+                    i.Side == "picked" ? IssueSide.Picked : IssueSide.Filed, i.LastComment, i.Closed == true, i.Since)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
         };
@@ -663,7 +664,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 ? new IssueDto(url.GetString()!,
                     Part(entry, "side") is { ValueKind: JsonValueKind.String } side ? side.GetString()!.ToLowerInvariant() : "filed",
                     Part(entry, "lastComment") is { ValueKind: JsonValueKind.Number } last && last.TryGetInt64(out var n) ? n : null,
-                    Part(entry, "closed") is { ValueKind: JsonValueKind.True } ? true : null)
+                    Part(entry, "closed") is { ValueKind: JsonValueKind.True } ? true : null,
+                    Part(entry, "since") is { ValueKind: JsonValueKind.String } since && since.TryGetDateTimeOffset(out var at) ? at : null)
                 : null;
 
         static JsonElement? Part(JsonElement entry, string name) =>
@@ -681,6 +683,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 writer.WriteString("side", i.Side);
                 if (i.LastComment is { } last) writer.WriteNumber("lastComment", last);
                 if (i.Closed == true) writer.WriteBoolean("closed", true);
+                if (i.Since is { } since) writer.WriteString("since", since);
                 writer.WriteEndObject();
             });
             writer.WriteEndArray();
