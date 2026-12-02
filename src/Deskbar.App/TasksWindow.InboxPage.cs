@@ -296,7 +296,10 @@ public partial class TasksWindow
     // Part of the redraw signature: the page's stack and the task's PR links (which no other signature reads).
     string InboxPageSignature(TasksView view) =>
         inboxPage is not { } id ? ""
-        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key)) + PermissionSignature(id) + AnswersSignature(view, id)
+        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key))
+            // Its issue chips (task 4c1efc97): a new issue, or one that closed, redraws.
+            + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.Issues).Select(i => i.Link.Key + (i.Closed ? "!" : "")))
+            + PermissionSignature(id) + AnswersSignature(view, id)
             // A start in flight (task ef2b68c9): the page's play button goes until its session is found (ClaudeAction).
             + (AllRows(view).Any(r => r.Id == id && r.Starting) ? "|starting" : "")
             + TerminalSignature;
@@ -658,6 +661,17 @@ public partial class TasksWindow
             link.Margin = new Thickness(0, 0, 6, 4);
             second.Children.Add(link);
         });
+        // Its GitHub issues (task 4c1efc97), beside the pull requests and drawn the same way, so "repo#3" is one click from
+        // its thread. A closed one is greyed: Deskbar no longer watches it. The tooltip says which end this is.
+        row.Issues.ToList().ForEach(issue =>
+        {
+            var ink = issue.Closed ? InboxLook.Ink2 : InboxLook.Blue;
+            var link = InboxButton(Row(InboxMarks.Icon("issue", 13, ink), Text(issue.Link.Label, 12, ink)), issue.Link.Label,
+                () => Actions?.OpenLink?.Invoke(row.Id, new Uri(issue.Link.Url)), new Thickness(4, 1, 4, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+            link.ToolTip = IssueTip(issue);
+            link.Margin = new Thickness(0, 0, 6, 4);
+            second.Children.Add(link);
+        });
         if (pageInWindow) foreach (var extra in WindowStateRow(row)) second.Children.Add(extra);
 
         var top = new StackPanel();
@@ -905,6 +919,12 @@ public partial class TasksWindow
     {
         Actions?.OpenLink?.Invoke(task, new Uri(pr.Url));
     }
+
+    // An issue chip's tooltip (task 4c1efc97): its link, then which end this task is and whether Deskbar still watches it.
+    internal static string IssueTip(TaskIssue issue) =>
+        $"{issue.Link.Url}\n"
+        + (issue.Side == IssueSide.Filed ? "Filed from this task" : "Picked up by this task")
+        + (issue.Closed ? ", closed" : ", watched for the other side's comments");
 
     FrameworkElement PageBody(TaskRowView row, InboxMark mark)
     {

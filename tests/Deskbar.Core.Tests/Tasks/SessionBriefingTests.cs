@@ -326,6 +326,22 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain(Dashes, d => text.Contains(d));
     }
 
+    // Task 4c1efc97: a task with an open GitHub issue hears on its prompt line that Deskbar watches it, so the session
+    // polls nothing itself; a closed issue, or none, says nothing.
+    [Fact]
+    public void PromptSaysTheIssueIsWatched()
+    {
+        var link = new IssueLink("octo-org", "briefs", 3);
+        var task = Task("Shop task");
+        var open = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+        var closed = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, true)] }, Maybe<TaskItem>.None);
+
+        Assert.Single(open.Trim().Split('\n'));
+        Assert.Contains("Deskbar watches briefs#3", open);
+        Assert.Contains("do not poll it yourself", open);
+        Assert.DoesNotContain("Deskbar watches", closed);
+    }
+
     // Deskbar task c8e6967d (spec 2026-11-27-repo-watcher-design.md): the prompt line says Deskbar watches the pull request,
     // so the session drops its own loop; when the watch lapses (gh down) the line stays silent and the briefing's fallback applies.
     [Fact]
