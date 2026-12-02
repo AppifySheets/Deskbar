@@ -22,7 +22,8 @@ namespace Deskbar.App;
 //        * listed, idle, in the background, with NO live waiter and nothing in its inbox (task 81f679fe: Claude Code's
 //          self-update restarts its sessions, which retires their waiters): `claude stop`, then the plain resume above.
 //          The stop runs inside the round, while it counts as starting, so a comment arriving meanwhile waits for it
-//          (EndRoundFor) instead of resuming beside it;
+//          (EndRoundFor) instead of resuming beside it. Not while a Deskbar window is open on it (the stop would close
+//          it), and not when a wake of its own came while the list was read;
 //        * listed any other way (busy, a window's session, or a message waiting): not this round; traced once.
 //   3. THE REPLY (KeepWarmReplied, from the desk when the round's Stop hook comes): the reply's call is read from the
 //      transcript off the UI thread, ONE trace line says what it read and wrote (a miss shows at once: it read less than
@@ -238,10 +239,22 @@ public sealed partial class ClaudeSessions
                 checkedAgain =>
                 {
                     keepWarmStarting = false;
-                    var road = checkedAgain.Verdict.Bind(_ => KeepWarm.RoadOf(
-                        checkedAgain.Fresh.Value.TryFirst(agent => agent.SessionId == session.Id),
-                        () => inbox is { } box && !box.Lapsed(session.Id) && !EndedOnApiError(session),
-                        () => !(inbox?.Waiting(session.Id) ?? false)));
+                    // A WAKE THAT CAME WHILE THE LIST WAS READ (review of task 81f679fe): StartDueRound checked these when it
+                    // picked the round, but EndRoundFor only knows a round once Begin has run, so a click on Open Claude or a
+                    // comment in the seconds since went ahead unguarded. The session's next call is then a real one anyway,
+                    // and a Restart's stop would kill the turn the comment started.
+                    var road = checkedAgain.Verdict
+                        .Ensure(_ => !Waking(session.Id) && !AnsweredWithinGrace(session.Id) && !TakingMessage(session.Id),
+                            "a wake of its own came while the round was prepared")
+                        .Bind(_ => KeepWarm.RoadOf(
+                            checkedAgain.Fresh.Value.TryFirst(agent => agent.SessionId == session.Id),
+                            () => inbox is { } box && !box.Lapsed(session.Id) && !EndedOnApiError(session),
+                            () => !(inbox?.Waiting(session.Id) ?? false)))
+                        // A RESTART NEVER STOPS A SESSION WITH A WINDOW ON IT (review of task 81f679fe): `claude stop` closes a
+                        // Deskbar window attached to it (Open Claude's `claude attach`), and nothing would reopen it. The
+                        // reserve stop and the machine-busy pause skip such a session for the same reason (WindowOpenOn).
+                        .Ensure(chosen => chosen != KeepWarmRoad.Restart || !WindowOpenOn(plan.Candidate.TaskId),
+                            "it has no live waiter, and a window is open on it, which a stop would close");
                     if (road.IsFailure)
                     {
                         keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
