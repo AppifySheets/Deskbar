@@ -109,23 +109,27 @@ Product is empty can still be picked up, and Start then offers Deskbar's usual f
 
 ### Business user: from an idea to an issue
 
-1. They add a task in Deskbar as today and start their Claude on it, in a folder with no source code (the workspace's
-   folder, or a scratch folder Deskbar offers).
-2. The session briefing for a task that is not yet linked offers a skill, "shape a task for the team". It asks the
+1. They add a task in Deskbar as today and start their Claude on it in their clone of the shared briefs repository
+   (below), which holds no source code. Their workspace's folder is set to that clone once, at setup.
+2. The briefs repository's CLAUDE.md has their Claude shape the task for the team. It asks the
    person for: what happens now, what should happen, who is affected, a real example, and how we will know it is
    done. It writes the result into the task's description (`deskbar task describe`, which exists already) and names
-   the Product, choosing from the field's values, which the briefing lists (a new `task product` session verb
+   the Product, choosing from the repository's index (a new `task product` session verb
    stores the choice on the task until it is sent).
 3. The person clicks "Send to the team" on the task (task menu and task page). Deskbar shows the title, description
-   and Product (changeable there) for a last check, then creates the issue with the reporter's token, links the task to it, and puts a
-   link to the issue in the task's thread. The task moves to a "With the team" group on the bar and in the panel, so
+   and Product (changeable there) for a last check, then creates the issue with the reporter's token, links the task
+   to it, and puts a link to the issue in the task's thread. The task moves to a "With the team" group on the bar and in the panel, so
    it is not mistaken for the person's own work.
 4. Their session is not needed after this and can be closed. The questions that come later are for the person, not
    their Claude.
 
-A product brief per Product value (a YouTrack knowledge base article, linked in Manage) is included in the shaping
-skill's context so the business user's Claude uses the product's own words. Optional; the builder reads it
-through the API if set.
+The shared briefs repository (Petre, 2026-12-02: "shared gh repo with description of all the projects it can work
+with") is a private GitHub repository with one business-level brief per product, an index whose entries are the
+Product field's values, and a CLAUDE.md that tells the business user's Claude how to write a task for the team. It is
+written by its own task, [Deskbar task 911947c4](https://deskbar.app/task#911947c4-8daf-425d-af22-10e58ee2e054), and
+each brief is also posted to the shared YouTrack project as a knowledge base article; the repository is the source.
+Deskbar needs nothing from it beyond the workspace folder; the shaping skill lives in the repository's CLAUDE.md
+rather than in Deskbar, so the team can change how tasks are written without a Deskbar release.
 
 ### Executor: picking up
 
