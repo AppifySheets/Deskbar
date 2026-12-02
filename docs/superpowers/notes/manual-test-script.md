@@ -2287,6 +2287,7 @@ KW4. A second round comes about 50 minutes after the first, and its trace line s
 KW5. Answer the question (a comment, an answer button, or merge the pull request it asked about): the session leaves `keep-warm status` within a minute and gets no more rounds. Done or Close the task: the same.
 KW6. `deskbar.cmd keep-warm off`: no round goes and status lists nothing; `keep-warm on` brings them back at the next scan.
 KW7. A trace line ending "a MISS: left cold until its next real turn" means the round wrote most of its context (a model change, or the cache rules changed); that session gets no more rounds until it takes a real turn.
+KW8. A session left without a waiter (task 81f679fe): after Claude Code updates itself overnight and restarts its background sessions, or after `claude stop` and a bare `claude --bg --resume <id>` of an asking task's session, its next round's trace line says "sent by a stop and a resume, it had no live waiter" instead of "not sent: it runs without a live waiter", then "read R, wrote W" with R close to P. The session leaves `claude agents` after the reply, and the next round goes "by a resume".
 
 ## Compact and Clear on sessions and on the manager
 
