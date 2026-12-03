@@ -427,34 +427,57 @@ public static class ClaudeStart
     // The message goes inside a single-quoted PowerShell string, which ends at a quote: an ASCII quote in it is doubled,
     // PowerShell's own escape inside single quotes. PowerShell also ends such a string at the typographic quotes
     // (U+2018 to U+201B), which are not escaped here, so this takes TerminalJoin's fixed text and never free text.
-    public static string InstallScriptFor(string? firstMessage) => string.Join("\n",
-        "$ErrorActionPreference = 'Stop'",
-        $"Write-Host 'Deskbar is installing Claude Code with its official installer, {InstallerUrl}' -ForegroundColor Cyan",
-        "$installer = Join-Path $env:TEMP 'deskbar-claude-install.ps1'",
-        "try {",
-        $"  Invoke-RestMethod -Uri '{InstallerUrl}' -OutFile $installer",
-        "  & $installer",
-        "} catch {",
-        "  Write-Host $_ -ForegroundColor Red",
-        "} finally {",
-        "  Remove-Item $installer -ErrorAction SilentlyContinue",
-        "}",
-        @"$claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'",
-        "if (Test-Path $claude) {",
-        string.IsNullOrWhiteSpace(firstMessage)
-            ? "  Write-Host 'Claude Code is installed. Sign in and trust this folder below, then go back to the task in Deskbar and choose Start Claude on this again.' -ForegroundColor Green"
-            : "  Write-Host 'Claude Code is installed. Sign in and trust this folder below, and Claude then starts on your Deskbar task in this window.' -ForegroundColor Green",
-        string.IsNullOrWhiteSpace(firstMessage) ? "  & $claude" : $"  & $claude '{firstMessage.Replace("'", "''")}'",
-        "} else {",
-        "  Write-Host 'Claude Code was not installed. What the installer said is above.' -ForegroundColor Red",
-        "}");
+    public static string InstallScriptFor(string? firstMessage) => ToolSetup.Script([SetupTool.ClaudeCode], null, firstMessage);
 
     /// <summary>A script as PowerShell's -EncodedCommand takes it: base64 of its UTF-16LE bytes.</summary>
     public static string Encoded(string script) => Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
 
     // Windows PowerShell's arguments for the install, the same in a Windows Terminal window and in a console.
-    static IReadOnlyList<string> InstallArguments(string? firstMessage) =>
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-EncodedCommand", Encoded(InstallScriptFor(firstMessage))];
+    static IReadOnlyList<string> InstallArguments(string? firstMessage) => ScriptArguments(InstallScriptFor(firstMessage));
+
+    static IReadOnlyList<string> ScriptArguments(string script) =>
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-EncodedCommand", Encoded(script)];
+
+    /// <summary>
+    /// The setup window (Deskbar task eb28fb28, ToolSetup): <see cref="InstallWindow"/>'s shape running
+    /// <see cref="ToolSetup.Script"/>, which installs every tool in <paramref name="missing"/> for the Windows account and
+    /// then runs claude as that script says. The install window is this with Claude Code alone missing.
+    /// </summary>
+    public static ProgramLaunch SetupWindow(string folder, IReadOnlyList<SetupTool> missing, string? claude = null, string? firstMessage = null) =>
+        new("wt.exe", ["-w", "new", "-d", Bare(folder), InstallShell, .. ScriptArguments(Short(ToolSetup.Script(missing, claude, firstMessage)))], Bare(folder));
+
+    /// <summary>The setup window for a machine without Windows Terminal, as <see cref="InstallConsole"/> is the install's.</summary>
+    public static ConsoleLaunch SetupConsole(string folder, IReadOnlyList<SetupTool> missing, string? claude = null, string? firstMessage = null) =>
+        new(InstallShell, ScriptArguments(Short(ToolSetup.Script(missing, claude, firstMessage))), Bare(folder), Maybe<string>.None);
+
+    // THE SETUP'S COMMAND LINE MUST FIT CMD (review of task eb28fb28). The Store copy starts every window through
+    // `cmd /c start`, and cmd refuses a command line over 8191 characters. -EncodedCommand is base64 of UTF-16, about 2.7
+    // characters per character of script: the script for all three tools measured 4347 characters, 11592 encoded. So a
+    // script whose encoding passes PlainLimit goes gzipped instead, inside a short bootstrap that inflates it and runs it
+    // with Invoke-Expression; gzip takes the repetitive PowerShell to about a third. The `iex` is safe here, unlike for
+    // Claude Code's installer (see InstallScript): the script itself never calls exit, and the installer it fetches runs
+    // from a file with `&`, where an exit ends that file only. A script under the limit (Claude Code alone, the install
+    // window of task 3641561d) goes as it always did.
+    const int PlainLimit = 6000;
+
+    static string Short(string script) =>
+        Encoded(script).Length <= PlainLimit
+            ? script
+            : "iex ([IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('"
+              + Gzipped(script)
+              + "')), [IO.Compression.CompressionMode]::Decompress), [Text.Encoding]::UTF8).ReadToEnd())";
+
+    /// <summary>The script's UTF-8 bytes, gzipped at the smallest size, as base64 (what <see cref="Short"/> embeds).</summary>
+    public static string Gzipped(string script)
+    {
+        using var buffer = new System.IO.MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionLevel.SmallestSize))
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(script);
+            gzip.Write(bytes, 0, bytes.Length);
+        }
+        return Convert.ToBase64String(buffer.ToArray());
+    }
 
     /// <summary>The program the install runs in, by the name its window's process has (PowerShell's console is its own).</summary>
     public const string InstallShell = "powershell.exe";

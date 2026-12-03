@@ -2687,6 +2687,8 @@ public partial class App : Application
                 // Task 3641561d: a start that found no claude.exe offers to install Claude Code in a terminal.
                 OfferInstall = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 ClaudeInstalled = () => Deskbar.Windows.Claude.ClaudeLocator.Find().HasValue,
+                // Task eb28fb28: Git and GitHub CLI are looked for too, so a clicked start can offer the setup window.
+                MissingTools = Deskbar.Windows.Claude.ToolLocator.Missing,
                 Tell = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
                 // The add boxes' Enter and play button (task 7b17a573): the task's own window, opened at once on the
                 // desktop in front without the keyboard (Deskbar task 2d3ccb8d; it replaced the "Claude started" card), or
@@ -2719,9 +2721,10 @@ public partial class App : Application
                 HasWindowsTerminal = Deskbar.Windows.Claude.ClaudeLocator.HasWindowsTerminal,
                 OpenConsole = console => Deskbar.Windows.Processes.DetachedLauncher.StartConsole(
                     Deskbar.Core.Tasks.ClaudeStart.CommandLine(console), console.WorkingDirectory, console.Title.GetValueOrDefault(),
+                    // A Git or gh put on the user's PATH while Deskbar runs reaches the console too (task eb28fb28).
                     console.Title.HasValue
-                        ? new Dictionary<string, string> { [Deskbar.Core.Tasks.ClaudeStart.KeepTitleVariable] = "1" }
-                        : new Dictionary<string, string>()),
+                        ? new Dictionary<string, string> { [Deskbar.Core.Tasks.ClaudeStart.KeepTitleVariable] = "1", ["PATH"] = Deskbar.Windows.Claude.ToolLocator.FreshPath() }
+                        : new Dictionary<string, string> { ["PATH"] = Deskbar.Windows.Claude.ToolLocator.FreshPath() }),
             },
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null);
@@ -3960,7 +3963,11 @@ public partial class App : Application
             GetPro, OpenStoreForPro, ReportProblem, RefreshEntitlementAsync,
             () => Deskbar.Windows.Store.StorePrice.ProPriceAsync(barHandle)),
             // Ruling 20: why Claude Code's list of sessions cannot be read, under the resume box.
-            claudeListProblem: claudeSessions?.ListProblem);
+            claudeListProblem: claudeSessions?.ListProblem,
+            // Task eb28fb28: the tools Deskbar's sessions need, found or missing, and the button that installs the missing.
+            tools: new ManageWindow.ToolActions(
+                Deskbar.Windows.Claude.ToolLocator.Missing,
+                () => claudeActions?.InstallTools() ?? Result.Failure("Claude sessions are not ready yet. Try again in a moment.")));
         manageWindow.Closed += (_, _) => manageWindow = null;
         manageWindow.Show();
     }

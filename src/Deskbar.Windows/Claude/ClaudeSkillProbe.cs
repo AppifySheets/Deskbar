@@ -49,6 +49,8 @@ public static class ClaudeSkillProbe
         };
         ClaudeSkills.ProbeArguments.ToList().ForEach(info.ArgumentList.Add);
         ClaudeCli.StrippedVariables.ToList().ForEach(name => info.Environment.Remove(name));
+        // As ClaudeCli does (task eb28fb28): a Git installed while Deskbar runs is on the PATH claude gets.
+        info.Environment["PATH"] = ToolLocator.FreshPath();
         info.Environment["ANTHROPIC_BASE_URL"] = ClaudeSkills.NoModel;
 
         try

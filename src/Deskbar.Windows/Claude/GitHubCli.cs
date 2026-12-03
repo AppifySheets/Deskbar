@@ -102,15 +102,14 @@ public static class GitHubCli
 
     /// <summary>
     /// The full path of gh.exe: on Deskbar's own PATH, then the user's and the machine's as the registry holds them now,
-    /// then the folder GitHub's installer (and winget) puts it in. None when it is in none of them.
+    /// then the folder GitHub's installer (and winget) puts it in, then the per-user folder Deskbar's own setup unpacks it
+    /// into (ToolSetup, task eb28fb28), which a Deskbar started before that setup may not see on its PATH yet. None when
+    /// it is in none of them.
     /// </summary>
     public static Maybe<string> Find() =>
-        new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine }
-            .SelectMany(target => (Environment.GetEnvironmentVariable("PATH", target) ?? "")
-                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Select(folder => folder.Trim('"'))
-            .Where(folder => folder.Length > 0)
+        ToolLocator.SearchFolders()
             .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI"))
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ToolSetup.GitHubCliFolder, "bin"))
             .Select(folder => Path.Combine(folder, "gh.exe"))
             .TryFirst(File.Exists);
 }

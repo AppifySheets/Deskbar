@@ -69,6 +69,9 @@ public sealed class ClaudeCli(string? executable = null) : IClaudeCli
         arguments.ToList().ForEach(info.ArgumentList.Add);
         if (workingDirectory is not null) info.WorkingDirectory = workingDirectory;
         StrippedVariables.ToList().ForEach(name => info.Environment.Remove(name));
+        // Git or gh put on the user's PATH while Deskbar runs (the setup window, task eb28fb28) reaches the child at once
+        // (ToolLocator.FreshPath): Claude Code finds its shell through Git on the PATH.
+        info.Environment["PATH"] = ToolLocator.FreshPath();
 
         try
         {

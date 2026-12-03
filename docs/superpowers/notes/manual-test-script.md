@@ -2478,3 +2478,15 @@ OI1. In a terminal window (not VS Code), go to a repo and run `claude`. Have tha
 OI2. Double-click the task's line: Deskbar goes to the task's workspace and brings that terminal window to the front. No new window opens.
 OI3. Use Open Claude from the line's menu: the same terminal comes forward.
 OI4. On a machine without Windows Terminal (Windows Server 2022), do OI1 to OI3 in the console window Deskbar opens when a start needs the folder trusted: the same console comes forward.
+
+## Deskbar installs the tools its sessions need, per user
+
+(Deskbar task eb28fb28.) Installs real programs and edits the user PATH, so run it in Windows Sandbox or a fresh VM signed in as a standard (non-administrator) user, with Deskbar's Claude sessions box ticked. TI1 to TI4 need a machine without Git and GitHub CLI; TI5 one with Claude Code but neither of the others.
+
+TI1. Open Manage. Under "Claude Code sessions keep their tasks in the task list" it lists Git, GitHub CLI and Claude Code, each "missing" or "found", and shows "Install what is missing".
+TI2. Click it. A terminal opens in your home folder. It installs Git (no UAC prompt), then GitHub CLI, then asks you to sign in to GitHub, then installs Claude Code and starts claude so you can sign in. Nothing is red.
+TI3. Back in Manage (it re-reads when it comes to the front), all three say "found" and the button is gone. %LOCALAPPDATA%\Programs holds Git and GitHub CLI; `reg query HKCU\Environment /v Path` shows both `...\Programs\Git\cmd` and `...\Programs\GitHub CLI\bin`, and any `%USERPROFILE%` entries that were there are still unexpanded.
+TI4. A new terminal started from the Start menu finds `git` and `gh`. Without restarting Deskbar, Start Claude on a task: the session starts and can run git.
+TI5. On the machine with only Claude Code, Start Claude on a task. Before anything starts, a box names Git and GitHub CLI and what each is for. Answer Yes: a terminal opens in the chosen folder, installs both, asks for the GitHub sign-in, then Claude starts on the task there. No other session starts.
+TI6. Repeat TI5 answering No: the session starts in the background as usual. Start Claude on another task: nothing is asked. Restart Deskbar and start again: the box is back.
+TI7. With everything installed, no start asks anything and Manage shows no button.
