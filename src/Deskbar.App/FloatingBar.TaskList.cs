@@ -2481,13 +2481,37 @@ public partial class FloatingBar
                 // the keyboard goes back, but only while the bar itself still has it: "Choose a folder…" or a refusal's
                 // message box in front keeps it.
                 if (StartClaudeInBackground is not null)
-                    pick.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
-                    {
-                        if (ForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(this).Handle) GiveTaskKeyboardBack();
-                    }, DispatcherPriority.Background);
+                    pick.Closed += (_, _) => Dispatcher.BeginInvoke(() => HandBackAfterPick(PickBoxWaits), DispatcherPriority.Background);
             }
             else GiveTaskKeyboardBack();
         }, DispatcherPriority.Input);
+    }
+
+    // The keyboard goes back once the pick is over, BOXES INCLUDED (Deskbar task 27fd078f). The usage reserve's question
+    // now comes after the folder is picked (ClaudeTaskActions.Offer: a pick list opened the moment a box closed showed
+    // nothing). A pick list's item clicks once its menu has closed, so that box, like "Choose a folder…"'s picker, is open
+    // when this first runs, inside its modal loop. A check made only then found the box in front and gave up, and when
+    // the box closed the bar was in front again with the keyboard still in its idle box. So while a dialog of Deskbar's
+    // own (#32770: a message box, Windows' folder picker) is in front this looks again a little later, and hands back
+    // once the bar is in front once more. Any other window in front means Petre went elsewhere: nothing is taken from it.
+    void HandBackAfterPick(int waitsLeft)
+    {
+        var front = ForegroundWindow();
+        if (front == new System.Windows.Interop.WindowInteropHelper(this).Handle) GiveTaskKeyboardBack();
+        else if (waitsLeft > 0 && IsOwnWindow(front) && WindowClassOf(front) == "#32770")
+            DispatcherUndoTimer(PickBoxWait, () => HandBackAfterPick(waitsLeft - 1));
+    }
+
+    // How often, and for how long (600 x 200 ms: two minutes), a box opened by the pick is waited on before the hand-back
+    // gives up; a box left open longer than that, the keyboard stays where it is.
+    static readonly TimeSpan PickBoxWait = TimeSpan.FromMilliseconds(200);
+    const int PickBoxWaits = 600;
+
+    static string WindowClassOf(nint hwnd)
+    {
+        var buffer = new char[64];
+        var length = hwnd == 0 ? 0 : Windows.Monitoring.NativeMethods.GetClassNameW(hwnd, buffer, buffer.Length);
+        return new string(buffer, 0, Math.Max(0, length));
     }
 
     // For the tests: the add row's Start Claude button.
