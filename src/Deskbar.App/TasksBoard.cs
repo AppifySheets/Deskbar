@@ -233,15 +233,16 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     internal Action<nint, Maybe<Guid>>? ShowTaskWindowHere { get; init; }
 
-    /// <summary>
-    /// Takes Petre to the task's workspace before a NEW task window is first shown, on an activating open only (Deskbar
-    /// task 6fd73502): the window then appears on that workspace, as any window does on the desktop in front, instead of
-    /// showing here and being moved. A window the shell has just been asked to show is on no desktop for a moment and
-    /// cannot be moved yet (TasksBoard.Arrival.cs has the trace), and a foreground window moved away drags Windows after
-    /// it. The App switches through the manager, landing in this window's handle (WorkspaceManager.SwitchInto). Nothing
-    /// for a task on no workspace or on the one in front. None (the tests): nothing happens.
-    /// </summary>
-    internal Action<nint, Maybe<Guid>>? GoToTaskWorkspace { get; init; }
+    // NO SWITCH BEFORE A NEW WINDOW'S FIRST SHOW (Deskbar task 610dfa99, "opening a task does open it in a separate
+    // window but doesn't always follow it"). There used to be a seam here, GoToTaskWorkspace, that switched to the task's
+    // workspace after the new window's handle was made and before its first show, so the window would appear there. The
+    // trace says it never did: in all 36 such opens in Petre's trace log (read 2026-12-03) the window still came up on
+    // the desktop he had clicked from and had to be moved. The likely reason is that the shell gives a window its desktop
+    // when the handle is made, which was before the switch; that is read from the trace, not probed. Worse, the switch had armed the arrival to activate that window
+    // (WorkspaceManager.SwitchInto), and activating it while it was still on the old desktop sent Windows straight back
+    // there: 25 of the 36 ended on the old desktop with the window gone to its workspace. A new window now opens on the
+    // desktop in front like any other, and BringTaskWindowForward waits for the shell to place it, moves it, and only
+    // then switches with it, the path a window already open has always taken.
 
     /// <summary>
     /// Puts a task window reopened at start back on the workspace it was left on (Deskbar task de17bc89, RestoreWindows):
@@ -951,16 +952,15 @@ public sealed partial class TasksBoard : IDisposable
             // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage).
             shown.Activated += (_, _) => lastTaskWindow = id;
             shown.Present(DetailOf(task.Value));
-            // A click goes to the task's workspace first, so the new window shows there (GoToTaskWorkspace, task 6fd73502),
-            // with the window's handle made inside Open, once its saved place is set. A quiet open never switches; its
-            // window is moved there once the shell has placed it (ShowTaskWindowHere).
-            // Listed BEFORE it opens (review of task 6fd73502): the switch in beforeShow is a COM call, which pumps messages
-            // on this thread, and a second open of the same task arriving in that pump (a double click, `task open`) must
-            // find this window rather than make another. The cascade counts the windows open before this one.
+            // The new window opens on the desktop in front, click or quiet open alike, and is moved to the task's workspace
+            // once the shell has placed it (BringTaskWindowForward or ShowTaskWindowHere below); a click then switches
+            // there with it. No switch before the first show: see NO SWITCH BEFORE A NEW WINDOW'S FIRST SHOW above.
+            // Listed BEFORE it opens (review of task 6fd73502): showing a window can pump messages on this thread, and a
+            // second open of the same task arriving in that pump (a double click, `task open`) must find this window
+            // rather than make another. The cascade counts the windows open before this one.
             var cascade = restore is null ? taskWindows.Count : 0;
             taskWindows[id] = shown;
             shown.Open(restore?.Place ?? manager.State.TaskWindow, cascade: cascade, activate: activate,
-                beforeShow: activate && GoToTaskWorkspace is { } go ? hwnd => go(hwnd, home) : null,
                 minimized: restore?.Minimized ?? false);
             RememberOpenWindows();
             // And once more when the App has put it on its workspace (see RememberAfterPlacing).

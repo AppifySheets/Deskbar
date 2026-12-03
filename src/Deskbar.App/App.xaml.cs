@@ -1262,8 +1262,11 @@ public partial class App : Application
     // TasksBoard.Arrival.cs: "Window is not on any desktop", then "Element not found" for a pin), and a move asked in that
     // moment fails. So a window the shell has not placed yet is asked again, TaskWindowPlaceRetry apart, up to
     // TaskWindowPlaceTries times, and only then moved, switched to, raised and activated. A newer open of the same window
-    // replaces a wait in flight. A click on a task whose window is new has already switched before the first show
-    // (GoToTaskWorkspaceBeforeShow), so its window appears on the right desktop and the wait ends with no move at all.
+    // replaces a wait in flight. A click on a task whose window is new takes this same path: the window opens on the
+    // desktop in front, is moved once placed, and the switch goes with it. (Switching before its first show was tried and
+    // never placed it: the window still came up on the old desktop, most likely because the handle was made there before
+    // the switch. Worse, the arrival then activated it on the old desktop and Windows went back there. Deskbar task 610dfa99, TasksBoard's NO SWITCH BEFORE A NEW
+    // WINDOW'S FIRST SHOW has the numbers.)
     //
     // A move that fails is traced and the window is left where it is, not activated: activating it on another desktop
     // would switch there. A switch that fails is traced and the activation still goes ahead, since activating the window
@@ -1396,20 +1399,6 @@ public partial class App : Application
         workspace.HasValue && manager is { } owner
             ? owner.DesktopOfWorkspace(workspace.Value)
             : Result.Failure<Guid>("the task is on no workspace");
-
-    // TasksBoard.GoToTaskWorkspace (Deskbar task 6fd73502): a click on a task whose window is not open yet switches to the
-    // task's workspace BEFORE the window is first shown, so it appears there, as any new window does on the desktop in
-    // front, and nothing has to move a window the shell has not placed yet. Landing in this window's handle
-    // (WorkspaceManager.SwitchInto), so the arrival activates it rather than the workspace's last-used window. Nothing
-    // when the task is on no workspace, its desktop is gone, or it is the one in front.
-    void GoToTaskWorkspaceBeforeShow(nint hwnd, Maybe<Guid> workspace)
-    {
-        if (desktops is not { } service || manager is not { } switcher) return;
-        var home = HomeDesktopOf(workspace);
-        if (home.IsFailure || !service.CurrentDesktop().Map(front => front != home.Value).GetValueOrDefault(false)) return;
-        var switched = switcher.SwitchInto(new WindowHandle(hwnd), workspace.Value);
-        ClickTrace.Write($"task window 0x{hwnd:X}: switched to its task's workspace before its first show: {(switched.IsSuccess ? "ok" : switched.Error)}");
-    }
 
     // How long after a quiet task window opens it is raised again, past the add box's keyboard hand-back (see above).
     static readonly TimeSpan TaskWindowRaiseAgain = TimeSpan.FromMilliseconds(400);
@@ -3615,9 +3604,6 @@ public partial class App : Application
                 PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
                 // The workspace a task window sits on, saved with it so a start puts it back there (task de17bc89).
                 WorkspaceOfWindow = hwnd => manager is { } m ? m.WorkspaceOf(new WindowHandle(hwnd)).Map(w => w.Id) : Maybe<Guid>.None,
-                // A click on a task whose window is new goes to the task's workspace before the window first shows, so it
-                // appears there (Deskbar task 6fd73502).
-                GoToTaskWorkspace = GoToTaskWorkspaceBeforeShow,
                 // A task window tiles like any app's window (task 4c746a42); on a workspace the tiler acts on, its place
                 // is the grid's and is not saved as the place task windows open at. Asked of the workspace, not of the
                 // board: a minimized or maximized tile is off the board while its normal rectangle is still the tile's,
