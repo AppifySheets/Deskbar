@@ -229,8 +229,9 @@ internal sealed class ChatStreamPanel : StackPanel
 
     // Two neighbouring entries are one run: both the session's messages, of one role (and, for another session's
     // messages, from the same session), on the same day.
+    // A closing reply after a question (AfterAsk) joins nothing: folded it is a dim event line, which is never signed.
     static bool Joins(StreamEntry entry, StreamEntry next) =>
-        entry.Item is ChatMessage a && next.Item is ChatMessage b && a.Role == b.Role && a.From == b.From
+        entry.Item is ChatMessage { AfterAsk: false } a && next.Item is ChatMessage { AfterAsk: false } b && a.Role == b.Role && a.From == b.From
         && entry.At.ToLocalTime().Date == next.At.ToLocalTime().Date;
 
     // Whether the drawn item and the new one say the same: a run by its steps (the list is a new object every snapshot), the
@@ -349,7 +350,47 @@ internal sealed class ChatStreamPanel : StackPanel
     // The owner's message on the right, Claude's on the left, as the comments are (ChatThread.Message), with the same
     // markdown and the same snug width, and every message in full: only one past about forty lines is cut, with "Show all"\n    // (FullBubble). "Show all" opens in place, by this
     // stream's own state, and does not redraw the page the way a comment's does.
-    UIElement MessageOf(ChatMessage message)
+    UIElement MessageOf(ChatMessage message) =>
+        message.AfterAsk && !deps.State.OpenMessages.Contains(AfterAskKey(message)) ? FoldedReplyOf(message) : BubbleOf(message);
+
+    /// <summary>The Tag of a folded closing reply's line, for the tests.</summary>
+    internal const string FoldedReplyTag = "chat-folded-reply";
+
+    // The stream state's key for a folded reply the owner opened with Show. Apart from the message's own Id, which
+    // OpenMessages already holds for a bubble opened past the forty-line guard.
+    static string AfterAskKey(ChatMessage message) => "after-ask:" + message.Id;
+
+    // THE CLOSING REPLY AFTER A QUESTION, FOLDED (ClaudeChatStream.MarkAfterAsk, task 17facd3c): one dim centred line like
+    // Deskbar's own events, "Claude's reply after the question above", with Show. Show opens it for good (the stream state
+    // remembers it across redraws) and swaps the line for the full bubble in place, as Refresh swaps a message whose text grew.
+    UIElement FoldedReplyOf(ChatMessage message)
+    {
+        var at = message.At.HasValue ? message.At.Value.ToLocalTime() : (DateTimeOffset?)null;
+        const string words = "Claude's reply after the question above";
+        var view = new TaskCommentView(Guid.Empty, "Claude", true, at?.ToString("HH:mm") ?? "", words) { Who = CommentAuthor.Claude, Time = at?.ToString("HH:mm") ?? "" };
+        var line = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        line.Children.Add(new TextBlock
+        {
+            Text = at is null ? words : $"{words} · {view.Time}", FontSize = InboxLook.ChatSmall, Foreground = InboxLook.Ink3,
+            TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
+        });
+        var show = deps.Button(new TextBlock { Text = "Show", FontSize = InboxLook.ChatSmall, Foreground = InboxLook.Ink2 }, "Show Claude's reply", () =>
+        {
+            deps.State.OpenMessages.Add(AfterAskKey(message));
+            if (slots.TryGetValue(message.Id, out var slot) && slot.Item is ChatMessage drawn) Refresh(slot, drawn, slot.Running, slot.Turn);
+        });
+        show.Margin = new Thickness(6, 0, 0, 0);
+        show.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(show);
+        line.ToolTip = "The session ended its turn with a reply after asking you on the board. It mostly says the question again, "
+            + "so it is folded. Show opens it.";
+        var element = ChatThread.Event(view, line, timeInBody: true, []);
+        element.Tag = FoldedReplyTag;
+        return element;
+    }
+
+    // A message drawn in full, as a bubble.
+    UIElement BubbleOf(ChatMessage message)
     {
         var mine = message.Role == ChatRole.User;
         var at = message.At.HasValue ? message.At.Value.ToLocalTime() : (DateTimeOffset?)null;
