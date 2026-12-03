@@ -696,14 +696,21 @@ throwaway folder Claude Code trusts, and tracing on for the `claude actions:` an
     double-click on a task whose latest session is expired only switches workspace. Put the file back.
 97. Double-click a task whose session is a VS Code session you are sitting in: you go to its workspace and that VS Code
     window comes forward; no terminal opens. Double-click a plain note: only the workspace switch.
-98. Start Claude on a note in a folder Claude Code has never trusted: the thread gets Claude's "Workspace not trusted"
-    message, and a box asks "Open a terminal there so you can trust it?". Yes opens a plain Windows Terminal window
-    running `claude` in that folder; accept the trust prompt there, then "Start Claude on this" again works. With
+98. Start Claude on a note in a folder Claude Code has never trusted (a new empty folder via "Choose a folder…"): the
+    session starts at once, with no "Workspace not trusted" message and no box, and `.claude.json` now lists the
+    folder with `"hasTrustDialogAccepted": true` (task f77ad68c). A task whose only folder is an untrusted one it
+    starts in without the list still fails as below: a folder nobody picked is not trusted. To see the fallback, rename `.claude.json` away
+    first (Claude Code then has none, so Deskbar cannot write the yes), and put it back after: the thread gets Claude's
+    "Workspace not trusted" message, and a box asks "Open a terminal there? Claude asks you to trust the folder in it,
+    then starts on this task in the same window." Yes opens a Windows Terminal window running `claude` in that folder
+    on the task's join line; once the trust (and any sign-in) is answered, that session joins the task and starts on
+    it, and the task shows it. With
     `claude.exe` renamed away as in 89 (and nothing in `%USERPROFILE%\.local\bin`), "Start Claude on this" asks
     "Claude Code is not installed on this computer ... Install it now?". No writes the reason in the thread and opens
     nothing. Yes opens a Windows Terminal window (a PowerShell console without Windows Terminal) in the chosen folder:
     it says it is installing Claude Code, runs the official installer, then starts `claude` for the sign-in and the
-    trust prompt; the window stays open afterwards. Once signed in, "Start Claude on this" starts the session. Best
+    trust prompt; the window stays open afterwards. That `claude` is the task's session: once signed in and trusted, it
+    joins the task and starts on it. Best
     run on a machine or in Windows Sandbox that never had Claude Code, since the installer replaces the real one. `$ts task start <id>` on a closed task is refused at once with "The task is closed. Reopen it to
     start Claude on it."
     On a machine without Windows Terminal (Windows Server 2022, or a test machine where `wt.exe` is not on the PATH and

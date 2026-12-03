@@ -543,6 +543,21 @@ public class ClaudeStartTests
             ["-w", "new", "--title", "T", "-p", "Deskbar Claude", "-d", @"C:\repos\Deskbar", FoundClaude, "attach", "ab12cd34"],
             ClaudeStart.AttachWindow("ab12cd34", @"C:\repos\Deskbar", "T", FoundClaude).Arguments);
 
+    // Task f77ad68c: on a task's start the trust window's claude is the task's own session, its first message the join
+    // line, one argument after claude. The line is a fixed sentence and the id, with nothing wt (';'), cmd (& | < >) or a
+    // single-quoted PowerShell string (') would read.
+    [Fact]
+    public void The_trust_window_for_a_task_runs_its_session_on_the_join_line()
+    {
+        var id = Guid.Parse("f77ad68c-0037-4df0-9846-ce69a8371374");
+        var join = ClaudeStart.TerminalJoin(id);
+
+        Assert.Equal(["-w", "new", "-d", @"C:\repos\Deskbar", "claude", join], ClaudeStart.TrustWindow(@"C:\repos\Deskbar\", "claude", join).Arguments);
+        Assert.Equal([join], ClaudeStart.TrustConsole(@"C:\repos\Deskbar\", "claude", join).Arguments);
+        Assert.Contains($"deskbar task join {id}", join);
+        Assert.DoesNotMatch("[;&|<>'\"]", join);
+    }
+
     [Fact]
     public void The_trust_window_runs_the_claude_it_is_given() =>
         Assert.Equal(["-w", "new", "-d", @"C:\repos\Deskbar", FoundClaude], ClaudeStart.TrustWindow(@"C:\repos\Deskbar", FoundClaude).Arguments);
@@ -626,6 +641,21 @@ public class ClaudeStartTests
         Assert.DoesNotContain("iex", script, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(@"'.local\bin\claude.exe'", script);
         Assert.True(script.IndexOf(ClaudeStart.InstallerUrl, StringComparison.Ordinal) < script.IndexOf("& $claude", StringComparison.Ordinal));
+    }
+
+    // Task f77ad68c: from a task, the installed claude runs on the task's join line, so after the sign-in and the trust it
+    // starts on the task; the plain script (no message) still ends on bare claude. A quote in a message is doubled, as
+    // PowerShell escapes one inside single quotes.
+    [Fact]
+    public void The_install_script_for_a_task_runs_claude_on_its_join_line()
+    {
+        var join = ClaudeStart.TerminalJoin(Guid.Parse("f77ad68c-0037-4df0-9846-ce69a8371374"));
+
+        Assert.Contains($"& $claude '{join}'", ClaudeStart.InstallScriptFor(join));
+        Assert.Contains("  & $claude\n", ClaudeStart.InstallScript);
+        Assert.Contains("& $claude 'it''s'", ClaudeStart.InstallScriptFor("it's"));
+        Assert.Contains(ClaudeStart.Encoded(ClaudeStart.InstallScriptFor(join)), ClaudeStart.InstallWindow(@"C:\repos\Deskbar", join).Arguments);
+        Assert.Contains(ClaudeStart.Encoded(ClaudeStart.InstallScriptFor(join)), ClaudeStart.InstallConsole(@"C:\repos\Deskbar", join).Arguments);
     }
 
     // CreateProcess gets one command line: the program always quoted (its folder can hold spaces), plain arguments as
