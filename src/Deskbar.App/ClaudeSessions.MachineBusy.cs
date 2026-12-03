@@ -85,7 +85,10 @@ public sealed partial class ClaudeSessions
                 var told = busyTold.TryGetValue(item.Session.Id, out var toldAt) ? Maybe.From(toldAt) : Maybe<DateTimeOffset>.None;
                 return new BusyCandidate(item.Task.Id, item.Session.Id,
                     item.Agent.Map(agent => agent.Background).GetValueOrDefault(false),
-                    item.Agent.Map(agent => agent.HasProcess && !agent.TurnOver).GetValueOrDefault(false),
+                    // In a turn by the hooks as well as the list (ClaudeRunning.InTurn, Deskbar-reports #20): a paused
+                    // session that ends its turn with a background build or a Monitor still running stays listed WORKING
+                    // until that job ends. By the list alone it was never marked, so never told to carry on.
+                    item.Agent.Map(agent => ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded)).GetValueOrDefault(false),
                     item.Task.StatusLine,
                     // As the reserve stop: a Deskbar terminal on it is where Petre types, his own work now.
                     WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now),

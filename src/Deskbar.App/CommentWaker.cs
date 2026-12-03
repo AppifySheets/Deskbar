@@ -30,7 +30,9 @@ namespace Deskbar.App;
 // everything else. It no longer goes into the inbox: an idle session with a live waiter reads its inbox at once and
 // starts a turn, so the inbox was never a hold, and the pace would not have been a brake. A message for a busy session
 // still goes into its inbox (its turn is already counted, and it reads it at its Stop), and so does one for a session
-// held by the usage limit (A5: the keeper's resume after the reset reads it). The stalled ask is held like the rest (Deskbar
+// held by the usage limit (A5: the keeper's resume after the reset reads it). "Busy" is the cap's rule, the hooks over the
+// list (ClaudeRunning.InTurn), and a message held while its session was idle goes, free slot or not, once that session
+// is in a turn again (Released; Deskbar-reports #20). The stalled ask is held like the rest (Deskbar
 // task bb52a87a): it used to send its task straight back to Petre instead, unasked, and that is how 30 tasks with merged
 // pull requests ended up under "Went quiet" on 2026-11-30. Which tasks have a message held is reported to TaskService
 // (WaitingForSlot) on every change, so the stall rule takes them for waiting their turn rather than quiet, and the panel
@@ -709,7 +711,9 @@ sealed class CommentWaker : IDisposable
                 if (!listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess)) inbox.Retire(sessionId);
                 // A live waiter wakes an idle listed session with it in a moment: counted as running for the cap until the
                 // list shows it busy (ClaudeSessions.NoteWoken, ClaudeRunning).
-                else if (listed.Any(agent => agent.SessionId == sessionId && !agent.Busy) && !Lapsed(sessionId)) woke(sessionId);
+                // "Idle" by the cap's rule (InTurn, as StartsTurn): a session listed busy on a background job of its own,
+                // its Stop heard, is woken by its waiter as surely as an idle one (Deskbar-reports #20, review).
+                else if (listed.Any(agent => agent.SessionId == sessionId && !InTurn(agent)) && !Lapsed(sessionId)) woke(sessionId);
                 // Remembered for an @browser comment that follows (Restrained): the waiter may be starting a turn with it.
                 if (!Lapsed(sessionId)) handed = handed.SetItem(sessionId, DateTimeOffset.UtcNow);
                 // A stranded comment's retry that lands back in a lapsed inbox stays remembered (task 777a8519), or it would
@@ -879,13 +883,28 @@ sealed class CommentWaker : IDisposable
     // listed idle session whose waiter is alive, which reads it at once. A busy session's inbox is read at its Stop, inside
     // a turn already counted; a lapsed or dead inbox starts nothing; a fresh run of a recurring task goes through the
     // capped start, which holds it there.
-    static bool StartsTurn(WakePlan plan, IReadOnlyCollection<ClaudeAgent> listed, Func<string, bool> lapsed) =>
+    // "Idle" is the cap's own rule (ClaudeRunning.InTurn, Deskbar-reports #20), not the list's Busy: a session that ended its
+    // turn with a background build or a Monitor still running is listed busy until that job ends, but its Stop hook started
+    // a waiter, which reads the inbox at once and starts a turn. Judged by Busy, such a message went straight out at the
+    // cap, a turn nothing counted.
+    bool StartsTurn(WakePlan plan, IReadOnlyCollection<ClaudeAgent> listed, Func<string, bool> lapsed) =>
         plan switch
         {
             WakePlan.Resume or WakePlan.StopThenResume => true,
-            WakePlan.Inbox(var sessionId) => !lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false }),
+            WakePlan.Inbox(var sessionId) => !lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess && !InTurn(agent)),
             _ => false,
         };
+
+    // Whether a listed session is in a turn, by the hooks as well as the list, as the cap counts it (ClaudeRunning.InTurn).
+    bool InTurn(ClaudeAgent agent) => ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded);
+
+    // Whether the session a message to this task would reach (CommentWake.Chosen) is in a turn now (InTurn). A message for
+    // it then goes into its inbox and is read at that turn's Stop: no new turn, so no slot to wait for (Released).
+    bool ChosenInTurn(Guid taskId, IReadOnlyCollection<ClaudeAgent> listed) =>
+        tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
+        && CommentWake.Chosen(task.Sessions, hasTranscript, task.Comments)
+            .Map(session => listed.Any(agent => agent.SessionId == session.Id && InTurn(agent)))
+            .GetValueOrDefault(false);
 
     // Deskbar's messages waiting for a slot, each with its place in line. UI thread only.
     ImmutableList<Delivery> held = ImmutableList<Delivery>.Empty;
@@ -1024,18 +1043,27 @@ sealed class CommentWaker : IDisposable
         // free slot or not: it skips the pace, as it would have had the task not been held.
         // A rebase nudge held while the pace was 0 goes the same way once the pace is above 0 again (SkipsPace).
         var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId)).ToList();
-        if (held.IsEmpty || free <= 0 && relays.Count == 0) return [];
+        // INTO A TURN ALREADY RUNNING (Deskbar-reports #20, 2026-12-03). A message held while its session was idle stayed
+        // held after the user's comments woke that session: two watch nudges waited behind a pace of 0 while the very
+        // session they were for worked. A session in a turn reads its inbox at that turn's Stop, inside a turn the cap
+        // already counts, so its messages go now, free slot or not (DeliverOnce's StartsTurn agrees: no hold for them).
+        var intoTurn = held.Where(h => !relays.Contains(h) && !heldByYou(h.TaskId) && ChosenInTurn(h.TaskId, listed)).ToList();
+        if (held.IsEmpty || free <= 0 && relays.Count == 0 && intoTurn.Count == 0) return [];
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var going = relays.Concat(SessionKeeper.QueueOrder(held.Where(h => !relays.Contains(h) && !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
-            .Take(Math.Max(0, free))).ToList();
+        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
+            .Take(Math.Max(0, free)).ToList();
+        var going = relays.Concat(intoTurn).Concat(bySlot).ToList();
         held = held.RemoveRange(going);
         var now = DateTimeOffset.UtcNow;
         releasing = releasing.SetItems(going.Select(h => KeyValuePair.Create(h.HeldAs!.Value, (h.TaskId, now))));
         ReportHeld();
         going.ForEach(h =>
         {
-            trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, a slot is free");
-            LogMessage(h.TaskId, UsageEvents.MessageGoes(h.What, LogTitleOf(h.TaskId), Waited(h)));
+            var turn = intoTurn.Contains(h);
+            trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, {(turn ? "its session is in a turn" : "a slot is free")}");
+            LogMessage(h.TaskId, turn
+                ? UsageEvents.MessageGoesIntoTurn(h.What, LogTitleOf(h.TaskId), Waited(h))
+                : UsageEvents.MessageGoes(h.What, LogTitleOf(h.TaskId), Waited(h)));
         });
         return going;
     }
@@ -1163,8 +1191,7 @@ sealed class CommentWaker : IDisposable
             tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
             // The session CommentWake.PlanFor would pick (SessionRank: live, then the last to write on the thread, then the
             // newest joined), so the typed comment waits on the session it will reach.
-            && task.Sessions.Where(s => !s.Replaced && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments)
-                .TryFirst() is var chosen
+            && CommentWake.Chosen(task.Sessions, hasTranscript, task.Comments) is var chosen
             && !chosen.Map(session => listed.Any(agent => agent.SessionId == session.Id && agent.Busy)).GetValueOrDefault(false);
         var due = typedWaits.Where(d => Free(d.TaskId)).ToList();
         typedWaits = typedWaits.RemoveRange(due);

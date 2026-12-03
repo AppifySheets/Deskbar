@@ -39,7 +39,7 @@ namespace Deskbar.Core.Tasks;
 /// <param name="TaskId">The task.</param>
 /// <param name="SessionId">Its latest session.</param>
 /// <param name="Background">Whether the session runs in the background (`claude --bg`); an interactive one is never paused.</param>
-/// <param name="InTurn">Whether the session is listed busy in a turn.</param>
+/// <param name="InTurn">Whether the session is in a turn by ClaudeRunning.InTurn: listed working AND no Stop hook since its last prompt.</param>
 /// <param name="StatusLine">The task's status line, to tell a pause already marked.</param>
 /// <param name="OwnWakeAt">When its latest wake happened if that was an exempt one (ReserveStop.ExemptWakeAt), or now while a Deskbar terminal is open on it.</param>
 /// <param name="Told">When this run of Deskbar sent it PauseMessage, for the spell that was busy then; none if it was not.</param>
@@ -140,7 +140,11 @@ public static class BusyPause
             return new BusyStep.Mark(c.TaskId, c.SessionId);
         // Calm again and Deskbar's own work may go: told to carry on, paced. A CarryOnLine this run did not send (a restart
         // in between) is sent again: at worst one extra "carry on", never a session left waiting for good.
-        if ((marked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && !c.InTurn)
+        // The turn the pause itself started (PauseTurn) does not hold the carry-on back (Deskbar-reports #20, review): after
+        // a Deskbar restart no hook has been heard, so InTurn falls back to the list, which calls a session waiting on a
+        // background job of its own "working" until that job ends. Its line would then stand with nothing to take it back.
+        // If the session really is in a turn, the carry-on goes into its inbox and is read at that turn's Stop.
+        if ((marked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && (!c.InTurn || c.PauseTurn))
             return new BusyStep.CarryOn(c.TaskId, c.SessionId);
         return Maybe<BusyStep>.None;
     }

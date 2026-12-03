@@ -102,8 +102,7 @@ public static class CommentWake
     public static WakePlan PlanFor(IReadOnlyList<TaskSession> sessions, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
         Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null,
         IReadOnlyList<TaskComment>? comments = null) =>
-        sessions.Where(s => !s.Replaced && hasTranscript(s))
-                .OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst() is not { HasValue: true } chosen
+        Chosen(sessions, hasTranscript, comments) is not { HasValue: true } chosen
             ? new WakePlan.Nothing("No session of this task can be resumed, so the comment was not sent to Claude.")
             : toInbox?.Invoke(chosen.Value) == true
                 ? new WakePlan.Inbox(chosen.Value.Id)
@@ -122,4 +121,13 @@ public static class CommentWake
                     && (waiterLapsed(chosen.Value.Id) || chrome || compactFirst?.Invoke(chosen.Value) == true)
                     ? new WakePlan.StopThenResume(chosen.Value, shortId.Value)
                     : new WakePlan.Inbox(chosen.Value.Id);
+
+    /// <summary>
+    /// The session a message to these sessions goes to (PlanFor's pick, SessionRank): not replaced, with a transcript, live
+    /// first, then the last to write on the thread, then the newest joined. CommentWaker asks it too, to judge the session a
+    /// waiting message will reach (a typed comment's, TypedDue; a held one's, Released) rather than any of the task's.
+    /// </summary>
+    public static Maybe<TaskSession> Chosen(IReadOnlyList<TaskSession> sessions, Func<TaskSession, bool> hasTranscript,
+        IReadOnlyList<TaskComment>? comments = null) =>
+        sessions.Where(s => !s.Replaced && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
 }

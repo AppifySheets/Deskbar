@@ -56,6 +56,33 @@ public sealed class BusyPauseTests
     public void Once_its_turn_ends_its_task_is_marked() =>
         Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1))));
 
+    // Deskbar-reports #20 (2026-12-03): four paused sessions ended their turns with a background build or a Monitor still
+    // running, so `claude agents` went on listing them busy/working. Read from the list alone they were in a turn for good,
+    // never marked and never told to carry on. The App now asks ClaudeRunning.InTurn, where the Stop hook after the last
+    // prompt wins: the task is marked, and once the machine is calm the session is told to carry on.
+    [Fact]
+    public void A_paused_session_waiting_on_its_own_background_job_is_marked_then_carried_on()
+    {
+        var row = new ClaudeAgent("s1", "s1", @"E:\repos\X", true, true, "") { State = Maybe.From("working") };
+        var started = new Dictionary<string, DateTimeOffset> { ["s1"] = Spell.AddMinutes(-3) };
+        var ended = new Dictionary<string, DateTimeOffset> { ["s1"] = Spell.AddMinutes(2) };
+        var inTurn = ClaudeRunning.InTurn(row, started, ended);
+
+        Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: inTurn, told: Spell.AddMinutes(1))));
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: inTurn, line: BusyPause.Line), busy: false, mayCarryOn: true));
+    }
+
+    // After a Deskbar restart no hook has been heard, so the list decides, and a session waiting on its own background job
+    // reads as in a turn. Its latest wake is still the pause (PauseTurn), so that turn is not work: once calm it is told to
+    // carry on all the same, and the line does not stand for good.
+    [Fact]
+    public void Calm_again_a_marked_session_in_the_pauses_own_turn_is_told_to_carry_on()
+    {
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: true));
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(line: BusyPause.CarryOnLine, pauseTurn: true), busy: false, mayCarryOn: true));
+        Assert.Empty(Plan(Candidate(line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: false));
+    }
+
     // It waits for "carry on" even when the spell ended before its turn did.
     [Fact]
     public void It_is_marked_even_when_the_spell_ended_first() =>
@@ -111,12 +138,14 @@ public sealed class BusyPauseTests
         Assert.Equal([new BusyStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: BusyPause.Line, own: Spell.AddMinutes(2))));
 
     // Review of the branch: a pause folded into the inbox at the turn's end starts a turn of its own. That turn is the
-    // session reading "wait": the line stays, and it is not told again.
+    // session reading "wait": the line stays, and it is not told again. Once calm it is told to carry on even so
+    // (Deskbar-reports #20): the carry-on is read at that turn's Stop, and after a restart that "turn" may be only a
+    // background job the list calls working.
     [Fact]
     public void The_turn_the_pause_itself_started_keeps_the_line()
     {
         Assert.Empty(Plan(Candidate(line: BusyPause.Line, pauseTurn: true)));
-        Assert.Empty(Plan(Candidate(line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: true));
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: true));
     }
 
     [Fact]
