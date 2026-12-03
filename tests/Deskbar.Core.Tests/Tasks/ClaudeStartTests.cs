@@ -100,7 +100,7 @@ public class ClaudeStartTests
         $" Once joined, first give it a title of a few words: deskbar task rename {id} - (the title on stdin). "
         + "Deskbar keeps the user's words as the chat's first message.";
 
-    static string JoinLine(Guid id) => $"Join this task (deskbar task join {id}) and start on it.";
+    static string JoinLine(Guid id) => $"Join this task (deskbar task join {id}{ClaudeStart.ShimWhere}) and start on it.";
 
     [Fact]
     public void The_first_message_names_the_task_and_asks_to_join_it()
@@ -108,7 +108,7 @@ public class ClaudeStartTests
         var task = Task(taskId, "Fix the bar", Maybe<Guid>.None, "waiting for CI");
 
         Assert.Equal(
-            $"Deskbar task {taskId}: Fix the bar\nwaiting for CI\nJoin this task (deskbar task join {taskId}) and start on it.",
+            $"Deskbar task {taskId}: Fix the bar\nwaiting for CI\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it.",
             ClaudeStart.FirstMessage(task));
     }
 
@@ -116,10 +116,10 @@ public class ClaudeStartTests
     public void The_first_message_leaves_out_an_empty_status_line()
     {
         Assert.Equal(
-            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}) and start on it.",
+            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it.",
             ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None, "")));
         Assert.Equal(
-            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}) and start on it.",
+            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it.",
             ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None, "   ")));
     }
 
@@ -131,7 +131,7 @@ public class ClaudeStartTests
         var task = Task(taskId, "/refresh-pr 245", Maybe<Guid>.None);
 
         Assert.Equal(
-            $"/refresh-pr 245\n\nDeskbar task {taskId}: /refresh-pr 245\nJoin this task (deskbar task join {taskId}) and start on it.",
+            $"/refresh-pr 245\n\nDeskbar task {taskId}: /refresh-pr 245\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it.",
             ClaudeStart.FirstMessage(task, runsSkill: true));
     }
 
@@ -150,7 +150,7 @@ public class ClaudeStartTests
 
         Assert.True(message.Length <= 1000);
         Assert.StartsWith("/summary xxx", message);
-        Assert.EndsWith($"\nJoin this task (deskbar task join {taskId}) and start on it.", message);
+        Assert.EndsWith($"\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it.", message);
     }
 
     [Fact]
@@ -382,7 +382,7 @@ public class ClaudeStartTests
     [Fact]
     public void A_plain_task_starts_as_before() =>
         Assert.Equal(
-            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}) and start on it.",
+            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it.",
             ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None) with { Repeat = Maybe<TaskRepeat>.None }));
 
     [Fact]
@@ -556,6 +556,18 @@ public class ClaudeStartTests
         Assert.Equal([join], ClaudeStart.TrustConsole(@"C:\repos\Deskbar\", "claude", join).Arguments);
         Assert.Contains($"deskbar task join {id}", join);
         Assert.DoesNotMatch("[;&|<>'\"]", join);
+    }
+
+    // Deskbar-reports #23: a session that never got the SessionStart briefing only had the bare `deskbar`, which is not on
+    // the PATH for a direct download, so it could not join its task. Both join lines name the shim's path themselves.
+    [Fact]
+    public void Both_join_lines_say_where_the_shim_is()
+    {
+        var id = Guid.Parse("f77ad68c-0037-4df0-9846-ce69a8371374");
+
+        Assert.Contains(@"%APPDATA%\Deskbar\deskbar.cmd", ClaudeStart.FirstMessage(Task(id, "Fix the bar", Maybe<Guid>.None)));
+        Assert.Contains("\"$APPDATA/Deskbar/deskbar.cmd\"", ClaudeStart.FirstMessage(Task(id, "Fix the bar", Maybe<Guid>.None)));
+        Assert.Contains(@"%APPDATA%\Deskbar\deskbar.cmd", ClaudeStart.TerminalJoin(id));
     }
 
     [Fact]

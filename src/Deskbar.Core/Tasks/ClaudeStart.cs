@@ -43,11 +43,19 @@ public static class ClaudeStart
     static string Whole(string text, int length) =>
         char.IsHighSurrogate(text[length - 1]) ? text[..(length - 1)] : text[..length];
 
+    // WHERE THE COMMAND IS, ON THE JOIN LINE ITSELF (Deskbar-reports #23). A direct-download Deskbar does not put
+    // %APPDATA%\Deskbar on the PATH, so a bare `deskbar` only works for a session that the SessionStart briefing has told
+    // where the shim is. A session that got no briefing (a background job the hook stayed silent for, filed by that very
+    // session) had nothing else to go on: `deskbar` and `deskbar.cmd` were "command not found", and it could not join,
+    // update or finish its task. The join line now carries the path the briefing gives, in both shells' spelling, so the
+    // first message is enough on its own. The bare name stays first because the Store build does put `deskbar` on the PATH.
+    public const string ShimWhere = "; if deskbar is not found, use %APPDATA%\\Deskbar\\deskbar.cmd, in Git Bash \"$APPDATA/Deskbar/deskbar.cmd\"";
+
     static string FirstMessage(TaskItem task, int maxMessage, bool shorten = true)
     {
         var join = task.Repeat
             .Map(repeat => ScheduledRun(task.Id, repeat))
-            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}) and start on it." + (shorten ? TitleAsk(task) : ""));
+            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}{ShimWhere}) and start on it." + (shorten ? TitleAsk(task) : ""));
         var head = string.Join("\n", new[] { $"Deskbar task {task.Id}: {task.Title}", task.StatusLine }
             .Where(line => !string.IsNullOrWhiteSpace(line)));
         // The room in front of the last line is the limit less that line and the newline that joins them.
@@ -109,7 +117,7 @@ public static class ClaudeStart
     // lists a session with one busy, and SessionKeeper.Stops only stops an idle run, so it would stay alive, and every
     // later occurrence skips while a session of the task is listed (RecurringRuns.Plan, rule 3).
     static string ScheduledRun(Guid id, TaskRepeat repeat) =>
-        $"This is a scheduled run of a recurring task ({repeat.Schedule.Label}). Join it (deskbar task join {id}), "
+        $"This is a scheduled run of a recurring task ({repeat.Schedule.Label}). Join it (deskbar task join {id}{ShimWhere}), "
         + $"then read its thread (deskbar task show {id}) and answer any comment posted since the last run before "
         + "doing what its description says. Comment once with the result only if there is something to say, and finish "
         + "with deskbar task done. Do not leave a background job or monitor running when you finish: a run still busy "
@@ -344,8 +352,11 @@ public static class ClaudeStart
     // cmd hop, which reads & | < > (see the install script's notes), and into the install script's single-quoted string.
     // This line is a fixed sentence and a GUID, so none of the three can misread it. `task join` prints the task, its
     // title and description included, so the session loses nothing by it.
+    // The shim's path (Deskbar-reports #23, see ShimWhere) is said here without ShimWhere's ';', quotes and '$', which
+    // wt, the cmd hop and the single-quoted script would each take apart. %APPDATA% survives all three as written: the
+    // cmd hop's quoting escapes every '%' (CommandLineQuoting.Quoted), and the session reads it as the variable it names.
     public static string TerminalJoin(Guid taskId) =>
-        $"Deskbar task {taskId}. Join this task with deskbar task join {taskId} and start on it.";
+        $"Deskbar task {taskId}. Join this task with deskbar task join {taskId} and start on it. If deskbar is not found, run %APPDATA%\\Deskbar\\deskbar.cmd instead.";
 
     static string[] Message(string? firstMessage) => string.IsNullOrWhiteSpace(firstMessage) ? [] : [firstMessage];
 
