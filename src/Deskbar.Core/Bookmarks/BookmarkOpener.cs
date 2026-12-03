@@ -45,17 +45,23 @@ public sealed class BookmarkOpener
     readonly Func<IReadOnlySet<string>> openAppIds;
     readonly LinkWindows? linkWindows;
     readonly Func<WindowHandle, string?> windowAppId;
+    // The exe of an elevated window's process (BookmarkRunning.WithExes); without it (tests) such a window is not seen.
+    readonly Func<int, string?> exeOfProcess;
+
+    // The known windows for a running check, elevated ones with the exe their process answers.
+    IReadOnlyList<WindowInfo> Windows() => BookmarkRunning.WithExes(manager.KnownWindows, exeOfProcess);
 
     // `windowAppId` is the shell's AppUserModelID of one window (null when it has none), asked only to recognise the
     // window of an App bookmark that remembers a screen (Start). Without it (tests) only a packaged exe is recognised.
     public BookmarkOpener(WorkspaceManager manager, BookmarkStarts starts, Func<IReadOnlySet<string>> openAppIds,
-        LinkWindows? linkWindows = null, Func<WindowHandle, string?>? windowAppId = null)
+        LinkWindows? linkWindows = null, Func<WindowHandle, string?>? windowAppId = null, Func<int, string?>? exeOfProcess = null)
     {
         this.manager = manager;
         this.starts = starts;
         this.openAppIds = openAppIds;
         this.linkWindows = linkWindows;
         this.windowAppId = windowAppId ?? (_ => null);
+        this.exeOfProcess = exeOfProcess ?? (_ => null);
 
         // Both subscriptions live as long as the opener, which the app makes once and keeps for its whole run.
         // A window gone for real takes its notes with it.
@@ -75,7 +81,7 @@ public sealed class BookmarkOpener
 
     // The bookmarks whose chips show: the ones not already running (see BookmarkRunning), in the order added.
     public IReadOnlyList<Bookmark> Showing(Workspace workspace) =>
-        BookmarkRunning.Showing(workspace.Bookmarks, manager.KnownWindows, openAppIds());
+        BookmarkRunning.Showing(workspace.Bookmarks, Windows(), openAppIds());
 
     // The same answer as Showing for every workspace of one bar rebuild, from ONE reading of the windows and the open
     // app ids. The bar draws a row per workspace, and the app-id set is built afresh each time it is asked
@@ -83,7 +89,7 @@ public sealed class BookmarkOpener
     // nothing. Take the snapshot at the top of a rebuild and ask it for each row.
     public Func<Workspace, IReadOnlyList<Bookmark>> ShowingNow()
     {
-        var windows = manager.KnownWindows;
+        var windows = Windows();
         var ids = openAppIds();
         return workspace => BookmarkRunning.Showing(workspace.Bookmarks, windows, ids);
     }
@@ -93,7 +99,7 @@ public sealed class BookmarkOpener
     public bool IsRunning(Bookmark bookmark) =>
         bookmark.Kind == BookmarkKind.Link
             ? IsLinkOpen(bookmark)
-            : BookmarkRunning.IsRunning(bookmark, manager.KnownWindows, openAppIds());
+            : BookmarkRunning.IsRunning(bookmark, Windows(), openAppIds());
 
     // A link whose browser window, noted when it was opened, still lives. False for anything else.
     public bool IsLinkOpen(Bookmark bookmark) =>

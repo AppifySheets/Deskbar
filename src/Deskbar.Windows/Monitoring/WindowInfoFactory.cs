@@ -129,11 +129,48 @@ public static class WindowInfoFactory
     }
 
     // Elevated processes deny module access to non-elevated callers -- expected, not an error.
+    //
+    // KEEP THE NULL. ImagePathOf below CAN read an elevated process's exe, but a null ProcessPath is how the rest of
+    // the app knows a window is one it cannot act on: RestartApp refuses it before anything is ended (otherwise it
+    // ends every normal copy of the app, fails on the elevated one and starts nothing), and the roster and placement
+    // memory leave it alone (its command line is unreadable too, so it would be rostered as a bare launch and pull
+    // unrelated windows of the same exe). Only the Bookmark item asks for the elevated path, through
+    // IBookmarkSources.ExeOfProcess (Deskbar-reports #16).
     static string? TryPath(Process process)
     {
         try { return process.MainModule?.FileName; }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
     }
+
+    // The full path of a process's exe through a PROCESS_QUERY_LIMITED_INFORMATION handle, which Windows grants for
+    // processes at a higher integrity level (and other users'), where the module list above is refused. ProcessTree
+    // and PipeTrust read image paths the same way. Null when even that is refused or the process is gone.
+    /// <summary>The full path of a process's exe, readable for an elevated process too; null when it cannot be read.</summary>
+    public static string? ImagePathOf(int pid)
+    {
+        var handle = OpenProcess(ProcessQueryLimitedInformation, false, (uint)pid);
+        if (handle == 0) return null;
+        try
+        {
+            var buffer = new char[32768];
+            var size = (uint)buffer.Length;
+            return QueryFullProcessImageNameW(handle, 0, buffer, ref size) ? new string(buffer, 0, (int)size) : null;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    const uint ProcessQueryLimitedInformation = 0x1000;  // PROCESS_QUERY_LIMITED_INFORMATION
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    static extern nint OpenProcess(uint access, bool inheritHandle, uint pid);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    static extern bool QueryFullProcessImageNameW(nint process, uint flags, char[] name, ref uint size);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    static extern bool CloseHandle(nint handle);
 
     static string? TryCommandLine(uint pid)
     {

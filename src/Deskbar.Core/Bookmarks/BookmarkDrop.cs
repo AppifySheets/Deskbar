@@ -41,4 +41,12 @@ public interface IBookmarkSources
     // The AppUserModelID of the one app an installed package family lists in the Start menu, or null when the
     // family is not installed or lists more than one app (then nothing says which was meant).
     string? AppIdOfPackage(string family) => null;
+
+    // AN APP RUN AS ADMINISTRATOR (Deskbar-reports #16, "no bookmark for this app"). A non-elevated Deskbar cannot
+    // read an elevated process's module list, so its window has no ProcessPath, and that null is kept on purpose (see
+    // WindowInfoFactory.TryPath). The exe can still be read through a limited-information handle, and a bookmark needs
+    // nothing more: it starts through the shell, which shows the UAC prompt for a program that asks to run elevated.
+    //
+    // The exe of a running process, readable for an elevated one too, or null.
+    string? ExeOfProcess(int processId) => null;
 }

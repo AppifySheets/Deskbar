@@ -76,6 +76,14 @@ public static class BookmarkRunning
                 && string.Equals(RealExe(w.ProcessPath), target, StringComparison.OrdinalIgnoreCase));
     }
 
+    // An ELEVATED window has no ProcessPath (kept null on purpose, WindowInfoFactory.TryPath), so ProgramRuns would never
+    // see it, and the Program bookmark made from it (Deskbar-reports #16, BookmarkCandidates.FromWindow) would keep its
+    // chip while the app runs: a click would then ask for elevation again and start a second copy. This gives each such
+    // window the exe its process answers, for the running check only. Only windows with no path are asked, which are
+    // the few elevated ones, so the lookup costs a handle or two per rebuild.
+    public static IReadOnlyList<WindowInfo> WithExes(IEnumerable<WindowInfo> windows, Func<int, string?> exeOf) =>
+        windows.Select(w => w.ProcessPath is null && exeOf(w.ProcessId) is { } exe ? w with { ProcessPath = exe } : w).ToList();
+
     // The bookmarks whose chips should show: the ones not running, in the order they were added.
     public static IReadOnlyList<Bookmark> Showing(
         IEnumerable<Bookmark> bookmarks, IReadOnlyList<WindowInfo> windows, IReadOnlySet<string> openAppIds) =>

@@ -12,11 +12,13 @@ public sealed class BookmarkCandidateTests
     {
         public Dictionary<string, string> Descriptions { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> AppNames { get; } = [];
+        public Dictionary<int, string> Exes { get; } = [];
 
         public Maybe<ShortcutTarget> ResolveShortcut(string lnkPath) => Maybe<ShortcutTarget>.None;
         public string? DescribeExe(string exePath) => Descriptions.GetValueOrDefault(exePath);
         public string? NameOfApp(string appId) => AppNames.GetValueOrDefault(appId);
         public string? ReadText(string path) => null;
+        public string? ExeOfProcess(int processId) => Exes.GetValueOrDefault(processId);
     }
 
     const string PwaId = "music.youtube.com-5929F88E_vezhnr0wkvrcy!App";
@@ -157,11 +159,49 @@ public sealed class BookmarkCandidateTests
         Assert.Equal(chromiumApp, BookmarkCandidates.IsChromiumAppId(id));
 
     [Fact]
-    public void An_elevated_window_with_no_path_offers_nothing()
+    public void An_elevated_window_whose_exe_cannot_be_read_either_offers_nothing()
     {
         var window = new WindowInfo(new WindowHandle(1), 7, "elevated", null, "w", null);
 
         Assert.True(BookmarkCandidates.FromWindow(window, null, new FakeSources()).HasNoValue);
+    }
+
+    // Deskbar-reports #16: an app run as administrator had no Bookmark item. Its window keeps a null ProcessPath, and the
+    // rule asks the sources for the exe instead; with no readable command line the bookmark starts it bare.
+    [Fact]
+    public void An_elevated_window_is_bookmarked_by_the_exe_its_process_answers()
+    {
+        var sources = new FakeSources();
+        sources.Exes[7] = @"C:\Tools\shadow.exe";
+        sources.Descriptions[@"C:\Tools\shadow.exe"] = "Shadow";
+
+        var bookmark = BookmarkCandidates.FromWindow(new WindowInfo(new WindowHandle(1), 7, "shadow", null, "w", null), null, sources).Value;
+
+        Assert.Equal(BookmarkKind.Program, bookmark.Kind);
+        Assert.Equal(@"C:\Tools\shadow.exe", bookmark.Target);
+        Assert.Equal("Shadow", bookmark.Name);
+        Assert.Null(bookmark.Arguments);
+    }
+
+    // An elevated host (Device Manager is mmc.exe with a snap-in) would start bare as an empty console, so it offers
+    // nothing while its command line cannot be read.
+    [Fact]
+    public void An_elevated_host_with_no_readable_command_line_offers_nothing()
+    {
+        var sources = new FakeSources();
+        sources.Exes[7] = @"C:\Windows\System32\mmc.exe";
+
+        Assert.True(BookmarkCandidates.FromWindow(new WindowInfo(new WindowHandle(1), 7, "mmc", null, "Device Manager", null), null, sources).HasNoValue);
+    }
+
+    // The same checks as any window with a path: an elevated shell or plain browser window still offers nothing.
+    [Fact]
+    public void An_elevated_shell_window_still_offers_nothing()
+    {
+        var sources = new FakeSources();
+        sources.Exes[7] = @"C:\Windows\explorer.exe";
+
+        Assert.True(BookmarkCandidates.FromWindow(new WindowInfo(new WindowHandle(1), 7, "explorer", null, "w", null), null, sources).HasNoValue);
     }
 
     [Theory]
