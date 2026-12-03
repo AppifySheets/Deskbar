@@ -277,11 +277,18 @@ public sealed class ClaudeTaskActions : IDisposable
 
     Result SwitchTo(TaskItem task) => task.WorkspaceId.HasValue ? manager.Switch(task.WorkspaceId.Value) : Result.Success();
 
+    // TASK 0045ddbf, review finding 3: what Open could not open is said in the thread only for the user's own click
+    // (UserOpen). The pipe's `task go` and `task open-session` (PipeGo) come from a session or the manager, and a line
+    // worded as his click would land in the thread of a task he never touched; for them the trace says it.
     void Open(TaskItem task, TaskSession session, WakeReason reason)
     {
+        var tell = reason == WakeReason.UserOpen;
         if (Latest is not { HasValue: true } listed)
         {
-            ToEditor(session.Folder, session.Id);
+            // No list to go by, so no process to find a console from: the editor window only. Nothing is said in the
+            // thread when there is none (review finding 2): with no list Deskbar cannot tell whether the session is
+            // interactive at all, and while Claude tasks are turned off a line in the thread is not wanted.
+            ToWindow(task, session.Id, session.Folder, Maybe<WindowHandle>.None, tell: false);
             return;
         }
         // TASK 7e59e27c (Petre: "opening the terminal from the task gave me this", a window that printed "Waking session
@@ -294,12 +301,15 @@ public sealed class ClaudeTaskActions : IDisposable
         // running session that comes back.
         if (listed.Value.TryFirst(a => a.SessionId == session.Id && a.HasProcess) is { HasValue: true } agent)
         {
-            Shown(task, agent.Value);
+            Shown(task, agent.Value, tell);
             return;
         }
         if (!seams.TranscriptExists(session))
         {
+            // Said in the thread as well for his click (task 0045ddbf): CanOpen keeps the menus from offering this, but a
+            // double-click on the line still lands here, and a click that does nothing silently reads as a broken Deskbar.
             trace?.Invoke($"claude actions: {session.Id} has expired, nothing to open");
+            if (tell) Say(task.Id, ExpiredNothingToOpen);
             return;
         }
         Resume(task, session, reason);
@@ -328,10 +338,36 @@ public sealed class ClaudeTaskActions : IDisposable
                 || seams.TranscriptExists(session))
             .GetValueOrDefault(false);
 
-    // An interactive session's window, as the bar found it before: the VS Code window showing its folder.
-    void ToEditor(string folder, string sessionId) =>
-        seams.EditorWindow(folder).Tap(hwnd => seams.BringForward(new WindowHandle(hwnd))
-            .TapError(e => trace?.Invoke($"claude actions: editor window of {sessionId} not brought forward: {e}")));
+    // An interactive session's window: the console or terminal its process runs in (`found`, SessionWindow.Of), else the
+    // VS Code window showing its folder, as the bar found it before.
+    //
+    // TASK 0045ddbf (Deskbar-reports #18, "terminal isn't even opening from the task"): this used to look for the editor
+    // window only, and did nothing at all when there was none, so a session in a console window (Windows Server 2022 has
+    // no Windows Terminal, and Deskbar's own trust terminal runs the task's session since task f77ad68c) could not be
+    // opened, and nothing said why. Now a click (`tell`, see Open) that finds nothing, or cannot bring the window forward,
+    // says so in the task's thread in one line; every other caller only traces it.
+    void ToWindow(TaskItem task, string sessionId, string folder, Maybe<WindowHandle> found, bool tell) =>
+        found.Or(() => seams.EditorWindow(folder).Map(hwnd => new WindowHandle(hwnd)))
+            .Match(
+                window => seams.BringForward(window).TapError(e =>
+                {
+                    trace?.Invoke($"claude actions: window of {sessionId} not brought forward: {e}");
+                    if (tell) Say(task.Id, $"Open Claude found the window of this task's session but could not bring it forward: {e}");
+                }),
+                () =>
+                {
+                    trace?.Invoke($"claude actions: no window holds interactive session {sessionId} in {folder}");
+                    if (tell) Say(task.Id, NoWindowToOpen(folder));
+                });
+
+    // The thread's line when an interactive session's window cannot be found (ToWindow).
+    static string NoWindowToOpen(string folder) =>
+        $"Open Claude found no window to bring forward: this task's session runs interactively in `{folder}`, and Deskbar "
+        + "sees no terminal or VS Code window holding it. Go to it where it was started, or end it there and use Start Claude.";
+
+    // The thread's line when the session Open goes to has ended for good (Open).
+    const string ExpiredNothingToOpen =
+        "Open Claude had nothing to open: this task's session has ended and Claude Code no longer keeps it. Use Start Claude for a new one.";
 
     // Resumed off the UI thread; shown once ClaudeSessions finds it listed. A failure was said in the thread there.
     void Resume(TaskItem task, TaskSession session, WakeReason reason) =>
@@ -339,19 +375,19 @@ public sealed class ClaudeTaskActions : IDisposable
             .ObserveOn(scheduler)
             .Subscribe(
                 woken => woken
-                    .Tap(agent => Current(task.Id).Tap(t => Shown(t, agent)))
+                    .Tap(agent => Current(task.Id).Tap(t => Shown(t, agent, reason == WakeReason.UserOpen)))
                     .TapError(e => trace?.Invoke($"claude actions: {session.Id} not resumed: {e}")),
                 error => trace?.Invoke($"claude actions: resume of {session.Id} threw: {error.Message}"));
 
     // A session the list shows, found at once or after a resume: ONE rule for both (final review, item 4), so a resumed
-    // session someone sits in is never handed a terminal. Background: the window attached to it. Interactive: its
-    // editor window.
+    // session someone sits in is never handed a terminal. Background: the window attached to it. Interactive: the console
+    // or terminal its process runs in, else its editor window (ToWindow; `tell` as there).
     //
     // A task the keeper had given up on is running again now (final review, item 3), so the give-up goes: back to In
     // progress with no question, and the session's old resumes forgotten (seams.Forget, ClaudeSessions.Forget), or the
     // loop guard would still count them and give up again on the next poll. A double-click on such a task is Petre acting
     // on it, which is what the give-up was waiting for.
-    void Shown(TaskItem task, ClaudeAgent agent)
+    void Shown(TaskItem task, ClaudeAgent agent, bool tell)
     {
         var current = Current(task.Id).GetValueOrDefault(task);
         if (SessionKeeper.GivenUp(current))
@@ -359,7 +395,10 @@ public sealed class ClaudeTaskActions : IDisposable
                 .Tap(() => seams.Forget(agent.SessionId))
                 .TapError(e => trace?.Invoke($"claude actions: give-up on {current.Id} not cleared: {e}"));
         if (agent.Background) Attach(current, agent);
-        else ToEditor(current.Sessions.TryFirst(s => s.Id == agent.SessionId).Map(s => s.Folder).GetValueOrDefault(agent.Folder), agent.SessionId);
+        // Interactive: the window its process runs in first (task 0045ddbf), then its folder's editor window.
+        else ToWindow(current, agent.SessionId,
+            current.Sessions.TryFirst(s => s.Id == agent.SessionId).Map(s => s.Folder).GetValueOrDefault(agent.Folder),
+            seams.SessionWindow(agent), tell);
     }
 
     // The window on a task's background session, titled for the task and opened on its workspace (the one in front for a
@@ -1382,6 +1421,13 @@ public sealed record ClaudeTaskSeams(
     /// Never by default, so a test that does not hand one in always offers the Start button as before.
     /// </summary>
     public Func<Guid, bool> Starting { get; init; } = _ => false;
+
+    /// <summary>
+    /// The window an interactive session runs in, found from its process (SessionWindow.Of, task 0045ddbf): the console or
+    /// terminal window owned by the session's process or the nearest one above it. None by default, so a test that does
+    /// not hand one in finds an interactive session by its editor window only, as before.
+    /// </summary>
+    public Func<ClaudeAgent, Maybe<WindowHandle>> SessionWindow { get; init; } = _ => Maybe<WindowHandle>.None;
 
     /// <summary>
     /// Pulses when TakingMessage or Starting changes (ClaudeSessions.TakingMessageChanged). Silent by default.

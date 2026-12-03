@@ -2469,3 +2469,12 @@ SR2. Ask the session to report a made-up Deskbar inconsistency through that comm
 SR3. Within a few seconds the task's chat has a folded Deskbar line, "A Claude session filed a problem report with Deskbar's developers, reference #N: ...". The task does not move and nothing asks you anything. Click the line to open it.
 SR4. The issue #N in Deskbar-reports has the session's text, ends with "Filed on its own by a Claude session working on Deskbar task <8 characters>", has no dump and no screenshots, and does not carry the task's title.
 SR5. Disconnect the network and repeat SR2: the folded line says the report could not be sent and names a folder under %APPDATA%\Deskbar\reports holding the report.
+
+## Open Claude brings an interactive session's console forward
+
+(Deskbar task 0045ddbf, from a report on Windows Server 2022.) A Claude task, and a console or terminal window of your own.
+
+OI1. In a terminal window (not VS Code), go to a repo and run `claude`. Have that session join a Claude task with `deskbar.cmd task join <id>`. Switch to another workspace and minimise the terminal.
+OI2. Double-click the task's line: Deskbar goes to the task's workspace and brings that terminal window to the front. No new window opens.
+OI3. Use Open Claude from the line's menu: the same terminal comes forward.
+OI4. On a machine without Windows Terminal (Windows Server 2022), do OI1 to OI3 in the console window Deskbar opens when a start needs the folder trusted: the same console comes forward.

@@ -64,8 +64,9 @@ A session can also add a note for later to its own workspace (the one its VS Cod
 Double-click a task's line, on the bar or in the tasks window, and you go to its workspace and then to its session:
 
 - A background session (one started with `claude --bg`, by Deskbar or by you) gets a Windows Terminal window attached to it with `claude attach`, titled after the task with "· Claude" on the end and in Deskbar's own terminal look. On the bar and in quick find it carries Claude's icon, taken from your `claude.exe`, rather than the terminal's, so a session's window stands out from your other terminals. If that window is already open, it comes to the front instead: only one window can be attached to a session at a time, and a second one would take the session from the first.
-- A session you started in VS Code or a terminal brings its VS Code window to the front.
+- A session you started in a terminal or a console window brings that window to the front. A session you started in VS Code brings its VS Code window to the front.
 - A session that has ended is resumed first, then its window opens.
+- When there is nothing to bring forward (no window holds the session, or the session has ended and Claude Code no longer keeps it), the task's chat says so in one line.
 - A note with no session just takes you to its workspace. A double-click never starts a session.
 
 The first click of that double-click opens the task in the tasks panel. To go to the session without that, right-click a Claude task's line and pick **Open Claude**, right after Edit, on the bar and in the tasks window: it does what the double-click does, and the task stays as it was. In the tasks panel a Claude task's line also has an **Open Claude** button, the small open-in-window icon next to its comments, that does the same in one click.
