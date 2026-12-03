@@ -1151,6 +1151,11 @@ public sealed record ChatMessage(string Id, ChatRole Role, string Text, int Imag
     /// <summary>For a <see cref="ChatRole.Peer"/> message, the sending session's name as Claude Code gave it (its title,
     /// often cut with "…"), or empty when it gave none. Empty for the other roles.</summary>
     public string From { get; init; } = "";
+
+    /// <summary>For Claude's message: it came after a `task ask` step in the same turn, so it is the closing reply that says
+    /// the board's question again, and the page folds it to one line (ClaudeChatStream.MarkAfterAsk). Set by the stream,
+    /// never by the reader; false everywhere else.</summary>
+    public bool AfterAsk { get; init; }
 }
 
 /// <summary>The steps Claude took between two messages, oldest first. The item's At is its first step's.</summary>

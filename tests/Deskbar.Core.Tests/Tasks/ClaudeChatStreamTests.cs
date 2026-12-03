@@ -235,7 +235,64 @@ public class ClaudeChatStreamTests
         Assert.Equal(chat.Count, ClaudeChatStream.Visible(chat).Count);
     }
 
-    // ---- which session ----------------------------------------------------------------------------------------------
+    // ---- a closing reply after a question folds (task 17facd3c) ----------------------------------------------------
+
+    static bool[] AfterAsk(StreamView view) =>
+        [.. view.Entries.Select(e => e.Item).OfType<ChatMessage>().Select(m => m.AfterAsk)];
+
+    [Fact]
+    public void Claudes_reply_after_a_task_ask_in_the_same_turn_is_marked()
+    {
+        var chat = Chat(
+            Human("why can't i close?", 0),
+            Said("checking", 1),
+            Shell("r1", "git log", 2),
+            Shell("a1", "\"$APPDATA/Deskbar/deskbar.cmd\" task ask - --session s1 <<'EOF'", 3),
+            Said("Pick one: detach it, or close it yourself.", 4));
+
+        var view = ClaudeChatStream.Build(chat, [], false);
+
+        Assert.Equal(["why can't i close?", "checking", "steps:1", "Pick one: detach it, or close it yourself."], Texts(view));
+        Assert.Equal([false, false, true], AfterAsk(view));
+    }
+
+    [Fact]
+    public void The_owners_next_prompt_ends_the_turn_and_its_replies_are_not_marked()
+    {
+        var chat = Chat(
+            Shell("a1", "deskbar.cmd task ask - --session s1", 0),
+            Said("asked", 1),
+            Human("detach", 10),
+            Said("done", 11));
+
+        Assert.Equal([true, false, false], AfterAsk(ClaudeChatStream.Build(chat, [], false)));
+    }
+
+    [Fact]
+    public void A_comment_delivered_by_a_resume_ends_the_turn_though_it_is_not_drawn()
+    {
+        var chat = Chat(
+            Shell("a1", "deskbar.cmd task ask - --session s1", 0),
+            Said("asked", 1),
+            Human(SessionBriefing.Commented(Task(), "detach"), 10),
+            Said("detached", 11));
+
+        var view = ClaudeChatStream.Build(chat, [], false);
+
+        Assert.Equal(["asked", "detached"], Texts(view));
+        Assert.Equal([true, false], AfterAsk(view));
+    }
+
+    [Fact]
+    public void Other_shim_calls_and_a_command_that_only_mentions_ask_mark_nothing()
+    {
+        var chat = Chat(
+            Shell("h1", "deskbar.cmd task status-line - --session s1", 0),
+            Shell("g1", "grep -n \"task ask\" README.md", 1),
+            Said("done", 2));
+
+        Assert.Equal([false], AfterAsk(ClaudeChatStream.Build(chat, [], false)));
+    }
 
     static TaskSession Session(string id, int joinedSeconds, bool ended = false, bool replaced = false) =>
         new(id, @"C:\made\up", T0.AddSeconds(joinedSeconds), ended ? T0.AddSeconds(joinedSeconds + 1) : Maybe<DateTimeOffset>.None)
