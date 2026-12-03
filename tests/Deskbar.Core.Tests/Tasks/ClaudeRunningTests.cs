@@ -88,6 +88,35 @@ public class ClaudeRunningTests
         Assert.Equal(1, ClaudeRunning.Count([Agent("w1", busy: true)], woken, Now, new Dictionary<string, DateTimeOffset>(), ended));
     }
 
+    // Deskbar-reports #20: InTurn is the one rule for "in a turn" outside the count too (the machine-busy pause, the
+    // waker's holds). A session listed busy/working whose Stop came after its last prompt is NOT in a turn: it waits on a
+    // background build or a Monitor of its own. A prompt after the Stop is, a busy/done row or one with no process is not,
+    // and with no hooks heard the list decides. A tie counts as in a turn, the safe side, as in Count.
+    [Fact]
+    public void In_a_turn_takes_the_hooks_over_a_working_row()
+    {
+        var started = new Dictionary<string, DateTimeOffset>
+        {
+            ["waits"] = Now.AddMinutes(-50),
+            ["again"] = Now.AddMinutes(-1),
+            ["tie"] = Now.AddMinutes(-5),
+        };
+        var ended = new Dictionary<string, DateTimeOffset>
+        {
+            ["waits"] = Now.AddMinutes(-49),
+            ["again"] = Now.AddMinutes(-2),
+            ["tie"] = Now.AddMinutes(-5),
+        };
+
+        Assert.False(ClaudeRunning.InTurn(Agent("waits", busy: true), started, ended));
+        Assert.True(ClaudeRunning.InTurn(Agent("again", busy: true), started, ended));
+        Assert.True(ClaudeRunning.InTurn(Agent("tie", busy: true), started, ended));
+        Assert.True(ClaudeRunning.InTurn(Agent("unheard", busy: true), started, ended));
+        Assert.False(ClaudeRunning.InTurn(Agent("again", busy: true, state: "done"), started, ended));
+        Assert.False(ClaudeRunning.InTurn(Agent("again", busy: false), started, ended));
+        Assert.False(ClaudeRunning.InTurn(Agent("again", busy: true, process: false), started, ended));
+    }
+
     [Fact]
     public void Free_slots_never_go_below_zero()
     {

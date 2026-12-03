@@ -175,6 +175,8 @@ public sealed class UsageLogTests : IDisposable
             UsageEvents.MessageHeld("the manager's comment", "Search", 1));
         Assert.Equal("The manager's comment to Search goes after 12 min, a slot is free",
             UsageEvents.MessageGoes("the manager's comment", "Search", TimeSpan.FromMinutes(12)));
+        Assert.Equal("A watch nudge to Search goes after 9 min into the turn its session is in",
+            UsageEvents.MessageGoesIntoTurn("a watch nudge", "Search", TimeSpan.FromMinutes(9)));
     }
 
     // The waiting line under the alarm names what holds it, so "until 20:36" carries its why.

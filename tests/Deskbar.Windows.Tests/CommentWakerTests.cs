@@ -917,6 +917,58 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("after the turn", InboxText("aaaaaaaa-1"));
     }
 
+    // Deskbar-reports #20 (2026-12-03): two watch nudges held for a slot while their session was idle stayed held after the
+    // user's comments woke it, for as long as the pace was 0. A session in a turn reads its inbox at that turn's Stop,
+    // inside a turn the cap already counts, so a held message for it goes now, free slot or not, into the inbox.
+    [Fact]
+    public void A_held_nudge_goes_into_the_inbox_once_its_session_is_in_a_turn()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+        Assert.Equal(1, waker.HeldCount);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+
+        // The user's comment woke it: a prompt, and the list shows it working. Still at the cap.
+        clock = At + TimeSpan.FromMinutes(1);
+        tasks.TurnStarted("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true }]);
+
+        Assert.Equal(0, waker.HeldCount);
+        Assert.Contains("your merge's runs finished", InboxText("aaaaaaaa-1"));
+        Assert.Empty(resumed);
+    }
+
+    // The other half of the same rule: a session listed busy/working whose Stop hook came after its last prompt is waiting
+    // on a background job of its own, and its live waiter would read the inbox at once and start a turn. At the cap,
+    // Deskbar's message for it waits for a slot like one for an idle session, and goes once a slot frees.
+    [Fact]
+    public void At_the_cap_a_nudge_for_a_session_waiting_on_its_own_job_waits_for_a_slot()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        clock = At + TimeSpan.FromMinutes(1);
+        tasks.TurnStarted("aaaaaaaa-1");
+        clock = At + TimeSpan.FromMinutes(2);
+        tasks.TurnEnded("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true }]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+        Assert.Equal(1, waker.HeldCount);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+
+        atCap = false;
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true }]);
+        Assert.Equal(0, waker.HeldCount);
+        Assert.Contains("your merge's runs finished", InboxText("aaaaaaaa-1"));
+    }
+
     // A prompt by the hooks with no Stop after it, but the list shows the session idle (a turn ended by an Esc runs no Stop
     // hook): the comment goes into the inbox, where a live waiter reads it.
     [Fact]

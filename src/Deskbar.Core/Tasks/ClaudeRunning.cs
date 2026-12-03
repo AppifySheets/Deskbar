@@ -49,14 +49,26 @@ public static class ClaudeRunning
         IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null)
     {
         var (started, ended) = (turnsStarted ?? NoTurns, turnsEnded ?? NoTurns);
-        var working = listed.Where(agent => Working(agent) && !TurnEndedByHook(agent.SessionId, started, ended))
+        var working = listed.Where(agent => InTurn(agent, started, ended))
             .Select(agent => agent.SessionId).ToImmutableHashSet();
         var justWoken = woken.Where(pair => now - pair.Value < SessionKeeper.Grace && !working.Contains(pair.Key)).Count();
         return working.Count + justWoken;
     }
 
-    /// <summary>A listed session whose turn is in flight in a running process.</summary>
+    /// <summary>A listed session whose turn is in flight in a running process, by the list alone.</summary>
     public static bool Working(ClaudeAgent agent) => agent is { HasProcess: true, Busy: true, TurnOver: false };
+
+    /// <summary>
+    /// Whether a listed session is in a turn, by the hook-aware rule the cap counts with: Working, and no Stop hook since its
+    /// last prompt (see the header). Every place that asks "is this session in a turn" for pacing or pausing asks this,
+    /// so they all agree with the cap (Deskbar-reports #20, 2026-12-03). The machine-busy pause asked the list alone: four
+    /// sessions it paused ended their turns with a background build or a Monitor still running, stayed listed WORKING, so
+    /// they were never marked as waiting and never told to carry on. And CommentWaker held a nudge for a slot while its
+    /// session was in a turn the cap already counted.
+    /// </summary>
+    public static bool InTurn(ClaudeAgent agent, IReadOnlyDictionary<string, DateTimeOffset> turnsStarted,
+        IReadOnlyDictionary<string, DateTimeOffset> turnsEnded) =>
+        Working(agent) && !TurnEndedByHook(agent.SessionId, turnsStarted, turnsEnded);
 
     /// <summary>
     /// Whether the session's Stop hook came after its last prompt, so its turn is over whatever the list says (see the

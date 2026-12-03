@@ -95,7 +95,7 @@ public sealed partial class ClaudeSessions
     bool TaskWorking(Guid taskId) =>
         Current(taskId) is { HasValue: true } task
         && lastLive.Any(agent => task.Value.Sessions.Any(session => session.Id == agent.SessionId)
-            && ClaudeRunning.Working(agent) && !ClaudeRunning.TurnEndedByHook(agent.SessionId, tasks.TurnsStarted, tasks.TurnsEnded));
+            && ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded));
 
     void MarkStartedAnyway(Guid taskId) => startedAnyway = startedAnyway.SetItem(taskId, new AnywayMark(scheduler.Now, false));
 

@@ -251,6 +251,13 @@ public static class UsageEvents
     public static string MessageGoes(string what, string title, TimeSpan waited) =>
         $"{Capital(what)} to {title} goes after {Minutes(waited)}, a slot is free";
 
+    /// <summary>
+    /// "A watch nudge to Search number lookup goes after 9 min into the turn its session is in" (Deskbar-reports #20): a held
+    /// message whose session is working already goes without a slot, read at that turn's end.
+    /// </summary>
+    public static string MessageGoesIntoTurn(string what, string title, TimeSpan waited) =>
+        $"{Capital(what)} to {title} goes after {Minutes(waited)} into the turn its session is in";
+
     /// <summary>"The manager's comment to Search waits for you: you held the task, and it goes once you start it anyway or comment".</summary>
     public static string MessageHeldByYou(string what, string title) =>
         $"{Capital(what)} to {title} waits for you: you held the task, and it goes once you start it anyway or comment";
