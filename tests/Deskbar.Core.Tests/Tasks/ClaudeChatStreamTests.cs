@@ -283,6 +283,44 @@ public class ClaudeChatStreamTests
         Assert.Equal([true, false], AfterAsk(view));
     }
 
+    // A waiter's wake (the owner's comment handed over by the Stop hook) or a background job's report is a task-notification:
+    // it starts a new turn but leaves no item in the chat, so the turn boundary has to come from the reader (review finding 1).
+    [Fact]
+    public void A_task_notification_wake_ends_the_turn_though_it_leaves_no_item()
+    {
+        var wake = $$$"""{"type":"user","uuid":"w1","timestamp":"{{{Stamp(10)}}}","origin":{"kind":"task-notification"},"message":{"role":"user","content":{{{J("<task-notification>\n<summary>Deskbar</summary>\n</task-notification>")}}}}}""";
+        var chat = Chat(
+            Shell("a1", "deskbar.cmd task ask - --session s1", 0),
+            Said("asked", 1),
+            wake,
+            Said("the real answer", 11));
+
+        Assert.Equal([true, false], AfterAsk(ClaudeChatStream.Build(chat, [], false)));
+    }
+
+    // The forms Claude really writes (review finding 2, measured over 1055 ask commands on this machine): the shim in a
+    // variable, a PowerShell here-string first, the result piped on, the ask chained after another command.
+    [Theory]
+    [InlineData("D=\"$APPDATA/Deskbar/deskbar.cmd\"; S=s1; \"$D\" task status-line - --session $S <<'EOF'\nworking\nEOF\n\"$D\" task ask - --session $S <<'EOF'\nPick one\nEOF")]
+    [InlineData("@'\nPick one: A or B\n'@ | & \"$env:APPDATA\\Deskbar\\deskbar.cmd\" task ask - --session s1")]
+    [InlineData("\"$APPDATA/Deskbar/deskbar.cmd\" task ask - --session s1 <<'EOF' | head -3\nPick one\nEOF")]
+    [InlineData("git push -q && deskbar task ask - --deploy --session s1 <<'EOF'\nRedeploy it\nEOF")]
+    [InlineData("$d = \"$env:APPDATA\\Deskbar\\deskbar.cmd\"; & $d task ask - --session s1")]
+    public void Each_real_form_of_an_ask_marks_the_reply(string command)
+    {
+        var chat = Chat(Shell("a1", command, 0), Said("asked", 1));
+
+        Assert.Equal([true], AfterAsk(ClaudeChatStream.Build(chat, [], false)));
+    }
+
+    [Fact]
+    public void A_question_body_that_mentions_task_ask_is_data_not_an_ask()
+    {
+        var chat = Chat(Shell("c1", "deskbar.cmd task comment - --session s1 <<'EOF'\nI will run deskbar.cmd task ask later\nEOF", 0), Said("noted", 1));
+
+        Assert.Equal([false], AfterAsk(ClaudeChatStream.Build(chat, [], false)));
+    }
+
     [Fact]
     public void Other_shim_calls_and_a_command_that_only_mentions_ask_mark_nothing()
     {
