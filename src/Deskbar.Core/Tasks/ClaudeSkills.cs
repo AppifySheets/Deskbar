@@ -201,6 +201,79 @@ public static class ClaudeSkills
         Frontmatter.Match(skillFile) is { Success: true } block
         && block.Groups[1].Value.Split('\n').Any(line => UserOnlyLine.IsMatch(line.TrimEnd('\r')));
 
+    /// <summary>
+    /// The files a skill named in a comment may be written in, the one Claude Code would load first at the front:
+    /// the user's own (<paramref name="claudeHome"/>, ~/.claude or CLAUDE_CONFIG_DIR), then each folder's .claude, a
+    /// SKILL.md before a command's .md at each level; for a plugin's "plugin:skill", the plugin's install folders
+    /// (<paramref name="pluginRoots"/>, from <see cref="PluginRoots"/>). Empty for a name that could reach outside those
+    /// folders, so nothing outside them is ever read.
+    /// </summary>
+    //
+    // WHY NOT ONLY THE REPO'S FOLDERS (Deskbar-reports #22, Deskbar task 48275e6a). Until then only <repo>/.claude was
+    // looked in, because a comment was delivered as a skill only when it named one of the repo's own. Now any skill Claude
+    // Code lists for the session counts (SkillCatalog.Runs), so a user-level skill or a plugin's with
+    // disable-model-invocation must be found as well, or its comment is sent as a Skill tool request Claude Code refuses.
+    // The order follows Claude Code's documented precedence: a personal skill wins over a project's of the same name, and
+    // a skill over a command; a plugin's skill has its own "plugin:" namespace, so it cannot clash with either.
+    public static IReadOnlyList<string> SkillFiles(string skill, IReadOnlyList<string> folders, string claudeHome, IReadOnlyList<string> pluginRoots) =>
+        skill.Split(':') switch
+        {
+            [var name] when Safe(name) =>
+            [
+                Path.Combine(claudeHome, "skills", name, "SKILL.md"),
+                .. folders.Select(folder => Path.Combine(folder, ".claude", "skills", name, "SKILL.md")),
+                Path.Combine(claudeHome, "commands", name + ".md"),
+                .. folders.Select(folder => Path.Combine(folder, ".claude", "commands", name + ".md")),
+            ],
+            [var plugin, var name] when Safe(plugin) && Safe(name) =>
+            [
+                .. pluginRoots.Select(root => Path.Combine(root, "skills", name, "SKILL.md")),
+                .. pluginRoots.Select(root => Path.Combine(root, "commands", name + ".md")),
+            ],
+            _ => [],
+        };
+
+    // One part of a skill's name that can be a folder's or a file's name and nothing more: a skill name's characters
+    // (no separator can be among them) and never "." or "..", so Path.Combine cannot climb out of the skills folder.
+    static bool Safe(string part) => IsSkillName(part) && !part.Contains("..", StringComparison.Ordinal) && part != ".";
+
+    /// <summary>
+    /// Where a plugin is installed, read from Claude Code's plugins/installed_plugins.json: the installPath of every
+    /// install of that plugin, whichever marketplace it came from, the most recently updated first. Empty when the file
+    /// is not JSON, has no such plugin, or is laid out differently.
+    /// </summary>
+    //
+    // The file, as claude 2.1.335 writes it (read 2026-12-03): {"version":2,"plugins":{"superpowers@claude-plugins-official":
+    // [{"scope":"user","installPath":"C:\\...\\cache\\claude-plugins-official\\superpowers\\7.0.2","lastUpdated":"..."}]}}.
+    // The key is "plugin@marketplace" and the skill's name carries only the plugin, so every marketplace's is a candidate.
+    public static IReadOnlyList<string> PluginRoots(string installedPluginsJson, string plugin)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(installedPluginsJson);
+            return json.RootElement.ValueKind == JsonValueKind.Object
+                   && json.RootElement.TryGetProperty("plugins", out var plugins) && plugins.ValueKind == JsonValueKind.Object
+                ? plugins.EnumerateObject()
+                    .Where(entry => entry.Name.Split('@')[0] == plugin && entry.Value.ValueKind == JsonValueKind.Array)
+                    .SelectMany(entry => entry.Value.EnumerateArray())
+                    .Where(install => install.ValueKind == JsonValueKind.Object
+                        && install.TryGetProperty("installPath", out var path) && path.ValueKind == JsonValueKind.String)
+                    .Select(install => (Path: install.GetProperty("installPath").GetString()!,
+                        Updated: install.TryGetProperty("lastUpdated", out var at) && at.ValueKind == JsonValueKind.String ? at.GetString()! : ""))
+                    // A blank path would make Path.Combine look relative to Deskbar's own working folder.
+                    .Where(install => install.Path.Trim().Length > 0)
+                    // ISO 8601 times in one format sort as text; a missing one sorts last.
+                    .OrderByDescending(install => install.Updated, StringComparer.Ordinal)
+                    .Select(install => install.Path)
+                    .ToList()
+                : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     // The frontmatter block: "---" as the file's first line (after an optional byte-order mark), then lines up to the next "---".
     static readonly Regex Frontmatter = new(@"\A﻿?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(\r?\n|\z)", RegexOptions.Compiled | RegexOptions.Singleline);
 
@@ -235,6 +308,22 @@ public sealed record ClaudeInit(IReadOnlyList<string> Skills, IReadOnlyList<stri
         home.Match(
             atHome => Skills.Union(Commands.Except(atHome.Commands, StringComparer.Ordinal), StringComparer.Ordinal).ToList(),
             () => Skills);
+
+    /// <summary>
+    /// Whether a comment opening with "/<paramref name="skill"/>" names a skill a session here has (CommentWaker's
+    /// knowsSkill): any skill Claude Code lists here, the user's and the plugins' as well as the repo's, which is
+    /// <see cref="Known"/>; or a command listed here that a skill file stands behind (<paramref name="written"/>, for a
+    /// user skill an older Claude Code left out of "skills"). Never a built-in such as /compact, which has no file.
+    /// </summary>
+    //
+    // NOT THE COMMENT BOX'S LIST (Deskbar-reports #22, Deskbar task 48275e6a). The "/" list shows only the repo's own
+    // skills, on Petre's word (SkillCatalog.For), and delivery used to accept only what that list showed. So "/humanizer"
+    // or "/superpowers:brainstorming" typed into a comment went to the session as plain words, and whether it ran was
+    // up to the model reading them: "the /skills do not work from the new chat message bar (sometimes)". What the list
+    // offers is a choice of what to show; what runs is everything the session itself could run when typed.
+    public bool Runs(string skill, Maybe<ClaudeInit> home, Func<string, bool> written) =>
+        Known(home).Contains(skill, StringComparer.Ordinal)
+        || (Commands.Contains(skill, StringComparer.Ordinal) && written(skill));
 }
 
 /// <summary>
