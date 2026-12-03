@@ -716,7 +716,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // A second step on purpose: Woken drops a snooze whenever the status changes in the SAME step, and this
                 // step changed it, so the snooze goes on afterwards, where the status is already Backlog.
                 .Map(board => board.SleepUntilNextRun(id, now))
-            : ChangeOpen(id, t => BecameDone(t, now) with { Question = Maybe<string>.None, UpdatedAt = now, Assignee = Assignee.Me });
+            // A PARENT WAITS FOR ITS SUBTASKS (Deskbar task a23a93e4, SubtaskWait's header): while one of them is unfinished
+            // (neither Done nor closed) the parent cannot be Done, and the refusal names what is left. TaskService.MarkDone
+            // puts the waiting line on the task, and the last subtask to finish wakes the parent's session.
+            : SubtaskWait.HoldsDone(this, id)
+                ? Result.Failure<TaskBoard>(SubtaskWait.Refusal(SubtaskWait.Unfinished(this, id)))
+                : ChangeOpen(id, t => BecameDone(t, now) with { Question = Maybe<string>.None, UpdatedAt = now, Assignee = Assignee.Me, WaitsForSubtasks = false });
+
+    /// <summary>
+    /// The task's Done was refused for an unfinished subtask (Deskbar task a23a93e4, SubtaskWait): it is marked as waiting
+    /// for its subtasks (<see cref="TaskItem.WaitsForSubtasks"/>) and its status line says so, for Petre to read.
+    /// </summary>
+    public Result<TaskBoard> WaitForSubtasks(Guid id, DateTimeOffset now) =>
+        ChangeOpen(id, t => t with { WaitsForSubtasks = true, StatusLine = SubtaskWait.Line, UpdatedAt = now });
 
     // --- what Petre does ---------------------------------------------------------------------------
 

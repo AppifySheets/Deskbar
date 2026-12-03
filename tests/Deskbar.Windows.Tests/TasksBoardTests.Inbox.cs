@@ -1281,8 +1281,9 @@ public partial class TasksBoardTests
         using var t = Build();
         var parent = t.Tasks.Create("Headplane logo", t.Gepha, Session("s1")).Value.Id;
         var child = t.Tasks.Create("Privacy page", t.Gepha, Session("s2")).Value.Id;
-        t.Tasks.SetParent(child, Maybe.From(parent));
+        // Done before the subtask comes: a parent with an unfinished subtask is refused its Done (task a23a93e4).
         t.Tasks.MarkDone(parent);
+        t.Tasks.SetParent(child, Maybe.From(parent));
         t.Controller.Show();
         ChooseInbox(t);
         t.Controller.ShowTask(parent);
@@ -1324,8 +1325,9 @@ public partial class TasksBoardTests
     {
         using var t = Build();
         var parent = t.Tasks.Create("Headplane logo", t.Gepha, Session("s1")).Value.Id;
-        var child = t.Tasks.AddNote("Privacy page", t.Gepha, parent: parent).Value.Id;
+        // Done before the subtask comes: a parent with an unfinished subtask is refused its Done (task a23a93e4).
         t.Tasks.MarkDone(parent);
+        var child = t.Tasks.AddNote("Privacy page", t.Gepha, parent: parent).Value.Id;
         t.Controller.Show();
         ChooseInbox(t);
 

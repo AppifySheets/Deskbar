@@ -720,6 +720,8 @@ public static class SessionBriefing
         .. anyLive ? [Messaging] : Array.Empty<string>(),
         "This task has subtasks:",
         .. Listed(subtasks, transcript, more),
+        // Deskbar task a23a93e4 (SubtaskWait): said up front, so the session does not learn it from a refused `task done`.
+        "This task cannot be marked done while one of its subtasks is unfinished (neither done nor closed). Deskbar wakes you once the last one is.",
     ];
 
     // Siblings or subtasks: each one's line, the user's description and its sessions, at most FamilyList of them.

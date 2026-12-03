@@ -255,7 +255,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // "picked" reads as filed, a lastComment that is not a number reads as unlooked-at. Still version 2: an older build
         // drops it on its next save, which stops Deskbar watching those issues and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantIssueListConverter))]
-        IReadOnlyList<IssueDto>? Issues = null);
+        IReadOnlyList<IssueDto>? Issues = null,
+        // TaskItem.WaitsForSubtasks (Deskbar task a23a93e4): the session's Done was refused for an unfinished subtask.
+        // Written only when true and read tolerantly like the other flags. Still version 2: an older build drops it on its
+        // next save, which costs at most a stalled ask to that parent's session, or its wake if its last subtask is moved away.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? WaitsForSubtasks = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -409,7 +414,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
                 ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side == IssueSide.Picked ? "picked" : "filed", i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
-                : null);
+                : null,
+            t.WaitsForSubtasks ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -527,6 +533,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                     i.Side == "picked" ? IssueSide.Picked : IssueSide.Filed, i.LastComment, i.Closed == true, i.Since)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
+            // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
+            WaitsForSubtasks = d.WaitsForSubtasks == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

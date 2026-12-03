@@ -98,6 +98,11 @@ public enum WakeReason
     /// apart from its event wakes so the usage investigator can tell the two apart.
     /// </summary>
     QuestionRelay,
+    /// <summary>
+    /// Added for Deskbar task a23a93e4: a parent's last unfinished subtask turned Done or closed, and its session is woken
+    /// to look over the whole and finish it (SubtaskWait).
+    /// </summary>
+    SubtasksFinished,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -142,6 +147,7 @@ public static class WakeLedger
         [WakeReason.MachineBusyPause] = "machine-busy-pause",
         [WakeReason.MachineBusyResume] = "machine-busy-resume",
         [WakeReason.QuestionRelay] = "question-relay",
+        [WakeReason.SubtasksFinished] = "subtasks-finished",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

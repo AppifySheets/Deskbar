@@ -403,7 +403,9 @@ public sealed partial class RemoteControl
         && !service.TurnFromNudge(hook.SessionId)
         && !hook.BackgroundWork
         && service.Board.TaskOf(hook.SessionId)
-            .Map(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude)
+            // A parent waiting for its subtasks (Deskbar task a23a93e4, SubtaskWait.Waits) was told to end its turn: it is not
+            // parked, and the nudge would only send it to ask the user about work its subtasks are doing.
+            .Map(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude && !SubtaskWait.Waits(service.Board, t))
             .GetValueOrDefault(false);
 
     // STOP WITH A QUESTION SET ASIDE (task 8bd18246, RepliedTasks): Deskbar took the task out of "Waiting on you" while the
