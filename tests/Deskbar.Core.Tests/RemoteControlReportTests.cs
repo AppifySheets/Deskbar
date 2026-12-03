@@ -130,4 +130,116 @@ public class RemoteControlReportTests
     [Fact]
     public void Report_is_listed_in_the_usage() =>
         Assert.Contains(ControlUsage.All, c => c.Verb == "report");
+
+    // --- a session's own report: `report <text>|- --session <id>` (Deskbar task 97354d8c) ---
+
+    const string Session = "5e55105e-0000-4000-8000-000000000001";
+    const string Repo = @"C:\repos\TaskSpaces";
+
+    readonly TaskService tasks = new(new MemoryTaskStore(), () => new DateTimeOffset(2026, 12, 3, 9, 0, 0, TimeSpan.Zero));
+    readonly List<(string Text, Maybe<Guid> Task)> filedBySession = [];
+
+    sealed class MemoryTaskStore : ITaskStore
+    {
+        public Result<TaskBoard> Load() => TaskBoard.Empty;
+
+        public Result Save(TaskBoard board) => Result.Success();
+    }
+
+    // A control with both ways of filing, so a test can tell which one a form took.
+    RemoteControl WithTasks(WorkspaceManager manager, bool withSessionReport = true) =>
+        new(manager, tasks: tasks,
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success()),
+            fileReport: text => { filed.Add(text); return Result.Success("window-id"); },
+            fileSessionReport: withSessionReport
+                ? (text, task) => { filedBySession.Add((text, task)); return Result.Success("session-id"); }
+                : null);
+
+    [Fact]
+    public void A_sessions_report_goes_the_session_way_names_its_task_and_opens_no_window()
+    {
+        var manager = Started();
+        var control = WithTasks(manager);
+        Assert.Equal(ControlReply.Ok, control.Execute(["task", "new", "Fix the bar", "--session", Session, "--from", Repo]).ExitCode);
+        var task = tasks.Board.Tasks.Single();
+
+        var reply = control.Execute(["report", "  task list says done, the page says in progress  ", "--session", Session, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("session-id", Json(reply).GetProperty("report").GetString());
+        Assert.Contains("folded line", Json(reply).GetProperty("outcome").GetString());
+        // Not the window's way: the window opens on the user's screen with a dump.
+        Assert.Empty(filed);
+        var (text, named) = Assert.Single(filedBySession);
+        Assert.Equal(task.Id, named.Value);
+        Assert.StartsWith("task list says done, the page says in progress\n\n", text);
+        Assert.Equal(SessionReport.Note(task.Id), text.Split("\n\n")[1]);
+        Assert.Contains(task.Id.ToString()[..8], text);
+        // The title stays on the machine: it is the user's own words about their work.
+        Assert.DoesNotContain("Fix the bar", text);
+        Assert.Contains("the user was not asked and no debug dump was sent", text);
+    }
+
+    // `--session` may come before the text, as in a `task` command.
+    [Fact]
+    public void The_session_flag_may_come_first()
+    {
+        var reply = WithTasks(Started()).Execute(["report", "--session", Session, "it broke", "--from", Repo]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("it broke", Assert.Single(filedBySession).Text.Split("\n\n")[0]);
+    }
+
+    // A session with no task may still report; its note says so, and there is no task to write the outcome on.
+    [Fact]
+    public void A_session_with_no_task_still_reports_with_no_task_named()
+    {
+        var reply = WithTasks(Started()).Execute(["report", "it broke", "--session", Session, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        var (text, named) = Assert.Single(filedBySession);
+        Assert.True(named.HasNoValue);
+        Assert.EndsWith(SessionReport.Note(Maybe<Guid>.None), text);
+        Assert.DoesNotContain("folded line", Json(reply).GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public void A_sessions_report_is_refused_without_a_way_to_send_it_and_never_falls_back_to_the_window()
+    {
+        var reply = WithTasks(Started(), withSessionReport: false).Execute(["report", "x", "--session", Session, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Empty(filed);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void A_sessions_empty_report_is_refused(string text)
+    {
+        var reply = WithTasks(Started()).Execute(["report", text, "--session", Session, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Empty(filedBySession);
+    }
+
+    [Fact]
+    public void A_sessions_report_over_the_limit_with_its_note_is_refused()
+    {
+        var reply = WithTasks(Started()).Execute(["report", new string('a', ReportLimits.TextChars), "--session", Session, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Empty(filedBySession);
+    }
+
+    // The client side: the text after `report` still comes from stdin with --session after it, and only its length is traced.
+    [Fact]
+    public void A_sessions_report_reads_stdin_and_traces_only_the_length()
+    {
+        Assert.Equal(["report", "it broke", "--session", Session], ControlArguments.WithTextInput(["report", "-", "--session", Session], () => "it broke\n"));
+        // Every word after `report` is traced as its length (the flag and the id too, which costs nothing).
+        var trace = ControlArguments.ForTrace(["report", "it broke", "--session", Session, "--from", @"C:\f"]);
+        Assert.StartsWith("report (8 characters)", trace);
+        Assert.DoesNotContain("it broke", trace);
+    }
 }

@@ -186,7 +186,7 @@ public sealed class SessionBriefingTests
         Assert.Contains("Never close or delete a task", text);
         // Task 30a1e404: a page that shows the running commit is handed to Deskbar, which checks it with no session.
         Assert.Contains("If the app shows its commit at a URL, Deskbar checks it: task deploy-check - (the URL on stdin; after any ask), then stop.", text);
-        Assert.Contains("the code that needs judgement for yourself", text);
+        Assert.Contains("keep design, decisions and code needing judgement yourself", text);
         // The two old rules, each of which read as complete, are gone.
         Assert.DoesNotContain("the task is done", text);
         Assert.DoesNotContain("Another app's change", text);
@@ -230,6 +230,22 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("sonnet", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Deskbar task 97354d8c (Petre: "whenever a bug or inconsistency in deskbar is identified by a task, file a bug
+    // report in deskbar ... without user's involvement"): every session, with a task or still choosing one, is told to
+    // report Deskbar's own bugs through `report --session` with its own id, unasked.
+    [Fact]
+    public void Every_session_is_told_to_report_deskbars_own_bugs_unasked()
+    {
+        var onTask = SessionBriefing.Start(Start(), Task("Tasks board"), []);
+        var choosing = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
+
+        Assert.All(new[] { onTask, choosing }, text =>
+        {
+            Assert.Contains($"deskbar.cmd report - --session {Sid}", text);
+            Assert.Contains("(a Deskbar bug or inconsistency: report it unasked, once)", text);
+        });
+    }
+
     // Task 6e4dc116 (Petre: "still conflicting; you should keep rebasing open prs", then "make that a deskbar level change"):
     // every task session, in any repository, is told to keep its open pull request on top of its base, and to push the
     // rebase at once rather than hold it back while the tests run.
@@ -238,13 +254,14 @@ public sealed class SessionBriefingTests
     {
         var text = SessionBriefing.Start(Start(), Task("Tasks board"), []);
 
-        Assert.Contains("While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base without being asked", text);
-        Assert.Contains("watch the base until it is merged or closed, and as soon as the base moves or it conflicts, rebase it onto the latest base", text);
+        // Task 97354d8c tightened the wording for the `report` line's room; every rule below is still asserted.
+        Assert.Contains("While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base unasked", text);
+        Assert.Contains("watch the base until it is merged or closed, and once it moves or conflicts, rebase onto it", text);
         // Task 59d0aac1: a repository whose CLAUDE.md runs no CI or rebases only before the merge wins over this rule.
-        Assert.Contains("Where the repository's CLAUDE.md says otherwise (no CI, rebasing only before the merge), it wins.", text);
-        Assert.Contains("push it straight away with --force-with-lease", text);
+        Assert.Contains("The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).", text);
+        Assert.Contains("push at once with --force-with-lease", text);
         // Task c121bab5: the tests are CI's job after the push, and a base move mid-run means rebasing again at once.
-        Assert.Contains("a test run never does: let CI run the tests on what you pushed", text);
+        Assert.Contains("a test run never: CI tests what you pushed; test locally only if CI fails", text);
         Assert.Contains("If the base moves again while CI runs, rebase and push again at once", text);
     }
 

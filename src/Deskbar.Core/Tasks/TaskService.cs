@@ -560,6 +560,19 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>A line Deskbar itself writes into the thread (a resume, a stop, a failure), shown as "Deskbar".</summary>
     public Result Note(Guid id, string markdown) => Comment(id, TaskComment.DeskbarAuthor, markdown);
 
+    /// <summary>
+    /// A Deskbar line that is settled as it is written, so the task's chat shows it folded: there for the user to open,
+    /// asking nothing of them. One save, so no one ever sees it unfolded.
+    /// </summary>
+    // For the outcome of a problem report a session filed on its own (Deskbar task 97354d8c, Reporting.SessionReport):
+    // Petre wanted those filed "without user's involvement" and to "let them know if they want to know".
+    public Result FoldedNote(Guid id, string markdown)
+    {
+        var commentId = makeId();
+        return Apply(Board.Comment(id, TaskComment.DeskbarAuthor, markdown, now(), commentId)
+            .Bind(board => board.SettleComment(commentId, true, TaskComment.DeskbarAuthor, now())));
+    }
+
     // A COMMENT WAKES ITS SESSION (docs/superpowers/plans/2026-11-24-comment-wakes-session.md): Petre's own new comment
     // (no session) is announced on Commented once it is saved, and the app's CommentWaker hands it to the task's Claude
     // session. The manager's comment (TaskComment.ManagerAuthor) is announced too: it exists to hand a session work, and

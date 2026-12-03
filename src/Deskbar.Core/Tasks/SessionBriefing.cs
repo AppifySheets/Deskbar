@@ -825,7 +825,7 @@ public static class SessionBriefing
     // rule says to give one for the pull request, published page or anything else the user must open.
     static IEnumerable<string> Commands(string sessionId) =>
     [
-        "Free text (a title, status line, question or comment) always goes on stdin: - in its place, the text as a heredoc, for example",
+        "Free text (title, status line, question, comment) always goes on stdin: - in its place, the text as a heredoc:",
         $"  {Shim} task ask - --session {sessionId} <<'EOF'",
         "  Merge [PR 512](https://github.com/owner/repo/pull/512): CI is green",
         "  EOF",
@@ -921,7 +921,10 @@ public static class SessionBriefing
         // THE REPOSITORY'S OWN RULES WIN (task 59d0aac1). Some repositories run no CI on pull requests and rebase only
         // right before the merge (iam.ge's CLAUDE.md since 2026-11-08), and this line contradicted them with nothing to
         // say which wins. It now ends by saying: the repository's CLAUDE.md, where a session already looks for its rules.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base without being asked: watch the base until it is merged or closed, and as soon as the base moves or it conflicts, rebase it onto the latest base, resolve any conflict and push it straight away with --force-with-lease. A quick build may come before the push, a test run never does: let CI run the tests on what you pushed, and run them locally only when CI fails. If the base moves again while CI runs, rebase and push again at once. Where the repository's CLAUDE.md says otherwise (no CI, rebasing only before the merge), it wins.",
+        // Task 97354d8c tightened this line to make room for the `report` line, every rule kept: "without being asked"
+        // became "unasked", "as soon as the base moves or it conflicts, rebase it onto the latest base" became "once it
+        // moves or conflicts, rebase onto it", and the CI sentence lost its long form.
+        "While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base unasked: watch the base until it is merged or closed, and once it moves or conflicts, rebase onto it, resolve any conflict and push at once with --force-with-lease. A quick build may precede the push, a test run never: CI tests what you pushed; test locally only if CI fails. If the base moves again while CI runs, rebase and push again at once. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
         $"  {Shim} task answered --session {sessionId}   (when the user's reply or you settle your question; run it straight away; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once it is resolved.",
@@ -929,6 +932,18 @@ public static class SessionBriefing
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
         $"  {Shim} task later - --session {sessionId}   (the title of a follow-up note on your workspace, linked to your task as related)",
+        // SESSIONS REPORT DESKBAR'S OWN BUGS (Deskbar task 97354d8c, Petre: "whenever a bug or inconsistency in deskbar is
+        // identified by a task, file a bug report in deskbar. tell sessions to look for inconsistencies and file bugs
+        // automatically, without user's involvement, let them know if they want to know"). Every task session drives
+        // Deskbar through its commands and reads this briefing, so it is the first to see a command that answers wrongly,
+        // a page that shows something else than the store says, or a rule here that contradicts another. `report
+        // --session` sends it to the developers in the background, with no window and no debug dump, and Deskbar writes
+        // the reference on the task as a folded line (Reporting.SessionReport), which is the "if they want to know".
+        // "Unasked" is the point, so the line says it; "once" keeps a long session from filing the same thing each turn.
+        // The skill's "Your task" has the longer form (what counts, what to write). Paid for with cuts on the free-text,
+        // pull request, "Keep your conversation short", duplicate-of and "Before you start" lines, each keeping every rule
+        // it stated: the worst case (fifty offered tasks) measured 9,988 characters afterwards, 12 to spare.
+        $"  {Shim} report - --session {sessionId}   (a Deskbar bug or inconsistency: report it unasked, once)",
         // Task 5016d533: the link for a pull request or issue, for a session that joined after its start briefing.
         // Task ba216ac9: and never in what shows in the task's own chat (LinkLine's comment).
         $"  {Shim} task link <id>   (your task's link as markdown, for the top of each pull request, issue, mockup or document; never in the task's own chat)",
@@ -942,7 +957,9 @@ public static class SessionBriefing
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
         // test runs, searches and rebases go to a subagent on a cheaper model, and only the outcome comes back. No
         // model is named, because which ones a person has depends on their plan.
-        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, and take back only the outcome. Keep the design, decisions and the code that needs judgement for yourself.",
+        // Task 97354d8c: "and take back only the outcome. Keep the design, decisions and the code that needs judgement for
+        // yourself" became the shorter form below, for the `report` line's room.
+        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, taking back only the outcome; keep design, decisions and code needing judgement yourself.",
         // Petre: "can we also add a review step at the end by a smarter model?". A review reads the diff, not the
         // session, so it costs a fraction of the work it checks. It finds faults in the change; it does not rescue
         // a wrong approach, which is why a plan gets the same look before the code is written.
@@ -957,9 +974,10 @@ public static class SessionBriefing
         // pull request still open: it closes as that task's duplicate, and Deskbar gives its brief to the session building
         // it (TaskService.TellTheBuilder). The rule for judging the fit is long, so it lives in the skill's related-tasks
         // section (ClaudeSkill), which has no cap; this line only had room for the words it gained.
-        $"Before you start, look through {Shim} task list and {Shim} task list --closed for the same or related work, and read what their sessions did. Link it:",
+        // Task 97354d8c: the second "deskbar.cmd" went, for the `report` line's room.
+        $"Before you start, look through {Shim} task list and task list --closed for the same or related work, and read what their sessions did. Link it:",
         $"  {Shim} task relate <id> --session {sessionId}   (sessions on both tasks see it; task unrelate <id> removes it)",
-        $"  {Shim} task duplicate-of <id> --session {sessionId}   (your task is the same work as <id>, or a small change to what <id> still builds: it closes as its duplicate, <id>'s session is told)",
+        $"  {Shim} task duplicate-of <id> --session {sessionId}   (the same work as <id>, or a small change to what <id> still builds: your task closes as its duplicate, <id>'s session is told)",
         "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
         "Never close or delete a task, and leave the user's own notes alone unless they ask.",
     ];

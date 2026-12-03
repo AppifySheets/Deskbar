@@ -557,6 +557,9 @@ static class ClaudeSkill
     // ask names what to open as a link the tasks panel can click (task 08cdb052; reasoning above SessionBriefing.Commands).
     // A change to another app is reported once it runs there, `task deployed` (task 8470d176, phase 2; reasoning above
     // SessionBriefing.Commands and in RunningChanges' header).
+    // Deskbar's own bugs are reported unasked with `report --session` (Deskbar task 97354d8c; the reasoning is above the
+    // `report` line in SessionBriefing.Commands and in Reporting.SessionReport). The bullet is the long form: what counts,
+    // what to write, and what not to report.
     const string YourTask = """
         ## Your task
 
@@ -686,6 +689,18 @@ static class ClaudeSkill
           it does not fit, hand it back: `deskbar.cmd task reopen <task id>`, a `deskbar.cmd task comment <task id> -`
           saying why it is built on its own, then `deskbar.cmd task start <task id>`. Deskbar tells the other session
           only while its task is in progress; a duplicate of a task that waits on the user or is done is a plain close.
+        - Report Deskbar's own bugs, unasked. You drive Deskbar through its commands and read its briefings and
+          prompt lines, so you are often the first to see it go wrong: a command that refuses what its help says it
+          takes or answers something untrue, a task's page or the bar showing something other than `task list` says,
+          a briefing or nudge that contradicts another rule, a hook that misfires. When you see one, report it at once
+          with `deskbar.cmd report - --session <id>`, on stdin: what you ran or saw, what Deskbar did, what you
+          expected, and how to make it happen again. It leaves this machine unseen, so keep the user's own data out of
+          it: no names, task titles, file contents or anything from their work that the problem does not need. Do not
+          ask the user first and do not stop your work for it: the report goes to Deskbar's developers in the
+          background, with no window and no debug dump, and Deskbar puts its reference on your task as a folded line
+          the user opens if they want to know. Report each problem once,
+          not again on later turns. Not a report: your own mistakes, problems in other programs, or the user's choices.
+          Fixing it is the developers' job, unless your task is about Deskbar itself.
         - Leave the user's own notes alone unless they ask you to change one.
         """;
 

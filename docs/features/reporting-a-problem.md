@@ -32,6 +32,20 @@ EOF
 
 The report window opens already filled in and sending, with the debug dump of that moment, and shows the reference number or the saved copy as it does after Send. There is no contact question, since whoever sent it is not at the window to answer. The report ends with a line saying it came from the manager or from the command line, so whoever reads it knows the words may be a summary.
 
+## Reports Claude sessions send on their own
+
+A Claude session working on one of your tasks drives Deskbar through its commands all the time, so it is often the first to see Deskbar get something wrong: a command that answers something untrue, a task's page that disagrees with the task list, two rules in its briefing that contradict each other. Deskbar tells every such session to report what it found straight away, without asking you and without stopping its work.
+
+Such a report is different from yours in three ways:
+
+- No window opens. It is sent in the background.
+- No debug dump goes with it, so the titles of your windows stay on your machine. The session's own description is the report, and it is told to leave your data out of it.
+- It names the task it came from by its short id only, never its title, and ends with a line saying a session filed it on its own.
+
+If you want to know, the task's chat has a folded line from Deskbar with the report's reference number, or with the folder it was saved in when it could not be sent. A click opens it. Nothing moves the task or asks you anything.
+
+A session files a report with `deskbar.cmd report - --session <its id>`.
+
 ## Settings
 
 There is nothing to set up. The debug dump box and the contact line are chosen per report, in the window itself. **Report a problem…** is also on the Deskbar Pro tab in Manage.

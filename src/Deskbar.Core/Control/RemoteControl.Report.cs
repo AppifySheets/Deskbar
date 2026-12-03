@@ -21,6 +21,12 @@ namespace Deskbar.Core.Control;
 // The text is marked with who sent it from the command line, so whoever reads the report knows the words may be an
 // agent's summary rather than the user's own: the manager (told by the caller's folder, as `task` tells it), or
 // another caller of deskbar.cmd.
+//
+// `report <text>|- --session <id>` (Deskbar task 97354d8c) is a Claude session filing a problem it found in Deskbar ON
+// ITS OWN, as the start briefing and the skill tell every task session to. Nobody asked for it, so it opens no window and
+// sends no debug dump; the app sends it in the background and writes the outcome, folded, on the session's task
+// (Reporting.SessionReport has the reasoning). The reply cannot carry the reference for the pipe's reason above, so it
+// says where the reference will show.
 public sealed partial class RemoteControl
 {
     /// <summary>What a report sent by the manager session carries at its end, so the reader knows who wrote it.</summary>
@@ -32,9 +38,12 @@ public sealed partial class RemoteControl
     ControlReply Report(string[] rest)
     {
         // The client appends the caller's folder last (ControlArguments.WithCallerFolder), as it does for `task`.
-        var (words, from) = SplitFrom(rest);
+        var (afterFrom, from) = SplitFrom(rest);
+        // `--session <id>` may stand anywhere among the words, as in a `task` command (SplitSession).
+        var (words, session) = SplitSession(afterFrom);
         if (words is not [var text] || text.Trim().Length == 0)
             return ControlReply.Fail($"Say what happened.\n{ControlUsage.LineFor("report")}");
+        if (session is not null) return ReportBySession(text, session);
         if (fileReport is null) return ControlReply.Fail("A problem report cannot be sent from here.");
 
         var byManager = ManagerSession.IsManager(Folder(from), taskSessions?.ManagerFolder ?? "", LongPath);
@@ -50,6 +59,30 @@ public sealed partial class RemoteControl
                 sending = true,
                 // Said in the reply because the caller cannot see the window: where the outcome shows.
                 outcome = "The Report a problem window on the user's screen shows the send and the report's reference.",
+            }),
+            ControlReply.Fail);
+    }
+
+    // A session's own report (the --session form, see the header). Its task is the one it works on, live or ended (a
+    // resumed session keeps its id): the one the report's note names and the one that gets the folded outcome line. A
+    // session with no task may still file; the outcome then goes to the trace alone.
+    ControlReply ReportBySession(string text, string session)
+    {
+        if (fileSessionReport is null) return ControlReply.Fail("A problem report cannot be sent from here.");
+        var task = tasks is { } service ? service.Board.LastTaskOf(session) : Maybe<TaskItem>.None;
+        var signed = $"{text.Trim()}\n\n{SessionReport.Note(task.Map(t => t.Id))}";
+        if (signed.Length > ReportLimits.TextChars)
+            return ControlReply.Fail($"The report is {signed.Length:N0} characters with its note; the limit is {ReportLimits.TextChars:N0}.");
+
+        return fileSessionReport(signed, task.Map(t => t.Id)).Match(
+            id => Success(new
+            {
+                report = id,
+                sending = true,
+                // What the session may tell the user, and that it must not wait for anything.
+                outcome = task.HasValue
+                    ? "Sent in the background, with no window and no debug dump. Deskbar writes the reference on your task as a folded line once it is filed; carry on with your work."
+                    : "Sent in the background, with no window and no debug dump; carry on with your work.",
             }),
             ControlReply.Fail);
     }
