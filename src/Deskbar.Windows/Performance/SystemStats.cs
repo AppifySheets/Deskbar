@@ -13,7 +13,9 @@ namespace Deskbar.Windows.Performance;
 //           It passes 100 on a boosting CPU and is clamped. Falls back to % Processor Time where it is missing.
 //   Memory  in use over installed, from GlobalMemoryStatusEx.
 //   Disk    ACTIVE TIME, 100 minus % Idle Time, of the busiest physical disk. Task Manager shows one graph per
-//           disk; the bar has room for one, and the busiest is the one that explains a slow machine.
+//           disk; the bar has room for one, and the busiest is the one that explains a slow machine. A disk whose
+//           idle counter claims it was never idle is checked against its % Disk Time: see
+//           StatsMath.BusiestDisk. DiskName is the disk the number came from ("0 C:"), for the tooltip.
 //   GPU     Task Manager's reading: each engine's utilisation summed over the processes using it, and the
 //           busiest engine of the busiest GPU. None on a machine without the GPU counters.
 // The system drive's free space rides along for the tooltip, as the one disk number that is not a rate.
@@ -25,7 +27,8 @@ public sealed record SystemSample(
     double Disk,
     Maybe<double> Gpu,
     long SystemDriveFree,
-    long SystemDriveSize);
+    long SystemDriveSize,
+    string DiskName = "");
 
 // What the bar needs: an interface, so the tests hand it a fake and never depend on the load of whoever runs them.
 public interface ISystemStats
@@ -40,7 +43,7 @@ public sealed class SystemStats : ISystemStats, IDisposable
 
     readonly Lock gate = new();
     readonly Maybe<Pdh> pdh;
-    readonly Maybe<nint> cpu, disk, gpu;
+    readonly Maybe<nint> cpu, disk, diskTime, gpu;
     bool disposed;
 
     public SystemStats()
@@ -49,6 +52,9 @@ public sealed class SystemStats : ISystemStats, IDisposable
         cpu = pdh.Bind(p => p.Add(@"\Processor Information(_Total)\% Processor Utility")
             .Or(() => p.Add(@"\Processor(_Total)\% Processor Time")));
         disk = pdh.Bind(p => p.Add(@"\PhysicalDisk(*)\% Idle Time"));
+        // The disk's own evidence of work, read in the same collection as its idle time, so a disk whose idle
+        // counter is stuck at 0 can be told from one that is really busy (StatsMath.BusiestDisk).
+        diskTime = pdh.Bind(p => p.Add(@"\PhysicalDisk(*)\% Disk Time"));
         gpu = pdh.Bind(p => p.Add(@"\GPU Engine(*)\Utilization Percentage"));
         // The first collection, so the first tick's rates have something to be the difference from.
         pdh.Tap(p => p.Collect());
@@ -72,15 +78,19 @@ public sealed class SystemStats : ISystemStats, IDisposable
             if (disposed || pdh.HasNoValue || !pdh.Value.Collect()) return Maybe<SystemSample>.None;
             var (used, total) = Memory();
             var (free, size) = SystemDrive();
+            var (diskName, diskActive) = StatsMath.BusiestDisk(
+                disk.Map(Pdh.Values).GetValueOrDefault([]),
+                diskTime.Map(Pdh.Values).GetValueOrDefault([]));
             return new SystemSample(
                 Cpu: StatsMath.Percent(cpu.Bind(Pdh.Value).GetValueOrDefault()),
                 Memory: total == 0 ? 0 : StatsMath.Percent(100.0 * used / total),
                 MemoryUsed: used,
                 MemoryTotal: total,
-                Disk: disk.Map(Pdh.Values).Map(StatsMath.BusiestDisk).GetValueOrDefault(),
+                Disk: diskActive,
                 Gpu: gpu.Map(Pdh.Values).Bind(StatsMath.BusiestGpuEngine),
                 SystemDriveFree: free,
-                SystemDriveSize: size);
+                SystemDriveSize: size,
+                DiskName: diskName);
         }
     }
 
@@ -136,13 +146,38 @@ internal static class StatsMath
 {
     public static double Percent(double value) => Math.Clamp(double.IsFinite(value) ? value : 0, 0, 100);
 
-    // Active time of the busiest physical disk, from each disk's % Idle Time. "_Total" is the AVERAGE over
-    // disks, which would show a saturated second disk as half busy, so it is left out.
-    public static double BusiestDisk(IReadOnlyList<(string Instance, double Value)> idle) =>
-        idle.Where(d => d.Instance != "_Total")
-            .Select(d => Percent(100 - d.Value))
-            .DefaultIfEmpty(0)
-            .Max();
+    // Active time of the busiest physical disk, and that disk's instance name ("0 C:"), from each disk's
+    // % Idle Time. "_Total" is the AVERAGE over disks, which would show a saturated second disk as half busy, so
+    // it is left out. No disks at all reads ("", 0).
+    //
+    // A DEAD IDLE COUNTER (Deskbar task 76016893, "disk at 0 or 100?"): a laptop's bar showed DISK 100% while
+    // Task Manager said 0%. Active time is 100 minus idle, so a disk whose idle counter nothing updates (some
+    // virtual disks and storage drivers leave it at 0, PDH then sees no idle time pass) reads as fully busy for
+    // ever. The laptop could not be measured, so the rule only touches a reading that claims the disk was NEVER
+    // idle in the second, and checks that claim against the same disk's % Disk Time, a separate field of the
+    // driver's statistics: the time its requests were outstanding, summed over requests, so overlapping requests
+    // can take it past 100. A disk that really was busy for the whole second had at least one request
+    // outstanding all through it, so its % Disk Time is at least 100 and the reading stays 100. A disk that did
+    // no work reads 0 there, and one with a few background writes reads a few percent, which is then what the
+    // bar shows: no flicker between 0 and 100 as those writes come and go. Below "never idle" the idle reading
+    // is left alone, because there % Disk Time measures something else and was seen lower than it on a healthy
+    // disk (C: 1.6% active against 0.9% disk time, 2026-12-02). A disk the disk-time list does not have keeps
+    // its idle reading: no evidence against it is not evidence.
+    public static (string Name, double Active) BusiestDisk(
+        IReadOnlyList<(string Instance, double Value)> idle,
+        IReadOnlyList<(string Instance, double Value)> diskTime)
+    {
+        var timeOf = diskTime.GroupBy(d => d.Instance).ToDictionary(g => g.Key, g => g.First().Value);
+        var disks = idle.Where(d => d.Instance != "_Total")
+            .Select(d => (Name: d.Instance, Active: Percent(100 - d.Value)))
+            .Select(d => (d.Name,
+                          Active: d.Active >= 100 && timeOf.TryGetValue(d.Name, out var time)
+                              ? Percent(time)
+                              : d.Active))
+            .ToList();
+        // Stable, so a tie keeps the first disk listed.
+        return disks.Count == 0 ? ("", 0) : disks.OrderByDescending(d => d.Active).First();
+    }
 
     // Task Manager's GPU percentage. Instances read
     // "pid_1234_luid_0x00000000_0x0000D1B5_phys_0_eng_3_engtype_3D": one per process per engine. An engine's

@@ -213,7 +213,9 @@ internal sealed class StatsStrip : UniformGrid
         {
             $"CPU {sample.Cpu:0}%",
             $"Memory {sample.Memory:0}%, {Gigabytes(sample.MemoryUsed)} of {Gigabytes(sample.MemoryTotal)} GB in use",
-            $"Disk {sample.Disk:0}% active",
+            // Which disk the number is, so a reading that disagrees with Task Manager names the disk to look at
+            // there (task 76016893).
+            sample.DiskName.Length > 0 ? $"Disk {sample.Disk:0}% active (disk {sample.DiskName})" : $"Disk {sample.Disk:0}% active",
             sample.SystemDriveSize > 0
                 ? $"{System.IO.Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\')} {Gigabytes((ulong)sample.SystemDriveFree)} GB free of {Gigabytes((ulong)sample.SystemDriveSize)} GB"
                 : "",

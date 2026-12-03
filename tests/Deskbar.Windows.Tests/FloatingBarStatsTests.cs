@@ -285,9 +285,41 @@ public class FloatingBarStatsTests(ITestOutputHelper output)
     [Fact]
     public void Disk_is_the_busiest_physical_disk()
     {
-        Assert.Equal(70, StatsMath.BusiestDisk([("0 C:", 95), ("1 D:", 30), ("_Total", 62.5)]), 6);
-        Assert.Equal(0, StatsMath.BusiestDisk([]));
-        Assert.Equal(100, StatsMath.BusiestDisk([("0 C:", -3)]));
+        var (name, active) = StatsMath.BusiestDisk([("0 C:", 95), ("1 D:", 30), ("_Total", 62.5)], []);
+        Assert.Equal("1 D:", name);
+        Assert.Equal(70, active, 6);
+        Assert.Equal(("", 0.0), StatsMath.BusiestDisk([], []));
+        Assert.Equal(100, StatsMath.BusiestDisk([("0 C:", -3)], []).Active);
+    }
+
+    // Task 76016893: a disk whose idle counter is stuck at 0 read as 100% busy while Task Manager said 0%. A
+    // disk that claims it was never idle is held to its % Disk Time, which a disk busy all second has at 100 or
+    // more; below "never idle", and for a disk the disk-time list lacks, the idle reading stands.
+    [Fact]
+    public void A_disk_that_claims_it_was_never_idle_is_held_to_its_disk_time()
+    {
+        (string, double)[] idle = [("0 C:", 97), ("1", 0)];
+
+        // The dead counter on a disk that did nothing: disk 1 says never idle, its disk time says 0.
+        Assert.Equal(("0 C:", 3.0), Round(StatsMath.BusiestDisk(idle, [("0 C:", 2), ("1", 0)])));
+        // The dead counter on a disk with a few background writes: their disk time, not 100, and no flicker.
+        Assert.Equal(("1", 4.5), Round(StatsMath.BusiestDisk(idle, [("0 C:", 2), ("1", 4.5)])));
+        // Really saturated: overlapping requests take disk time past 100, and the reading stays 100.
+        Assert.Equal(("1", 100.0), StatsMath.BusiestDisk(idle, [("0 C:", 2), ("1", 340)]));
+        // No disk time for disk 1: its idle reading stands.
+        Assert.Equal(("1", 100.0), StatsMath.BusiestDisk(idle, [("0 C:", 2)]));
+        // A healthy disk below "never idle" keeps its idle reading even where disk time reads lower.
+        Assert.Equal(("0 C:", 3.0), Round(StatsMath.BusiestDisk([("0 C:", 97)], [("0 C:", 0.9)])));
+
+        static (string, double) Round((string Name, double Active) d) => (d.Name, Math.Round(d.Active, 6));
+    }
+
+    // The tooltip names the disk the number came from, and says nothing extra when there is none.
+    [Fact]
+    public void The_tooltip_names_the_busiest_disk()
+    {
+        Assert.Contains("Disk 4% active (disk 0 C:)", StatsStrip.TipText(Sample() with { DiskName = "0 C:" }, ""));
+        Assert.Contains("Disk 4% active\n", StatsStrip.TipText(Sample(), ""));
     }
 
     // Task Manager's GPU reading: per engine the sum over processes, then the busiest engine.
