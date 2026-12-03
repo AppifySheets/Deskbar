@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 using Xunit;
 
@@ -93,6 +94,86 @@ public class ClaudeSkillsTests
     [InlineData("", false)]
     public void A_skill_runs_only_when_typed_when_its_frontmatter_says_so(string file, bool userOnly) =>
         Assert.Equal(userOnly, ClaudeSkills.UserOnly(file));
+
+    // Deskbar-reports #22: a comment runs any skill the session has, not only the repo's own that the "/" list shows.
+    // Shaped like claude 2.1.335's init lines (2026-12-03): the "skills" array carries the user's and the plugins' skills,
+    // "slash_commands" those and the built-ins.
+    [Fact]
+    public void A_comment_runs_a_user_or_plugin_skill_but_never_a_built_in()
+    {
+        var home = new ClaudeInit(["humanizer", "superpowers:brainstorming"], ["compact", "humanizer", "superpowers:brainstorming", "deskbar"]);
+        var repo = new ClaudeInit(["humanizer", "superpowers:brainstorming"], ["compact", "humanizer", "superpowers:brainstorming", "deskbar", "refresh-pr"]);
+        Func<string, bool> written = name => name == "deskbar";
+
+        Assert.True(repo.Runs("humanizer", home, written));
+        Assert.True(repo.Runs("superpowers:brainstorming", home, written));
+        // The repo's own, which an older Claude Code left out of "skills".
+        Assert.True(repo.Runs("refresh-pr", home, written));
+        // A user skill left out of "skills" too: a command with a skill file behind it.
+        Assert.True(repo.Runs("deskbar", home, written));
+        Assert.False(repo.Runs("compact", home, written));
+        Assert.False(repo.Runs("etc", home, written));
+        // With no answer from home, the "skills" array and a written command still count; a built-in still does not.
+        Assert.True(repo.Runs("humanizer", Maybe<ClaudeInit>.None, written));
+        Assert.True(repo.Runs("deskbar", Maybe<ClaudeInit>.None, written));
+        Assert.False(repo.Runs("compact", Maybe<ClaudeInit>.None, written));
+    }
+
+    [Fact]
+    public void A_skills_files_are_the_users_first_then_the_folders_skill_before_command() =>
+        Assert.Equal(
+            [
+                Path.Combine(@"C:\u\.claude", "skills", "create-pr", "SKILL.md"),
+                Path.Combine(@"E:\wt", ".claude", "skills", "create-pr", "SKILL.md"),
+                Path.Combine(@"E:\repo", ".claude", "skills", "create-pr", "SKILL.md"),
+                Path.Combine(@"C:\u\.claude", "commands", "create-pr.md"),
+                Path.Combine(@"E:\wt", ".claude", "commands", "create-pr.md"),
+                Path.Combine(@"E:\repo", ".claude", "commands", "create-pr.md"),
+            ],
+            ClaudeSkills.SkillFiles("create-pr", [@"E:\wt", @"E:\repo"], @"C:\u\.claude", [@"C:\p\x"]));
+
+    [Fact]
+    public void A_plugin_skill_is_looked_for_in_the_plugins_install_folders() =>
+        Assert.Equal(
+            [
+                Path.Combine(@"C:\p\new", "skills", "brainstorming", "SKILL.md"),
+                Path.Combine(@"C:\p\old", "skills", "brainstorming", "SKILL.md"),
+                Path.Combine(@"C:\p\new", "commands", "brainstorming.md"),
+                Path.Combine(@"C:\p\old", "commands", "brainstorming.md"),
+            ],
+            ClaudeSkills.SkillFiles("superpowers:brainstorming", [@"E:\repo"], @"C:\u\.claude", [@"C:\p\new", @"C:\p\old"]));
+
+    // Nothing outside the skills folders is ever read: no name that could climb out or name a path.
+    [Theory]
+    [InlineData("..")]
+    [InlineData("a..b")]
+    [InlineData(".")]
+    [InlineData("a/b")]
+    [InlineData(@"a\b")]
+    [InlineData("a:b:c")]
+    [InlineData("..:x")]
+    [InlineData("x:..")]
+    [InlineData("")]
+    public void A_name_that_could_leave_the_skills_folder_has_no_files(string skill) =>
+        Assert.Empty(ClaudeSkills.SkillFiles(skill, [@"E:\repo"], @"C:\u\.claude", [@"C:\p"]));
+
+    // Cut down from claude 2.1.335's plugins/installed_plugins.json (2026-12-03).
+    [Fact]
+    public void A_plugins_install_folders_come_from_claudes_record_newest_first()
+    {
+        const string record = """
+            {"version":2,"plugins":{
+              "superpowers@claude-plugins-official":[{"scope":"user","installPath":"C:\\p\\old","lastUpdated":"2026-01-28T09:09:19.000Z"}],
+              "superpowers@other":[{"scope":"user","installPath":"C:\\p\\new","lastUpdated":"2026-12-03T08:35:20.826Z"}],
+              "serena@claude-plugins-official":[{"scope":"user","installPath":"C:\\p\\serena","lastUpdated":"2026-12-03T08:35:20.826Z"}]
+            }}
+            """;
+
+        Assert.Equal([@"C:\p\new", @"C:\p\old"], ClaudeSkills.PluginRoots(record, "superpowers"));
+        Assert.Empty(ClaudeSkills.PluginRoots(record, "superpower"));
+        Assert.Empty(ClaudeSkills.PluginRoots("not json", "superpowers"));
+        Assert.Empty(ClaudeSkills.PluginRoots("""{"plugins":[]}""", "superpowers"));
+    }
 
     // Petre: "i only want custom skills, like those /iam". What Claude Code lists at home is not a repo's own.
     [Fact]

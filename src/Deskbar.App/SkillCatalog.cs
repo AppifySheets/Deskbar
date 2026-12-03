@@ -66,6 +66,23 @@ sealed class SkillCatalog
     }
 
     /// <summary>
+    /// Whether a session in one of these folders has the skill a comment opens with (CommentWaker's knowsSkill): every
+    /// skill Claude Code lists there, the user's and the plugins' too, never a built-in command (ClaudeInit.Runs). Asks
+    /// Claude in a folder not asked yet, as For does. A folder that cannot be read counts as not having it.
+    /// </summary>
+    //
+    // WIDER THAN For ON PURPOSE (Deskbar-reports #22, Deskbar task 48275e6a): the "/" list shows the repo's own skills
+    // only, but a skill typed by hand, or one the list did not show, must run all the same. `written` says whether a skill
+    // file stands behind a name (ClaudeInit.Runs has why).
+    public async Task<bool> Runs(IReadOnlyList<string> folders, string skill, Func<string, bool> written)
+    {
+        var home = Of(Home);
+        var answers = await Task.WhenAll(folders.Select(Of));
+        var atHome = await home;
+        return answers.Any(init => init.HasValue && init.Value.Runs(skill, atHome, written));
+    }
+
+    /// <summary>
     /// What a comment box lists after "@" for these folders (task 3c321bab, ClaudeMentions.Choices): @browser, then the
     /// subagents Claude Code lists in any of them, from the same init lines as the skills (asked once, kept, refreshed).
     /// All of them, Claude Code's own (Explore, Plan) as well as a repo's: unlike skills, a built-in subagent is worth naming.

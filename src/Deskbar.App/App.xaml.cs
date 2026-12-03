@@ -1158,9 +1158,9 @@ public partial class App : Application
             : Task.FromResult<IReadOnlyList<Deskbar.Core.Tasks.SkillChoice>>([]);
 
     // A comment box's "/" list (task 29bdd158, "add /skills support to comments"): the repo's own skills where the task's
-    // sessions work (their repos, for worktrees), the very list CommentWaker's knowsSkill checks a posted comment against,
-    // so what the list offers is what the session is asked to run. A task with no session lists nothing: a comment on it
-    // wakes no session, so a picked skill would run nowhere.
+    // sessions work (their repos, for worktrees). Everything it offers runs, but it is not all that runs: CommentWaker's
+    // knowsSkill also takes a user's or a plugin's skill typed by hand (SkillCatalog.Runs, Deskbar-reports #22). A task
+    // with no session lists nothing: a comment on it wakes no session, so a picked skill would run nowhere.
     Task<IReadOnlyList<Deskbar.Core.Tasks.SkillChoice>> TaskSkillsOf(Guid taskId) =>
         tasks?.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task && SessionRepos(task) is { Count: > 0 } repos
             ? skillCatalog.For(repos)
@@ -1183,25 +1183,53 @@ public partial class App : Application
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    // Whether a repo skill of the task's sessions is one Claude Code runs only when typed (Deskbar-reports #13,
-    // ClaudeSkills.UserOnly has why the file is read). The skill's SKILL.md, or a command's .md, is looked for in each
-    // session's own folder (a worktree can carry a newer copy) and then its repo, latest session first; the first file found
-    // decides. A name that could leave .claude/skills (a separator, "..", a plugin's "plugin:skill") is never a repo skill,
-    // so it is not looked up at all.
+    // Whether a skill of the task's sessions is one Claude Code runs only when typed (Deskbar-reports #13,
+    // ClaudeSkills.UserOnly has why the file is read). The first file found decides (SkillFileOf).
     static bool UserOnlySkillOf(Deskbar.Core.Tasks.TaskItem task, string skill) =>
-        skill.IndexOfAny([':', '/', '\\']) < 0 && !skill.Contains("..", StringComparison.Ordinal)
-        && task.Sessions
-            .Where(session => session.Folder != "")
-            .OrderByDescending(session => session.Joined)
-            .SelectMany(session => new[] { session.Folder, Deskbar.Core.Tasks.ClaudeStart.RepoOf(session.Folder) })
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .SelectMany(folder => new[]
-            {
-                System.IO.Path.Combine(folder, ".claude", "skills", skill, "SKILL.md"),
-                System.IO.Path.Combine(folder, ".claude", "commands", skill + ".md"),
-            })
-            .FirstOrDefault(System.IO.File.Exists) is { } file
-        && Deskbar.Core.Tasks.ClaudeSkills.UserOnly(System.IO.File.ReadAllText(file));
+        SkillFileOf(task, skill) is { HasValue: true } file && Deskbar.Core.Tasks.ClaudeSkills.UserOnly(System.IO.File.ReadAllText(file.Value));
+
+    // The file a skill of the task's sessions is written in, as Claude Code would pick it (ClaudeSkills.SkillFiles): the
+    // user's own under ~/.claude, then each session's own folder (a worktree can carry a newer copy) and its repo, latest
+    // session first; a plugin's "plugin:skill" in the plugin's install folder. Since Deskbar-reports #22 (task 48275e6a)
+    // a comment can run a user's or a plugin's skill too, so those are looked for as well as the repo's. None when no file
+    // is found, as for a built-in command.
+    static Maybe<string> SkillFileOf(Deskbar.Core.Tasks.TaskItem task, string skill) =>
+        Deskbar.Core.Tasks.ClaudeSkills.SkillFiles(skill,
+                task.Sessions
+                    .Where(session => session.Folder != "")
+                    .OrderByDescending(session => session.Joined)
+                    .SelectMany(session => new[] { session.Folder, Deskbar.Core.Tasks.ClaudeStart.RepoOf(session.Folder) })
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList(),
+                ClaudeConfigHome,
+                skill.Split(':') is [var plugin, _] ? PluginRootsOf(plugin) : [])
+            .FirstOrDefault(System.IO.File.Exists) is { } file ? file : Maybe<string>.None;
+
+    // Where Claude Code keeps the user's own skills, commands and plugins: CLAUDE_CONFIG_DIR when set, as ClaudeTrustFile
+    // reads it, otherwise ~/.claude.
+    static string ClaudeConfigHome =>
+        Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } dir
+            ? dir
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+
+    // A plugin's install folders, from Claude Code's own record of them (ClaudeSkills.PluginRoots). None when the record
+    // cannot be read: the skill's file is then not found, and the comment goes with the Skill tool request as before.
+    static IReadOnlyList<string> PluginRootsOf(string plugin)
+    {
+        try
+        {
+            var record = Path.Combine(ClaudeConfigHome, "plugins", "installed_plugins.json");
+            return File.Exists(record) ? Deskbar.Core.Tasks.ClaudeSkills.PluginRoots(File.ReadAllText(record), plugin) : [];
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
 
     IEnumerable<string> EditorFolderNamesOn(Maybe<Guid> workspace) =>
         workspace.HasNoValue
@@ -2556,10 +2584,11 @@ public partial class App : Application
             // built just below, after the Claude actions; this is read when a comment arrives.
             // Petre's own comment starts that run uncapped, like his other comments (usage pacing step 3, section 4).
             startRun: (id, byUser) => recurringRunner?.RunNow(id, byUser) ?? Result.Failure("Deskbar is still starting up"),
-            // A comment that opens with one of the repo's own skills, as Claude Code lists them where one of the task's
-            // sessions works, is delivered with the request to run it (task 29bdd158). Asked through the catalog, so it is
-            // the comment box's own list (repo skills only, not the user's or the plugins') and probes a folder not asked yet.
-            knowsSkill: async (task, skill) => (await skillCatalog.For(SessionRepos(task))).Any(choice => choice.Name == skill),
+            // A comment that opens with a skill Claude Code lists where one of the task's sessions works is delivered with
+            // the request to run it (task 29bdd158). Any skill there, the user's and the plugins' as well as the repo's
+            // (Deskbar-reports #22, task 48275e6a, SkillCatalog.Runs): until then only the comment box's own list counted,
+            // the repo's skills, and "/humanizer" in a comment went as plain words. Probes a folder not asked yet.
+            knowsSkill: (task, skill) => skillCatalog.Runs(SessionRepos(task), skill, name => SkillFileOf(task, name).HasValue),
             // ...and one whose file says Claude Code runs it only when typed goes as the session's typed prompt instead
             // (Deskbar-reports #13, ClaudeSkills.UserOnly), since the Skill tool refuses such a skill.
             userOnlySkill: UserOnlySkillOf,

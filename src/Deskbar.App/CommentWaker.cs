@@ -115,8 +115,10 @@ sealed class CommentWaker : IDisposable
     // for such a task when none of its sessions is listed, and the comment then starts a fresh run that reads the thread,
     // as "Wake now" does. Without one (tests that do not need it), such a comment starts nothing and the thread says so.
     //
-    // knowsSkill (task 29bdd158, "add /skills support to comments"): whether a skill is one of the repo's own that Claude
-    // Code lists where one of the task's sessions works, the same list the comment box's "/" list shows (SkillCatalog.For).
+    // knowsSkill (task 29bdd158, "add /skills support to comments"): whether a skill is one Claude Code lists where one of
+    // the task's sessions works: the repo's, the user's or a plugin's, never a built-in command (SkillCatalog.Runs). Wider
+    // than the comment box's "/" list, which shows the repo's own only (Deskbar-reports #22: a user skill typed by hand
+    // went as plain words and ran only when the model chose to).
     // It is awaited, not read from what happens to be kept, so a comment pasted whole, posted before the list had loaded,
     // or sent through the pipe is judged the same way (the first ask in a folder takes about 3 s). A comment that opens
     // with such a skill ("/iam-logs mails 14 and 15") is delivered with the request to run it (SessionBriefing.Commented,
@@ -160,8 +162,8 @@ sealed class CommentWaker : IDisposable
         // REEVALUATE (task 3dd07539) rides the same roads: a press of a task's Reevaluate button (TaskService.Reevaluations)
         // is delivered exactly as a comment is, with SessionBriefing.Reevaluate as its message, in the same one-at-a-time
         // queue, so a press and a comment never race each other into one session.
-        // The skill a comment opens with counts only when Claude Code lists it as the repo's own where the task's sessions
-        // run (knowsSkill, awaited in Deliver through Compose). Only a comment that opens with "/name" asks at all.
+        // The skill a comment opens with counts only when Claude Code lists it where the task's sessions run (knowsSkill,
+        // awaited in Deliver through Compose). Only a comment that opens with "/name" asks at all.
         // The user's own comment is his act (ByUser): it resumes its session whatever the limit says. The manager's comment
         // is not his: it waits in the inbox of a session held by the limit, like Deskbar's own messages (A5), and for a
         // slot under the pace, and the thread says so (SaysHeld). One that opens with "The user says:" relays his own words
