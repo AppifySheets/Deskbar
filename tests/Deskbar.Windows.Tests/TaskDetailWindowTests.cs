@@ -34,9 +34,9 @@ public class TaskDetailWindowTests
         // The windows shown without activation (Deskbar task 2d3ccb8d, TasksBoard.ShowTaskWindowHere).
         public required List<(nint Window, Maybe<Guid> Workspace)> ShownQuietly { get; init; }
         public required List<Uri> Opened { get; init; }
-        // The switches asked before a new window first shows (Deskbar task 6fd73502, TasksBoard.GoToTaskWorkspace), with
-        // whether the window was already on screen when it was asked (it must not be).
-        public required List<(nint Window, Maybe<Guid> Workspace, bool Shown)> WentAhead { get; init; }
+        // Whether each window handed to BringTaskWindowForward was already on screen then (Deskbar task 610dfa99: it must
+        // be, so the App moves a window the shell has placed and then switches with it).
+        public required List<bool> BroughtShown { get; init; }
         // The pictures a click asked the lightbox for (task f8325b75): by path for a saved one, by bytes for a waiting one.
         public required List<string> OpenedPaths { get; init; }
         public required List<byte[]> OpenedPending { get; init; }
@@ -61,7 +61,7 @@ public class TaskDetailWindowTests
         var brought = new List<(nint Window, Maybe<Guid> Workspace)>();
         var shownQuietly = new List<(nint Window, Maybe<Guid> Workspace)>();
         var opened = new List<Uri>();
-        var wentAhead = new List<(nint Window, Maybe<Guid> Workspace, bool Shown)>();
+        var broughtShown = new List<bool>();
         var openedPaths = new List<string>();
         var openedPending = new List<byte[]>();
         var board = new TasksBoard(panel, rig.Panel, tasks, harness.Manager, _ => Result.Success(), now: () => Start.AddHours(1))
@@ -69,16 +69,17 @@ public class TaskDetailWindowTests
             // A scratch picture folder, and a click on a picture recorded rather than opening a viewer.
             NewTaskWindow = () => new TaskDetailWindow { StateDir = scratch, OpenImage = openedPaths.Add, OpenPendingImage = openedPending.Add, Now = () => Start.AddHours(1) },
             // Recorded instead of moved between desktops and activated: the App's seam.
-            BringTaskWindowForward = (window, workspace) => brought.Add((window, workspace)),
+            BringTaskWindowForward = (window, workspace) =>
+            {
+                brought.Add((window, workspace));
+                broughtShown.Add(System.Windows.Interop.HwndSource.FromHwnd(window)?.RootVisual is Window { IsVisible: true });
+            },
             // The same for an add box's start, which shows the window without activating it (task 2d3ccb8d).
             ShowTaskWindowHere = (window, workspace) => shownQuietly.Add((window, workspace)),
             // A link's final open (task 26f15d70) recorded, never a real browser.
             OpenUri = opened.Add,
-            // Recorded instead of switching desktops (task 6fd73502).
-            GoToTaskWorkspace = (window, workspace) =>
-                wentAhead.Add((window, workspace, System.Windows.Interop.HwndSource.FromHwnd(window)?.RootVisual is Window { IsVisible: true })),
         };
-        return new Rig { Harness = harness, Panel = panel, Board = board, Tasks = tasks, Brought = brought, ShownQuietly = shownQuietly, Opened = opened, WentAhead = wentAhead, OpenedPaths = openedPaths, OpenedPending = openedPending };
+        return new Rig { Harness = harness, Panel = panel, Board = board, Tasks = tasks, Brought = brought, ShownQuietly = shownQuietly, Opened = opened, BroughtShown = broughtShown, OpenedPaths = openedPaths, OpenedPending = openedPending };
     }
 
     static IEnumerable<object> Inside(object node) =>
@@ -159,26 +160,30 @@ public class TaskDetailWindowTests
         Assert.Equal((sparrowWindow, Maybe<Guid>.None), t.Brought[^1]);
     });
 
-    // Deskbar task 6fd73502, review: a window the shell has only just been asked to show is on no desktop yet and cannot
-    // be moved, so a click on a task whose window is NEW asks the App to go to the task's workspace before the first show,
-    // and the window then appears there. Only for a new window opened by a click: a quiet open never switches, and a
-    // window already open is moved by BringTaskWindowForward instead.
+    // Deskbar task 610dfa99 ("opening a task does open it in a separate window but doesn't always follow it"): a click on
+    // a task whose window is NEW shows the window first, on the desktop in front, and only then hands it to the App to be
+    // moved to the task's workspace and switched to. Switching before the first show never placed the window (its desktop
+    // is settled when its handle is made) and sent Windows back to the old desktop; nothing switches before the show now.
     [Fact]
-    public void A_new_window_goes_to_its_workspace_before_it_shows() => StaThread.Run(() =>
+    public void A_new_window_is_shown_before_it_is_taken_to_its_workspace() => StaThread.Run(() =>
     {
         using var t = Build();
         var sparrow = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow");
         var clicked = t.Tasks.AddNote("Services ticket", sparrow.Id).Value.Id;
         var quiet = t.Tasks.AddNote("Start me now", sparrow.Id).Value.Id;
 
+        // A first click and a second on the same, now open, window: both handed over, the window on screen each time.
         Assert.True(t.Board.OpenWindow(clicked).IsSuccess);
         Assert.True(t.Board.OpenWindow(clicked).IsSuccess);
+        // A quiet open (an add box's start) goes the quiet way and never through the activating one.
         Assert.True(t.Board.OpenWindow(quiet, activate: false).IsSuccess);
 
-        var went = Assert.Single(t.WentAhead);
-        Assert.Equal(t.Board.WindowOf(clicked)!.EnsureHandle(), went.Window);
-        Assert.Equal(Maybe<Guid>.From(sparrow.Id), went.Workspace);
-        Assert.False(went.Shown);
+        var window = t.Board.WindowOf(clicked)!.EnsureHandle();
+        Assert.Equal([(window, Maybe<Guid>.From(sparrow.Id)), (window, Maybe<Guid>.From(sparrow.Id))], t.Brought);
+        Assert.Equal([true, true], t.BroughtShown);
+        Assert.Equal((t.Board.WindowOf(quiet)!.EnsureHandle(), Maybe<Guid>.From(sparrow.Id)), Assert.Single(t.ShownQuietly));
+        // The board itself never switches desktops for a task window; the App does, after the move.
+        Assert.Empty(t.Harness.Desktops.Switched);
     });
 
     // Task 26f15d70: a link in the task window's description goes to the task's workspace first, as in the panel.

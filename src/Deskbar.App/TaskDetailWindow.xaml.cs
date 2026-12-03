@@ -200,14 +200,12 @@ public partial class TaskDetailWindow : Window
     /// </summary>
     // `activate` false (Deskbar task 2d3ccb8d, TasksBoard.OpenWindow for an add box's start): the window is first shown
     // without taking the foreground (ShowActivated), so the keyboard stays in the add box Petre typed in.
-    // `beforeShow` (Deskbar task 6fd73502, TasksBoard.GoToTaskWorkspace): handed the window's handle after the place is
-    // set and the handle made, and before the first Show, so the App can switch to the task's workspace and the window
-    // appears there. The handle is made here and not by the caller, since making it applies the saved place
-    // (OnSourceInitialized), which must be set first.
+    // (A `beforeShow` hook, which switched to the task's workspace before the first Show, is gone: the window still came
+    // up on the old desktop every time, so it never helped. TasksBoard's NO SWITCH BEFORE A NEW WINDOW'S FIRST SHOW.)
     // `minimized` (Deskbar task de17bc89, TasksBoard.RestoreWindows): a window that was minimized when the app was last
     // left opens minimized again, at its normal place underneath. Only with `activate` false: WPF then shows it with
     // SW_SHOWMINNOACTIVE, which leaves the keyboard where it is.
-    internal void Open(TaskWindowState? place, int cascade, bool activate = true, Action<nint>? beforeShow = null, bool minimized = false)
+    internal void Open(TaskWindowState? place, int cascade, bool activate = true, bool minimized = false)
     {
         placeToApply = place;
         cascadeBy = cascade;
@@ -215,7 +213,6 @@ public partial class TaskDetailWindow : Window
         ShowActivated = activate;
         // Centred on the screen only the first time, with nothing saved; a saved place is applied as the handle is made.
         WindowStartupLocation = place is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual;
-        beforeShow?.Invoke(new WindowInteropHelper(this).EnsureHandle());
         Show();
     }
 
