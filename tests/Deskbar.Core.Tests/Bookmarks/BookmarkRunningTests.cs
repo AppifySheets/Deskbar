@@ -30,6 +30,21 @@ public sealed class BookmarkRunningTests
         Assert.True(BookmarkRunning.IsRunning(bookmark, [Window(@"c:\tools\RustDesk.exe", @"""c:\tools\RustDesk.exe""")], NoApps));
     }
 
+    // Deskbar-reports #16: an elevated window has no path, so only the exe its process answers can hide the chip of the
+    // bookmark made from it. A window that has a path is not asked.
+    [Fact]
+    public void An_elevated_window_hides_its_program_by_the_exe_its_process_answers()
+    {
+        var bookmark = Program(@"C:\Tools\shadow.exe");
+        var elevated = new WindowInfo(new WindowHandle(3), 3, "shadow", null, "w", null);
+        var asked = new List<int>();
+
+        Assert.False(BookmarkRunning.IsRunning(bookmark, [elevated], NoApps));
+        Assert.True(BookmarkRunning.IsRunning(bookmark,
+            BookmarkRunning.WithExes([elevated, Window(@"C:\Tools\other.exe")], pid => { asked.Add(pid); return @"C:\Tools\shadow.exe"; }), NoApps));
+        Assert.Equal([3], asked);
+    }
+
     [Fact]
     public void A_program_in_the_tray_only_still_shows()
     {

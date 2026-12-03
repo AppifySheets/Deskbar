@@ -31,8 +31,16 @@ public static class BookmarkCandidates
         !string.IsNullOrWhiteSpace(appId) && appId.Contains("._crx_", StringComparison.OrdinalIgnoreCase);
 
     // The App first (it covers a PWA that shares the browser's process, which has no roster identity), then a
-    // Program for a window with a roster identity, else nothing: a plain browser window, the shell and an
-    // elevated window with no readable path cannot say what to start.
+    // Program for a window with a roster identity, else nothing: a plain browser window and the shell cannot say
+    // what to start.
+    //
+    // An ELEVATED window (Deskbar-reports #16) has no ProcessPath, on purpose (WindowInfoFactory.TryPath), so the
+    // Program rule asks the sources for its exe instead and judges the window as if it had that path: the same
+    // packaged and roster-identity checks, so an elevated browser or shell window still offers nothing. Its command
+    // line is usually unreadable as well, and then the bookmark starts the exe bare. That is wrong for a HOST, an exe
+    // whose window is whatever its arguments say (Device Manager is mmc.exe with devmgmt.msc; a script runs in
+    // pythonw.exe): bare, it opens an empty console or nothing. So an elevated host whose command line cannot be read
+    // offers nothing, as before (review of the #16 fix).
     //
     // A PACKAGED program is never a Program bookmark (Deskbar task e7fb8e04, "no teams, why?"). New Teams' window
     // carries no AppUserModelID, so it used to fall through to a Program bookmark built from its process: the exe
@@ -44,14 +52,30 @@ public static class BookmarkCandidates
     public static Maybe<Bookmark> FromWindow(WindowInfo window, string? appId, IBookmarkSources sources) =>
         StartableApp(window, appId, sources) is { } app
             ? new Bookmark(Guid.NewGuid(), app.Name ?? window.DisplayName, BookmarkKind.App, app.Id)
-            : window.ProcessPath is { } path && !PackagedPaths.IsPackaged(path) && RosterIdentity.Of(window).HasValue
-                ? new Bookmark(
-                    Guid.NewGuid(),
-                    sources.DescribeExe(path) ?? window.ProcessName,
-                    BookmarkKind.Program,
-                    path,
-                    CommandLines.ArgumentsOf(window.CommandLine, path) is { Length: > 0 } args ? args : null)
-                : Maybe<Bookmark>.None;
+            : window.ProcessPath is null
+                ? sources.ExeOfProcess(window.ProcessId) is { } exe && !(window.CommandLine is null && IsHost(exe))
+                    ? ProgramOf(window with { ProcessPath = exe }, sources)
+                    : Maybe<Bookmark>.None
+                : ProgramOf(window, sources);
+
+    // Exes that run what their arguments name, so starting one bare does not bring back the window it came from.
+    static readonly IReadOnlySet<string> Hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "mmc.exe", "rundll32.exe", "dllhost.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
+        "mshta.exe", "java.exe", "javaw.exe", "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "node.exe", "dotnet.exe",
+    };
+
+    static bool IsHost(string exe) => Hosts.Contains(Path.GetFileName(exe));
+
+    static Maybe<Bookmark> ProgramOf(WindowInfo window, IBookmarkSources sources) =>
+        window.ProcessPath is { } path && !PackagedPaths.IsPackaged(path) && RosterIdentity.Of(window).HasValue
+            ? new Bookmark(
+                Guid.NewGuid(),
+                sources.DescribeExe(path) ?? window.ProcessName,
+                BookmarkKind.Program,
+                path,
+                CommandLines.ArgumentsOf(window.CommandLine, path) is { Length: > 0 } args ? args : null)
+            : Maybe<Bookmark>.None;
 
     // The window's own id when it has a startable one (packaged, or a Chromium app Start lists), else, for a packaged
     // program only, its process's; with the name Start gives it, or null. NameOfApp is a shell parse on the UI thread

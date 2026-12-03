@@ -61,6 +61,9 @@ public sealed class ShellBookmarkSources : IBookmarkSources
 
     public string? NameOfApp(string appId) => new ShellTaskbarPins().NameOfApp(appId);
 
+    // An elevated process's exe, which the window's own snapshot leaves out on purpose (WindowInfoFactory.TryPath).
+    public string? ExeOfProcess(int processId) => Deskbar.Windows.Monitoring.WindowInfoFactory.ImagePathOf(processId);
+
     // A packaged process's AppUserModelID, from the process itself (GetApplicationUserModelId). Measured on Petre's
     // machine for new Teams (Deskbar task e7fb8e04): its window has no id, its process answers
     // "MSTeams_8wekyb3d8bbwe!MSTeams". PROCESS_QUERY_LIMITED_INFORMATION is enough and is granted for the user's own

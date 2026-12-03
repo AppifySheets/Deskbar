@@ -2183,7 +2183,10 @@ public partial class App : Application
             LinkWindowSource.For(monitor, desktops, Dispatcher, ClickTrace.On ? ClickTrace.Write : null),
             // A new window's AppUserModelID, so an App bookmark that remembers a screen knows its window when it appears
             // (BookmarkOpener.StartApp). Asked only of new windows while such a start is expected, at most 30 s.
-            window => IconCache.Shell.AppIdOf(window));
+            window => IconCache.Shell.AppIdOf(window),
+            // An elevated window's exe, so the chip of a bookmark made from it hides while it runs (Deskbar-reports #16,
+            // BookmarkRunning.WithExes).
+            Deskbar.Windows.Monitoring.WindowInfoFactory.ImagePathOf);
         HealPackagedBookmarks(manager);
 
         // The remote control: other processes (an agent setting up a worktree, a script) asking this
