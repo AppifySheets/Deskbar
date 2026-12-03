@@ -66,6 +66,10 @@ public sealed partial class RemoteControl
     // A session's own report (the --session form, see the header). Its task is the one it works on, live or ended (a
     // resumed session keeps its id): the one the report's note names and the one that gets the folded outcome line. A
     // session with no task may still file; the outcome then goes to the trace alone.
+    // The guard on how often a session reports on its own (SessionReportLimit): one per problem, a few a day. One per
+    // RemoteControl, which the app builds once and serves on the UI thread.
+    readonly SessionReportLimit sessionReports = new();
+
     ControlReply ReportBySession(string text, string session)
     {
         if (fileSessionReport is null) return ControlReply.Fail("A problem report cannot be sent from here.");
@@ -73,6 +77,9 @@ public sealed partial class RemoteControl
         var signed = $"{text.Trim()}\n\n{SessionReport.Note(task.Map(t => t.Id))}";
         if (signed.Length > ReportLimits.TextChars)
             return ControlReply.Fail($"The report is {signed.Length:N0} characters with its note; the limit is {ReportLimits.TextChars:N0}.");
+        // Last of the checks, so only a report that would otherwise go counts against the session.
+        if (sessionReports.Admit(session, text, DateTimeOffset.UtcNow) is { IsFailure: true } refused)
+            return ControlReply.Fail(refused.Error);
 
         return fileSessionReport(signed, task.Map(t => t.Id)).Match(
             id => Success(new

@@ -1521,7 +1521,7 @@ public partial class App : Application
             sent => services.Send(sent, null, CancellationToken.None),
             services.Archive,
             // Written by Deskbar and settled at once: in the task's chat, folded, for the user to open if they want.
-            taskId.HasValue && tasks is { } service ? line => service.FoldedNote(taskId.Value, line) : null,
+            taskId.HasValue && tasks is { } service ? (Func<string, Result>)(line => service.FoldedNote(taskId.Value, line)) : null,
             ClickTrace.Write);
         ClickTrace.Write($"report: {report.Id[..8]} filed by a session ({text.Length} characters)");
         return report.Id;

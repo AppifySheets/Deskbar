@@ -56,7 +56,7 @@ public static class SessionReport
         ProblemReport report,
         Func<ProblemReport, Task<Result<int>>> send,
         Func<ProblemReport, Result<string>> archive,
-        Action<string>? note,
+        Func<string, Result>? note,
         Action<string> trace)
     {
         Result<int> sent;
@@ -70,9 +70,12 @@ public static class SessionReport
             ? $"report: {report.Id[..8]} filed by a session as #{sent.Value}"
             : $"report: {report.Id[..8]} filed by a session, not sent: {sent.Error}");
         // The note is the task store's business and runs where the caller started this (the UI thread, for the app);
-        // a failure to write it is traced rather than thrown.
-        try { note?.Invoke(line); }
-        catch (Exception e) { trace($"report: {report.Id[..8]} outcome not written on the task: {e.Message}"); }
+        // a failure to write it, thrown or answered (the task deleted while the send ran, review of task 97354d8c), is
+        // traced rather than thrown, so the reference of a sent report is never lost without a line saying so.
+        Result written;
+        try { written = note?.Invoke(line) ?? Result.Success(); }
+        catch (Exception e) { written = Result.Failure(e.Message); }
+        written.TapError(error => trace($"report: {report.Id[..8]} outcome not written on the task: {error}"));
     }
 
     // The saved copy's folder, or none when even saving failed (a full disk): the line then says only that it failed.

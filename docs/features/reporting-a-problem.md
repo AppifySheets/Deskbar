@@ -44,7 +44,7 @@ Such a report is different from yours in three ways:
 
 If you want to know, the task's chat has a folded line from Deskbar with the report's reference number, or with the folder it was saved in when it could not be sent. A click opens it. Nothing moves the task or asks you anything.
 
-A session files a report with `deskbar.cmd report - --session <its id>`.
+A session files a report with `deskbar.cmd report - --session <its id>`. Deskbar sends each problem once per session (a second report with the same first line is refused) and at most five reports from one session in a day.
 
 ## Settings
 

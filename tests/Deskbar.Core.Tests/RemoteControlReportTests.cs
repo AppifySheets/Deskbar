@@ -232,6 +232,19 @@ public class RemoteControlReportTests
         Assert.Empty(filedBySession);
     }
 
+    // Review of task 97354d8c: "once" is enforced, not only asked for. The same problem again is refused and not sent.
+    [Fact]
+    public void A_session_reporting_the_same_problem_again_is_refused()
+    {
+        var control = WithTasks(Started());
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["report", "the bar is blank", "--session", Session, "--from", Repo]).ExitCode);
+        var again = control.Execute(["report", "The bar is blank\nstill", "--session", Session, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Failed, again.ExitCode);
+        Assert.Single(filedBySession);
+    }
+
     // The client side: the text after `report` still comes from stdin with --session after it, and only its length is traced.
     [Fact]
     public void A_sessions_report_reads_stdin_and_traces_only_the_length()

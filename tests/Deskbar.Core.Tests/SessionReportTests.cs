@@ -20,7 +20,7 @@ public class SessionReportTests
     Task File(Func<ProblemReport, Task<Result<int>>> send, bool withNote = true, Func<ProblemReport, Result<string>>? archive = null) =>
         SessionReport.FileAsync(Report(), send,
             archive ?? (r => { archived.Add(r); return Result.Success(@"C:\reports\0123"); }),
-            withNote ? notes.Add : null, traced.Add);
+            withNote ? line => { notes.Add(line); return Result.Success(); } : null, traced.Add);
 
     // No dump, no screenshots, no contact: only the text and the build go.
     [Fact]
@@ -91,7 +91,7 @@ public class SessionReportTests
     public async Task A_note_that_throws_is_traced_not_thrown()
     {
         await SessionReport.FileAsync(Report(), _ => Task.FromResult(Result.Success(1)), _ => Result.Success(""),
-            _ => throw new InvalidOperationException("store gone"), traced.Add);
+            (Func<string, Result>)(_ => throw new InvalidOperationException("store gone")), traced.Add);
 
         Assert.Contains(traced, line => line.Contains("store gone"));
     }
@@ -115,5 +115,42 @@ public class SessionReportTests
         public Result<TaskBoard> Load() => TaskBoard.Empty;
 
         public Result Save(TaskBoard board) => Result.Success();
+    }
+
+    // Review of task 97354d8c: a note the store refuses (the task deleted while the send ran) is traced, not lost.
+    [Fact]
+    public async Task A_note_the_store_refuses_is_traced()
+    {
+        await SessionReport.FileAsync(Report(), _ => Task.FromResult(Result.Success(3)), _ => Result.Success(""),
+            _ => Result.Failure("No task"), traced.Add);
+
+        Assert.Contains(traced, line => line.Contains("outcome not written on the task: No task"));
+    }
+}
+
+// How often a session may report on its own (SessionReportLimit, review of Deskbar task 97354d8c).
+public class SessionReportLimitTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 3, 9, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void The_same_problem_from_one_session_goes_once()
+    {
+        var limit = new SessionReportLimit();
+
+        Assert.True(limit.Admit("s1", "Task list says done\ndetail", Now).IsSuccess);
+        Assert.True(limit.Admit("s1", "  task list SAYS done  \nother detail", Now.AddHours(1)).IsFailure);
+        // Another session may report the same thing: it is its own finding.
+        Assert.True(limit.Admit("s2", "Task list says done", Now).IsSuccess);
+    }
+
+    [Fact]
+    public void A_session_sends_at_most_five_a_day_and_more_once_a_day_has_passed()
+    {
+        var limit = new SessionReportLimit();
+
+        Assert.All(Enumerable.Range(1, SessionReportLimit.PerDay), i => Assert.True(limit.Admit("s1", $"problem {i}", Now).IsSuccess));
+        Assert.True(limit.Admit("s1", "problem 6", Now.AddHours(23)).IsFailure);
+        Assert.True(limit.Admit("s1", "problem 6", Now.AddDays(1)).IsSuccess);
     }
 }
