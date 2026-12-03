@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.Immutable;
 using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
@@ -286,6 +287,9 @@ sealed class CommentWaker : IDisposable
         var released = live.SelectMany(Released);
         // A typed comment whose session was busy goes once it is idle (Deskbar-reports #13, TypedDue), on every list.
         var typedRetries = live.SelectMany(TypedDue);
+        // A user's comment its session took but never started a turn with is delivered again by a restart (task 9174d637,
+        // NotPickedUp), on every list.
+        var unpicked = live.SelectMany(NotPickedUp);
         // THE USER'S OWN GO FIRST (Deskbar task 42d9a932). Everything still goes one at a time (Concat), so no two
         // deliveries race into one session, but WHICH delivery goes next is chosen when the previous one has finished,
         // not when it arrived: each arrival only puts its delivery in `queued` (Queue) and adds one turn to the Concat,
@@ -295,7 +299,7 @@ sealed class CommentWaker : IDisposable
         // compacted its session took about 40 seconds, and the user's comment at 19:48:54 waited fourteenth in line until
         // a restart dropped it. One arrival, one turn, so every delivery still gets exactly one.
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
-            .Merge(retries).Merge(released).Merge(typedRetries).Merge(replayed)
+            .Merge(retries).Merge(released).Merge(typedRetries).Merge(unpicked).Merge(replayed)
             .Where(_ => enabled())
             .Do(Queue)
             .Select(_ => Observable.Defer(() => Next() is not { } delivery
@@ -734,6 +738,11 @@ sealed class CommentWaker : IDisposable
                     // Into the inbox of a running session with a live waiter: that waiter takes it within seconds and ends.
                     if (midTurn.HasNoValue && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess))
                         waiterTook = waiterTook.SetItem(sessionId, DateTimeOffset.UtcNow);
+                    // The user's own comment handed to an idle session's live waiter is expected to start a turn within
+                    // PickupWithin; NotPickedUp checks on every list that it did (task 9174d637).
+                    if (delivery.ByUser && delivery.Retrying is null && midTurn.HasNoValue && !Lapsed(sessionId)
+                        && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false }))
+                        AwaitPickup(taskId, sessionId, message, delivery);
                 }
                 break;
             }
@@ -884,6 +893,158 @@ sealed class CommentWaker : IDisposable
         stranded = stranded.RemoveRange(due.Select(pair => pair.Key));
         return due.Select(pair => Unstranded(pair.Key, pair.Value));
     }
+
+    // --- a comment taken but not picked up (task 9174d637) ---------------------------------------------------------------
+
+    // A COMMENT THE SESSION TOOK BUT NEVER ACTED ON (task 9174d637, Petre: "session should say why it's idle after i've
+    // given it a response or continue"). Measured 2026-12-03 on task eb28fb28: his "a" went into the inbox of an idle
+    // session whose waiter was alive, the waiter handed it over, and Claude Code queued it (the transcript's
+    // `queue-operation enqueue` at the same second) but never started a turn with it. /login had been run in that session
+    // two minutes before; no hook came after it, a keep-warm 21 minutes later got no answer, and the process ended an hour
+    // later. Deskbar never looked again, so the page said "Claude is idle" over an answered question.
+    //
+    // So a comment of HIS handed to an idle session's live waiter is remembered (AwaitPickup), and every list looks at it
+    // (NotPickedUp): a turn that began or ended since (the prompt hook fires for a waiter's wake too, measured on this very
+    // session's keep-warm rounds), or the list showing the session busy, means it was picked up. Past PickupWithin with
+    // neither, it was not:
+    //   * a background session (or one with no process left) is stopped and resumed with his words, the stranded
+    //     comment's road (Unstranded): its waiter is retired first, so the plan sees a lapsed waiter and stops it, which
+    //     also ends the copy stuck in Claude Code's queue, so he never gets two answers. The words go back into the
+    //     inbox first when the waiter had taken them.
+    //   * a session in a terminal or VS Code window cannot be restarted from outside, so the thread and the header tell him
+    //     to type into it.
+    // Either way the page's header says it in place of "Claude is idle" (TaskService.NotPickedUp), until the session takes
+    // a turn after it or the task closes. Only his own comments: Deskbar's messages keep their own roads and retries.
+    // In memory only, as `stranded` is: a restart of Deskbar forgets a hand-over it was watching.
+
+    /// <summary>How long a comment handed to a live waiter may go without a turn before it counts as not picked up. A
+    /// waiter's wake starts a turn in under two seconds (measured 2026-11-24); the list is up to 15 s old.</summary>
+    internal static readonly TimeSpan PickupWithin = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long the header's line about a comment not picked up may stand at most: a restart whose resume is
+    /// refused every time, or one whose session came back under a new id no hook names, must not leave it for good.</summary>
+    internal static readonly TimeSpan UnpickedFor = TimeSpan.FromMinutes(15);
+
+    // One hand-over being watched: the task, the words of each comment as they went into the inbox (oldest first), when
+    // the first went (the tasks' clock, which the turn hooks are stamped with), and the wake reason and @browser flag for a
+    // restart.
+    sealed record Handover(Guid TaskId, ImmutableList<string> Messages, DateTimeOffset At, WakeReason Reason, bool Chrome);
+
+    // What a task's header says while a hand-over stays not picked up, per session, and since when (a turn after Since
+    // ends it). InWindow: the session runs in a terminal or VS Code window, so the line goes when that window does.
+    sealed record Unpicked(Guid TaskId, DateTimeOffset Since, string Words, bool InWindow);
+
+    // UI thread only, as `stranded` (Deliver's awaits come back to the dispatcher, and `live` emits on it).
+    ImmutableDictionary<string, Handover> awaitingPickup = ImmutableDictionary<string, Handover>.Empty;
+    ImmutableDictionary<string, Unpicked> unpickedSessions = ImmutableDictionary<string, Unpicked>.Empty;
+
+    // A second comment before the first was picked up joins it: a restart carries both, and the first's time still counts.
+    void AwaitPickup(Guid taskId, string sessionId, string message, Delivery delivery) =>
+        awaitingPickup = awaitingPickup.SetItem(sessionId, awaitingPickup.TryGetValue(sessionId, out var earlier) && earlier.TaskId == taskId
+            ? earlier with { Messages = earlier.Messages.Add(message), Chrome = earlier.Chrome || delivery.Chrome }
+            : new Handover(taskId, [message], tasks.Now, delivery.Reason, delivery.Chrome));
+
+    // Whether the session's hooks say it took a turn at or after `since` (a prompt, the waiter's wake included, or a Stop).
+    bool HookedTurn(string sessionId, DateTimeOffset since) =>
+        (tasks.TurnsStarted.TryGetValue(sessionId, out var began) && began >= since)
+        || (tasks.TurnsEnded.TryGetValue(sessionId, out var ended) && ended >= since);
+
+    // Whether the session took a turn at or after `since`, by its hooks or the list.
+    bool TookTurn(string sessionId, DateTimeOffset since, IReadOnlyCollection<ClaudeAgent> listed) =>
+        HookedTurn(sessionId, since) || listed.Any(agent => agent.SessionId == sessionId && agent.Busy);
+
+    bool Open(Guid taskId) => tasks.Board.Tasks.Any(t => t.Id == taskId && t.IsOpen);
+
+    // Whether the header's line for this session has served its purpose: the task closed, ANY session of the task took a
+    // turn since (a resume often brings the conversation up under a new session id, which the task then carries; review
+    // of the branch), the window it asked him to type in is gone, or it stood UnpickedFor.
+    bool LineDone(string sessionId, Unpicked line, IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now) =>
+        !Open(line.TaskId)
+        || now - line.Since >= UnpickedFor
+        || (line.InWindow && !listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess))
+        || tasks.Board.Tasks.Where(t => t.Id == line.TaskId).SelectMany(t => t.Sessions).Select(s => s.Id).Append(sessionId)
+            .Any(id => TookTurn(id, line.Since, listed));
+
+    // Every list (see the section's header): picked-up hand-overs and finished header lines go, late hand-overs are
+    // restarted or told, and the header is reported.
+    IEnumerable<Delivery> NotPickedUp(IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        if (awaitingPickup.IsEmpty && unpickedSessions.IsEmpty) return [];
+        var now = tasks.Now;
+        unpickedSessions = unpickedSessions.Where(pair => !LineDone(pair.Key, pair.Value, listed, now)).ToImmutableDictionary();
+        awaitingPickup = awaitingPickup.Where(pair => Open(pair.Value.TaskId) && !TookTurn(pair.Key, pair.Value.At, listed)).ToImmutableDictionary();
+        var late = awaitingPickup.Where(pair => now - pair.Value.At >= PickupWithin).ToList();
+        awaitingPickup = awaitingPickup.RemoveRange(late.Select(pair => pair.Key));
+        var restarts = late.Select(pair => Unpick(pair.Key, pair.Value, listed, now)).Where(d => d.HasValue).Select(d => d.Value).ToList();
+        ReportUnpicked();
+        return restarts;
+    }
+
+    // One late hand-over: told (a session Deskbar cannot stop) or turned into a restart (any other), see the header.
+    Maybe<Delivery> Unpick(string sessionId, Handover handed, IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
+    {
+        var when = handed.At.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        // A running session Deskbar cannot stop: a terminal or VS Code window, or a background one listed without the short
+        // id a stop needs (the plan would put the words back into a waiterless inbox, and the retries would go round).
+        if (listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess && (!agent.Background || agent.ShortId.HasNoValue)))
+        {
+            trace?.Invoke($"comment waker: the comment handed to {sessionId} at {when} started no turn, and its window cannot be restarted from outside");
+            tasks.Note(handed.TaskId, NotPickedUpInWindowLine(when));
+            unpickedSessions = unpickedSessions.SetItem(sessionId, new Unpicked(handed.TaskId, now, NotPickedUpInWindowWords(when), InWindow: true));
+            return Maybe<Delivery>.None;
+        }
+        trace?.Invoke($"comment waker: the comment handed to {sessionId} at {when} started no turn, so the session is restarted with it");
+        unpickedSessions = unpickedSessions.SetItem(sessionId, new Unpicked(handed.TaskId, now, NotPickedUpRestartWords(when), InWindow: false));
+        return Restart(sessionId, handed, when);
+    }
+
+    // THE RESTART (review of the branch): nothing is touched until its turn in the queue comes, so a late turn that picks
+    // the comment up meanwhile drops it (StillDue) and nothing is doubled. Then, in Compose, just before the plan:
+    //   * the waiter is retired, so the plan sees a lapsed waiter and stops the session rather than trusting the inbox;
+    //   * whatever waits in the inbox or the mid-turn file is taken (a later comment of his can be there, the mid-turn
+    //     file when it came within HandedLately of the hand-over), and his handed words that are not among it go first:
+    //     those are the ones the waiter took into Claude Code's queue, which the stop ends. Words still there are not
+    //     doubled, and words the waiter took are never lost to a later comment sitting in the inbox.
+    // A refused resume puts the words back and strands them (Retrying, so Strand retries them as any stranded comment).
+    Delivery Restart(string sessionId, Handover handed, string when)
+    {
+        var taken = Maybe<string>.None;
+        return new Delivery(handed.TaskId, "a comment not picked up", _ => "")
+        {
+            ByUser = true,
+            Chrome = handed.Chrome,
+            Reason = handed.Reason,
+            Retrying = new Stranded(handed.TaskId, ByUser: true, handed.At, 0) { Chrome = handed.Chrome, Reason = handed.Reason },
+            Quiet = true,
+            StillDue = () => Open(handed.TaskId) && !HookedTurn(sessionId, handed.At),
+            Compose = _ =>
+            {
+                inbox.Retire(sessionId);
+                var left = inbox.Take(sessionId).GetValueOrDefault("");
+                var words = string.Join("\n\n", handed.Messages.Where(message => !left.Contains(message.Trim(), StringComparison.Ordinal))
+                    .Append(left).Where(text => text.Trim().Length > 0));
+                taken = words;
+                tasks.Note(handed.TaskId, NotPickedUpRestartLine(when));
+                return Task.FromResult(words);
+            },
+            Undelivered = () => taken.Tap(text => inbox.Deliver(sessionId, text)),
+        };
+    }
+
+    // The header's words per task (the newest when two sessions of one task have one), for TaskService.NotPickedUp.
+    void ReportUnpicked() => tasks.NotPickedUp(unpickedSessions.Values.GroupBy(u => u.TaskId)
+        .ToDictionary(group => group.Key, group => group.OrderByDescending(u => u.Since).First().Words));
+
+    // The thread's line and the header's words for a comment not picked up (task 9174d637), `when` its local time.
+    internal static string NotPickedUpRestartLine(string when) =>
+        $"Your comment at {when} reached the session, but it started no turn within a minute, so Deskbar restarted the session with your comment.";
+
+    internal static string NotPickedUpRestartWords(string when) => $"Your comment at {when} was not picked up, restarting the session";
+
+    internal static string NotPickedUpInWindowLine(string when) =>
+        $"Your comment at {when} reached the session, but it started no turn within a minute. The session runs in a terminal or VS Code window, which Deskbar cannot restart: type anything there to wake it.";
+
+    internal static string NotPickedUpInWindowWords(string when) => $"Your comment at {when} was not picked up: type anything in its terminal";
 
     // --- held for a slot (usage pacing step 3; HELD FOR A SLOT in the header) ------------------------------------------
 

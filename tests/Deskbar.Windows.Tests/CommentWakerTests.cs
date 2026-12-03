@@ -1361,6 +1361,136 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
     }
 
+    // Task 9174d637: his comment handed to an idle background session's live waiter, which took it, and no turn came
+    // within a minute (measured on task eb28fb28: Claude Code queued it and never ran it). The next list stops the session
+    // and resumes it with his words, the thread and the header say so, and the header clears once the resumed session
+    // takes a turn.
+    [Fact]
+    public void A_comment_taken_but_not_picked_up_restarts_the_session_with_it()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "a");
+        // The waiter hands it over and ends.
+        var handed = inbox.Take("aaaaaaaa-1").Value;
+        Assert.Empty(resumed);
+
+        clock = At + TimeSpan.FromSeconds(30);
+        live.OnNext([Running("aaaaaaaa-1")]);
+        Assert.Empty(stopped);
+
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        Assert.Contains(handed.Trim(), Assert.Single(resumed).Message);
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown.Contains("restarted the session with your comment"));
+        Assert.Contains("was not picked up", tasks.NotPickedUpWords(id).Value);
+
+        clock += TimeSpan.FromSeconds(5);
+        tasks.TurnStarted("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.True(tasks.NotPickedUpWords(id).HasNoValue);
+        Assert.Single(resumed);
+    }
+
+    // Review of the branch: when nothing answers he writes again, and that second comment can land in the inbox or the
+    // mid-turn file before the minute is up. The restart carries both: the first, which the waiter took into Claude Code's
+    // queue (the stop ends that copy), and the second, which still waits, each once.
+    [Fact]
+    public void A_restart_carries_the_taken_comment_and_the_one_written_after_it()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "first words");
+        inbox.Take("aaaaaaaa-1");
+        clock = At + TimeSpan.FromSeconds(20);
+        tasks.Comment(id, Maybe<string>.None, "second words");
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        var message = Assert.Single(resumed).Message;
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(message, "first words"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(message, "second words"));
+    }
+
+    // The header's line does not outlive its purpose: a restart whose session never reports a turn (it came back under a
+    // new id, or every resume was refused) clears it after UnpickedFor.
+    [Fact]
+    public void The_not_picked_up_line_clears_after_a_while()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "a");
+        inbox.Take("aaaaaaaa-1");
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([Running("aaaaaaaa-1")]);
+        Assert.True(tasks.NotPickedUpWords(id).HasValue);
+
+        clock += CommentWaker.UnpickedFor;
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.True(tasks.NotPickedUpWords(id).HasNoValue);
+    }
+
+    // A comment whose turn began (its prompt hook came) was picked up: nothing is stopped and the header stays as it was.
+    [Fact]
+    public void A_comment_that_started_a_turn_is_left_alone()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "go on");
+        inbox.Take("aaaaaaaa-1");
+        clock = At + TimeSpan.FromSeconds(2);
+        tasks.TurnStarted("aaaaaaaa-1");
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromMinutes(1);
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.True(tasks.NotPickedUpWords(id).HasNoValue);
+    }
+
+    // A session in a terminal or VS Code window cannot be restarted from outside: the thread and the header tell him to
+    // type into it, nothing is stopped, and the header clears at the session's next turn.
+    [Fact]
+    public void A_comment_not_picked_up_in_a_window_says_to_type_there()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false)]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "a");
+        inbox.Take("aaaaaaaa-1");
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([Running("aaaaaaaa-1", background: false)]);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown.Contains("type anything there"));
+        Assert.Contains("type anything in its terminal", tasks.NotPickedUpWords(id).Value);
+
+        clock += TimeSpan.FromMinutes(3);
+        tasks.TurnStarted("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false)]);
+
+        Assert.True(tasks.NotPickedUpWords(id).HasNoValue);
+    }
+
     // A stranded comment whose session took a turn after all (its Stop started a waiter, so it is not lapsed) is left to
     // that waiter: nothing is stopped.
     [Fact]
