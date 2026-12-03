@@ -127,4 +127,18 @@ public class ClaudeAgentsTests
         Assert.False(rows[1].HasProcess);
         Assert.False(rows[1].Busy);
     }
+
+    // Task 0045ddbf: the row's pid is kept, so Open Claude can find an interactive session's console from it.
+    [Fact]
+    public void The_pid_is_kept_and_none_without_one()
+    {
+        var rows = ClaudeAgents.Parse("""
+            [{"pid":68968,"cwd":"E:\\x","kind":"interactive","sessionId":"a1003fc0-1","status":"idle"},
+             {"id":"0e5b4b3a","cwd":"E:\\x","kind":"background","sessionId":"0e5b4b3a-1","state":"blocked"}]
+            """).Value;
+
+        Assert.Equal(68968, rows[0].Pid.GetValueOrDefault());
+        Assert.False(rows[0].Background);
+        Assert.True(rows[1].Pid.HasNoValue);
+    }
 }

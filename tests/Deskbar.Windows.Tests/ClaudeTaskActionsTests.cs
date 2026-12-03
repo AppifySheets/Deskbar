@@ -81,6 +81,10 @@ public class ClaudeTaskActionsTests
         public bool Installs { get; set; }
         public Func<TaskSession, bool> Transcript { get; set; } = _ => true;
         public Maybe<nint> Editor { get; set; } = Maybe<nint>.None;
+        // The console or terminal window an interactive session's process runs in (task 0045ddbf, seams.SessionWindow);
+        // none unless a test gives one, and each agent asked about is recorded.
+        public Maybe<WindowHandle> SessionConsole { get; set; } = Maybe<WindowHandle>.None;
+        public List<ClaudeAgent> ConsoleAsked { get; } = [];
         public IReadOnlyList<string> EditorNames { get; set; } = [];
         // The skills Claude Code last listed per folder (task 3a872301); none for a folder never asked.
         public Func<string, Maybe<IReadOnlyList<string>>> Kept { get; set; } = _ => Maybe<IReadOnlyList<string>>.None;
@@ -162,6 +166,11 @@ public class ClaudeTaskActionsTests
                     return System.Threading.Tasks.Task.FromResult(TaskStopAnswer());
                 },
                 HasWindowsTerminal = () => HasTerminal,
+                SessionWindow = agent =>
+                {
+                    ConsoleAsked.Add(agent);
+                    return SessionConsole;
+                },
                 // The trust runs where it is told to; at once here, so a test sees it without a thread pool.
                 Background = background ?? System.Reactive.Concurrency.Scheduler.Immediate,
                 TrustFolder = folder =>
@@ -486,6 +495,87 @@ public class ClaudeTaskActionsTests
         Assert.Equal([new WindowHandle(0x78)], unknown.BroughtForward);
         Assert.Empty(unknown.Resumes);
         Assert.Empty(unknown.Launches);
+    }
+
+    // Task 0045ddbf (Deskbar-reports #18, "terminal isn't even opening from the task"): an interactive session in a
+    // console window has no editor window, so Open Claude did nothing. The window its process runs in comes forward now,
+    // ahead of the editor window of its folder.
+    [Fact]
+    public void Going_to_an_interactive_session_in_a_console_brings_the_console_forward()
+    {
+        using var rig = new Rig { Editor = Maybe.From((nint)0x77), SessionConsole = new WindowHandle(0x55) };
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: false) with { Pid = 4242 });
+
+        Assert.True(rig.Actions.Go(task).IsSuccess);
+
+        Assert.Equal([new WindowHandle(0x55)], rig.BroughtForward);
+        Assert.Equal(4242, rig.ConsoleAsked.Single().Pid.GetValueOrDefault());
+        Assert.Empty(rig.Launches);
+        Assert.Empty(rig.Consoles);
+        Assert.Empty(rig.TaskOf(task.Id).Comments);
+    }
+
+    // Task 0045ddbf: when neither the session's own window nor an editor window on its folder can be found, the click
+    // says so in the task's thread instead of doing nothing. With no list at all nothing is said (review finding 2):
+    // Deskbar cannot tell the session is interactive, and with Claude tasks turned off a line is not wanted.
+    [Fact]
+    public void Going_to_an_interactive_session_with_no_window_says_why_in_the_thread()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: false) with { Pid = 4242 });
+
+        Assert.True(rig.Actions.Go(task).IsSuccess);
+
+        Assert.Empty(rig.BroughtForward);
+        Assert.Empty(rig.Launches);
+        var said = Assert.Single(rig.TaskOf(task.Id).Comments);
+        Assert.Contains("found no window", said.Markdown);
+        Assert.Contains(Folder, said.Markdown);
+
+        using var unknown = new Rig();
+        var other = unknown.ClaudeTask();
+        Assert.True(unknown.Actions.Go(other).IsSuccess);
+        Assert.Empty(unknown.TaskOf(other.Id).Comments);
+        Assert.Empty(unknown.ConsoleAsked);
+    }
+
+    // Task 0045ddbf, review finding 3: a session's or the manager's `task go` (PipeGo) is not his click, so what it could
+    // not open goes to the trace, never into the task's thread.
+    [Fact]
+    public void A_pipe_go_that_finds_no_window_writes_nothing_in_the_thread()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: false) with { Pid = 4242 });
+
+        Assert.True(rig.Actions.Go(task, WakeReason.PipeGo).IsSuccess);
+
+        Assert.Empty(rig.BroughtForward);
+        Assert.Empty(rig.TaskOf(task.Id).Comments);
+
+        using var expired = new Rig { Transcript = _ => false };
+        var gone = expired.ClaudeTask();
+        expired.Listed();
+        Assert.True(expired.Actions.Go(gone, WakeReason.PipeGo).IsSuccess);
+        Assert.Empty(expired.TaskOf(gone.Id).Comments);
+    }
+
+    // Task 0045ddbf: a double-click on a task whose session has ended for good (CanOpen keeps the menus from offering it)
+    // says why in the thread rather than only in the trace.
+    [Fact]
+    public void Going_to_a_session_that_has_expired_says_why_in_the_thread()
+    {
+        using var rig = new Rig { Transcript = _ => false };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.True(rig.Actions.Go(task).IsSuccess);
+        rig.Settle();
+
+        Assert.Empty(rig.Resumes);
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.Contains("no longer keeps it"));
     }
 
     // Spec: "A double-click never starts a session: a note is often an errand."

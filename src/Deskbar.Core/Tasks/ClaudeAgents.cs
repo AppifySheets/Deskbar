@@ -58,6 +58,13 @@ public sealed record ClaudeAgent(string SessionId, Maybe<string> ShortId, string
     public bool HasProcess { get; init; } = true;
 
     /// <summary>
+    /// The row's "pid": the process running the session, or none when the row has no pid (an ended background session,
+    /// HasProcess) or was built by hand. Open Claude finds an interactive session's window from it (SessionWindow, task
+    /// 0045ddbf): the console or terminal holding the session is owned by this process or one above it.
+    /// </summary>
+    public Maybe<int> Pid { get; init; } = Maybe<int>.None;
+
+    /// <summary>
     /// Whether its turn is over, even if the list calls it busy (task 607af1db). A background session whose turn has
     /// ended while a job of its own runs on (a Bash started with run_in_background, a Monitor) is listed
     /// status "busy" until that job ends, but its state is no longer "working" (measured 2026-11-26, CLI 2.1.332: a
@@ -118,8 +125,14 @@ public static partial class ClaudeAgents
         row.ValueKind == JsonValueKind.Object && Text(row, "sessionId") is { HasValue: true } session
             ? new ClaudeAgent(session.Value, Text(row, "id"), Text(row, "cwd").GetValueOrDefault(""),
                 Text(row, "kind").GetValueOrDefault("") == "background", Text(row, "status").GetValueOrDefault("") == "busy",
-                Text(row, "name").GetValueOrDefault("")) { StartedAt = Started(row), State = Text(row, "state"), HasProcess = row.TryGetProperty("pid", out var pid) && pid.ValueKind == JsonValueKind.Number }
+                Text(row, "name").GetValueOrDefault("")) { StartedAt = Started(row), State = Text(row, "state"), HasProcess = row.TryGetProperty("pid", out var pid) && pid.ValueKind == JsonValueKind.Number, Pid = PidOf(row) }
             : Maybe<ClaudeAgent>.None;
+
+    // "pid" as a whole number a process id can be; none when absent or anything else.
+    static Maybe<int> PidOf(JsonElement row) =>
+        row.TryGetProperty("pid", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var pid) && pid > 0
+            ? pid
+            : Maybe<int>.None;
 
     // startedAt as a moment, when it is a whole number of milliseconds a DateTimeOffset can hold; else none.
     static Maybe<DateTimeOffset> Started(JsonElement row) =>

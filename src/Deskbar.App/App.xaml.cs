@@ -2668,6 +2668,11 @@ public partial class App : Application
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // A start in flight hides the task window's Start button until its session is found (task ef2b68c9).
                 Starting = claudeSessions.Starting,
+                // An interactive session's console or terminal window, from its process up (task 0045ddbf,
+                // SessionWindow.Of). Deskbar's own pid stops the walk: it may have started the console. The row's start
+                // moment rules out a pid Windows reused after the list was read.
+                SessionWindow = agent => agent.Pid.Bind(pid =>
+                    Core.Tasks.SessionWindow.Of(new ProcessTree(), pid, agent.StartedAt, manager.KnownWindows, Environment.ProcessId)),
                 Confirm =question => MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
                 // Inside the usage reserve his own start asks first (task 7b445bda, App.ReserveAsk.cs).
                 GoPastReserve = GoPastReserve,
