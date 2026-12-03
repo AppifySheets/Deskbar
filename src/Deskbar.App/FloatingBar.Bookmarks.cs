@@ -447,7 +447,10 @@ public partial class FloatingBar
         }
     }
 
-    static string? ReadClipboard() => Clipboard.ContainsText() ? Clipboard.GetText() : null;
+    // A clipboard another program holds open (rdpclip over remote desktop) is left alone: each read would freeze the menu
+    // for a second of WPF's retries and then find nothing (ClipboardWait, Deskbar-reports #21). The item is then greyed.
+    static string? ReadClipboard() =>
+        ClipboardWait.Holder().HasNoValue && Clipboard.ContainsText() ? Clipboard.GetText() : null;
 }
 
 // THE CHIPS' PICTURES, kept for the app's life (one per bar; the composition root makes it once).

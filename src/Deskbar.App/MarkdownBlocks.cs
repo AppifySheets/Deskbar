@@ -163,7 +163,7 @@ internal static class MarkdownBlocks
         Action<string>? note = null, Func<string, Maybe<TaskItem>>? taskOf = null)
     {
         // A copy handed in by a caller (the tests) always succeeds; the clipboard can be busy (CopyToClipboard).
-        var put = copy is null ? (Func<string, bool>)CopyToClipboard : text => { copy(text); return true; };
+        var put = copy is null ? (Action<string, Action<string>>)CopyToClipboard : (text, done) => { copy(text); done(CopiedNote); };
         var tell = note is null ? (Action<TextElement, string>)ShowNote : (_, text) => note(text);
         var copier = new Copier(put, tell);
         // The same copier serves a link's "Copy link" (see LinkMenuOf), so the tests' copy sees that too.
@@ -199,9 +199,11 @@ internal static class MarkdownBlocks
         public Reading InsideLink => this with { Copy = null, InLink = true };
     }
 
-    // How a copyable part copies: Put places the text and says whether it got there (false: the clipboard was busy), and
-    // Note tells the user which, beside the part that was pressed (ShowNote, or the tests' list).
-    sealed record Copier(Func<string, bool> Put, Action<TextElement, string> Note);
+    // How a copyable part copies: Put places the text and then hands back the note to show, CopiedNote or why not (the
+    // clipboard stayed busy). It can hand it back later: a clipboard another program holds is waited for without
+    // blocking the window (ClipboardWait). Note tells the user, beside the part that was pressed (ShowNote, or the
+    // tests' list).
+    sealed record Copier(Action<string, Action<string>> Put, Action<TextElement, string> Note);
 
     // --- blocks --------------------------------------------------------------------------------------------------
 
@@ -511,9 +513,11 @@ internal static class MarkdownBlocks
             // A double-click's second press is the same copy again: taken, so it selects nothing, but not repeated.
             if (e.ClickCount > 1) return;
             // The flash and "Copied" only when the text got there; a busy clipboard says so instead of pretending.
-            var copied = copy.Put(text);
-            if (copied) Flash(element);
-            copy.Note(element, copied ? CopiedNote : NotCopiedNote);
+            copy.Put(text, note =>
+            {
+                if (note == CopiedNote) Flash(element);
+                copy.Note(element, note);
+            });
         };
     }
 
@@ -534,17 +538,26 @@ internal static class MarkdownBlocks
     /// <summary>This thread's note, for the tests; null until the first copy here.</summary>
     internal static System.Windows.Controls.ToolTip? NoteOnThisThread => pointerNote;
 
-    static void ShowNote(TextElement element, string text)
+    // The box the document sits in, so the popup opens on that window's screen and DPI. Null (a document not shown
+    // anywhere) still opens at the pointer.
+    // A box a redraw has already replaced (a "Copy link" picked from a menu that stayed open over a refresh) is no
+    // longer shown, so the window under the pointer stands in for it.
+    static void ShowNote(TextElement element, string text) =>
+        ShowNoteAt(HostOf(element) is FrameworkElement { IsLoaded: true } host ? host : OwnMenus.WindowUnderPointer(), text,
+            System.Windows.Controls.Primitives.PlacementMode.Mouse);
+
+    /// <summary>
+    /// The same note, by <paramref name="target"/> as <paramref name="placement"/> says: under a text box for a paste or
+    /// copy that the clipboard refused (ClipboardWait), where the pointer may be anywhere, or at the pointer for a click.
+    /// </summary>
+    internal static void ShowNoteAt(UIElement? target, string text, System.Windows.Controls.Primitives.PlacementMode placement)
     {
-        var tip = pointerNote ??= new System.Windows.Controls.ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Mouse };
+        var tip = pointerNote ??= new System.Windows.Controls.ToolTip();
         var timer = noteTimer ??= NoteTimer(tip);
         tip.IsOpen = false;
         tip.Content = text;
-        // The box the document sits in, so the popup opens on that window's screen and DPI. Null (a document not shown
-        // anywhere) still opens at the pointer.
-        // A box a redraw has already replaced (a "Copy link" picked from a menu that stayed open over a refresh) is no
-        // longer shown, so the window under the pointer stands in for it.
-        tip.PlacementTarget = HostOf(element) is FrameworkElement { IsLoaded: true } host ? host : OwnMenus.WindowUnderPointer();
+        tip.Placement = placement;
+        tip.PlacementTarget = target;
         tip.IsOpen = true;
         timer.Stop();
         timer.Start();
@@ -599,13 +612,16 @@ internal static class MarkdownBlocks
         timer.Start();
     }
 
-    // The clipboard is shared with every program and one can hold it open for a moment; a copy that finds it busy is
-    // traced and dropped rather than thrown on the UI thread (as TaskLinkClipboard does). Whether it got there decides
-    // the note at the pointer.
-    static bool CopyToClipboard(string text) =>
-        Result.Try(() => System.Windows.Clipboard.SetText(text))
-            .TapError(error => ClickTrace.Write($"copy from a comment: {error}"))
-            .IsSuccess;
+    // The clipboard is shared with every program and one can hold it open for a moment (rdpclip over remote desktop,
+    // Deskbar-reports #21): the copy waits for it without blocking the window (ClipboardWait), and one that still fails
+    // is traced and dropped rather than thrown on the UI thread (as TaskLinkClipboard does). Whether it got there
+    // decides the note at the pointer.
+    static void CopyToClipboard(string text, Action<string> done) =>
+        ClipboardWait.WhenFree("copy from a comment",
+            () => done(Result.Try(() => System.Windows.Clipboard.SetText(text))
+                .TapError(error => ClickTrace.Write($"copy from a comment: {error}"))
+                .IsSuccess ? CopiedNote : NotCopiedNote),
+            holder => done(ClipboardWait.NotCopiedNote(holder)));
 
     // A hyperlink whose click goes to the opener. Click rather than RequestNavigate: there is no navigation host in a
     // RichTextBox, and Click is raised on a press in a read-only box with IsDocumentEnabled set.
@@ -691,8 +707,7 @@ internal static class MarkdownBlocks
         var item = new System.Windows.Controls.MenuItem { Header = TaskLinkClipboard.CopyLinkText, ToolTip = address }.WithIcon(TaskMenuIcons.CopyLink);
         item.Click += (_, _) =>
         {
-            var copied = copy.Put(address);
-            copy.Note(link, copied ? CopiedNote : NotCopiedNote);
+            copy.Put(address, note => copy.Note(link, note));
         };
         menu.Items.Add(item);
         // Once made it stays: the second right-click opens the same menu rather than building another.

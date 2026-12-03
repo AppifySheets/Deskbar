@@ -157,7 +157,22 @@ public partial class ReportWindow : Window
     void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || Form.Visibility != Visibility.Visible) return;
-        e.Handled = PasteImages();
+        // A clipboard another program holds open (rdpclip over remote desktop, Deskbar-reports #21) would freeze every read
+        // below for a second and lose the picture: wait for it instead (ClipboardWait), then paste the pictures, or the
+        // text into the box that has the keyboard.
+        if (ClipboardWait.Holder().HasNoValue)
+        {
+            e.Handled = PasteImages();
+            return;
+        }
+        e.Handled = true;
+        ClipboardWait.WhenFree("paste in a report",
+            () =>
+            {
+                if (!PasteImages() && Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase box) box.Paste();
+            },
+            holder => MarkdownBlocks.ShowNoteAt(Keyboard.FocusedElement as UIElement ?? this, ClipboardWait.NotPastedNote(holder),
+                System.Windows.Controls.Primitives.PlacementMode.Bottom));
     }
 
     bool PasteImages()

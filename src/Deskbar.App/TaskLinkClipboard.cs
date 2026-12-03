@@ -14,9 +14,13 @@ static class TaskLinkClipboard
 {
     public const string CopyLinkText = "Copy link";
 
-    // The clipboard is shared with every program and can be held open by one of them for a moment; a copy that finds
-    // it busy is traced and dropped rather than thrown on the UI thread.
+    // The clipboard is shared with every program and can be held open by one of them for a moment (rdpclip over remote
+    // desktop, Deskbar-reports #21): the copy waits for it without blocking the window (ClipboardWait), and says so at
+    // the pointer when it stays held. One that still fails is traced and dropped rather than thrown on the UI thread.
     public static void Copy(Guid id) =>
-        Result.Try(() => Clipboard.SetText(TaskLink.Markdown(id)))
-            .TapError(error => ClickTrace.Write($"copy task link: {error}"));
+        ClipboardWait.WhenFree("copy task link",
+            () => Result.Try(() => Clipboard.SetText(TaskLink.Markdown(id)))
+                .TapError(error => ClickTrace.Write($"copy task link: {error}")),
+            holder => MarkdownBlocks.ShowNoteAt(OwnMenus.WindowUnderPointer(), ClipboardWait.NotCopiedNote(holder),
+                System.Windows.Controls.Primitives.PlacementMode.Mouse));
 }
