@@ -275,8 +275,8 @@ public class ChatStreamPanelTests
     {
         var state = new ChatStreamState();
         var panel = Panel(Deps(state));
-        var ask = Step("a", StepKind.Run, "x") with { Housekeeping = true, Detail = "deskbar.cmd task ask - --session s1" };
-        IReadOnlyList<ChatItem> items = [Said("before", 0), Run("r1", ask), Said("Pick one: detach it.", 5)];
+        // The reader marks the closing reply (ClaudeChat's Lane); the panel only draws the mark.
+        IReadOnlyList<ChatItem> items = [Said("before", 0), Run("r1", Step("a", StepKind.Read, "A.cs")), Said("Pick one: detach it.", 5) with { AfterAsk = true }];
 
         panel.Apply(items);
 

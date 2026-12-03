@@ -43,7 +43,7 @@ public static class ClaudeChatStream
     /// run those steps leave empty. Order and every other item stay as they are.
     /// </summary>
     public static IReadOnlyList<ChatItem> Visible(IEnumerable<ChatItem> items) =>
-        MarkAfterAsk(items)
+        items
             .Where(item => item is not ChatMessage { Role: ChatRole.User } message || !DeliveredByDeskbar(message.Text))
             // The manager's echo of a page message (task fa99f981, ManagerSession.WithoutEcho) sits right under the stored
             // bubble with the same words, so the page drops it; a reply that held nothing else is not drawn at all.
@@ -59,34 +59,10 @@ public static class ClaudeChatStream
     // then ends its turn with a reply, which the transcript draws as a white bubble under it saying the same thing again.
     // Two briefing rules against it (PRs 791 and 832) did not hold: Claude Code's own background-job prompt tells every
     // session to "end the job with a report", and in Claude Code's terminal that reply IS the readable copy of the question
-    // (the ask itself is only a Bash call there). So the briefing is left alone and the page folds the reply instead: every
-    // message of Claude's that comes after an ask step in the same turn is marked AfterAsk, and ChatStreamPanel draws it as
-    // one dim line with Show. A turn ends at anything that is neither a run of steps nor Claude's own message: the owner's
-    // prompt, a prompt Deskbar delivered (a comment, a wake), a keep-warm round, an Esc, a compaction. This runs before
-    // Visible drops Deskbar's prompts and housekeeping steps, because both are what it reads.
-    static IEnumerable<ChatItem> MarkAfterAsk(IEnumerable<ChatItem> items)
-    {
-        var asked = false;
-        foreach (var item in items)
-        {
-            if (item is ChatSteps run)
-                asked |= run.Steps.Any(IsAsk);
-            else if (item is ChatMessage { Role: ChatRole.Claude } reply)
-            {
-                yield return asked && !reply.IsError ? reply with { AfterAsk = true } : item;
-                continue;
-            }
-            else asked = false;
-            yield return item;
-        }
-    }
-
-    // A step that asked the owner a question on the board: a housekeeping call (so the shim is the only program in it) whose
-    // verb is `task ask`, the deploy ask included. The verb is on the command's first line, which is what Detail keeps.
-    internal static bool IsAsk(ChatStep step) =>
-        step.Housekeeping && AskVerb.IsMatch(step.Detail);
-
-    static readonly System.Text.RegularExpressions.Regex AskVerb = new(@"\btask\s+ask\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    // (the ask itself is only a Bash call there). So the briefing is left alone and the page folds the reply instead. The
+    // transcript reader marks it (ChatMessage.AfterAsk, set in ClaudeChat's Lane, which sees every turn start, including a
+    // waiter's or a background job's task-notification that leaves no item here), and ChatStreamPanel draws it as one dim
+    // line with Show. Nothing to do in this file: the mark rides along through Visible (the echo split keeps it).
 
     /// <summary>Whether a user message is one Deskbar wrote (a comment delivered by a resume, a request, the first message).</summary>
     internal static bool DeliveredByDeskbar(string text) =>
