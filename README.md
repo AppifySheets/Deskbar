@@ -897,6 +897,11 @@ outside, so you type in it. A
 comment on such a task reaches the session straight away, even before the limit resets. The same goes for a
 session Claude Code still lists after its process has ended: a comment stops and resumes it with the comment,
 instead of leaving it in an inbox nothing reads.
+A session can also take your comment and then not act on it: Claude Code queues it and never starts a turn. Deskbar
+checks that a turn starts within a minute of handing your comment over. If none does, the task's page says "Your comment
+at 15:31 was not picked up" in place of "Claude is idle", and a background session is stopped and resumed with your
+comment, so it answers once and not twice. A session in a VS Code panel or a terminal cannot be restarted from outside,
+so the page and the thread ask you to type anything there to wake it. The line goes once the session takes a turn.
 The reset time is only the latest the limit can last. If you lift it sooner (usage credits, for example), Deskbar
 notices within five minutes: while a session is stopped on the limit, it asks Claude every five minutes with the
 smallest request there is (a one-word Haiku reply that saves no session). On the first answer it resumes ONE

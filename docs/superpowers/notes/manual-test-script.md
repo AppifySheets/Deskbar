@@ -2490,3 +2490,13 @@ TI4. A new terminal started from the Start menu finds `git` and `gh`. Without re
 TI5. On the machine with only Claude Code, Start Claude on a task. Before anything starts, a box names Git and GitHub CLI and what each is for. Answer Yes: a terminal opens in the chosen folder, installs both, asks for the GitHub sign-in, then Claude starts on the task there. No other session starts.
 TI6. Repeat TI5 answering No: the session starts in the background as usual. Start Claude on another task: nothing is asked. Restart Deskbar and start again: the box is back.
 TI7. With everything installed, no start asks anything and Manage shows no button.
+
+## A comment the session took but never acted on
+
+(Deskbar task 9174d637.) A Claude task whose session runs in the background and is idle, with its waiter alive (it finished a turn since it started). Reproducing the stuck queue is hard on purpose; the simplest way is to suspend the session's claude.exe with Process Explorer or `pssuspend` right after it finishes a turn, so the waiter hands the comment over and nothing runs.
+
+NP1. Suspend the session's claude.exe, then comment on the task. For a minute the page says "Claude is idle".
+NP2. About a minute later (one more list), the thread gets "Your comment at HH:mm reached the session, but it started no turn within a minute, so Deskbar restarted the session with your comment." and the page's state reads "Your comment at HH:mm was not picked up, restarting the session".
+NP3. The suspended process is gone and a new one answers your comment once. The page goes back to "Claude is working", then "Claude is idle", with no "not picked up" line.
+NP4. Repeat NP1 with a session you run in a terminal (`claude` in Windows Terminal, joined to the task). After a minute the thread and the page say to type anything in its terminal; nothing is stopped. Resume the process and type in it: once it takes a turn the page's line goes.
+NP5. A comment the session answers at once never shows the line and restarts nothing.

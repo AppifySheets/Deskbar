@@ -468,7 +468,9 @@ public partial class TasksWindow
         InboxMark.FinishedNotRunning => "Finished. Not running yet",
         InboxMark.DeployUnchecked => "Finished. " + RunningChanges.UncheckedWords,
         InboxMark.Working => "Claude is working",
-        InboxMark.Idle => row.LiveCount > 0 ? "Claude is idle" : "No live session",
+        // A comment of his the session took but started no turn with (task 9174d637, CommentWaker.NotPickedUp) says so and
+        // what Deskbar does about it, rather than a bare "Claude is idle" over an answered question.
+        InboxMark.Idle => row.NotPickedUp ?? (row.LiveCount > 0 ? "Claude is idle" : "No live session"),
         InboxMark.WaitsForMerge => "Waits for merge",
         InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.Closed => "Closed",

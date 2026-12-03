@@ -852,6 +852,26 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Whether a message of Deskbar's for the task waits for a slot under the pace (WaitingForSlot).</summary>
     public bool WaitsForSlot(Guid id) => slotted.Contains(id);
 
+    // A COMMENT NOT PICKED UP (task 9174d637): per task, what the page's header says in place of "Claude is idle" while a
+    // comment of the user's that its session took started no turn (the app's CommentWaker, NotPickedUp). In memory only,
+    // like the hand-overs it describes.
+    ImmutableDictionary<Guid, string> notPickedUp = ImmutableDictionary<Guid, string>.Empty;
+
+    /// <summary>
+    /// CommentWaker reports the header's words per task for comments not picked up (task 9174d637, see `notPickedUp`). A
+    /// change pulses Changed, so an open page redraws its header; the same words again do nothing.
+    /// </summary>
+    public void NotPickedUp(IReadOnlyDictionary<Guid, string> words)
+    {
+        var next = words.ToImmutableDictionary();
+        if (next.Count == notPickedUp.Count && next.All(pair => notPickedUp.TryGetValue(pair.Key, out var was) && was == pair.Value)) return;
+        notPickedUp = next;
+        changed.OnNext(Unit.Default);
+    }
+
+    /// <summary>What the task's header says while a comment of the user's was not picked up (NotPickedUp), if one was.</summary>
+    public Maybe<string> NotPickedUpWords(Guid id) => notPickedUp.TryGetValue(id, out var words) ? words : Maybe<string>.None;
+
     // A QUESTION WAITING ON A DEPLOY IS CHECKED (task 6a4104c0, DeployWaits' header): the slot last nudged per task, and
     // when this Deskbar's first poll ran (slots before it are not nudged, so a restart wakes nobody at once). In memory
     // only: a restart forgets the slots, and the next one comes within two hours.

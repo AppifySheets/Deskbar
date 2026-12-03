@@ -2191,6 +2191,8 @@ public sealed partial class TasksBoard : IDisposable
         // Whether one of its own pull requests is open by GitHub's last answer (InboxTabs.HasOpenPullRequest): the page's
         // "Waits for merge" when the task has no Inbox line and nothing else is asked of it.
         WaitsForMerge = WaitsForMerge(task),
+        // A comment of his its session took but started no turn with (task 9174d637): the header says so, not "idle".
+        NotPickedUp = tasks.NotPickedUpWords(task.Id).GetValueOrDefault(),
         Important = task.Important,
         Urgent = task.Urgent,
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
@@ -2563,6 +2565,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>Whether one of the task's own pull requests is open by GitHub's last answer (InboxTabs.HasOpenPullRequest).</summary>
     public bool WaitsForMerge { get; init; }
+
+    /// <summary>
+    /// What the page's header says in place of "Claude is idle" while a comment of the user's that the session took started
+    /// no turn (task 9174d637, TaskService.NotPickedUpWords); null when none.
+    /// </summary>
+    public string? NotPickedUp { get; init; }
 
     /// <summary>The task's two flags (Task 12), drawn as the line's toggles.</summary>
     public bool Important { get; init; }
