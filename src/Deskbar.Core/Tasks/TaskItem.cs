@@ -307,6 +307,14 @@ public sealed record TaskItem(
     public bool HandBackAsked { get; init; }
 
     /// <summary>
+    /// The task's session ran `task done` while a subtask was unfinished and was refused (Deskbar task a23a93e4,
+    /// SubtaskWait): it waits for its subtasks on purpose. Kept apart from the status line, which the session may rewrite
+    /// at any time, so StalledTasks and the Stop hook's parked nudge keep leaving it alone, and the last subtask leaving
+    /// (finished, deleted or moved away) still wakes it. Cleared by its Done. A stored optional flag.
+    /// </summary>
+    public bool WaitsForSubtasks { get; init; }
+
+    /// <summary>
     /// When a session of this task last ended a turn that began after the open question was asked, or none: the session's
     /// answer in its reply, which leaves no comment (RepliedTasks.LastWordIsYours, "THE SESSION'S WORD"; set by
     /// TaskBoard.AnsweredInReply when TaskService hears the turn end). Stored so a Deskbar restart does not forget it: the

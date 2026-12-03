@@ -161,8 +161,11 @@ public static class StalledTasks
         // deploy Deskbar checks itself with a live recipe (Deskbar task 30a1e404, DeployRecipe.cs): its session handed the
         // check over and stopped, and asking it whether it waits on the user would wake it for nothing. Read from the
         // board, so a recipe that matches or is dropped puts the task back under the usual rule at once.
+        // A parent whose Done was refused for an unfinished subtask (Deskbar task a23a93e4, SubtaskWait.Waits) is quiet on
+        // purpose as well: it waits for its subtasks, which its status line says, and the last one to finish wakes it.
         var followed = (following ?? new HashSet<Guid>())
             .Union(board.Tasks.Where(t => t.IsOpen && t.HasLiveRecipe).Select(t => t.Id))
+            .Union(board.Tasks.Where(t => SubtaskWait.Waits(board, t)).Select(t => t.Id))
             .ToHashSet();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
         var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();

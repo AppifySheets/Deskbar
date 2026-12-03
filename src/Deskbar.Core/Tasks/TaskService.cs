@@ -297,7 +297,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public IObservable<DeployReport> DeployReported => deployReported;
 
-    public Result MarkDone(Guid id) => Apply(Board.MarkDone(id, now(), Zone));
+    // A parent with an unfinished subtask is refused its Done (Deskbar task a23a93e4, SubtaskWait), and is marked as waiting
+    // for its subtasks with the waiting line as its status line (TaskBoard.WaitForSubtasks), so Petre sees why it is still
+    // in progress and neither StalledTasks nor the Stop hook's parked nudge wakes its quiet session. The refusal is still
+    // the answer, so the session reads what is left and that it will be woken.
+    public Result MarkDone(Guid id) =>
+        Board.MarkDone(id, now(), Zone) is var done && done.IsFailure && SubtaskWait.HoldsDone(Board, id)
+            ? Apply(Board.WaitForSubtasks(id, now())).Bind(() => Result.Failure(done.Error))
+            : Apply(done);
 
     // `stoppingClaude`: past the refusal for a task Claude is still working on (TaskBoard.Close, task 37cd7081), for
     // "Stop Claude and close", which stops the sessions right after. `anyway`: past the refusal for a task that is not
@@ -1100,11 +1107,23 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     void Commit(TaskBoard board)
     {
+        var before = Board;
         // Every status this change moved goes into its task's status log here, the one place every change passes
         // through (TaskStatusLog.cs has why it is not done in TaskBoard's own paths).
         Board = TaskStatusLog.Logged(Board, board, now());
         var saved = store.Save(board);
         if (saved.IsFailure) trace?.Invoke($"tasks: save failed: {saved.Error}");
         changed.OnNext(Unit.Default);
+        // THE LAST SUBTASK WAKES ITS PARENT (Deskbar task a23a93e4, SubtaskWait): a parent whose last unfinished subtask
+        // turned Done or closed in this change has its session woken to look over the whole and finish it. Here, because
+        // every way a subtask finishes (its session's `task done`, Petre's tick, a status set by hand, a deploy recipe's
+        // finish) comes through this one place. On the watch's quiet road (CommentWaker), so it leaves no thread line,
+        // waits its turn under the usage pace like Deskbar's other messages, and is dropped if the parent turned Done or
+        // closed while it waited. After the save and the pulse, so the woken session reads the board as it now is.
+        SubtaskWait.NowFinished(before, Board).ToList().ForEach(parent =>
+        {
+            trace?.Invoke($"tasks: every subtask of {Line(Board, parent.Id)} is finished, waking its session");
+            watchNudges.OnNext(new WatchNudge(parent.Id, SubtaskWait.Nudge(Board, parent)) { Reason = WakeReason.SubtasksFinished });
+        });
     }
 }
