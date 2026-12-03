@@ -79,6 +79,8 @@ public class ClaudeTaskActionsTests
         // Whether claude.exe can be found (ClaudeLocator), and the answer to the install question when it cannot.
         public bool Installed { get; set; } = true;
         public bool Installs { get; set; }
+        // The tools ToolLocator would call missing (task eb28fb28); none, a machine with everything, unless a test says.
+        public IReadOnlyList<SetupTool> Missing { get; set; } = [];
         public Func<TaskSession, bool> Transcript { get; set; } = _ => true;
         public Maybe<nint> Editor { get; set; } = Maybe<nint>.None;
         // The console or terminal window an interactive session's process runs in (task 0045ddbf, seams.SessionWindow);
@@ -136,6 +138,7 @@ public class ClaudeTaskActionsTests
                     return Installs;
                 },
                 ClaudeInstalled = () => Installed,
+                MissingTools = () => Missing,
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
                 ShowStartedTask = id => TaskWindows.Add((id, Starts.Count)),
@@ -861,6 +864,93 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Consoles);
         Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.Contains("not installed"));
         Assert.Empty(rig.Told);
+    }
+
+    // Task eb28fb28: Claude Code missing along with GitHub CLI. The one question names both, and Yes opens one window
+    // that installs both (ToolSetup), ending on the installed claude on the task's join line.
+    [Fact]
+    public void Without_claude_the_install_also_takes_the_other_missing_tools()
+    {
+        using var rig = new Rig { Installed = false, Installs = true, Missing = [SetupTool.GitHubCli, SetupTool.ClaudeCode] };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.StartAnswer = _ => Result.Failure<string>("Claude Code is not installed where Deskbar can find it.");
+
+        rig.Actions.Start(task, Folder);
+        rig.Settle();
+
+        Assert.Contains("GitHub CLI", Assert.Single(rig.Asked));
+        Assert.Equal(
+            ClaudeStart.SetupWindow(Folder, [SetupTool.GitHubCli, SetupTool.ClaudeCode], null, ClaudeStart.TerminalJoin(task.Id)),
+            Assert.Single(rig.Launches), LaunchComparer.Instance);
+    }
+
+    // Task eb28fb28, Petre's pick A: Claude Code is there but Git is not. Before the clicked start, he is asked; Yes opens
+    // the setup window in the folder, which installs Git and then runs the found claude on the task's join line, so that
+    // window is the session and no background start is made.
+    [Fact]
+    public void Missing_git_is_offered_before_a_clicked_start_and_yes_makes_the_setup_window_the_session()
+    {
+        using var rig = new Rig { Installs = true, Missing = [SetupTool.Git] };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.True(rig.Actions.Start(task, Folder, clicked: true).IsSuccess);
+        rig.Settle();
+
+        Assert.Contains("Git", Assert.Single(rig.Asked));
+        Assert.Empty(rig.Starts);
+        Assert.Equal(
+            ClaudeStart.SetupWindow(Folder, [SetupTool.Git], "claude", ClaudeStart.TerminalJoin(task.Id)),
+            Assert.Single(rig.Launches), LaunchComparer.Instance);
+    }
+
+    // No starts the session as if nothing had been asked, and the next start of this run asks nothing.
+    [Fact]
+    public void Declining_the_setup_starts_anyway_and_is_not_asked_again_this_run()
+    {
+        using var rig = new Rig { Installs = false, Missing = [SetupTool.GitHubCli] };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        rig.Actions.Start(task, Folder, clicked: true);
+        rig.Settle();
+        rig.Actions.Start(task, Folder, clicked: true);
+        rig.Settle();
+
+        Assert.Single(rig.Asked);
+        Assert.Equal(2, rig.Starts.Count);
+    }
+
+    // A start nobody clicked (the pipe, a subtask's own session, a recurring run) never asks: nobody is there to answer.
+    [Fact]
+    public void A_quiet_start_never_offers_the_setup()
+    {
+        using var rig = new Rig { Installs = true, Missing = [SetupTool.Git, SetupTool.GitHubCli] };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        rig.Actions.Start(task, Folder, quiet: true);
+        rig.Settle();
+
+        Assert.Empty(rig.Asked);
+        Assert.Single(rig.Starts);
+    }
+
+    // Manage's "Install what is missing": the setup window in the home folder for exactly what is missing, with the found
+    // claude and no task; nothing missing opens nothing.
+    [Fact]
+    public void Install_tools_opens_the_setup_window_for_what_is_missing_only()
+    {
+        using var rig = new Rig { Missing = [] };
+        Assert.True(rig.Actions.InstallTools().IsSuccess);
+        Assert.Empty(rig.Launches);
+
+        rig.Missing = [SetupTool.Git, SetupTool.GitHubCli];
+        Assert.True(rig.Actions.InstallTools().IsSuccess);
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Assert.Equal(ClaudeStart.SetupWindow(home, [SetupTool.Git, SetupTool.GitHubCli], "claude"), Assert.Single(rig.Launches), LaunchComparer.Instance);
     }
 
     // A failure while claude IS installed is not an install question, whatever it says.

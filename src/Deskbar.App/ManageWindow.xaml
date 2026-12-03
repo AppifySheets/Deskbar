@@ -91,6 +91,17 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
                                    Text="Adds three more hooks, so each session joins or starts a task, keeps its status current and asks you through it."/>
+                        <!-- The tools the sessions need (Deskbar task eb28fb28, ManageWindow.Tools.cs, ToolSetup in Core): one
+                             line per tool, found or missing, and a button that opens the setup window for the missing ones.
+                             Under the tasks box because only the sessions need them; shown whatever that box says, since
+                             installing them is useful before the box is ticked. The button is hidden while nothing is
+                             missing. -->
+                        <TextBlock x:Name="ToolsStatus" TextWrapping="Wrap" Margin="40,6,0,0"/>
+                        <StackPanel x:Name="ToolsInstallRow" Orientation="Horizontal" Margin="40,4,0,0">
+                            <Button x:Name="ToolsInstallButton" Content="Install what is missing" Padding="12,0" Click="OnInstallTools"/>
+                            <TextBlock Text="For your Windows account only, no administrator rights" Margin="8,0,0,0"
+                                       VerticalAlignment="Center" Opacity="0.75"/>
+                        </StackPanel>
                         <!-- Resuming the sessions of open tasks (AppState.ClaudeResume, ClaudeSessions; design
                              docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md, "Keeping open tasks
                              running" and "The setting"). The spec asks for a switch that turns the automatic resume off

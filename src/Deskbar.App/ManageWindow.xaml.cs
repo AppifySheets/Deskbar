@@ -36,11 +36,12 @@ public partial class ManageWindow : Window
     // `claudeListProblem` is ClaudeSessions.ListProblem (Ruling 20): why Claude Code's list of sessions cannot be read,
     // shown in one line under the resume box while it lasts. Optional for the same reason as `pro`.
     public ManageWindow(WorkspaceManager manager, bool compatibilityMode, TimeTracker? timeTracker = null, Func<bool>? taskbarAutoHides = null,
-        ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null)
+        ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null)
     {
         this.manager = manager;
         this.timeTracker = timeTracker;
         this.pro = pro;
+        this.tools = tools;
         this.taskbarAutoHides = taskbarAutoHides ?? (() => TaskbarFlashingSwitch.TaskbarAutoHides);
         InitializeComponent();
         if (compatibilityMode) CompatBanner.Visibility = Visibility.Visible;
@@ -107,6 +108,10 @@ public partial class ManageWindow : Window
         Reload();
         // The Deskbar Pro tab, painted now and again when the Store's price arrives (ManageWindow.Pro.cs).
         LoadPro();
+        // The tools Claude sessions need (task eb28fb28, ManageWindow.Tools.cs), looked for now and each time the window
+        // comes back to the front, so a setup finished in its terminal shows without reopening Manage.
+        ShowTools();
+        Activated += (_, _) => ShowTools();
         // Ruling 20. ClaudeSessions publishes on the UI thread, where this window lives, and gives its current value
         // first, so the line is right from the moment the window opens; the subscription ends with the window.
         if (claudeListProblem is not null)

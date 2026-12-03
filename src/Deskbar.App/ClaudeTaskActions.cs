@@ -133,6 +133,10 @@ public sealed class ClaudeTaskActions : IDisposable
     readonly Subject<Unit> changed = new();
     readonly IDisposable liveSubscription;
 
+    // Whether this run of Deskbar already asked to install Git or GitHub CLI before a clicked start (task eb28fb28,
+    // OfferSetupFirst). Asked once per run: a person who answers No still gets the start, and is not asked at every click.
+    bool setupOffered;
+
     // The latest list ClaudeSessions could read, none before the first.
     Maybe<IReadOnlyCollection<ClaudeAgent>> latest = Maybe<IReadOnlyCollection<ClaudeAgent>>.None;
 
@@ -1162,6 +1166,9 @@ public sealed class ClaudeTaskActions : IDisposable
         // A closed task takes no session (TaskBoard refuses the join), so `claude --bg` would run for nothing (final
         // review, item 12). Judged on the task as the board has it now, not as the caller last saw it.
         if (!Current(task.Id).GetValueOrDefault(task).IsOpen) return Result.Failure(RemoteControl.ClosedTaskRefusal);
+        // A start someone asked for, on a machine missing Git or GitHub CLI: the setup is offered first (task eb28fb28), and
+        // on Yes its window becomes this task's session, so nothing starts here.
+        if (!quiet && OfferSetupFirst(task, folder)) return Result.Success();
         void Failed(string error)
         {
             if (quiet && failed is not null) failed(error);
@@ -1283,17 +1290,84 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // Claude Code is not installed: asked first, and on "Yes" the install window opens in the folder on the task's
     // workspace, like the trust window. "No" keeps the reason in the thread, since he chose not to act on it now.
+    // Since task eb28fb28 the window installs every tool that is missing (ToolSetup), Git and GitHub CLI before Claude Code,
+    // so one window leaves the machine ready; with Claude Code the only one missing it is the install window of task
+    // 3641561d as it was.
     void OfferInstall(Guid taskId, string folder, string error)
     {
-        if (!seams.OfferInstall($"Claude Code is not installed on this computer, so Deskbar could not start a session in {folder}.\n\n{InstallQuestion}"))
+        var missing = WithClaude(seams.MissingTools());
+        var others = missing.Where(tool => tool != SetupTool.ClaudeCode).ToList();
+        var question = others.Count == 0
+            ? InstallQuestion
+            : $"Install it now, with {ToolSetup.Names(others)}, which Deskbar's sessions also use? {SetupWindowSays(missing)}";
+        if (!seams.OfferInstall($"Claude Code is not installed on this computer, so Deskbar could not start a session in {folder}.\n\n{question}"))
         {
             Say(taskId, $"Could not start a Claude session in {folder}:\n\n{error}");
             return;
         }
         // The claude the window runs after the install is the task's own session (task f77ad68c, ClaudeStart.InstallScriptFor).
         var join = ClaudeStart.TerminalJoin(taskId);
-        Current(taskId).Tap(task => Launch(task.WorkspaceId, ClaudeStart.InstallWindow(folder, join), ClaudeStart.InstallConsole(folder, join))
-            .TapError(e => SayAndTell(taskId, $"Deskbar could not open a terminal to install Claude Code in {folder}:\n\n{e}")));
+        Current(taskId).Tap(task => Launch(task.WorkspaceId, ClaudeStart.SetupWindow(folder, missing, null, join), ClaudeStart.SetupConsole(folder, missing, null, join))
+            .TapError(e => SayAndTell(taskId, $"Deskbar could not open a terminal to install {ToolSetup.Names(missing)} in {folder}:\n\n{e}")));
+    }
+
+    // The start found no claude.exe, so Claude Code is missing whatever the seam says (a test's seam may list nothing).
+    static IReadOnlyList<SetupTool> WithClaude(IReadOnlyList<SetupTool> missing) =>
+        missing.Contains(SetupTool.ClaudeCode) ? missing : [.. missing, SetupTool.ClaudeCode];
+
+    // GIT OR GITHUB CLI MISSING BEFORE A CLICKED START (task eb28fb28, Petre's pick A). Claude Code is there, so the start
+    // itself could run, but a session without Git cannot do its work (and Claude Code on Windows runs its shell through
+    // Git's bash), and without gh Deskbar cannot follow its pull requests. So before the first such start of this run he
+    // is asked whether to install what is missing. Yes opens the setup window in the start's folder, which installs them,
+    // signs in to GitHub when gh was installed, and then runs claude there on the task's join line, so that window is the
+    // task's session and nothing else is started. No goes on with the start as if nothing had been asked, and the question
+    // is not asked again until Deskbar restarts (setupOffered). A window that will not open is said in the thread and the
+    // start goes ahead. Claude Code itself missing is not this path: that start fails, and StartFailed offers the install
+    // of everything (OfferInstall), as before.
+    bool OfferSetupFirst(TaskItem task, string folder)
+    {
+        if (setupOffered) return false;
+        var missing = seams.MissingTools();
+        if (missing.Count == 0 || missing.Contains(SetupTool.ClaudeCode)) return false;
+        setupOffered = true;
+        var verb = missing.Count == 1 ? "is" : "are";
+        var uses = string.Join("\n", missing.Select(tool => $"{ToolSetup.Name(tool)}: {ToolSetup.Purpose(tool)}"));
+        if (!seams.OfferInstall($"{ToolSetup.Names(missing)} {verb} not installed on this computer. Deskbar's Claude sessions use:\n\n{uses}\n\n"
+                + $"Install now? {SetupWindowSays(missing)}\n\nNo starts the session without {(missing.Count == 1 ? "it" : "them")}; Manage lists them to install later."))
+            return false;
+        var join = ClaudeStart.TerminalJoin(task.Id);
+        var claude = seams.Claude();
+        // The task as the board has it now: it may have moved workspace while the folder pick list was open (review).
+        var on = Current(task.Id).GetValueOrDefault(task).WorkspaceId;
+        var opened = Launch(on, ClaudeStart.SetupWindow(folder, missing, claude, join), ClaudeStart.SetupConsole(folder, missing, claude, join));
+        opened.TapError(e => Say(task.Id, $"Deskbar could not open a terminal to install {ToolSetup.Names(missing)} in {folder}, so the session starts without them:\n\n{e}"));
+        return opened.IsSuccess;
+    }
+
+    // What the setup window does, for the questions above: installs per user, then the sign-ins that only the person can do.
+    static string SetupWindowSays(IReadOnlyList<SetupTool> missing) =>
+        "A terminal opens there and installs "
+        + (missing.Count == 1 ? "it" : "them")
+        + " for your Windows account only, with no administrator rights. "
+        + (missing.Contains(SetupTool.GitHubCli) ? "It then asks you to sign in to GitHub, and " : "Then ")
+        + (missing.Contains(SetupTool.ClaudeCode) ? "Claude asks you to sign in and trust the folder, and starts on this task in the same window." : "Claude starts on this task in the same window.");
+
+    /// <summary>
+    /// Manage's "Install what is missing" (task eb28fb28, ManageWindow.Tools.cs): the setup window for every tool that
+    /// cannot be found, in the user's home folder on the workspace in front, with no task. With Claude Code among them it
+    /// ends on claude for the sign-in; without, it only installs. Nothing missing opens nothing. A window that will not
+    /// open is the failure, for Manage to say.
+    /// </summary>
+    public Result InstallTools()
+    {
+        var missing = seams.MissingTools();
+        if (missing.Count == 0) return Result.Success();
+        // One setup a run: a clicked start after this asks nothing, since the window is already installing (review).
+        setupOffered = true;
+        var folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var claude = missing.Contains(SetupTool.ClaudeCode) ? null : seams.Claude();
+        return Launch(Maybe<Guid>.None, ClaudeStart.SetupWindow(folder, missing, claude), ClaudeStart.SetupConsole(folder, missing, claude))
+            .MapError(e => $"Deskbar could not open a terminal to install {ToolSetup.Names(missing)}:\n\n{e}");
     }
 
     // --- the thread -------------------------------------------------------------------------------------------------
@@ -1480,6 +1554,12 @@ public sealed record ClaudeTaskSeams(
     /// start is reported as before unless the app says Claude Code is missing.
     /// </summary>
     public Func<bool> ClaudeInstalled { get; init; } = () => true;
+
+    /// <summary>
+    /// The tools Deskbar's sessions need that cannot be found (ToolLocator.Missing in the app, asked fresh each time; task
+    /// eb28fb28). None by default, so a test that does not hand one in sees a machine with everything installed.
+    /// </summary>
+    public Func<IReadOnlyList<SetupTool>> MissingTools { get; init; } = () => [];
 
     /// <summary>
     /// `claude stop <short id>` (ClaudeSessions.StopNow), for "Stop Claude and close" (task 37cd7081). Refused by default,
