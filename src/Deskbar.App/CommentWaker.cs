@@ -66,6 +66,7 @@ sealed class CommentWaker : IDisposable
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
     // Whether such a skill is one Claude Code runs only when typed (ClaudeSkills.UserOnly; Deskbar-reports #13). None, never.
     readonly Func<TaskItem, string, bool>? userOnlySkill;
+    readonly Func<TaskItem, string, Maybe<string>> skillFileOf;
     // Whether a session is stopped on a usage limit that has not reset (ClaudeSessions.HeldByLimit; A5 of the limit-resume
     // fix). None, no session is.
     readonly Func<TaskSession, bool> heldByLimit;
@@ -127,14 +128,19 @@ sealed class CommentWaker : IDisposable
     // userOnlySkill (Deskbar-reports #13, Deskbar task 969cf0a2): whether that skill's file says Claude Code runs it only
     // when the user types it (ClaudeSkills.UserOnly). The user's own comment opening with such a skill goes as the session's
     // typed prompt, by a resume, instead of as a request its Skill tool would refuse (TYPED, below Deliver).
+    //
+    // skillFileOf (Deskbar-reports #22, Deskbar task 48275e6a): the file such a skill is written in. A session a resume
+    // cannot reach (a terminal or VS Code window) is told to follow that file itself (SessionBriefing.Commented,
+    // skillFile), since the user typed the command. None, or no file found: it is told the skill did not run, as before.
     public CommentWaker(TaskService tasks, Func<bool> enabled, IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<TaskSession, bool> hasTranscript,
         Func<TaskSession, bool> endedOnApiError, CommentInbox inbox, Func<Guid, TaskSession, string, bool, WakeReason, Task<Result>> resumeWith, Func<string, Task<Result>> stop,
         Action<string>? trace = null, Func<Guid, bool, Result>? startRun = null, Func<TaskItem, string, Task<bool>>? knowsSkill = null,
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
         Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
-        PendingComments? pending = null, Func<bool>? paceStopped = null)
+        PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null)
     {
+        this.skillFileOf = skillFileOf ?? ((_, _) => Maybe<string>.None);
         this.paceStopped = paceStopped ?? (() => false);
         // The queue's file (Deskbar task 42d9a932): comments waiting for their turn survive a restart. None, they do not.
         this.pending = pending;
@@ -477,7 +483,8 @@ sealed class CommentWaker : IDisposable
             Typing = comment.ByManager ? null : async task => (await UserOnlySkill(task, comment.Markdown))
                 .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(comment.Markdown))),
             NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown),
-                skill: ClaudeSkills.SkillOf(comment.Markdown.TrimStart()), userOnly: true),
+                skill: ClaudeSkills.SkillOf(comment.Markdown.TrimStart()), userOnly: true,
+                skillFile: ClaudeSkills.SkillOf(comment.Markdown.TrimStart()).Bind(name => SkillFileOf(task, name))),
         };
 
     // EVERY DELIVERY RUNS ON THE THREAD THE WAKER WAS BUILT ON, Deskbar's UI thread (task 80d999cf). Deliver touches the
@@ -672,7 +679,8 @@ sealed class CommentWaker : IDisposable
         // TYPED, AND THE ROAD IS THE INBOX (Deskbar-reports #13). A background session that is busy (or was handed something a
         // moment ago, Restrained) is not stopped, since that would kill its turn: the comment waits here until it is idle
         // (TypedDue), then goes by a stop and a resume. A session in a terminal or VS Code window cannot be restarted from
-        // outside, so it gets the comment as plain words, told why the skill cannot run (SessionBriefing.Commented, userOnly).
+        // outside, so it gets the comment as words: told to follow the skill's file itself, since the user typed the command
+        // (Deskbar-reports #22, skillFileOf), or, with no file found, why the skill cannot run (SessionBriefing.Commented).
         if (typed.HasValue && plan is WakePlan.Inbox(var typedInto))
         {
             if (listed.Any(agent => agent.SessionId == typedInto && agent is { Background: true, HasProcess: true }))
@@ -1095,6 +1103,21 @@ sealed class CommentWaker : IDisposable
         catch (Exception e)
         {
             trace?.Invoke($"comment waker: could not read whether /{named.Value} runs only when typed: {e.Message}");
+            return Maybe<string>.None;
+        }
+    }
+
+    // The file a typed-only skill is written in (skillFileOf). A read that throws counts as none: the session is then told
+    // the skill did not run, which is what it was told before the file was looked for.
+    Maybe<string> SkillFileOf(TaskItem task, string skill)
+    {
+        try
+        {
+            return skillFileOf(task, skill);
+        }
+        catch (Exception e)
+        {
+            trace?.Invoke($"comment waker: could not find the file of /{skill}: {e.Message}");
             return Maybe<string>.None;
         }
     }
