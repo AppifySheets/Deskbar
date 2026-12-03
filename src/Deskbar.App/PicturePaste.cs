@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.App;
@@ -14,12 +13,11 @@ namespace Deskbar.App;
 static class PicturePaste
 {
     /// <summary>Ctrl+V (or Shift+Insert) and drops of pictures on <paramref name="box"/> go to <paramref name="take"/>.</summary>
+    /// <remarks>The keys are read by ClipboardWait's handler for every text box, which waits out a clipboard another
+    /// program holds open (Deskbar-reports #21) and then hands a paste of pictures to <paramref name="take"/>.</remarks>
     public static void Take(TextBox box, Func<IDataObject, bool> take)
     {
-        box.PreviewKeyDown += (_, e) =>
-        {
-            if (IsPaste(e)) e.Handled = ClipboardData() is { HasValue: true } data && take(data.Value);
-        };
+        ClipboardWait.TakePictures(box, take);
         AcceptDrops(box, take);
     }
 
@@ -35,13 +33,6 @@ static class PicturePaste
         if (good.Length > 0) take(good);
         return true;
     }
-
-    static bool IsPaste(KeyEventArgs e) =>
-        e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control || e.Key == Key.Insert && Keyboard.Modifiers == ModifierKeys.Shift;
-
-    // The clipboard is shared with every other program and throws while one of them holds it open.
-    static Maybe<IDataObject> ClipboardData() =>
-        Result.Try(Clipboard.GetDataObject).Map(Maybe.From).GetValueOrDefault(Maybe<IDataObject>.None);
 
     // A drop of pictures on a box takes them; anything else (text) is left to the box. Preview events, because a text box
     // handles drops itself and would refuse files.

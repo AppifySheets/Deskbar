@@ -107,6 +107,10 @@ static class DebugDump
         Line("windows", $"{RuntimeInformation.OSDescription} ({Environment.OSVersion.Version})");
         Line("session", $"id {Process.GetCurrentProcess().SessionId}, console session {WTSGetActiveConsoleSessionId()}, "
             + $"remote (RDP) {GetSystemMetrics(SM_REMOTESESSION) != 0}");
+        // Who holds the clipboard now, and the last paste or copy that had to wait for it (ClipboardWait): a report of
+        // "paste does nothing" then carries the holder (rdpclip, say) even with tracing off (Deskbar-reports #21).
+        Line("clipboard", $"{ClipboardWait.Holder().Map(holder => $"held open by {holder}").GetValueOrDefault("free")}; "
+            + $"last wait: {ClipboardWait.Last ?? "none"}");
         Line("dpi awareness", DpiAwarenessName(GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext())));
         Line("user notification state", $"{notification}  (QUNS_BUSY or D3D_FULL_SCREEN means Windows thinks a fullscreen app is up)");
         Line("foreground window", foreground == 0 ? "none" : $"0x{foreground:X}  {TitleOf(foreground)}");

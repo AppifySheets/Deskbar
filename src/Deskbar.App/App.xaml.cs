@@ -2925,6 +2925,9 @@ public partial class App : Application
             OwnMenus.Start();
             // And its open tooltips, so each of those climbs lifts them back above itself straight after (OwnToolTips).
             OwnToolTips.Start();
+            // And every text box's Ctrl+V, copy and cut, so a clipboard another program holds open (rdpclip over remote
+            // desktop) is waited for instead of failing in silence (ClipboardWait, Deskbar-reports #21).
+            ClipboardWait.Start();
             floatingBar = new FloatingBar(manager)
             {
                 // The pinned workspaces' buttons on Windows' taskbar (TaskbarJumps.cs): pinned to every desktop
