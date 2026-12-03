@@ -26,7 +26,7 @@ Deskbar asks in its own window rather than with a Windows notification because a
 
 **Offer every new version as soon as it is out**, under it, drops the daily wait: every release is offered as it appears, within five minutes. It is off unless you tick it, and it takes effect at the next check. The Microsoft Store copy does not have it, because the Store decides when its updates arrive.
 
-The update check is the app's only network traffic on its own. [Reporting a problem](reporting-a-problem.md) sends a report only when you press Send.
+The update check is the app's only network traffic on its own. [Reporting a problem](reporting-a-problem.md) sends a report when you press Send, when you ask the manager session or a script to, and when a Claude session working on one of your tasks finds a bug in Deskbar itself.
 
 ## With Claude sessions
 

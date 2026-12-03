@@ -1506,6 +1506,27 @@ public partial class App : Application
         return id;
     }, e => $"The report window could not be opened: {e.Message}");
 
+    // `deskbar.cmd report - --session <id>` (Deskbar task 97354d8c): a Claude session reporting a problem it found in
+    // Deskbar ON ITS OWN, which the start briefing tells every task session to do. Nobody asked, so unlike SendReport
+    // there is no window and no debug dump (SessionReport's header says why). The send starts here, on the UI thread
+    // the pipe's requests run on, and is not awaited: its continuation comes back to this thread, where the folded line
+    // goes onto the task through TaskService like every other change. The reply carries the report's id at once.
+    Result<string> SendSessionReport(string text, Maybe<Guid> taskId) => Result.Try(() =>
+    {
+        var services = ReportService.Live();
+        var report = Core.Reporting.SessionReport.Compose(Core.Reporting.ProblemReport.NewId(), text,
+            services.AppVersion, services.WindowsBuild, services.Store, services.Pro);
+        _ = Core.Reporting.SessionReport.FileAsync(
+            report,
+            sent => services.Send(sent, null, CancellationToken.None),
+            services.Archive,
+            // Written by Deskbar and settled at once: in the task's chat, folded, for the user to open if they want.
+            taskId.HasValue && tasks is { } service ? line => service.FoldedNote(taskId.Value, line) : null,
+            ClickTrace.Write);
+        ClickTrace.Write($"report: {report.Id[..8]} filed by a session ({text.Length} characters)");
+        return report.Id;
+    }, e => $"The report could not be sent: {e.Message}");
+
     // Split out for #110's failure path, which has no ReleaseInfo to name a page with: a check that
     // could not be made knows nothing about any release, and the releases page is still the way
     // through. Internal since tiling: the bar's free-tier "Tile windows (Deskbar Pro)" opens the Store page
@@ -2314,7 +2335,9 @@ public partial class App : Application
             // built further down.
             usageEstimate: () => claudeSessions?.Estimate,
             // `usage log` (task 3206e543): the usage log's events, built with the wake ledger above.
-            usageEvents: () => usageLog?.Events ?? []);
+            usageEvents: () => usageLog?.Events ?? [],
+            // `report - --session` (Deskbar task 97354d8c): a session's own report, sent with no window (SendSessionReport).
+            fileSessionReport: SendSessionReport);
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).

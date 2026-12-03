@@ -11,8 +11,9 @@ namespace Deskbar.App;
 // The real services behind the report window (ReportWindow, issue #331): the relay, the fallback folder, Explorer
 // and Notepad. Kept out of the window so the window's tests run without any of them.
 //
-// THE NETWORK: this is the app's second piece of network traffic, after the update check (UpdateService), and it
-// only ever runs when the user presses Send. README's Updates section says so. The relay is report.deskbar.app, a
+// THE NETWORK: this is the app's second piece of network traffic, after the update check (UpdateService). It runs when
+// the user presses Send, when the manager or a script runs `report`, and when a Claude session reports a Deskbar bug on
+// its own (`report --session`, Deskbar task 97354d8c, Reporting.SessionReport). docs/features/updates.md says so. The relay is report.deskbar.app, a
 // Cloudflare Worker kept in relay/ in this repo, which holds the GitHub token; the app holds no secret.
 static class ReportService
 {

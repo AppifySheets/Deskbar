@@ -2452,3 +2452,13 @@ BG3. When the subagent reports back, the card goes within a few seconds and the 
 BG4. Ask for a background command (run_in_background) and a Monitor: each gets a row ("command" or "monitor" and a clock) and goes when it reports. A Monitor past its timeout goes even if no report came.
 BG5. Ask Claude to send a finished subagent another message (SendMessage): its row comes back with a fresh clock.
 BG6. With a subagent running, end the session and resume it: the card is gone and the step says "ended with the session".
+
+## Sessions report Deskbar's bugs on their own
+
+(Deskbar task 97354d8c.) Reports land in the private repo AppifySheets/Deskbar-reports, so try this where a test report there is fine. A Claude task with a live session.
+
+SR1. Start a new session on a task and look at its start briefing: under the `task later` line it reads `deskbar.cmd report - --session <its id>   (a Deskbar bug or inconsistency: report it unasked, once)`.
+SR2. Ask the session to report a made-up Deskbar inconsistency through that command. No window opens and nothing takes focus. Its reply says the report goes in the background.
+SR3. Within a few seconds the task's chat has a folded Deskbar line, "A Claude session filed a problem report with Deskbar's developers, reference #N: ...". The task does not move and nothing asks you anything. Click the line to open it.
+SR4. The issue #N in Deskbar-reports has the session's text, ends with "Filed on its own by a Claude session working on Deskbar task <8 characters>", has no dump and no screenshots, and does not carry the task's title.
+SR5. Disconnect the network and repeat SR2: the folded line says the report could not be sent and names a folder under %APPDATA%\Deskbar\reports holding the report.
