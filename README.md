@@ -991,9 +991,10 @@ never both: a task Claude already has gets "Open Claude", unless its session can
 worktree folder is gone, or its transcript), and then it gets "Start Claude on this". An open thread follows
 the same rule in its row of buttons: "Open Claude" while the task has a session to go to, which resumes an
 ended one, and "Start Claude on this" only for a task without a session or one whose session has expired. For a fresh session beside an ended
-one, use the start button in the task's own window ("Open in window"). A folder Claude Code was
-never told to trust puts Claude's message in the thread and offers a terminal there so you can accept the
-trust prompt yourself. A task's thread lists its sessions, newest first, as working, idle, ended or expired,
+one, use the start button in the task's own window ("Open in window"). A folder you pick from the start's list
+or with "Choose a folder…" is marked trusted for Claude Code first, since picking it is your yes. When a folder is
+still untrusted (a lone guess you never saw, or Claude Code has never run on this computer), Claude's message goes in the thread and Deskbar offers a terminal there for the trust
+prompt, where the task's own session then starts on the task. A task's thread lists its sessions, newest first, as working, idle, ended or expired,
 each but the expired ones with Open. `deskbar.cmd task go|start|open-session` do the same from a script.
 When a Claude task looks stale, say it still asks you to merge a pull request you merged an hour ago, press
 Reevaluate. The task's session wakes up (an idle or ended one too, the way a comment reaches it), checks where the
@@ -1029,8 +1030,8 @@ Code CLI's `claude.exe`, which Deskbar finds on the PATH (as the
 registry has it now, so an install made while Deskbar runs counts) or in the native installer's
 `%USERPROFILE%\.local\bin`. An npm install alone is not enough, since it has no `claude.exe`. When "Start Claude on
 this" finds no `claude.exe`, Deskbar offers to install Claude Code: Yes opens a terminal in the chosen folder that runs
-Claude Code's official installer (`https://claude.ai/install.ps1`) and then `claude`, so you sign in and trust the
-folder there, and "Start Claude on this" works after that. A start or a window that fails for any other reason says so
+Claude Code's official installer (`https://claude.ai/install.ps1`) and then the task's Claude session, so you sign in
+and trust the folder there and it starts on the task. A start or a window that fails for any other reason says so
 in a message box as well as in the thread.
 
 The first time Deskbar changes `settings.json` it keeps the original as `settings.json.deskbar-backup`,

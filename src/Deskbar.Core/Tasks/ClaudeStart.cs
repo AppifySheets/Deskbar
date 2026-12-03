@@ -318,13 +318,36 @@ public static class ClaudeStart
         new("wt.exe", ["-w", "new", "--title", title, "-p", "Deskbar Claude", "-d", Bare(folder), claude, "attach", shortId], Bare(folder));
 
     /// <summary>
-    /// The window Deskbar opens when a folder was never trusted: a NEW Windows Terminal window running plain `claude`
-    /// there, with Windows Terminal's default profile, so Petre answers Claude's trust prompt himself (the spec: Deskbar
-    /// never accepts trust for him). Once he has, "Start Claude on this" works in that folder. <paramref name="claude"/>
-    /// as in <see cref="AttachWindow"/>.
+    /// The window Deskbar opens when a folder is still not trusted: a NEW Windows Terminal window running `claude` there,
+    /// with Windows Terminal's default profile, so the user answers Claude's trust prompt (and its sign-in, on a machine
+    /// where Claude Code never ran) in it. With <paramref name="firstMessage"/> (<see cref="TerminalJoin"/>, a task's
+    /// start) that `claude` is the task's own session: once the prompts are answered it joins the task and starts on it.
+    /// Without one (the manager, the usage investigation, a workspace's folder) it is plain `claude`.
+    /// <paramref name="claude"/> as in <see cref="AttachWindow"/>.
     /// </summary>
-    public static ProgramLaunch TrustWindow(string folder, string claude = "claude") =>
-        new("wt.exe", ["-w", "new", "-d", Bare(folder), claude], Bare(folder));
+    //
+    // A TERMINAL THAT KNOWS ITS TASK (Deskbar task f77ad68c; a colleague's first run, "claude session is running without
+    // chat understanding"). The window used to run plain `claude` for every caller. On a task's start that left a session
+    // with no idea of the task: the colleague accepted the trust prompt there, typed "do it", and Claude answered that it
+    // did not know what "do it" referred to, while the task still said "No Claude on it yet". A session in this window is
+    // what the user meets after the prompts, so on a task's start it gets the task's join line as its first message.
+    public static ProgramLaunch TrustWindow(string folder, string claude = "claude", string? firstMessage = null) =>
+        new("wt.exe", ["-w", "new", "-d", Bare(folder), claude, .. Message(firstMessage)], Bare(folder));
+
+    /// <summary>
+    /// The first message of a task's session in a terminal Deskbar opens itself (the trust window, the install window):
+    /// the join line alone, by the task's id. The session reads the task when it joins.
+    /// </summary>
+    //
+    // Not FirstMessage: that one carries the task's title and status line, free text that goes on `claude --bg`'s own
+    // command line. Here it would pass through wt, which splits its command line at every ';', through ProgramStarter's
+    // cmd hop, which reads & | < > (see the install script's notes), and into the install script's single-quoted string.
+    // This line is a fixed sentence and a GUID, so none of the three can misread it. `task join` prints the task, its
+    // title and description included, so the session loses nothing by it.
+    public static string TerminalJoin(Guid taskId) =>
+        $"Deskbar task {taskId}. Join this task with deskbar task join {taskId} and start on it.";
+
+    static string[] Message(string? firstMessage) => string.IsNullOrWhiteSpace(firstMessage) ? [] : [firstMessage];
 
     // WITHOUT WINDOWS TERMINAL (task abfe1db8, "win2022"). Windows Server 2022 ships no Windows Terminal, and a colleague's
     // terminal server showed what that did: "Deskbar could not open a terminal in C:\Users\...\repos\stock: Could not
@@ -349,11 +372,12 @@ public static class ClaudeStart
         new(claude, ["attach", shortId], Bare(folder), Maybe.From(title));
 
     /// <summary>
-    /// The trust window for a machine without Windows Terminal: plain claude.exe in the folder, in a console window, with
-    /// Claude Code free to title it as it likes (as the default profile leaves it in Windows Terminal).
+    /// The trust window for a machine without Windows Terminal: claude.exe in the folder, in a console window, with
+    /// Claude Code free to title it as it likes (as the default profile leaves it in Windows Terminal), and the task's
+    /// first message when there is one, as in <see cref="TrustWindow"/>.
     /// </summary>
-    public static ConsoleLaunch TrustConsole(string folder, string claude = "claude") =>
-        new(claude, [], Bare(folder), Maybe<string>.None);
+    public static ConsoleLaunch TrustConsole(string folder, string claude = "claude", string? firstMessage = null) =>
+        new(claude, Message(firstMessage), Bare(folder), Maybe<string>.None);
 
     // INSTALLING CLAUDE CODE (task 3641561d, "install claude code when start claude on this doesn't have claude installed").
     // On a machine with no claude.exe, "Start Claude on this" used to end at ClaudeLocator.NotFound: a message box telling
@@ -379,9 +403,20 @@ public static class ClaudeStart
 
     /// <summary>
     /// The PowerShell the install window runs: the official installer, saved to a file and run from it, then the installed
-    /// claude.exe in the window's folder so Petre signs in and trusts the folder; a clear line when the install failed.
+    /// claude.exe in the window's folder so the user signs in and trusts the folder; a clear line when the install failed.
     /// </summary>
-    public static readonly string InstallScript = string.Join("\n",
+    public static readonly string InstallScript = InstallScriptFor(null);
+
+    /// <summary>
+    /// <see cref="InstallScript"/> whose claude.exe, once installed, is the task's own session: it gets
+    /// <paramref name="firstMessage"/> (<see cref="TerminalJoin"/>), so after the sign-in and the trust prompt it joins the
+    /// task and starts on it, instead of waiting for "Start Claude on this" to be chosen again (Deskbar task f77ad68c, see
+    /// TrustWindow). None gives the plain script.
+    /// </summary>
+    // The message goes inside a single-quoted PowerShell string, which ends at a quote: an ASCII quote in it is doubled,
+    // PowerShell's own escape inside single quotes. PowerShell also ends such a string at the typographic quotes
+    // (U+2018 to U+201B), which are not escaped here, so this takes TerminalJoin's fixed text and never free text.
+    public static string InstallScriptFor(string? firstMessage) => string.Join("\n",
         "$ErrorActionPreference = 'Stop'",
         $"Write-Host 'Deskbar is installing Claude Code with its official installer, {InstallerUrl}' -ForegroundColor Cyan",
         "$installer = Join-Path $env:TEMP 'deskbar-claude-install.ps1'",
@@ -395,8 +430,10 @@ public static class ClaudeStart
         "}",
         @"$claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'",
         "if (Test-Path $claude) {",
-        "  Write-Host 'Claude Code is installed. Sign in and trust this folder below, then go back to the task in Deskbar and choose Start Claude on this again.' -ForegroundColor Green",
-        "  & $claude",
+        string.IsNullOrWhiteSpace(firstMessage)
+            ? "  Write-Host 'Claude Code is installed. Sign in and trust this folder below, then go back to the task in Deskbar and choose Start Claude on this again.' -ForegroundColor Green"
+            : "  Write-Host 'Claude Code is installed. Sign in and trust this folder below, and Claude then starts on your Deskbar task in this window.' -ForegroundColor Green",
+        string.IsNullOrWhiteSpace(firstMessage) ? "  & $claude" : $"  & $claude '{firstMessage.Replace("'", "''")}'",
         "} else {",
         "  Write-Host 'Claude Code was not installed. What the installer said is above.' -ForegroundColor Red",
         "}");
@@ -405,8 +442,8 @@ public static class ClaudeStart
     public static string Encoded(string script) => Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
 
     // Windows PowerShell's arguments for the install, the same in a Windows Terminal window and in a console.
-    static IReadOnlyList<string> InstallArguments =>
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-EncodedCommand", Encoded(InstallScript)];
+    static IReadOnlyList<string> InstallArguments(string? firstMessage) =>
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-EncodedCommand", Encoded(InstallScriptFor(firstMessage))];
 
     /// <summary>The program the install runs in, by the name its window's process has (PowerShell's console is its own).</summary>
     public const string InstallShell = "powershell.exe";
@@ -416,15 +453,15 @@ public static class ClaudeStart
     /// running <see cref="InstallScript"/> in Windows PowerShell. wt passes everything after the program to it, dashes
     /// included (its docs: <c>wt new-tab PowerShell -c Start-Service</c>).
     /// </summary>
-    public static ProgramLaunch InstallWindow(string folder) =>
-        new("wt.exe", ["-w", "new", "-d", Bare(folder), InstallShell, .. InstallArguments], Bare(folder));
+    public static ProgramLaunch InstallWindow(string folder, string? firstMessage = null) =>
+        new("wt.exe", ["-w", "new", "-d", Bare(folder), InstallShell, .. InstallArguments(firstMessage)], Bare(folder));
 
     /// <summary>
     /// The install window for a machine without Windows Terminal: the same PowerShell in a console of its own, which
     /// PowerShell titles itself.
     /// </summary>
-    public static ConsoleLaunch InstallConsole(string folder) =>
-        new(InstallShell, InstallArguments, Bare(folder), Maybe<string>.None);
+    public static ConsoleLaunch InstallConsole(string folder, string? firstMessage = null) =>
+        new(InstallShell, InstallArguments(firstMessage), Bare(folder), Maybe<string>.None);
 
     /// <summary>
     /// Whether Windows Terminal's <c>wt.exe</c> can be started: on the PATH (Deskbar's own, then the user's and the

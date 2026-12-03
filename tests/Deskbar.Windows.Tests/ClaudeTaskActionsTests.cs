@@ -72,6 +72,10 @@ public class ClaudeTaskActionsTests
         public Func<string, Result<string>> StartAnswer { get; set; } = _ => Result.Success(SessionId);
         public bool Confirms { get; set; }
         public bool TrustsTerminal { get; set; }
+        // The trust a clicked start writes first (task f77ad68c, seams.TrustFolder), and what it answers. Each trust and
+        // each start a test records in Order, so it can tell which came first.
+        public Func<string, Result> TrustAnswer { get; set; } = _ => Result.Success();
+        public List<string> Order { get; } = [];
         // Whether claude.exe can be found (ClaudeLocator), and the answer to the install question when it cannot.
         public bool Installed { get; set; } = true;
         public bool Installs { get; set; }
@@ -83,7 +87,9 @@ public class ClaudeTaskActionsTests
 
         public ClaudeTaskActions Actions { get; }
 
-        public Rig() =>
+        // `background`: where the trust before a picked folder's start is written (task f77ad68c); at once unless a test
+        // gives a scheduler of its own, to see that the start itself waits for the UI scheduler (Clock).
+        public Rig(System.Reactive.Concurrency.IScheduler? background = null) =>
             Actions = new ClaudeTaskActions(Tasks, Harness.Manager, Live, new ClaudeTaskSeams(
                 Start: (task, folder, model) =>
                 {
@@ -156,6 +162,13 @@ public class ClaudeTaskActionsTests
                     return System.Threading.Tasks.Task.FromResult(TaskStopAnswer());
                 },
                 HasWindowsTerminal = () => HasTerminal,
+                // The trust runs where it is told to; at once here, so a test sees it without a thread pool.
+                Background = background ?? System.Reactive.Concurrency.Scheduler.Immediate,
+                TrustFolder = folder =>
+                {
+                    Order.Add($"trust {folder}");
+                    return TrustAnswer(folder);
+                },
                 OpenConsole = console =>
                 {
                     Consoles.Add(console);
@@ -538,6 +551,8 @@ public class ClaudeTaskActionsTests
 
         menu.Items.OfType<MenuItem>().First().RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
+        // A pick is trusted first and started from the UI scheduler after it (task f77ad68c).
+        rig.Settle();
         Assert.Equal([("Write the docs", @"C:\repos\Deskbar")], rig.Starts);
     });
 
@@ -565,10 +580,12 @@ public class ClaudeTaskActionsTests
         Assert.Equal("Merge PR 512", rig.TaskOf(asked.Id).Question.GetValueOrDefault());
     }
 
-    // Review Focus 4: an untrusted folder. Claude's own words go into the thread, and Petre is offered a plain terminal
-    // there (`wt -w new -d <folder> claude`) to accept the trust prompt himself; no second start, no retry.
+    // Review Focus 4: an untrusted folder. Claude's own words go into the thread, and Petre is offered a terminal there
+    // to accept the trust prompt himself; no second start, no retry. Since task f77ad68c the claude in that terminal is
+    // the task's own session (`wt -w new -d <folder> claude "<join line>"`), so what he types there after the trust is
+    // about the task.
     [Fact]
-    public void An_untrusted_folder_comments_and_offers_a_terminal_to_trust_it()
+    public void An_untrusted_folder_comments_and_offers_a_terminal_running_the_tasks_session()
     {
         using var rig = new Rig { TrustsTerminal = true };
         var task = rig.ClaudeTask();
@@ -579,13 +596,103 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.Contains("Workspace not trusted"));
-        Assert.Contains(rig.Asked, a => a.EndsWith(ClaudeTaskActions.TrustQuestion, StringComparison.Ordinal));
-        Assert.Equal(ClaudeStart.TrustWindow(Folder), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        Assert.Contains(rig.Asked, a => a.EndsWith(ClaudeTaskActions.TaskTrustQuestion, StringComparison.Ordinal));
+        Assert.Equal(ClaudeStart.TrustWindow(Folder, "claude", ClaudeStart.TerminalJoin(task.Id)), Assert.Single(rig.Launches), LaunchComparer.Instance);
         Assert.Single(rig.Starts);
     }
 
+    // Task f77ad68c: a start in a folder the user picked writes the folder's trust into Claude Code's file BEFORE
+    // `claude --bg` runs, so a first start in a new folder no longer fails as untrusted. Any other start writes nothing,
+    // including a `clicked` one without `trust` (`task start --anyway`, a recurring run): its folder was not the user's
+    // pick.
+    [Fact]
+    public void A_picked_folder_is_trusted_before_the_start_and_no_other_is()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.StartAnswer = folder =>
+        {
+            rig.Order.Add($"start {folder}");
+            return Result.Success(SessionId);
+        };
+
+        Assert.True(rig.Actions.Start(task, Folder, clicked: true, trust: true).IsSuccess);
+        rig.Settle();
+        Assert.Equal([$"trust {Folder}", $"start {Folder}"], rig.Order);
+
+        rig.Order.Clear();
+        Assert.True(rig.Actions.Start(task, Folder, quiet: true, clicked: true).IsSuccess);
+        rig.Settle();
+        Assert.Equal([$"start {Folder}"], rig.Order);
+    }
+
+    // Review of task f77ad68c: the trust is written on a background thread, but the start that follows touches state that
+    // lives on the UI thread alone (ClaudeSessions' launching set, the board), so it waits for the UI scheduler.
+    [Fact]
+    public void The_start_after_the_trust_runs_on_the_ui_scheduler()
+    {
+        var pool = new TestScheduler();
+        using var rig = new Rig(pool);
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.True(rig.Actions.Start(task, Folder, clicked: true, trust: true).IsSuccess);
+        Assert.Empty(rig.Order);
+
+        pool.AdvanceBy(1);
+        Assert.Equal([$"trust {Folder}"], rig.Order);
+        Assert.Empty(rig.Starts);
+
+        rig.Settle();
+        Assert.Single(rig.Starts);
+    }
+
+    // Offer trusts what the user picked from the pick list, and not the task's one folder, which it starts in without a
+    // list: a guess nobody looked at still meets Claude Code's own trust prompt.
+    [Fact]
+    public void Offer_trusts_a_folder_picked_from_the_list_and_not_a_lone_guess() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var lone = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.Null(rig.Actions.Offer(lone.Id));
+        rig.Settle();
+        Assert.Single(rig.Starts);
+        Assert.Empty(rig.Order);
+
+        rig.Tasks.Create("B", rig.Sparrow, new TaskSession("s-b", @"E:\work\iam.ge", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
+        var note = rig.Tasks.AddNote("Write the docs", rig.Sparrow).Value;
+        var menu = rig.Actions.Offer(note.Id);
+        Assert.NotNull(menu);
+        menu.Items.OfType<MenuItem>().First(i => i.Header is TextBlock { Text: @"E:\work\iam.ge" })
+            .RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        rig.Settle();
+        Assert.Equal([@"trust E:\work\iam.ge"], rig.Order);
+    });
+
+    // A trust that cannot be written (Claude Code never ran here, so it has no .claude.json) does not stop the start:
+    // `claude --bg` runs and its own "not trusted" answer offers the terminal, as before.
+    [Fact]
+    public void A_trust_that_cannot_be_written_still_starts()
+    {
+        using var rig = new Rig { TrustAnswer = _ => Result.Failure("no .claude.json") };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.True(rig.Actions.Start(task, Folder, clicked: true, trust: true).IsSuccess);
+        rig.Settle();
+
+        Assert.Equal([$"trust {Folder}"], rig.Order);
+        Assert.Single(rig.Starts);
+        Assert.Empty(rig.Told);
+    }
+
     // Task abfe1db8, the case in the report: on a terminal server without Windows Terminal, "Yes" to the trust question
-    // opened nothing ("Could not start wt.exe"). It opens a console running plain claude in the folder instead.
+    // opened nothing ("Could not start wt.exe"). It opens a console running claude in the folder instead, on the task's
+    // join line (task f77ad68c).
     [Fact]
     public void Without_windows_terminal_the_trust_window_is_a_console()
     {
@@ -600,7 +707,7 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Launches);
         var console = Assert.Single(rig.Consoles);
         Assert.Equal("claude", console.Program);
-        Assert.Empty(console.Arguments);
+        Assert.Equal([ClaudeStart.TerminalJoin(task.Id)], console.Arguments);
         Assert.Equal(Folder, console.WorkingDirectory);
         Assert.False(console.Title.HasValue);
         Assert.Empty(rig.Told);
@@ -624,7 +731,7 @@ public class ClaudeTaskActionsTests
         var asked = Assert.Single(rig.Asked);
         Assert.Contains(Folder, asked);
         Assert.EndsWith(ClaudeTaskActions.InstallQuestion, asked, StringComparison.Ordinal);
-        Assert.Equal(ClaudeStart.InstallWindow(Folder), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        Assert.Equal(ClaudeStart.InstallWindow(Folder, ClaudeStart.TerminalJoin(task.Id)), Assert.Single(rig.Launches), LaunchComparer.Instance);
         Assert.True(rig.Harness.Manager.AwaitsAny("WindowsTerminal"));
         Assert.Empty(rig.Told);
         Assert.Empty(rig.TaskOf(task.Id).Comments);
@@ -841,6 +948,8 @@ public class ClaudeTaskActionsTests
 
         menu.Items.OfType<MenuItem>().First().RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
+        // The pick is trusted first and started from the UI scheduler after it (task f77ad68c).
+        rig.Settle();
         Assert.Equal([OwnWork.Start], rig.ReserveAsked);
         if (yes) Assert.Equal([("Write the docs", @"C:\repos\Deskbar")], rig.Starts);
         else Assert.Empty(rig.Starts);

@@ -48,16 +48,30 @@ namespace Deskbar.App;
 // STARTING CLAUDE ON A TASK (Offer for the menus and the thread's button, Start for them and, quiet, for the pipe). A
 // task with a running session asks first ("rarely meant"). The folder is ClaudeStart.Folders: exactly one, it starts
 // there; several or none, a pick list at the pointer ends with "Choose a folder…". `claude --bg` runs off the UI thread;
-// once the session is found, its window opens as above. A failure goes into the task's thread in Claude's words, and an
-// untrusted folder offers a plain terminal running `claude` there, so Petre answers the trust prompt himself: Deskbar
-// never accepts trust for him. The pipe's `task start` gets neither the window nor the offer (task 43833985): other
-// sessions and the manager run it while Petre works on something else, so it is a quiet start, failure in the thread.
+// once the session is found, its window opens as above. A failure goes into the task's thread in Claude's words.
+//
+// A CLICKED START TRUSTS ITS FOLDER FIRST (Deskbar task f77ad68c; a colleague's first run: "initial setup is clunky; claude
+// session is running without chat understanding; folder selection gets asked 3 or more times"). Every first start in a
+// new folder used to fail with "Workspace not trusted", ask whether to open a terminal, and open one running plain
+// `claude`, a session with no idea of the task, where the colleague accepted the trust prompt and typed "do it" to an
+// answer of "I'm not sure what that refers to". The task meanwhile had no session, so the next try asked for the folder
+// again. Picking the folder to start Claude in is the answer to the trust prompt, the rule Petre set for a workspace's
+// folder (task 50b61120, ClaudeTrustFile), so a folder picked from the pick list or Windows' folder picker is now marked
+// trusted before `claude --bg` runs (Start's `trust`). Nothing else is: not the task's one guessed folder, handed over
+// without a list (a freshly cloned repo open in VS Code still meets the prompt that gates its hooks and MCP servers),
+// and not a start nobody clicked (the pipe, `task start --anyway`, a subtask's own session, a recurring run), whose
+// folder was not the user's choice. When the yes cannot be written (Claude Code never ran here, so it has no .claude.json; the home folder) the start
+// still fails as before, and the terminal it offers now runs the TASK'S session (ClaudeStart.TerminalJoin): once the
+// trust and sign-in prompts are answered there, it joins the task and starts on it. The pipe's `task start` gets
+// neither the window nor the offer (task 43833985): other sessions and the manager run it while Petre works on
+// something else, so it is a quiet start, failure in the thread.
 //
 // A START WITHOUT CLAUDE CODE (task 3641561d). When the start failed because no claude.exe can be found (the seam
 // ClaudeInstalled, asked once the failure is in), Petre is asked whether to install it, with the folder he chose named.
 // "Yes" opens a terminal there running Claude Code's official installer and then claude itself (ClaudeStart.InstallWindow,
-// InstallConsole), where he signs in and trusts the folder; after that, "Start Claude on this" works. Nothing is retried on
-// its own: a session cannot start before he has signed in, and a retry would only fail again with a second message. "No"
+// InstallConsole), where he signs in and trusts the folder; that claude is the task's own session since task f77ad68c,
+// so it starts on the task once he has. Nothing is retried on its own: a session cannot start before he has signed in,
+// and a retry would only fail again with a second message. "No"
 // leaves the reason, with the way to install by hand, in the task's thread. The question is asked whichever way a clicked
 // start came (a menu, the thread's button), as the trust question is. A quiet start, which is also what the pipe's
 // `task start` is since task 43833985, asks neither: nobody clicked, so its failure goes to the task's thread only.
@@ -83,10 +97,17 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <summary>What an untrusted folder's failure adds to Claude's own message, as a Yes/No question.</summary>
     public const string TrustQuestion = "Open a terminal there so you can trust it?";
 
+    /// <summary>
+    /// <see cref="TrustQuestion"/> for a task's start (task f77ad68c): the terminal runs the task's own session, which
+    /// starts on the task once the folder is trusted, so nothing has to be started again.
+    /// </summary>
+    public const string TaskTrustQuestion =
+        "Open a terminal there? Claude asks you to trust the folder in it, then starts on this task in the same window.";
+
     /// <summary>The question after a start found no Claude Code (see the header), below the folder it would start in.</summary>
     public const string InstallQuestion =
         "Install it now? A terminal opens there, runs Claude Code's official installer and then starts Claude so you can "
-        + "sign in and trust the folder. After that, choose Start Claude on this again.";
+        + "sign in and trust the folder. Claude then starts on this task in the same window.";
 
     /// <summary>Why nothing starts while the feature is off.</summary>
     public const string FeatureOff =
@@ -917,7 +938,7 @@ public sealed class ClaudeTaskActions : IDisposable
         // before. The pick list's own trace lines (PickList) say whether it opened and how it closed, should this return.
         //
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
-        return PickFolder(task, folder =>
+        return PickFolder(task, (folder, picked) =>
         {
             // The task as the board has it now: the pick list can stay open a while, and a session may have joined meanwhile.
             var now = Current(task.Id).GetValueOrDefault(task);
@@ -948,7 +969,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // A contributor did not want that window, so Manage's "Open a started task in its own window" can be unticked (Deskbar task bf20f870);
             // the seam (TasksBoard.ShowStartedTask) then shows the task in the tasks panel instead. It is called either way.
             if (background) seams.ShowStartedTask(task.Id);
-            Told(Start(task, folder, background: background, clicked: true));
+            Told(Start(task, folder, background: background, clicked: true, trust: picked));
         });
     }
 
@@ -961,15 +982,22 @@ public sealed class ClaudeTaskActions : IDisposable
     // "A run starts"): a repeat set from the menu records its folder with "the same folder pick Start Claude shows", so the
     // two cannot drift apart. A task titled with a skill keeps only the folders that have it (SkillFolders, task 3a872301),
     // for the repeat's pick as much as for Start Claude's.
-    public ContextMenu? PickFolder(TaskItem task, Action<string> chosen)
+    public ContextMenu? PickFolder(TaskItem task, Action<string> chosen) => PickFolder(task, (folder, _) => chosen(folder));
+
+    // The same, also telling whether the user PICKED the folder (true: an item of the pick list, "Always start here", or
+    // Windows' folder picker behind "Choose a folder…") or whether it was the task's one folder, handed over unseen
+    // (false). Offer trusts only a picked folder before its start (task f77ad68c, see the header): a guess nobody looked
+    // at, such as a freshly cloned repo open in VS Code, still meets Claude Code's own trust prompt, whose point is to
+    // gate that repo's hooks and MCP servers.
+    ContextMenu? PickFolder(TaskItem task, Action<string, bool> chosen)
     {
         var folders = SkillFolders(task, Folders(task));
         if (folders is [var only])
         {
-            chosen(only);
+            chosen(only, false);
             return null;
         }
-        return PickList(task, folders, chosen);
+        return PickList(task, folders, folder => chosen(folder, true));
     }
 
     // The pick list itself, open at the pointer.
@@ -1084,8 +1112,12 @@ public sealed class ClaudeTaskActions : IDisposable
     // Offer): it starts at once whatever the cap on running task sessions. Every other start (a recurring run, a
     // subtask's own session, `task start` through the pipe) leaves it false and waits for a free slot (ClaudeSessions.Start,
     // C3 of the limit-resume fix).
+    //
+    // `trust` (task f77ad68c) is a folder the user picked for this start (Offer, from the pick list or the folder picker):
+    // it is marked trusted for Claude Code before `claude --bg` runs. Not `clicked`, which `task start --anyway` and
+    // recurring runs also pass: a folder an agent names on the pipe must never get trusted on its say-so.
     public Result Start(TaskItem task, string folder, Maybe<string> model = default, bool quiet = false, Action<string>? failed = null,
-        bool background = false, bool clicked = false)
+        bool background = false, bool clicked = false, bool trust = false)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
         // A closed task takes no session (TaskBoard refuses the join), so `claude --bg` would run for nothing (final
@@ -1097,7 +1129,18 @@ public sealed class ClaudeTaskActions : IDisposable
             else if (quiet) Say(task.Id, $"Could not start a Claude session in {folder}:\n\n{error}");
             else StartFailed(task.Id, folder, error);
         }
-        Observable.FromAsync(() => (clicked ? seams.StartUncapped ?? seams.Start : seams.Start)(task, folder, model))
+        // A picked folder is trusted first (see the header, task f77ad68c), off the UI thread like every other write of
+        // the trust (the file is a few hundred kilobytes and may be busy), and only then runs `claude --bg`, so the start
+        // reads the yes. A folder already trusted is only read. A trust that cannot be written is traced and the start
+        // goes ahead anyway: its own "not trusted" failure then offers the terminal, as before.
+        // BACK ON THE UI THREAD BEFORE THE START (review): ClaudeSessions.Start's synchronous part touches state that
+        // lives on the UI thread alone (its launching set, the board through EndHold), so it must never run on the pool
+        // thread the trust was written on.
+        var trusted = trust
+            ? Observable.Start(() => TrustBeforeStart(folder), seams.Background).ObserveOn(scheduler)
+            : Observable.Return(Unit.Default);
+        trusted
+            .SelectMany(_ => Observable.FromAsync(() => (clicked ? seams.StartUncapped ?? seams.Start : seams.Start)(task, folder, model)))
             .ObserveOn(scheduler)
             .Subscribe(
                 started => started.Match(
@@ -1115,6 +1158,22 @@ public sealed class ClaudeTaskActions : IDisposable
         return Result.Success();
     }
 
+    // The trust a picked folder gets before its start (see Start). Off the UI thread. It never throws: ClaudeTrustFile
+    // turns the failures it expects into a Result, and anything else is caught here, so "the start goes ahead anyway"
+    // holds whatever the file does. A failure only leaves a trace line.
+    Unit TrustBeforeStart(string folder)
+    {
+        try
+        {
+            seams.TrustFolder(folder).TapError(e => trace?.Invoke($"claude actions: trust of {folder} before a start not written: {e}"));
+        }
+        catch (Exception e)
+        {
+            trace?.Invoke($"claude actions: trust of {folder} before a start failed: {e.Message}");
+        }
+        return Unit.Default;
+    }
+
     // A fresh session now works on a task the keeper had given up on (task 6a57f59b; Petre, of a task whose session could
     // not be resumed because its worktree was gone: "and it's waiting on me"). The give-up's question ("Deskbar could not
     // resume this session...") kept the task in Waiting on you, though the start had answered it: back to In progress,
@@ -1126,7 +1185,8 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // No Claude Code at all comes first (see the header): the install question instead of the failure. Otherwise Claude's
     // words in the thread; an untrusted folder (measured: "Workspace not trusted. Run `claude` in <folder> once
-    // and accept the trust prompt, then retry.") also offers the terminal in which Petre can trust it. Any other failure
+    // and accept the trust prompt, then retry.") also offers the terminal in which Petre can trust it, running the task's
+    // own session (task f77ad68c), so what he types there after the trust is about the task. Any other failure
     // (`claude` missing from the PATH, say) is also told to him at once (final review, item 12): Start answered
     // "under way" a moment ago, and a failure that only reaches the thread looks like nothing happened.
     void StartFailed(Guid taskId, string folder, string error)
@@ -1142,8 +1202,8 @@ public sealed class ClaudeTaskActions : IDisposable
             seams.Tell($"Deskbar could not start a Claude session in {folder}:\n\n{error}");
             return;
         }
-        if (!seams.OfferTrustTerminal($"{error}\n\n{TrustQuestion}")) return;
-        Current(taskId).Tap(task => TrustTerminal(folder, task.WorkspaceId)
+        if (!seams.OfferTrustTerminal($"{error}\n\n{TaskTrustQuestion}")) return;
+        Current(taskId).Tap(task => TrustTerminal(folder, task.WorkspaceId, ClaudeStart.TerminalJoin(taskId))
             .TapError(e => SayAndTell(taskId, e)));
     }
 
@@ -1159,11 +1219,13 @@ public sealed class ClaudeTaskActions : IDisposable
         TrustTerminal(folder, Maybe<Guid>.None).TapError(seams.Tell);
     }
 
-    // The trust terminal itself, on the workspace given (the one in front when none); a failure carries its reason.
-    Result TrustTerminal(string folder, Maybe<Guid> workspace)
+    // The trust terminal itself, on the workspace given (the one in front when none); a failure carries its reason. With
+    // a first message (a task's start, ClaudeStart.TerminalJoin) the claude in it is that task's session; without one it
+    // is plain claude.
+    Result TrustTerminal(string folder, Maybe<Guid> workspace, string? firstMessage = null)
     {
         var claude = seams.Claude();
-        return Launch(workspace, ClaudeStart.TrustWindow(folder, claude), ClaudeStart.TrustConsole(folder, claude))
+        return Launch(workspace, ClaudeStart.TrustWindow(folder, claude, firstMessage), ClaudeStart.TrustConsole(folder, claude, firstMessage))
             .MapError(e => $"Deskbar could not open a terminal in {folder}:\n\n{e}");
     }
 
@@ -1189,7 +1251,9 @@ public sealed class ClaudeTaskActions : IDisposable
             Say(taskId, $"Could not start a Claude session in {folder}:\n\n{error}");
             return;
         }
-        Current(taskId).Tap(task => Launch(task.WorkspaceId, ClaudeStart.InstallWindow(folder), ClaudeStart.InstallConsole(folder))
+        // The claude the window runs after the install is the task's own session (task f77ad68c, ClaudeStart.InstallScriptFor).
+        var join = ClaudeStart.TerminalJoin(taskId);
+        Current(taskId).Tap(task => Launch(task.WorkspaceId, ClaudeStart.InstallWindow(folder, join), ClaudeStart.InstallConsole(folder, join))
             .TapError(e => SayAndTell(taskId, $"Deskbar could not open a terminal to install Claude Code in {folder}:\n\n{e}")));
     }
 

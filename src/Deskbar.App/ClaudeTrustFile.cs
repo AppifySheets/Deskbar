@@ -20,7 +20,8 @@ namespace Deskbar.App;
 //
 // What cannot be prevented from here: a session that read the file before this write and writes its own copy after
 // it would drop the yes. That is why the terminal follows, and why nothing here claims the folder is trusted for good.
-// Runs off the UI thread (ClaudeTaskActions.SetWorkspaceFolder): the file is a few hundred kilobytes, parsed twice.
+// Runs off the UI thread (ClaudeTaskActions.SetUpFolder and KeepWorkspaceFolder, and Start before a picked folder's start,
+// task f77ad68c): the file is a few hundred kilobytes, parsed twice.
 public static class ClaudeTrustFile
 {
     static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
