@@ -817,6 +817,35 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Launches);
     });
 
+    // Deskbar task 27fd078f (Petre: "yes doesn't start it"): on a workspace with several folders the pick list opens
+    // straight from the click, with no box before it, and the usage reserve's question comes once a folder is picked.
+    // Yes then starts there; No starts nothing. Before, the question came first and the pick list opened the moment its
+    // box closed, and his Yes was followed by nothing at all.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Several_folders_pick_first_and_ask_the_reserve_after(bool yes) => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        rig.Tasks.Create("A", rig.Sparrow, new TaskSession("s-a", @"C:\repos\Deskbar\.claude\worktrees\a", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
+        rig.Tasks.Create("B", rig.Gepha, new TaskSession("s-b", @"E:\work\iam.ge", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
+        rig.EditorNames = ["iam.ge"];
+        var note = rig.Tasks.AddNote("Write the docs", rig.Sparrow).Value;
+        rig.Listed();
+        rig.PastReserve = yes;
+
+        var menu = rig.Actions.Offer(note.Id);
+
+        Assert.NotNull(menu);
+        Assert.Empty(rig.ReserveAsked);
+
+        menu.Items.OfType<MenuItem>().First().RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        Assert.Equal([OwnWork.Start], rig.ReserveAsked);
+        if (yes) Assert.Equal([("Write the docs", @"C:\repos\Deskbar")], rig.Starts);
+        else Assert.Empty(rig.Starts);
+    });
+
     // PickFolder is Offer's folder half, which a repeat set from the menu uses too (task 0b78269e): one folder is the
     // answer at once, with no menu.
     [Fact]

@@ -906,23 +906,35 @@ public sealed class ClaudeTaskActions : IDisposable
             seams.Tell(RemoteControl.ClosedTaskRefusal);
             return null;
         }
-        // Inside the usage reserve his start asks first (task 7b445bda, ReserveAsk); No starts nothing. Before the second
-        // session's question (review): that one reads whether a session runs now, which the reserve box, left open, can
-        // outlast.
-        // From an add box (background) the task was added before this is asked, so No keeps it as a plain note (Deskbar
-        // task b120db86; Petre: "no should still create a task, but not start it"). An add box's start does not select
-        // or scroll to the note it adds (task 7b17a573), so on No nothing showed where it went and it read as dropped:
-        // the task is shown as a start would show it (ShowStartedTask, task 2d3ccb8d, which already opens "even if it's
-        // going to hold due to limits"), its own window or the tasks panel, with no session on it.
-        if (!seams.GoPastReserve(task, background ? OwnWork.AddAndStart : OwnWork.Start))
-        {
-            if (background) seams.ShowStartedTask(task.Id);
-            return null;
-        }
-        if (HasRunningSession(task) && !seams.Confirm(AnotherSessionQuestion)) return null;
+        // THE FOLDER FIRST, THE QUESTIONS AFTER IT (Deskbar task 27fd078f; Petre, of the usage reserve's box on a task
+        // whose workspace has no folder of its own: "yes doesn't start it"). The two questions below used to come before
+        // the folder pick, so on a workspace with several folders, or none, the pick list was opened at the pointer the
+        // moment a modal box had closed. In the trace each of his three Yes answers was followed by nothing at all: no
+        // pick, no start, no failure. A menu opened from a click, with no box between, is how the pick list has always
+        // worked. A box opened from a pick list's item is fine too, as "Choose a folder…" opens Windows' folder picker
+        // the same way (a menu item's Click runs once its menu has closed). So the pick comes first and the boxes follow it.
+        // With one folder nothing changes, since the pick answers at once and the boxes open straight from the click as
+        // before. The pick list's own trace lines (PickList) say whether it opened and how it closed, should this return.
+        //
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
         return PickFolder(task, folder =>
         {
+            // The task as the board has it now: the pick list can stay open a while, and a session may have joined meanwhile.
+            var now = Current(task.Id).GetValueOrDefault(task);
+            // Inside the usage reserve his start asks first (task 7b445bda, ReserveAsk); No starts nothing. Before the
+            // second session's question (review): that one reads whether a session runs now, which the reserve box, left
+            // open, can outlast.
+            // From an add box (background) the task was added before this is asked, so No keeps it as a plain note
+            // (Deskbar task b120db86; Petre: "no should still create a task, but not start it"). An add box's start does
+            // not select or scroll to the note it adds (task 7b17a573), so on No nothing showed where it went and it read
+            // as dropped: the task is shown as a start would show it (ShowStartedTask, task 2d3ccb8d, which already opens
+            // "even if it's going to hold due to limits"), its own window or the tasks panel, with no session on it.
+            if (!seams.GoPastReserve(now, background ? OwnWork.AddAndStart : OwnWork.Start))
+            {
+                if (background) seams.ShowStartedTask(task.Id);
+                return;
+            }
+            if (HasRunningSession(now) && !seams.Confirm(AnotherSessionQuestion)) return;
             // THE TASK'S OWN WINDOW, AT ONCE (Deskbar task 2d3ccb8d; Petre: "when i add a new task and if i want it to
             // start immediately, open its window separately, even if it's going to hold due to limits"). An add box's
             // start used to confirm itself with a "Claude started" card once the session was found (task 7b17a573). The
@@ -972,6 +984,12 @@ public sealed class ClaudeTaskActions : IDisposable
         // At the pointer, on the screen of the window under it (OwnMenus.AtPointer says why a bare menu is not enough).
         var menu = OwnMenus.AtPointer();
         FillPickList(menu, task, folders, chosen);
+        // Traced (Deskbar task 27fd078f): a start that ends in the pick list left no line at all before, so a list that
+        // never showed and one closed without a pick could not be told apart. A pick traces itself (FolderItem's click
+        // ends in Offer's chosen, whose start writes its own lines).
+        trace?.Invoke($"claude actions: folder pick list for task {task.Id}, {folders.Count} folder(s)");
+        menu.Opened += (_, _) => trace?.Invoke($"claude actions: folder pick list for task {task.Id} opened");
+        menu.Closed += (_, _) => trace?.Invoke($"claude actions: folder pick list for task {task.Id} closed");
         menu.IsOpen = true;
         return menu;
     }
