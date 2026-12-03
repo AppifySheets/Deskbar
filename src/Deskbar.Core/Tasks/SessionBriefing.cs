@@ -273,14 +273,29 @@ public static class SessionBriefing
     // it (ClaudeSkills.UserOnly has the refusal's text). Such a comment normally never comes here: CommentWaker sends it as
     // the session's typed prompt (Typed below). It comes here only for a session Deskbar cannot restart, one running in
     // a terminal or VS Code window, and then the session is told why its Skill tool will refuse and is not asked to try.
-    public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false) =>
+    //
+    // `skillFile` (Deskbar-reports #22, Deskbar task 48275e6a; Petre picked "a" on 2026-12-03): the file such a skill is
+    // written in. With it, that session follows the file itself instead of saying the skill did not run. The flag keeps
+    // a MODEL from starting the skill on its own; here the user typed the command in the comment, which is the explicit
+    // call the flag waits for, and Petre's rule is that nothing should need typing into the terminal ("we want to bring all
+    // terminal functionality to this chat"). The Skill tool is still not called: it would refuse, and its refusal tells
+    // the model not to follow the skill by other means. Without a file (none found), the session says why it did not run.
+    public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false,
+        Maybe<string> skillFile = default) =>
         (byManager
             ? $"{ManagerCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n\n"
               + $"Only the words after \"{ManagerSession.QuoteMarker}\" are the user's; take those as the user's own comment, so they can settle your question. "
               + $"Everything else is the manager's request, not the user's word: do the routine part, and for anything that needs the user's approval (a merge, anything destructive, a design choice) ask the user with {Shim} task ask.\n"
             : $"{UserCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n")
         + AnswerInReply
-        + skill.Map(name => userOnly
+        + skill.Map(name => userOnly && skillFile.HasValue
+                ? $"\nThe comment opens with /{name}, a Claude Code skill that runs only when the user calls it, so your Skill tool would refuse it. "
+                  + $"The user did call it: they typed /{name} in this comment, and Deskbar cannot type it into a session in a terminal or VS Code window. "
+                  + $"So do not call the Skill tool. Read the skill's file, {skillFile.Value}, with your Read tool and carry out its instructions yourself now, "
+                  + $"Take the rest of the comment after /{name} as its arguments, and do what Claude Code does to the file before it runs a skill: "
+                  + "put the arguments where it says $ARGUMENTS (or $0, $1 and so on, one word each), run each !`command` it holds and use that command's output in its place, "
+                  + $"and read ${{CLAUDE_SKILL_DIR}} and relative paths as the folder {System.IO.Path.GetDirectoryName(skillFile.Value)}.\n"
+                : userOnly
                 ? $"\nThe comment opens with /{name}, a Claude Code skill that runs only when it is typed as a prompt, so your Skill tool will refuse it. "
                   + "Deskbar types such a comment in as your prompt when it can restart you, which it cannot do for a session in a terminal or VS Code window. "
                   + $"Do not call the Skill tool for it and do not follow its steps by other means; say in your reply that /{name} did not run, and why.\n"

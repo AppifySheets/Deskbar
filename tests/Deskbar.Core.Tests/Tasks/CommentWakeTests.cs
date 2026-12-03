@@ -203,6 +203,29 @@ public sealed class CommentWakeTests
         Assert.DoesNotContain("—", text);
     }
 
+    // Deskbar-reports #22 (Petre's pick "a"): with the skill's file found, that terminal session follows the file itself,
+    // since the user typed the command, and still does not call the Skill tool, which would refuse.
+    [Fact]
+    public void A_user_only_skill_with_its_file_is_followed_from_the_file()
+    {
+        var file = @"C:\Users\u\.claude\skills\create-pr\SKILL.md";
+        var text = SessionBriefing.Commented(Task(TaskStatus.InProgress), "/create-pr 1234", skill: Maybe.From("create-pr"), userOnly: true,
+            skillFile: Maybe.From(file));
+
+        Assert.Contains("/create-pr 1234", text);
+        Assert.Contains(file, text);
+        Assert.Contains("carry out its instructions yourself", text);
+        // What Claude Code does to a skill's file before running it, the session now does by hand.
+        Assert.Contains("$ARGUMENTS", text);
+        Assert.Contains("!`command`", text);
+        Assert.Contains(@"as the folder C:\Users\u\.claude\skills\create-pr.", text);
+        Assert.Contains("do not call the Skill tool", text);
+        Assert.DoesNotContain("did not run", text);
+        Assert.DoesNotContain("run it now with your Skill tool", text);
+        Assert.True(SessionBriefing.DeliveredByDeskbar(text));
+        Assert.DoesNotContain("—", text);
+    }
+
     // No skill named (CommentWaker found none it knows), no request: the comment goes as plain words.
     [Fact]
     public void A_comment_without_a_known_skill_asks_for_none()

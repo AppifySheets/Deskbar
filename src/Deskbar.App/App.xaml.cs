@@ -2595,6 +2595,9 @@ public partial class App : Application
             // ...and one whose file says Claude Code runs it only when typed goes as the session's typed prompt instead
             // (Deskbar-reports #13, ClaudeSkills.UserOnly), since the Skill tool refuses such a skill.
             userOnlySkill: UserOnlySkillOf,
+            // ...and a session in a terminal or VS Code window, which no resume reaches, follows that skill's file itself,
+            // since the user typed the command (Deskbar-reports #22, SessionBriefing.Commented's skillFile).
+            skillFileOf: SkillFileOf,
             // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit waits in its inbox.
             heldByLimit: claudeSessions.HeldByLimit,
             // C3 and usage pacing step 3: with no free slot under the pace, a message Deskbar wrote that would start a turn
