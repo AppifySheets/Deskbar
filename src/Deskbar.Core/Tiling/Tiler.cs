@@ -418,7 +418,7 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // WorkspaceOf is asked once, for this window only:
     //   - on the board and no longer living here: it leaves and its screen re-tiles without it;
     //   - not on the board, living here now and eligible: it arrives like a new window (Tiler.Arrival.cs), into an
-    //     opening or splitting the tile last used, which can be on another screen than the one it is on, unless the
+    //     on the screen with the fewest windows, which can be another screen than the one it is on, unless the
     //     drop aimed it at a screen, which it then keeps (WorkspaceManager.TakeAimedScreen, Tiler.Arrival.cs);
     //   - anything else: nothing.
     void OnWindowMoved(WindowHandle window)
@@ -444,7 +444,7 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         }
         var to = surface.ScreenOf(window);
         Keep(workspace, Arrived(workspace, board.Join(to, window), [window]));
-        // The screen it is on and the screen it landed on, which differ when the tile last used is on another one.
+        // The screen it is on and the screen it landed on, which differ when another screen has fewer windows.
         Retile(workspace, [to, Board.ScreenOf(window).GetValueOrDefault(to)]);
     }
 

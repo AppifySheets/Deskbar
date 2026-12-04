@@ -46,7 +46,9 @@ public sealed partial class TilerTests
 
     // Final review, M2. Screen 1 holds a locked W1 and W2, a maximized window the Tiler is un-maximizing itself (tiling
     // was just turned on and the restore has not landed), which keeps its slot but can never be split. Every tile there
-    // is locked or restoring, so the new window goes to screen 2's unlocked W3 rather than halving the locked W1.
+    // is locked or restoring, so the new window goes to screen 2's unlocked tiles rather than halving the locked W1.
+    // Screen 2 holds two windows too (W3 and W5) and W1 was used last, so by count alone screen 1 would win the tie:
+    // the fewest-windows rule must rank a screen that cannot take a split after every screen that can.
     [Fact]
     public void A_screen_of_locked_and_restoring_tiles_sends_the_window_to_an_unlocked_tile_elsewhere()
     {
@@ -55,6 +57,7 @@ public sealed partial class TilerTests
         Exists(W(1), alpha, screen: 1);
         Exists(W(2), alpha, screen: 1);
         Exists(W(3), alpha, screen: 2);
+        Exists(W(5), alpha, screen: 2);
         surface.Maximized.Add(W(2));
         Start(alphaTiled: false);
         Assert.True(manager.SetWorkspaceTiled(alpha.Id, true).IsSuccess);
@@ -65,7 +68,8 @@ public sealed partial class TilerTests
 
         Opens(W(4), alpha, screen: 1);
 
-        Assert.Equal([W(3), W(4)], tiler.Board.On(2));
+        Assert.Equal(3, tiler.Board.On(2).Count);
+        Assert.Contains(W(4), tiler.Board.On(2));
         Assert.DoesNotContain(W(4), tiler.Board.On(1));
     }
 

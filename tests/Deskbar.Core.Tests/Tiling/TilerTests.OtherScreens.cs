@@ -95,8 +95,9 @@ public sealed partial class TilerTests
         AssertArranged([W(3), W(4)], Columns([0.5, 0.5], [1.0], [1.0]), Area2, screen: 2);
     }
 
-    // On the screen with the fewest windows the tile last used THERE is split, not the largest. Screen 2: W3 | W4, W4
-    // used last on it. Screen 1: W1, W2, W5. W6 opens and halves W4, the tile last used on screen 2.
+    // On the screen with the fewest windows the tile last used THERE is split. Screen 2: W3 | W4, W3 used last on it.
+    // Screen 1: W1, W2, W5. W6 opens and halves W3, the left one: the largest-tile rule alone would have picked W4, the
+    // later of two equal tiles, so this tells the two rules apart.
     [Fact]
     public void On_the_screen_with_the_fewest_windows_the_tile_last_used_there_is_split()
     {
@@ -104,13 +105,13 @@ public sealed partial class TilerTests
         new[] { 1, 2, 5 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 1));
         new[] { 3, 4 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 2));
         Start();
-        Uses(W(4));
+        Uses(W(3));
         Uses(W(1));
 
         Opens(W(6), alpha, screen: 1);
 
         Assert.Equal(3, tiler.Board.On(1).Count);
-        AssertArranged([W(3), W(4), W(6)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]), Area2, screen: 2);
+        AssertArranged([W(3), W(6), W(4)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]), Area2, screen: 2);
     }
 
     // Screen 2: W2 | W3 with keep-space on. W3 closes and its half stays open, so screen 2 has one window and an
@@ -130,6 +131,28 @@ public sealed partial class TilerTests
 
         Assert.Equal([W(1), W(5)], tiler.Board.On(1));
         AssertArranged([W(2), W(4)], Columns([0.5, 0.5], [1.0], [1.0]), Area2, screen: 2);
+        // A split of W2 would give the same shape, so the trace says which it was.
+        Assert.Single(traced, line => line.Contains($"{W(4).Value:X} arrived on screen 2, took the opening"));
+    }
+
+    // A maximized window of the workspace counts as a window of its screen. Screen 1: W1 and W2. Screen 2: W3 and W5,
+    // W5 maximized (set aside, off the board). Two each, so the tie goes to screen 1, where W1 was used last. Without
+    // W5 counted, screen 2 would have looked emptier.
+    [Fact]
+    public void A_maximized_window_counts_as_a_window_of_its_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 1));
+        new[] { 3, 5 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 2));
+        surface.Maximized.Add(W(5));
+        Start();
+        Uses(W(1));
+
+        Opens(W(4), alpha, screen: 2);
+
+        Assert.Equal(3, tiler.Board.On(1).Count);
+        Assert.Contains(W(4), tiler.Board.On(1));
+        Assert.Equal([W(3)], tiler.Board.On(2));
     }
 
     // Petre's option B. Screen 2: W2, W3, W5 with keep-space on; W5 closes, leaving two windows and an opening. Screen 1
