@@ -631,7 +631,12 @@ public partial class TasksWindow
             menuButtons[row.Id] = more;
             // A finished task's page ends with its own Close task (DrawInboxPage, FinishedRow), so the strip has none.
             var finishedRow = mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked;
-            strip = PageButtons(row, more, finishedRow);
+            // A FINISHED TASK CLAUDE IS AT WORK ON OFFERS NO CLOSE AT ALL (task 6664f5e3, Petre: "working shouldn't be
+            // closed"). Its Close row goes while the turn runs (DrawInboxPage), and the strip's tick would only move the
+            // same click up to the header; so the strip leaves it out too, and both come back when the turn ends. The
+            // "⋯" menu still has Close for a deliberate one.
+            var doneAtWork = row.Status == TaskStatus.Done && mark == InboxMark.Working;
+            strip = PageButtons(row, more, finishedRow || doneAtWork);
         }
         // THE TITLE SHOWS TWO LINES AT MOST (task e487e2e6; the owner: "this top bar is taking too much space sometimes").
         // People dictate a whole request as a title, and nine lines of it pushed the chat down. A long title is folded to two
