@@ -190,7 +190,9 @@ public sealed partial class RemoteControl
         var wentOn = hook.Event switch
         {
             "Stop" or "SessionEnd" => true,
-            "UserPromptSubmit" => hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true),
+            // A subagent's prompt hook (agent_id set) is not the user typing to the session either (Deskbar-reports #34),
+            // the same rule RemoteControl.Prompted applies.
+            "UserPromptSubmit" => !hook.FromSubagent && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true),
             "Notification" => SessionPrompt.Settles(hook.NotificationType.GetValueOrDefault("")),
             _ => false,
         };

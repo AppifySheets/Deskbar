@@ -199,6 +199,15 @@ public class SetAsideStopHookTests
         "<system-reminder>\n<tools-used-before-summary>Grep</tools-used-before-summary>\n</system-reminder>\n"
         + "Another Claude session sent a message:\n<agent-message from=\"ad6a44ec5f6e90512\">\n[Subagent hand-back] done\n</agent-message>",
         "<system-reminder>\n<tools-used-before-summary>SubagentHandback</tools-used-before-summary>\n</system-reminder>",
+        // Deskbar-reports #34: the same messages queued while the session works reach the hook bare, with no "Another
+        // Claude session sent a message:" before them (measured by the hook's JSON length on 2026-12-04).
+        "<agent-message from=\"ace24ad01f5ef8498\">\n[Subagent hand-back] The text below is the final report of a subagent this session delegated to.\n</agent-message>",
+        "<cross-session-message from=\"uds:\\\\.\\pipe\\LOCAL\\cc-msg-55bbfe1d\" from-name=\"keywords\" from-mode=\"prompting\">\nThanks\n</cross-session-message>",
+        "[Cross-session delivery notice] Your message to another session was not approved before expiry.",
+        "[Your previous response had no visible output. Please continue and produce a user-visible response.]",
+        "[Usage limit reached; a short grace allowance remains, then this turn is cut off without warning.]",
+        "[Earlier usage-limit notes no longer apply. Continue working normally. Don't mention this to the user.]",
+        "[handback-send-enforce] Your report has not been delivered.",
     ];
 
     [Fact]
@@ -229,6 +238,24 @@ public class SetAsideStopHookTests
             tasks.Stalled(S1Works, S1Works);
             Assert.Equal(TaskStatus.WaitingOnYou, tasks.Board.Tasks.Single().Status);
         });
+
+        Hooked(manager, "UserPromptSubmit", ",\"prompt\":\"remove the footnote\"");
+        clock = clock.AddMinutes(1);
+        tasks.Stalled(S1Works, S1Works);
+        Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
+    }
+
+    // Deskbar-reports #34: a prompt hook a subagent fired (agent_id set) carries the session's own words to the subagent,
+    // so it is no reply of the user's whatever its text; the session's own prompt hook with the same text still is.
+    [Fact]
+    public void A_prompt_hook_from_a_subagent_does_not_set_the_question_aside()
+    {
+        var manager = Asked();
+        clock = clock.AddMinutes(1);
+        Hooked(manager, "UserPromptSubmit", ",\"agent_id\":\"ace24ad01f5ef8498\",\"prompt\":\"remove the footnote\"");
+        clock = clock.AddMinutes(1);
+        tasks.Stalled(S1Works, S1Works);
+        Assert.Equal(TaskStatus.WaitingOnYou, tasks.Board.Tasks.Single().Status);
 
         Hooked(manager, "UserPromptSubmit", ",\"prompt\":\"remove the footnote\"");
         clock = clock.AddMinutes(1);

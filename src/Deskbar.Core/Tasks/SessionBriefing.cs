@@ -239,10 +239,25 @@ public static class SessionBriefing
     //     feedback. All open with a <task-notification> element.
     //   * a notice that another session went idle ("[Cross-session idle notice]"), and other notices the harness marks as
     //     not the user's ("[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]", "[SYSTEM NOTIFICATION - NOT USER INPUT]").
+    //
+    // THE SAME MESSAGES ARRIVE BARE WHEN THEY LAND MID-TURN (Deskbar-reports #34, Deskbar task 0114484d). A hand-back or
+    // another session's message that arrives while the session is still working is queued, and the hook's `prompt` is
+    // then the bare element, with no "Another Claude session sent a message:" line before it. Measured on 2026-12-04:
+    // the trace logged a UserPromptSubmit hook of 3447 characters for a hand-back whose transcript line is 3540 escaped
+    // characters with the wrapper, and the same session's other hooks that minute carried 601 characters besides their
+    // prompt; 3447 - 601 = 2846, the escaped length of the bare <agent-message> element exactly. Another session's
+    // message arrives as a <cross-session-message> element (since early December; on 2026-12-03 one set aside the
+    // question of task 3900f684 three seconds after it was queued). So a session that delegated work and asked while it
+    // ran saw its question set aside at every hand-back and was nudged to ask it again each time, as #34 reported.
+    // The bracketed notices after them are the harness's too, each found opening prompts in this machine's transcripts
+    // (a delivery that expired, the empty-reply and usage-limit notices, a subagent told to hand back).
     static readonly IReadOnlyList<string> ClaudeCodeOpenings =
     [
         "Another Claude session sent a message:", "<task-notification>", "[Cross-session idle notice]",
         "[MESSAGE FROM NON-USER SOURCE", "[SYSTEM NOTIFICATION - NOT USER INPUT]",
+        "<agent-message", "<cross-session-message", "[Cross-session delivery notice]",
+        "[Your previous response had no visible output", "[Usage limit reached;", "[Earlier usage-limit notes no longer apply",
+        "[handback-send-enforce]",
     ];
 
     // System-reminder blocks the harness may put ahead of a prompt. Transcripts store such a block as a message of its own

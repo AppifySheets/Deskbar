@@ -735,14 +735,19 @@ public sealed partial class RemoteControl
         // is working, past the resume grace (ClaudeActivity, task 10b49554).
         service.TurnStarted(sessionId);
         // Whether this turn began with a Stop nudge the waiter delivered (Nudge): such a turn is not nudged again.
-        service.NudgedTurn(sessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false));
-        if (hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true)) service.Prompted(sessionId);
+        // A subagent's prompt hook belongs to the session's turn already running, so it leaves that turn's mark alone.
+        if (!hook.FromSubagent)
+            service.NudgedTurn(sessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false));
+        // A hook a SUBAGENT fired (it carries agent_id) is never the user replying either (Deskbar-reports #34): whatever
+        // reaches a subagent comes from the session that runs it, under that session's id.
+        if (!hook.FromSubagent && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true)) service.Prompted(sessionId);
         // The user's own words are kept for a hand-over (Deskbar task dc117467, TaskService.SaidIn): if this session goes
         // on to join a task another live session holds, they go to that session instead. Only while the session has no
         // task: words given to a session already on one are about that task, and must not reach another's holder (review
         // finding 8). A task Deskbar adopted for a taskless session (TaskItem.Adopted) is no task of its choosing, so words
-        // given there are kept. Deskbar's start prompt is not the user's words, nor is anything FromTheUser leaves out.
-        if (service.Board.TaskOf(sessionId) is not { HasValue: true, Value.Adopted: false })
+        // given there are kept. Deskbar's start prompt is not the user's words, nor is anything FromTheUser leaves out, nor a
+        // subagent's prompt hook (Deskbar-reports #34).
+        if (!hook.FromSubagent && service.Board.TaskOf(sessionId) is not { HasValue: true, Value.Adopted: false })
             hook.Prompt.Where(p => SessionBriefing.FromTheUser(p) && !ClaudeStart.IsStartPrompt(p)).Tap(p => service.SaidIn(sessionId, p));
         var own = service.Board.TaskOf(sessionId);
         // A session that stood down for a task's holder (Deskbar task dc117467) has no task, and the usual line would ask it
