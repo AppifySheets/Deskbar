@@ -3384,6 +3384,8 @@ public partial class TasksWindow : Window
         if (PendingImages(id).Count == 0 && text.Trim().Length > 0 && AnsweredDialogWith(id, text))
         {
             drafts.Remove(id);
+            // A post all the same: the tick goes with it (task 060f6502), or the next comment would stop the turn unasked.
+            stopAndSend.Remove(id);
             if (commentBoxes.TryGetValue(id, out var answered)) answered.Text = "";
             return true;
         }

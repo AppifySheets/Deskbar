@@ -1133,9 +1133,19 @@ public sealed partial class ClaudeSessions : IDisposable
     /// Refused as StopNow refuses, while Deskbar is waking the session or has just woken it; the waker then sends the comment
     /// the unticked way, at the turn's next tool call.
     /// </summary>
+    // HELD WHILE IT STOPS (review of the branch, finding 4). From the call until the stop has answered, the session is
+    // "being woken" (wakingNow) and out of the queue, as StopTurnNow holds it: a poll in between sees the row with no
+    // process and a transcript ending on a cut-off turn, and without the hold the keeper would queue a "continue" resume,
+    // or a click would wake it, and the comment's resume after it would be refused while the session carried on with
+    // the very work the user stopped. The hold ends in the answer, after the stopped turn is recorded, so the keeper
+    // then reads that turn as finished and the waker's resume, which follows at once, is the one that goes. Counted as
+    // running for the cap meanwhile (Woke), as every wake is.
     public Task<Result> StopForComment(Guid taskId, TaskSession session, string shortId)
     {
-        if (BeingWoken(shortId)) return Task.FromResult(Result.Failure("Deskbar is waking this session already."));
+        if (BeingWoken(shortId) || Waking(session.Id)) return Task.FromResult(Result.Failure("Deskbar is waking this session already."));
+        queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
+        wakingNow = wakingNow.Add(session.Id);
+        Woke(session.Id);
         // Asked now, on the UI thread before the stop closes it (as StopTurnNow does).
         var hadWindow = WindowOpenOn(taskId);
         trace?.Invoke($"claude sessions: stopping the turn of {session.Id} ({shortId}) for task {taskId}, for the user's comment");
@@ -1151,6 +1161,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Catch((Exception e) => Observable.Return((Stop: Result.Failure(e.Message), Turn: Maybe<string>.None)))
             .Select(answer =>
             {
+                wakingNow = wakingNow.Remove(session.Id);
                 if (answer.Stop.IsFailure) return answer.Stop;
                 answer.Turn.Tap(turn => tasks.TurnStopped(session.Id, turn));
                 if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, scheduler.Now));
