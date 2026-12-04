@@ -2283,6 +2283,9 @@ public partial class App : Application
                 StopAndClose = task => claudeActions?.StopAndClose(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task stop-claude` (task e58a63c4), the twin of the Stop button: ends the turn, keeps the session.
                 StopTurn = task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // `task end-sessions <id> [<session>]` (Deskbar-reports #32), the twin of a session line's End and the menus'
+                // "End all sessions (N)": ends the sessions' Claude processes and marks them ended by the user.
+                EndSessions = (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
                 StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure<string>(ClaudeActionsNotReady),
@@ -2536,7 +2539,12 @@ public partial class App : Application
             keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName),
             // Usage watch step 2: a usage investigator Deskbar stopped while its question is up is not resumed by the
             // keeper; Petre's answer resumes it (UsageInvestigations.Resting, UsageInvestigationActions' stop).
-            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId));
+            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId))
+        {
+            // End and End all sessions (Deskbar-reports #32, ClaudeSessions.End.cs): the Claude processes still running a
+            // session the user ended are killed, found by their command lines when the list gives no process id.
+            EndProcesses = SessionProcesses.End,
+        };
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -2727,6 +2735,8 @@ public partial class App : Application
                 Forget = claudeSessions.Forget,
                 // "Stop Claude and close" (task 37cd7081): the same `claude stop` the comment wake uses.
                 Stop = claudeSessions.StopNow,
+                // End and End all sessions (Deskbar-reports #32): `claude stop`, the kill, the ended-by-you mark.
+                EndSession = claudeSessions.EndSession,
                 // The Stop button (task e58a63c4): `claude stop`, then the bare resume that brings the session back idle.
                 StopTurn = claudeSessions.StopTurn,
                 // Start anyway and Hold (task baf83d68, ClaudeSessions.Hold.cs).
@@ -3600,6 +3610,10 @@ public partial class App : Application
                 // "Hold until the limits are back" beside Hold (task baf83d68), the twin of `task hold <id> --until-limits`.
                 holdsUntilLimits: task => claudeSessions?.CanHold(task, untilLimits: true) ?? false,
                 holdUntilLimits: task => claudeActions?.Hold(task, untilLimits: true) ?? Result.Failure(ClaudeActionsNotReady),
+                // End and End all sessions (Deskbar-reports #32), the twins of `task end-sessions <id> [<session>]`: how
+                // many End all sessions would end (its menu item shows only above 0), and the act after the user's yes.
+                endable: task => claudeActions?.Endable(task).Count ?? 0,
+                endSessions: (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // Clear starts a fresh session, so inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs),

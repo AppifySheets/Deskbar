@@ -423,4 +423,28 @@ public sealed class CommentWakeTests
 
         Assert.Equal("asker-01", TaskViews.SessionToGoTo(task).Value.Id);
     }
+
+    // --- a session the user ended (Deskbar-reports #32) ---------------------------------------------------------
+
+    static TaskSession UserEnded(string id, int joinedMinutes) =>
+        Session(id, joinedMinutes, live: false) with { EndedByUserAt = At.AddMinutes(joinedMinutes + 30) };
+
+    [Fact]
+    public void A_task_whose_only_sessions_the_user_ended_wakes_nothing_even_when_a_new_one_is_asked()
+    {
+        var task = Task(TaskStatus.InProgress, UserEnded("aaaaaaaa-1", 0));
+
+        Assert.Equal(new WakePlan.Nothing(CommentWake.EndedByUserNote), CommentWake.Plan(task, [], Everyone, NeverLapsed, startsNew: true));
+        Assert.Equal(new WakePlan.Nothing(CommentWake.EndedByUserNote), CommentWake.Plan(task, [], Everyone, NeverLapsed));
+    }
+
+    [Fact]
+    public void Chosen_skips_a_session_the_user_ended_and_picks_another_resumable_one()
+    {
+        var ended = UserEnded("aaaaaaaa-1", 20);
+        var other = Session("aaaaaaaa-2", 0, live: false);
+
+        Assert.Equal("aaaaaaaa-2", CommentWake.Chosen([ended, other], Everyone).Value.Id);
+        Assert.True(CommentWake.Chosen([ended], Everyone).HasNoValue);
+    }
 }

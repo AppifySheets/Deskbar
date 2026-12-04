@@ -473,4 +473,14 @@ public class KeepWarmTests
         Assert.True(call.Names("s1-full"));
         Assert.False(call.Names("s1"));
     }
+
+    // Deskbar-reports #32: warming a session the user ended would wake it.
+    [Fact]
+    public void A_latest_session_the_user_ended_is_not_a_candidate()
+    {
+        var ended = Session("s1") with { Ended = Now.AddMinutes(-30), EndedByUserAt = Now.AddMinutes(-30) };
+        var task = Task(TaskStatus.WaitingOnYou, "merge it?", ended) with { WaitingSince = Now.AddHours(-1) };
+
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld));
+    }
 }

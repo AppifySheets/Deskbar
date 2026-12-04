@@ -55,6 +55,8 @@ public partial class TaskDetailWindow : Window
     static readonly Brush ClaudeInk = Frozen(0xFF, 0xD9, 0xB9, 0x8A);
     static readonly Brush LiveSession = Frozen(0xFF, 0x3B, 0x82, 0xF6);
     static readonly Brush EndedSession = Frozen(0xFF, 0x4B, 0x4F, 0x5A);
+    // A session line's End (Deskbar-reports #32): a soft red, so it reads as the one destructive button among its neighbours.
+    static readonly Brush EndInk = Frozen(0xFF, 0xF0, 0x8A, 0x8A);
     static readonly Brush ImportantInk = Frozen(0xFF, 0xFF, 0x6B, 0x6B);
     static readonly Brush UrgentInk = Frozen(0xFF, 0xFF, 0xD5, 0x4F);
     static readonly Brush StatusFill = Frozen(0x22, 0x4F, 0x8C, 0xFF);
@@ -404,7 +406,9 @@ public partial class TaskDetailWindow : Window
             // play button opens this window before the start goes, so only this changes when it does.
             r.Starting,
             string.Join('\u001e', r.Comments.Select(c => $"{c.Id}|{c.Author}|{c.When}|{c.Settled}|{c.Editable}|{c.Markdown}")),
-            string.Join('\u001e', r.SessionList.Select(s => $"{s.Id}|{s.State}|{s.Joined:O}")),
+            // EndedByUser too (Deskbar-reports #32): End marks a session while the list may still show it, and the line's
+            // "ended by you" and its End button must follow the mark.
+            string.Join('\u001e', r.SessionList.Select(s => $"{s.Id}|{s.State}|{s.EndedByUser}|{s.Joined:O}")),
             string.Join('\u001e', r.Subtasks.Select(s => $"{s.Id}|{s.Title}|{s.Status}|{s.StatusLine}")),
             // Without the Recent row (task 46eddcb0), which the page never draws; OpenMoveMenu reads it from `latest`.
             string.Join('\u001e', view.Places.Where(p => !p.Recent).Select(p => p.ToString())),
@@ -819,6 +823,21 @@ public partial class TaskDetailWindow : Window
                     DockPanel.SetDock(button, Dock.Right);
                     line.Children.Add(button);
                 });
+        // END (Deskbar-reports #32, mockup A): on a session that may still run (working or idle by the list) and that the user
+        // has not ended already, leftmost of the buttons and in red, away from Open. It asks first (TasksWindow.ConfirmEnd):
+        // more than Stop, it ends the session's Claude process, a windowless one too, and nothing wakes the session on its
+        // own afterwards. How it went lands in the thread; a refusal shows on the task's line, as Compact's and Clear's do.
+        if (live && !session.EndedByUser && Actions?.EndSessions is { } end)
+        {
+            var button = Flat(new TextBlock { Text = TasksWindow.EndSessionText, FontSize = 11.5, Foreground = EndInk }, "End session",
+                () => Later(() =>
+                {
+                    if (TasksWindow.ConfirmEnd(this, session.Id, 1)) end(taskId, session.Id);
+                }),
+                new Thickness(8, 2, 8, 2), tip: TasksWindow.EndSessionTip);
+            DockPanel.SetDock(button, Dock.Right);
+            line.Children.Add(button);
+        }
         var square = new Border
         {
             Width = 9, Height = 9, CornerRadius = new CornerRadius(2), Background = live ? LiveSession : EndedSession,
@@ -826,7 +845,9 @@ public partial class TaskDetailWindow : Window
         };
         DockPanel.SetDock(square, Dock.Left);
         line.Children.Add(square);
-        var state = session.State switch
+        // A session the user ended with End reads "ended by you" in place of its state word (Deskbar-reports #32), even
+        // while Claude Code still lists it for a moment after: it was his act, and only his Open brings it back.
+        var state = session.EndedByUser ? "ended by you" : session.State switch
         {
             SessionState.Working => "working",
             SessionState.Idle => "idle",
@@ -902,6 +923,12 @@ public partial class TaskDetailWindow : Window
             // Not while a start is in flight either (task ef2b68c9, TaskRowView.Starting), as the side column's button.
             if (actions.StartClaude is { } start && !row.HasOpenSession && !row.Starting)
                 menu.Items.Add(Item(TasksWindow.StartClaudeText, () => Later(() => start(row.Id))).WithClaude(hasSession: false));
+            // END ALL SESSIONS (Deskbar-reports #32, mockup A): every session of the task that may still run, its Claude
+            // process included, as the session lines' End does one. Only when there is one (TaskRowView.EndableSessions,
+            // the count in its label); asks first, once this menu has closed.
+            if (row.EndableSessions > 0 && actions.EndSessions is { } endSessions)
+                menu.Items.Add(Item(TasksWindow.EndAllSessionsText(row.EndableSessions),
+                    () => Later(() => TasksWindow.EndAllSessions(this, endSessions, row.Id, row.EndableSessions))).WithIcon(TaskMenuIcons.EndSessions));
             menu.Items.Add(new Separator());
         }
         var status = Item("Status").WithIcon(TaskMenuIcons.Status);

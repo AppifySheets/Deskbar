@@ -799,4 +799,33 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.True(loaded.QuestionSetAside.HasValue);
         Assert.True(loaded.Comments.Single().Settled.HasNoValue);
     }
+
+    // Deskbar-reports #32: the mark End leaves on a session survives a save and a load, and an unmarked one writes no key.
+    [Fact]
+    public void A_session_the_user_ended_keeps_its_mark_through_a_save_and_a_load()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "deskbar-endedbyuser-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var at = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
+            var id = Guid.NewGuid();
+            var created = TaskBoard.Empty.Create("Fix the bar", Maybe<Guid>.None,
+                new TaskSession("s1", @"C:\repos\Deskbar", at, Maybe<DateTimeOffset>.None), at, id).Value.Board;
+            var store = new JsonTaskStore(dir);
+
+            Assert.True(store.Save(created).IsSuccess);
+            Assert.DoesNotContain("EndedByUser", string.Concat(Directory.GetFiles(dir, "*.json").Select(File.ReadAllText)),
+                StringComparison.OrdinalIgnoreCase);
+
+            Assert.True(store.Save(created.EndedByUser(id, "s1", at.AddMinutes(5)).Value).IsSuccess);
+            var session = store.Load().Value.Tasks.Single(t => t.Id == id).Sessions.Single();
+
+            Assert.Equal(at.AddMinutes(5), session.EndedByUserAt.Value);
+            Assert.True(session.EndedByUser);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
 }

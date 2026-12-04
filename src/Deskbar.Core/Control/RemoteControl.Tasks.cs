@@ -15,6 +15,7 @@ namespace Deskbar.Core.Control;
 //   task show <id>                    (one task as `list` prints it, thread text included)
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <sid>]
 //   task close <id> [--stop-claude|--anyway]
+//   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
 //   task reopen <id>
 //   task status <id> <backlog|in-progress|waiting|done>
 //   task rename <id> <title>
@@ -188,6 +189,11 @@ public sealed partial class RemoteControl
             // The Stop button's twin (task e58a63c4): ends Claude's turn on the task and leaves the session idle, the
             // task open. Refused with the reason when nothing of it is working in the background.
             ["stop-claude", var id] => WithSessions(c => TaskChange(service, id, c.StopTurn)),
+            // End and End all sessions' twin (Deskbar-reports #32): more than Stop, the session's Claude process is ended,
+            // a windowless one too, and the session is marked ended by the user so nothing wakes it on its own. Every
+            // session that may still run, or the one named. The manager may run it; its briefing says only at the user's word.
+            ["end-sessions", var id] => WithSessions(c => TaskEndSessions(service, c, id, Maybe<string>.None)),
+            ["end-sessions", var id, var sessionId] => WithSessions(c => TaskEndSessions(service, c, id, sessionId)),
             ["close", var id, "--anyway"] => TaskChange(service, id, t => service.Close(t.Id, anyway: true)
                 .MapError(e => e == TaskViews.ClaudeStillWorkingRefusal ? $"{e} (task close {id} --stop-claude)" : e)),
             ["reopen", var id] => TaskChange(service, id, t => service.Reopen(t.Id)),
@@ -870,6 +876,19 @@ public sealed partial class RemoteControl
 
     // One of the task's sessions, named by its full id or a prefix of it (the short id), handed to `step` with the task:
     // open-session, compact-session and clear-session (task 3cd6deba).
+    // `task end-sessions <id> [<session>]` (Deskbar-reports #32): the task as every task verb answers, plus `outcome`, the
+    // sentence saying how many ends were started (as `task start --anyway` carries its own). Each end's own outcome lands
+    // in the task's thread once Claude's process is gone, a few seconds on, so the reply cannot say it.
+    ControlReply TaskEndSessions(TaskService service, TaskSessionCommands commands, string id, Maybe<string> session) =>
+        service.Board.Find(id)
+            .Bind(task => commands.EndSessions(task, session).Map(count => (task.Id, Count: count)))
+            .Match(went =>
+            {
+                var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(service.Board.Tasks.First(t => t.Id == went.Id)), Json)!.AsObject();
+                reply["outcome"] = $"Ending {went.Count} session{(went.Count == 1 ? "" : "s")} of the task; each outcome lands in its thread.";
+                return Success(reply);
+            }, ControlReply.Fail);
+
     ControlReply TaskSessionStep(TaskService service, string id, string session, Func<TaskItem, string, Result> step) =>
         TaskChange(service, id, task => task.Sessions
             .Where(s => s.Id.StartsWith(session.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -959,6 +978,15 @@ public sealed record TaskSessionCommands(
     /// for the same reason as Transcript; the default refuses.
     /// </summary>
     public Func<TaskItem, Result> StopTurn { get; init; } = _ => Result.Failure("Claude sessions cannot be stopped in this copy of Deskbar");
+
+    /// <summary>
+    /// `task end-sessions &lt;id&gt; [&lt;session&gt;]` (Deskbar-reports #32), the twin of a session line's End and of the
+    /// menus' "End all sessions (N)" (ClaudeTaskActions.EndSessions): ends every session of the task that may still run, or
+    /// the one named (full or short id), its Claude process included, and marks it ended by the user. The answer is how many
+    /// ends were started; each one's outcome lands in the task's thread. The default refuses.
+    /// </summary>
+    public Func<TaskItem, Maybe<string>, Result<int>> EndSessions { get; init; } =
+        (_, _) => Result.Failure<int>("Claude sessions cannot be ended in this copy of Deskbar");
 
     /// <summary>
     /// `task start &lt;id&gt; --anyway` (task baf83d68, ClaudeTaskActions.StartAnyway): the task starts or resumes now, past

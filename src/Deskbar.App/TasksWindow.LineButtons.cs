@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
@@ -77,6 +78,52 @@ public partial class TasksWindow
     internal const string StartAnywayText = "Start anyway";
     internal const string HoldText = "Hold";
     internal const string HoldUntilLimitsText = "Hold until the limits are back";
+
+    // END AND END ALL SESSIONS (Deskbar-reports #32, mockup A, picked by Petre on 2026-12-04; ClaudeTaskActions.EndSessions,
+    // the twin of `task end-sessions <id> [<session>]`). More than Stop Claude: the session's Claude process is ended, a
+    // windowless one too, and the session is marked ended by the user so nothing wakes it on its own. That is why each
+    // asks first, a Warning box defaulting to No: a VS Code or terminal window on the session loses its Claude. The task
+    // page's session lines carry End (TaskDetailWindow.SessionLine); the page's "⋯" menu and the panel line's menu carry
+    // End all sessions, with the count of what it would end (TaskRowView.EndableSessions) and only when that is above 0.
+    internal const string EndSessionText = "End";
+
+    internal const string EndSessionTip =
+        "End this session: its turn stops and its Claude process is ended. The conversation stays; Open brings it back";
+
+    /// <summary>The menus' item for End all sessions, with how many it would end.</summary>
+    internal static string EndAllSessionsText(int count) => $"End all sessions ({count})";
+
+    /// <summary>
+    /// The yes-or-no before End on one session (<paramref name="sessionId"/>, shown by its first 8 characters) or End all
+    /// sessions (<paramref name="count"/> of them, when no session is named). Yes only when the user says yes.
+    /// </summary>
+    internal static bool ConfirmEnd(Window? owner, Maybe<string> sessionId, int count)
+    {
+        var question = sessionId.HasValue
+            ? $"End session {sessionId.Value[..Math.Min(8, sessionId.Value.Length)]}?\n\n"
+                + "Its turn stops and its Claude process is ended, a windowless one too. A VS Code or terminal window on it loses Claude. "
+                + "The conversation stays: Open brings it back."
+            : count == 1
+                ? "End 1 session of this task?\n\n"
+                    + "Its turn stops and its Claude process is ended, a windowless one too. A VS Code or terminal window on it loses Claude. "
+                    + "The conversation stays: Open brings it back."
+                : $"End {count} sessions of this task?\n\n"
+                    + "Their turns stop and their Claude processes are ended, windowless ones too. A VS Code or terminal window on one loses Claude. "
+                    + "The conversations stay: Open brings one back.";
+        var answer = owner is null
+            ? MessageBox.Show(question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            : MessageBox.Show(owner, question, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        return answer == MessageBoxResult.Yes;
+    }
+
+    /// <summary>
+    /// What "End all sessions (N)" does once its menu has closed, on both "⋯" menus (the panel line's and the task page's):
+    /// asks (ConfirmEnd), then ends every session End all sessions ends. A refusal shows on the task's line.
+    /// </summary>
+    internal static void EndAllSessions(Window? owner, Action<Guid, Maybe<string>> end, Guid taskId, int count)
+    {
+        if (ConfirmEnd(owner, Maybe<string>.None, count)) end(taskId, Maybe<string>.None);
+    }
 
     internal const string StopClaudeTip =
         "Stop Claude: end the turn it is working on, as Esc does in a terminal. The session stays, idle, and your next comment picks it up";

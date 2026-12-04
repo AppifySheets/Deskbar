@@ -2541,3 +2541,17 @@ GS2. Click the group's button: the lines of both workspaces in the group show, t
 GS3. Switch to the other workspace in the group: the first button takes its name, the group button stays lit, and the same lines show.
 GS4. Switch to the workspace that stands alone: there is no group button, its name is lit, and only its note shows. Switch back to a grouped one: the group button is lit again.
 GS5. On an unnamed desktop the first button reads "No workspace". Close and reopen the panel, and restart Deskbar: the group choice is kept.
+
+## End and End all sessions
+
+(Deskbar-reports #32.) Needs Claude sessions on and a task with a background session that has done a turn. Task Manager open on the Details tab, sorted by name.
+
+EN1. Open the task's thread while its session is idle: its line has a red End at the right. Start a turn: End is still there. A session that has ended already shows no End.
+EN2. Press End on the background session. A confirm opens with No selected. Press No (or Esc): nothing changes and the session still runs.
+EN3. Press End again and confirm Yes. Within a few seconds the session's claude.exe and node processes are gone from Task Manager (windowless ones too), `claude agents` no longer lists it live, the line reads "ended by you" and the thread has a line saying you ended it. The task keeps its status.
+EN4. Post a comment on that task. The thread says it was not sent because every session was ended, and to use Open or Start Claude. Wait ten minutes, and again past a keep-warm interval: no session starts by itself.
+EN5. Press Open on the ended line: the session comes back, the "ended by you" mark is gone, and a comment now reaches it.
+EN6. On a task with two live sessions, open the page's ⋯ menu: "End all sessions (2)". Choose it, answer No: nothing happens. Choose it again, answer Yes: both lines read "ended by you". The same item on the task's line menu in the tasks panel shows the same count. On a task with no live session, or a closed one, the item is not there.
+EN7. Start a session again. `$ts task end-sessions <id> <short id>` ends only that session (EN3 checks). With a second live session, `$ts task end-sessions <id>` with no session ends all of them. A full session id works as well as the short one. An unknown id says so and ends nothing.
+EN8. Join a task from Claude in a VS Code window and press End on its line: the confirm warns that the VS Code or terminal session loses Claude. After Yes, that window's Claude stops (its panel shows the session closed) and the line reads "ended by you". Nothing restarts it.
+EN9. Ask the manager to end a task's sessions: it runs `task end-sessions`. Without you asking, it never does.

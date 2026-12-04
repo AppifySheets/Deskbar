@@ -769,6 +769,53 @@ public sealed class ClaudeTaskActions : IDisposable
     }
 
     /// <summary>
+    /// END AND END ALL SESSIONS (Deskbar-reports #32; ClaudeSessions.End.cs has how a session is ended). Ends the session
+    /// <paramref name="only"/> names (its full id or the first characters of it, as the session lines show it), or every
+    /// session of the task that may still run: live by the hooks' word, or listed by Claude Code, and not ended by the
+    /// user already. A named session is ended even when it looks ended, since a process the list lost may still run it.
+    /// The answer is how many ends were started; each one's outcome lands in the task's thread once it is done. Refused
+    /// with the reason when there is nothing to end or the name matches no session (or more than one).
+    /// </summary>
+    public Result<int> EndSessions(TaskItem task, Maybe<string> only = default)
+    {
+        var chosen = only.HasValue
+            ? NamedSession(task, only.Value).Map(session => (IReadOnlyList<TaskSession>)[session])
+            : Endable(task) is { Count: > 0 } endable
+                ? Result.Success(endable)
+                : Result.Failure<IReadOnlyList<TaskSession>>("No session of this task is running, so there is nothing to end.");
+        return chosen.Tap(sessions => sessions.ToList().ForEach(session => EndOne(task.Id, session))).Map(sessions => sessions.Count);
+    }
+
+    /// <summary>
+    /// The sessions End all sessions ends (<see cref="EndSessions"/> without a name): live, or listed by Claude Code, and not
+    /// ended by the user already. The menus count them for their label and offer the item only when there is one.
+    /// </summary>
+    public IReadOnlyList<TaskSession> Endable(TaskItem task) =>
+        task.Sessions
+            .Where(s => !s.EndedByUser && !s.Replaced && (s.IsLive || Latest.Map(list => list.Any(a => a.SessionId == s.Id)).GetValueOrDefault(false)))
+            .ToList();
+
+    // The session a name means: its full id, or the one session whose id starts with it.
+    static Result<TaskSession> NamedSession(TaskItem task, string name) =>
+        task.Sessions.Where(s => s.Id.StartsWith(name.Trim(), StringComparison.OrdinalIgnoreCase)).ToList() switch
+        {
+            [var one] => one,
+            [] => Result.Failure<TaskSession>($"No session of this task is called {name}."),
+            _ => Result.Failure<TaskSession>($"More than one session of this task starts with {name}; give more of its id."),
+        };
+
+    // One End, off the UI thread through the seam; its outcome is said in the thread by ClaudeSessions.EndSession.
+    void EndOne(Guid taskId, TaskSession session)
+    {
+        trace?.Invoke($"claude actions: ending session {session.Id} of task {taskId} at the user's word");
+        Observable.FromAsync(() => seams.EndSession(taskId, session))
+            .ObserveOn(scheduler)
+            .Subscribe(
+                ended => ended.TapError(e => trace?.Invoke($"claude actions: session {session.Id} not ended: {e}")),
+                error => Note(taskId, $"Session {ShortOf(session.Id)} could not be ended: {error.Message}"));
+    }
+
+    /// <summary>
     /// THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what
     /// esc does in terminal"). Ends the turn each of the task's working background sessions is on, leaving the session
     /// idle with its conversation, as Esc does (ClaudeSessions.StopTurn has how, and what it costs). The answer is whether
@@ -1691,6 +1738,13 @@ public sealed record ClaudeTaskSeams(
     /// so a test that does not hand one in stops nothing.
     /// </summary>
     public Func<string, Task<Result>> Stop { get; init; } = _ => Task.FromResult(Result.Failure("No way to stop a session"));
+
+    /// <summary>
+    /// End for one session (ClaudeSessions.EndSession, Deskbar-reports #32): stops it, kills what still runs it and marks it
+    /// ended by the user; the answer is the thread's line. Refused by default, so a test that does not hand one in ends nothing.
+    /// </summary>
+    public Func<Guid, TaskSession, Task<Result<string>>> EndSession { get; init; } =
+        (_, _) => Task.FromResult(Result.Failure<string>("No way to end a session"));
 
     /// <summary>
     /// The Stop button (task e58a63c4, ClaudeSessions.StopTurn): ends a background session's turn and resumes it idle, given

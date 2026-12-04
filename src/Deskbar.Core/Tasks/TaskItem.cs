@@ -75,6 +75,19 @@ public sealed record TaskSession(string Id, string Folder, DateTimeOffset Joined
     /// file rather than in memory. Absent in a file means none. Set only by TaskBoard.TurnStopped.
     /// </summary>
     public Maybe<string> StoppedTurn { get; init; }
+
+    /// <summary>
+    /// When the user ended this session with End or End all sessions (Deskbar-reports #32: a task that went rogue on a
+    /// colleague's machine collected eight sessions nothing could clear). Set only by TaskBoard.EndedByUser, together with
+    /// <see cref="Ended"/>. While it is set nothing brings the session back on its own: the keeper does not resume it, a
+    /// comment does not wake it (CommentWake), the poll does not revive it should Claude Code still list it, and keep-warm
+    /// leaves it be. Opening it is the user's way back: the resume's SessionStart hook rejoins the task with a fresh
+    /// entry, which carries no mark (TaskBoard.Rejoined). Absent in a file means none.
+    /// </summary>
+    public Maybe<DateTimeOffset> EndedByUserAt { get; init; }
+
+    /// <summary>Whether the user ended this session (<see cref="EndedByUserAt"/>).</summary>
+    public bool EndedByUser => EndedByUserAt.HasValue;
 }
 
 /// <summary>

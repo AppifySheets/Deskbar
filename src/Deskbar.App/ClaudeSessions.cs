@@ -2252,7 +2252,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Where(task => task.IsClaudes && task.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou)
             .Where(task => !SessionKeeper.GivenUp(task))
             .Select(task => (Task: task, Session: LatestSession(task)))
-            .Where(pair => pair.Session is { HasValue: true, Value.Replaced: false })
+            .Where(pair => pair.Session is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false })
             .Select(pair => (pair.Task, Session: pair.Session.Value, ResetsAt: LimitedUntil(pair.Session.Value)))
             .Where(item => item.ResetsAt.HasValue && now < SessionKeeper.WakeAfterLimit(item.ResetsAt.Value))
             .Where(item => !limitNoted.Contains((item.Session.Id, item.ResetsAt.Value)))
@@ -2583,7 +2583,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Where(task => task.IsClaudes && task.IsOpen && task.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou)
             .Where(task => !SessionKeeper.LeftAlone(task) && !SessionKeeper.GivenUp(task))
             .Select(task => (Task: task, Session: LatestSession(task)))
-            .Where(pair => pair.Session is { HasValue: true, Value.Replaced: false })
+            .Where(pair => pair.Session is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false })
             .Select(pair => LimitError(pair.Session.Value)
                 .Where(error => error.ResetsAt.Map(resetsAt => now < SessionKeeper.WakeAfterLimit(resetsAt)).GetValueOrDefault(false))
                 .Bind(error => error.At.Map(at => (At: at, Refuted: error.IgnoreLift)))
@@ -2907,7 +2907,9 @@ public sealed partial class ClaudeSessions : IDisposable
             .Map(t => t.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou
                 && !SessionKeeper.GivenUp(t)
                 && !SessionKeeper.LeftAlone(t)
-                && LatestSession(t).Map(s => s.Id == resume.Session.Id).GetValueOrDefault(false))
+                // Not one the user ended meanwhile (Deskbar-reports #32), read off the board as it is now: a resume
+                // queued before End must not go after it, or its SessionStart hook rejoins the task and drops the mark.
+                && LatestSession(t).Map(s => s.Id == resume.Session.Id && !s.EndedByUser).GetValueOrDefault(false))
             .GetValueOrDefault(false)
             ? Result.Success()
             : Result.Failure("its task no longer wants it");
@@ -3148,7 +3150,9 @@ public sealed partial class ClaudeSessions : IDisposable
             .Map(t => t.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou
                 && !SessionKeeper.GivenUp(t)
                 && !SessionKeeper.LeftAlone(t)
-                && LatestSession(t).Map(s => s.Id == resume.Session.Id).GetValueOrDefault(false)
+                // Not one the user ended since it was queued (Deskbar-reports #32), read off the board as it is now: the
+                // resume would start the session again, and its SessionStart hook would rejoin the task and drop the mark.
+                && LatestSession(t).Map(s => s.Id == resume.Session.Id && !s.EndedByUser).GetValueOrDefault(false)
                 // A restart: its window still not in front (task 2eeb5589), and still stopped on the limit (Petre may have
                 // typed in it since).
                 && (resume.StopFirst.HasNoValue || (!windowInFront(t) && LimitedUntil(resume.Session).HasValue)))

@@ -169,6 +169,11 @@ public sealed partial class TasksBoard : IDisposable
     // given the task and the session's id. None (the tests): no Compact or Clear buttons.
     readonly Func<TaskItem, string, Result>? compactSession;
     readonly Func<TaskItem, string, Result>? clearSession;
+    // End and End all sessions (Deskbar-reports #32, mockup A): how many sessions End all sessions would end
+    // (ClaudeTaskActions.Endable, for the menus' "End all sessions (N)") and the act (ClaudeTaskActions.EndSessions, a named
+    // session or every one), the twin of `task end-sessions <id> [<session>]`. None (the tests): no End button, no item.
+    readonly Func<TaskItem, int> endable;
+    readonly Func<TaskItem, Maybe<string>, Result<int>>? endSessions;
     readonly IDisposable subscriptions;
 
     // The lines closed in this window and still in their undo window: the status each had, and its timer.
@@ -370,8 +375,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, bool>? starting = null,
         Func<Guid, OwnWork, bool>? goPastReserve = null,
         Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null,
-        Action<Guid>? startWhenRoom = null)
+        Action<Guid>? startWhenRoom = null,
+        Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null)
     {
+        this.endSessions = endSessions;
+        this.endable = endSessions is null ? _ => 0 : endable ?? (_ => 0);
         this.goPastReserve = goPastReserve ?? ((_, _) => true);
         this.holdUntilLimits = holdUntilLimits;
         this.holdsUntilLimits = holdUntilLimits is null ? _ => false : holdsUntilLimits ?? (_ => false);
@@ -489,6 +497,10 @@ public sealed partial class TasksBoard : IDisposable
             // the task's line; how it went lands in the thread.
             CompactSession = compactSession is null ? null : (id, session) => SessionStep(id, session, compactSession),
             ClearSession = clearSession is null ? null : (id, session) => SessionStep(id, session, clearSession),
+            // A session line's End and the menus' "End all sessions (N)" (Deskbar-reports #32): a refusal (nothing to end,
+            // no such session) shows on the task's line, as Compact's and Clear's do; each end's outcome lands in the thread.
+            EndSessions = endSessions is null ? null : (id, session) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(task => (Result)endSessions(task, session)), id),
             // The manager page's Compact and Clear (task 3cd6deba), read when pressed, as OpenManagerTerminal is, since the
             // App sets them after this constructor. A refusal shows on the page.
             CompactManager = () => ReportManager(CompactManager?.Invoke() ?? Result.Failure("The manager is not available.")),
@@ -2303,6 +2315,10 @@ public sealed partial class TasksBoard : IDisposable
         StartsAnyway = task.Status != TaskStatus.Closed && startsAnyway(task),
         Holds = task.Status != TaskStatus.Closed && holds(task),
         HoldsUntilLimits = task.Status != TaskStatus.Closed && holdsUntilLimits(task),
+        // "End all sessions (N)" on both "⋯" menus (Deskbar-reports #32): the task's sessions and the latest list in
+        // memory, no disk, so every line can ask. A closed task's sessions can still run (a refused close, a lost
+        // process), so it is asked of every task that has sessions at all.
+        EndableSessions = task.Sessions.Count == 0 ? 0 : endable(task),
         // Subtasks (Petre's pick A): the parent's title in front of a subtask's, and a parent's open subtasks' count.
         ParentTitle = tasks.Board.ParentOf(task).Map(p => (string?)FloatingBar.FirstLine(p.Title)).GetValueOrDefault(),
         // ...and the parent's id, for the subtask's way back to it (task 54b39c4c: "Subtask of" in the thread, "Open
@@ -2787,6 +2803,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public bool HoldsUntilLimits { get; init; }
 
     /// <summary>
+    /// How many sessions "End all sessions (N)" would end (Deskbar-reports #32, ClaudeTaskActions.Endable in the app): live
+    /// or listed by Claude Code, and not ended by the user already. Both "⋯" menus offer the item only when it is above 0.
+    /// </summary>
+    public int EndableSessions { get; init; }
+
+    /// <summary>
     /// How many of the task's live sessions Claude is working in right now (tasks panel plan, Task 8): the first that many
     /// live squares on the line wear a halo. From the board's `workingOf`, 0 with none or before the first agents list.
     /// </summary>
@@ -3100,6 +3122,13 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>A session line's Clear (task 3cd6deba): the task's id and the session's. None, no Clear buttons.</summary>
     public Action<Guid, string>? ClearSession { get; init; }
+
+    /// <summary>
+    /// A session line's End, and the "⋯" menus' "End all sessions (N)" (Deskbar-reports #32, ClaudeTaskActions.EndSessions):
+    /// the task's id and the session's id, or None for every session End all sessions ends. Asked after the user's yes.
+    /// None, no End buttons and no item.
+    /// </summary>
+    public Action<Guid, Maybe<string>>? EndSessions { get; init; }
 
     /// <summary>The manager page's Compact (task 3cd6deba). None, no Compact button on the page.</summary>
     public Action? CompactManager { get; init; }
