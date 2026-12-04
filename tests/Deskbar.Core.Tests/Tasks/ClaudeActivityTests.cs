@@ -72,6 +72,34 @@ public sealed class ClaudeActivityTests
         Assert.Equal(["fresh"], joined.Working);
     }
 
+    // Task 94b4a204: a comment resumed a session at 23:53:43 and the page said "Session ended" at 23:53:50, the list not
+    // read since the resume. A turn the hooks saw begin after the last list (less one poll's slack) and not stopped since
+    // counts; one from before that, or one its Stop hook ended, does not, so a session that died mid-turn lapses back to
+    // the list's word once a list read a poll after its prompt still lacks it.
+    [Fact]
+    public void A_turn_begun_since_the_last_list_is_known_before_the_list_shows_it()
+    {
+        var activity = ClaudeActivity.None.Next([], At(0)).Next([], At(15));
+        var prompts = new Dictionary<string, DateTimeOffset>
+        {
+            ["resumed"] = At(20), ["edge"] = At(0), ["stale"] = At(-1), ["stopped"] = At(18), ["never"] = At(-600),
+        };
+        var stops = new Dictionary<string, DateTimeOffset> { ["stopped"] = At(25) };
+
+        var now = At(26);
+
+        Assert.True(activity.TurnBeganSinceList("resumed", prompts, stops, now));
+        Assert.True(activity.TurnBeganSinceList("edge", prompts, stops, now));
+        Assert.False(activity.TurnBeganSinceList("stale", prompts, stops, now));
+        Assert.False(activity.TurnBeganSinceList("stopped", prompts, stops, now));
+        Assert.False(activity.TurnBeganSinceList("never", prompts, stops, now));
+        Assert.False(activity.TurnBeganSinceList("unknown", prompts, stops, now));
+        // The next list without it: the prompt at 20 is now more than a poll older than the list at 40.
+        Assert.False(activity.Next([], At(40)).TurnBeganSinceList("resumed", prompts, stops, At(41)));
+        // No list for StaleAfter (`claude` could not be read): the claim lapses rather than holding until lists return.
+        Assert.False(activity.TurnBeganSinceList("resumed", prompts, stops, At(15) + ClaudeActivity.StaleAfter));
+    }
+
     // Task c33113c5: a session whose turn ended with a background watch of its own still running stayed listed
     // busy/WORKING for over an hour, and its page said "Claude is working". Its Stop hook, later than its last prompt,
     // says the turn is over: after the usual hold it shows idle while the list still says working.

@@ -97,6 +97,37 @@ public sealed record ClaudeActivity(
             true) { LastList = now };
     }
 
+    /// <summary>How far before the last list a prompt still counts as after it (see TurnBeganSinceList): one poll.</summary>
+    public static readonly TimeSpan ListSlack = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Whether the hooks saw the session's turn begin after the last list was read, and saw no Stop since (task 94b4a204):
+    /// a session resumed or started since that read, which the list cannot show yet. The task's page counts it as working
+    /// (TaskViews.SessionList) instead of ended, until the next list shows it.
+    /// </summary>
+    // Measured on task 94b4a204 (2026-12-03): a comment resumed the session at 23:53:43, its prompt hook fired a second
+    // later, and the page said "Session ended" at 23:53:50, the list not read again yet. On the duplicate 933ad7c0 the
+    // same on a fresh start: the prompt hook at 11:04:30, the session joined the task at 11:04:36, and the page said
+    // "Session ended" until the next list.
+    //
+    // Why "after the last list" and not "any turn with no Stop": a session that dies mid-turn never sends its Stop, and
+    // would then read as working forever. Bound to the list, the claim lapses by itself: once a list read ListSlack after
+    // the prompt still lacks the session, the list's word (ended) stands again. The slack, one poll, covers a session
+    // that takes a moment to appear in `claude agents` after its first prompt (the read itself takes about 0.3 s,
+    // measured 2026-12-04). Before the first list LastList is MinValue and every running turn counts, which only
+    // matters to a caller that asks without a list (ClaudeTaskActions does not).
+    //
+    // Bound by `now` too (review finding): the next list is what ends the claim, and while `claude agents` cannot be read
+    // no list comes, LastList stays where it was, and a session prompted after it that then died, or was interrupted with
+    // Esc (Claude Code sends no Stop hook then), would read as working until the lists came back. So the claim holds only
+    // while the last list is fresh, StaleAfter, the same gap after which Next starts the record over.
+    public bool TurnBeganSinceList(string sessionId, IReadOnlyDictionary<string, DateTimeOffset> turnsStarted,
+        IReadOnlyDictionary<string, DateTimeOffset> turnsEnded, DateTimeOffset now) =>
+        now - LastList < StaleAfter
+        && turnsStarted.TryGetValue(sessionId, out var prompt)
+        && prompt + ListSlack >= LastList
+        && !ClaudeRunning.TurnEndedByHook(sessionId, turnsStarted, turnsEnded);
+
     /// <summary>How many of the task's LIVE sessions are working (the tasks panel's halos and its working part).</summary>
     // Live by the hooks' word AND working by the list, as TaskViews.WorkingCount has it: a session the hooks have ended can
     // linger in the list for a poll, and a halo on an ended session's square would contradict the square's dim colour.

@@ -352,12 +352,22 @@ public static class TaskViews
     //
     // `working` (task 10b49554) is ClaudeActivity's set: a listed session is Working when it is in it, so the thread says
     // what the line's halo and its part of the Claude working block say. Without it, the row's Busy decides, as before.
+    //
+    // `waking` (task 94b4a204, 2026-12-03, Petre: "session ended message appears when claude continues working; why is it
+    // ended?") says a session is at work although the list cannot show it yet: a list is read only every 15 seconds, so a
+    // session resumed or started since the last read is missing from it, and was shown Ended, the task's page saying
+    // "Session ended" under a session that was already writing. Measured on that task: a comment resumed the session at
+    // 23:53:43, its turn began a second later, and the page still said "Session ended" at 23:53:50. ClaudeTaskActions
+    // passes Deskbar's own word for it (a message being taken to it, or a turn its hooks saw begin after the last read,
+    // ClaudeActivity.TurnBeganSinceList), and that word wins over the list, listed or not, until the list catches up.
+    // Only while there IS a list: with none the hooks' word stands alone, as above.
     public static IReadOnlyList<SessionView> SessionList(TaskItem task, Maybe<IReadOnlyCollection<ClaudeAgent>> listed,
-        Func<TaskSession, bool> transcriptExists, IReadOnlySet<string>? working = null) =>
+        Func<TaskSession, bool> transcriptExists, IReadOnlySet<string>? working = null, Func<string, bool>? waking = null) =>
         task.Sessions
             .OrderByDescending(s => s.Joined)
             .Select(s => new SessionView(s.Id, s.Joined, listed.Match(
-                list => list.FirstOrDefault(a => a.SessionId == s.Id) is { } agent
+                list => waking?.Invoke(s.Id) == true ? SessionState.Working
+                    : list.FirstOrDefault(a => a.SessionId == s.Id) is { } agent
                     ? (working?.Contains(s.Id) ?? agent.Busy) ? SessionState.Working : SessionState.Idle
                     : Gone(s, transcriptExists),
                 () => s.IsLive ? SessionState.Idle : Gone(s, transcriptExists))))

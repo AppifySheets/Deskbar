@@ -43,9 +43,9 @@ public partial class TasksBoardTests
 
     // A board whose tasks have transcripts (the fake), its poll on the test's timers and its reads at once on this thread.
     static Board BuildWithTranscript(FakeTranscript fake, bool inline = true, Func<TaskSession, Maybe<string>>? transcriptOf = null,
-        Func<TaskItem, IReadOnlyList<SessionView>>? sessionsOf = null)
+        Func<TaskItem, IReadOnlyList<SessionView>>? sessionsOf = null, Func<TaskItem, int>? workingOf = null)
     {
-        var t = Build(width: 460, transcriptOf: transcriptOf ?? TranscriptPath, sessionsOf: sessionsOf);
+        var t = Build(width: 460, transcriptOf: transcriptOf ?? TranscriptPath, sessionsOf: sessionsOf, workingOf: workingOf);
         t.Window.TranscriptInline = inline;
         t.Window.TranscriptTimer = t.Timers.Start;
         t.Window.TranscriptReader = () => fake.Read;
@@ -334,12 +334,15 @@ public partial class TasksBoardTests
 
     // ---- the session's state ---------------------------------------------------------------------------------------
 
+    // A task's session with no process is asleep, not finished (task 94b4a204): with the Claude feature in effect (a
+    // workingOf, so knowsActivity) and the session resumable (Ended by the list), a comment resumes it, and the page says so.
     [Fact]
-    public void An_ended_session_is_read_once_and_says_so() => StaThread.Run(() =>
+    public void An_ended_session_is_read_once_and_says_a_comment_wakes_it() => StaThread.Run(() =>
     {
         var fake = new FakeTranscript();
         fake.Add(ClaudeSaid("That is all.", 1));
-        using var t = BuildWithTranscript(fake, sessionsOf: task => task.Sessions.Select(s => new SessionView(s.Id, s.Joined, SessionState.Ended)).ToArray());
+        using var t = BuildWithTranscript(fake, workingOf: _ => 0,
+            sessionsOf: task => task.Sessions.Select(s => new SessionView(s.Id, s.Joined, SessionState.Ended)).ToArray());
         var id = SessionTask(t, session: Session("s1", live: false));
         t.Controller.Show();
         ChooseInbox(t);
@@ -349,7 +352,34 @@ public partial class TasksBoardTests
         t.Timers.FireAll();
 
         Assert.Single(fake.Paths);
-        Assert.Contains("Session ended", Inside(t.Window.StreamShown!).OfType<TextBlock>().Select(x => x.Text));
+        var texts = Inside(t.Window.StreamShown!).OfType<TextBlock>().Select(x => x.Text).ToList();
+        Assert.Contains("Asleep, a comment wakes it", texts);
+        Assert.DoesNotContain("Session ended", texts);
+    });
+
+    // Where a comment would NOT wake it, the page keeps "Session ended" (task 94b4a204, review findings): with the Claude
+    // feature off (no workingOf: no list, CommentWaker takes no comment), and for a session whose folder is gone (the list
+    // calls it Expired, while its transcript file is still there for the page to show).
+    [Theory]
+    [InlineData(false, SessionState.Ended)]
+    [InlineData(true, SessionState.Expired)]
+    public void An_ended_session_no_comment_can_wake_says_session_ended(bool featureOn, SessionState state) => StaThread.Run(() =>
+    {
+        var fake = new FakeTranscript();
+        fake.Add(ClaudeSaid("That is all.", 1));
+        using var t = BuildWithTranscript(fake, workingOf: featureOn ? _ => 0 : null,
+            sessionsOf: task => task.Sessions.Select(s => new SessionView(s.Id, s.Joined, state)).ToArray());
+        var id = SessionTask(t, session: Session("s1", live: false));
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        t.Controller.ShowTask(id);
+        t.Timers.FireAll();
+        t.Timers.FireAll();
+
+        var texts = Inside(t.Window.StreamShown!).OfType<TextBlock>().Select(x => x.Text).ToList();
+        Assert.Contains("Session ended", texts);
+        Assert.DoesNotContain("Asleep, a comment wakes it", texts);
     });
 
     [Fact]
