@@ -141,8 +141,35 @@ public static class ManagerSession
     // a task he held (`task hold`); only his own comment or Start anyway does, so a relay waits for the hold to go.
     public static bool RelaysUser(string markdown) => markdown.TrimStart().StartsWith(QuoteMarker, StringComparison.Ordinal);
 
-    // What the task verbs answer when the caller is the manager and the verb would end a task.
-    public const string Refusal = "The manager coordinates; it does not close, delete or finish tasks. Ask the user.";
+    // What the task verbs answer when the caller is the manager and the verb would end a task: delete, close with
+    // --anyway or --stop-claude, `status <id> done|closed`, `repeat <id> off` and the session form `done`.
+    public const string Refusal = "The manager coordinates; it does not delete or finish tasks, and closes only a Done task with task close <id>. Ask the user.";
+
+    // THE MANAGER CLOSES A TASK THAT IS ALREADY DONE (task a2e7022d; the user told the manager "close all tasks that are
+    // done", was refused, and answered "allow it"). Closing a Done task finishes nothing: a session marks Done only after
+    // its merge and deploy (the briefing's order), or the user did by hand, so the close only clears the line off the
+    // board, which is what the user asked the manager for. Everything that ends work stays the user's: deleting, setting
+    // Done or Closed, `--anyway` past the unfinished guard, `--stop-claude`. So the plain `task close <id>` is allowed
+    // from the manager's folder for a task whose status is Done, and the board's own close rules (an open subtask first)
+    // still hold. The briefing allows it only on the user's word; the shim cannot know who asked, so that part is the
+    // briefing's (ManagerSession.Briefing).
+    public const string CloseNotDoneRefusal = "The manager closes only a task that is Done. Ask the user.";
+
+    // A RECURRING TASK SITS DONE BETWEEN RUNS (TaskItem.IsBetweenRuns, open and Done or Backlog), and a closed one is no
+    // longer between runs, so closing it stops its runs, the same end `repeat <id> off` makes, which is refused to the
+    // manager (recurring tasks, 0b78269e). Its Done means "this run is over", not "the work is finished", so the manager's
+    // close is refused for it with this answer of its own.
+    public const string CloseRecurringRefusal = "The manager does not close a recurring task: closing it stops its runs. Ask the user.";
+
+    /// <summary>
+    /// Whether the manager may close the task (see CloseNotDoneRefusal): it is Done and does not repeat. A task already
+    /// closed passes too, so the board answers that it is closed, as it does for everyone.
+    /// </summary>
+    public static Result MayClose(TaskItem task) =>
+        task.Status == TaskStatus.Closed ? Result.Success()
+        : task.Status != TaskStatus.Done ? Result.Failure(CloseNotDoneRefusal)
+        : task.Repeat.HasValue ? Result.Failure(CloseRecurringRefusal)
+        : Result.Success();
 
     // What `task comment-edit` and `task comment-settle` answer when the caller is the manager (final review, item 1).
     // EditComment refuses only a session's comment, so without this the manager could rewrite the user's own words, and
@@ -455,8 +482,10 @@ public static class ManagerSession
         "  words naming the work), task describe <id> - quoting the user, then task start <id>. If start names several folders,",
         "  pass the right one with --folder; if it knows none, use another task's folder on that workspace (task show), else ask.",
         "Free text always goes on stdin with - in its place, never quoted on the command line.",
-        "Refused: close, delete, and setting a task to done or closed. The shim answers:",
-        $"  {Refusal}",
+        // Task a2e7022d: a Done task's close is allowed, only on the user's word (the shim cannot tell who asked). Same two
+        // lines as the refusal they replace, under the 40 line cap.
+        $"Only when the user tells you to: {shim} task close <id> closes a task that is Done (one call per task). Not one still at work, nor a recurring one.",
+        $"Refused: delete, close --anyway or --stop-claude, and setting a task to done or closed. The shim answers: {Refusal}",
         // Two pairs of lines joined into one each (task c28ed674), to make room for the report lines under the 40 line cap.
         $"Editing or settling a comment is refused too: {CommentRefusal} When that happens, tell the user and leave the task alone.",
         $"When you quote the user in a comment, start it with the exact marker \"{QuoteMarker}\" and copy their words unchanged. Never paraphrase into a quote.",

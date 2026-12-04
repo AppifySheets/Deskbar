@@ -265,6 +265,8 @@ public class ManagerSessionTests
         Assert.Contains("delete", text);
         Assert.Contains(ManagerSession.Refusal, text);
         Assert.Contains(ManagerSession.CommentRefusal, text);
+        // Task a2e7022d: closing a Done task is allowed, and only on the user's word.
+        Assert.Contains($"Only when the user tells you to: {Shim} task close <id> closes a task that is Done", text);
         Assert.Contains("Never use Monitor", text);
         // Final review, item 6: the other verbs are named as allowed, `<shim> task` prints them, and free text goes on
         // stdin with `-`, never quoted on the command line.
