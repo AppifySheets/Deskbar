@@ -32,6 +32,10 @@ public sealed partial class ClaudeSessions
     // Sessions this run of Deskbar told to carry on after a spell, with when.
     ImmutableDictionary<string, DateTimeOffset> busyCarriedOn = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
+    // Sessions this run of Deskbar sent back to a command Claude Code stopped for low memory, with that stop's moment
+    // (MemoryReap; Deskbar task c8277135). Memory only: after a restart the transcript carries the carry-on's words.
+    ImmutableDictionary<string, DateTimeOffset> reapSent = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
     // Whether the pauses an earlier run sent and nothing followed have been taken up from the wake ledger
     // (BusyPause.Unanswered, Deskbar task d2952322). Once per run, at the first poll that sees the ledger.
     bool busyToldRecovered;
@@ -131,8 +135,10 @@ public sealed partial class ClaudeSessions
                         .Map(entry => entry.Reason == WakeReason.MachineBusyPause).GetValueOrDefault(false),
                     item.Task.Status == Core.Tasks.TaskStatus.Done,
                     // Claude Code stopped its background command for low memory and it waits to be asked to run it again
-                    // (MemoryReap, Deskbar task c8277135); read from the transcript's tail, cached per file state.
-                    ReapWaiting(item.Session, now));
+                    // (MemoryReap, Deskbar task c8277135); read from the transcript's tail, cached per file state. A stop
+                    // this run already sent back is not waiting (reapSent): the ledger calls the carry-on delivered before
+                    // the transcript holds its words, and in between the stop would read as untold (review of the branch).
+                    ReapWaiting(item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at));
             })
             .ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
@@ -156,6 +162,8 @@ public sealed partial class ClaudeSessions
         busyCarriedOn = busyCarriedOn
             .Where(pair => LatestOfOpenTask(pair.Key).Map(task => task.StatusLine.StartsWith(BusyPause.CarryOnLine, StringComparison.Ordinal)).GetValueOrDefault(false))
             .ToImmutableDictionary();
+        // Kept while its session is an open task's latest: the stop it names is in that transcript until a newer one.
+        reapSent = reapSent.Where(pair => LatestOfOpenTask(pair.Key).HasValue).ToImmutableDictionary();
     }
 
     // A RESTART BEFORE THE MARK (Deskbar task d2952322, BusyPause.Unanswered has the story): the pauses an earlier run sent
@@ -211,10 +219,17 @@ public sealed partial class ClaudeSessions
                 trace?.Invoke($"claude sessions: {reap.SessionId} (task {reap.TaskId}) had its background command stopped for low memory and waits to run it again");
                 tasks.SetStatusLine(reap.TaskId, BusyPause.ReapLine)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {reap.TaskId}: {e}"));
-                Say(reap.TaskId, BusyPause.ReapNote);
+                // Once per stop: a comment of Petre's clears the line while the session answers, and the turn's end marks
+                // the same stop again (BusyPause.ReapNotedSince).
+                if (!tasks.Board.Tasks.TryFirst(task => task.Id == reap.TaskId).Map(task => BusyPause.ReapNotedSince(task, reap.StoppedAt)).GetValueOrDefault(false))
+                    Say(reap.TaskId, BusyPause.ReapNote);
                 break;
             case BusyStep.CarryOn carryOn:
                 busyCarriedOn = busyCarriedOn.SetItem(carryOn.SessionId, now);
+                // The stop it sends back, so the same stop is never marked or sent again this run (see the candidates).
+                if (carryOn.Reaped)
+                    LatestOfOpenTask(carryOn.SessionId).Bind(LatestSession).Bind(session => ReapWaiting(session, now))
+                        .Tap(at => reapSent = reapSent.SetItem(carryOn.SessionId, at));
                 trace?.Invoke(carryOn.Reaped
                     ? Inv($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) waited for memory to run again what Claude Code stopped; memory in use averages {load.Memory.GetValueOrDefault():0}%, told to run it (paced)")
                     : $"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) waited out the busy machine; told to carry on (paced)");

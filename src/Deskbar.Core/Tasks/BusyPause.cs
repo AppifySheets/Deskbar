@@ -97,8 +97,11 @@ public abstract record BusyStep(Guid TaskId, string SessionId)
     /// </summary>
     public sealed record CarryOn(Guid TaskId, string SessionId, bool Reaped = false) : BusyStep(TaskId, SessionId);
 
-    /// <summary>Claude Code stopped the session's background command for low memory and its turn is over: mark its task with ReapLine.</summary>
-    public sealed record MarkReap(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
+    /// <summary>
+    /// Claude Code stopped the session's background command for low memory at <paramref name="StoppedAt"/> and its turn is
+    /// over: mark its task with ReapLine (the thread note goes once per stop, ReapNotedSince).
+    /// </summary>
+    public sealed record MarkReap(Guid TaskId, string SessionId, DateTimeOffset StoppedAt) : BusyStep(TaskId, SessionId);
 
     /// <summary>The session works again: take the line back.</summary>
     public sealed record ClearLine(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
@@ -197,9 +200,10 @@ public static class BusyPause
         if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told && !reapMarked && !OtherRecord(c.StatusLine))
             return new BusyStep.Mark(c.TaskId, c.SessionId);
         // Claude Code stopped its background command for low memory and its turn is over: the record goes on its task, so
-        // the carry-on below is due once memory has room. Never over another record, as Mark.
-        if (c.Reaped.HasValue && !c.InTurn && !marked && !told && !reapMarked && !OtherRecord(c.StatusLine))
-            return new BusyStep.MarkReap(c.TaskId, c.SessionId);
+        // the carry-on below is due once memory has room. Never over another record, as Mark. Only a background session,
+        // as the pause (review of the branch): in an interactive one Petre is at the keyboard and decides himself.
+        if (c.Reaped.TryGetValue(out var stoppedAt) && c.Background && !c.InTurn && !marked && !told && !reapMarked && !OtherRecord(c.StatusLine))
+            return new BusyStep.MarkReap(c.TaskId, c.SessionId, stoppedAt);
         // Calm again and Deskbar's own work may go: told to carry on, paced. A CarryOnLine this run did not send (a restart
         // in between) is sent again: at worst one extra "carry on", never a session left waiting for good.
         // The turn the pause itself started (PauseTurn) does not hold the carry-on back (Deskbar-reports #20, review): after
@@ -230,6 +234,15 @@ public static class BusyPause
     /// </summary>
     public static bool MarkedSince(TaskItem task, DateTimeOffset pausedAt) =>
         task.Comments.Any(comment => comment.At >= pausedAt && comment.Markdown == MarkNote
+            && comment.SessionId.Map(id => id == TaskComment.DeskbarAuthor).GetValueOrDefault(false));
+
+    /// <summary>
+    /// Whether the task's thread already says ReapNote for a stop at <paramref name="stoppedAt"/> (review of the branch): a
+    /// comment of Petre's takes the line back while the session answers, and the turn's end marks it again for the same
+    /// stop, which must not write the note a second time. Read from the thread, so it holds across a restart.
+    /// </summary>
+    public static bool ReapNotedSince(TaskItem task, DateTimeOffset stoppedAt) =>
+        task.Comments.Any(comment => comment.At >= stoppedAt && comment.Markdown == ReapNote
             && comment.SessionId.Map(id => id == TaskComment.DeskbarAuthor).GetValueOrDefault(false));
 
     /// <summary>How old a pause an earlier run of Deskbar sent may be and still be taken up after a restart (Unanswered).</summary>
