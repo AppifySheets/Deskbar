@@ -206,6 +206,8 @@ internal static class InboxMarks
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
+        // Claude's, no session yet (task 72358c2f): the idle mark, quiet, so it reads as Claude's and never as his note's box.
+        InboxMark.NotStarted => "idle",
         _ => "note",
     };
 
@@ -226,6 +228,7 @@ internal static class InboxMarks
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Asks permission",
+        InboxMark.NotStarted => "Claude's, not started",
         _ => "A note",
     };
 

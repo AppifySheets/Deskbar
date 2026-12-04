@@ -97,7 +97,13 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal }
 // session had ended, so the tasks waiting on a merge were nowhere together. It is Claude's work, so it sits in the Claude
 // tab, below Working now (those still move) and above Idle (those have nothing pending anywhere). Placed by the mark
 // (ForMerge), as Deploys is, so the section never disagrees with the line's glyph.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
+// NotStarted (task 72358c2f, Petre: "when claude creates subtasks, they shouldn't be notes; notes are for me only"): a task
+// assigned to Claude that no session has taken up yet (NotStarted below): a session's `task later`, `task add --session`
+// or `task subtask --no-start`, or a note he assigned to Claude himself. With no session the List draws it in its
+// quadrant, so it used to sit in the Notes tab with the note's mark, among the notes he wrote himself. It is Claude's
+// work, so it sits in the Claude tab, last: nothing runs on it, and nothing starts it by itself (a session is offered it
+// when one starts on its workspace, TaskBoard.Offered, or he presses Start Claude on this).
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, UsageLimit, NotStarted, DoFirst, Plan, QuickOnes, Someday, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -109,7 +115,9 @@ public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, De
 // WaitsForMerge: in progress, nothing asked, Claude not at work, and one of the task's own pull requests is known to be
 // open (HasOpenPullRequest, from what Deskbar's GitHub watch last heard). Not "Waits for your merge" (ReadyToMerge): that
 // one is a question to the user; this one waits on whoever merges, so it is not amber. Added last, as ReadyToMerge was.
-public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge }
+// NotStarted (task 72358c2f): Claude's, and no session has taken it up yet (InboxTabs.NotStarted). Not the note's mark,
+// which is for the notes Petre writes himself. Added last, as WaitsForMerge was.
+public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted }
 
 /// <summary>
 /// One line of the Inbox: the task, its tab and section, its mark, when its state began (the time the line shows), whether
@@ -175,7 +183,7 @@ public static class InboxTabs
     {
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Merges or InboxSection.Deploys
             or InboxSection.Finished => InboxTab.NeedsYou,
-        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit => InboxTab.Claude,
+        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit or InboxSection.NotStarted => InboxTab.Claude,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
@@ -202,6 +210,7 @@ public static class InboxTabs
         // "Usage limit" rather than "Stopped" (task ff885580): the section now holds every wait for the usage, the reserve
         // stop, a hold until the limits are back and a start the pace keeps back, not only a session the limit stopped.
         InboxSection.UsageLimit => ("Usage limit", "carries on when the usage allows"),
+        InboxSection.NotStarted => ("Not started", "Claude's, no session yet"),
         InboxSection.DoFirst => ("Do first", "urgent and important"),
         InboxSection.Plan => ("Plan", "important, not urgent"),
         InboxSection.QuickOnes => ("Quick ones", "urgent, not important"),
@@ -300,6 +309,8 @@ public static class InboxTabs
             _ when HandedBack(task) => InboxSection.WentQuiet,
             _ when stoppedOnLimit(task) => InboxSection.UsageLimit,
             _ when waitsForSlot?.Invoke(task) == true => InboxSection.WaitingForSlot,
+            // From its quadrant only: a task with no session is drawn nowhere else (see the section's comment).
+            TaskGroupKind.I or TaskGroupKind.II or TaskGroupKind.III or TaskGroupKind.IV when NotStarted(task) => InboxSection.NotStarted,
             TaskGroupKind.ClaudeWorking => InboxSection.WorkingNow,
             TaskGroupKind.ClaudeIdle => InboxSection.Idle,
             TaskGroupKind.I => InboxSection.DoFirst,
@@ -339,6 +350,13 @@ public static class InboxTabs
         mark == InboxMark.WaitsForMerge
         && section is InboxSection.WorkingNow or InboxSection.Idle or InboxSection.DoFirst or InboxSection.Plan or InboxSection.QuickOnes or InboxSection.Someday
             ? InboxSection.WaitingForMerge : section;
+
+    /// <summary>
+    /// Claude's work that no session has taken up yet (task 72358c2f): open, assigned to Claude, no session ever on it.
+    /// Its line wears <see cref="InboxMark.NotStarted"/> and sits under the Claude tab's "Not started", never among the
+    /// notes, which are Petre's own (a task assigned to him with no session).
+    /// </summary>
+    public static bool NotStarted(TaskItem task) => task is { IsOpen: true, IsClaudes: false } && task.Assignee.IsClaude;
 
     // Handed back to the user because its session went quiet, and still the user's (any change of assignee or status
     // clears the mark; TaskBoard.Change).
@@ -392,6 +410,8 @@ public static class InboxTabs
         // Asked before the note's mark (task ff885580): a start the usage keeps back is written on a task that may have no
         // session yet, and its line should say "the limit" as its section does, not show the note's tick box.
         : stoppedOnLimit(task) ? InboxMark.UsageLimit
+        // Claude's with no session yet is not a note (task 72358c2f): a note is one of Petre's own.
+        : NotStarted(task) ? InboxMark.NotStarted
         : !task.IsClaudes ? InboxMark.Note
         : TaskViews.AtWork(task) && (busy?.Invoke(task) ?? true) ? InboxMark.Working
         // An open pull request and nothing asked of him: it waits for someone else's merge.
@@ -443,7 +463,7 @@ public static class InboxTabs
         InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WaitsForDeploy => task.WaitingSince.GetValueOrDefault(task.Raised),
         InboxMark.WentQuiet => task.HandedBack.HasValue ? task.HandedBack.Value : task.WaitingSince.GetValueOrDefault(task.Raised),
         InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked => task.Raised,
-        InboxMark.Note => task.Created,
+        InboxMark.Note or InboxMark.NotStarted => task.Created,
         _ => task.UpdatedAt,
     };
 

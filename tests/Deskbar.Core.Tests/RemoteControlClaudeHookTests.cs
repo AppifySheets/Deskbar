@@ -1127,6 +1127,25 @@ public class RemoteControlClaudeHookTests
         Assert.Contains(tasks.Board.RelatedOf(source.Id), t => t.Id == note.Id);
     }
 
+    // Task 72358c2f (Petre: "when claude creates subtasks, they shouldn't be notes; notes are for me only"): what a session
+    // adds for later is Claude's work, never one of his notes, with or without a task of its own to link it to. It starts
+    // nothing: no session is on it.
+    [Fact]
+    public void A_follow_up_for_later_is_Claudes_not_a_note()
+    {
+        var manager = Started();
+        var source = tasks.AddNote("Fix the strip", IdOf(manager, "iam.ge")).Value;
+        Said(manager, "s1", @"C:\scratch\probe", "join", source.Id.ToString());
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "later", "Rename the guard").ExitCode);
+        Assert.Equal(ControlReply.Ok, Said(manager, "s2", Repo, "later", "Rename the strip").ExitCode);
+
+        Assert.Equal(Assignee.Claude, Titled("Rename the guard").Assignee);
+        Assert.Equal(Assignee.Claude, Titled("Rename the strip").Assignee);
+        Assert.Empty(Titled("Rename the guard").Sessions);
+        Assert.Equal(TaskStatus.Backlog, Titled("Rename the guard").Status);
+    }
+
     // A session with no open task has nothing to link to: `later` still adds the plain note, as before.
     [Fact]
     public void A_note_for_later_from_a_session_without_a_task_is_a_plain_note()

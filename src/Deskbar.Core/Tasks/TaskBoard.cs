@@ -65,16 +65,25 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Bind(added => added.Board.WithParentReopened(added.Task.Id, now).Map(board => (board, added.Task)));
 
     /// <summary>
-    /// A note a session adds while it works (`task later`, `task add --session`), linked as related to the task the
+    /// A task a session adds while it works (`task later`, `task add --session`), linked as related to the task the
     /// session is on (task fa1e6a74, Petre: "when adding tasks, include the source task as it related to this task").
-    /// A GPH session left three follow-up notes that said nothing about where they came from, so nobody could tell what
+    /// A GPH session left three follow-ups that said nothing about where they came from, so nobody could tell what
     /// they followed up. The link is stored on the NEW task, the one it is made from, and read both ways (RelatedOf), so
-    /// the source task lists it too. No link when the session has no open task (it adds a plain note, as before), or when
-    /// the note is a subtask of that very task (--parent), whose parent line already says it. One board, so one save.
+    /// the source task lists it too. No link when the session has no open task, or when the new task is a subtask of
+    /// that very task (--parent), whose parent line already says it. One board, so one save.
+    ///
+    /// IT IS CLAUDE'S, NOT A NOTE (task 72358c2f, Petre: "when claude creates subtasks, they shouldn't be notes; notes are
+    /// for me only"). A note is what Petre writes himself: the add boxes, or `task add` from his own scripts, which come
+    /// through <see cref="AddNote"/>. Anything a session makes is work for Claude, so it is assigned to Claude, as
+    /// <see cref="AddSubtask"/>'s is: it leaves the bar (which lists only his tasks), is offered to the next session on
+    /// its workspace (<see cref="Offered"/>), and the Inbox lists it under the Claude tab's "Not started" until a session
+    /// takes it up (InboxTabs.MarkOf). It still starts nothing by itself; `task subtask` is the form that starts one.
     /// </summary>
     public Result<(TaskBoard Board, TaskItem Task)> AddNoteFrom(string sessionId, string title, Maybe<Guid> workspace,
         DateTimeOffset now, Guid newId, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default) =>
-        AddNote(title, workspace, now, newId, quadrant, parent).Bind(added => TaskOf(sessionId)
+        AddNote(title, workspace, now, newId, quadrant, parent)
+            .Map(added => (added.Task with { Assignee = Assignee.Claude }) is var claudes ? (Board: added.Board.Replaced(claudes), Task: claudes) : added)
+            .Bind(added => TaskOf(sessionId)
             .Where(source => !(added.Task.ParentId.HasValue && added.Task.ParentId.Value == source.Id))
             .Match(
                 source => added.Board.Relate(added.Task.Id, source.Id, now)

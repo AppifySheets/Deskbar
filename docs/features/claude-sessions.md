@@ -57,7 +57,7 @@ A session stopped on one of Claude Code's own dialogs does change it. If a dialo
 
 A prompt you answer straight away never reaches the task. A task already waiting on you keeps its question, a done task stays done, and while the permission card below shows a prompt, the card is the question. The idle "Claude is waiting for your input" notice does not ask: the turn ended, and the session asks through the task itself when it needs you.
 
-A session can also add a note for later to its own workspace (the one its VS Code window is on, else its own task's, else its repo's latest task's), and a script can add one with `task add`.
+A session can also add a follow-up for later to its own workspace (the one its VS Code window is on, else its own task's, else its repo's latest task's). It is assigned to Claude and waits under the Claude tab's **Not started** until a session takes it up; it is never one of your notes. A script of yours adds a note with `task add`.
 
 ## Going to a session, and starting one
 

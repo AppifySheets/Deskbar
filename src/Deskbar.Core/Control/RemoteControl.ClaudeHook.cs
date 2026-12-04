@@ -974,7 +974,8 @@ public sealed partial class RemoteControl
 
     // A SESSION'S SUBTASK STARTS ITS OWN SESSION (task fa056b2f, Petre: "when agents are creating tasks for claude, start
     // them immediately unless asked not to explicitly"). `task subtask` is the one form that makes a task FOR Claude
-    // (TaskBoard.AddSubtask assigns it to Claude; `later` and `add` make the user's notes). It used to sit in the
+    // (TaskBoard.AddSubtask assigns it to Claude, as `later` and `add --session` now do too, task 72358c2f, but neither
+    // starts a session). It used to sit in the
     // Backlog until a session on the workspace was offered it, or the user clicked "Start Claude on this", so a split
     // piece of work waited on someone noticing it. Now the subtask is made, and then a background session starts on it
     // through the same path as `task start` and the menu's "Start Claude on this" (TaskSessionCommands.Start: the
