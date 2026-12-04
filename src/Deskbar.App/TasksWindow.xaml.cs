@@ -2751,6 +2751,12 @@ public partial class TasksWindow : Window
     /// <summary>The words of the menu item and the thread's button (Task 9).</summary>
     internal const string StartClaudeText = "Start Claude on this";
 
+    /// <summary>
+    /// The menus' "Start when there's room" (Deskbar task a535cefa), right under <see cref="StartClaudeText"/>: the start
+    /// waits its turn for a free slot (ClaudeTaskActions.OfferWhenRoom), the twin of `task start &lt;id&gt;`.
+    /// </summary>
+    internal const string StartWhenRoomText = "Start when there's room";
+
     /// <summary>The menus' and the thread's "Open in window" (task dca4ebeb), the panel's and the bar's alike.</summary>
     internal const string OpenInWindowText = "Open in window";
 
@@ -3566,8 +3572,16 @@ public partial class TasksWindow : Window
             // thread follows the same rule (ThreadActions, task 5e02e99f), and so does the bar's menu
             // (FloatingBar.OpenTaskLineMenu).
             else if (Actions?.StartClaude is { } start)
+            {
                 menu.Items.Add(Item(StartClaudeText, () => Dispatcher.BeginInvoke(() => start(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithClaude(hasSession: false));
+                // START WHEN THERE'S ROOM (Deskbar task a535cefa, Petre's pick B): the same start, but waiting its turn
+                // for a free slot (ClaudeTaskActions.OfferWhenRoom says why there is no flag behind it). Left out while
+                // a start of the task already waits or is in flight: Start anyway below is then the item that acts.
+                if (Actions.StartWhenRoom is { } whenRoom && !row.StartsAnyway && !row.Starting)
+                    menu.Items.Add(Item(StartWhenRoomText, () => Dispatcher.BeginInvoke(() => whenRoom(id), System.Windows.Threading.DispatcherPriority.Input))
+                        .WithIcon(TaskMenuIcons.StartAnyway));
+            }
             // STOP CLAUDE (task e58a63c4), right under the Claude item while Claude is working on the task in the
             // background: its turn ends and the session waits, idle. Run once this menu has closed, as the items around it
             // are. After the if/else above, never between its two halves.

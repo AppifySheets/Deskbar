@@ -366,7 +366,8 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
         Func<TaskItem, bool>? starting = null,
         Func<Guid, OwnWork, bool>? goPastReserve = null,
-        Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null)
+        Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null,
+        Action<Guid>? startWhenRoom = null)
     {
         this.goPastReserve = goPastReserve ?? ((_, _) => true);
         this.holdUntilLimits = holdUntilLimits;
@@ -446,6 +447,9 @@ public sealed partial class TasksBoard : IDisposable
             FilterClaude: FilterClaude)
         {
             StartClaude = startClaude,
+            // "Start when there's room" (Deskbar task a535cefa): only beside a Start Claude on this, so never while Claude
+            // cannot be started.
+            StartWhenRoom = startClaude is null ? null : startWhenRoom,
             // The add box's "/" list of Claude Code skills (task 3a872301, SkillCompletion): none, no list.
             WorkspaceSkills = workspaceSkills,
             // A comment box's "/" list of Claude Code skills (task 29bdd158, SkillCompletion): none, no list.
@@ -2993,6 +2997,12 @@ internal sealed partial record TasksWindowActions(
 {
     /// <summary>"Start Claude on this" (Task 9): the line menu's item and the thread's button. None, neither shows.</summary>
     public Action<Guid>? StartClaude { get; init; }
+
+    /// <summary>
+    /// "Start when there's room" (Deskbar task a535cefa): the line menu's item under Start Claude on this, a start that
+    /// waits its turn for a free slot. None, the item does not show.
+    /// </summary>
+    public Action<Guid>? StartWhenRoom { get; init; }
 
     /// <summary>
     /// The add box's "/" list (task 3a872301, SkillCompletion): the Claude Code skills of the folders a task on a

@@ -1048,6 +1048,51 @@ public sealed class ClaudeTaskActions : IDisposable
     }
 
     /// <summary>
+    /// "Start when there's room" on a note's menu (Deskbar task a535cefa): the same folder pick as <see cref="Offer"/>,
+    /// then a start that waits its turn instead of going at once.
+    /// </summary>
+    //
+    // WHY (Deskbar task a535cefa; Petre: "there are tasks that haven't started but everything was favorable for them").
+    // A note never starts on its own: Deskbar only starts what someone asked it to, and a note is only asked for once
+    // Petre clicks Start. He picked B of three: a per-note choice to start it once there is room, rather than every note
+    // starting by itself (115 notes were open, among them reminders and phases that must run in order) or the flags
+    // deciding it (a flag says what matters to him, not that the note is ready for Claude).
+    //
+    // HOW. No new flag, no new sweep: this is the capped start every start nobody clicked for already takes
+    // (ClaudeSessions.Start with capped, as `task start <id>` through the pipe is, which is this item's twin). With a free
+    // slot it launches now. Without one it joins the start queue under a "Waits to start: <why>" status line, which says
+    // what holds it (the usage pace, the reserve, a busy machine, the cap), survives a restart (RequeueStart) and goes in
+    // StartOrder once a slot frees (ReleaseStarts, every poll). Start anyway and Hold on the line's menu then apply to it
+    // as to any waiting start.
+    //
+    // What differs from Offer, each on purpose:
+    //   * no usage reserve question (ReserveAsk): Offer asks because a click means "now" and the reserve makes that
+    //     costly; here waiting for room is the point, and the reserve holds the queue by itself (the pace is 0 inside it);
+    //   * no "another session is running" question: the item is only offered on a task no session has joined;
+    //   * quiet: when it goes, it opens no window and no terminal, since Petre is busy with something else by then. A
+    //     failure lands in the task's thread, as a recurring run's or a pipe start's does.
+    // A folder he picked from the list is trusted before the start, as Offer's is (task f77ad68c): it is his own pick.
+    public ContextMenu? OfferWhenRoom(Guid id)
+    {
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return null;
+        if (!manager.State.ClaudeTasksInEffect)
+        {
+            seams.Tell(FeatureOff);
+            return null;
+        }
+        if (!task.IsOpen)
+        {
+            seams.Tell(RemoteControl.ClosedTaskRefusal);
+            return null;
+        }
+        return PickFolder(task, (folder, picked) =>
+        {
+            trace?.Invoke($"claude actions: task {task.Id} starts in {folder} when there is room");
+            Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, trust: picked));
+        });
+    }
+
+    /// <summary>
     /// The folder half of <see cref="Offer"/>: the task's one folder goes to <paramref name="chosen"/> at once and no menu
     /// opens (null); several, or none, open the pick list at the pointer, ending with <see cref="ChooseFolderItem"/>, and
     /// <paramref name="chosen"/> gets the pick. A pick list closed without a pick calls nothing.

@@ -49,6 +49,10 @@ public partial class FloatingBar
     /// </summary>
     internal Func<Guid, ContextMenu?>? StartClaude { get; init; }
 
+    // "Start when there's room" under Start Claude on this (Deskbar task a535cefa): ClaudeTaskActions.OfferWhenRoom, which
+    // may open the folder pick list. None, the item does not show.
+    internal Func<Guid, ContextMenu?>? StartWhenRoom { get; init; }
+
     /// <summary>
     /// Whether Petre's own act on a task goes ahead (task 7b445bda, Core's ReserveAsk): the App asks him first inside the
     /// usage reserve. Unset (the tests), it always goes.
@@ -146,10 +150,20 @@ public partial class FloatingBar
         // once none of its sessions is running (task 9b6275bc), and from `deskbar task start` at any time. The thread's
         // row of buttons has one Claude button too (task 5e02e99f, TasksWindow.ThreadActions).
         else if (StartClaude is { } start)
+        {
             menu.Items.Add(TaskMenuItem(TasksWindow.StartClaudeText, () => Dispatcher.BeginInvoke(() =>
             {
                 if (start(id) is { } pick) HoldFadeWhileOpen(pick);
             }, System.Windows.Threading.DispatcherPriority.Input)).WithClaude(hasSession: false));
+            // START WHEN THERE'S ROOM (Deskbar task a535cefa, Petre's pick B), as in the panel's menu: the same start,
+            // waiting its turn for a free slot. Left out while the line already says its start waits (the status line
+            // ClaudeSessions writes for a queued start), where it would only queue the same start again.
+            if (StartWhenRoom is { } whenRoom && !line.Detail.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal))
+                menu.Items.Add(TaskMenuItem(TasksWindow.StartWhenRoomText, () => Dispatcher.BeginInvoke(() =>
+                {
+                    if (whenRoom(id) is { } pick) HoldFadeWhileOpen(pick);
+                }, System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.StartAnyway));
+        }
         // Subtasks (spec "Making subtasks", Petre's pick A): after "Start Claude on this", the add box with this line's task
         // as the parent, a sibling on a subtask's line. Run once this menu has closed, so the box can take the keyboard.
         menu.Items.Add(TaskMenuItem(AddSubtaskText, () => Dispatcher.BeginInvoke(() => BeginSubtaskAdd(id),
