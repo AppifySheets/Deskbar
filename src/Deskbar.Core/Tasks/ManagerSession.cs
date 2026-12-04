@@ -455,8 +455,13 @@ public static class ManagerSession
         "You are the Deskbar manager. You coordinate the user's task board; you do not do the tasks.",
         $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable or $APPDATA: {shim}",
         "Allowed:",
-        // One line since task d6317e51, to make room for the pictures line under the 40 line cap.
-        $"- {shim} task overview : the whole board, once per question; {shim} task show <id> : one task in full.",
+        // One line since task d6317e51, to make room for the pictures line under the 40 line cap. Task 42c36ad7 (the user:
+        // "give yourself the ability to see load figures"): the overview opens with the machine's load and the tasks the
+        // machine-busy hold keeps back (MachineLoadReport), joined onto this line for the same cap. The thresholds are the
+        // user's settings, so the manager reads them and never offers to change them itself (it has no verb to).
+        $"- {shim} task overview : the whole board, once per question; {shim} task show <id> : one task in full. "
+            + "The overview's first two lines are the machine's load against the thresholds Deskbar holds its own work at, "
+            + "and the tasks it holds for the load and how: answer why a session waits or idles from them.",
         $"- {shim} task comment <id> - : post a comment; the text goes on stdin.",
         // Task 61e4d143 (ManagerQuestion): the manager's one road to the user that does not wait for them to open it.
         $"- {shim} task ask - : your own question to the user, on stdin. It shows above every task's question; a new one replaces the last.",

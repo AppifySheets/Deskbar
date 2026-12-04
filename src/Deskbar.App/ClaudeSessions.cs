@@ -732,7 +732,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToTask();
 
     /// <summary>The status line a start waiting for a free slot puts on its task (see Start), before the reason.</summary>
-    internal const string StartQueuedLine = "Waits to start: ";
+    internal const string StartQueuedLine = UsagePace.StartQueuedLine;
 
     // A START HE HELD, DROPPED (task baf83d68, review of PR 2). A recurring run's caller is RecurringRunner, which treats a
     // failure as a start Claude could not make: it says "Could not start a scheduled run" and asks StartFailedQuestion,
@@ -867,7 +867,7 @@ public sealed partial class ClaudeSessions : IDisposable
     }
 
     /// <summary>The status line a resume the cap holds puts on its task (NoteQueuedResumes), before the reason.</summary>
-    internal const string ResumeQueuedLine = "Waits to resume: ";
+    internal const string ResumeQueuedLine = UsagePace.ResumeQueuedLine;
 
     /// <summary>
     /// The status line a task carries while its big, cold session is compacted before a click or a message resumes it

@@ -74,6 +74,17 @@ public sealed partial class ClaudeSessions
         return $"{state}; {averages}{probe}";
     }
 
+    /// <summary>
+    /// The load for the manager's overview and `machine-busy status` (task 42c36ad7, MachineLoadReport): the averages, the
+    /// spell, and the open tasks whose session was asked to finish its step and wait. None before the first reading.
+    /// </summary>
+    public Maybe<MachineLoadNow> MachineLoadNow() =>
+        load.Samples.IsEmpty
+            ? Maybe<MachineLoadNow>.None
+            : new MachineLoadNow(load.Cpu.GetValueOrDefault(), load.Memory.GetValueOrDefault(), load.BusySince, load.Why,
+                // busyTold is keyed by session; a pause Mark has taken is gone from it, its task's line says the rest.
+                busyTold.Keys.Select(LatestOfOpenTask).Where(task => task.HasValue).Select(task => task.Value.Id).Distinct().ToList());
+
     void BusyPauseTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
     {
         ProbeAfterPause(now);

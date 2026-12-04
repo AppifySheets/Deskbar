@@ -254,7 +254,7 @@ $ts = "$env:APPDATA\Deskbar\deskbar.cmd"
 The full set:
 
 - `task list [--closed]`
-- `task overview`, one line per open task (id, status, flags, workspace, title, status line, question, and whether a Claude is working, idle or done), with subtasks indented; plain text, cheaper to read than `task list`
+- `task overview`, one line per open task (id, status, flags, workspace, title, status line, question, and whether a Claude is working, idle or done), with subtasks indented; plain text, cheaper to read than `task list`. It opens with two lines: the machine's CPU and memory averages against the thresholds Deskbar holds its own work at, and the tasks that hold keeps back and how (asked to finish its step, paused, told to carry on, start or resume waits)
 - `task show <id>`, one task in full, thread included, as `task list` prints it
 - `task manager`, the **Manager** button's twin: opens today's [manager session](claude-sessions.md#the-manager-session), starting or resuming it when it is not running
 - `task add <title>|- [--workspace <name>|none] [--important] [--urgent]`, with `-` reading the title from stdin; the flags put the note at the top of the quadrant they give

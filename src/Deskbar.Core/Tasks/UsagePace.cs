@@ -136,6 +136,12 @@ public sealed record PaceDecision(int Pace, int Max, PaceMode Mode, string Why, 
 
 public static class UsagePace
 {
+    // The words a queued start's or resume's status line opens with, before QueuedReason's words or the cap's
+    // (ClaudeSessions.StartQueuedLine and ResumeQueuedLine are these). Here in Core since task 42c36ad7, so the manager's
+    // machine-load lines (MachineLoadReport.Held) can tell a start the busy machine holds from one the usage holds.
+    public const string StartQueuedLine = "Waits to start: ";
+    public const string ResumeQueuedLine = "Waits to resume: ";
+
     /// <summary>The five-hour reserve kept for Petre unless he sets another (section 5).</summary>
     public const int DefaultReserve = 15;
 

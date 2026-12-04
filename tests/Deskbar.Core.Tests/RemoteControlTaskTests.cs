@@ -1101,8 +1101,42 @@ public class RemoteControlTaskTests
         var reply = Run(manager, "task", "overview");
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
-        Assert.StartsWith(id, reply.Output);
+        // The machine's two lines first (task 42c36ad7), then the tasks.
+        var lines = reply.Output.Split('\n');
+        Assert.StartsWith("machine: not busy | no load readings yet | busy at CPU 80%", lines[0]);
+        Assert.Equal("held for the machine: none", lines[1]);
+        Assert.StartsWith(id, lines[2]);
         Assert.Contains("Deskbar: Overview me", reply.Output);
+    }
+
+    // Task 42c36ad7: the manager reads the load and the tasks the machine-busy hold keeps back from the overview, and
+    // `machine-busy status` lists the same tasks as `holding`. A task asked to pause is known only to the app, which
+    // hands it over in MachineLoadNow; a paused one is known by its status line.
+    [Fact]
+    public void Overview_and_machine_busy_status_name_the_load_and_the_tasks_held_for_it()
+    {
+        var manager = Started();
+        var paused = Guid.Parse(Added(manager, "Paused one").GetProperty("id").GetString()!);
+        var asked = Guid.Parse(Added(manager, "Asked one").GetProperty("id").GetString()!);
+        Assert.True(tasks.SetStatusLine(paused, BusyPause.Line).IsSuccess);
+        var control = new RemoteControl(manager, tasks: tasks, goals: goals,
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                MachineLoadNow = () => new MachineLoadNow(91, 60, DateTimeOffset.UtcNow, "the CPU averaged 91% over the last 2 minutes", [asked]),
+            });
+
+        var overview = control.Execute(["task", "overview"]).Output.Split('\n');
+        var status = Json(control.Execute(["machine-busy", "status"]));
+
+        Assert.StartsWith("machine: busy since ", overview[0]);
+        Assert.Contains("| CPU 91%, memory 60% over the last 2 min |", overview[0]);
+        // Both in the board's order, which is not what this test is about, so compared as sets.
+        Assert.StartsWith("held for the machine: ", overview[1]);
+        var held = overview[1]["held for the machine: ".Length..].Split("; ").Order().ToList();
+        Assert.Equal(new[] { $"{asked.ToString()[..8]} asked to finish its step", $"{paused.ToString()[..8]} paused, waits for the calm" }.Order(), held);
+        var holding = status.GetProperty("holding").EnumerateArray()
+            .Select(h => $"{h.GetProperty("task").GetString()} {h.GetProperty("how").GetString()}").Order();
+        Assert.Equal(held, holding);
     }
 
     // `show` answers what `list` prints for the one task, thread text included.
