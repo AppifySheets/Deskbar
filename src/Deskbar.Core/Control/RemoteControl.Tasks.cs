@@ -511,14 +511,24 @@ public sealed partial class RemoteControl
     // `important`, `urgent`, `quadrant` and `order` are Task 12's (see the header). Describe reads the order off the
     // live board, so every verb's reply says where the task is now.
     //
-    // `withText` is on for `list` only: each thread entry then carries the comment's text (below). Every other verb answers
-    // with the thread's ids alone, because a session runs `task status-line` every turn and would otherwise read the
-    // whole thread back each time (final review of the images branch: one live thread was 12.6k characters).
-    object Describe(TaskItem task) => Describe(task, withText: false);
+    // `withText` is on for `list` and `show`: each thread entry then carries the comment's text (below). Every other verb
+    // answers with the thread's ids alone, because a session runs `task status-line` every turn and would otherwise read
+    // the whole thread back each time (final review of the images branch: one live thread was 12.6k characters).
+    //
+    // `join` is in between (WithFamily, Deskbar task b4e8c1ca): the text of the UNSETTLED comments only. It is what a
+    // session reads when it takes a task up, and a comment the user left before the first session started reached that
+    // session as an id with no words; only a session that also ran `task show` ever read it. Unsettled is what still
+    // wants an answer. Settled comments stay ids: a session re-runs `task join` to reopen a long-lived task (the
+    // briefing's "task join puts it back in progress"), and the whole thread each time would cost what the ids-only
+    // rule saves, and past Claude Code's Bash output cap be cut, losing the very comments it was printed for. A new
+    // session that needs the history is sent to `task show` by its first message (ClaudeStart.CarryOn).
+    object Describe(TaskItem task) => Describe(task, withText: _ => false);
 
-    object Listed(TaskItem task) => Describe(task, withText: true);
+    object Listed(TaskItem task) => Describe(task, withText: _ => true);
 
-    object Describe(TaskItem task, bool withText) => new
+    object Joined(TaskItem task) => Describe(task, withText: c => c.Settled.HasNoValue);
+
+    object Describe(TaskItem task, Func<TaskComment, bool> withText) => new
     {
         id = task.Id,
         title = task.Title,
@@ -541,7 +551,7 @@ public sealed partial class RemoteControl
         // text is listed too, so a Claude session can read Petre's comments, which no hook used to pass on; and in both,
         // every pasted image's path is made absolute (TaskService.ExpandImages), ready for a session's Read tool.
         description = Expanded(task.Description),
-        thread = task.Comments.Select(c => withText
+        thread = task.Comments.Select(c => withText(c)
             ? (object)new
             {
                 id = c.Id,
@@ -644,9 +654,10 @@ public sealed partial class RemoteControl
 
     // A task's JSON with its family text added as `family` (null for none): the `task join` reply, which is what a
     // session reads when it takes a task up (SessionStart ran before it joined, so the briefing could not say it).
+    // The thread's unsettled comments come with their text (Joined): see the note above Describe.
     object WithFamily(TaskService service, TaskItem task)
     {
-        var json = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject();
+        var json = System.Text.Json.JsonSerializer.SerializeToNode(Joined(task), Json)!.AsObject();
         json["family"] = FamilyOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
         // The linked tasks (task links spec; Petre: "when working on a task, claude should examine what's related to it").
         json["linked"] = LinksOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
