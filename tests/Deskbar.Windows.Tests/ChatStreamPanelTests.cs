@@ -271,31 +271,6 @@ public class ChatStreamPanelTests
     });
 
     [Fact]
-    public void A_reply_after_a_task_ask_is_one_folded_line_and_Show_opens_it_in_place_for_good() => StaThread.Run(() =>
-    {
-        var state = new ChatStreamState();
-        var panel = Panel(Deps(state));
-        // The reader marks the closing reply (ClaudeChat's Lane); the panel only draws the mark.
-        IReadOnlyList<ChatItem> items = [Said("before", 0), Run("r1", Step("a", StepKind.Read, "A.cs")), Said("Pick one: detach it.", 5) with { AfterAsk = true }];
-
-        panel.Apply(items);
-
-        var folded = Assert.Single(Inside(panel).OfType<FrameworkElement>(), e => Equals(e.Tag, ChatStreamPanel.FoldedReplyTag));
-        Assert.Contains("before", Inside(panel).OfType<RichTextBox>().Select(b => new TextRange(b.Document.ContentStart, b.Document.ContentEnd).Text.Trim()));
-        Assert.DoesNotContain("Pick one: detach it.", Inside(panel).OfType<RichTextBox>().Select(b => new TextRange(b.Document.ContentStart, b.Document.ContentEnd).Text.Trim()));
-
-        Click(Inside(folded).OfType<Button>().Single());
-
-        Assert.DoesNotContain(Inside(panel).OfType<FrameworkElement>(), e => Equals(e.Tag, ChatStreamPanel.FoldedReplyTag));
-        Assert.Contains("Pick one: detach it.", Inside(panel).OfType<RichTextBox>().Select(b => new TextRange(b.Document.ContentStart, b.Document.ContentEnd).Text.Trim()));
-
-        // A page rebuilt with the same state draws it open again.
-        var again = Panel(Deps(state));
-        again.Apply(items);
-        Assert.DoesNotContain(Inside(again).OfType<FrameworkElement>(), e => Equals(e.Tag, ChatStreamPanel.FoldedReplyTag));
-    });
-
-    [Fact]
     public void Housekeeping_steps_are_not_drawn_and_a_run_of_only_those_is_not_there() => StaThread.Run(() =>
     {
         var panel = Panel();

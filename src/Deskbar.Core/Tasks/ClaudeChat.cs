@@ -189,25 +189,7 @@ public static class ClaudeChat
         "echo", "printf", "cat", "type", "write-output", "write-host", "get-content", "cd", "set-location", "pushd", "popd", "export", "set", "true",
     };
 
-    // WHETHER A TOOL USE ASKED THE OWNER A QUESTION ON THE BOARD: a shell command that calls `task ask` (the deploy ask
-    // too), so the reply that ends the turn after it is the closing reply the page folds (Lane.AfterAsk, task 17facd3c).
-    // Read from the WHOLE command, not from IsHousekeeping or the step's first line: measured over 1055 real ask commands
-    // from this machine's transcripts (2026-12-03), only about a third are housekeeping with the verb on line 1. The rest
-    // keep the shim in a variable (`D=".../deskbar.cmd"; "$D" task ask`, `& $d task ask`), pipe the result on
-    // (`| head -3`), chain the ask after another command, or put it after a PowerShell here-string (`@'...'@ | & "...\deskbar.cmd"
-    // task ask -`), whose first line is only `@'`. Heredoc and here-string bodies are data and are taken out first, so a
-    // question that merely mentions "task ask" does not count. What stays must have the verb right after the shim or a
-    // variable that holds it; `grep "task ask"` has a quote there and does not count.
-    internal static bool AsksOwner(string tool, JsonElement input) =>
-        tool is "Bash" or "PowerShell"
-        && input.ValueKind == JsonValueKind.Object && input.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.String
-        && command.GetString() is { } text
-        && AskCall.IsMatch(HeredocBody.Replace(HereStringBody.Replace(text, " "), "$3 "));
-
-    static readonly Regex AskCall = new(
-        @"(?:deskbar(?:\.cmd)?|\$\{?\w+\}?|\$env:\w+[^\s""']*)[""']?\s+task\s+ask\b",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
+    // Bodies of PowerShell here-strings and shell heredocs, which are data and never a command (OnlyDeskbarCalls).
     static readonly Regex HereStringBody = new(@"@'[\s\S]*?'@|@""[\s\S]*?""@", RegexOptions.Compiled);
     static readonly Regex HeredocBody = new(@"<<-?\s*([""']?)(\w+)\1([^\n]*)\n(?:[^\n]*\n)*?[ \t]*\2[ \t]*(?:\r?\n|$)", RegexOptions.Compiled);
     static readonly Regex ShimBeforeTask = new(
@@ -395,7 +377,7 @@ public static class ClaudeChat
                         var input = block.TryGetProperty("input", out var i) ? i : default;
                         var stepId = Str(block, "id") ?? IdOf(root, lane);
                         var added = lane.AddStep(stepId, KindOf(name), LabelOf(name, input), at, IsHousekeeping(name, input), name,
-                            ChatStepResults.DetailOf(name, input, Str(root, "cwd")), AsksOwner(name, input));
+                            ChatStepResults.DetailOf(name, input, Str(root, "cwd")));
                         lane.PlanStep(name, stepId, input);
                         // A message to a subagent that has finished starts it again (Lane.Messaged); a copy of an old message
                         // (a step already kept) starts nothing.
@@ -473,8 +455,6 @@ public static class ClaudeChat
             if ((!meta && !OnlyToolResults(content)) || IsPeer(origin) || (meta && PromptText(content)?.Contains("Stop hook", StringComparison.Ordinal) == true))
             {
                 lane.EndRound();
-                // A new prompt, so Claude's next words are no longer the closing reply to a question (Lane.AfterAsk).
-                lane.PromptCame();
                 // The same lines start a turn (task e89c5fa8), except those that are not work for Claude: an Esc, which
                 // ENDS the turn; a slash command's own lines (/compact, /model ...) and a compaction's summary, which no
                 // reply follows when the owner compacts by hand; and an isMeta line that only MENTIONS a Stop hook (a
@@ -733,19 +713,9 @@ public static class ClaudeChat
             if (Seen(id)) return;
             Append(new Node { Item = new ChatMarker(id, ChatMarkerKind.KeptWarm, at) });
             inRound = true;
-            asked = false;
         }
 
         public void EndRound() => inRound = false;
-
-        // A QUESTION ASKED IN THIS TURN (task 17facd3c): set by a step that called `task ask` (AsksOwner), cleared by the next
-        // prompt of any kind (PromptCame: the owner, another session, a waiter's or a background job's task-notification, a
-        // Stop hook's nudge) and by a keep-warm round. Claude's messages written while it is set are the closing reply that
-        // says the board's question again, and are marked AfterAsk for the page to fold (ChatStreamPanel). Turn boundaries
-        // come from here and not from the items, because a task-notification starts a turn but leaves no item behind.
-        bool asked;
-
-        public void PromptCame() => asked = false;
 
         public void AddClaudeText(string id, string? messageId, string? text, bool isError, Maybe<DateTimeOffset> at)
         {
@@ -762,14 +732,13 @@ public static class ClaudeChat
                 node.Item = message with { Text = Cut(message.Text + "\n\n" + text.Trim()) };
                 return;
             }
-            Append(new Node { MessageId = messageId, Item = new ChatMessage(id, ChatRole.Claude, Cut(text.Trim()), 0, isError, at) { AfterAsk = asked && !isError } });
+            Append(new Node { MessageId = messageId, Item = new ChatMessage(id, ChatRole.Claude, Cut(text.Trim()), 0, isError, at) });
         }
 
         /// <summary>Adds a step; false for a step already kept (a line written again), which changes nothing.</summary>
-        public bool AddStep(string id, StepKind kind, string label, Maybe<DateTimeOffset> at, bool housekeeping, string tool = "", string detail = "", bool asks = false)
+        public bool AddStep(string id, StepKind kind, string label, Maybe<DateTimeOffset> at, bool housekeeping, string tool = "", string detail = "")
         {
             if (steps.ContainsKey(id)) return false;
-            if (asks) asked = true;
             if (nodes.Count == 0 || nodes[^1].Run is null) Append(new Node { Run = [], Id = id, At = at });
             var run = nodes[^1];
             var step = new StepState(id, kind, label, at) { Housekeeping = housekeeping, Tool = tool, Detail = detail };
@@ -1183,11 +1152,6 @@ public sealed record ChatMessage(string Id, ChatRole Role, string Text, int Imag
     /// <summary>For a <see cref="ChatRole.Peer"/> message, the sending session's name as Claude Code gave it (its title,
     /// often cut with "…"), or empty when it gave none. Empty for the other roles.</summary>
     public string From { get; init; } = "";
-
-    /// <summary>For Claude's message: it came after a `task ask` step in the same turn, so it is the closing reply that says
-    /// the board's question again, and the page folds it to one line (ClaudeChat's Lane.AfterAsk, ChatStreamPanel). False
-    /// for every other message.</summary>
-    public bool AfterAsk { get; init; }
 }
 
 /// <summary>The steps Claude took between two messages, oldest first. The item's At is its first step's.</summary>

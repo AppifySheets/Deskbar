@@ -54,15 +54,10 @@ public static class ClaudeChatStream
             .Where(item => item is not ChatSteps { Steps.Count: 0 })
             .ToList();
 
-    // A CLOSING REPLY AFTER A QUESTION FOLDS (tasks 283c3505 and 17facd3c, "why yellow and white and repeating"). A session
-    // that asks the owner something runs `deskbar.cmd task ask`, which the board draws as the yellow question bubble, and
-    // then ends its turn with a reply, which the transcript draws as a white bubble under it saying the same thing again.
-    // Two briefing rules against it (PRs 791 and 832) did not hold: Claude Code's own background-job prompt tells every
-    // session to "end the job with a report", and in Claude Code's terminal that reply IS the readable copy of the question
-    // (the ask itself is only a Bash call there). So the briefing is left alone and the page folds the reply instead. The
-    // transcript reader marks it (ChatMessage.AfterAsk, set in ClaudeChat's Lane, which sees every turn start, including a
-    // waiter's or a background job's task-notification that leaves no item here), and ChatStreamPanel draws it as one dim
-    // line with Show. Nothing to do in this file: the mark rides along through Visible (the echo split keeps it).
+    // NO REPLY IS FOLDED (task 070a39d9, "let's get rid of folded responses for good"). Claude's reply after a `task ask`
+    // was once folded to one dim line with Show (PR 903, tasks 283c3505 and 17facd3c), since it mostly said the question
+    // again. The fold hid replies worth reading, so it is gone and every message is shown as written. The repeat itself is
+    // met at the source instead: since PR 922 the ask's reply tells the session to end its turn without a closing report.
 
     /// <summary>Whether a user message is one Deskbar wrote (a comment delivered by a resume, a request, the first message).</summary>
     internal static bool DeliveredByDeskbar(string text) =>
