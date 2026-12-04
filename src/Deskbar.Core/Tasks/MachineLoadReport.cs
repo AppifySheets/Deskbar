@@ -18,7 +18,8 @@ namespace Deskbar.Core.Tasks;
 // ends only when BOTH averages are under their release, MachineLoad.Next). The second names every open task the hold
 // keeps back, by the same 8-character id the overview's lines start with, and how:
 //   * "asked to finish its step": told mid-turn to stop after its step (BusyPause's Pause), its turn still running;
-//   * "paused, waits for the calm": its turn ended on the pause, its task carries BusyPause.Line;
+//   * "paused, waits for the calm": its turn ended on the pause, its task carries BusyPause.Line; once calm, "paused, calm
+//     now, its carry-on waits its turn", since carry-ons go one at a time and only while the usage lets work go;
 //   * "told to carry on": the calm came and the carry-on went out (BusyPause.CarryOnLine), and the line stays until the
 //     session works again or the message is delivered, so a task stuck here is a carry-on that did not land;
 //   * "start waits" / "resume waits": a start or resume Deskbar queued while the pace was 0 for the machine, its line
@@ -45,22 +46,28 @@ public static class MachineLoadReport
     const string BusyReason = "machine busy";
 
     /// <summary>Every open task the hold keeps back, in the board's order, with how (see the header).</summary>
-    public static IReadOnlyList<HeldForMachine> Held(IEnumerable<TaskItem> tasks, IReadOnlyCollection<Guid> askedToPause) =>
+    /// <param name="busy">Whether a busy spell is on now: a paused task on a calm machine waits for its carry-on instead.</param>
+    public static IReadOnlyList<HeldForMachine> Held(IEnumerable<TaskItem> tasks, IReadOnlyCollection<Guid> askedToPause, bool busy) =>
         tasks.Where(task => task.IsOpen)
-            .Select(task => How(task, askedToPause).Map(how => new HeldForMachine(task.Id, task.Title, how)))
+            .Select(task => How(task, askedToPause, busy).Map(how => new HeldForMachine(task.Id, task.Title, how)))
             .Where(held => held.HasValue)
             .Select(held => held.Value)
             .ToList();
 
     // The status line first: it is the record, and a task asked to pause whose line already says more is described by it.
-    static Maybe<string> How(TaskItem task, IReadOnlyCollection<Guid> askedToPause)
+    // A line that is another hold's record (the reserve stop's, the user's own hold; BusyPause.OtherRecord) is not the
+    // machine's: BusyPause never marks over it, so a landed pause can sit under it for as long as the reserve lasts (review).
+    static Maybe<string> How(TaskItem task, IReadOnlyCollection<Guid> askedToPause, bool busy)
     {
         var line = task.StatusLine ?? "";
         bool Starts(string text) => line.StartsWith(text, StringComparison.Ordinal);
-        if (Starts(BusyPause.Line)) return "paused, waits for the calm";
+        // After the calm the carry-on goes one at a time, paced, and waits while the usage lets nothing go (BusyPause.Plan's
+        // mayCarryOn): "waits for the calm" would then read wrong beside a "not busy" line (task d2952322's question).
+        if (Starts(BusyPause.Line)) return busy ? "paused, waits for the calm" : "paused, calm now, its carry-on waits its turn";
         if (Starts(BusyPause.CarryOnLine)) return "told to carry on";
         if (Starts(UsagePace.StartQueuedLine + BusyReason)) return "start waits";
         if (Starts(UsagePace.ResumeQueuedLine + BusyReason)) return "resume waits";
+        if (BusyPause.OtherRecord(line)) return Maybe<string>.None;
         return askedToPause.Contains(task.Id) ? "asked to finish its step" : Maybe<string>.None;
     }
 

@@ -51,8 +51,12 @@ public sealed partial class RemoteControl
     Maybe<MachineLoadNow> LoadNow() => taskSessions?.MachineLoadNow() ?? Maybe<MachineLoadNow>.None;
 
     // The tasks the machine-busy hold keeps back, in the board's order.
-    IReadOnlyList<HeldForMachine> HeldForMachine(TaskService service) =>
-        MachineLoadReport.Held(service.Board.Pile(), LoadNow().Map(load => load.AskedToPause).GetValueOrDefault([]));
+    IReadOnlyList<HeldForMachine> HeldForMachine(TaskService service) => HeldForMachine(service, LoadNow());
+
+    IReadOnlyList<HeldForMachine> HeldForMachine(TaskService service, Maybe<MachineLoadNow> load) =>
+        MachineLoadReport.Held(service.Board.Pile(), load.Map(now => now.AskedToPause).GetValueOrDefault([]),
+            // Busy only while the hold is on and a spell runs: a paused task on a calm machine waits for its carry-on.
+            manager.State.BusySettings.On && load.Map(now => now.BusySince.HasValue).GetValueOrDefault(false));
 
     // `task overview`'s opening lines (task 42c36ad7): the load against the thresholds, then the tasks held for it.
     string MachineLoadLines(TaskService service) =>

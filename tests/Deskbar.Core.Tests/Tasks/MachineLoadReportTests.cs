@@ -40,7 +40,7 @@ public class MachineLoadReportTests
         WithLine("Usage", UsagePace.StartQueuedLine + "usage reserve until the 13:00 reset");
         WithLine("Free", "Writing the plan");
 
-        var held = MachineLoadReport.Held(service.Board.Pile(), [asked]).ToDictionary(h => h.TaskId, h => h.How);
+        var held = MachineLoadReport.Held(service.Board.Pile(), [asked], busy: true).ToDictionary(h => h.TaskId, h => h.How);
 
         Assert.Equal(new Dictionary<Guid, string>
         {
@@ -60,7 +60,21 @@ public class MachineLoadReportTests
         Assert.True(service.SetStatus(paused, Deskbar.Core.Tasks.TaskStatus.Done).IsSuccess);
         Assert.True(service.Close(paused).IsSuccess);
 
-        Assert.Empty(MachineLoadReport.Held(service.Board.Tasks, [paused]));
+        Assert.Empty(MachineLoadReport.Held(service.Board.Tasks, [paused], busy: true));
+    }
+
+    // Review: a landed pause BusyPause cannot mark because the reserve stop's or the user's hold line is on the task is
+    // that hold's, not the machine's; and after the calm a paused task waits for its carry-on, not for the calm.
+    [Fact]
+    public void Another_holds_line_wins_over_a_pause_and_a_calm_machine_says_the_carry_on_waits()
+    {
+        var reserved = WithLine("Reserved", ReserveStop.Line + "the 13:00 reset");
+        var mine = WithLine("Mine", ReserveStop.HeldLine);
+        var paused = WithLine("Paused", BusyPause.Line);
+
+        var held = MachineLoadReport.Held(service.Board.Pile(), [reserved, mine], busy: false);
+
+        Assert.Equal([(paused, "paused, calm now, its carry-on waits its turn")], held.Select(h => (h.TaskId, h.How)));
     }
 
     [Fact]
@@ -78,7 +92,7 @@ public class MachineLoadReportTests
     {
         var paused = WithLine("Paused", BusyPause.Line);
         var load = new MachineLoadNow(88, 77, clock, "the CPU averaged 88% over the last 2 minutes", []);
-        var held = MachineLoadReport.Held(service.Board.Pile(), []);
+        var held = MachineLoadReport.Held(service.Board.Pile(), [], busy: true);
 
         var text = MachineLoadReport.OverviewLines(Defaults, load, held, TimeZoneInfo.Utc);
 

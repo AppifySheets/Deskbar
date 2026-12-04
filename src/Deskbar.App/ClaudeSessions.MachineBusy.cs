@@ -82,8 +82,20 @@ public sealed partial class ClaudeSessions
         load.Samples.IsEmpty
             ? Maybe<MachineLoadNow>.None
             : new MachineLoadNow(load.Cpu.GetValueOrDefault(), load.Memory.GetValueOrDefault(), load.BusySince, load.Why,
-                // busyTold is keyed by session; a pause Mark has taken is gone from it, its task's line says the rest.
-                busyTold.Keys.Select(LatestOfOpenTask).Where(task => task.HasValue).Select(task => task.Value.Id).Distinct().ToList());
+                // busyTold is keyed by session; a pause Mark has taken is gone from it, its task's line says the rest. Only a
+                // pause that LANDED (its wake was recorded) counts: one CommentWaker dropped because the turn ended first stays
+                // in busyTold for UnlandedPauseKept, and that session finished on its own and waits for nothing (review).
+                AskedToPause(WakeEntries()));
+
+    // The open tasks whose session was told to pause, the pause landed, and Mark has not taken it yet.
+    IReadOnlyList<Guid> AskedToPause(IReadOnlyList<WakeEntry> entries) =>
+        busyTold
+            .Where(pair => LatestWake(entries, pair.Key, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= pair.Value).HasValue)
+            .Select(pair => LatestOfOpenTask(pair.Key))
+            .Where(task => task.HasValue)
+            .Select(task => task.Value.Id)
+            .Distinct()
+            .ToList();
 
     void BusyPauseTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
     {
