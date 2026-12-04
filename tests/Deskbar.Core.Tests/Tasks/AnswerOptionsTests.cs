@@ -456,6 +456,34 @@ public sealed class AnswerOptionsTests : IDisposable
         Assert.Contains("up to 4", ask.Description);
     }
 
+    // Task bd2642d9: the briefing names the options line again, so a session knows it before its first ask.
+    [Fact]
+    public void The_start_briefing_tells_a_session_about_the_options_line()
+    {
+        var text = SessionBriefing.Start(new ClaudeHookEvent("SessionStart", "s1", @"C:\repos\TaskSpaces", "startup", Headless: false), Maybe<TaskItem>.None, []);
+        Assert.Contains("--options", text);
+    }
+
+    // --- lettered choices become buttons (task bd2642d9) -------------------------------------------------------------
+
+    [Theory]
+    [InlineData("Pick one.\nA (my pick): keep it.\nB: change it.", new[] { "A", "B" })]
+    [InlineData("A: one\nB: two\nC: three", new[] { "A", "B", "C" })]
+    [InlineData("- **A**: one\n- **B** (safer): two\n- C: three\n- D: four", new[] { "A", "B", "C", "D" })]
+    [InlineData("A: one\nB: two\n\nI'd avoid B. A: is the safe one.\nA: recap", new[] { "A", "B" })]
+    public void Lettered_choices_give_a_button_per_letter(string question, string[] expected) =>
+        Assert.Equal(expected, AnswerOptions.Lettered(question));
+
+    [Theory]
+    [InlineData("Merge [PR 512](https://example.com/pull/512)?")] // no letters
+    [InlineData("A: only one choice")]                             // one letter is no choice
+    [InlineData("A: one\nC: three")]                               // a gap
+    [InlineData("B: two\nA: one")]                                 // out of order
+    [InlineData("A: 1\nB: 2\nC: 3\nD: 4\nE: 5")]                   // more than four buttons hold
+    [InlineData("Note: A or B\nAB: no")]                           // words, not letters
+    public void Anything_else_gives_no_buttons(string question) =>
+        Assert.Empty(AnswerOptions.Lettered(question));
+
     // --- tasks.json --------------------------------------------------------------------------------------------------
 
     string TasksPath => Path.Combine(dir, "tasks.json");

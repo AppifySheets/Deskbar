@@ -831,9 +831,15 @@ public sealed partial class RemoteControl
             task.Map(t => service.Board.Tasks.First(x => x.Id == t.Id)).Match(t => Success(Describe(t)), ControlReply.Fail);
         // `task ask`, a question or (deploy) a deploy hand-over (task a87891ca): the options are split off the text before
         // the task is looked up, so a bad list refuses the whole ask and stores nothing.
+        // A question that gave no options but lists lettered choices ("A: ...", "B (my pick): ...") gets a button per letter
+        // (AnswerOptions.Lettered, task bd2642d9); a deploy hand-over is no choice and never does. `Gave` stays the
+        // session's own list, so the reply still teaches --options to a session that leaned on the letters.
         ControlReply Ask(string text, bool deploy) => AnswerOptions.Split(text)
             // A dialog's lead copied into the ask is dropped (task 28fd8550, DialogQuestion.WithoutLead).
-            .Bind(asked => Own().Bind(t => service.Ask(t.Id, DialogQuestion.WithoutLead(asked.Question), session, asked.Options, deploy).Map(() => (t.Id, Gave: asked.Options.Count > 0))))
+            .Map(asked => (Question: DialogQuestion.WithoutLead(asked.Question), asked.Options))
+            .Bind(asked => Own().Bind(t => service.Ask(t.Id, asked.Question, session,
+                    asked.Options.Count > 0 || deploy ? asked.Options : AnswerOptions.Lettered(asked.Question), deploy)
+                .Map(() => (t.Id, Gave: asked.Options.Count > 0))))
             .Tap(_ => Attention(folder))
             .Match(asked => AskedReply(service.Board, service.Board.Tasks.First(x => x.Id == asked.Id), asked.Gave), ControlReply.Fail);
         // `task ask --again` (Deskbar task bcbd8533): the question Deskbar set aside (RepliedTasks) goes back word for word.

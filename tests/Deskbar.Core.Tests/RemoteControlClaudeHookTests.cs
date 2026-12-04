@@ -2198,6 +2198,36 @@ public class RemoteControlClaudeHookTests
         Assert.DoesNotContain("hint", Said(manager, "s1", Repo, "status-line", "waiting for CI").Output);
     }
 
+    // Task bd2642d9: a choice asked as prose, "A: ... B (my pick): ...", gets a button per letter (AnswerOptions.Lettered),
+    // and the reply still carries the hint, since the session did not give the options itself.
+    [Fact]
+    public void An_ask_listing_lettered_choices_gets_a_button_per_letter()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, "s1", Repo, "new", "Tasks board");
+
+        var reply = Said(manager, "s1", Repo, "ask", "Pick A or B for the layout.\n\nA (my pick): split the last tile.\nB: balance the screens.");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal(["A", "B"], Titled("Tasks board").QuestionOptions);
+        Assert.Contains("hint", reply.Output);
+    }
+
+    [Fact]
+    public void A_session_s_own_options_win_over_its_letters_and_a_deploy_hand_over_gets_none()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, "s1", Repo, "new", "Tasks board");
+
+        Said(manager, "s1", Repo, "ask", "A: one\nB: two\n--options\nGo with A\nGo with B");
+        Assert.Equal(["Go with A", "Go with B"], Titled("Tasks board").QuestionOptions);
+
+        Said(manager, "s1", Repo, "ask", "Redeploy the portal.\nA: the API\nB: the site", "--deploy");
+        Assert.Empty(Titled("Tasks board").QuestionOptions);
+    }
+
     [Fact]
     public void An_ask_with_a_bad_option_is_refused_with_the_limit_and_stores_nothing()
     {

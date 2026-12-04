@@ -142,7 +142,9 @@ public sealed class SessionBriefingTests
         Assert.Contains("when the next move is the user's (a pull request they merge, something to try live before it merges, a decision)", text);
         Assert.Contains("not while a pull request of yours waits to be merged", text);
         // Task 59d0aac1: the ask's follow-up stops at answered; what comes after the merge is the one ordered rule.
-        Assert.Contains($"Once they have done it, run deskbar.cmd task answered --session {Sid})", text);
+        Assert.Contains("Once they have done it, run task answered)", text);
+        // Task bd2642d9: the short form above points at the full command, listed with the session two lines down.
+        Assert.Contains($"task answered --session {Sid}", text);
         Assert.DoesNotContain("then task done)", text);
         Assert.DoesNotContain("PR 512 is ready", text);
         Assert.DoesNotContain("(a PR to merge", text);
