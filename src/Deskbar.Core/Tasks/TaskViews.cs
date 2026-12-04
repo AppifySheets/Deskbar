@@ -56,6 +56,14 @@ public enum TaskFilter { Open, WaitingOnYou, Done, InProgress, Backlog, Closed, 
 // of desktop narrows the list to the new workspace without anyone picking it again. On a desktop with no name the
 // workspace in front is none, and Current then shows the tasks on no workspace, the same as picking "none". Admits on an
 // unresolved Current would read it as that "none" filter too; callers resolve it first.
+//
+// CURRENT GROUP (task 6f96cb6e, 2026-12-04, Petre, on the Inbox's "This workspace | Everywhere": "add this group, IAM.GE"),
+// the same idea one level up: the tasks of every workspace in the group of the workspace in front, following a desktop
+// switch the way Current does. Resolved needs the group's members for it, which only the caller knows (it holds the
+// workspace list); the resolved filter keeps the workspace in front in Workspace, so a note added under it still goes to
+// that workspace, and names the group in Group, so two resolved filters print differently (TasksBoard.HoldShape compares
+// the printed filter). On a workspace in no group, or on an unnamed desktop, there is no group to follow, and it shows
+// what Current would; the choice itself is kept, so the group is back on the next grouped workspace.
 public sealed record TaskWorkspaceFilter(bool Any, Maybe<Guid> Workspace)
 {
     public static readonly TaskWorkspaceFilter All = new(true, Maybe<Guid>.None);
@@ -63,21 +71,50 @@ public sealed record TaskWorkspaceFilter(bool Any, Maybe<Guid> Workspace)
     /// <summary>The tasks on whichever workspace is in front, resolved again at every draw (see the comment above).</summary>
     public static readonly TaskWorkspaceFilter Current = new(false, Maybe<Guid>.None) { FollowsCurrent = true };
 
+    /// <summary>The tasks of every workspace in the group of the workspace in front, resolved again at every draw.</summary>
+    public static readonly TaskWorkspaceFilter CurrentGroup = new(false, Maybe<Guid>.None) { FollowsCurrentGroup = true };
+
     /// <summary>Whether this is <see cref="Current"/>: a filter that follows the workspace in front.</summary>
     public bool FollowsCurrent { get; private init; }
+
+    /// <summary>Whether this is <see cref="CurrentGroup"/>: a filter that follows the group of the workspace in front.</summary>
+    public bool FollowsCurrentGroup { get; private init; }
+
+    /// <summary>Whether the filter follows the desktop in front at all, by its workspace or by its group.</summary>
+    public bool Follows => FollowsCurrent || FollowsCurrentGroup;
+
+    /// <summary>A resolved <see cref="CurrentGroup"/>: the group it stands for. None for every other filter.</summary>
+    public Maybe<Guid> Group { get; private init; }
+
+    // The workspaces of that group, which Admits lets through. Empty for every other filter. Not printed (a list prints as
+    // its type name), which is why Group is there.
+    IReadOnlyCollection<Guid> Members { get; init; } = [];
 
     public static TaskWorkspaceFilter On(Maybe<Guid> workspace) => new(false, workspace);
 
     /// <summary>
     /// The filter as it applies now: <see cref="Current"/> becomes the filter on <paramref name="current"/>, the workspace
-    /// in front (none on a desktop with no name); every other filter is itself.
+    /// in front (none on a desktop with no name); every other filter is itself. <see cref="CurrentGroup"/> reads as
+    /// Current here, since no group is given: callers that offer it use the overload with the group.
     /// </summary>
-    public TaskWorkspaceFilter Resolved(Maybe<Guid> current) => FollowsCurrent ? On(current) : this;
+    public TaskWorkspaceFilter Resolved(Maybe<Guid> current) => Resolved(current, Maybe<Guid>.None, []);
+
+    /// <summary>
+    /// As <see cref="Resolved(Maybe{Guid})"/>, and <see cref="CurrentGroup"/> becomes the filter on
+    /// <paramref name="members"/>, the workspaces of <paramref name="group"/>, the group the workspace in front belongs to.
+    /// With no group (the workspace stands alone, or the desktop has no name) it is the filter on the workspace in front.
+    /// </summary>
+    public TaskWorkspaceFilter Resolved(Maybe<Guid> current, Maybe<Guid> group, IReadOnlyCollection<Guid> members) =>
+        FollowsCurrentGroup && group.HasValue && members.Count > 0 ? On(current) with { Group = group, Members = members }
+        : Follows ? On(current)
+        : this;
 
     public bool Admits(TaskItem task) =>
-        Any || (Workspace.HasValue
-            ? task.WorkspaceId.HasValue && task.WorkspaceId.Value == Workspace.Value
-            : task.WorkspaceId.HasNoValue);
+        Any || (Group.HasValue
+            ? task.WorkspaceId.HasValue && Members.Contains(task.WorkspaceId.Value)
+            : Workspace.HasValue
+                ? task.WorkspaceId.HasValue && task.WorkspaceId.Value == Workspace.Value
+                : task.WorkspaceId.HasNoValue);
 }
 
 /// <summary>

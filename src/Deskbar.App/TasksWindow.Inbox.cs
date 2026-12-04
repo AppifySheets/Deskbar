@@ -199,6 +199,8 @@ public partial class TasksWindow
     string InboxSignature(TasksView view) =>
         view.Inbox is not { } inbox ? ""
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
+          // The scope buttons' names (task 6f96cb6e): a desktop switch under Everywhere changes them with no line moving.
+          + $"{view.HereName}|{view.HereGroup}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
@@ -321,8 +323,19 @@ public partial class TasksWindow
         DockPanel.SetDock(filter, Dock.Right);
         scope.Children.Add(filter);
         var two = new StackPanel { Orientation = Orientation.Horizontal };
-        two.Children.Add(Segment("This workspace", view.Where.FollowsCurrent, () => Actions?.FilterWorkspace(TaskWorkspaceFilter.Current),
-            "Only the tasks of the workspace you are on, following you when you switch desktops"));
+        // NAMED AFTER WHERE YOU ARE (task 6f96cb6e, Petre: "add this group, IAM.GE, and rename This workspace to the name of
+        // the workspace. same for the group, name the group"): the first button says the workspace in front ("No
+        // workspace" on an unnamed desktop), and a second one, the group of that workspace, shows only while it is in one.
+        // Both still follow a desktop switch, so the labels change with it. The group choice on a workspace that stands
+        // alone shows that workspace's tasks, so the workspace button is lit then, while the choice waits for the next
+        // grouped workspace (TaskWorkspaceFilter.Resolved).
+        var groupShown = view.Where.FollowsCurrentGroup && view.HereGroup.HasValue;
+        two.Children.Add(Segment(view.HereName, view.Where.FollowsCurrent || (view.Where.FollowsCurrentGroup && !groupShown),
+            () => Actions?.FilterWorkspace(TaskWorkspaceFilter.Current),
+            $"Only the tasks of {view.HereName}, the workspace you are on, following you when you switch desktops", "This workspace"));
+        view.HereGroup.Tap(group => two.Children.Add(Segment(group, groupShown,
+            () => Actions?.FilterWorkspace(TaskWorkspaceFilter.CurrentGroup),
+            $"The tasks of every workspace in {group}, the group of the workspace you are on, following you when you switch desktops", "This group")));
         two.Children.Add(Segment("Everywhere", view.Where.Any, () => Actions?.FilterWorkspace(TaskWorkspaceFilter.All),
             "The tasks of every workspace"));
         scope.Children.Add(new Border
@@ -455,9 +468,16 @@ public partial class TasksWindow
         return new ControlTemplate(typeof(Button)) { VisualTree = presenter };
     }
 
-    Button Segment(string name, bool on, Action press, string tip)
+    // `label` is what the button says, `name` what a screen reader and the tests call it. They differ on the scope buttons
+    // named after a workspace or group (task 6f96cb6e): the name stays "This workspace" or "This group" whatever the label.
+    // A long workspace name is cut with an ellipsis at 90 DIP, so the three buttons and Filter fit a panel of usual width
+    // (at the narrowest, 360 DIP, two long names can still push Everywhere past the edge); the tooltip has the whole name.
+    Button Segment(string label, bool on, Action press, string tip, string? name = null)
     {
-        var button = InboxButton(Text(name, 12, on ? InboxLook.Ink : InboxLook.Ink2, on ? FontWeights.SemiBold : FontWeights.Normal), name, press,
+        var text = Text(label, 12, on ? InboxLook.Ink : InboxLook.Ink2, on ? FontWeights.SemiBold : FontWeights.Normal);
+        text.MaxWidth = 90;
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        var button = InboxButton(text, name ?? label, press,
             new Thickness(10, 3, 10, 3), on ? InboxLook.Raised : Brushes.Transparent, 7, on ? InboxLook.StrongLine : null);
         button.ToolTip = tip;
         AutomationProperties.SetItemStatus(button, on ? "checked" : "unchecked");

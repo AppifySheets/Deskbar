@@ -66,6 +66,34 @@ public class TaskViewsTests
         Assert.NotEqual(TaskWorkspaceFilter.On(Free), TaskWorkspaceFilter.Current);
     }
 
+    // The Inbox's group button (task 6f96cb6e) resolves to every workspace of the group of the one in front, keeping that
+    // workspace for the add box; with no group (a workspace on its own, an unnamed desktop) it shows what Current would.
+    [Fact]
+    public void The_current_group_filter_resolves_to_the_workspaces_of_the_group_in_front()
+    {
+        var third = Guid.NewGuid();
+        var group = Guid.NewGuid();
+        Note("here", ws);
+        Note("there", other);
+        Note("elsewhere", third);
+        Note("nowhere", Free);
+
+        var resolved = TaskWorkspaceFilter.CurrentGroup.Resolved(ws, group, [ws, other]);
+        // Both notes of the group, in whatever order quadrant IV keeps them (a new note goes on top).
+        Assert.Equal(["here", "there"], TaskViews.Grouped(board, TaskFilter.Open, resolved).SelectMany(g => g.Tasks).Select(t => t.Title).Order());
+        Assert.Equal(Maybe.From(ws), resolved.Workspace);
+        Assert.Equal(Maybe.From(group), resolved.Group);
+        Assert.Equal(["IV: elsewhere"], Shown(TaskFilter.Open, TaskWorkspaceFilter.CurrentGroup.Resolved(third, Free, [])));
+        Assert.Equal(["IV: nowhere"], Shown(TaskFilter.Open, TaskWorkspaceFilter.CurrentGroup.Resolved(Free, Free, [])));
+        // The overload without a group reads it as Current, and the other filters ignore the group they are given.
+        Assert.Equal(["IV: here"], Shown(TaskFilter.Open, TaskWorkspaceFilter.CurrentGroup.Resolved(ws)));
+        Assert.Equal(["IV: here"], Shown(TaskFilter.Open, TaskWorkspaceFilter.Current.Resolved(ws, group, [ws, other])));
+        Assert.Equal(TaskWorkspaceFilter.All, TaskWorkspaceFilter.All.Resolved(ws, group, [ws, other]));
+        Assert.True(TaskWorkspaceFilter.CurrentGroup.Follows);
+        // A resolved group prints apart from the same workspace on its own, which the panel's line hold compares.
+        Assert.NotEqual($"{TaskWorkspaceFilter.On(ws)}", $"{resolved}");
+    }
+
     // Task 93fa0b9b: the task Claude is at work on (a live session, in progress) sits in the Claude working block right
     // after Waiting on you; the Done one keeps its quadrant place.
     [Fact]

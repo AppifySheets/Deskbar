@@ -142,7 +142,10 @@ public sealed partial class TasksBoard
         // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
         // optional"): unticked, the lines keep the List's order inside each section and no workspace caption is drawn,
         // since CaptionAt draws one only over a line whose Group is set, and only Arrange sets it.
-        if (inbox.Tabbed && where.Any && !PanelState.UngroupWorkspaces)
+        // The group button (task 6f96cb6e) shows several workspaces too, so it is grouped as Everywhere is, but only while
+        // the workspace in front is in a group: on one that stands alone it shows one workspace.
+        var severalWorkspaces = where.Any || Resolve(where).Group.HasValue;
+        if (inbox.Tabbed && severalWorkspaces && !PanelState.UngroupWorkspaces)
         {
             var workspaces = tasks.Board.Tasks.ToDictionary(t => t.Id, t => t.WorkspaceId);
             inbox = inbox with
@@ -158,7 +161,8 @@ public sealed partial class TasksBoard
         {
             Inbox = inbox,
             FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks,
-                PanelState.UngroupWorkspaces),
+                // The unticked "By workspace" box counts only where it would group (severalWorkspaces).
+                PanelState.UngroupWorkspaces && severalWorkspaces),
             HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
             InboxTotals = totals,
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).

@@ -762,7 +762,10 @@ public sealed partial class TasksBoard : IDisposable
         // The "Current workspace" checkbox (AppState.TasksPanel.CurrentWorkspace, task ed1a01fc) and the "Claude working"
         // chip (task 93fa0b9b), now the three-way Claude switch (AppState.TasksPanel.ClaudeSwitch, task 10b49554), are the
         // filters a fresh open keeps.
-        where = PanelState.CurrentWorkspace ? TaskWorkspaceFilter.Current : TaskWorkspaceFilter.All;
+        // The Inbox's group button (AppState.TasksPanel.CurrentGroup, task 6f96cb6e) is kept the same way.
+        where = PanelState.CurrentGroup ? TaskWorkspaceFilter.CurrentGroup
+            : PanelState.CurrentWorkspace ? TaskWorkspaceFilter.Current
+            : TaskWorkspaceFilter.All;
         claudeFilter = PanelState.ClaudeSwitch;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
@@ -1113,9 +1116,27 @@ public sealed partial class TasksBoard : IDisposable
     {
         where = shown;
         // A no-op write when the choice keeps it as it was (SaveTasksPanel compares).
-        _ = manager.SaveTasksPanel(PanelState with { CurrentWorkspace = shown.FollowsCurrent });
+        _ = manager.SaveTasksPanel(PanelState with { CurrentWorkspace = shown.FollowsCurrent, CurrentGroup = shown.FollowsCurrentGroup });
         Refresh();
     }
+
+    // THE WORKSPACE FILTER AS IT APPLIES NOW (task 6f96cb6e): "This workspace" becomes the workspace in front, and the
+    // group button the workspaces of that workspace's group (TaskWorkspaceFilter.Resolved has the rules). Every draw and
+    // every check resolves through here, so the two follow a desktop switch alike.
+    TaskWorkspaceFilter Resolve(TaskWorkspaceFilter choice)
+    {
+        var current = manager.CurrentWorkspaceId;
+        var group = CurrentGroup().Map(g => g.Id);
+        var members = group.Match(id => manager.State.Workspaces.Where(w => w.GroupId == id).Select(w => w.Id).ToArray(), () => []);
+        return choice.Resolved(current, group, members);
+    }
+
+    // The group of the workspace in front: none on an unnamed desktop or a workspace that stands alone. Its name labels the
+    // Inbox's group button.
+    Maybe<Core.Domain.Group> CurrentGroup() =>
+        manager.CurrentWorkspaceId
+            .Bind(id => manager.State.Workspaces.TryFirst(w => w.Id == id))
+            .Bind(w => w.GroupId is { } groupId ? manager.State.Groups.TryFirst(g => g.Id == groupId) : Maybe<Core.Domain.Group>.None);
 
     /// <summary>The toolbar's goal filter: every goal, no goal, or one goal (see the header).</summary>
     public void FilterGoal(TaskGoalFilter shown)
@@ -1461,7 +1482,7 @@ public sealed partial class TasksBoard : IDisposable
         tasks.Board.Tasks.TryFirst(t => t.Id == id).Tap(task =>
         {
             if (!TaskViews.Lists(filter, task)) filter = TaskViews.FilterListing(task);
-            if (!where.Resolved(manager.CurrentWorkspaceId).Admits(task)) where = TaskWorkspaceFilter.All;
+            if (!Resolve(where).Admits(task)) where = TaskWorkspaceFilter.All;
             if (!assigneeFilter.Admits(task)) assigneeFilter = TaskAssigneeFilter.All;
             if (goals is not null && !goalFilter.Admits(task, goals.Board)) goalFilter = TaskGoalFilter.All;
         });
@@ -1886,7 +1907,7 @@ public sealed partial class TasksBoard : IDisposable
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
         // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a
         // desktop switch, which redraws through ShownStateKey (it holds CurrentWorkspaceId).
-        var shown = where.Resolved(manager.CurrentWorkspaceId);
+        var shown = Resolve(where);
         // Each part of the Claude switch says how many it would show under every other filter (task 10b49554).
         int ClaudeCount(ClaudeSessionFilter part) => TaskViews.Count(ClaudeWorking.Narrow(searched, part, Busy), filter, shown, assigneeFilter);
         // Follow-up to the subtasks spec: a subtask is drawn right under its parent, in the parent's group (TaskViews.UnderParents);
@@ -1990,6 +2011,10 @@ public sealed partial class TasksBoard : IDisposable
         // The view carries the CHOICE (where), not the resolved filter, so the toolbar can tick its "Current workspace" checkbox.
         return WithInbox(new TasksView(filters, WorkspaceFilterLabel(shown), where, places, heldGroups, EmptyText(), addTarget)
         {
+            // The Inbox's scope buttons are named after where Petre is (task 6f96cb6e, "rename This workspace to the name
+            // of the workspace. same for the group"): the workspace in front, and its group while it has one.
+            HereName = PlaceOf(manager.CurrentWorkspaceId) is { Workspace.HasValue: true } here ? here.Name : "No workspace",
+            HereGroup = CurrentGroup().Map(g => g.Name),
             // The manager's open question (task 61e4d143, ManagerQuestion), whatever the filters: it is not a task, and it
             // has priority. Only while there is a manager to open; the Stats view leaves it out (TasksWindow draws it).
             ManagerAsks = OpenManager is null ? null : App.ManagerAskOf(manager.State.Manager),
@@ -2027,7 +2052,7 @@ public sealed partial class TasksBoard : IDisposable
         // search box is empty. Folded subtasks stay folded, since folding hides no task.
         (IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds) Unfiltered()
         {
-            var everyShown = where.Any || where.FollowsCurrent ? shown : TaskWorkspaceFilter.All;
+            var everyShown = where.Any || where.Follows ? shown : TaskWorkspaceFilter.All;
             var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow);
             var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
             var (under, moved) = TaskViews.UnderParents(all, pins);
@@ -2379,8 +2404,11 @@ public sealed partial class TasksBoard : IDisposable
 
     // "Workspace: all" or "Workspace: Sparrow". Under the "Current workspace" checkbox it names the workspace in front, so
     // the label says which tasks show now; the ticked box beside it says they will change with the next switch.
+    // Under the Inbox's group button (task 6f96cb6e) it names the group.
     string WorkspaceFilterLabel(TaskWorkspaceFilter shown) =>
-        shown.Any ? "Workspace: all" : $"Workspace: {PlaceOf(shown.Workspace).Name}";
+        shown.Any ? "Workspace: all"
+        : shown.Group.HasValue ? $"Workspace: {CurrentGroup().Map(g => g.Name).GetValueOrDefault("group")}"
+        : $"Workspace: {PlaceOf(shown.Workspace).Name}";
 
     static string FilterName(TaskFilter shown) => shown switch
     {
@@ -2824,6 +2852,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
 
     /// <summary>Whether the panel is wide enough for the Matrix (TasksPanelLayout.MatrixAllowed): the List / Matrix switch shows only then.</summary>
     public bool MatrixAllowed { get; init; } = true;
+
+    /// <summary>The name of the workspace in front, "No workspace" on an unnamed desktop: the Inbox's first scope button (task 6f96cb6e).</summary>
+    public string HereName { get; init; } = "This workspace";
+
+    /// <summary>The name of the group of the workspace in front, none when it stands alone: the Inbox's group button, drawn only then.</summary>
+    public Maybe<string> HereGroup { get; init; }
 
     /// <summary>Whether the panel is narrow enough for slim lines (TasksPanelLayout.Slim; tasks panel plan, Task 8).</summary>
     public bool Slim { get; init; }

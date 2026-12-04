@@ -2500,3 +2500,13 @@ NP2. About a minute later (one more list), the thread gets "Your comment at HH:m
 NP3. The suspended process is gone and a new one answers your comment once. The page goes back to "Claude is working", then "Claude is idle", with no "not picked up" line.
 NP4. Repeat NP1 with a session you run in a terminal (`claude` in Windows Terminal, joined to the task). After a minute the thread and the page say to type anything in its terminal; nothing is stopped. Resume the process and type in it: once it takes a turn the page's line goes.
 NP5. A comment the session answers at once never shows the line and restarts nothing.
+
+## The Inbox's scope buttons name the workspace and its group
+
+(Deskbar task 6f96cb6e.) Two workspaces in one group, a third that stands alone, and a note on each.
+
+GS1. On a grouped workspace, open the tasks panel's Inbox. The switch under the tabs reads the workspace's name, then the group's name, then Everywhere. A long name ends in "...", and its tooltip has the whole name.
+GS2. Click the group's button: the lines of both workspaces in the group show, the other workspace's do not, and each section groups its lines by workspace (unless "By workspace" is unticked in Filter).
+GS3. Switch to the other workspace in the group: the first button takes its name, the group button stays lit, and the same lines show.
+GS4. Switch to the workspace that stands alone: there is no group button, its name is lit, and only its note shows. Switch back to a grouped one: the group button is lit again.
+GS5. On an unnamed desktop the first button reads "No workspace". Close and reopen the panel, and restart Deskbar: the group choice is kept.
