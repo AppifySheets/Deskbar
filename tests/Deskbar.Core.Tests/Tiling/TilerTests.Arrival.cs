@@ -273,7 +273,9 @@ public sealed partial class TilerTests
     }
 
     // Final review M2: every arrival decision leaves a trace line, also when the screen the window opened on is not
-    // one the surface reports (unplugged mid-evaluate). It joins that screen, and the line says why.
+    // one the surface reports (unplugged mid-evaluate). Since the fewest-windows rule (task c32c28bc) a window free to
+    // move only ever picks among the screens reported, so it goes to screen 1, and the line names the counts it read.
+    // (Split's own "which is not reported" line is left for a window dropped on such a screen, which keeps it.)
     [Fact]
     public void An_arrival_on_a_screen_that_is_not_reported_is_traced()
     {
@@ -282,8 +284,9 @@ public sealed partial class TilerTests
 
         Opens(W(3), alpha, screen: 2);
 
-        Assert.Equal([W(3)], tiler.Board.On(2));
-        Assert.Single(traced, line => line.StartsWith("tile: ") && line.Contains($"{W(3).Value:X} arrived on screen 2, which is not reported"));
+        Assert.Equal([W(1), W(3)], tiler.Board.On(1));
+        Assert.Empty(tiler.Board.On(2));
+        Assert.Single(traced, line => line.StartsWith("tile: ") && line.Contains($"{W(3).Value:X} arrived, windows per screen 1:1, it goes to screen 1"));
     }
 
     // A window the bar (or the pipe's `move`) brings over from another workspace splits the tile last used too.
