@@ -156,11 +156,19 @@ public partial class TasksWindow
         managerPage && transcript is { Task: { } followed } poll && followed == ManagerSession.PageId
         && poll.Source.Kind != ChatSourceKind.None && (stream is null || streamTask != followed);
 
-    // The dim line at the stream's end: a session that has ended, or one whose record is gone.
+    // The dim line at the stream's end: a session that is not running, or one whose record is gone.
+    //
+    // A task's session that is not running says "Asleep, a comment wakes it" (task 94b4a204, 2026-12-04, Petre picked the
+    // words). It used to say "Session ended", which read as "finished for good", while the session was only between
+    // turns with no process: keep-warm pings resume it now and then, and a comment on the task resumes it with the
+    // comment (CommentWaker). Only where a comment would (ChatSource.Wakes, set by TasksBoard.ChatSourceOf): a session
+    // whose folder is gone, or any session while the Claude feature is off, keeps "Session ended". The manager's page
+    // never sets it: its box sends a message, not a comment, and how that reaches a manager with no process is the
+    // manager's own business (ManagerSession).
     static string? NoteOf(InboxTranscript poll) => poll.Source.Kind switch
     {
         ChatSourceKind.Expired => "This session's record has expired, so its steps are not shown.",
-        ChatSourceKind.Ended when poll.Latest is { Items.Count: > 0 } => "Session ended",
+        ChatSourceKind.Ended when poll.Latest is { Items.Count: > 0 } => poll.Source.Wakes ? "Asleep, a comment wakes it" : "Session ended",
         _ => null,
     };
 

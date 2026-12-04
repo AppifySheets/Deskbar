@@ -1458,8 +1458,18 @@ public sealed class ClaudeTaskActions : IDisposable
     /// The task's sessions as its thread lists them (TaskViews.SessionList), working or idle by the same rule as the
     /// panel's halos and its working part (ClaudeActivity, task 10b49554), so the thread never contradicts the line.
     /// </summary>
+    // A session the list cannot show at work yet counts as working (task 94b4a204, TaskViews.SessionList's `waking`): one
+    // Deskbar is taking a message to (ClaudeSessions.TakingMessage, from the ask through any compaction to two polls after
+    // the resume), or one whose turn its hooks saw begin after the last list (ClaudeActivity.TurnBeganSinceList). Without
+    // this the page said "Session ended" under a session that was already writing, for up to a poll after each resume.
     public IReadOnlyList<SessionView> SessionsOf(TaskItem task) =>
-        TaskViews.SessionList(task, Latest, seams.TranscriptExists, Latest.HasValue ? activity.Working : null);
+        TaskViews.SessionList(task, Latest, seams.TranscriptExists, Latest.HasValue ? activity.Working : null,
+            Latest.HasValue ? Waking : null);
+
+    // See SessionsOf. TurnsStarted and TurnsEnded are immutable snapshots, read fresh on every call, so the page's 2-second
+    // poll (InboxTranscript) picks up a prompt hook between two lists.
+    bool Waking(string sessionId) =>
+        seams.TakingMessage(sessionId) || activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
 
     /// <summary>
     /// How many of the task's live sessions are working (ClaudeActivity, task 10b49554: busy with the turn in flight, held

@@ -279,6 +279,35 @@ public class TaskViewsTests
         Assert.Equal(task.Sessions.Single(s => s.Id == "busy").Joined, list[0].Joined);
     }
 
+    // Task 94b4a204: a session Deskbar knows to be at work (`waking`: a message being taken to it, or a turn its hooks saw
+    // begin after the last list) is Working although the list does not show it yet, or shows it idle; the rest as before.
+    [Fact]
+    public void A_waking_session_is_working_before_the_list_shows_it()
+    {
+        var id = Claudes("work", ws, "asleep");
+        Change(b => b.Join(id, Session("resumed"), clock));
+        Change(b => b.Join(id, Session("listed"), clock));
+        var task = board.Tasks.Single(t => t.Id == id);
+        IReadOnlyCollection<ClaudeAgent> listed = [new("listed", Maybe.From("listed"), @"C:\repos\TaskSpaces", true, false, "")];
+
+        var list = TaskViews.SessionList(task, Maybe.From(listed), _ => true, waking: s => s is "resumed" or "listed");
+
+        Assert.Equal(["listed:Working", "resumed:Working", "asleep:Ended"], list.Select(s => $"{s.Id}:{s.State}"));
+    }
+
+    // Without a list the hooks' word stands alone: `waking` is not asked (ClaudeTaskActions passes none then anyway).
+    [Fact]
+    public void Without_a_list_waking_is_not_asked()
+    {
+        var id = Claudes("work", ws, "ended");
+        board = board.SessionEnded("ended", clock);
+        var task = board.Tasks.Single(t => t.Id == id);
+
+        var list = TaskViews.SessionList(task, Maybe<IReadOnlyCollection<ClaudeAgent>>.None, _ => true, waking: _ => true);
+
+        Assert.Equal(["ended:Ended"], list.Select(s => $"{s.Id}:{s.State}"));
+    }
+
     // Without a list ("cannot tell": the feature is off, or `claude` could not be read) the hooks' word stands: a session
     // they call live is Idle (nothing says it works), an ended one Ended or Expired by its transcript.
     [Fact]

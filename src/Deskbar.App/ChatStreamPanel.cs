@@ -52,7 +52,7 @@ internal sealed class ChatStreamPanel : StackPanel
     /// <summary>The Tag of the stream, for the tests.</summary>
     internal const string StreamTag = "chat-stream";
 
-    /// <summary>The Tag of the dim line at the stream's end ("Session ended"), for the tests.</summary>
+    /// <summary>The Tag of the dim line at the stream's end ("Asleep, a comment wakes it"), for the tests.</summary>
     internal const string NoteTag = "chat-note";
 
     /// <summary>The Tag of the line at the top that counts what is not drawn, for the tests.</summary>
@@ -95,7 +95,7 @@ internal sealed class ChatStreamPanel : StackPanel
     internal int Created { get; private set; }
 
     /// <summary>
-    /// Brings the stream to the session's items as they are now, with an optional dim line at its end ("Session ended").
+    /// Brings the stream to the session's items as they are now, with an optional dim line at its end ("Asleep, a comment wakes it").
     /// Draws what is new, updates what changed, drops what left the window, and touches nothing else.
     /// </summary>
     /// <param name="live">

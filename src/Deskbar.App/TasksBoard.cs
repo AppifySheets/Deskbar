@@ -1545,7 +1545,16 @@ public sealed partial class TasksBoard : IDisposable
         if (transcriptOf is not { } pathOf || tasks.Board.Tasks.TryFirst(t => t.Id == id) is not { HasValue: true } found) return ChatSource.Nothing;
         var states = sessionsOf(found.Value).ToDictionary(s => s.Id, s => s.State);
         // The thread goes along so the page follows the session that last wrote on it, the one a comment reaches (SessionRank).
-        return ClaudeChatSource.Choose(found.Value.Sessions, s => states.GetValueOrDefault(s.Id, SessionState.Ended), pathOf, found.Value.Comments);
+        var chosen = ClaudeChatSource.Choose(found.Value.Sessions, s => states.GetValueOrDefault(s.Id, SessionState.Ended), pathOf, found.Value.Comments);
+        // "Asleep, a comment wakes it" only where that is so (task 94b4a204, review finding): the session list says Ended,
+        // which means resumable (its folder and transcript there; one whose folder is gone is Expired by the list, while
+        // Choose still finds its file and calls it Ended), and Deskbar reads the list at all (knowsActivity: with the Claude
+        // feature off CommentWaker takes no comment to any session). Elsewhere the page keeps "Session ended".
+        return chosen with
+        {
+            Wakes = chosen.Kind == ChatSourceKind.Ended && knowsActivity() && chosen.SessionId is { } sid
+                && states.GetValueOrDefault(sid) == SessionState.Ended,
+        };
     }
     /// <summary>
     /// A session's Open in the thread (see the header): what going to that session does, through `openSession`. The

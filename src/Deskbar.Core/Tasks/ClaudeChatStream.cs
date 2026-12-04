@@ -169,6 +169,14 @@ public enum ChatSourceKind
 public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? SessionId)
 {
     public static readonly ChatSource Nothing = new(ChatSourceKind.None, null, null);
+
+    /// <summary>
+    /// An Ended source whose session a comment on the task would resume (task 94b4a204): the page then says "Asleep, a
+    /// comment wakes it" instead of "Session ended". Set by the task page's chooser (TasksBoard.ChatSourceOf), which knows
+    /// what Choose does not: whether the session can be resumed (its folder still there, ClaudeSessions.Resumable) and
+    /// whether Deskbar takes comments to sessions at all now (the Claude feature in effect). False everywhere else.
+    /// </summary>
+    public bool Wakes { get; init; }
 }
 
 // WHICH SESSION'S TRANSCRIPT A TASK'S PAGE FOLLOWS. One session, the same one a comment goes to (CommentWake.PlanFor) and a
