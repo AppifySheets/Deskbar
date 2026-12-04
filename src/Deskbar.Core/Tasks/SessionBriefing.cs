@@ -916,8 +916,8 @@ public static class SessionBriefing
         // typing"). The --options form was taken out of this line once for room (1f30239d) and taught only in the ask's
         // reply, which comes after the question went out without buttons, so sessions kept asking A or B as prose. It is
         // back, short; AnswerOptions.Lettered makes buttons of lettered choices for a session that still forgets. The room
-        // came from the same line, whose `task answered` follow-up is now the short form (the full command is two lines
-        // down), and from the `task later` line's wording.
+        // came from the same line, whose `task answered` follow-up is now the short form (the full command is listed
+        // below), and from the `task later` line's wording.
         $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, never in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4). Then end your turn: build nothing it decides. Once they have done it, run task answered)",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read

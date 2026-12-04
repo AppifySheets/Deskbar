@@ -599,10 +599,11 @@ static class ClaudeSkill
           Explorer.
           The user answers a `task ask` on the task's page, with an answer button or a comment, so never tell them to
           answer in your terminal: the words send them to a window they do not need to open.
-          The user would rather click than type, so give every question with a few short answers (a choice between
-          options, merge or wait, yes or no) its answer buttons: end the stdin text with a line `--options`, then up to
-          4 answers, one per line, each at most 40 characters ("A (my pick)", "B", "Merge it", "Not yet"). A question
-          whose lines start "A: ...", "B: ..." gets a button per letter even without them, but your own words are better.
+          The user would rather click than type, so give every decision with a few short answers (a choice between
+          options, yes or no) its answer buttons: end the stdin text with a line `--options`, then up to 4 answers, one
+          per line, each at most 40 characters ("A (my pick)", "B", "Yes", "Not yet"). A question whose lines start
+          "A: ...", "B: ..." gets a button per letter even without them, but your own words are better. A pull request
+          to merge gets no buttons: Deskbar gives it its own "To merge" section, which an ask with options leaves.
           Once you have asked, end your turn and wait for the answer. Do not build "the rest meanwhile": anything you
           build that the answer decides is a choice made without the user. Put the choices you would make into the
           ask itself, with your recommendation, so the user approves them before the work starts.
