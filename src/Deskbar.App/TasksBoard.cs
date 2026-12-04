@@ -51,7 +51,8 @@ namespace Deskbar.App;
 //   SetStatus     Backlog, In progress, Waiting on you or Done by hand. Closed is refused there (Close is the way).
 //   Rename, MoveTo, Delete, AddNote, Comment (as Petre, no session; shown as "you").
 //   StartClaude   "Start Claude on this", from the line's menu and the thread's button: through `startClaude`, the App's
-//                 ClaudeTaskActions.Offer (asks first on a task with a running session, then the folder and the start).
+//                 ClaudeTaskActions.Offer (asks first on a task with a running session, then the folder and the start,
+//                 a background one with no terminal since task 4bbdcaf7).
 //   OpenSession   the thread's Open on one of its sessions: through `openSession` (ClaudeTaskActions.OpenSession), what
 //                 going to that session does. Task 9 of docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md.
 //

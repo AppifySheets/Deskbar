@@ -652,8 +652,8 @@ public sealed partial class ClaudeSessions : IDisposable
     // session. A click on that button at 06:01:17 found no running session to ask about (Offer's HasRunningSession reads the
     // list) and launched a second session, with a terminal. So a start of a task whose start is still going (from here
     // until Launched has found the session or given up) launches nothing: its caller gets the first start's result, the
-    // same session. A clicked start's caller then attaches its terminal to that session (ClaudeTaskActions.Start), which is
-    // what the click wanted. `Starting` tells the windows, so the button is not offered meanwhile (TaskRowView.Starting).
+    // same session. A clicked start attaches no terminal to it any more (task 4bbdcaf7, ClaudeTaskActions.Offer): the
+    // session stays in the background, as the first start's did. `Starting` tells the windows, so the button is not offered meanwhile (TaskRowView.Starting).
     // Never faults: an error is a failed Result, as Launch's callers already took a faulted start.
     Task<Result<string>> Launch(TaskItem task, string folder, Maybe<string> model, WakeReason reason)
     {

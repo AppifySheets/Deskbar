@@ -1003,7 +1003,7 @@ the front instead. "Open Claude", right after Edit on a Claude task's menu, does
 click, which would open the task in the tasks panel, and so does the Open Claude button on a Claude
 task's line in the tasks panel. "Start Claude on this", in the same place on the menu of a task no session
 has worked on and as a button in an open task's thread, starts a background session with the task as its
-first message, in the task's folder or one you pick, and opens a window on it. A menu has one of the two,
+first message, in the task's folder or one you pick. It opens no terminal; "Open Claude" does that when you want one. A menu has one of the two,
 never both: a task Claude already has gets "Open Claude", unless its session can no longer be opened (its
 worktree folder is gone, or its transcript), and then it gets "Start Claude on this". An open thread follows
 the same rule in its row of buttons: "Open Claude" while the task has a session to go to, which resumes an

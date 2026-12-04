@@ -600,8 +600,8 @@ public class ClaudeTaskActionsTests
     }
 
     // Spec: "On a task with a running session it asks first, since a second session on one task is rarely meant." No
-    // starts nothing; yes starts in the task's one folder (its latest session's repo) and opens the window on the new
-    // session once Claude has started it.
+    // starts nothing; yes starts in the task's one folder (its latest session's repo), in the background: no terminal
+    // is opened on the new session (task 4bbdcaf7, "just start it").
     [Fact]
     public void Starting_on_a_task_with_a_live_session_asks_first() => StaThread.Run(() =>
     {
@@ -619,7 +619,8 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
-        Assert.Equal(ClaudeStart.AttachWindow("6785e6b5", Folder, ClaudeStart.AttachTitle("Fix the bar", task.Id)), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        Assert.Empty(rig.Launches);
+        Assert.Empty(rig.Consoles);
     });
 
     // Spec, "Choosing the folder": a task with no sessions offers the repos its workspace knows (its tasks' sessions'
@@ -1019,11 +1020,31 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Told);
         Assert.Empty(rig.Asked);
 
-        // The menu's Start Claude on this, by contrast, still opens the session's terminal and no task window.
+    });
+
+    // Task 4bbdcaf7 (Petre: "starting a task by pressing the play shouldn't open the terminal, just start it"): the
+    // menus' "Start Claude on this", the line's Start Claude button and the play buttons on a task's thread and page all
+    // start through Offer. The session starts in the background: no terminal, no console, nothing brought forward, the
+    // desktop left where it was, and no task window either, since the task is already in front of him.
+    [Fact]
+    public void A_clicked_start_runs_in_the_background_with_no_terminal_and_no_task_window() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        var before = rig.Harness.Desktops.CurrentId;
+
         Assert.Null(rig.Actions.Offer(task.Id));
         rig.Settle();
-        Assert.Single(rig.Launches);
-        Assert.Single(rig.TaskWindows);
+
+        Assert.Equal([("Fix the bar", Folder)], rig.Starts);
+        Assert.Empty(rig.Launches);
+        Assert.Empty(rig.Consoles);
+        Assert.Empty(rig.BroughtForward);
+        Assert.Empty(rig.TaskWindows);
+        Assert.Equal(before, rig.Harness.Desktops.CurrentId);
+        Assert.Empty(rig.Told);
+        Assert.Empty(rig.Asked);
     });
 
     // A background start that fails is told as a clicked start's failure is (task 7b17a573): Petre asked for it, and
