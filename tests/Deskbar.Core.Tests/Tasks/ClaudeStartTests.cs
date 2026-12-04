@@ -112,6 +112,22 @@ public class ClaudeStartTests
             ClaudeStart.FirstMessage(task));
     }
 
+    // Deskbar task b3da6664: a new session on a task that has had one (started by a comment once none could be resumed,
+    // or by the Start button) is told to read the thread first, since `task join` answers without the comments' text.
+    [Fact]
+    public void A_task_that_had_a_session_tells_the_new_one_to_read_its_thread_first()
+    {
+        var gone = new TaskSession("old-session", @"E:\repos\TaskSpaces", t0, t0.AddHours(1));
+
+        var message = ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None, "", gone));
+
+        Assert.Equal(
+            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}). Earlier sessions worked on it: "
+            + $"read its thread first (deskbar task show {taskId}), then carry on, starting with any comment of the user's that has no answer yet.",
+            message);
+        Assert.DoesNotContain("task show", ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None)));
+    }
+
     [Fact]
     public void The_first_message_leaves_out_an_empty_status_line()
     {

@@ -121,6 +121,28 @@ public sealed class CommentWakeTests
         Assert.IsType<WakePlan.Nothing>(CommentWake.Plan(Task(TaskStatus.Backlog), [], Everyone, NeverLapsed));
     }
 
+    // Deskbar task b3da6664 ("commenting should wake it up"): the user's own comment (startsNew) on an open task whose
+    // sessions can none of them be resumed starts a new session, Done included, since a resumable one would be resumed.
+    [Theory]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.WaitingOnYou)]
+    [InlineData(TaskStatus.Done)]
+    public void The_users_comment_on_a_task_with_no_session_left_to_resume_starts_a_new_one(TaskStatus status) =>
+        Assert.IsType<WakePlan.StartNew>(CommentWake.Plan(Task(status, Session("aaaaaaaa-1", 0, live: false)), [], _ => false, NeverLapsed, startsNew: true));
+
+    // Not without the caller's leave (Deskbar's messages and the manager's), not on a plain note that never had a
+    // session, not on a closed task, and never in place of a session that can still be resumed.
+    [Fact]
+    public void A_new_session_is_started_only_for_an_open_task_whose_sessions_are_all_gone()
+    {
+        var gone = Session("aaaaaaaa-1", 0, live: false);
+
+        Assert.IsType<WakePlan.Nothing>(CommentWake.Plan(Task(TaskStatus.InProgress, gone), [], _ => false, NeverLapsed));
+        Assert.IsType<WakePlan.Nothing>(CommentWake.Plan(Task(TaskStatus.Backlog), [], Everyone, NeverLapsed, startsNew: true));
+        Assert.IsType<WakePlan.Nothing>(CommentWake.Plan(Task(TaskStatus.Closed, gone), [], _ => false, NeverLapsed, startsNew: true));
+        Assert.Equal(new WakePlan.Resume(gone), CommentWake.Plan(Task(TaskStatus.InProgress, gone), [], Everyone, NeverLapsed, startsNew: true));
+    }
+
     // One comment, one session: the live one first, then the newest, as a double-click goes to (TaskViews.SessionToGoTo),
     // among those with a transcript.
     [Fact]

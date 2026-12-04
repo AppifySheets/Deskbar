@@ -231,6 +231,20 @@ public sealed class ClaudeTaskActions : IDisposable
             });
 
     /// <summary>
+    /// A new session for the user's comment on a task none of whose sessions can be resumed any more (CommentWake's
+    /// StartNew, Deskbar task b3da6664: "commenting should wake it up"). It starts in the task's likeliest folder, the repo
+    /// of its latest session (ClaudeStart.Folders), quietly, since the comment box is no click on a terminal: no window
+    /// opens, and a start that fails says so in the thread. Uncapped (`clicked`), as his comment's resume is: his comment
+    /// is his act. Its first message tells it to read the thread first (ClaudeStart.CarryOn), where the comment is.
+    /// </summary>
+    // The likeliest folder rather than a refusal over several: a task that has had a session has exactly one (its latest
+    // session's repo), and a pick list cannot be shown from a comment box anyway.
+    public Result StartForComment(TaskItem task) =>
+        Folders(task) is [var folder, ..]
+            ? Start(task, folder, quiet: true, clicked: true)
+            : Result.Failure("No folder is known to start a Claude session in. Start Claude on the task from its menu to pick one.");
+
+    /// <summary>
     /// Hold, and `task hold &lt;id&gt;`: the task's session is stopped and held until Petre starts it again
     /// (ClaudeSessions.Hold has how). A refusal answers at once; the stop itself lands a few seconds on, and a failure of it
     /// is said in the task's thread, as the Stop button's is.

@@ -24,6 +24,14 @@ public abstract record WakePlan
     /// already in the thread, so it needs carrying nowhere.
     /// </summary>
     public sealed record FreshRun : WakePlan;
+
+    /// <summary>
+    /// The user's own comment on a task none of whose sessions can be resumed any more (their transcript is gone, or the
+    /// folder they ran in, Deskbar task b3da6664): a new session starts on the task, in its folder, and reads the thread,
+    /// comment included (ClaudeStart's join line tells a task that had sessions to read it first). Before this the comment
+    /// only got "No session of this task can be resumed" in the thread and nothing woke.
+    /// </summary>
+    public sealed record StartNew : WakePlan;
 }
 
 // A COMMENT WAKES ITS SESSION. Design: docs/superpowers/specs/2026-11-24-task-images-design.md, "PR 2: a comment wakes its
@@ -84,12 +92,23 @@ public abstract record WakePlan
 // says Compact) takes the lapsed waiter's road instead, a stop and a resume with the comment, and the resume compacts it
 // first. A terminal or VS Code session is left on the inbox road: stopping it would close Petre's window. Asked last, so
 // it never overrides `toInbox` (the cap and the usage limit), and only for the session the comment goes to anyway.
+//
+// A COMMENT ON A TASK WHOSE SESSIONS ARE ALL GONE STARTS A NEW ONE (Deskbar task b3da6664; Petre, on a task page whose
+// only session had expired and whose thread said "No session of this task can be resumed, so the comment was not sent to
+// Claude" under his "close this task if it's irrelevant": "commenting should wake it up"). Asked only when the caller says
+// the message may start a session (`startsNew`: CommentWaker passes it for the user's own comment alone, never for
+// Deskbar's messages or the manager's), on an open task that has had a session (a plain note is not asking Claude), none
+// of which is left to resume. The new session reads the thread first, so the comment needs carrying nowhere, as with
+// FreshRun. A recurring task between runs keeps FreshRun, asked before this.
 public static class CommentWake
 {
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
-        Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null) =>
+        Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
+            // No session left to resume, and the user's own comment (see the header, task b3da6664): a new session.
+            : startsNew && task.IsOpen && task.Sessions.Count > 0 && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
+                ? new WakePlan.StartNew()
             : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst, task.Comments);
 
     /// <summary>

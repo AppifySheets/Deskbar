@@ -55,7 +55,8 @@ public static class ClaudeStart
     {
         var join = task.Repeat
             .Map(repeat => ScheduledRun(task.Id, repeat))
-            .GetValueOrDefault($"Join this task (deskbar task join {task.Id}{ShimWhere}) and start on it." + (shorten ? TitleAsk(task) : ""));
+            .GetValueOrDefault((task.Sessions.Count > 0 ? CarryOn(task.Id) : $"Join this task (deskbar task join {task.Id}{ShimWhere}) and start on it.")
+                + (shorten ? TitleAsk(task) : ""));
         var head = string.Join("\n", new[] { $"Deskbar task {task.Id}: {task.Title}", task.StatusLine }
             .Where(line => !string.IsNullOrWhiteSpace(line)));
         // The room in front of the last line is the limit less that line and the newline that joins them.
@@ -65,6 +66,16 @@ public static class ClaudeStart
         var cut = room > 0 && room < head.Length && char.IsHighSurrogate(head[room - 1]) ? room - 1 : room;
         return (head.Length > room ? head[..cut] : head) + "\n" + join;
     }
+
+    // A NEW SESSION ON A TASK THAT HAS HAD ONE READS THE THREAD FIRST (Deskbar task b3da6664). Its earlier sessions can
+    // no longer be resumed (or Petre started another by hand), and what they did and what he said since is in the
+    // thread. `task join` answers with the thread's ids alone (RemoteControl.Tasks.cs, withText: false), so without this
+    // line a new session never saw his comments. It matters most for the session a comment starts (CommentWake's
+    // StartNew: "commenting should wake it up"), whose whole reason to exist is the comment at the end of the thread,
+    // but the thread's Start button gets it too, since a new session that ignores the thread redoes or contradicts it.
+    static string CarryOn(Guid id) =>
+        $"Join this task (deskbar task join {id}{ShimWhere}). Earlier sessions worked on it: read its thread first "
+        + $"(deskbar task show {id}), then carry on, starting with any comment of the user's that has no answer yet.";
 
     // A TITLE LONGER THAN THIS IS ASKED TO BE SHORTENED (task e487e2e6; the user picked "short titles at the source" for a page head that a dictated title made nine lines tall). He starts a session
     // by typing his whole request, often two or three dictated sentences, as the task's title, and it would stay the title
