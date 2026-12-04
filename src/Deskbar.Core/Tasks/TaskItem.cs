@@ -479,8 +479,10 @@ public sealed record TaskItem(
     /// the deploy, not the deploy. So it is kept apart from <see cref="PullRequests"/>: the minute poll (RepoWatch) asks
     /// GitHub about it and tells the session once when it is merged or closed, even when it was merged already by the time
     /// it was registered, but never asks the session to rebase it, never follows its merge commit's runs, never counts it
-    /// for the merged ring or a deploy report (RunningChanges, DeployNotices), and its merge does not settle the question
-    /// that links it, since that question usually goes on to ask for the redeploy (AskedPullRequests.Watched). Added by
+    /// for the merged ring (RunningChanges), and its merge does not settle the question that links it, since that
+    /// question usually goes on to ask for the redeploy (AskedPullRequests.Watched). It DOES count as the task's change
+    /// for the deploy checks (task a193f19f, DeployNotices.Recorded): DeployWaits and the deploy notices wake the session
+    /// once it has ended and is not reported deployed, as for a merged pull request of its own. Added by
     /// `task pr &lt;url&gt; --deploy`, through TaskBoard.AddDeployPullRequest; stored as an optional `deployPullRequests`
     /// list of URLs.
     /// </summary>
