@@ -109,7 +109,9 @@ public sealed partial class RemoteControl
         var (args, session) = SplitSession(words);
         // The manager session (docs/superpowers/specs/2026-11-25-manager-session-design.md) is the session started in its
         // own folder, told by `--from`. An empty manager folder (no manager in this copy) matches nothing. It coordinates
-        // and never finishes a task: close, delete and the done/closed statuses are refused before anything is looked up.
+        // and never finishes a task: delete, close past its guards and the done/closed statuses are refused before anything
+        // is looked up. A plain `close <id>` of a task that is already Done is the one close it may make (task a2e7022d,
+        // ManagerSession.CloseNotDoneRefusal); that needs the task, so it is checked in its own arm below.
         var byManager = ManagerSession.IsManager(Folder(from), taskSessions?.ManagerFolder ?? "", LongPath);
         if (byManager && FinishesATask(args)) return ControlReply.Fail(ManagerSession.Refusal);
         // Nor does it touch a comment's text or fold one away (final review, item 1): comment-edit would rewrite the
@@ -169,6 +171,9 @@ public sealed partial class RemoteControl
             // names the flag; `--stop-claude` is the menus' "Stop Claude and close", through the app (ClaudeTaskActions).
             // A task that is not finished (task 579f2e4c: it still asks something or has a live session, and its work is not
             // merged) refuses too, and its refusal names `--anyway`, the ticks' "Close anyway".
+            // The manager's close (task a2e7022d): only a Done task that does not repeat (ManagerSession.MayClose), with the
+            // board's own refusals as they come, never the hints at --anyway and --stop-claude, which it may not run.
+            ["close", var id] when byManager => TaskChange(service, id, t => ManagerSession.MayClose(t).Bind(() => service.Close(t.Id))),
             ["close", var id] => TaskChange(service, id, t => service.Close(t.Id)
                 .MapError(e => e == TaskViews.ClaudeStillWorkingRefusal ? $"{e} (task close {id} --stop-claude)"
                     : e == TaskViews.UnfinishedRefusal ? $"{e} (task close {id} --anyway)"
@@ -434,9 +439,12 @@ public sealed partial class RemoteControl
 
     // The forms that finish a task, which the manager may not run. `status ... closed` is refused by ParseStatus for
     // everyone; for the manager it gets the manager's refusal too, so the answer is the same however it is spelled.
+    // The plain `close <id>` is not here (task a2e7022d): the manager may close a task that is already Done, which only
+    // the task can tell, so its arm in Task checks that (ManagerSession.MayClose). Past the guards (--anyway,
+    // --stop-claude) a close ends work that is not done, and stays refused.
     static bool FinishesATask(string[] args) => args switch
     {
-        ["close", _] or ["close", _, "--stop-claude"] or ["close", _, "--anyway"] or ["delete", _] => true,
+        ["close", _, "--stop-claude"] or ["close", _, "--anyway"] or ["delete", _] => true,
         ["status", _, var status] => status.Trim().ToLowerInvariant() is "done" or "closed",
         // `repeat <id> off` ends a task that is between runs, or waiting on one of the repeat's own questions, as Done
         // (TaskService.ClearRepeat), so it finishes one. The

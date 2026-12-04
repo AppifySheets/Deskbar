@@ -695,8 +695,9 @@ for a spreadsheet (without `--csv` the same rows come as JSON).
 The Manager button on the bar opens one background Claude session a day, on the Fable model, that looks after the
 whole board. It reads `deskbar.cmd task overview`, which prints one line per open task, and acts only through
 `deskbar.cmd task` commands: it can comment on a task, which wakes an idle session, and it can pass your words to a
-task that is waiting on you. It cannot close, delete or finish a task, and only what you say after "The user says:"
-counts as you. The next day a click ends yesterday's and starts a new one.
+task that is waiting on you. When you tell it to, it closes tasks that are already done, but never a recurring one.
+It cannot delete or finish a task, or close one that is not done, and only what you say after "The user
+says:" counts as you. The next day a click ends yesterday's and starts a new one.
 
 The manager opens in a panel of its own, docked just inside the tasks panel (just inside the bar while the tasks panel
 is closed), so your tasks stay where they were. It shows what the manager said and did as a chat, drawn like a task's

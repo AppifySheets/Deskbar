@@ -420,17 +420,81 @@ public class RemoteControlTaskTests
         Assert.Equal("you", Json(Run(manager, "task", "show", id)).GetProperty("thread")[0].GetProperty("by").GetString());
     }
 
-    [Theory]
-    [InlineData("close")]
-    [InlineData("delete")]
-    public void Manager_may_not_close_or_delete(string verb)
+    [Fact]
+    public void Manager_may_not_delete()
     {
         var manager = Started();
         var id = Prefix(Added(manager));
         var before = tasks.Board;
 
-        AssertRefusedAndUnchanged(RunAsManager(manager, "task", verb, id), before);
-        Assert.Equal(ManagerSession.Refusal, RunAsManager(manager, "task", verb, id).Output.Trim());
+        AssertRefusedAndUnchanged(RunAsManager(manager, "task", "delete", id), before);
+        Assert.Equal(ManagerSession.Refusal, RunAsManager(manager, "task", "delete", id).Output.Trim());
+    }
+
+    // Task a2e7022d: the user told the manager "close all tasks that are done", was refused, and answered "allow it". A
+    // plain close of a task that is already Done is the one close the manager may make.
+    [Fact]
+    public void Manager_may_close_a_Done_task()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Assert.True(tasks.SetStatus(Only.Id, TaskStatus.Done).IsSuccess);
+
+        var reply = RunAsManager(manager, "task", "close", id);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal(TaskStatus.Closed, Only.Status);
+    }
+
+    // Anything short of Done is still work, and closing it stays the user's call; the refusal says why, not the general one.
+    [Theory]
+    [InlineData(TaskStatus.Backlog)]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.WaitingOnYou)]
+    public void Manager_may_not_close_a_task_that_is_not_Done(TaskStatus status)
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        if (status != TaskStatus.Backlog) Assert.True(tasks.SetStatus(Only.Id, status).IsSuccess);
+        var before = tasks.Board;
+
+        var reply = RunAsManager(manager, "task", "close", id);
+
+        AssertRefusedAndUnchanged(reply, before);
+        Assert.Equal(ManagerSession.CloseNotDoneRefusal, reply.Output.Trim());
+    }
+
+    // A recurring task sits Done between runs; closing it would stop its runs, the end `repeat off` makes, which the
+    // manager may not make either.
+    [Fact]
+    public void Manager_may_not_close_a_recurring_task_between_runs()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Repeated(manager, "task", "repeat", id, "daily", "09:00", "--folder", RepoDir);
+        Assert.True(tasks.SetStatus(Only.Id, TaskStatus.Done).IsSuccess);
+        Assert.True(Only.IsBetweenRuns);
+        var before = tasks.Board;
+
+        var reply = RunAsManager(manager, "task", "close", id);
+
+        AssertRefusedAndUnchanged(reply, before);
+        Assert.Equal(ManagerSession.CloseRecurringRefusal, reply.Output.Trim());
+    }
+
+    // Past the guards stays refused even for a Done task: --anyway is for unfinished work, so it is never the manager's.
+    [Fact]
+    public void Manager_may_not_close_anyway_even_a_Done_task()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Assert.True(tasks.SetStatus(Only.Id, TaskStatus.Done).IsSuccess);
+        var before = tasks.Board;
+
+        var reply = RunAsManager(manager, "task", "close", id, "--anyway");
+
+        AssertRefusedAndUnchanged(reply, before);
+        Assert.Equal(ManagerSession.Refusal, reply.Output.Trim());
     }
 
     [Fact]
@@ -509,8 +573,9 @@ public class RemoteControlTaskTests
 
         var reply = RunAsManager(manager, "task", "close", id, "--from", @"C:\repos\other");
 
+        // The task is not Done, so the manager's close is refused where anyone else's would close it (task a2e7022d).
         AssertRefusedAndUnchanged(reply, before);
-        Assert.Equal(ManagerSession.Refusal, reply.Output.Trim());
+        Assert.Equal(ManagerSession.CloseNotDoneRefusal, reply.Output.Trim());
     }
 
     // The other way round: the user typing the manager's folder does not become the manager, and the typed pair is gone
@@ -548,8 +613,9 @@ public class RemoteControlTaskTests
 
         var reply = RunFrom(manager, ManagerDir, Path.Combine(ManagerDir, ".claude"), "task", "close", id);
 
+        // Refused as the manager's close of a task that is not Done (task a2e7022d); from anywhere else it would close.
         AssertRefusedAndUnchanged(reply, before);
-        Assert.Equal(ManagerSession.Refusal, reply.Output.Trim());
+        Assert.Equal(ManagerSession.CloseNotDoneRefusal, reply.Output.Trim());
     }
 
     [Fact]
