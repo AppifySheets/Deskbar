@@ -234,7 +234,7 @@ While it is on, a comment you post on a Claude task reaches that task's session 
 - Running and idle: within a few seconds it takes a turn with your comment, pictures included, as its message.
 - Running and busy: your comment arrives at its next step, as soon as whatever it is running finishes, the way a message typed in its terminal does. That holds for every comment you post during a turn, not only the first.
 - Not running (its window closed, the machine restarted, or Deskbar stopped it because its task was done): Deskbar resumes it in the background with your comment. Double-click the task to open it.
-- A task whose sessions can no longer be resumed gets a line from Deskbar in its thread saying the comment was not sent.
+- None left to resume (their conversation has expired, or the folder they ran in is gone): Deskbar starts a new session on the task in the background, in the repo its last session worked in, and says so in the thread. The new session reads the thread first, so it finds your comment and what the earlier sessions did. A session started any other way on a task that has had one, the Start button included, also reads the thread first.
 
 A comment on a done task wakes its session too; if the comment is more work, the session puts the task back in progress, and if it only asks about the finished work, the task stays done. Only your own comments wake a session: a session's comments, Deskbar's own lines, an edit, and a `task comment <id>` run from inside a Claude session do not.
 
