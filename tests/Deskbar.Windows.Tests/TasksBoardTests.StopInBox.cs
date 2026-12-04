@@ -49,5 +49,7 @@ public partial class TasksBoardTests
 
         Assert.False(HasButtonNamed(DockedBoxFrame(t), TasksWindow.StopClaudeText));
         Assert.True(HasButtonNamed(DockedBoxFrame(t), "Post comment"));
+        // The tick stays under the box all the same (task b237f02f): ticked, an idle session is restarted with the comment.
+        Assert.True(HasButtonNamed(DockedBoxFrame(t), TasksWindow.StopAndSendText));
     });
 }

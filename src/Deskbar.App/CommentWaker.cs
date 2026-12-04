@@ -793,15 +793,26 @@ sealed class CommentWaker : IDisposable
             // file is never a waiter's). Stopped, the words the turn never read go first and the comment after them. A
             // stop refused (Deskbar resumed the session moments ago, or `claude stop` failed) leaves the turn running, and
             // the comment then takes the road it would have taken unticked, its next tool call, planned afresh.
+            // AN IDLE SESSION (task b237f02f) takes this road too, but its waiter is ALIVE and polling, so it is retired
+            // BEFORE the stop, as the unticked StopThenResume below does (task 9368d342; review of the branch, finding 2).
+            // Retired after, it could claim something put in the inbox moments earlier (a watch nudge, the manager's
+            // relay) while `claude stop` runs, and hand it to the process being killed, where nothing gets it back:
+            // awaitingPickup holds only the user's own comments. A stop refused then finds the session lapsed, and the
+            // unticked road below restarts it or strands the comment for a retry, either of which keeps every word.
             case WakePlan.StopThenResume(var session, var shortId) when stopsTurn:
             {
+                // An idle session is restarted rather than stopped (task b237f02f, StopAndSend): the same road, other words.
+                var restarted = Restarted(session.Id, listed);
+                if (restarted) inbox.Retire(session.Id);
                 Result stoppedTurn;
                 try { stoppedTurn = await stopForComment(taskId, session, shortId); }
                 catch (Exception e) { stoppedTurn = Result.Failure(e.Message); }
                 if (stoppedTurn.IsFailure)
                 {
                     trace?.Invoke($"comment waker: stop of {shortId} for a comment on {taskId} failed: {stoppedTurn.Error}");
-                    tasks.Note(taskId, $"Claude's turn could not be stopped ({stoppedTurn.Error}), so your comment reaches it at its next step.");
+                    tasks.Note(taskId, restarted
+                        ? $"The idle session could not be restarted ({stoppedTurn.Error}), so your comment goes to it the usual way."
+                        : $"Claude's turn could not be stopped ({stoppedTurn.Error}), so your comment reaches it at its next step.");
                     return await DeliverOnce(delivery with { StopsTurn = false }, listed);
                 }
                 inbox.Retire(session.Id);
@@ -809,14 +820,21 @@ sealed class CommentWaker : IDisposable
                 // prompt, or the skill does not run (review, finding 1): it goes alone, and what the turn had not read
                 // stays where it is, for the resumed turn's mail hook or its Stop to hand over.
                 var unread = typed.HasValue ? Maybe<string>.None : UnreadAfterStop(session.Id);
-                var words = typed.HasValue ? message : WithUnread(unread, message);
+                var words = typed.HasValue ? message : WithUnread(unread, message, restarted);
                 // Said once the resume has answered (review, finding 3), so the thread never claims a read that did not
                 // happen. Refused, the words wait in the inbox (Resumed, Strand), and a click that resumes the session
                 // has them delivered (Retry), so the line says that.
                 var resumed = await Resumed(taskId, session, words, delivery, typed.HasValue);
                 tasks.Note(taskId, resumed.IsSuccess
-                    ? unread.HasValue ? StoppedWithUnreadLine : StoppedLine
-                    : $"Claude's turn was stopped, but the session could not be resumed with your comment ({resumed.Error}). "
+                    ? (restarted, unread.HasValue) switch
+                    {
+                        (true, true) => RestartedWithUnreadLine,
+                        (true, false) => RestartedLine,
+                        (false, true) => StoppedWithUnreadLine,
+                        (false, false) => StoppedLine,
+                    }
+                    : (restarted ? "The idle session was stopped" : "Claude's turn was stopped")
+                      + $", but the session could not be resumed with your comment ({resumed.Error}). "
                       + "It waits for the session: double-click the task to resume it.");
                 break;
             }
@@ -873,27 +891,44 @@ sealed class CommentWaker : IDisposable
     // comment posted with "Stop Claude's turn and send now" ticked takes the lapsed waiter's road, a stop and a resume with
     // the comment (CommentWake's StopThenResume), when the road would otherwise be the inbox of a session that is:
     //   * listed in the background with a process: `claude stop` reaches only those. A VS Code or terminal session cannot
-    //     be stopped from outside, and the box never offers the tick for one (TasksWindow, the Stop button's own rule);
-    //   * in a turn, by the cap's rule (InTurn) or the mid-turn clock (MidTurnSince). An idle session's waiter hands the
-    //     comment over within a second anyway, and a stop would only end its background jobs for nothing.
+    //     be stopped from outside; the box shows the tick there too (task b237f02f), and a busy one says so (NotStoppable);
+    //   * idle or in a turn, either (task b237f02f, below).
     // Every other road is left as it is: a session that does not run is resumed with the comment already, and a plan of
     // Nothing, FreshRun or StartNew has no turn to stop.
     // The resume carries everything the stopped turn had not read yet (WithUnread), so "my last messages" are read too.
     //
-    // "In a turn" is the cap's rule alone (InTurn: the hooks over the list), not MidTurnSince, whose minute after a waiter
-    // took something would stop a session whose turn had not begun (review, finding 5). A session blocked on a permission
-    // question or a dialog is stopped too: the user ticked the box to override what it is doing, which in a terminal Esc
-    // does by dismissing that question (review, finding 6). Words a waiter already handed over but no turn has taken yet
-    // ride with the resume (UnreadAfterStop), since the stop drops what Claude Code held for the session.
+    // AN IDLE SESSION IS RESTARTED TOO (task b237f02f). The tick first stopped only a session in a turn, on the reasoning
+    // that an idle one's waiter hands the comment over within a second. On 2026-12-04 one did not: session 85833709 sat
+    // idle with a live waiter, the waiter took the user's "so?" and no turn came, and only a minute later did NotPickedUp
+    // restart the session. The user then asked for the tick to stay under the box all the time, so ticked on an idle
+    // background session it now means "restart it with my comment now": the same stop and resume, worded as a restart in
+    // the thread and the prompt (Restarted, below), since there was no turn to cut off. A busy session is told its turn
+    // was stopped (SessionBriefing.StoppedForComment), an idle one that it was restarted (RestartedForComment).
+    //
+    // A session blocked on a permission question or a dialog is stopped too: the user ticked the box to override what it
+    // is doing, which in a terminal Esc does by dismissing that question (review, finding 6). Words a waiter already handed
+    // over but no turn has taken yet ride with the resume (UnreadAfterStop), since the stop drops what Claude Code held for
+    // the session; on the idle road that is exactly the comment its waiter took and never acted on.
     WakePlan StopAndSend(Delivery delivery, TaskItem task, IReadOnlyCollection<ClaudeAgent> listed, WakePlan plan) =>
         delivery.StopsTurn
         && plan is WakePlan.Inbox(var sessionId)
         && listed.TryFirst(agent => agent.SessionId == sessionId) is { HasValue: true } row
         && row.Value is { Background: true, HasProcess: true, ShortId: { HasValue: true } shortId }
-        && (InTurn(row.Value) || row.Value.WaitsOnPrompt)
         && task.Sessions.TryFirst(session => session.Id == sessionId) is { HasValue: true } session
-            ? Traced(new WakePlan.StopThenResume(session.Value, shortId.Value), $"comment waker: a comment on {task.Id} stops the turn of {sessionId} and goes at once")
+            ? Traced(new WakePlan.StopThenResume(session.Value, shortId.Value), Working(row.Value)
+                ? $"comment waker: a comment on {task.Id} stops the turn of {sessionId} and goes at once"
+                : $"comment waker: a comment on {task.Id} restarts the idle session {sessionId} and goes at once")
             : plan;
+
+    // In a turn for STOP AND SEND's words: the cap's rule (InTurn: the hooks over the list), not MidTurnSince, whose minute
+    // after a waiter took something would call a session working whose turn had not begun (review, finding 5); or waiting
+    // on a permission question, which the stop dismisses as Esc would.
+    bool Working(ClaudeAgent agent) => InTurn(agent) || agent.WaitsOnPrompt;
+
+    // Whether the stop and send to this session restarts an idle one rather than stopping a turn (task b237f02f): asked
+    // of the same list StopAndSend read, so the thread's words match the road the trace named.
+    bool Restarted(string sessionId, IReadOnlyCollection<ClaudeAgent> listed) =>
+        !listed.Any(agent => agent.SessionId == sessionId && Working(agent));
 
     WakePlan Traced(WakePlan plan, string line)
     {
@@ -918,8 +953,10 @@ sealed class CommentWaker : IDisposable
     // The message the stopped session is resumed with: the unread words, then the comment, then the line saying the turn
     // was stopped (SessionBriefing.StoppedForComment, last so the prompt still opens with a comment's words). Should the
     // resume be refused, all of it goes into the inbox together (Resumed, Strand), so none of it is lost.
-    static string WithUnread(Maybe<string> unread, string message) =>
-        unread.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + message.TrimEnd() + "\n\n" + SessionBriefing.StoppedForComment;
+    // `restarted`: the session was idle, so its last line says it was restarted, not that a turn was cut off (task b237f02f).
+    static string WithUnread(Maybe<string> unread, string message, bool restarted = false) =>
+        unread.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + message.TrimEnd() + "\n\n"
+        + (restarted ? SessionBriefing.RestartedForComment : SessionBriefing.StoppedForComment);
 
     // A ticked comment whose turn cannot be stopped from here says why, once, when the reason is one the user can act on:
     // a session in a VS Code or terminal window, working (the box shows the tick for a background session of the task,
@@ -937,6 +974,10 @@ sealed class CommentWaker : IDisposable
     // The thread's lines for a stop and send (WithUnread).
     internal const string StoppedLine = "Stopped Claude's turn for your comment. The session reads it now.";
     internal const string StoppedWithUnreadLine = "Stopped Claude's turn for your comment. The session reads it now, with the earlier messages it had not read yet.";
+
+    // The same for an idle session the tick restarted (task b237f02f): there was no turn to stop.
+    internal const string RestartedLine = "Restarted the idle session for your comment. It reads it now.";
+    internal const string RestartedWithUnreadLine = "Restarted the idle session for your comment. It reads it now, with the earlier messages it had not read yet.";
 
     // The thread's line when a comment starts a new session (WakePlan.StartNew, task b3da6664), in place of the old "No
     // session of this task can be resumed, so the comment was not sent to Claude".

@@ -2540,8 +2540,9 @@ public partial class TasksWindow : Window
         // The comments as a chat (task 39bc9c4d, ChatThread): bubbles on two sides, Deskbar's lines as events, a day line
         // above each day's first comment. It replaced the hairline between comments (task aa42794f).
         ChatStreamFor(row, shown, earlier > 0 && !open).ToList().ForEach(comment => panel.Children.Add(comment));
-        // The task's Stop goes inside the box, beside send (task e58a63c4), while there is a turn to stop.
-        var box = CommentBox(row.Id, StopsClaude(row) ? StopInBox(row.Id) : null);
+        // The task's Stop goes inside the box, beside send (task e58a63c4), while there is a turn to stop. The tick under the
+        // box stays whether a turn runs or not (task b237f02f, TicksStopAndSend).
+        var box = CommentBox(row.Id, StopsClaude(row) ? StopInBox(row.Id) : null, TicksStopAndSend(row));
         // On a task's page the box is kept aside for DrawInboxPage to dock (TasksWindow.DockedBox.cs); elsewhere it stays in the thread.
         var docked = KeepBoxForDock(box, row.Id);
         authors[row.Id] = shown.Select(c => c.Author).ToArray();
@@ -3147,8 +3148,9 @@ public partial class TasksWindow : Window
     internal const string CommentPlaceholder = "Add a comment…";
 
     // `stop`: the task's Stop (StopInBox), put in the box just left of send while Claude works on the task in the background;
-    // none otherwise, and never in the manager's box.
-    UIElement CommentBox(Guid id, Button? stop = null)
+    // none otherwise, and never in the manager's box. `tick`: whether "Stop Claude's turn and send now" sits under the box
+    // (TicksStopAndSend); never in the manager's box either.
+    UIElement CommentBox(Guid id, Button? stop = null, bool tick = false)
     {
         var box = new TextBox
         {
@@ -3254,38 +3256,64 @@ public partial class TasksWindow : Window
                 },
                 // The pictures waiting to go with the comment, each with its x (TasksWindow.Images.cs).
                 PendingRow(id),
-                // "Stop Claude's turn and send now" (task 060f6502), while there is a turn to stop (StopTickRow).
-                StopTickRow(id, stop is not null && !toManager),
+                // "Stop Claude's turn and send now" (task 060f6502), on every task Claude works on (StopTickRow).
+                StopTickRow(id, tick && !toManager, stop is not null),
             },
         };
     }
 
     // STOP CLAUDE'S TURN AND SEND NOW (task 060f6502; the user: "my messages should have a way to override what claude is
     // doing. a checkbox next to it that will do what escape would in the terminal, stop current work and have my last
-    // messages considered"). A tick box under the comment box, shown only while the box carries Stop (a background session
-    // of the task in a turn, the Stop button's own rule), since only such a turn can be stopped from here. Ticked, the next
-    // post ends that turn as Esc does and the session reads the comment at once, with anything it had not read yet
+    // messages considered"). A tick box under the comment box. Ticked, the next post ends the turn of the task's background
+    // session as Esc does and the session reads the comment at once, with anything it had not read yet
     // (TasksWindowActions.CommentStoppingTurn, CommentWaker's STOP AND SEND); unticked, the comment reaches it at its next
-    // tool call, as before. It unticks after each post, so one stop is one decision, and it is forgotten once the turn
-    // is over, so a later turn never starts with it already ticked. Drawn as the toolbar's boxes are (CheckContent), not
-    // a WPF CheckBox, which a light Windows theme would draw light on this dark page. Not bound to Esc in the box: Esc
-    // already leaves a task's page and closes the box's lists there (Escape).
+    // tool call, as before. It unticks after each post, so one stop is one decision. Drawn as the toolbar's boxes are
+    // (CheckContent), not a WPF CheckBox, which a light Windows theme would draw light on this dark page. Not bound to Esc
+    // in the box: Esc already leaves a task's page and closes the box's lists there (Escape).
+    //
+    // ALWAYS THERE, NOT ONLY WHILE A TURN RUNS (task b237f02f). It used to show only beside Stop, while a background
+    // session of the task was in a turn. On 2026-12-04 the user posted "so?" on a page with no tick: the session had ended
+    // its turn and sat idle, its waiter took the comment and started no turn, and nothing happened for the minute before
+    // Deskbar gave up and restarted it (CommentWaker.NotPickedUp). Shown and hidden with the turn, the tick also read as
+    // missing on some pages. He picked "tick on idle sessions too", then "let's just keep it there". So it shows on every
+    // open task Claude works on or has a session on (TicksStopAndSend), and on an idle background session a ticked comment
+    // restarts the session with the comment at once instead of trusting its waiter (CommentWaker's STOP AND SEND says
+    // how). Where there is nothing to stop or restart (no session running, one in a terminal or VS Code window), the
+    // comment simply goes its usual road.
     readonly HashSet<Guid> stopAndSend = [];
 
     internal const string StopAndSendText = "Stop Claude's turn and send now";
 
-    UIElement StopTickRow(Guid id, bool shown)
+    // Whether a task's comment box carries the tick (task b237f02f): an open task, not on its way out, that Claude works on
+    // or that has a session to reach. A plain note of the user's with no session has no Claude to stop.
+    bool TicksStopAndSend(TaskRowView row) =>
+        row.Status != TaskStatus.Closed && !row.Closing && (row.Claudes || row.SessionCount > 0);
+
+    // A TICK SET DURING A TURN ENDS WITH THAT TURN (task b237f02f; review of the branch, finding 3). While the tick was
+    // drawn only beside Stop, the turn's end took it away, so it never outlived the turn it was meant for. Now the tick
+    // stays drawn, and left on it would turn a later reply to the idle session into a restart, ending whatever that session
+    // had running in the background (a CI watch, a monitor). So a tick set while the box carried Stop is remembered here,
+    // and the first draw without Stop unticks it. A tick set while the session was idle was meant for the idle session
+    // and stays until the post.
+    readonly HashSet<Guid> tickedInTurn = [];
+
+    // `working`: the box carries Stop, a background session of the task in a turn.
+    UIElement StopTickRow(Guid id, bool shown, bool working)
     {
-        if (!shown || Actions?.CommentStoppingTurn is null)
+        if (!shown || Actions?.CommentStoppingTurn is null || (!working && tickedInTurn.Contains(id)))
         {
             stopAndSend.Remove(id);
-            return new Border { Visibility = Visibility.Collapsed };
+            tickedInTurn.Remove(id);
+            if (!shown || Actions?.CommentStoppingTurn is null) return new Border { Visibility = Visibility.Collapsed };
         }
         // The toggle is Flat's own press: Flat marks the click handled, so a Click handler added afterwards never runs.
         Button? tick = null;
         tick = Flat(CheckContent(stopAndSend.Contains(id), StopAndSendText), StopAndSendText, () =>
         {
             if (!stopAndSend.Remove(id)) stopAndSend.Add(id);
+            // Remembered when ticked during a turn (above); forgotten when unticked.
+            if (stopAndSend.Contains(id) && working) tickedInTurn.Add(id);
+            else tickedInTurn.Remove(id);
             Show();
         }, new Thickness(6, 2, 8, 2));
         void Show()
@@ -3295,8 +3323,8 @@ public partial class TasksWindow : Window
             tick.Content = CheckContent(on, StopAndSendText);
             tick.Background = Brushes.Transparent;
             tick.ToolTip = on
-                ? "Your next comment stops what Claude is doing, as Esc does in a terminal, and Claude reads it at once, with any earlier messages it had not read yet. Untick to let it arrive at Claude's next step"
-                : "Tick to stop what Claude is doing when you post, as Esc does in a terminal, so it reads your comment at once. Unticked, the comment reaches Claude at its next step";
+                ? "Your next comment stops what Claude is doing, as Esc does in a terminal, and Claude reads it at once, with any earlier messages it had not read yet. If Claude is idle, its session is restarted with your comment, which also ends anything it left running in the background. Untick to let it arrive at Claude's next step"
+                : "Tick to stop what Claude is doing when you post, as Esc does in a terminal, so it reads your comment at once. If Claude is idle, its session is restarted with your comment, which also ends anything it left running in the background. Unticked, the comment reaches Claude at its next step";
             AutomationProperties.SetItemStatus(tick, on ? "checked" : "unchecked");
         }
         Show();
