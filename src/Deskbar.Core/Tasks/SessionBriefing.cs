@@ -363,8 +363,9 @@ public static class SessionBriefing
         + (task.Issues.Count > 0 ? $"- issues: {string.Join(", ", task.Issues.Select(i => i.Link.Url + (i.Closed ? " (closed)" : "")))}\n" : "")
         + "\nCheck each against the facts (gh pr view, gh pr checks, gh run list, git log), not from memory.\n"
         + "\nFirst, each pull request of yours that is still open: look at what is in it and where it stands "
-        + "(gh pr view <url> --json state,mergeable,mergeStateStatus,baseRefName,reviewDecision,statusCheckRollup, its review comments, and whether its base moved), then do your part now:\n"
-        + "- behind its base or conflicting: rebase it onto the latest base (main, or the branch of the pull request below it in a stack), resolve the conflicts, run a quick build at most and push with --force-with-lease; CI runs the tests (use the repository's own skill for this if it has one, such as refresh-pr)\n"
+        + "(gh pr view <url> --json state,mergeable,mergeStateStatus,baseRefName,reviewDecision,statusCheckRollup, and its review comments), then do your part now:\n"
+        // Task cf33474c: only what GitHub's "Rebase and merge" cannot land by itself; merely behind is left to the merge.
+        + "- GitHub cannot rebase and merge it (mergeable CONFLICTING, or mergeStateStatus BEHIND where the repository requires it up to date): rebase it onto the latest base (main, or the branch of the pull request below it in a stack), resolve the conflicts, run a quick build at most and push with --force-with-lease, checking right before the push that it is still open; CI runs the tests (use the repository's own skill for this if it has one, such as refresh-pr). Merely behind its base: leave it, the merge rebases it\n"
         + "- a failed check: read the failure (gh run view <run id> --log-failed), fix it and push\n"
         + "- review comments not answered yet: address them and push\n"
         // Review finding: a resumed session's prompt also gets WatchedHint ("do not run your own watch loop") when Deskbar
@@ -482,7 +483,7 @@ public static class SessionBriefing
 
     /// <summary>
     /// What a session reads when Deskbar's repository watch has news about its pull request (Deskbar task c8e6967d, spec
-    /// docs/superpowers/specs/2026-11-27-repo-watcher-design.md): the base moved, it conflicts, it merged or the runs on
+    /// docs/superpowers/specs/2026-11-27-repo-watcher-design.md): GitHub cannot land it (task cf33474c), it merged or the runs on
     /// its merge commit finished. Delivered on a comment's roads (the app's CommentWaker) and leaves no thread line. The
     /// last line says it is not the user's word, so it never settles a question the way a comment from the user does.
     /// </summary>
@@ -617,7 +618,7 @@ public static class SessionBriefing
     // to watch their pull requests (personalized-health's and Deskbar's own did) otherwise reads as the rule that wins,
     // since the briefing says the repository's CLAUDE.md wins where it says otherwise.
     const string WatchedHint =
-        " Deskbar watches your pull request and nudges you when its base moves, it conflicts or its merge's runs finish: do not run your own watch loop, even where the repository's CLAUDE.md asks for one, and stop one that runs.";
+        " Deskbar watches your pull request and nudges you when GitHub cannot rebase and merge it or its merge's runs finish: do not run your own watch loop, even where the repository's CLAUDE.md asks for one, and stop one that runs.";
 
     // DESKBAR WATCHES IT FROM THE MOMENT IT OPENS (Deskbar task 17239085, 2026-12-04). Petre, shown a session's "The watch
     // on PR 707 timed out after 30 minutes with no change": "watch is done by deskbar, right? if so, don't time out".
@@ -638,7 +639,7 @@ public static class SessionBriefing
         string.Join(" ", new[]
         {
             pullRequests.Count > 0
-                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when its base moves, it conflicts or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done."
+                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when GitHub cannot rebase and merge it or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done."
                 : "",
             issues.Count > 0
                 ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
@@ -977,7 +978,14 @@ public static class SessionBriefing
         // Task 97354d8c tightened this line to make room for the `report` line, every rule kept: "without being asked"
         // became "unasked", "as soon as the base moves or it conflicts, rebase it onto the latest base" became "once it
         // moves or conflicts, rebase onto it", and the CI sentence lost its long form.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base unasked: watch the base until it is merged or closed, and once it moves or conflicts, rebase onto it, resolve any conflict and push at once with --force-with-lease. A quick build may precede the push, a test run never: CI tests what you pushed; test locally only if CI fails. If the base moves again while CI runs, rebase and push again at once. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
+        // ONLY WHAT GITHUB CANNOT LAND (task cf33474c). The user, after a session rebased Deskbar #918 on every move of
+        // main, while it was being merged and once after it had merged: "you should only do rebases if the pr is still
+        // open", "only do rebases if pr is still open AND it can't be rebase and merged from within gh". GitHub's "Rebase
+        // and merge" rebases a pull request that is merely behind by itself, so "keep it on top of its base" became "rebase
+        // only when GitHub cannot": it conflicts, or it is BEHIND where the repository requires it up to date (a repository
+        // without that rule reports CLEAN however far behind, measured). "If the base moves again while CI runs" went with
+        // it, and the state is checked right before the rebase and the push, since the user may merge in between.
+        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it until it is merged or closed, and rebase it only when GitHub cannot rebase and merge it itself (gh pr view --json state,mergeable,mergeStateStatus: CONFLICTING, or BEHIND where the repository requires it up to date); merely behind is GitHub's to rebase. Check it is still open and blocked right before the rebase and the push, then push at once with --force-with-lease. A quick build may precede the push, a test run never: CI tests what you pushed; test locally only if CI fails. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
         $"  {Shim} task answered --session {sessionId}   (when the user's reply or you settle your question; run it straight away; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once it is resolved.",

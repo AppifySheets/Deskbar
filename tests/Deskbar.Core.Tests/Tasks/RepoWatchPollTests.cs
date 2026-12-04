@@ -113,18 +113,27 @@ public sealed class RepoWatchPollTests
         Assert.Empty(poll.Nudges);
     }
 
+    // Deskbar task cf33474c: a base move alone nudges nobody, a conflict that starts between polls does.
     [Fact]
-    public void BaseMoveBetweenPollsNudgesTheTask()
+    public void ConflictBetweenPollsNudgesTheTaskAndABaseMoveDoesNot()
     {
         var head = "h1";
-        using var poll = new Poll { Answer = links => Open(links, head) };
+        var mergeable = Mergeable.Mergeable;
+        using var poll = new Poll
+        {
+            Answer = links => Result.Success<IReadOnlyList<PullFacts>>([.. links.Select(l => new PullFacts(l, PullRequestState.Open, mergeable, "main", head, Maybe<string>.None))]),
+        };
         poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
 
         head = "h2";
         poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+        Assert.Empty(poll.Nudges);
+
+        mergeable = Mergeable.Conflicting;
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
 
         Assert.Single(poll.Nudges);
-        Assert.Contains("moved to h2", poll.Nudges[0].Text);
+        Assert.Contains("conflicts with main", poll.Nudges[0].Text);
     }
 
     // Review finding on task c8e6967d: a follow nudge must not reach a task that turned Done meanwhile; its follow ends

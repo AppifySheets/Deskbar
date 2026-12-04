@@ -269,7 +269,12 @@ sealed class CommentWaker : IDisposable
                 // (task baf83d68, review of the hold-until-limits branch). A hold placed while it waited for a slot replaces
                 // that line, and the hold's own carry-on comes later in other words: without this the old one, kept back by
                 // the hold, went out beside the new one once the limits were back, so the session was told twice.
-                && (nudge.Reason != WakeReason.ReserveResume || t.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal))),
+                && (nudge.Reason != WakeReason.ReserveResume || t.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)))
+                // A REBASE NUDGE IS DUE ONLY WHILE ONE OF ITS PULL REQUESTS IS STILL OPEN AND STILL BLOCKED (Deskbar task
+                // cf33474c, RepoWatch.RebaseStillDue). It can wait here behind the user's hold or the usage limit while the
+                // user merges the pull request, or while GitHub comes to say it can land it after all; #918 was rebased once
+                // after it had merged. A nudge with no pull requests named (a test's, or an older sender's) is left alone.
+                && (!nudge.Rebase || nudge.PullRequests.Count == 0 || Deskbar.Core.Tasks.RepoWatch.RebaseStillDue(tasks.Watch, nudge.PullRequests)),
         });
         // A QUESTION WAITING ON A DEPLOY (task 6a4104c0, DeployWaits) rides them too: on a schedule that backs off from 15
         // minutes to 2 hours, the idle session of a task waiting on the user for a deploy is woken to check whether its

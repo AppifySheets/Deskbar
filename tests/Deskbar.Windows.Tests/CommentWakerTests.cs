@@ -729,6 +729,37 @@ public sealed class CommentWakerTests : IDisposable
         Assert.DoesNotContain("x moved to h2", told);
     }
 
+    // Deskbar task cf33474c: Deskbar #918 was rebased once after it had merged. A rebase nudge held behind the user's hold
+    // is dropped when the watch has since seen its pull request merged, or seen GitHub able to land it; one whose pull
+    // request is still open and blocked still goes.
+    [Fact]
+    public void Held_rebase_nudge_is_dropped_once_its_pull_request_merged_or_can_land()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        heldByHand.Add(id);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "x cannot land: rebase it") { Rebase = true, PullRequests = ["o/x#1"] });
+        tasks.SendWatchNudge(new WatchNudge(id, "y cannot land: rebase it") { Rebase = true, PullRequests = ["o/y#2"] });
+        tasks.SendWatchNudge(new WatchNudge(id, "z cannot land: rebase it") { Rebase = true, PullRequests = ["o/z#3"] });
+        // Meanwhile the watch saw x merged, y open and no longer blocked (no memory of a block), z open and still blocked.
+        tasks.Watched(new RepoWatchStep(RepoWatchState.Empty with
+        {
+            Seen = new Dictionary<string, PullRequestState> { ["o/x#1"] = PullRequestState.Merged, ["o/y#2"] = PullRequestState.Open, ["o/z#3"] = PullRequestState.Open },
+            ConflictNudged = new Dictionary<string, string> { ["o/z#3"] = "h1" },
+        }, []));
+
+        heldByHand.Remove(id);
+        live.OnNext([]);
+
+        var inboxPath = Path.Combine(folder, "aaaaaaaa-1.md");
+        var told = string.Join(" | ", resumed.Select(r => r.Message)) + (File.Exists(inboxPath) ? File.ReadAllText(inboxPath) : "");
+        Assert.DoesNotContain("x cannot land", told);
+        Assert.DoesNotContain("y cannot land", told);
+        Assert.Contains("z cannot land", told);
+    }
+
     // THE LEAK THIS CLOSES (usage pacing step 3): an idle session with a live waiter reads its inbox at once and starts a
     // turn, so at the cap Deskbar's message waits in the waker instead, and the same news is held once. Once a slot frees
     // it goes into the inbox as before and counts as a wake.

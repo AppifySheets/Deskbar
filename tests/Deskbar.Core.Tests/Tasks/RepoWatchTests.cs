@@ -39,39 +39,82 @@ public sealed class RepoWatchTests
     static RepoWatchStep Poll(RepoWatchState state, TaskBoard board, params PullFacts[] facts) =>
         RepoWatch.Poll(state, board, Repository, facts, Now);
 
+    // Deskbar task cf33474c (the user: "only do rebases if pr is still open AND it can't be rebase and merged from within
+    // gh"): a base that merely moves asks for nothing. GitHub's "Rebase and merge" rebases a pull request that is only
+    // behind by itself, and GitHub says MERGEABLE, canBeRebased true however far behind it is.
     [Fact]
-    public void FirstPollRecordsHeadsWithoutNudging()
+    public void BaseMoveAloneNudgesNobody()
+    {
+        var (board, _) = Board(Pr1, Pr2);
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"), Open(Pr2, "h1"));
+        Assert.Empty(first.Nudges);
+
+        Assert.Empty(Poll(first.State, board, Open(Pr1, "h2"), Open(Pr2, "h2")).Nudges);
+    }
+
+    // Commits GitHub cannot replay onto the base one by one block "Rebase and merge" though the pull request is mergeable.
+    [Fact]
+    public void CommitsGitHubCannotRebaseNudgeOnce()
+    {
+        var (board, _) = Board(Pr1);
+        var blocked = Open(Pr1, "h1") with { CanBeRebased = false };
+
+        var first = Poll(RepoWatchState.Empty, board, blocked);
+
+        var nudge = Assert.Single(first.Nudges);
+        Assert.True(nudge.Rebase);
+        Assert.Contains("GitHub cannot rebase and merge Deskbar #1 by itself: GitHub cannot rebase its commits onto main", nudge.Text);
+        Assert.Empty(Poll(first.State, board, blocked).Nudges);
+    }
+
+    // A repository that requires branches to be up to date reports BEHIND, and there GitHub will not merge it as it is.
+    [Fact]
+    public void BehindWhereUpToDateIsRequiredNudges()
     {
         var (board, _) = Board(Pr1);
 
-        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"));
+        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1") with { Behind = true });
 
-        Assert.Empty(step.Nudges);
-        Assert.Equal("h1", step.State.Heads["appifysheets/deskbar:main"]);
+        Assert.Contains("requires it to be up to date", Assert.Single(step.Nudges).Text);
     }
 
+    // GitHub answers canBeRebased false while mergeable is still UNKNOWN: that is no answer yet, so nothing fires.
     [Fact]
-    public void BaseMoveNudgesEachOpenPullRequestOnThatBase()
+    public void CannotRebaseWhileUnknownNudgesNothing()
     {
-        var (board, ids) = Board(Pr1, Pr2);
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"), Open(Pr2, "h1")).State;
+        var (board, _) = Board(Pr1);
 
-        var step = Poll(first, board, Open(Pr1, "h2"), Open(Pr2, "h2"));
-
-        Assert.Equal(ids.Order(), step.Nudges.Select(n => n.TaskId).Order());
-        Assert.All(step.Nudges, n => Assert.Contains("moved to h2", n.Text));
-        // The same head again is not a move.
-        Assert.Empty(Poll(step.State, board, Open(Pr1, "h2"), Open(Pr2, "h2")).Nudges);
+        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Unknown) with { CanBeRebased = false }).Nudges);
     }
 
+    // The nudge sends the session to the pull request's own state right before the rebase and the push: the user may merge
+    // it while the nudge waits, as happened with Deskbar #918.
     [Fact]
-    public void SnoozedTaskIsNotNudgedForABaseMove()
+    public void RebaseNudgeSaysToCheckTheStateFirst()
     {
-        var (board, ids) = Board(Pr1);
-        board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
+        var (board, _) = Board(Pr1);
 
-        Assert.Empty(Poll(first, board, Open(Pr1, "h2")).Nudges);
+        var text = Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Text;
+
+        Assert.Contains("gh pr view 1 --repo AppifySheets/Deskbar --json state,mergeable,mergeStateStatus", text);
+        Assert.Contains("if it merged, closed or GitHub can now land it, leave it alone", text);
+    }
+
+    // A rebase nudge waiting for delivery is due only while one of its pull requests is still open and still blocked.
+    [Fact]
+    public void RebaseStillDueOnlyWhileOpenAndBlocked()
+    {
+        var (board, _) = Board(Pr1);
+        var blocked = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).State;
+        Assert.True(RepoWatch.RebaseStillDue(blocked, [Pr1.Key]));
+
+        // Merged meanwhile (the user resolved it on GitHub), or GitHub now says it can land it.
+        Assert.False(RepoWatch.RebaseStillDue(Poll(blocked, board, Merged(Pr1)).State, [Pr1.Key]));
+        Assert.False(RepoWatch.RebaseStillDue(Poll(blocked, board, Open(Pr1, "h1")).State, [Pr1.Key]));
+        // Still computing: the memory stays, and so does the nudge.
+        Assert.True(RepoWatch.RebaseStillDue(Poll(blocked, board, Open(Pr1, "h1", Mergeable.Unknown)).State, [Pr1.Key]));
+        // Never seen (the memory starts empty after a restart): knowing nothing is no reason to drop it.
+        Assert.True(RepoWatch.RebaseStillDue(RepoWatchState.Empty, [Pr1.Key]));
     }
 
     [Fact]
@@ -94,7 +137,7 @@ public sealed class RepoWatchTests
         Assert.Single(first.Nudges);
 
         Assert.Empty(Poll(first.State, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges);
-        // The base moved and it still conflicts: a new head, a new nudge (one text, the move and the conflict joined).
+        // The base moved and it still conflicts: a new head, a new nudge.
         var moved = Poll(first.State, board, Open(Pr1, "h2", Mergeable.Conflicting));
         Assert.Single(moved.Nudges);
         Assert.Contains("conflicts with main", moved.Nudges[0].Text);
@@ -113,20 +156,19 @@ public sealed class RepoWatchTests
         Assert.Equal(conflicted.ConflictNudged, step.State.ConflictNudged);
     }
 
-    // Deskbar task ce120532: a base move and a conflict ask for a rebase, which skips the usage pace (WatchNudge.Rebase);
-    // a merge's news does not.
+    // Deskbar task ce120532: a conflict asks for a rebase, which skips the usage pace (WatchNudge.Rebase); a merge's news
+    // does not.
     [Fact]
-    public void BaseMoveAndConflictNudgesAskForARebaseAndAMergeDoesNot()
+    public void ConflictNudgeAsksForARebaseAndAMergeDoesNot()
     {
         var (board, _) = Board(Pr1);
         var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
 
-        Assert.True(Assert.Single(Poll(first, board, Open(Pr1, "h2")).Nudges).Rebase);
         Assert.True(Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Rebase);
         Assert.False(Assert.Single(Poll(first, board, Merged(Pr1)).Nudges).Rebase);
     }
 
-    // One task with two pull requests, one merging while the other's base moves in the same poll: the rebase goes as a
+    // One task with two pull requests, one merging while the other conflicts in the same poll: the rebase goes as a
     // nudge of its own, so skipping the pace does not take the merge's news along, nor the merge hold the rebase back.
     [Fact]
     public void ARebaseAndAMergeOfOneTaskInOnePollAreTwoNudges()
@@ -135,11 +177,11 @@ public sealed class RepoWatchTests
         var board = made.Board.AddPullRequest(made.Task.Id, Pr1, Now).Value.AddPullRequest(made.Task.Id, Pr2, Now).Value;
         var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"), Open(Pr2, "h1")).State;
 
-        var step = Poll(first, board, Merged(Pr1), Open(Pr2, "h2"));
+        var step = Poll(first, board, Merged(Pr1), Open(Pr2, "h2", Mergeable.Conflicting));
 
         Assert.Equal(2, step.Nudges.Count);
         Assert.All(step.Nudges, n => Assert.Equal(made.Task.Id, n.TaskId));
-        Assert.Contains("moved to h2", Assert.Single(step.Nudges, n => n.Rebase).Text);
+        Assert.Contains("conflicts with main", Assert.Single(step.Nudges, n => n.Rebase).Text);
         Assert.Contains("merged", Assert.Single(step.Nudges, n => !n.Rebase).Text);
     }
 
@@ -225,42 +267,5 @@ public sealed class RepoWatchTests
 
         Assert.False(RepoWatch.Watched(merged, task, Now));
         Assert.True(RepoWatch.Watched(merged with { Following = [new FollowedMerge(ids[0], Pr1, "merge1", Now)] }, task, Now));
-    }
-
-    // Review finding on task c8e6967d: a link seen for the first time only records the head, whatever an older head says.
-    [Fact]
-    public void LinkSeenFirstTimeIsNotNudgedForABaseMove()
-    {
-        var (board, _) = Board(Pr1, Pr2);
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
-
-        var step = Poll(first, board, Open(Pr1, "h1"), Open(Pr2, "h2"));
-
-        Assert.Empty(step.Nudges);
-        Assert.Equal("h2", step.State.Heads["appifysheets/deskbar:main"]);
-    }
-
-    // Review finding on task c8e6967d: Heads follows merged pull requests too, so it does not go stale while none is open.
-    [Fact]
-    public void MergedFactUpdatesTheBaseHead()
-    {
-        var (board, _) = Board(Pr1);
-        var seen = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
-
-        var step = Poll(seen, board, Merged(Pr1));
-
-        Assert.Equal("h2", step.State.Heads["appifysheets/deskbar:main"]);
-    }
-
-    // Review finding on task c8e6967d: the rebase a base-move nudge asks for covers the conflict at that head.
-    [Fact]
-    public void ConflictAtTheHeadOfABaseMoveNudgeIsNotToldAgain()
-    {
-        var (board, _) = Board(Pr1);
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
-        var moved = Poll(first, board, Open(Pr1, "h2", Mergeable.Unknown));
-        Assert.Contains("moved to h2", Assert.Single(moved.Nudges).Text);
-
-        Assert.Empty(Poll(moved.State, board, Open(Pr1, "h2", Mergeable.Conflicting)).Nudges);
     }
 }

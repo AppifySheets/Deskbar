@@ -2,18 +2,33 @@
 
 This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-11-29 to make every session's start-up cheaper. CLAUDE.md keeps a short form of each rule and links here; this is the reasoning and history behind it.
 
-- **While a pull request is open, keep it on top of its base without being asked.** Other
-  sessions merge all day, and each merge leaves every open pull request behind: GitHub can no
-  longer fast-forward it, and what lands is no longer the commit that was tested. So once
-  a session has opened a pull request, it watches the pull request's base (main, or the branch of
-  the pull request below it in a stack) until the pull request is merged or closed, and runs the
-  `refresh-pr` skill as soon as the base moves or GitHub says it conflicts.
+- **While a pull request is open, rebase it only when GitHub cannot rebase and merge it itself,
+  without being asked.** Once a session has opened a pull request, it watches it until it is
+  merged or closed, and runs the `refresh-pr` skill when GitHub says it cannot land it: it
+  conflicts (`mergeable` CONFLICTING), its commits cannot be replayed onto the base
+  (`canBeRebased` false), or the repository requires it to be up to date and it is not
+  (`mergeStateStatus` BEHIND). While GitHub is still computing (UNKNOWN), wait for its answer.
+  Right before the rebase, and again right before the push, check that it is still open and
+  still blocked; if it merged, closed or became mergeable, leave it alone.
+
+  This replaced "keep it on top of its base" on 2026-12-04 (Deskbar task cf33474c). The watch
+  used to nudge on every move of main, and a session rebased and force-pushed
+  [Deskbar #918](https://github.com/AppifySheets/Deskbar/pull/918) each time, once while Petre was
+  merging it and once after it had merged. Petre: "you should only do rebases if the pr is still
+  open", then "only do rebases if pr is still open AND it can't be rebase and merged from within
+  gh". "Rebase and merge" rebases a pull request that is merely behind by itself: main has no
+  "require up to date" rule, and GitHub reports such a pull request as MERGEABLE and CLEAN however
+  far behind it is (measured on personalized-health #655, 22 commits behind). A rebase there costs
+  a CI run and can race the merge. The price is that the commit that lands is not the one CI
+  tested on the branch; the release build on main runs after the merge.
 
   **Deskbar does the watching when it can** (Deskbar task c8e6967d, spec
   `docs/superpowers/specs/2026-11-27-repo-watcher-design.md`): once a minute it asks GitHub about every
-  pull request a task has in flight, and nudges the session when the base moves, the pull request
-  conflicts, it merges, or the runs on its merge commit finish. When the session's prompt line says
-  Deskbar watches its pull request, do not run the loop below: rebase and push when the nudge comes.
+  pull request a task has in flight, and nudges the session when GitHub cannot land the pull
+  request, it merges, or the runs on its merge commit finish. A rebase nudge still waiting for
+  delivery is dropped once the watch sees the pull request merged, closed or mergeable again.
+  When the session's prompt line says Deskbar watches its pull request, do not run the loop
+  below: rebase and push when the nudge comes, after checking the state as above.
   The Monitor below is the fallback, for a session whose prompt line does not say so (gh missing or
   signed out, Deskbar not running, a pull request no task owns). It polls every minute and stops by
   itself once the pull request is no longer open. The loop is
@@ -22,7 +37,7 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
 
   **Mergeability comes before the pipeline** (Petre, 2026-11-25, while
   [Deskbar #517](https://github.com/AppifySheets/Deskbar/pull/517) kept conflicting: "if it can't
-  be merged, it should act quickly to rebase and push"). A base move or a conflict outranks
+  be merged, it should act quickly to rebase and push"). A pull request GitHub cannot land outranks
   whatever the session is doing, a CI run it is watching included. Rebase, build Release with
   `-warnaserror` (the only local gate, since it is quick), and push with a lease at once. The full
   test suites are CI's job: a local run takes minutes, main moved again inside those minutes on

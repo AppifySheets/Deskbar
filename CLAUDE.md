@@ -47,14 +47,17 @@ Add new detail there, and keep a rule here to a line or two.
   instance (or the build cannot overwrite it).
 - **Never push to `main`, never merge.** Branch, PR, wait to be told it merged. Pushing a feature
   branch to open a PR is fine; anything beyond that needs asking.
-- **Keep an open pull request on top of its base without being asked**, until it is merged or
-  closed: run the `refresh-pr` skill as soon as the base moves or GitHub says it conflicts. When
-  your prompt line, or the note right after `gh pr create`, says Deskbar watches the pull request,
-  act on its nudge and arm no Monitor; otherwise run
-  `bash scripts/watch-pr.sh <pr>` in a Monitor, re-arm it when it expires after 30 minutes, and
-  say in the final message that the watch ends with the session.
-  **Mergeability comes before the pipeline**: a base move or conflict outranks whatever you are
-  doing, a CI run included. Rebase, build Release with `-warnaserror`, push with a lease at once;
+- **Rebase an open pull request only when GitHub cannot rebase and merge it itself**, without
+  being asked: it conflicts, or GitHub cannot replay its commits (Petre, 2026-12-04: "only do
+  rebases if pr is still open AND it can't be rebase and merged from within gh"). Merely behind
+  main is not a reason: "Rebase and merge" rebases it. Check `gh pr view <pr> --json
+  state,mergeable,mergeStateStatus` right before the rebase and again before the push; merged,
+  closed or mergeable means leave it. When your prompt line, or the note right after
+  `gh pr create`, says Deskbar watches the pull request, act on its nudge and arm no Monitor;
+  otherwise run `bash scripts/watch-pr.sh <pr>` in a Monitor, re-arm it when it expires after 30
+  minutes, and say in the final message that the watch ends with the session.
+  **Mergeability comes before the pipeline**: a pull request GitHub cannot land outranks whatever
+  you are doing, a CI run included. Rebase, build Release with `-warnaserror`, push with a lease at once;
   the test suites are CI's job, run locally only when CI fails. PRs merge with "Rebase and merge",
   never squash. Why: [pull requests](docs/claude/pull-requests.md).
 - **Measure, do not theorise.** Every wrong answer here was a guess; throwaway probes settled what

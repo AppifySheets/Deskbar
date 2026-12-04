@@ -31,10 +31,6 @@ public static class RepoWatch
     // "owner/repo" lower case: the key of a repository everywhere in RepoWatchState (GitHub's names ignore case).
     static string RepositoryOf(PullRequestLink link) => $"{link.Owner}/{link.Repo}".ToLowerInvariant();
 
-    // The key of a base branch's last seen head: the repository and the branch ("owner/repo:main"). A stacked pull
-    // request names another pull request's branch as its base, and that branch's head is tracked the same way.
-    static string HeadKey(PullRequestLink link, string baseRef) => $"{RepositoryOf(link)}:{baseRef}";
-
     // The pull requests of a task that keep it in flight (the spec's "In flight"): the task has a Claude session, is open
     // and not Done, is not a recurring task between runs, and each link is not known (Seen) to be closed unmerged. Done
     // ends flight because Done comes LAST in the briefing's order (merged, released, deployed, done); a snoozed task
@@ -122,7 +118,7 @@ public static class RepoWatch
         var tasksOf = (PullRequestLink link) => flying.Where(x => x.Link.Key == link.Key).Select(x => x.Task).ToArray();
 
         // Why a nudge for each task of a pull request, and only those rules that fire. Each text says whether it asks for a
-        // rebase (BASE MOVED, CONFLICTING), which travels as a nudge of its own (WatchNudge.Rebase).
+        // rebase (GITHUB CANNOT LAND IT), which travels as a nudge of its own (WatchNudge.Rebase).
         IEnumerable<(TaskItem Task, string Text, bool Rebase, string Key)> Nudges(PullFacts f) =>
             tasksOf(f.Link).SelectMany(task => Texts(f, task).Select(x => (task, x.Text, x.Rebase, f.Link.Key)));
 
@@ -143,39 +139,30 @@ public static class RepoWatch
                     yield return ($"{label} ({f.Link.Url}), your task's deploy pull request, was closed without merging: find out why and carry on, or ask the user. If a later pull request replaced it, put that one on your task with task pr <url> --deploy unless it is there already.", false);
                 yield break;
             }
-            // BASE MOVED: a head other than the one seen last (BaseMoved). A head first seen is only recorded (nothing was
-            // seen to move, so the first poll after a start nudges nobody). A snoozed task is spared: its stopped session
-            // would otherwise be resumed every time main moves.
-            if (BaseMoved(f) && !task.IsSnoozed)
-                // "Onto the latest": a nudge held behind the user's hold can go after the base moved again, and the head it
-                // names is old news by then; the session rebases onto what the base is when it reads this.
-                yield return ($"The base {f.BaseRef} of {label} moved to {f.BaseHead[..Math.Min(7, f.BaseHead.Length)]}: rebase it onto the latest {f.BaseRef} and push it now, by the repository's own rules.", true);
-            // CONFLICTING: once per base head, snoozed tasks too (a conflict is the one thing worth resuming for).
-            // UNKNOWN is neither a conflict nor a clear: GitHub is still computing, so nothing fires here.
-            if (f.State == PullRequestState.Open && f.Mergeable == Mergeable.Conflicting
+            // GITHUB CANNOT LAND IT (Deskbar task cf33474c): the one rebase nudge. A base that merely MOVED is no longer a
+            // reason to rebase. The user, after a session rebased Deskbar #918 on every move of main, once while it was
+            // being merged and once after: "only do rebases if pr is still open AND it can't be rebase and merged from
+            // within gh". GitHub's "Rebase and merge" rebases a pull request that is only behind by itself, so a session's
+            // rebase there is a wasted CI run and races the user's merge. Measured 2026-12-04: personalized-health #655,
+            // 22 commits behind main, answered MERGEABLE, mergeStateStatus CLEAN, canBeRebased true. So the nudge fires only
+            // when GitHub itself says it cannot land the pull request (CannotLand): it conflicts, or its commits cannot be
+            // rebased one by one, or the repository requires it to be up to date and it is behind.
+            // Once per base head, snoozed tasks too (a pull request nobody can merge is the one thing worth resuming for).
+            // UNKNOWN is neither stuck nor clear: GitHub is still computing, so nothing fires until it has an answer.
+            if (CannotLand(f) is { HasValue: true } why
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
-                yield return ($"{label} conflicts with {f.BaseRef}: rebase, resolve and push it now.", true);
+                yield return (RebaseText(f, why.Value), true);
             // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
             // it merged) is left to its session under the old rule, since nothing says it is not already past this.
             if (IsNewMerge(f))
                 yield return ($"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.", false);
         }
 
-        // REVIEW FINDING (Deskbar task c8e6967d): the move is judged only for a link whose PREVIOUS look saw it Open. Heads
-        // is per base branch and used to be fed by open pull requests only and never pruned, so a link seen for the first
-        // time (or back after a merged or closed spell) was compared against a head another pull request, or its own
-        // older self, had left behind, and got a "base moved" nudge for a move it never saw. Such a link only records.
-        bool BaseMoved(PullFacts f) =>
-            f.State == PullRequestState.Open && f.BaseHead.Length > 0
-            && state.Seen.TryGetValue(f.Link.Key, out var seen) && seen == PullRequestState.Open
-            && state.Heads.TryGetValue(HeadKey(f.Link, f.BaseRef), out var old) && old != f.BaseHead;
-
         bool IsNewMerge(PullFacts f) =>
             f.State == PullRequestState.Merged && f.MergeCommit.HasValue
             && state.Seen.TryGetValue(f.Link.Key, out var seen) && seen == PullRequestState.Open;
 
-        // One nudge per task and kind: the rebase texts (a move and a conflict of one poll joined) apart from the rest, so
-        // the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
+        // One nudge per task and kind: the rebase texts apart from the rest, so the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
         var nudges = facts
             .SelectMany(Nudges)
             .GroupBy(x => (x.Task.Id, x.Rebase))
@@ -192,24 +179,14 @@ public static class RepoWatch
             .SelectMany(f => tasksOf(f.Link).Where(task => !IsDeployOf(task, f.Link)).Select(task => new FollowedMerge(task.Id, f.Link, f.MergeCommit.Value, now)))
             .Where(m => !state.Following.Any(o => o.TaskId == m.TaskId && o.Link.Key == m.Link.Key))
             .ToArray();
-        // A clear (Mergeable) forgets the conflict nudge so a later conflict at the same head is told again; Unknown
-        // leaves the memory exactly as it was.
-        var cleared = open.Where(f => f.Mergeable == Mergeable.Mergeable).Select(f => f.Link.Key).ToHashSet();
-        // A base-move nudge asks the session to rebase, which answers a conflict at that head too, so the conflict is
-        // recorded as told at that head as well (review finding): otherwise GitHub reporting the conflict a poll later, at
-        // the same head, would nudge the session a second time for the one rebase it was just told to do.
-        var moveTold = open.Where(f => BaseMoved(f) && tasksOf(f.Link).Any(t => !t.IsSnoozed && !IsDeployOf(t, f.Link)))
-            .Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead));
+        // A clear (GitHub can land it, CanLand) forgets the nudge so a later block at the same head is told again; Unknown
+        // leaves the memory exactly as it was. The memory doubles as "this one still needs a rebase" for RebaseStillDue.
+        var cleared = open.Where(CanLand).Select(f => f.Link.Key).ToHashSet();
         var nextState = state with
         {
             Seen = Updated(state.Seen, facts.Select(f => KeyValuePair.Create(f.Link.Key, f.State))),
-            // Every fact that carries a base head updates it, merged and closed ones too (review finding): a head fed by
-            // open pull requests alone went stale while none was open and nudged the next one that appeared.
-            Heads = Updated(state.Heads, facts.Where(f => f.BaseHead.Length > 0)
-                .Select(f => KeyValuePair.Create(HeadKey(f.Link, f.BaseRef), f.BaseHead))),
             ConflictNudged = Updated(state.ConflictNudged.Where(kv => !cleared.Contains(kv.Key)).ToDictionary(),
-                open.Where(f => f.Mergeable == Mergeable.Conflicting).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))
-                    .Concat(moveTold)),
+                open.Where(f => CannotLand(f).HasValue).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
             Following = [.. state.Following, .. newMerges],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
         };
@@ -242,6 +219,48 @@ public static class RepoWatch
     /// </summary>
     public static RepoWatchState SeenMerged(RepoWatchState state, IEnumerable<PullRequestLink> links) =>
         state with { Seen = Updated(state.Seen, links.Select(l => KeyValuePair.Create(l.Key, PullRequestState.Merged))) };
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // CAN GITHUB LAND IT? (CannotLand, CanLand, RebaseText, RebaseStillDue; Deskbar task cf33474c)
+    // ------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Why GitHub's own merge button cannot land this open pull request, so only a session's rebase can; None when it can,
+    /// or when GitHub has not said yet (mergeable UNKNOWN, which also answers canBeRebased false, so that flag is only
+    /// read once mergeable is known). Merely behind its base is NOT a reason: "Rebase and merge" rebases it by itself,
+    /// unless the repository requires it to be up to date first, which GitHub reports as mergeStateStatus BEHIND (a repo
+    /// without that rule says CLEAN however far behind it is, measured on personalized-health #655, 22 commits behind).
+    /// </summary>
+    public static Maybe<string> CannotLand(PullFacts f) =>
+        f.State != PullRequestState.Open ? Maybe<string>.None
+        : f.Mergeable == Mergeable.Conflicting ? Maybe.From($"it conflicts with {f.BaseRef}")
+        : f.Mergeable != Mergeable.Mergeable ? Maybe<string>.None
+        : !f.CanBeRebased ? Maybe.From($"GitHub cannot rebase its commits onto {f.BaseRef} one by one")
+        : f.Behind ? Maybe.From($"it is behind {f.BaseRef} and the repository requires it to be up to date before it merges")
+        : Maybe<string>.None;
+
+    // GitHub has said it can land it: open, mergeable known and nothing in CannotLand. Clears the nudge memory.
+    static bool CanLand(PullFacts f) => f.State == PullRequestState.Open && f.Mergeable == Mergeable.Mergeable && CannotLand(f).HasNoValue;
+
+    // The rebase nudge. It tells the session to look at the pull request itself right before it rebases and before it
+    // pushes, because a nudge can wait in the delivery queue (behind the user's hold, the usage limit) and the user may
+    // merge or close it meanwhile: #918 was rebased while it was being merged and once after it had merged.
+    // "Onto the latest": by the time the session reads this the base may have moved again.
+    static string RebaseText(PullFacts f, string why) =>
+        $"GitHub cannot rebase and merge {f.Link.Label} by itself: {why}. Right before you rebase, and again right before you push, "
+        + $"check it is still open and still blocked (gh pr view {f.Link.Number} --repo {f.Link.Owner}/{f.Link.Repo} --json state,mergeable,mergeStateStatus); "
+        + $"if it merged, closed or GitHub can now land it, leave it alone. Otherwise rebase it onto the latest {f.BaseRef}, resolve and push it now, by the repository's own rules.";
+
+    /// <summary>
+    /// Whether a rebase nudge about <paramref name="keys"/> (WatchNudge.PullRequests) is still worth delivering: at least one
+    /// of them was last seen Open and still blocked (in ConflictNudged, which a clear empties), or has not been seen at all
+    /// (the memory starts empty after a restart, and knowing nothing is no reason to drop it). CommentWaker asks this just
+    /// before delivery, so a nudge that waited while the user merged the pull request, or while GitHub came to say it can
+    /// land it after all, is dropped instead of starting a rebase nobody needs.
+    /// </summary>
+    public static bool RebaseStillDue(RepoWatchState state, IEnumerable<string> keys) =>
+        keys.Any(key => !state.Seen.TryGetValue(key, out var seen)
+            || seen == PullRequestState.Open && state.ConflictNudged.ContainsKey(key));
 
     // A copy of a dictionary with the updates written over it (the last of a key wins).
     static IReadOnlyDictionary<string, T> Updated<T>(IReadOnlyDictionary<string, T> old, IEnumerable<KeyValuePair<string, T>> updates) =>
@@ -341,7 +360,7 @@ public static class RepoWatch
     public static string Query(IReadOnlyList<PullRequestLink> links) =>
         $"{{ repository(owner: \"{links[0].Owner}\", name: \"{links[0].Repo}\") {{ "
         + string.Join(" ", links.Select(l =>
-            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable baseRefName baseRef {{ target {{ oid }} }} mergeCommit {{ oid }} }}"))
+            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} mergeCommit {{ oid }} }}"))
         + " } }";
 
     /// <summary>
@@ -404,6 +423,13 @@ public static class RepoWatch
                 && Text(commit, "oid") is { Length: > 0 } sha
                     ? Maybe.From(sha)
                     : Maybe<string>.None)
+            {
+                // Only an explicit false counts (Deskbar task cf33474c): an answer without the field is read as "GitHub can
+                // rebase it", so a missing flag never asks a session for a rebase. CannotLand reads it only once mergeable
+                // is known, because GitHub answers false while it is still computing.
+                CanBeRebased = !(pull.TryGetProperty("canBeRebased", out var rebase) && rebase.ValueKind == JsonValueKind.False),
+                Behind = Text(pull, "mergeStateStatus").Equals("BEHIND", StringComparison.OrdinalIgnoreCase),
+            }
             : Result.Failure<PullFacts>($"gh gave an unknown state for {link.Label}: {Text(pull, "state")}");
 
     /// <summary>
@@ -438,7 +464,14 @@ public enum Mergeable { Unknown, Mergeable, Conflicting }
 /// head commit, and (once merged) its merge commit.
 /// </summary>
 public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mergeable Mergeable, string BaseRef, string BaseHead,
-    Maybe<string> MergeCommit);
+    Maybe<string> MergeCommit)
+{
+    /// <summary>GitHub's canBeRebased: "Rebase and merge" can replay its commits onto the base. Meaningless while Mergeable is Unknown.</summary>
+    public bool CanBeRebased { get; init; } = true;
+
+    /// <summary>mergeStateStatus BEHIND: the repository requires it to be up to date before it merges, and it is not.</summary>
+    public bool Behind { get; init; }
+}
 
 /// <summary>One workflow run on a merge commit; <see cref="Conclusion"/> is lower case and "" while it runs.</summary>
 public sealed record RunFacts(string Name, string Url, bool Finished, string Conclusion);
@@ -462,10 +495,10 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     public WakeReason Reason { get; init; } = WakeReason.WatchNudge;
 
     /// <summary>
-    /// It asks the session to rebase its open pull request: the base moved, or it conflicts (RepoWatch.Poll). Such a nudge
-    /// is not held for a slot when the pace is merely full (CommentWaker's PastFullPace), because a pull request left behind
-    /// its base is one the user cannot merge: GitHub's "Rebase and merge" fails on it, and only a session can do the rebase
-    /// (the user, Deskbar task ce120532, 2026-12-01). Measured that morning: the watch saw main move and wrote the nudges,
+    /// It asks the session to rebase its open pull request because GitHub cannot land it by itself (RepoWatch.CannotLand;
+    /// a base that merely moved no longer asks, Deskbar task cf33474c). Such a nudge is not held for a slot when the pace
+    /// is merely full (CommentWaker's PastFullPace), because that pull request is one the user cannot merge and only a
+    /// session can do the rebase (the user, Deskbar task ce120532, 2026-12-01). Measured that morning: the watch saw main move and wrote the nudges,
     /// and 18 to 20 of them sat behind the pace while the user waited to merge Deskbar #856 and asked why nothing rebased.
     /// A pace of 0 (the reserve, the week's reserve, the usage watch's hold, the machine busy) still holds it: there the
     /// reserve stop would kill the woken session, maybe in the middle of its rebase (review finding). The usage limit's
@@ -503,22 +536,23 @@ public sealed record WatchNudge(Guid TaskId, string Text)
 public sealed record FollowedMerge(Guid TaskId, PullRequestLink Link, string MergeCommit, DateTimeOffset Since);
 
 /// <summary>
-/// The watch's memory, in memory only (a restart starts from <see cref="Empty"/>: base heads are recorded again with
-/// no nudge, and a merge in the middle of being followed is left to its session, see the spec).
-/// <see cref="Seen"/>: the last state seen per pull request (link key). <see cref="Heads"/>: the last head seen per base
-/// branch ("owner/repo:branch", lower case repository). <see cref="ConflictNudged"/>: the base head a conflict was
-/// nudged at, per link key. <see cref="LastSuccess"/>: the last successful poll per "owner/repo" lower case.
+/// The watch's memory, in memory only (a restart starts from <see cref="Empty"/>: a pull request GitHub still cannot
+/// land is told again, and a merge in the middle of being followed is left to its session, see the spec).
+/// <see cref="Seen"/>: the last state seen per pull request (link key). <see cref="ConflictNudged"/>: per link key, the
+/// base head at which GitHub last said it cannot land the pull request (RepoWatch.CannotLand: a conflict, commits it
+/// cannot rebase, or behind where the repository requires up to date); a clear removes the entry, so it also says which
+/// pull requests still need a rebase (RepoWatch.RebaseStillDue). <see cref="LastSuccess"/>: the last successful poll per
+/// "owner/repo" lower case. The last head seen per base branch used to be kept too, for a "base moved" nudge that Deskbar
+/// task cf33474c removed: a base that merely moved is GitHub's to rebase at the merge, not a session's.
 /// </summary>
 public sealed record RepoWatchState(
     IReadOnlyDictionary<string, PullRequestState> Seen,
-    IReadOnlyDictionary<string, string> Heads,
     IReadOnlyDictionary<string, string> ConflictNudged,
     IReadOnlyList<FollowedMerge> Following,
     IReadOnlyDictionary<string, DateTimeOffset> LastSuccess)
 {
     public static readonly RepoWatchState Empty = new(
-        new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), new Dictionary<string, string>(),
-        [], new Dictionary<string, DateTimeOffset>());
+        new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
 }
 
 /// <summary>

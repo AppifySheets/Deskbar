@@ -1,42 +1,62 @@
 #!/usr/bin/env bash
-# Watches one open pull request's base and prints a line whenever the session has to act:
-# the base branch moved, the pull request was retargeted, or it started to conflict.
-# It ends by itself once the pull request is no longer open (merged or closed).
+# Watches one open pull request and prints a line whenever the session has to act: GitHub cannot
+# rebase and merge it by itself, or it was retargeted. It ends by itself once the pull request is
+# no longer open (merged or closed).
+#
+# A base that merely MOVED is not a reason to act (Deskbar task cf33474c, the user: "only do rebases
+# if pr is still open AND it can't be rebase and merged from within gh"). GitHub's "Rebase and merge"
+# rebases a pull request that is only behind by itself; a session's rebase there is a wasted CI run
+# and can race the user's merge. So this prints only when GitHub says it cannot land it:
+#   - mergeable CONFLICTING (a real conflict),
+#   - mergeable MERGEABLE but canBeRebased false (its commits do not replay one by one),
+#   - mergeStateStatus BEHIND (the repository requires it to be up to date before it merges;
+#     a repository without that rule reports CLEAN however far behind it is, measured 2026-12-04).
+# UNKNOWN means GitHub is still computing: nothing is printed until it answers.
 #
 # Run it in a Monitor, as the fallback for a session whose prompt line does NOT say that Deskbar
 # watches its pull request (gh missing or signed out, Deskbar not running, a pull request no task
-# owns). When Deskbar does watch it, do not run this: rebase and push when Deskbar's nudge comes.
+# owns). When Deskbar does watch it, do not run this: act when Deskbar's nudge comes.
 # A Monitor lasts at most 30 minutes and dies with the session, so re-arm it when it expires.
-# Each printed line except the final "watch ends" one means: run the refresh-pr skill now
+# A "cannot land" line means: run the refresh-pr skill now, which checks the state again first
 # (see docs/claude/pull-requests.md). Start it from the worktree root, since the path is relative.
 #
 # Usage: bash scripts/watch-pr.sh <pr number> [owner/repo]   (repo defaults to AppifySheets/Deskbar)
 
 pr=${1:?usage: watch-pr.sh <pr number> [owner/repo]}
 repo=${2:-AppifySheets/Deskbar}
-base=; head=; was=
+owner=${repo%%/*}; name=${repo#*/}
+base=; was=
 
 while true; do
-  # One call gives the three facts the loop reacts to; on a network hiccup, try again next minute.
-  info=$(gh pr view "$pr" --repo "$repo" --json state,baseRefName,mergeable \
-    --jq '"\(.state) \(.baseRefName) \(.mergeable)"') || { sleep 60; continue; }
+  # One GraphQL call gives every fact the loop reacts to (gh pr view has no canBeRebased);
+  # on a network hiccup, try again next minute.
+  info=$(gh api graphql -F number="$pr" -f owner="$owner" -f name="$name" -f query='
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) { state baseRefName mergeable mergeStateStatus canBeRebased }
+      }
+    }' --jq '.data.repository.pullRequest | "\(.state) \(.baseRefName) \(.mergeable) \(.mergeStateStatus) \(.canBeRebased)"') \
+    || { sleep 60; continue; }
   set -- $info
 
-  # Merged or closed: nothing left to keep up to date.
+  # Merged or closed: nothing left to do.
   [ "$1" = OPEN ] || { echo "#$pr is $1, watch ends"; exit 0; }
 
-  # Retargeted (the pull request below it in a stack merged and its branch was deleted):
-  # remember the new base and forget the old base's head.
-  [ "$2" = "$base" ] || { [ -n "$base" ] && echo "#$pr now targets $2"; base=$2; head=; }
+  # Retargeted (the pull request below it in a stack merged and its branch was deleted).
+  [ "$2" = "$base" ] || { [ -n "$base" ] && echo "#$pr now targets $2"; base=$2; }
 
-  # The base moved: the pull request is behind and needs a rebase.
-  h=$(gh api "repos/$repo/commits/$base" --jq .sha) || h=$head
-  [ -z "$head" ] || [ "$h" = "$head" ] || echo "$base moved to ${h:0:7}"
-  head=$h
+  # Why GitHub cannot land it, or nothing when it can (or has not decided yet).
+  why=
+  if [ "$3" = CONFLICTING ]; then why="conflicts with $base"
+  elif [ "$3" = MERGEABLE ] && [ "$5" = false ]; then why="cannot be rebased onto $base by GitHub"
+  elif [ "$3" = MERGEABLE ] && [ "$4" = BEHIND ]; then why="is behind $base, which must be up to date to merge"
+  fi
 
-  # Report a conflict once, when it starts, not every minute it lasts.
-  [ "$3" = CONFLICTING ] && [ "$was" != CONFLICTING ] && echo "#$pr conflicts with $base"
-  was=$3
+  # Report a block once, when it starts, not every minute it lasts; UNKNOWN keeps the last answer.
+  [ "$3" = UNKNOWN ] || {
+    [ -n "$why" ] && [ "$why" != "$was" ] && echo "#$pr cannot land: it $why"
+    was=$why
+  }
 
   sleep 60
 done
