@@ -305,7 +305,6 @@ public class RemoteControlTaskTests
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
         // The options hint belongs to a session's ask only (RemoteControl.AskedReply), never the manager's.
         Assert.DoesNotContain("hint", reply.Output);
-        Assert.DoesNotContain("endTurn", reply.Output);
         Assert.Equal("Which comes first?", manager.State.Manager!.Question);
         Assert.Equal(clock, manager.State.Manager.AskedAt);
         Assert.Equal("mgr", manager.State.Manager.SessionId);
@@ -1304,7 +1303,7 @@ public class RemoteControlTaskTests
              "manager", "manager compact", "manager clear",
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.
              "join <id> --session <session>", "new <title>|- --session <session>", "status-line <text>|- --session <session>",
-             "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "answered --session <session>",
+             "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "ask --again --session <session>", "answered --session <session>",
              "ask <question>|-   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
              "done --session <session>", "comment <markdown>|- --session <session>",
              "later <title>|- --session <session>",

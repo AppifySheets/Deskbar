@@ -66,7 +66,11 @@ public static class SessionBriefing
         $"While you worked after the user's reply, Deskbar took your task out of Waiting on you and set your question aside: \"{Cut(question)}\". " +
         // Task 0cac3082: "previous messages are not good enough". The session is told to write the question afresh from
         // the facts, not to repeat it, since repeating it word for word is what put a merged pull request back on the bar.
-        $"If the user still has to act, write the question afresh rather than repeating it: check each pull request it names with gh pr view, leave out what is already done, and run {Shim} task ask{(handOver ? " - --deploy (it is a deploy hand-over)" : "")} with what they must do now, the text on stdin, and the pull request or page as a markdown link to click. " +
+        // Task bcbd8533: any words typed in the terminal set the question aside, "initialize serena" included, and the user
+        // then got the same question back reworded while still reading it. So the first way out is for words about
+        // something else: the question goes back as it was, with `task ask --again` (which keeps a hand-over's mark).
+        $"If the user's message was about something else and your question still holds as written (check each pull request it names with gh pr view), run {Shim} task ask --again: it puts the same question back in its place, word for word. " +
+        $"If the user still has to act but the reply changed what, write the question afresh rather than repeating it: check each pull request it names with gh pr view, leave out what is already done, and run {Shim} task ask{(handOver ? " - --deploy (it is a deploy hand-over)" : "")} with what they must do now, the text on stdin, and the pull request or page as a markdown link to click. " +
         $"If the reply settled it, run {Shim} task answered (and {Shim} task done if the work is finished and deployed). Then stop.";
 
     // The first words of both Stop nudges (task 8710ac09). Delivered by the waiter, a nudge arrives as a new message, so it
@@ -534,12 +538,15 @@ public static class SessionBriefing
     // each pull request it names keeps a merged one out of the new text.
     public static string Regenerate(TaskItem task) =>
         $"{RegenerateOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\" is about to wait on the user again, and Deskbar will not put your old question back as it was. "
-        + "Write it afresh from where things stand now.\n"
+        + "Look at it again from where things stand now.\n"
         + (task.QuestionSetAside.HasValue ? $"Your old question: \"{Cut(task.QuestionSetAside.Value, QuestionLength)}\"\n" : "")
         + "Check every pull request, run and decision it names against the facts (gh pr view, gh run list), not from memory, and leave out whatever is already done.\n"
-        + $"- the user still has to act: run {Shim} task ask - {(task.QuestionIsDeploy ? "--deploy " : "")}--session <your session id>, on stdin what they must do now in the first words, with the pull request or page as a markdown link to click\n"
+        // Task bcbd8533: the words that set the question aside may have been about something else entirely, and then the
+        // old question, checked, is the right one; rewording it only makes the user read it twice.
+        + $"- the old question still holds word for word, because the user's message was about something else: run {Shim} task ask --again --session <your session id>, which puts it back in its place\n"
+        + $"- the user still has to act, but on something else now: run {Shim} task ask - {(task.QuestionIsDeploy ? "--deploy " : "")}--session <your session id>, on stdin what they must do now in the first words, with the pull request or page as a markdown link to click\n"
         + $"- nothing waits on the user any more: run {Shim} task answered --session <your session id> (and {Shim} task done --session <your session id> if the work is finished and deployed, with what to try in the status line)\n"
-        + $"If you do neither within {RegenerateGrace} minutes, the old question goes back to the user as it was. Then stop without saying anything more.\n";
+        + $"If you do none of these within {RegenerateGrace} minutes, the old question goes back to the user as it was. Then stop without saying anything more.\n";
 
     // TaskService.RegenerateGrace in whole minutes, for the message above.
     static string RegenerateGrace => TaskService.RegenerateGrace.TotalMinutes.ToString("0", System.Globalization.CultureInfo.InvariantCulture);

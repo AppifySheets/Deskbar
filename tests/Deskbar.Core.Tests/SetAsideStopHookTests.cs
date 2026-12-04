@@ -302,4 +302,100 @@ public class SetAsideStopHookTests
         Assert.Equal(TaskStatus.InProgress, tasks.Board.Tasks.Single().Status);
         Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
     }
+
+    // Deskbar task bcbd8533: words typed in the terminal about something else ("initialize serena") set the question aside,
+    // and the nudge used to leave the session only "write it afresh", so the user got the same question back reworded.
+    // `task ask --again` puts it back word for word, in its old place, with no second question bubble.
+    [Fact]
+    public void Ask_again_puts_the_set_aside_question_back_as_it_was()
+    {
+        var manager = SetAside();
+        var before = tasks.Board.Tasks.Single();
+        clock = clock.AddMinutes(1);
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "ask", "--again").ExitCode);
+
+        var task = tasks.Board.Tasks.Single();
+        Assert.Equal(TaskStatus.WaitingOnYou, task.Status);
+        Assert.Equal(Question, task.Question.Value);
+        Assert.False(task.QuestionSetAside.HasValue);
+        // Its place in the waiting block and WaitingSince are the first ask's, not a new question's.
+        Assert.Equal(before.WaitingSince, task.WaitingSince);
+        Assert.Equal(before.Pin, task.Pin);
+        // One question bubble, the first, still open.
+        Assert.Single(task.Comments, c => c.Asks);
+        Assert.False(task.Comments.Single(c => c.Asks).Settled.HasValue);
+    }
+
+    // The question already back in Waiting on you (Deskbar restored it first) is what --again asks for: nothing changes.
+    [Fact]
+    public void Ask_again_on_a_question_already_waiting_succeeds_and_changes_nothing()
+    {
+        var manager = Asked();
+        var before = tasks.Board;
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "ask", "--again").ExitCode);
+        Assert.Same(before, tasks.Board);
+    }
+
+    [Fact]
+    public void Ask_again_with_no_question_at_all_is_refused_and_changes_nothing()
+    {
+        var manager = SetAside();
+        Assert.Equal(ControlReply.Ok, Said(manager, "answered").ExitCode);
+        var before = tasks.Board;
+
+        var reply = Said(manager, "ask", "--again");
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains(RemoteControl.NothingSetAside, reply.Output);
+        Assert.Same(before, tasks.Board);
+    }
+
+    // A deploy hand-over set aside comes back as a hand-over, without the session naming --deploy again.
+    [Fact]
+    public void Ask_again_keeps_a_deploy_hand_over_mark()
+    {
+        var manager = Asked();
+        clock = clock.AddMinutes(1);
+        Said(manager, "ask", "Redeploy the portal", "--deploy");
+        clock = clock.AddMinutes(1);
+        Assert.True(tasks.Comment(tasks.Board.Tasks.Single().Id, Maybe<string>.None, "initialize serena", wakes: false).IsSuccess);
+        clock = clock.AddMinutes(1);
+        tasks.Stalled(S1Works, S1Works);
+        Assert.True(tasks.Board.Tasks.Single().QuestionSetAside.HasValue);
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "ask", "--again").ExitCode);
+
+        var task = tasks.Board.Tasks.Single();
+        Assert.Equal("Redeploy the portal", task.Question.Value);
+        Assert.True(task.QuestionIsDeploy);
+    }
+
+    // `--again` takes no value, so a `-` after it is still where stdin goes (and the server then refuses the text).
+    [Fact]
+    public void A_dash_after_again_still_reads_stdin() =>
+        Assert.Equal(["task", "ask", "--again", "typed", "--session", "s1"],
+            ControlArguments.WithTextInput(["task", "ask", "--again", "-", "--session", "s1"], () => "typed"));
+
+    // With text, `--again` would quietly become a new question; it is refused instead, in either order.
+    [Fact]
+    public void Ask_again_with_text_is_refused()
+    {
+        var manager = SetAside();
+
+        new[] { new[] { "ask", "--again", "Merge it?" }, ["ask", "Merge it?", "--again"] }.ToList().ForEach(form =>
+            Assert.Contains(RemoteControl.AgainTakesNoText, Said(manager, form).Output));
+        Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
+    }
+
+    // Both messages that ask the session about its set-aside question name the way to put it back unchanged.
+    [Fact]
+    public void The_nudge_and_the_regenerate_request_name_ask_again()
+    {
+        SetAside();
+
+        Assert.Contains("task ask --again", SessionBriefing.SetAsideNudge(Question));
+        Assert.Contains("task ask --again --session", SessionBriefing.Regenerate(tasks.Board.Tasks.Single()));
+    }
 }

@@ -186,6 +186,10 @@ public static class ControlUsage
             new("task", "ask <text>|- --deploy --session <session>",
                 "a deploy hand-over, not a question: the change is merged and built and only your deploy is left. The task\n"
                 + "      waits on you drawn as the merged ring (\"Merged. Waits for your deploy\"); task deployed settles it"),
+            // Deskbar task bcbd8533: words typed in the terminal about something else set the question aside too.
+            new("task", "ask --again --session <session>",
+                "the question Deskbar set aside while the session worked after your message goes back word for word, in\n"
+                + "      its old place, when that message was about something else"),
             new("task", "answered --session <session>",
                 "the session's question is settled: its task goes back to in progress and the blink stops. A prompt\n"
                 + "      never settles it; the session runs this"),
