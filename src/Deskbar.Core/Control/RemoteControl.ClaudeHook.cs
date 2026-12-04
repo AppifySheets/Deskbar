@@ -557,16 +557,34 @@ public sealed partial class RemoteControl
 
     // THE ASK'S REPLY TEACHES THE OPTIONS (the briefing has no room for them: SessionBriefingTests holds it under 10,000
     // characters). A session meets the feature at the moment it asks: an ask that gave no options answers with the task
-    // as every form does plus one `hint` field, and an ask that gave some answers with the plain task, since it has
-    // learned. Only the session form: the manager's own ask answers through ManagerAsked and carries none.
+    // as every form does plus one `hint` field, and an ask that gave some carries no `hint`, since it has learned (it still
+    // carries `endTurn`, below). Only the session form: the manager's own ask answers through ManagerAsked and carries none.
     public const string OptionsHint = "A short question can offer up to 4 one-click answers: end the text with a line --options, then one answer per line (40 characters each).";
+
+    // THE ASK'S REPLY ENDS THE TURN WITHOUT A REPORT (task 102045ed). Claude Code's own prompt for a background session
+    // says "End the job with a report the user can act on", so a session that has just put its question on the board
+    // used to write a closing reply saying the question again, and the Chat tab drew both (task 17facd3c folds that reply
+    // since PR 903). Petre, 2026-12-04: end with a report "unless there's a question that's already being asked". The
+    // briefing's rules against repeating lost to that system-prompt line, because they sit far above the turn's end. This
+    // text is the last thing the session reads before it writes its closing reply, so it lands where the choice is made,
+    // and it reaches every session, the ones Deskbar starts and the ones opened by hand alike. Every session ask carries
+    // it, options or not, deploy hand-over or not: each one is the user's turn. The manager's ask (ManagerAsked) does not.
+    // The page still folds a closing reply after an ask (ChatStreamPanel.FoldedReplyOf): a session can ignore this, and
+    // a session can ask in the middle of a turn and go on working.
+    public const string EndTurnText =
+        "Your question is on the board, where the user reads and answers it, so this turn needs no report. "
+        // "Once ... owe" and not "now": the same reply can carry a deployHint or handOverHint that asks for one more command,
+        // and the briefing wants a deploy-check after a hand-over (review finding).
+        + "Once you have run any task command you still owe (one this reply names, or a deploy-check after a hand-over), end your turn: "
+        + "write no closing reply, or at most one short line, and do not say the question again or sum up your work. "
+        + "If the user needs something the question leaves out, ask again with a fuller question, not in a reply.";
 
     ControlReply AskedReply(TaskBoard board, TaskItem task, bool gaveOptions)
     {
         var deploy = DeployHint(board, task);
         var handOver = HandOverHint(task);
-        if (gaveOptions && deploy.HasNoValue && handOver.HasNoValue) return Success(Describe(task));
         var json = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject();
+        json["endTurn"] = EndTurnText;
         if (!gaveOptions) json["hint"] = OptionsHint;
         if (deploy.HasValue) json["deployHint"] = deploy.Value;
         if (handOver.HasValue) json["handOverHint"] = handOver.Value;
@@ -874,7 +892,8 @@ public sealed partial class RemoteControl
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
             // The text may end in a `--options` line and the options, one per line (AnswerOptions): split here, checked before
             // the task is looked up, so a bad list refuses the whole ask and stores nothing.
-            // The reply is the task as every form answers, plus a `hint` field when the ask gave no options (AskedReply).
+            // The reply is the task as every form answers, plus `endTurn` always and a `hint` field when the ask gave no
+            // options (AskedReply).
             // `--deploy` (task a87891ca): the ask is a deploy hand-over, merged and built with only the user's deploy left,
             // drawn as the merged ring rather than a question (TaskItem.QuestionIsDeploy). Either order of `-` and the flag.
             // `task ask --deploy` with no text (the `-` forgotten) would otherwise store "--deploy" as a plain question.
