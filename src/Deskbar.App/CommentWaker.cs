@@ -654,7 +654,12 @@ sealed class CommentWaker : IDisposable
         // resume can carry a typed prompt.
         // Only the user's own comment may start a new session when none is left to resume (WakePlan.StartNew, task
         // b3da6664): not his Reevaluate press, not the manager's comment, not any of Deskbar's own messages.
-        var startsNew = startNew is not null && delivery.Reason == WakeReason.UserComment;
+        // Nor while a session joined the task only moments ago (review): a start's `launching` guard ends at the join, but the
+        // new session's transcript may not be written yet (ClaudeSessions.TranscriptOf caches no miss) and the list it is
+        // judged by is up to a poll old, so a second comment in that gap would start a second session. Such a comment then
+        // gets the old line instead, and the session that just joined reads the thread anyway.
+        var startsNew = startNew is not null && delivery.Reason == WakeReason.UserComment
+            && !task.Sessions.Any(session => tasks.Now - session.Joined < JustJoined);
         var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew),
             delivery, Lapsed, typed.HasValue);
         // THE MACHINE-BUSY PAUSE (task c454d19a, MidTurnOnly): only into a running turn, the way a comment reaches one (the
@@ -808,7 +813,12 @@ sealed class CommentWaker : IDisposable
 
     // The thread's line when a comment starts a new session (WakePlan.StartNew, task b3da6664), in place of the old "No
     // session of this task can be resumed, so the comment was not sent to Claude".
-    internal const string StartedNewLine = "No session of this task could be resumed, so the comment started a new one, which reads the thread first.";
+    // Worded as on its way (review): the start answers at once and may still fail, which it then says in the thread itself.
+    internal const string StartedNewLine = "No session of this task could be resumed, so a new one is starting for the comment. It reads the thread first.";
+
+    // How recently a session must have joined for a comment not to start another beside it (startsNew in DeliverOnce):
+    // longer than a list poll (about 15 s) plus the moment a new session takes to write its first transcript line.
+    static readonly TimeSpan JustJoined = TimeSpan.FromMinutes(2);
 
     // AN @browser RESTART HELD BACK (task 3c321bab). The plan stops a live session for an @browser comment only on the
     // chrome road (its waiter is alive), and that road is turned back into the inbox when the restart would do harm or

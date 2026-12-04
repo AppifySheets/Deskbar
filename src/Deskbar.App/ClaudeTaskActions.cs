@@ -239,12 +239,14 @@ public sealed class ClaudeTaskActions : IDisposable
     /// opens, and a start that fails says so in the thread. Uncapped (`clicked`), as his comment's resume is: his comment
     /// is his act. Its first message tells it to read the thread first (ClaudeStart.CarryOn), where the comment is.
     /// </summary>
-    // The likeliest folder rather than a refusal over several: a task that has had a session has exactly one (its latest
-    // session's repo), and a pick list cannot be shown from a comment box anyway.
+    // Only where there is one folder, as Start anyway (review): a task whose sessions all recorded a folder has exactly
+    // one (its latest session's repo), but one whose sessions recorded none falls through to the workspace's guesses, and
+    // taking the first of several silently could start in the wrong repo. A pick list cannot be shown from a comment box,
+    // so the refusal names the menu, which can.
     public Result StartForComment(TaskItem task) =>
-        Folders(task) is [var folder, ..]
-            ? Start(task, folder, quiet: true, clicked: true)
-            : Result.Failure("No folder is known to start a Claude session in. Start Claude on the task from its menu to pick one.");
+        Folders(task) is [var only]
+            ? Start(task, only, quiet: true, clicked: true)
+            : Result.Failure("Deskbar does not know which folder to start it in. Start Claude on the task from its menu to pick one.");
 
     /// <summary>
     /// Hold, and `task hold &lt;id&gt;`: the task's session is stopped and held until Petre starts it again

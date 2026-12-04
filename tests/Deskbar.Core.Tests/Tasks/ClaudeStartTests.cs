@@ -128,6 +128,18 @@ public class ClaudeStartTests
         Assert.DoesNotContain("task show", ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None)));
     }
 
+    // Review of task b3da6664: a task titled with a skill runs it on its first session only. A later one (a comment
+    // started it, its session having expired) carries on from the thread instead of running the job again.
+    [Fact]
+    public void A_skill_title_runs_only_on_the_tasks_first_session()
+    {
+        var gone = new TaskSession("old-session", @"E:\repos\TaskSpaces", t0, t0.AddHours(1));
+        var task = Task(taskId, "/refresh-pr 245", Maybe<Guid>.None);
+
+        Assert.StartsWith("/refresh-pr 245\n", ClaudeStart.FirstMessage(task, runsSkill: true));
+        Assert.StartsWith($"Deskbar task {taskId}: /refresh-pr 245\n", ClaudeStart.FirstMessage(task with { Sessions = [gone] }, runsSkill: true));
+    }
+
     [Fact]
     public void The_first_message_leaves_out_an_empty_status_line()
     {
