@@ -71,7 +71,7 @@ public partial class TasksWindow
     void DockBottom(DockPanel dock, TaskRowView row, ScrollViewer scroller)
     {
         var area = new StackPanel { Tag = DockedAreaTag };
-        if (PermissionCards(row) is { } cards) area.Children.Add(cards);
+        if (PermissionCards(row.Id) is { } cards) area.Children.Add(cards);
         // What Claude is doing now (task e89c5fa8): its to-do list and the working line, just above the box, for a page that
         // follows a session (TasksWindow.Transcript.cs ProgressFor). Collapsed while no turn is under way.
         if (ProgressFor(row.Id) is { } progress) area.Children.Add(progress);

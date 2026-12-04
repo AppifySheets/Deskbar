@@ -343,8 +343,21 @@ public static class ManagerSession
         listed.Where(agent => !IsManager(agent.Folder, managerFolder, longPath)).ToList();
 
     // The start command's arguments, in the order and forms the probe notes measured:
-    //  * --permission-mode dontAsk: a session defaults to auto mode, which runs everything; under dontAsk a command
-    //    with no allow rule is denied without a prompt.
+    //  * --permission-mode default: a session defaults to auto mode, which runs everything. Under default a command with
+    //    no allow rule ASKS: Deskbar's permission hook puts the question on the manager's page as a card (task 1e8c8b98,
+    //    RemoteControl.Permission.cs) and the Claude app shows it too, through the remote control below. This was dontAsk
+    //    until task 1e8c8b98, which refused such a command without a prompt: 103 refusals in the manager's transcripts
+    //    from 25 November to 4 December, some for commands the user wanted run, and nobody could say yes. Petre: "when
+    //    auto blocks a permission, change the session to manual or whatever else is needed for the user to get the
+    //    permission request and approve". The allow rules still decide what runs without asking, and the disallowed tools
+    //    are still off the session's list, so they never ask. The card never offers "switch to auto mode" for the manager
+    //    (PermissionChoices.Of). A saved session keeps its mode through a resume, so a manager started before this keeps
+    //    dontAsk until the next new one (the next day's, or after the page's Clear).
+    //    ONLY WHERE THE QUESTION CAN SHOW (`asks`, the review of task 1e8c8b98): the card needs "Answer Claude's permission
+    //    questions in Deskbar" and the Inbox look (AppState.ClaudePermissionsInEffect, TasksInbox), the hook's own rule in
+    //    RemoteControl.Permission.cs. Without them nobody sees the prompt, and a manager that asked would wait on it for
+    //    good, its inbox filling behind it; so it starts in dontAsk as before and is refused instead. The mode is chosen
+    //    at the start: turning the setting off later leaves the day's manager asking, in the terminal and the phone app.
     //  * --allowedTools: only the shim's `task` verbs and its `report` (task c28ed674; two rules after one flag, which
     //    takes a list), by its FULL path with forward slashes. The short `deskbar.cmd`
     //    form matches but is not on Git Bash's PATH, and a `$APPDATA` spelling hits a permission prompt.
@@ -352,8 +365,8 @@ public static class ManagerSession
     //    "i can't paste images in manager's chat"). A picture pasted on the manager's page is saved there and reaches the
     //    manager as an image line with its full path (ManagerActions.Send expands it), so the manager can Read what the
     //    user showed it, and task screenshots too. Read is therefore NOT in --disallowedTools: a deny rule beats every
-    //    allow rule, so a disallowed Read could never be scoped. Under dontAsk a Read of any other path has no allow rule
-    //    and is refused without a prompt (measured 2026-11-29 with `claude -p`: a picture inside the ruled folder read, a
+    //    allow rule, so a disallowed Read could never be scoped. Under dontAsk (the mode until task 1e8c8b98; it asks now,
+    //    see above) a Read of any other path had no allow rule and was refused without a prompt (measured 2026-11-29 with `claude -p`: a picture inside the ruled folder read, a
     //    text file beside it refused). The rule's path is PicturesRule's form, the one Claude Code matches on Windows.
     //  * --disallowedTools: no file, web, agent or timer tools; PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
@@ -373,12 +386,13 @@ public static class ManagerSession
     // `firstMessage`: the first prompt; FirstMessage (the overview) unless the start came from a message the user wrote on
     // the manager's page (task 6c4c067f), which then is the first prompt, since the user asked something of their own.
     // `picturesDir`: the state folder's task-images folder (TaskImages.Folder), the one place the manager may Read.
-    public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string picturesDir, string? firstMessage = null) =>
+    public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string picturesDir, string? firstMessage = null,
+        bool asks = true) =>
     [
         // A quarter of a task session's auto-compaction window (AutoCompactWindow, below). A wake's bare resume keeps it,
         // since the daemon saved it with the start.
         "--bg", "--model", "fable", "--autocompact", AutoCompactWindow, "-n", Name, "--remote-control", Name, "--strict-mcp-config",
-        "--permission-mode", "dontAsk",
+        "--permission-mode", asks ? "default" : "dontAsk",
         "--append-system-prompt-file", briefingPath,
         "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)",
         PicturesRule(picturesDir),
@@ -481,7 +495,11 @@ public static class ManagerSession
         $"  If an open task covers it, comment there, quoting the user. Otherwise: {shim} task add - --workspace <name> (a few",
         "  words naming the work), task describe <id> - quoting the user, then task start <id>. If start names several folders,",
         "  pass the right one with --folder; if it knows none, use another task's folder on that workspace (task show), else ask.",
-        "Free text always goes on stdin with - in its place, never quoted on the command line.",
+        // Task 1e8c8b98: the manager asks now rather than being refused (StartArguments), and each ask stops it until the
+        // user answers on its page. The commonest refused command was the shim through a variable (D=<shim>; $D task ...),
+        // which no allow rule matches, so it is named here. Joined onto the stdin line, under the 40 line cap.
+        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list waits for the user's yes "
+            + "on your page (or is refused), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ).",
         // Task a2e7022d: a Done task's close is allowed, only on the user's word (the shim cannot tell who asked). Same two
         // lines as the refusal they replace, under the 40 line cap.
         $"Only when the user tells you to: {shim} task close <id> closes a task that is Done (one call per task). Not one still at work, nor a recurring one.",
@@ -502,7 +520,7 @@ public static class ManagerSession
         // a line of its own in its description, so the task's session can Read the screenshot too. The panel shows such a
         // full-path line as text, not a thumbnail, until a full path is mapped back to the stored relative form.
         "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups, subagents or transcript reading.",
-        "A line ![image](<path>) is a picture the user pasted: Read it (pictures are all you may Read). A task made from it gets that line, on its own line, in its description.",
+        "A line ![image](<path>) is a picture the user pasted: Read it (pictures read without asking; any other file waits for the user's yes). A task made from it gets that line, on its own line, in its description.",
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
         "On a Deskbar wake:",

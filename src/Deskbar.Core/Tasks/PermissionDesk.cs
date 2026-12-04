@@ -111,9 +111,11 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// <c>Mark</c>: where a terminal or VS Code session's transcript stood when it asked, which says when it moved on
     /// (Settle); null for a background session, and for one whose transcript could not be found, whose question then goes
     /// only with its session's next event, a newer question or its expiry.
+    /// <c>Manager</c>: the question is the manager session's (task 1e8c8b98). The manager has no task, so its card goes on
+    /// the manager's page instead of a task's (OfManager), and its answers can never switch it to auto mode (Answer).
     /// </summary>
     public sealed record Pending(string Slot, PermissionRequest Request, DateTimeOffset Arrived, DateTimeOffset Until,
-        bool Listed = true, TranscriptMark? Mark = null);
+        bool Listed = true, TranscriptMark? Mark = null, bool Manager = false);
 
     readonly List<(Pending Pending, string Code)> held = [];
 
@@ -134,13 +136,20 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         held.Select(h => h.Pending).Where(p => board.TaskOf(p.Request.SessionId).Map(t => t.Id == taskId).GetValueOrDefault(false)).ToList();
 
     /// <summary>
+    /// The manager session's questions, the oldest first (task 1e8c8b98): what the manager's page draws as cards and what
+    /// the manager line on the bar and the panel says while one waits. Registered with <c>manager</c> set (Register).
+    /// </summary>
+    public IReadOnlyList<Pending> OfManager => held.Select(h => h.Pending).Where(p => p.Manager).ToList();
+
+    /// <summary>
     /// A question registered under the script's slot, and the code the script must see in its answer. Refused for a
     /// slot name the script would not make, a slot that is not a folder in the desk's folder, one already registered, or
     /// one holding anything at all (a file planted before the question was asked). Every older question of the same
     /// session is taken off first and its slot deleted (one card per session, the header's L5). <paramref name="listed"/>
     /// and <paramref name="mark"/> say how the question is watched (Pending).
     /// </summary>
-    public Result<string> Register(string slot, PermissionRequest request, bool listed = true, TranscriptMark? mark = null) =>
+    public Result<string> Register(string slot, PermissionRequest request, bool listed = true, TranscriptMark? mark = null,
+        bool manager = false) =>
         Result.SuccessIf(SlotName.IsMatch(slot ?? ""), $"\"{slot}\" is not a permission slot")
             .Ensure(() => held.All(h => h.Pending.Slot != slot), $"The slot {slot} is already registered")
             .Bind(() => Result.Try(() => Directory.Exists(SlotPath(slot!)) && !Directory.EnumerateFileSystemEntries(SlotPath(slot!)).Any(),
@@ -151,7 +160,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
                 Drop(h => h.Request.SessionId == request.SessionId);
                 var code = RandomNumberGenerator.GetHexString(32, lowercase: true);
                 var at = now();
-                held.Add((new Pending(slot!, request, at, at + HeldFor, listed, listed ? null : mark), code));
+                held.Add((new Pending(slot!, request, at, at + HeldFor, listed, listed ? null : mark, manager), code));
                 Changed?.Invoke();
                 return code;
             });
@@ -166,6 +175,11 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         // and its script would print nothing for them anyway (PermissionAnswer.LineFor).
         held.Any(h => h.Pending.Slot == slot && h.Pending.Request.IsDialog) && decision != PermissionDecision.Pass
             ? Result.Failure("This question takes its answers, not Allow or Deny.")
+            // The manager is never switched to auto mode (task 1e8c8b98): auto runs everything, which would undo the one
+            // reason it asks at all. Its card does not offer the choice (PermissionChoices.Of with manager set); this
+            // refuses it should anything else ever pass it.
+            : held.Any(h => h.Pending.Slot == slot && h.Pending.Manager) && decision == PermissionDecision.AllowAuto
+                ? Result.Failure("The manager is not switched to auto mode. Answer Yes or No.")
             : Handed(slot, (path, code) => Write(path, AnswerFile, $"{code} {PermissionAnswer.WordOf(decision)}\n"));
 
     /// <summary>

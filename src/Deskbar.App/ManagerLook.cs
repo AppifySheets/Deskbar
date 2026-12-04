@@ -40,6 +40,9 @@ internal static class ManagerLook
     /// <summary>The line's tooltip on both surfaces.</summary>
     internal const string Tip = "The manager asks you this. Click to open the manager and answer it there; your reply clears the line.";
 
+    /// <summary>The line's tooltip while the manager waits on a permission question (task 1e8c8b98): only the card clears it.</summary>
+    internal const string PermissionTip = "The manager waits for your answer to a permission question. Click to open the manager and answer it on its card.";
+
     /// <summary>The line's tooltip on both surfaces while it carries the manager's answer (task 2c5de076).</summary>
     internal const string AnswerTip = "The manager answered your message. Click to open the manager and read it; opening it clears the line.";
 }
@@ -49,11 +52,11 @@ internal static class ManagerLook
 /// AskedAt), or, while it has none, its unread answer to the user's message (Answer and AnsweredAt, task 2c5de076), with
 /// <paramref name="Answered"/> set. The question and the answer share the line because both ask for the same window.
 /// </summary>
-internal sealed record ManagerAsk(string Question, DateTimeOffset AskedAt, bool Answered = false)
+internal sealed record ManagerAsk(string Question, DateTimeOffset AskedAt, bool Answered = false, bool Permission = false)
 {
     /// <summary>The line's title: "Manager asks" or "Manager answered".</summary>
     internal string Verb => Answered ? "answered" : "asks";
 
     /// <summary>The line's tooltip, before the text itself.</summary>
-    internal string Tip => Answered ? ManagerLook.AnswerTip : ManagerLook.Tip;
+    internal string Tip => Answered ? ManagerLook.AnswerTip : Permission ? ManagerLook.PermissionTip : ManagerLook.Tip;
 }

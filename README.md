@@ -700,6 +700,13 @@ task that is waiting on you. When you tell it to, it closes tasks that are alrea
 It cannot delete or finish a task, or close one that is not done, and only what you say after "The user
 says:" counts as you. The next day a click ends yesterday's and starts a new one.
 
+When the manager wants to run anything beyond those commands, it asks you first, as long as "Answer Claude's
+permission questions in Deskbar" is ticked and the tasks panel uses the Inbox view (otherwise it is refused, as before). The question shows as a card at the
+foot of the manager's panel, with the same choices Claude Code's own dialog offers, except switching to auto mode, and
+as the violet manager line on the bar ("Manager: Asks permission to run: ..."), which opens the panel when clicked.
+The manager waits until you answer. Messages you send it meanwhile are kept and reach it when its turn ends. A
+manager started before this change keeps refusing such commands until the next day's manager, or until you use Clear.
+
 The manager opens in a panel of its own, docked just inside the tasks panel (just inside the bar while the tasks panel
 is closed), so your tasks stay where they were. It shows what the manager said and did as a chat, drawn like a task's
 page, with a box at the foot that has the keyboard as soon as the panel opens. While the manager works, the line above

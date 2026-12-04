@@ -177,10 +177,12 @@ public partial class TasksWindow
 
     // Part of the redraw signature while the page shows: the user's messages (a send changes only them).
     // The poll's source too: the manager starting, stopping or being replaced changes the state words and the stream.
+    // The manager's permission questions are part of it (task 1e8c8b98), so a card comes and goes with its question.
     string ManagerPageSignature() =>
         !managerPage ? ""
         : $"|manager|{managerFrom}|{transcript?.Source.Kind}|{transcript?.Source.SessionId}|"
-          + (Actions?.ManagerMessages?.Invoke() is { } messages ? $"{messages.Count}{messages.LastOrDefault()?.Id}" : "");
+          + (Actions?.ManagerMessages?.Invoke() is { } messages ? $"{messages.Count}{messages.LastOrDefault()?.Id}" : "")
+          + PermissionSignature(ManagerSession.PageId);
 
     // The page, drawn in DrawInbox's place for a task's page.
     void DrawManagerPage()
@@ -355,10 +357,14 @@ public partial class TasksWindow
     //   * THE BOX: a task page's comment box (CommentBox) keyed by PageId, styled as KeepBoxForDock styles a page's (no
     //     minimum height, the chat's text size), in the same frame DockBottom puts a task's box in, with the manager's Claude
     //     button on its left as a task's has (WithClaudeButton). Only where a message can go (the App wired SendToManager).
-    // Null when neither applies (no transcript to follow and no box).
+    //   * THE PERMISSION CARDS (task 1e8c8b98): the manager runs in default mode since then, so a command off its allow
+    //     list asks instead of being refused, and the question is drawn here as a task's page draws its session's
+    //     (PermissionCards, DockBottom's order: the cards first, then the working line and the box).
+    // Null when none applies (no question, no transcript to follow and no box).
     StackPanel? ManagerBoxArea(ScrollViewer scroller)
     {
         var area = new StackPanel { Tag = DockedAreaTag };
+        if (PermissionCards(ManagerSession.PageId) is { } cards) area.Children.Add(cards);
         if (ProgressFor(ManagerSession.PageId) is { } progress) area.Children.Add(progress);
         if (Actions?.SendToManager is not null)
         {

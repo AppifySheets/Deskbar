@@ -52,7 +52,8 @@ public static class ManagerCompaction
         if (record.Day != today || windowOpen || heldByLimit) return Maybe<ManagerCompactionStep>.None;
         if (lastResume is { } resumed && now - resumed < Grace) return Maybe<ManagerCompactionStep>.None;
         var row = listed.TryFirst(agent => agent.SessionId == record.SessionId);
-        if (row.HasValue && (row.Value.Busy || !row.Value.HasProcess)) return Maybe<ManagerCompactionStep>.None;
+        // Nor while it waits on a permission question (task 1e8c8b98): that lists as not busy, and the stop would throw it away.
+        if (row.HasValue && (row.Value.Busy || row.Value.WaitsOnPrompt || !row.Value.HasProcess)) return Maybe<ManagerCompactionStep>.None;
         // The step and the tried-key are keyed on the last billed call, so a manager with none (only refused wakes since it
         // began or was compacted, which ResumeCompaction can now judge big, task d0f0c630) is left to its next billed call.
         if (ResumeCompaction.LastCall(tail) is not { HasValue: true } lastCall) return Maybe<ManagerCompactionStep>.None;

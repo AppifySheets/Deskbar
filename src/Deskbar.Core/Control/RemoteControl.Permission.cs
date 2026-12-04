@@ -32,7 +32,10 @@ namespace Deskbar.Core.Control;
 //     answer needs the user's choice). A well-formed AskUserQuestion goes on a card of its own since task c047d0a0
 //     (Petre: "model this in the task so i don't have to open claude code"), which sends the user's picks back
 //     (DialogAsk); a plan goes on the plan card since task 8dbbaa0b (PlanAsk); the reply says "dialog" for both;
-//   * the manager session (it has no task), a session with no open task (unknown, or its task closed);
+//   * a session with no open task (unknown, or its task closed). The manager session has no task either, but its
+//     questions ARE shown, on the manager's page (task 1e8c8b98, Petre: "when auto blocks a permission, change the
+//     session to manual or whatever else is needed for the user to get the permission request and approve"). It ran in
+//     dontAsk until then and every command off its allow list was refused without a word (ManagerSession.StartArguments);
 //   * JSON that is not a PermissionRequest, a missing or refused slot (PermissionDesk.Register).
 //
 // THERE IS NO VERB THAT ANSWERS. An answer is a click in Deskbar's own window and nothing else, a deliberate exception
@@ -75,20 +78,22 @@ public sealed partial class RemoteControl
         // up), whether or not this one goes on a card: an AskUserQuestion dialog or a refused question means the session
         // no longer waits on the old one either. Their slots go, so a click can never reach a hook that stopped waiting.
         desk.Forget(asked.SessionId);
+        var fromManager = IsManagerFolder(Folder(request.From) ?? Folder(hook.Folder));
         return manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true }
             && hook is { Headless: false }
             // AskUserQuestion and ExitPlanMode each go on a card of their own when the card can draw them (DialogAsk,
             // task c047d0a0; PlanAsk, task 8dbbaa0b); one it cannot draw stays in the terminal.
             && (!asked.IsDialog || DialogAsk.Of(asked).HasValue || PlanAsk.Of(asked).HasValue)
             && request.Slot is { Length: > 0 } slot
-            && !IsManagerFolder(Folder(request.From) ?? Folder(hook.Folder))
-            && service.Board.TaskOf(asked.SessionId).HasValue
+            // A task's session, or the manager, whose questions go on its own page (PermissionDesk.OfManager).
+            && (fromManager || service.Board.TaskOf(asked.SessionId).HasValue)
                 // A background session is watched through `claude agents` (listed); any other through where its
                 // transcript stands now, which grows only once the question is answered (TranscriptMark). A dialog's mark
                 // names its tool, so the asking line written a moment late does not take the card off (task 0978f3f4).
                 ? desk.Register(slot, asked, listed: hook.Background,
                         mark: hook.Background ? null : TranscriptMark.Take(TranscriptMark.For(hook.Transcript, asked.AgentId),
-                            asked.IsDialog ? Maybe.From(asked.Tool) : Maybe<string>.None).GetValueOrDefault())
+                            asked.IsDialog ? Maybe.From(asked.Tool) : Maybe<string>.None).GetValueOrDefault(),
+                        manager: fromManager)
                     // A dialog's slot is told so ("<code> dialog"): its script then fetches and prints the line Deskbar
                     // holds for the dialog word and nothing else (PermissionAnswer.LineFor).
                     .Match(code => Said(asked.IsDialog ? $"{code} {PermissionAnswer.DialogKind}\r\n" : code + "\r\n"), _ => Quiet)

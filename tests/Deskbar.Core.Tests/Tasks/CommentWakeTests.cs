@@ -46,6 +46,21 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.StopThenResume(session, "aaaaaaaa"), plan);
     }
 
+    // Task 1e8c8b98: a background session blocked on a permission question or a dialog lists as not busy ("waiting"), with
+    // state "blocked". Stopping it would throw the user's question away, so even with its waiter lapsed the comment waits
+    // in the inbox for the turn's end. The manager asks since that task; its event wakes plan through PlanFor the same way.
+    [Fact]
+    public void A_session_blocked_on_a_prompt_is_never_stopped()
+    {
+        var session = Session("aaaaaaaa-1", 0);
+        var blocked = Listed("aaaaaaaa-1") with { State = Maybe.From(PermissionKeeper.Blocked) };
+
+        var plan = CommentWake.Plan(Task(TaskStatus.InProgress, session), [blocked], Everyone, _ => true, compactFirst: _ => true);
+
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), plan);
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.PlanFor([session], [blocked], Everyone, _ => true));
+    }
+
     // Final review, I3: a lapsed background session that is busy is never stopped (that would kill the turn it is in);
     // its comment waits in the inbox, where the waiter its turn's Stop starts finds it at once.
     [Fact]

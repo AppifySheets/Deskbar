@@ -29,6 +29,22 @@ public sealed class PermissionChoicesTests : IDisposable
     public void A_command_with_a_variable_offers_yes_auto_mode_and_no() =>
         Assert.Equal(["Yes", "Yes, and switch to auto mode", "No"], Words(Parsed(Hook("Bash", "echo \"$APPDATA\" > out.txt", "[]"))));
 
+    // Task 1e8c8b98: the manager asks the user rather than being refused, and auto mode would undo that, so its card never
+    // offers the switch. A suggested rule is still offered.
+    [Fact]
+    public void The_manager_is_never_offered_auto_mode() =>
+        Assert.Equal(["Yes", "Yes, and don't ask again for: git init *", "No"],
+            PermissionChoices.Of(Parsed(Hook("Bash", "git init", GitInitRule)), manager: true).Select(c => c.Words).ToList());
+
+    // The manager line's words for its permission question (task 1e8c8b98, PermissionDisplay.AskLine): a shell command in
+    // full, on one line; another tool by name.
+    [Fact]
+    public void The_manager_line_names_the_command_or_the_tool()
+    {
+        Assert.Equal("Asks permission to run: gh pr list", PermissionDisplay.AskLine(Parsed(Hook("Bash", "gh pr list", "[]"))));
+        Assert.Equal("Asks permission to use Read", PermissionDisplay.AskLine(Parsed(Hook("Read", "x", "[]"))));
+    }
+
     [Fact]
     public void A_suggested_rule_is_offered_in_the_terminals_words_before_auto_mode() =>
         Assert.Equal(["Yes", "Yes, and don't ask again for: git init *", "Yes, and switch to auto mode", "No"],

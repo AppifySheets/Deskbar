@@ -75,6 +75,13 @@ public sealed record ClaudeAgent(string SessionId, Maybe<string> ShortId, string
     /// with no state (interactive) counts as working, since nothing says otherwise.
     /// </summary>
     public bool TurnOver => !Busy || State.Match(state => state is "done" or "blocked", () => false);
+
+    /// <summary>
+    /// Whether the session waits on the user mid-turn: a permission question or a dialog (state "blocked", with status
+    /// "waiting", so Busy is false; PermissionKeeper.Blocked). Stopping such a session throws the question away, so
+    /// nothing that stops a "not busy" session may stop it (task 1e8c8b98: CommentWake, the manager's cold compaction).
+    /// </summary>
+    public bool WaitsOnPrompt => State.Map(state => state == "blocked").GetValueOrDefault(false);
 }
 
 public static partial class ClaudeAgents

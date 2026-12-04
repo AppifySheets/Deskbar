@@ -67,12 +67,15 @@ public partial class TasksWindow
     string PermissionSignature(Guid id) =>
         $"|perm:{string.Join(',', PermissionsOfTask(id).Select(p => p.Slot))}|{string.Join(',', permissionUnfolded)}|{permissionNote.GetValueOrDefault(id)}";
 
-    /// <summary>The cards of the page's task, docked at its bottom, or null when nothing waits (DrawInboxPage's hook).</summary>
-    FrameworkElement? PermissionCards(TaskRowView row)
+    /// <summary>
+    /// The cards of the page's task, docked at its bottom, or null when nothing waits (DrawInboxPage's hook). The manager's
+    /// page passes ManagerSession.PageId and gets the manager session's questions (task 1e8c8b98, ManagerBoxArea).
+    /// </summary>
+    FrameworkElement? PermissionCards(Guid id)
     {
-        var questions = PermissionsOfTask(row.Id);
-        ForgetEndedDialogs(row.Id, questions);
-        var note = permissionNote.GetValueOrDefault(row.Id);
+        var questions = PermissionsOfTask(id);
+        ForgetEndedDialogs(id, questions);
+        var note = permissionNote.GetValueOrDefault(id);
         if (questions.Count == 0 && note is null) return null;
         var stack = new StackPanel { Margin = new Thickness(10, 6, 10, 8) };
         if (note is not null)
@@ -80,9 +83,9 @@ public partial class TasksWindow
         // A multiple-choice dialog gets the dialog card (task c047d0a0, TasksWindow.DialogCard), a plan the plan card
         // (task 8dbbaa0b, TasksWindow.PlanCard); anything else the Allow / Deny card.
         foreach (var question in questions)
-            stack.Children.Add(DialogAsk.Of(question.Request) is { HasValue: true } dialog ? DialogCard(row.Id, question, dialog.Value)
-                : PlanAsk.Of(question.Request) is { HasValue: true } plan ? PlanCard(row.Id, question, plan.Value)
-                : PermissionCard(row.Id, question));
+            stack.Children.Add(DialogAsk.Of(question.Request) is { HasValue: true } dialog ? DialogCard(id, question, dialog.Value)
+                : PlanAsk.Of(question.Request) is { HasValue: true } plan ? PlanCard(id, question, plan.Value)
+                : PermissionCard(id, question));
         // A long command unfolded must not push the whole page off: the cards scroll inside 70% of the page at most, room for a
         // folded card with its buttons on a short panel.
         var scroller = new ScrollViewer
@@ -94,7 +97,7 @@ public partial class TasksWindow
             Content = stack,
         };
         // The same cards as the last draw start where that draw's scroller stood (see cardsScroller).
-        var shown = $"{row.Id}|{string.Join(',', questions.Select(q => q.Slot))}";
+        var shown = $"{id}|{string.Join(',', questions.Select(q => q.Slot))}";
         var offset = cardsScroller is { } last && cardsScrolled == shown ? last.VerticalOffset : 0;
         (cardsScroller, cardsScrolled) = (scroller, shown);
         if (offset > 0) scroller.Loaded += (_, _) => scroller.ScrollToVerticalOffset(offset);
@@ -125,8 +128,9 @@ public partial class TasksWindow
             card.Children.Add(Text($"In {text.Folder}", 11.5, InboxLook.Ink3, margin: new Thickness(0, 4, 0, 0)).Wrapped());
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
-        // The terminal's choices (PermissionChoices), then the card's own way back to the terminal.
-        PermissionChoices.Of(question.Request)
+        // The terminal's choices (PermissionChoices), then the card's own way back to the terminal. The manager's question
+        // never offers auto mode (task 1e8c8b98).
+        PermissionChoices.Of(question.Request, question.Manager)
             .Append(TerminalChoice)
             .ToList()
             .ForEach(choice => buttons.Children.Add(PermissionButton(task, question, choice)));
