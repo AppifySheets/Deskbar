@@ -320,6 +320,9 @@ public static class NativeMethods
 
     public const uint EDD_GET_DEVICE_INTERFACE_NAME = 0x1;
 
+    // DISPLAY_DEVICE.StateFlags: the monitor is attached and in use (some drivers list a stale one first on an output).
+    public const int DISPLAY_DEVICE_ACTIVE = 0x1;
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumDisplayDevicesW")]
     public static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE device, uint flags);
 

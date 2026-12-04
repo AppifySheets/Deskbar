@@ -325,8 +325,15 @@ public sealed partial class Tiler
     Maybe<int> FreeElsewhere(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board, int except,
         IReadOnlySet<WindowHandle> guarded) =>
         // Never a kept-clear screen (task c32c28bc): the redirect is for a window free to move, which never goes there.
+        // Asked once, outside the filter: each answer is an EnumDisplayDevices sweep.
+        manager.KeptClearScreenNumbers() is var clear
+            ? FreeElsewhere(workspace, screens, board, except, guarded, clear)
+            : Maybe<int>.None;
+
+    Maybe<int> FreeElsewhere(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board, int except,
+        IReadOnlySet<WindowHandle> guarded, IReadOnlySet<int> clear) =>
         screens.Values
-            .Where(s => s.Number != except && !manager.KeptClearScreenNumbers().Contains(s.Number))
+            .Where(s => s.Number != except && !clear.Contains(s.Number))
             .Select(s => (s.Number, Area: LargestFreeArea(workspace, s, board.On(s.Number), guarded)))
             .Where(c => c.Area.HasValue)
             .OrderByDescending(c => c.Area.Value)

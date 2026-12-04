@@ -35,11 +35,14 @@ public class KeptClearScreenTests
 
     Guid work;
 
-    WorkspaceManager Started(params WindowInfo[] open)
+    WorkspaceManager Started(params WindowInfo[] open) => StartedWith(state => state, open);
+
+    // `adjust` changes the saved state the manager starts from (a tiled workspace, entries already stored).
+    WorkspaceManager StartedWith(Func<AppState, AppState> adjust, params WindowInfo[] open)
     {
         var here = new Workspace(Guid.NewGuid(), "Work", Guid.NewGuid());
         desktops.Desktops.Add(new DesktopInfo(here.DesktopId!.Value, here.Name));
-        store.Stored = AppState.Empty with { Workspaces = [here] };
+        store.Stored = adjust(AppState.Empty with { Workspaces = [here] });
         work = here.DesktopId!.Value;
         desktops.CurrentDesktopId = work;
 
@@ -216,6 +219,87 @@ public class KeptClearScreenTests
         Assert.Empty(manager.KeptClearScreenNumbers());
         Assert.NotEqual(ControlReply.Ok, control.Execute(["keep-clear", "two", "on"]).ExitCode);
     }
+
+    // A window back from the tray raises Appeared again; it is not new, so it is not moved (review, 2026-12-04).
+    [Fact]
+    public void A_window_shown_again_from_the_tray_is_not_moved()
+    {
+        var manager = Started(code);
+        screen.Rects[code.Handle] = OnMain;
+        Assert.True(manager.SetKeptClear(2, true).IsSuccess);
+        var chat = Window(0x5, "Chat");
+        screen.Rects[chat.Handle] = OnPrompter;
+        monitor.Subject.OnNext(new WindowEvent(WindowEventKind.Hidden, chat));
+
+        Opens(chat, OnPrompter);
+
+        Assert.Equal(2, ScreenOf(chat));
+        Assert.Empty(screen.Moved);
+    }
+
+    // Every drop on a screen goes through the public MoveWindowToMonitor (the drop across a row's hairline, a pinned row,
+    // a strip on an unnamed desktop), and each one allows the app, not only Assign's.
+    [Fact]
+    public void A_window_moved_there_by_a_drop_allows_its_app()
+    {
+        var manager = Started(code);
+        screen.Rects[code.Handle] = OnMain;
+        Assert.True(manager.SetKeptClear(2, true).IsSuccess);
+
+        Assert.True(manager.MoveWindowToMonitor(code.Handle, 2).IsSuccess);
+
+        Assert.Equal(["Code"], manager.AllowedOnScreen(2));
+    }
+
+    // In the tiled workspace you are on, the Tiler places a new window (its fewest-windows rule never picks a kept-clear
+    // screen); the manager moving it too made it jump twice, possibly to two different screens.
+    [Fact]
+    public void In_a_tiled_workspace_you_are_on_the_manager_leaves_the_window_to_the_tiler()
+    {
+        var manager = StartedWith(state => state with { Workspaces = [state.Workspaces[0] with { Tiled = true }] }, code);
+        screen.Rects[code.Handle] = OnMain;
+        Assert.True(manager.SetKeptClear(2, true).IsSuccess);
+
+        var browser = Window(0x3, "msedge");
+        Opens(browser, OnPrompter);
+
+        Assert.DoesNotContain(screen.Moved, m => m.Window == browser.Handle);
+    }
+
+    // Unticking takes every entry found on the screen away, so the tick cannot come back from a second entry.
+    [Fact]
+    public void Unmarking_removes_every_entry_found_on_the_screen()
+    {
+        var manager = StartedWith(state => state with
+        {
+            KeptClearScreens =
+            [
+                new KeptClearScreen(@"\\?\DISPLAY#SPD0001#old1#{g}", ["A"], ModelIsUnique: true),
+                new KeptClearScreen(@"\\?\DISPLAY#SPD0001#old2#{g}", ["B"], ModelIsUnique: true),
+            ],
+        }, code);
+        Assert.Equal([2], manager.KeptClearScreenNumbers());
+
+        Assert.True(manager.SetKeptClear(2, false).IsSuccess);
+
+        Assert.Empty(manager.KeptClearScreenNumbers());
+    }
+
+    // Marking again a screen found only by its model binds the entry to the monitor's own path, keeping its apps.
+    [Fact]
+    public void Marking_a_screen_found_by_its_model_binds_it_to_its_own_path()
+    {
+        var manager = StartedWith(state => state with
+        {
+            KeptClearScreens = [new KeptClearScreen(@"\\?\DISPLAY#SPD0001#old#{g}", ["Teleprompter"], ModelIsUnique: true)],
+        }, code);
+
+        Assert.True(manager.SetKeptClear(2, true).IsSuccess);
+
+        var entry = Assert.Single(store.Stored.KeptClearScreens);
+        Assert.Equal(PrompterId, entry.MonitorId);
+        Assert.Equal(["Teleprompter"], entry.AllowedApps);
+    }
 }
 
 // Which connected monitor a kept-clear entry is (KeptClearScreen.ScreenAmong).
@@ -236,15 +320,25 @@ public class KeptClearScreenMatchTests
     [Fact]
     public void The_only_monitor_of_the_same_model_is_found()
     {
-        var entry = new KeptClearScreen(@"\\?\DISPLAY#SPD0001#7&aaaa&0&UID256#{e6f07b5f}", []);
+        var entry = new KeptClearScreen(@"\\?\DISPLAY#SPD0001#7&aaaa&0&UID256#{e6f07b5f}", [], ModelIsUnique: true);
 
         Assert.Equal(3, entry.ScreenAmong(new Dictionary<int, string> { [1] = Dell7, [3] = @"\\?\DISPLAY#SPD0001#7&bbbb&0&UID257#{e6f07b5f}" }).Value);
+    }
+
+    // Two identical monitors when the screen was marked: the one left after the marked one is unplugged is the OTHER
+    // monitor, so the entry is not found by its model (review, 2026-12-04).
+    [Fact]
+    public void An_entry_marked_beside_a_twin_is_not_found_by_model()
+    {
+        var entry = new KeptClearScreen(Dell7, [], ModelIsUnique: false);
+
+        Assert.True(entry.ScreenAmong(new Dictionary<int, string> { [1] = @"\\?\DISPLAY#DELD107#5&2b778957&0&UID9999#{e6f07b5f}" }).HasNoValue);
     }
 
     [Fact]
     public void Two_monitors_of_one_model_find_nothing_by_model()
     {
-        var entry = new KeptClearScreen(@"\\?\DISPLAY#DELD107#other#{e6f07b5f}", []);
+        var entry = new KeptClearScreen(@"\\?\DISPLAY#DELD107#other#{e6f07b5f}", [], ModelIsUnique: true);
 
         Assert.True(entry.ScreenAmong(new Dictionary<int, string>
         {
