@@ -4,10 +4,12 @@ using static Deskbar.Core.Tests.Tiling.Trees;
 
 namespace Deskbar.Core.Tests.Tiling;
 
-// A NEW WINDOW LOOKS AT THE OTHER SCREENS BEFORE IT HALVES A TILE (spec 2026-11-22-tile-lock-and-other-screens,
-// behaviour steps 3 and 4). Petre: "when opening windows, check if there's space on another screen too", and from the
-// two meanings of space he picked A: an opening kept on any screen, or a screen with nothing of this workspace on it.
-// Not balancing by tile size. A window dropped on a screen, or restored from minimized, still never leaves its screen.
+// A NEW WINDOW GOES TO THE SCREEN WITH THE FEWEST WINDOWS (task c32c28bc, 2026-12-04, replacing steps 3 to 5 of spec
+// 2026-11-22-tile-lock-and-other-screens). Petre: "when opening a new window in a tiled workspace, it should go to the
+// screen with the least amount of windows", and of the two answers for a kept opening he picked B: the count always
+// decides, and an opening on a busier screen waits. A tie goes to the screen of the tile last used, then the screen the
+// window opened on. An empty screen holds no window, so it still wins. A window dropped on a screen, or restored from
+// minimized, still never leaves its screen.
 public sealed partial class TilerTests
 {
     static readonly WindowRect Area3 = new(3840, 0, 5760, 1040);
@@ -76,13 +78,48 @@ public sealed partial class TilerTests
         Assert.Empty(tiler.Board.On(2));
     }
 
-    // Screen 2: W2 | W3 with keep-space on. W3 closes and its half stays open. W4 opens on screen 1, where W1 was used
-    // last: it fills screen 2's opening rather than halving W1.
+    // Screen 1 holds W1 and W2, screen 2 holds W3. W1 was used last and W4 opens on screen 1, but screen 2 has fewer
+    // windows, so W4 goes there and splits W3, the only tile on it.
     [Fact]
-    public void An_opening_on_another_screen_is_filled_before_a_tile_is_split()
+    public void A_new_window_goes_to_the_screen_with_the_fewest_windows()
     {
         surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
-        Exists(W(1), alpha, screen: 1);
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 1));
+        Exists(W(3), alpha, screen: 2);
+        Start();
+        Uses(W(1));
+
+        Opens(W(4), alpha, screen: 1);
+
+        Assert.Equal([W(1), W(2)], tiler.Board.On(1));
+        AssertArranged([W(3), W(4)], Columns([0.5, 0.5], [1.0], [1.0]), Area2, screen: 2);
+    }
+
+    // On the screen with the fewest windows the tile last used THERE is split, not the largest. Screen 2: W3 | W4, W4
+    // used last on it. Screen 1: W1, W2, W5. W6 opens and halves W4, the tile last used on screen 2.
+    [Fact]
+    public void On_the_screen_with_the_fewest_windows_the_tile_last_used_there_is_split()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        new[] { 1, 2, 5 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 1));
+        new[] { 3, 4 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 2));
+        Start();
+        Uses(W(4));
+        Uses(W(1));
+
+        Opens(W(6), alpha, screen: 1);
+
+        Assert.Equal(3, tiler.Board.On(1).Count);
+        AssertArranged([W(3), W(4), W(6)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]), Area2, screen: 2);
+    }
+
+    // Screen 2: W2 | W3 with keep-space on. W3 closes and its half stays open, so screen 2 has one window and an
+    // opening. Screen 1 has W1 and W5. W4 goes to screen 2, the one with fewer windows, and fills the opening there.
+    [Fact]
+    public void An_opening_on_the_screen_with_the_fewest_windows_is_filled()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        new[] { 1, 5 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 1));
         new[] { 2, 3 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 2));
         Start();
         Assert.True(manager.SetTileKeepsSpace(alpha.Id, true).IsSuccess);
@@ -91,7 +128,47 @@ public sealed partial class TilerTests
 
         Opens(W(4), alpha, screen: 1);
 
-        AssertArranged([W(1)], TileLayout.Automatic(1));
+        Assert.Equal([W(1), W(5)], tiler.Board.On(1));
+        AssertArranged([W(2), W(4)], Columns([0.5, 0.5], [1.0], [1.0]), Area2, screen: 2);
+    }
+
+    // Petre's option B. Screen 2: W2, W3, W5 with keep-space on; W5 closes, leaving two windows and an opening. Screen 1
+    // has one window, so W4 goes there and splits W1, even though it opened on screen 2 next to the opening. The
+    // opening stays for a later window.
+    [Fact]
+    public void An_opening_on_a_screen_with_more_windows_waits()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        new[] { 2, 3, 5 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 2));
+        Start();
+        Assert.True(manager.SetTileKeepsSpace(alpha.Id, true).IsSuccess);
+        Closes(W(5));
+        Uses(W(2));
+
+        Opens(W(4), alpha, screen: 2);
+
+        AssertArranged([W(1), W(4)], Columns([0.5, 0.5], [1.0], [1.0]));
+        Assert.Equal([W(2), W(3)], tiler.Board.On(2));
+    }
+
+    // Two windows that arrive in one evaluate spread out: screens 1 and 2 hold one window each. W3 takes screen 1 (the
+    // tie goes to the screen of W1, used last), which then holds two, so W4 goes to screen 2.
+    [Fact]
+    public void Two_windows_in_one_evaluate_spread_over_the_screens()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Exists(W(2), alpha, screen: 2);
+        Start();
+        Uses(W(1));
+
+        SwitchTo(beta);
+        Opens(W(3), alpha, screen: 2);
+        Opens(W(4), alpha, screen: 2);
+        SwitchTo(alpha);
+
+        Assert.Equal([W(1), W(3)], tiler.Board.On(1));
         Assert.Equal([W(2), W(4)], tiler.Board.On(2));
     }
 
