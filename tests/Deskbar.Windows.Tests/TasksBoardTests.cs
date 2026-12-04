@@ -8205,6 +8205,70 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(closing, t.Window.Keys);
         Assert.Contains(other, t.Window.Keys);
     });
+
+    // TASK 0469ea9b (Petre: "finished should clear up as soon as i'm out of the bar, or i switch to any other section").
+    // The pointer leaving the panel lets the lines he closed go at once, without waiting for the idle timer, and they stay
+    // closed.
+    [Fact]
+    public void The_pointer_leaving_the_panel_lets_the_lines_he_closed_go() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var closing = t.Tasks.AddNote("Old errand", Maybe<Guid>.None).Value.Id;
+        var other = t.Tasks.AddNote("Dishwasher tablets", Maybe<Guid>.None).Value.Id;
+        t.Controller.Show();
+        TouchPanel(t.Window);
+        Assert.True(t.Controller.Close(closing).IsSuccess);
+        t.Timers.FireAll();
+        Assert.True(t.Window.IsClosing(closing));
+
+        t.Controller.PointerLeft();
+
+        Assert.DoesNotContain(closing, t.Window.Keys);
+        Assert.Contains(other, t.Window.Keys);
+        Assert.Equal(TaskStatus.Closed, t.Tasks.Board.Tasks.Single(x => x.Id == closing).Status);
+    });
+
+    // A line still inside its six seconds when the pointer leaves keeps its Undo for them, then leaves when they end; one
+    // closed after the pointer came back is held again, as before.
+    [Fact]
+    public void A_line_closed_just_before_the_pointer_left_goes_when_its_six_seconds_end() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var first = t.Tasks.AddNote("Old errand", Maybe<Guid>.None).Value.Id;
+        var second = t.Tasks.AddNote("Dishwasher tablets", Maybe<Guid>.None).Value.Id;
+        t.Controller.Show();
+        TouchPanel(t.Window);
+        Assert.True(t.Controller.Close(first).IsSuccess);
+
+        t.Controller.PointerLeft();
+        Assert.True(t.Window.IsClosing(first));
+        t.Timers.FireAll();
+        Assert.DoesNotContain(first, t.Window.Keys);
+
+        TouchPanel(t.Window);
+        Assert.True(t.Controller.Close(second).IsSuccess);
+        t.Timers.FireAll();
+        Assert.True(t.Window.IsClosing(second));
+    });
+
+    // Another view (here the Matrix) lets them go too, those still inside their six seconds included: the list he closed
+    // them in is no longer on screen.
+    [Fact]
+    public void Another_view_lets_the_lines_he_closed_go() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var closing = t.Tasks.AddNote("Old errand", Maybe<Guid>.None).Value.Id;
+        t.Controller.Show();
+        TouchPanel(t.Window);
+        Assert.True(t.Controller.Close(closing).IsSuccess);
+
+        t.Window.Actions!.ShowMatrix(true);
+        t.Window.Actions!.ShowMatrix(false);
+
+        Assert.DoesNotContain(closing, t.Window.Keys);
+        Assert.Equal(TaskStatus.Closed, t.Tasks.Board.Tasks.Single(x => x.Id == closing).Status);
+    });
+
     // His own move on another line (here a flag toggle, which takes the task to another quadrant) is drawn at once while
     // the list holds for the thread he has open: a drop or a toggle that stayed put would look like it failed (review).
     [Fact]

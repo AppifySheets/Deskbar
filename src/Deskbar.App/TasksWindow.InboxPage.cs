@@ -223,7 +223,12 @@ public partial class TasksWindow
             }
             else if (inboxPage is null) inboxListOffset = Scroller.VerticalOffset;
             inboxPage = id;
-            if (inbox.Tabbed && inbox.TabToShow(id, inboxTab) is { HasValue: true } tab) inboxTab = tab.Value;
+            if (inbox.Tabbed && inbox.TabToShow(id, inboxTab) is { HasValue: true } tab)
+            {
+                var was = inboxTab;
+                inboxTab = tab.Value;
+                TabMovedFrom(was);
+            }
             RedrawInbox();
             return true;
         }
@@ -243,7 +248,9 @@ public partial class TasksWindow
         if (inboxPage is not null || managerPage) return true;
         if (terminalInFront && inbox.Tabbed && inbox.TabToShow(id, inboxTab) is { HasValue: true } holder && holder.Value != inboxTab)
         {
+            var was = inboxTab;
             inboxTab = holder.Value;
+            TabMovedFrom(was);
             // Brought into view once its line is drawn: a redraw held by a press in flight (MustWait) draws it later.
             inboxRevealPending = id;
             RedrawInbox();

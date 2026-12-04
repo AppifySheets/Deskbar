@@ -169,6 +169,8 @@ public partial class TasksWindow
             {
                 dropQueued = false;
                 Flush();
+                // A drop let go of outside the panel took no MouseLeave (task 0469ea9b, RecheckPointer).
+                RecheckPointer();
             }
         }));
     }
@@ -198,6 +200,7 @@ public partial class TasksWindow
     {
         EndDrag();
         Flush();
+        RecheckPointer();
     }
 
     // The state first, then the capture: releasing it raises LostMouseCapture, which must find no drag left.

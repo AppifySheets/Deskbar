@@ -85,10 +85,25 @@ public partial class TasksWindow
     /// <summary>A tab button's click, and for the tests.</summary>
     internal void ChooseInboxTab(InboxTab tab)
     {
+        var another = tab != inboxTab;
         inboxTab = tab;
         // The user picked a tab: a task just added is no longer followed into another (FollowAddedTask).
         inboxFollowed = null;
+        // Another tab: the lines he closed on the one he left go with it (task 0469ea9b, TasksBoard.LineHold.cs). When there
+        // were any, the board has just redrawn, the new tab included, so a second draw here would only repeat it.
+        if (another && Actions?.LeftList?.Invoke() == true) return;
         RedrawInbox();
+    }
+
+    // A tab switch the window makes by itself, following his own action (a note he added, a task picked on the bar, a page
+    // opened, a terminal brought forward): the list he closed lines in is off screen all the same, so they go as on a tab
+    // he picked (task 0469ea9b, TasksBoard.LeftList). Told after the current step, not inside it: these run in the middle
+    // of a draw or a page change, and the board's redraw must not re-enter it (CLAUDE.md, "Re-entrancy in the bar's
+    // rebuild"). The board redraws only when there was a line to let go.
+    void TabMovedFrom(InboxTab was)
+    {
+        if (was == inboxTab) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () => Actions?.LeftList?.Invoke());
     }
 
     /// <summary>
