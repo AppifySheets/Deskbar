@@ -345,7 +345,7 @@ public static class SessionBriefing
     // only put the board right and ended with "change nothing ... then stop", so a pull request left behind its base, red
     // or with unanswered review comments stayed that way after a press. Now the open pull requests come first: the session
     // reads what is in each and where it stands on GitHub, and does its own part at once (rebase, fix a failed check,
-    // answer review comments, watch running checks), the way the briefing's "keep it on top of its base" rule asks. Only
+    // answer review comments, watch running checks), the way the briefing's pull request rule asks (rebase only what GitHub cannot land, task cf33474c). Only
     // then does it square the board. A rebase pushes after a quick build at most and leaves the tests to CI, as the
     // briefing says. A press while the session is mid-work arrives at its next waiter, so the last line says to go on
     // with that work rather than stop.
@@ -365,7 +365,7 @@ public static class SessionBriefing
         + "\nFirst, each pull request of yours that is still open: look at what is in it and where it stands "
         + "(gh pr view <url> --json state,mergeable,mergeStateStatus,baseRefName,reviewDecision,statusCheckRollup, and its review comments), then do your part now:\n"
         // Task cf33474c: only what GitHub's "Rebase and merge" cannot land by itself; merely behind is left to the merge.
-        + "- GitHub cannot rebase and merge it (mergeable CONFLICTING, or mergeStateStatus BEHIND where the repository requires it up to date): rebase it onto the latest base (main, or the branch of the pull request below it in a stack), resolve the conflicts, run a quick build at most and push with --force-with-lease, checking right before the push that it is still open; CI runs the tests (use the repository's own skill for this if it has one, such as refresh-pr). Merely behind its base: leave it, the merge rebases it\n"
+        + "- GitHub cannot rebase and merge it (mergeable CONFLICTING, canBeRebased false, which only gh api graphql shows, or mergeStateStatus BEHIND where the repository requires it up to date): rebase it onto the latest base (main, or the branch of the pull request below it in a stack), resolve the conflicts, run a quick build at most and push with --force-with-lease, checking right before the push that it is still open; CI runs the tests (use the repository's own skill for this if it has one, such as refresh-pr). Merely behind its base: leave it, the merge rebases it\n"
         + "- a failed check: read the failure (gh run view <run id> --log-failed), fix it and push\n"
         + "- review comments not answered yet: address them and push\n"
         // Review finding: a resumed session's prompt also gets WatchedHint ("do not run your own watch loop") when Deskbar
@@ -985,7 +985,7 @@ public static class SessionBriefing
         // only when GitHub cannot": it conflicts, or it is BEHIND where the repository requires it up to date (a repository
         // without that rule reports CLEAN however far behind, measured). "If the base moves again while CI runs" went with
         // it, and the state is checked right before the rebase and the push, since the user may merge in between.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (mergeable CONFLICTING, or mergeStateStatus BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. A quick build may precede the push, a test run never: CI tests what you pushed; test locally only if CI fails. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
+        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. A quick build may precede the push, a test run never: CI tests what you pushed; test locally only if CI fails. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
         $"  {Shim} task answered --session {sessionId}   (when the user's reply or you settle your question; run it straight away; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once it is resolved.",

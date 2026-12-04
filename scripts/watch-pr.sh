@@ -18,7 +18,9 @@
 # owns). When Deskbar does watch it, do not run this: act when Deskbar's nudge comes.
 # A Monitor lasts at most 30 minutes and dies with the session, so re-arm it when it expires.
 # A "cannot land" line means: run the refresh-pr skill now, which checks the state again first
-# (see docs/claude/pull-requests.md). Start it from the worktree root, since the path is relative.
+# (see docs/claude/pull-requests.md). A "now targets" line is information only: the pull request
+# below it in a stack merged, and a "cannot land" line follows if GitHub cannot land this one.
+# Start it from the worktree root, since the path is relative.
 #
 # Usage: bash scripts/watch-pr.sh <pr number> [owner/repo]   (repo defaults to AppifySheets/Deskbar)
 

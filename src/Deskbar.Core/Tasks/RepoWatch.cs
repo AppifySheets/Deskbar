@@ -19,7 +19,7 @@ namespace Deskbar.Core.Tasks;
 // with plain values and no clock, scheduler or gh.
 //
 // THE GH ANSWERS. One GraphQL query per repository asks, for each in-flight pull request, its state, mergeable flag,
-// base branch, that base branch's head commit and its merge commit. The merge commit's workflow runs come from
+// canBeRebased and mergeStateStatus (whether GitHub can land it itself, task cf33474c), base branch, that base branch's head commit and its merge commit. The merge commit's workflow runs come from
 // `gh run list --commit <sha> --json name,status,conclusion,url`. Both parsers fail loudly (Result.Failure) on anything
 // unexpected, as RunningChanges.ParseMerge does: a look that cannot be read is a failed look, never a guess.
 public static class RepoWatch
@@ -34,7 +34,7 @@ public static class RepoWatch
     // The pull requests of a task that keep it in flight (the spec's "In flight"): the task has a Claude session, is open
     // and not Done, is not a recurring task between runs, and each link is not known (Seen) to be closed unmerged. Done
     // ends flight because Done comes LAST in the briefing's order (merged, released, deployed, done); a snoozed task
-    // still counts, its pull request falls behind main all the same.
+    // still counts, its pull request can start to conflict all the same.
     static IEnumerable<PullRequestLink> FlightLinks(TaskItem task, RepoWatchState state) =>
         Flying(task)
             ? RunningChanges.Watched(task).Where(l => !(state.Seen.TryGetValue(l.Key, out var seen) && seen == PullRequestState.Closed))
@@ -147,9 +147,13 @@ public static class RepoWatch
             // 22 commits behind main, answered MERGEABLE, mergeStateStatus CLEAN, canBeRebased true. So the nudge fires only
             // when GitHub itself says it cannot land the pull request (CannotLand): it conflicts, or its commits cannot be
             // rebased one by one, or the repository requires it to be up to date and it is behind.
-            // Once per base head, snoozed tasks too (a pull request nobody can merge is the one thing worth resuming for).
+            // Once per base head, snoozed tasks too (a pull request nobody can merge is the one thing worth resuming for),
+            // except when it is only BEHIND (review finding): in a repository that requires up to date, every push to the
+            // base is a new head while it stays behind, so a snoozed task's stopped session would be resumed on every move
+            // of the base, the very thing the old base-moved rule spared it. Its session hears of it once the snooze ends.
             // UNKNOWN is neither stuck nor clear: GitHub is still computing, so nothing fires until it has an answer.
             if (CannotLand(f) is { HasValue: true } why
+                && !(task.IsSnoozed && OnlyBehind(f))
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
                 yield return (RebaseText(f, why.Value), true);
             // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
@@ -239,6 +243,9 @@ public static class RepoWatch
         : f.Behind ? Maybe.From($"it is behind {f.BaseRef} and the repository requires it to be up to date before it merges")
         : Maybe<string>.None;
 
+    // Blocked only because the repository requires it up to date: no conflict, and GitHub could replay its commits.
+    static bool OnlyBehind(PullFacts f) => f.Mergeable == Mergeable.Mergeable && f.CanBeRebased && f.Behind;
+
     // GitHub has said it can land it: open, mergeable known and nothing in CannotLand. Clears the nudge memory.
     static bool CanLand(PullFacts f) => f.State == PullRequestState.Open && f.Mergeable == Mergeable.Mergeable && CannotLand(f).HasNoValue;
 
@@ -248,8 +255,11 @@ public static class RepoWatch
     // "Onto the latest": by the time the session reads this the base may have moved again.
     static string RebaseText(PullFacts f, string why) =>
         $"GitHub cannot rebase and merge {f.Link.Label} by itself: {why}. Right before you rebase, and again right before you push, "
-        + $"check it is still open and still blocked (gh pr view {f.Link.Number} --repo {f.Link.Owner}/{f.Link.Repo} --json state,mergeable,mergeStateStatus); "
-        + $"if it merged, closed or GitHub can now land it, leave it alone. Otherwise rebase it onto the latest {f.BaseRef}, resolve and push it now, by the repository's own rules.";
+        // Review finding: gh pr view has no canBeRebased, so a check through it reads MERGEABLE and CLEAN for a pull request
+        // GitHub cannot rebase, and the session stood down. The check is the watch's own GraphQL question instead.
+        + $"check it is still open and still blocked (gh api graphql -f query='{{ repository(owner: \"{f.Link.Owner}\", name: \"{f.Link.Repo}\") {{ pullRequest(number: {f.Link.Number}) {{ state mergeable mergeStateStatus canBeRebased }} }} }}'): "
+        + "blocked is mergeable CONFLICTING, canBeRebased false with mergeable MERGEABLE, or mergeStateStatus BEHIND. "
+        + $"If it merged, closed or GitHub can now land it, leave it alone. Otherwise rebase it onto the latest {f.BaseRef}, resolve and push it now, by the repository's own rules.";
 
     /// <summary>
     /// Whether a rebase nudge about <paramref name="keys"/> (WatchNudge.PullRequests) is still worth delivering: at least one
@@ -353,7 +363,7 @@ public static class RepoWatch
 
     /// <summary>
     /// The GraphQL text asking about every pull request in <paramref name="links"/>, all of one repository (the first
-    /// link's): <c>p12: pullRequest(number: 12) { state mergeable baseRefName baseRef { target { oid } } mergeCommit { oid } }</c>
+    /// link's): <c>p12: pullRequest(number: 12) { state mergeable canBeRebased mergeStateStatus baseRefName baseRef { target { oid } } mergeCommit { oid } }</c>
     /// inside <c>repository(owner: "...", name: "...")</c>. Owner and repo are GitHub names (letters, digits, '-', '_',
     /// '.'), which AskedPullRequests' link pattern already guarantees, so nothing here needs escaping.
     /// </summary>

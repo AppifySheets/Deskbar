@@ -173,7 +173,7 @@ public class SetAsideStopHookTests
         Assert.Contains("follow up on whatever is happening with it", message);
         Assert.Contains("deploy pull requests: https://github.com/AppifySheets/stacks/pull/12", message);
         // Task cf33474c: only a pull request GitHub cannot rebase and merge by itself is rebased; merely behind is left.
-        Assert.Contains("GitHub cannot rebase and merge it (mergeable CONFLICTING, or mergeStateStatus BEHIND where the repository requires it up to date): rebase it onto the latest base", message);
+        Assert.Contains("GitHub cannot rebase and merge it (mergeable CONFLICTING, canBeRebased false, which only gh api graphql shows, or mergeStateStatus BEHIND where the repository requires it up to date): rebase it onto the latest base", message);
         Assert.Contains("push with --force-with-lease, checking right before the push that it is still open; CI runs the tests", message);
         Assert.Contains("Merely behind its base: leave it, the merge rebases it", message);
         Assert.Contains("a failed check: read the failure", message);

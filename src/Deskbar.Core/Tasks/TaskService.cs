@@ -907,7 +907,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // DESKBAR WATCHES THE PULL REQUESTS (Deskbar task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md,
     // rules in RepoWatch). The watch's memory lives here, IN MEMORY ONLY and never saved: a restart starts from
-    // RepoWatchState.Empty, so base heads are recorded again without a nudge, a merge in the middle of being followed is
+    // RepoWatchState.Empty, so a pull request GitHub still cannot land is told again, a merge in the middle of being followed is
     // left to its session, and with it the StalledTasks exception lapses (the stalled ask then reaches the session within
     // 15 minutes). RepoWatchPoll feeds Watched and Followed with the pure rules' answers; CommentWaker delivers WatchNudges.
     RepoWatchState watch = RepoWatchState.Empty;

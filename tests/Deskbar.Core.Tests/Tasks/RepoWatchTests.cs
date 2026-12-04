@@ -96,8 +96,22 @@ public sealed class RepoWatchTests
 
         var text = Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Text;
 
-        Assert.Contains("gh pr view 1 --repo AppifySheets/Deskbar --json state,mergeable,mergeStateStatus", text);
-        Assert.Contains("if it merged, closed or GitHub can now land it, leave it alone", text);
+        // Review finding: the check is GraphQL with canBeRebased, which gh pr view cannot show.
+        Assert.Contains("pullRequest(number: 1) { state mergeable mergeStateStatus canBeRebased }", text);
+        Assert.Contains("repository(owner: \"AppifySheets\", name: \"Deskbar\")", text);
+        Assert.Contains("If it merged, closed or GitHub can now land it, leave it alone", text);
+    }
+
+    // Review finding: in a repository that requires up to date, a BEHIND pull request is a new block at every base head,
+    // so a snoozed task is spared it (as it was spared base moves); a conflict still reaches it.
+    [Fact]
+    public void SnoozedTaskIsNotNudgedForBehindOnly()
+    {
+        var (board, ids) = Board(Pr1);
+        board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
+
+        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1") with { Behind = true }).Nudges);
+        Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { Behind = true }).Nudges);
     }
 
     // A rebase nudge waiting for delivery is due only while one of its pull requests is still open and still blocked.

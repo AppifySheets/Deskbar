@@ -9,7 +9,9 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   (`canBeRebased` false), or the repository requires it to be up to date and it is not
   (`mergeStateStatus` BEHIND). While GitHub is still computing (UNKNOWN), wait for its answer.
   Right before the rebase, and again right before the push, check that it is still open and
-  still blocked; if it merged, closed or became mergeable, leave it alone.
+  still blocked, with the GraphQL query in the `refresh-pr` skill's step 2 (`gh pr view` has no
+  `canBeRebased`, so a check through it reads MERGEABLE for a pull request GitHub cannot rebase).
+  If it merged, closed or GitHub can now land it, leave it alone.
 
   This replaced "keep it on top of its base" on 2026-12-04 (Deskbar task cf33474c). The watch
   used to nudge on every move of main, and a session rebased and force-pushed
@@ -48,7 +50,10 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
 
   A Monitor lasts at most 30 minutes and dies with the session, so re-arm it when it expires, and
   say in the final message that the watch ends when the session does. Pull requests here merge
-  with "Rebase and merge", which keeps the commits of a pull request that is already on top of
-  its base, so a stack merged from the bottom up lands without another rebase; squash would
-  break the pull requests above. Branches are deleted on merge, so the next pull request in a
-  stack retargets to main by itself.
+  with "Rebase and merge"; squash would break the pull requests above in a stack. Branches are
+  deleted on merge, so the next pull request in a stack retargets to main by itself. Since a
+  pull request merely behind is no longer rebased first (2026-12-04), "Rebase and merge" may
+  rewrite the bottom one's commits as it lands, and the one above then retargets to main still
+  carrying the old copies. Not measured yet whether GitHub then still lands it cleanly. The rule
+  covers it either way: if GitHub reports the one above as conflicting or not rebaseable, the
+  watch says so and the session rebases it; if GitHub can land it, it is left alone.

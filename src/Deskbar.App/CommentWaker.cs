@@ -239,8 +239,8 @@ sealed class CommentWaker : IDisposable
             // Dropped when the task reported the deploy, finished or was put aside while this waited behind another delivery.
             StillDue = () => tasks.StillWaitsOnDeploy(notice),
         });
-        // A NUDGE FROM DESKBAR'S REPOSITORY WATCH (task c8e6967d, RepoWatch) rides them too: the base of the task's pull
-        // request moved, it conflicts, it merged, or the runs on its merge commit finished. Quiet: it leaves no line in the
+        // A NUDGE FROM DESKBAR'S REPOSITORY WATCH (task c8e6967d, RepoWatch) rides them too: GitHub cannot land the task's
+        // pull request by itself (task cf33474c), it merged, or the runs on its merge commit finished. Quiet: it leaves no line in the
         // thread, delivered or not, because a minute-by-minute watch would otherwise fill every thread with its own news.
         // A session that cannot be reached just misses it; the stalled ask and the briefing's own rules still cover it.
         var watched = tasks.WatchNudges.Select(nudge => new Delivery(nudge.TaskId, "a watch nudge", task => SessionBriefing.WatchNudge(task, nudge.Text))
@@ -249,11 +249,11 @@ sealed class CommentWaker : IDisposable
             // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
             Reason = nudge.Reason,
             // The same news held twice for one task is delivered once. A rebase nudge (WatchNudge.Rebase) is only held
-            // behind the user's hold, and there one per task is enough: each later move of the base asks for the same
+            // behind the user's hold, and there one per task is enough: a later block at a new base head asks for the same
             // rebase, onto whatever the base is by the time it goes.
             // Keyed on its pull requests (WatchNudge.PullRequests), so another pull request's rebase is held beside it.
             HeldOnce = nudge.Rebase ? "watch-rebase:" + string.Join(",", nudge.PullRequests) : "watch:" + nudge.Text,
-            // A PULL REQUEST BEHIND ITS BASE CANNOT BE MERGED (Deskbar task ce120532, WatchNudge.Rebase): the rebase nudge
+            // A PULL REQUEST GITHUB CANNOT LAND WAITS ON THE SESSION (Deskbar tasks ce120532, cf33474c; WatchNudge.Rebase): the rebase nudge
             // skips a full pace, but not a pace of 0 (PastFullPace). The usage limit's inbox rule still applies.
             PastFullPace = nudge.Rebase,
             // The machine-busy pause (task c454d19a, WatchNudge.MidTurnOnly) rides the running turn and starts none, so it
