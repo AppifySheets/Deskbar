@@ -113,7 +113,7 @@ public class ClaudeStartTests
     }
 
     // Deskbar task b3da6664: a new session on a task that has had one (started by a comment once none could be resumed,
-    // or by the Start button) is told to read the thread first, since `task join` answers without the comments' text.
+    // or by the Start button) is told to read the thread first, since `task join` gives no text for settled comments.
     [Fact]
     public void A_task_that_had_a_session_tells_the_new_one_to_read_its_thread_first()
     {
@@ -126,6 +126,70 @@ public class ClaudeStartTests
             + $"read its thread first (deskbar task show {taskId}), then carry on, starting with any comment of the user's that has no answer yet.",
             message);
         Assert.DoesNotContain("task show", ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None)));
+    }
+
+    static TaskComment Comment(Maybe<string> by, string markdown) => new(Guid.NewGuid(), by, t0, markdown);
+
+    // Deskbar task b4e8c1ca: the user commented on a task before its first session started ("held tasks should be
+    // differentiated for why they're being hold"), and the session's first message said only "join and start on it".
+    // Now a first session on a task with a comment of the user's, or of the manager's, is told to start with them.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TaskComment.ManagerAuthor)]
+    public void A_first_session_on_a_task_commented_before_it_started_starts_with_the_comments(string? by)
+    {
+        var task = Task(taskId, "Fix the bar", Maybe<Guid>.None) with { Comments = [Comment(Maybe.From(by!), "and the tray too")] };
+
+        Assert.Equal(
+            $"Deskbar task {taskId}: Fix the bar\nJoin this task (deskbar task join {taskId}{ClaudeStart.ShimWhere}) and start on it. "
+            + "It has comments from before it started: read them in the thread of the join's reply first, and start with what they ask.",
+            ClaudeStart.FirstMessage(task));
+    }
+
+    // Deskbar's own lines and a session's comments are not the user's words, so they leave the plain join line.
+    [Theory]
+    [InlineData(TaskComment.DeskbarAuthor)]
+    [InlineData("some-session")]
+    public void A_comment_not_from_the_user_leaves_the_plain_join_line(string by)
+    {
+        var task = Task(taskId, "Fix the bar", Maybe<Guid>.None) with { Comments = [Comment(by, "Resumed by Deskbar at 10:00")] };
+
+        Assert.EndsWith("\n" + JoinLine(taskId), ClaudeStart.FirstMessage(task));
+    }
+
+    // A comment the user folded away (settled) asks nothing, and the join reply gives no text for it.
+    [Fact]
+    public void A_settled_comment_leaves_the_plain_join_line()
+    {
+        var settled = Comment(Maybe<string>.None, "never mind") with { Settled = t0 };
+        var task = Task(taskId, "Fix the bar", Maybe<Guid>.None) with { Comments = [settled] };
+
+        Assert.EndsWith("\n" + JoinLine(taskId), ClaudeStart.FirstMessage(task));
+    }
+
+    // Review of task b4e8c1ca: behind a skill's line everything is the skill's arguments, so a task titled with a skill
+    // keeps the plain join line even with comments; the join reply still carries their text.
+    [Fact]
+    public void A_skill_title_keeps_the_plain_join_line_with_comments()
+    {
+        var task = Task(taskId, "/refresh-pr 245", Maybe<Guid>.None) with { Comments = [Comment(Maybe<string>.None, "look")] };
+
+        var message = ClaudeStart.FirstMessage(task, runsSkill: true);
+
+        Assert.StartsWith("/refresh-pr 245\n\n", message);
+        Assert.EndsWith("\n" + JoinLine(taskId), message);
+    }
+
+    // A long title's ask still ends the line, after the pointer to the comments, and the line is kept whole under the cap.
+    [Fact]
+    public void A_commented_task_with_a_long_title_keeps_the_whole_line_and_the_title_ask()
+    {
+        var task = Task(taskId, new string('x', 2000), Maybe<Guid>.None) with { Comments = [Comment(Maybe<string>.None, "look")] };
+
+        var message = ClaudeStart.FirstMessage(task);
+
+        Assert.True(message.Length <= 1000);
+        Assert.EndsWith("start with what they ask." + ShortenAsk(taskId), message);
     }
 
     // Review of task b3da6664: a task titled with a skill runs it on its first session only. A later one (a comment
@@ -383,9 +447,9 @@ public class ClaudeStartTests
         Assert.EndsWith("\n" + lastLine, cut);
     }
 
-    // Final review, item 2. `task join` replies without the comments' text, so a run started by a comment would never see
-    // it: the run is told to read the thread with `task show` and answer anything posted since the last run, before the
-    // description's job. And a background job or a monitor left running keeps the session listed busy, so every later
+    // Final review, item 2. `task join` replies without the text of settled comments, so a run started by a comment is
+    // told to read the thread with `task show` and answer anything posted since the last run, before the description's
+    // job. And a background job or a monitor left running keeps the session listed busy, so every later
     // occurrence would skip: the run is told to leave none. The last line stays whole and under the cap with any schedule.
     [Theory]
     [InlineData("every 1h 09:00-19:00")]

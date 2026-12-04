@@ -245,6 +245,27 @@ public class RemoteControlTaskTests
         Assert.Equal("you", entry.GetProperty("by").GetString());
     }
 
+    // Deskbar task b4e8c1ca: `task join` is what a session reads when it takes a task up, so its thread carries the text
+    // of the unsettled comments, the ones that still want an answer. A comment the user left before the first session
+    // started used to reach that session as an id alone. A settled comment stays an id, so a re-join on a long-lived task
+    // does not print its whole history back (`task show` has it).
+    [Fact]
+    public void The_join_reply_carries_the_text_of_unsettled_comments_only()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Run(manager, "task", "comment", id, "an old remark");
+        Run(manager, "task", "comment", id, "held tasks should say why they are held");
+        var old = tasks.Board.Find(id).Value.Comments[0].Id;
+        Assert.True(tasks.SettleComment(old, true).IsSuccess);
+
+        var thread = Json(Run(manager, "task", "join", id, "--session", "s1")).GetProperty("thread");
+
+        Assert.False(thread[0].TryGetProperty("markdown", out _));
+        Assert.Equal("held tasks should say why they are held", thread[1].GetProperty("markdown").GetString());
+        Assert.Equal("you", thread[1].GetProperty("by").GetString());
+    }
+
     // A comment wakes its session (docs/superpowers/plans/2026-11-24-comment-wakes-session.md, Task 2): Petre's own
     // `task comment <id>` is announced for waking; the same command run inside a Claude session (the client sees CLAUDECODE
     // and adds --from-claude) is stored the same but announced to no one, so one session cannot wake another.

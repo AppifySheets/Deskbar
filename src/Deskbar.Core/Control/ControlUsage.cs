@@ -172,7 +172,8 @@ public static class ControlUsage
             // text's place reads the text from stdin (ControlArguments.WithTextInput): free text on cmd's command line
             // is not safe, since deskbar.cmd hands it to cmd, which runs what follows a quote it misreads.
             new("task", "join <id> --session <session>",
-                "a Claude session takes up a task (one of your notes becomes its work, in progress)"),
+                "a Claude session takes up a task (one of your notes becomes its work, in progress); the reply is the\n"
+                + "      task, with the text of its thread's unsettled comments (task show prints the whole thread)"),
             new("task", "new <title>|- --session <session>",
                 "a Claude session creates its task, on the workspace of the VS Code window showing its folder, or on none.\n"
                 + "      Refused for a session already on an open task (task later or task subtask for more work) and for a\n"

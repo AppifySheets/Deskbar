@@ -60,7 +60,12 @@ public static class ClaudeStart
     {
         var join = task.Repeat
             .Map(repeat => ScheduledRun(task.Id, repeat))
-            .GetValueOrDefault((task.Sessions.Count > 0 ? CarryOn(task.Id) : $"Join this task (deskbar task join {task.Id}{ShimWhere}) and start on it.")
+            // `shorten` is off only behind a skill's line (WithSkill), where everything after the skill is its arguments:
+            // a "start with the comments" there would be read by the skill as part of its job, so that path keeps the
+            // plain line (the join reply still carries the comments' text).
+            .GetValueOrDefault((task.Sessions.Count > 0 ? CarryOn(task.Id)
+                    : shorten && CommentedBeforeStart(task) ? StartWithComments(task.Id)
+                    : $"Join this task (deskbar task join {task.Id}{ShimWhere}) and start on it.")
                 + (shorten ? TitleAsk(task) : ""));
         var head = string.Join("\n", new[] { $"Deskbar task {task.Id}: {task.Title}", task.StatusLine }
             .Where(line => !string.IsNullOrWhiteSpace(line)));
@@ -74,13 +79,30 @@ public static class ClaudeStart
 
     // A NEW SESSION ON A TASK THAT HAS HAD ONE READS THE THREAD FIRST (Deskbar task b3da6664). Its earlier sessions can
     // no longer be resumed (or Petre started another by hand), and what they did and what he said since is in the
-    // thread. `task join` answers with the thread's ids alone (RemoteControl.Tasks.cs, withText: false), so without this
-    // line a new session never saw his comments. It matters most for the session a comment starts (CommentWake's
-    // StartNew: "commenting should wake it up"), whose whole reason to exist is the comment at the end of the thread,
-    // but the thread's Start button gets it too, since a new session that ignores the thread redoes or contradicts it.
+    // thread. It matters most for the session a comment starts (CommentWake's StartNew: "commenting should wake it up"),
+    // whose whole reason to exist is the comment at the end of the thread, but the thread's Start button gets it too,
+    // since a new session that ignores the thread redoes or contradicts it. `task join` gives the text of the unsettled
+    // comments only (RemoteControl.Tasks.cs, Joined, Deskbar task b4e8c1ca), so the history, settled comments included,
+    // is read with `task show`.
     static string CarryOn(Guid id) =>
         $"Join this task (deskbar task join {id}{ShimWhere}). Earlier sessions worked on it: read its thread first "
         + $"(deskbar task show {id}), then carry on, starting with any comment of the user's that has no answer yet.";
+
+    // A FIRST SESSION ON A TASK THE USER COMMENTED ON BEFORE IT STARTED STARTS WITH THOSE COMMENTS (Deskbar task b4e8c1ca).
+    // The user added "show held tasks on the chip", wrote "held tasks should be differentiated for why they're being
+    // hold - ai limit vs computer resources" in its thread, and two minutes later the first session started with the
+    // plain "join and start on it" line. Its join reply listed the comment with no text (fixed in WithFamily too), so
+    // the words reached it only because it also ran `task show`; the user saw the session's first steps and could not
+    // tell whether it had read them. Saying so in the first message, the session's own prompt, makes the comment part
+    // of the job rather than a field in a JSON reply. The user's own comments and the manager's count (the manager
+    // writes on the user's behalf); a session's and Deskbar's own lines do not, since no session has run yet to answer.
+    // Only unsettled ones: a comment the user folded away asks nothing, and the join reply gives no text for it (Joined).
+    static bool CommentedBeforeStart(TaskItem task) =>
+        task.Comments.Any(c => (c.SessionId.HasNoValue || c.ByManager) && c.Settled.HasNoValue);
+
+    static string StartWithComments(Guid id) =>
+        $"Join this task (deskbar task join {id}{ShimWhere}) and start on it. It has comments from before it started: "
+        + "read them in the thread of the join's reply first, and start with what they ask.";
 
     // A TITLE LONGER THAN THIS IS ASKED TO BE SHORTENED (task e487e2e6; the user picked "short titles at the source" for a page head that a dictated title made nine lines tall). He starts a session
     // by typing his whole request, often two or three dictated sentences, as the task's title, and it would stay the title
@@ -126,10 +148,10 @@ public static class ClaudeStart
     // ask only when the user must act, since a question holds every following occurrence back. It is the line that is
     // kept whole, so it stays well under the 1000-character cap with any schedule's label.
     //
-    // Two more things it says (final review, item 2). `task join` replies WITHOUT the comments' text
-    // (RemoteControl.Tasks.cs, withText: false), so a run that a comment of Petre's started (CommentWake) would never see
-    // that comment: the run reads the thread with `task show` first and answers anything posted since the last run,
-    // before the description's job. And it leaves no background job or monitor running when it finishes: Claude Code
+    // Two more things it says (final review, item 2). `task join` replies without the text of settled comments
+    // (RemoteControl.Tasks.cs, Joined), and a run has no way to tell what the last run already answered, so a run that a
+    // comment of Petre's started (CommentWake) reads the whole thread with `task show` first and answers anything posted
+    // since the last run, before the description's job. And it leaves no background job or monitor running when it finishes: Claude Code
     // lists a session with one busy, and SessionKeeper.Stops only stops an idle run, so it would stay alive, and every
     // later occurrence skips while a session of the task is listed (RecurringRuns.Plan, rule 3).
     static string ScheduledRun(Guid id, TaskRepeat repeat) =>
