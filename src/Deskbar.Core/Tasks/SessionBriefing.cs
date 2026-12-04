@@ -606,8 +606,37 @@ public static class SessionBriefing
     // appended to the prompt line of an in-progress task while TaskService.IsWatched says Deskbar's poll of its repository
     // succeeded in the last five minutes. It is the session's cue to stop its own watch loop; when gh fails the cue goes
     // away with the watch and the briefing's "unless your prompt line says" fallback applies again.
+    // Task 17239085 added "even where the repository's CLAUDE.md asks for one": a repository's CLAUDE.md that tells sessions
+    // to watch their pull requests (personalized-health's and Deskbar's own did) otherwise reads as the rule that wins,
+    // since the briefing says the repository's CLAUDE.md wins where it says otherwise.
     const string WatchedHint =
-        " Deskbar watches your pull request and nudges you when its base moves, it conflicts or its merge's runs finish: do not run your own watch loop, and stop one that runs.";
+        " Deskbar watches your pull request and nudges you when its base moves, it conflicts or its merge's runs finish: do not run your own watch loop, even where the repository's CLAUDE.md asks for one, and stop one that runs.";
+
+    // DESKBAR WATCHES IT FROM THE MOMENT IT OPENS (Deskbar task 17239085, 2026-12-04). Petre, shown a session's "The watch
+    // on PR 707 timed out after 30 minutes with no change": "watch is done by deskbar, right? if so, don't time out".
+    // WatchedHint reaches a session only with its NEXT prompt, but a session opens its pull request mid-turn, and in that
+    // same turn its repository's CLAUDE.md told it to watch the pull request, so it armed a 30-minute Monitor that Deskbar
+    // made pointless. The Monitor then expired, woke the session for nothing and put a "timed out" message in its chat.
+    // Measured in that session's transcript: `gh pr create` at 06:06:02, the Monitor armed at 06:06:28 in the same turn,
+    // expired at 06:36:28. So the `gh pr create` hook (RemoteControl.PullRequestsOpened) now answers with this, as the
+    // hook's additionalContext, which the model reads right after the command's output: the cue arrives before the
+    // session decides to watch. Said without waiting for the first poll (IsWatched needs one): gh just worked for the
+    // session on this machine, and the poll asks within a minute. If gh breaks later, the prompt line drops WatchedHint
+    // and the briefing's fallback applies, as before. The issues half carries IssuesHint's words for `gh issue create`.
+    /// <summary>
+    /// What a session hears right after its `gh pr create` or `gh issue create` put links on its own task in flight: that
+    /// Deskbar watches them, so it runs no loop of its own. Empty when neither list has a link.
+    /// </summary>
+    public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues) =>
+        string.Join(" ", new[]
+        {
+            pullRequests.Count > 0
+                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when its base moves, it conflicts or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done."
+                : "",
+            issues.Count > 0
+                ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
+                : "",
+        }.Where(s => s != ""));
 
     // DESKBAR WATCHES THE ISSUE (task 4c1efc97, IssueWatchPoll): appended to the prompt line of a task with an open GitHub
     // issue on it, filed by its `gh issue create` or picked up with `task issue`. Deskbar asks gh about it every minute and

@@ -44,7 +44,8 @@ public static class RepoWatch
             ? RunningChanges.Watched(task).Where(l => !(state.Seen.TryGetValue(l.Key, out var seen) && seen == PullRequestState.Closed))
             : [];
 
-    static bool Flying(TaskItem task) =>
+    /// <summary>Whether the task's pull requests are in flight, so the watch asks about them (the `gh pr create` hook says so to the session).</summary>
+    public static bool Flying(TaskItem task) =>
         task is { IsOpen: true, IsClaudes: true, IsBetweenRuns: false } && task.Status != TaskStatus.Done;
 
     // A TASK'S DEPLOY PULL REQUESTS (task 1565789d, TaskItem.DeployPullRequests) fly on the same terms as its own, until
