@@ -29,7 +29,10 @@ namespace Deskbar.Core.Tasks;
 //   * CARRY ON: once the machine is no longer busy and Deskbar's own work may go (the pace above 0), each marked task gets
 //     CarryOnMessage as a watch nudge (WakeReason.MachineBusyResume). It is Deskbar's own delivery, so the pace holds it
 //     for a slot, and the pace climbs back from 0 one a minute after a spell (UsagePace.RampAfterBusy): they come back one
-//     at a time. The line becomes CarryOnLine.
+//     at a time. The line becomes CarryOnLine. Not before a whole window of load has been measured since Deskbar started
+//     (MachineLoadState.Measuring): right after a restart the empty start reads as calm (Deskbar task d2952322).
+//   * A RESTART BEFORE THE MARK: who was told lives in memory until the mark, so a restart between the pause and the turn's
+//     end would lose it. After a start the caller takes up the ledger's unanswered pauses (Unanswered) as told.
 //   * CLEAR: once the session works again (the carry-on arrived, or Petre commented), or the ledger shows the carry-on
 //     delivered, the line is taken back. Only a line that starts exactly with one of the two is ever touched.
 //
@@ -148,6 +151,48 @@ public static class BusyPause
             return new BusyStep.CarryOn(c.TaskId, c.SessionId);
         return Maybe<BusyStep>.None;
     }
+
+    /// <summary>
+    /// The thread line Deskbar writes when it marks a task (Mark). A record too: Unanswered's caller reads it to tell a
+    /// pause an earlier run already marked, so never change it.
+    /// </summary>
+    public const string MarkNote =
+        "The machine is busy, so this task's session finished its step and waits. Deskbar tells it to carry on once the load drops.";
+
+    /// <summary>
+    /// Whether an earlier run already marked this task for a pause sent at <paramref name="pausedAt"/>: its thread carries
+    /// Deskbar's MarkNote from then on. Such a pause is not taken up again (review of the branch): the session may have
+    /// worked since, woken by something the ledger does not record (a background job of its own finishing), and written a
+    /// line of its own, which a second Mark would overwrite and the carry-on's ClearLine would then empty.
+    /// </summary>
+    public static bool MarkedSince(TaskItem task, DateTimeOffset pausedAt) =>
+        task.Comments.Any(comment => comment.At >= pausedAt && comment.Markdown == MarkNote
+            && comment.SessionId.Map(id => id == TaskComment.DeskbarAuthor).GetValueOrDefault(false));
+
+    /// <summary>How old a pause an earlier run of Deskbar sent may be and still be taken up after a restart (Unanswered).</summary>
+    public static readonly TimeSpan RecoverFor = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// The pauses an earlier run of Deskbar sent that nothing has followed: each session whose latest wake in the ledger is
+    /// a MachineBusyPause no older than RecoverFor, with when that pause went. The caller reads this once after a start and
+    /// treats each as told by this run (its Told), so the turn's end still marks the task and the carry-on still comes.
+    /// </summary>
+    /// <remarks>
+    /// WHY (Deskbar task d2952322). Who was told lives in memory until Mark writes Line onto the task, and Mark waits for the
+    /// turn to end. On 2026-12-04 Deskbar told four sessions to pause at 11:28:58 and restarted at 11:30:20 (an update);
+    /// two of them ended their turns after that, the new run had no memory of telling them, so neither was marked and
+    /// neither was ever told to carry on. They wrote "waiting for the CPU" lines of their own and sat idle long after the
+    /// machine calmed down. The wake ledger is on disk, and a pause enters it only once it landed in the session, so it
+    /// survives the restart; a later wake of any kind (the carry-on, a comment, a stall ask) means the pause is no longer
+    /// the last word and nothing is taken up. RecoverFor keeps a pause from days ago, followed only by Petre typing in the
+    /// terminal (which no ledger entry records), from being marked long after.
+    /// </remarks>
+    public static IReadOnlyDictionary<string, DateTimeOffset> Unanswered(IEnumerable<WakeEntry> entries, DateTimeOffset now) =>
+        entries
+            .GroupBy(entry => entry.SessionId)
+            .Select(group => group.MaxBy(entry => entry.At)!)
+            .Where(entry => entry.Reason == WakeReason.MachineBusyPause && now - entry.At <= RecoverFor)
+            .ToDictionary(entry => entry.SessionId, entry => entry.At);
 
     static bool OtherRecord(string line) =>
         ReserveStop.StoppedForLimits(line) || line.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)

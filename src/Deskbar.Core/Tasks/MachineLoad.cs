@@ -36,6 +36,8 @@ namespace Deskbar.Core.Tasks;
 //
 // SAMPLES THAT DO NOT COVER THE WINDOW decide nothing: right after Deskbar starts, or after the PC slept (the samples
 // before the gap are older than the window and drop out), the state stays as it was until a whole window has been seen.
+// Right after a start "as it was" is only the empty start, so MachineLoadState.Measured says whether a window has been seen
+// at all, and the soft pause's carry-on waits for it (BusyPause, Deskbar task d2952322).
 //
 // A PURE CLASS: the samples and the settings in, the state out. ClaudeSessions.MachineBusy.cs keeps the state.
 
@@ -63,8 +65,24 @@ public sealed record BusySettings(bool On, int Cpu, int Memory, int Minutes)
 /// <param name="Samples">The readings of the last window, oldest first.</param>
 /// <param name="BusySince">When the current busy spell began; none while not busy.</param>
 /// <param name="Why">In words, while busy: which average is over its threshold.</param>
-public sealed record MachineLoadState(ImmutableQueue<LoadSample> Samples, Maybe<DateTimeOffset> BusySince, string Why)
+/// <param name="Measured">
+/// Whether a whole window has been seen since this state began (Deskbar's start). Until then "not busy" is not a
+/// measurement, only the empty start: on 2026-12-04 a Deskbar restart at 11:51, mid-spell with the CPU at 82%, read as calm
+/// at once, and the soft pause told four waiting sessions to carry on into a machine that was busy again two minutes
+/// later (Deskbar task d2952322). It stays true for good once set, also across a gap after sleep.
+/// </param>
+public sealed record MachineLoadState(ImmutableQueue<LoadSample> Samples, Maybe<DateTimeOffset> BusySince, string Why, bool Measured = false)
 {
+    /// <summary>
+    /// Whether readings are coming in but have not yet covered a whole window since the start, so whether the machine is
+    /// busy is not known yet. False with no samples at all: a Deskbar that reads no load (compatibility mode) never
+    /// measures, and must not hold anything for that. False too once the readings have been silent for a whole window
+    /// (the counters failed or the stream ended before the first window filled, review of the branch): a measurement that
+    /// will never finish must not hold the carry-ons for good.
+    /// </summary>
+    public bool Measuring(DateTimeOffset now, TimeSpan window) =>
+        !Measured && !Samples.IsEmpty && now - Samples.Last().At < window;
+
     /// <summary>Nothing seen yet.</summary>
     public static MachineLoadState Empty { get; } = new(ImmutableQueue<LoadSample>.Empty, Maybe<DateTimeOffset>.None, "");
 
@@ -107,10 +125,13 @@ public static class MachineLoad
     {
         var from = sample.At - settings.Window;
         var samples = ImmutableQueue.CreateRange(state.Samples.Where(s => s.At > from && s.At <= sample.At).Append(sample));
-        var held = state with { Samples = samples };
+        // Measured once the samples have covered a window (MachineLoadState.Measured), worked out before the switch below
+        // so that turning the hold off does not leave it unmeasured for good.
+        var covered = sample.At - samples.Peek().At >= settings.Window * Covered;
+        var held = state with { Samples = samples, Measured = state.Measured || covered };
         // Turned off: never busy, but the samples are still kept, so turning it on again decides at once.
         if (!settings.On) return held with { BusySince = Maybe<DateTimeOffset>.None, Why = "" };
-        if (sample.At - samples.Peek().At < settings.Window * Covered) return held;
+        if (!covered) return held;
         var cpu = samples.Average(s => s.Cpu);
         var memory = samples.Average(s => s.Memory);
         var over = Over(cpu, memory, settings);

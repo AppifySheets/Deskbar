@@ -108,4 +108,53 @@ public sealed class MachineLoadTests
         Assert.Equal("the CPU averaged 55% over the last minute", state.Why);
         Assert.Equal(30, settings.CpuRelease);
     }
+
+    // Deskbar task d2952322: a restart mid-spell read as calm at once, and carry-ons went into a busy CPU. Until a whole
+    // window has been seen, "not busy" is only the empty start, and Measuring says so.
+    [Fact]
+    public void It_is_measuring_until_a_whole_window_has_been_seen()
+    {
+        var early = Feed(MachineLoadState.Empty, 60, cpu: 90);
+        var full = Feed(early, 60, cpu: 90, start: 60);
+
+        Assert.True(early.Measuring(T0.AddSeconds(60), Settings.Window));
+        Assert.False(early.Measured);
+        Assert.False(full.Measuring(T0.AddSeconds(120), Settings.Window));
+        Assert.True(full.Measured);
+    }
+
+    // No readings at all (compatibility mode reads no load) is not measuring: nothing may wait on a window never coming.
+    [Fact]
+    public void Without_readings_it_is_not_measuring() =>
+        Assert.False(MachineLoadState.Empty.Measuring(T0, Settings.Window));
+
+    // Readings that stop before the first window fills (the counters failed) must not hold the carry-ons for good.
+    [Fact]
+    public void Readings_silent_for_a_window_are_no_longer_measuring()
+    {
+        var early = Feed(MachineLoadState.Empty, 30, cpu: 90);
+
+        Assert.True(early.Measuring(T0.AddSeconds(100), Settings.Window));
+        Assert.False(early.Measuring(T0.AddSeconds(29) + Settings.Window, Settings.Window));
+    }
+
+    // A gap after sleep leaves fewer samples than a window, but the load was measured before it: not measuring again.
+    [Fact]
+    public void A_gap_after_sleep_keeps_it_measured()
+    {
+        var calm = Feed(MachineLoadState.Empty, 120, cpu: 10);
+        var afterSleep = Feed(calm, 30, cpu: 10, start: 3600);
+
+        Assert.True(afterSleep.Measured);
+        Assert.False(afterSleep.Measuring(T0.AddSeconds(3630), Settings.Window));
+    }
+
+    // With the hold off the load is still measured, so turning it off cannot keep carry-ons waiting for good.
+    [Fact]
+    public void Turned_off_it_is_still_measured()
+    {
+        var state = Feed(MachineLoadState.Empty, 120, cpu: 10, settings: Settings with { On = false });
+
+        Assert.True(state.Measured);
+    }
 }

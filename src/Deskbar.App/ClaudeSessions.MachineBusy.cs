@@ -31,6 +31,10 @@ public sealed partial class ClaudeSessions
     // Sessions this run of Deskbar told to carry on after a spell, with when.
     ImmutableDictionary<string, DateTimeOffset> busyCarriedOn = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
+    // Whether the pauses an earlier run sent and nothing followed have been taken up from the wake ledger
+    // (BusyPause.Unanswered, Deskbar task d2952322). Once per run, at the first poll that sees the ledger.
+    bool busyToldRecovered;
+
     // What the last spell's pause did to the CPU (see the header).
     PauseProbe? pauseProbe;
 
@@ -75,6 +79,7 @@ public sealed partial class ClaudeSessions
         ProbeAfterPause(now);
         var spell = manager.State.BusySettings.On ? load.BusySince : Maybe<DateTimeOffset>.None;
         var entries = WakeEntries();
+        RecoverBusyTold(entries, now);
         var candidates = tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen)
             .Select(task => (Task: task, Session: LatestSession(task)))
@@ -103,8 +108,11 @@ public sealed partial class ClaudeSessions
                     item.Task.Status == Core.Tasks.TaskStatus.Done);
             })
             .ToList();
-        // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own.
-        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0, candidates, reserveStopping.Union(reserveStopped.Keys));
+        // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
+        // and while the load since Deskbar started has not yet covered a window (MachineLoadState.Measuring, Deskbar task
+        // d2952322): until then "not busy" is only the empty start, and a restart mid-spell sent four carry-ons into a CPU
+        // at 82%.
+        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window),candidates, reserveStopping.Union(reserveStopped.Keys));
         var paused = steps.OfType<BusyStep.Pause>().Count();
         if (paused > 0) NotePauseForProbe(paused, now);
         steps.ToList().ForEach(step => TakeBusyStep(step, now));
@@ -120,6 +128,27 @@ public sealed partial class ClaudeSessions
         busyCarriedOn = busyCarriedOn
             .Where(pair => LatestOfOpenTask(pair.Key).Map(task => task.StatusLine.StartsWith(BusyPause.CarryOnLine, StringComparison.Ordinal)).GetValueOrDefault(false))
             .ToImmutableDictionary();
+    }
+
+    // A RESTART BEFORE THE MARK (Deskbar task d2952322, BusyPause.Unanswered has the story): the pauses an earlier run sent
+    // that nothing has followed are taken up as told by this run, so Mark still writes the line once the turn is over and
+    // the carry-on still comes. Once per run, at the first poll with the ledger read (it is empty until the App hands it
+    // over, and an empty ledger has nothing to take up anyway). Pauses this run sends are in busyTold already, and none
+    // can have gone before the first poll, which is where they are sent.
+    void RecoverBusyTold(IReadOnlyList<WakeEntry> entries, DateTimeOffset now)
+    {
+        if (busyToldRecovered || entries.Count == 0) return;
+        busyToldRecovered = true;
+        // Not one the earlier run already marked (BusyPause.MarkedSince): its Mark note is on the task's thread, and taking it
+        // up again could overwrite a line the session wrote since. Nor one whose session is no longer its open task's
+        // latest: the pruning below would drop it anyway.
+        var recovered = BusyPause.Unanswered(entries, now)
+            .Where(pair => !busyTold.ContainsKey(pair.Key))
+            .Where(pair => LatestOfOpenTask(pair.Key).Map(task => !BusyPause.MarkedSince(task, pair.Value)).GetValueOrDefault(false))
+            .ToList();
+        busyTold = busyTold.SetItems(recovered);
+        recovered.ForEach(pair => trace?.Invoke(
+            $"claude sessions: {pair.Key} was asked to wait out the busy machine at {Clock(pair.Value)}, before this start, and nothing has woken it since; taken up as told"));
     }
 
     // The open task whose latest session this is, if any.
@@ -146,7 +175,7 @@ public sealed partial class ClaudeSessions
                 trace?.Invoke($"claude sessions: {mark.SessionId} (task {mark.TaskId}) ended its turn to wait out the busy machine");
                 tasks.SetStatusLine(mark.TaskId, BusyPause.Line)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {mark.TaskId}: {e}"));
-                Say(mark.TaskId, "The machine is busy, so this task's session finished its step and waits. Deskbar tells it to carry on once the load drops.");
+                Say(mark.TaskId, BusyPause.MarkNote);
                 break;
             case BusyStep.CarryOn carryOn:
                 busyCarriedOn = busyCarriedOn.SetItem(carryOn.SessionId, now);

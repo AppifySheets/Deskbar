@@ -181,4 +181,69 @@ public sealed class BusyPauseTests
         Assert.True(BusyPause.Marked(BusyPause.CarryOnLine));
         Assert.False(BusyPause.Marked("Waiting for review"));
     }
+
+    // Deskbar task d2952322: told at 11:28:58, Deskbar restarted at 11:30:20, the turn ended after it, and the new run had
+    // no memory of the pause, so the task was never marked and never told to carry on. The ledger is on disk.
+    static WakeEntry Wake(string session, WakeReason reason, DateTimeOffset at) => new(at, session, Maybe.From(TaskA), reason);
+
+    [Fact]
+    public void A_pause_nothing_followed_is_taken_up_after_a_restart()
+    {
+        var pause = Spell.AddMinutes(1);
+        var entries = new[] { Wake("s1", WakeReason.UserStart, Spell), Wake("s1", WakeReason.MachineBusyPause, pause) };
+
+        Assert.Equal([KeyValuePair.Create("s1", pause)], BusyPause.Unanswered(entries, Spell.AddMinutes(3)));
+    }
+
+    // The carry-on, a comment or a stall ask after the pause: the pause is no longer the last word.
+    [Fact]
+    public void A_pause_followed_by_another_wake_is_not_taken_up()
+    {
+        var entries = new[] { Wake("s1", WakeReason.MachineBusyPause, Spell), Wake("s1", WakeReason.StallAsk, Spell.AddMinutes(20)) };
+
+        Assert.Empty(BusyPause.Unanswered(entries, Spell.AddMinutes(30)));
+    }
+
+    // The ledger's entries need not come in time order (WakeLedger's header): the latest by time decides.
+    [Fact]
+    public void The_latest_wake_decides_whatever_the_order()
+    {
+        var entries = new[] { Wake("s1", WakeReason.MachineBusyPause, Spell.AddMinutes(5)), Wake("s1", WakeReason.UserComment, Spell) };
+
+        Assert.Equal([KeyValuePair.Create("s1", Spell.AddMinutes(5))], BusyPause.Unanswered(entries, Spell.AddMinutes(6)));
+    }
+
+    [Fact]
+    public void A_pause_older_than_RecoverFor_is_left()
+    {
+        var entries = new[] { Wake("s1", WakeReason.MachineBusyPause, Spell) };
+
+        Assert.Empty(BusyPause.Unanswered(entries, Spell + BusyPause.RecoverFor + TimeSpan.FromMinutes(1)));
+    }
+
+    // The earlier run marked it before the restart (its note is on the thread after the pause): not taken up again, so a
+    // line the session wrote since is not overwritten. Petre's own words, or a note from before the pause, do not count.
+    [Fact]
+    public void A_pause_the_earlier_run_marked_is_known_by_its_note()
+    {
+        var pause = Spell.AddMinutes(1);
+        TaskItem With(params TaskComment[] comments) =>
+            new(TaskA, "task", Guid.NewGuid(), Deskbar.Core.Tasks.TaskStatus.InProgress, "", Maybe<string>.None, Spell, Spell, Spell, [], comments);
+        TaskComment Note(string? by, DateTimeOffset at) => new(Guid.NewGuid(), by is null ? Maybe<string>.None : Maybe.From(by), at, BusyPause.MarkNote);
+
+        Assert.True(BusyPause.MarkedSince(With(Note(TaskComment.DeskbarAuthor, pause.AddMinutes(2))), pause));
+        Assert.False(BusyPause.MarkedSince(With(Note(TaskComment.DeskbarAuthor, Spell)), pause));
+        Assert.False(BusyPause.MarkedSince(With(Note(null, pause.AddMinutes(2))), pause));
+        Assert.False(BusyPause.MarkedSince(With(), pause));
+    }
+
+    // Taken up as told, the turn's end marks the task, and once calm (and measured) the carry-on goes.
+    [Fact]
+    public void A_pause_taken_up_is_marked_and_then_carried_on()
+    {
+        var told = Spell.AddMinutes(1);
+
+        Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: false, told: told, pauseTurn: true), busy: false, mayCarryOn: true));
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: false, line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: true));
+    }
 }
