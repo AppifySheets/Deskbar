@@ -22,7 +22,7 @@ public sealed class MemoryReapTests
             message = new
             {
                 role = "user",
-                content = $"<task-notification>\n<task-id>bg9uk9ach</task-id>\n<status>{status}</status>\n<summary>Background command \"Run the full L6.2 suite\" was stopped because the system is running low on memory</summary>\n<note>Do not start it again on your own.</note>\n</task-notification>",
+                content = $"<task-notification>\n<task-id>bg9uk9ach</task-id>\n<tool-use-id>toolu_suite</tool-use-id>\n<status>{status}</status>\n<summary>Background command \"Run the full L6.2 suite\" was stopped because the system is running low on memory</summary>\n<note>Do not start it again on your own.</note>\n</task-notification>",
             },
             timestamp = at.ToString("O"),
         });
@@ -47,6 +47,38 @@ public sealed class MemoryReapTests
                 role = "assistant",
                 stop_reason = "tool_use",
                 content = new object[] { new { type = "tool_use", id = "toolu_1", name = "Bash", input = new { command = "dotnet test", run_in_background = true } } },
+            },
+            timestamp = at.ToString("O"),
+        });
+
+    // A foreground command call (no run_in_background), as the measured session's own rerun after its second stop.
+    static string ForegroundBash(DateTimeOffset at, string command, string id = "toolu_2") =>
+        JsonSerializer.Serialize(new
+        {
+            isSidechain = false,
+            type = "assistant",
+            message = new
+            {
+                model = "claude-opus-5-5",
+                role = "assistant",
+                stop_reason = "tool_use",
+                content = new object[] { new { type = "tool_use", id, name = "Bash", input = new { command, timeout = 600000 } } },
+            },
+            timestamp = at.ToString("O"),
+        });
+
+    // The background call the stop names (its tool-use id), before the stop.
+    static string SuiteStarted(DateTimeOffset at) =>
+        JsonSerializer.Serialize(new
+        {
+            isSidechain = false,
+            type = "assistant",
+            message = new
+            {
+                model = "claude-opus-5-5",
+                role = "assistant",
+                stop_reason = "tool_use",
+                content = new object[] { new { type = "tool_use", id = "toolu_suite", name = "Bash", input = new { command = " dotnet test tests/L6.2 ", run_in_background = true } } },
             },
             timestamp = at.ToString("O"),
         });
@@ -97,6 +129,28 @@ public sealed class MemoryReapTests
             Prompt(Stop.AddMinutes(30), "run the tests"), BackgroundBash(Stop.AddMinutes(30)),
             ToolResult(Stop.AddMinutes(30), "started"), Reply(Stop.AddMinutes(31), "Running.")));
 
+    // After its second stop the measured session ran the suite itself, in the foreground.
+    [Fact]
+    public void Running_the_stopped_command_in_the_foreground_ends_the_wait() =>
+        Assert.Equal(Maybe<DateTimeOffset>.None, Waiting(
+            SuiteStarted(Stop.AddMinutes(-5)), Notification(Stop),
+            ForegroundBash(Stop.AddMinutes(2), "dotnet test tests/L6.2"), ToolResult(Stop.AddMinutes(9), "Passed"),
+            Reply(Stop.AddMinutes(10), "The suite passed.")));
+
+    // The measured session's first answer to the stop ran `deskbar.cmd task ask`: any other command is no rerun.
+    [Fact]
+    public void Another_command_after_the_stop_does_not_end_the_wait() =>
+        Assert.Equal(Maybe.From(Stop), Waiting(
+            SuiteStarted(Stop.AddMinutes(-5)), Notification(Stop),
+            ForegroundBash(Stop.AddSeconds(3), "\"$APPDATA/Deskbar/deskbar.cmd\" task ask - --session s1"), ToolResult(Stop.AddSeconds(4), "{}"),
+            Reply(Stop.AddSeconds(5), "Say run the tests.")));
+
+    // Past MaxWait the line goes and the task is back with the keeper's and the stalled rules.
+    [Fact]
+    public void A_stop_older_than_the_longest_wait_is_no_longer_waited_on() =>
+        Assert.Equal(Maybe<DateTimeOffset>.None, MemoryReap.Waiting(
+            [Notification(Stop), Reply(Stop.AddSeconds(5), "Say run the tests.")], Stop + MemoryReap.MaxWait + TimeSpan.FromMinutes(1)));
+
     [Fact]
     public void A_subagents_background_command_does_not_end_the_wait() =>
         Assert.Equal(Maybe.From(Stop), Waiting(
@@ -134,8 +188,9 @@ public sealed class MemoryReapTests
 
     // THE PLAN (BusyPause with the candidate's Reaped).
 
-    static BusyCandidate Candidate(bool inTurn = false, string line = "", DateTimeOffset? reaped = null, bool sent = false, bool done = false) =>
-        new(TaskA, "s1", true, inTurn, line, Maybe<DateTimeOffset>.None, CarryOnSent: sent, Done: done,
+    static BusyCandidate Candidate(bool inTurn = false, string line = "", DateTimeOffset? reaped = null, bool sent = false, bool done = false,
+        bool background = true) =>
+        new(TaskA, "s1", background, inTurn, line, Maybe<DateTimeOffset>.None, CarryOnSent: sent, Done: done,
             Reaped: reaped is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None);
 
     static IReadOnlyList<BusyStep> Plan(BusyCandidate candidate, bool busy = false, bool mayCarryOn = true, bool room = true, DateTimeOffset? now = null) =>
@@ -144,7 +199,27 @@ public sealed class MemoryReapTests
 
     [Fact]
     public void A_waiting_session_whose_turn_ended_is_marked() =>
-        Assert.Equal([new BusyStep.MarkReap(TaskA, "s1")], Plan(Candidate(reaped: Stop), room: false));
+        Assert.Equal([new BusyStep.MarkReap(TaskA, "s1", Stop)], Plan(Candidate(reaped: Stop), room: false));
+
+    // As the pause: in an interactive session Petre is at the keyboard and decides himself.
+    [Fact]
+    public void An_interactive_session_is_not_marked() =>
+        Assert.Empty(Plan(Candidate(reaped: Stop, background: false), room: false));
+
+    // A comment of Petre's clears the line while the session answers, and the turn's end marks the same stop again: the
+    // thread's note is not written twice.
+    [Fact]
+    public void The_note_is_written_once_per_stop()
+    {
+        TaskItem With(params TaskComment[] comments) =>
+            new(TaskA, "task", Guid.NewGuid(), Deskbar.Core.Tasks.TaskStatus.InProgress, "", Maybe<string>.None, Stop, Stop, Stop, [], comments);
+        TaskComment Note(string? by, DateTimeOffset at) => new(Guid.NewGuid(), by is null ? Maybe<string>.None : Maybe.From(by), at, BusyPause.ReapNote);
+
+        Assert.True(BusyPause.ReapNotedSince(With(Note(TaskComment.DeskbarAuthor, Stop.AddMinutes(1))), Stop));
+        Assert.False(BusyPause.ReapNotedSince(With(Note(TaskComment.DeskbarAuthor, Stop.AddMinutes(-1))), Stop));
+        Assert.False(BusyPause.ReapNotedSince(With(Note(null, Stop.AddMinutes(1))), Stop));
+        Assert.False(BusyPause.ReapNotedSince(With(), Stop));
+    }
 
     [Fact]
     public void Nothing_is_marked_while_its_turn_runs() =>
