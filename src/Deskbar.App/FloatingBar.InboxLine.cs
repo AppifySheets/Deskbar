@@ -62,11 +62,49 @@ public partial class FloatingBar
     /// </summary>
     internal Func<bool> KnowsClaudeActivity { get; init; } = () => false;
 
-    // The line's state mark, from its task as the panel reads it (InboxTabs.MarkOf).
-    // An open pull request of the task's own, by GitHub's last answer, makes an idle line "waits for merge", as on the panel.
+    /// <summary>
+    /// Whether a session of the task has a turn in flight right now, by the session list (the App's ClaudeTaskActions:
+    /// WorkingCount above 0, or Deskbar taking a message to it), the same test the panel's TasksBoard.Busy makes. Read only
+    /// while KnowsClaudeActivity says there is a list (ClaudeBusyTest). Unset (the tests), never.
+    /// </summary>
+    internal Func<TaskItem, bool> ClaudeBusy { get; init; } = _ => false;
+
+    // THE BAR ASKS THE SESSION LIST, AS THE PANEL DOES (Deskbar task f32b14d0, 2026-12-04; Petre, with a screenshot of the
+    // bar reading "2 working" over the footer's "1/6": "2 working, but 1/6"). The bar's marks took no busy test, so
+    // InboxTabs.MarkOf fell back to "a live session is at work": a session that had ended its turn twenty minutes before
+    // still drew a spinner on its line and was counted under "working", while the footer's stepper counts only the turns in
+    // flight (ClaudeRunning). The panel has asked the list since task 10b49554 (TasksBoard.Busy); now the bar does too,
+    // through the same test. With no list (the feature off, nothing read yet) there is no test and the old rule stands, as
+    // on the panel before its first list: nothing says the sessions are idle, and the footer's stepper is hidden then too.
+    Func<TaskItem, bool>? ClaudeBusyTest => KnowsClaudeActivity() ? ClaudeBusy : null;
+
+    // Repaints the task list when the session list moves (ClaudeTaskActions.Changed, every poll and every message taken):
+    // a turn starting or ending changes a line's mark and the working button's count without changing the board, so the
+    // board's own pulse (TaskService.Changed) would leave them stale. The paint compares its shape and draws nothing when
+    // nothing it shows changed, so a poll costs a comparison. Left unset (the tests), only the board's pulse repaints.
+    // Skipped while the list must wait (a press, a drag, a menu open, a title being edited: TaskListMustWait): there
+    // PaintTaskList would ask for a whole rebuild of the bar once it is over, and a poll's news is not worth that. The next
+    // poll, 15 seconds on (ClaudeSessions.Poll), or any board pulse catches the list up.
+    internal IObservable<System.Reactive.Unit>? ClaudeActivityChanges
+    {
+        init
+        {
+            claudeActivityChanges?.Dispose();
+            claudeActivityChanges = value?.Subscribe(_ => Dispatcher.InvokeAsync(() =>
+            {
+                if (!TaskListMustWait) PaintTaskList();
+            }));
+        }
+    }
+
+    IDisposable? claudeActivityChanges;
+
+    // The line's state mark, from its task as the panel reads it (InboxTabs.MarkOf), working or idle by the session list
+    // (ClaudeBusyTest). An open pull request of the task's own, by GitHub's last answer, makes an idle line "waits for
+    // merge", as on the panel.
     InboxMark BarMarkOf(TaskLine line) =>
         taskService is { } service && service.Board.Tasks.FirstOrDefault(t => t.Id == line.Id) is { } task
-            ? InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
+            ? InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), busy: ClaudeBusyTest, hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
                 @unchecked: _ => line.Delivery.Unchecked, waitsForMerge: t => InboxTabs.HasOpenPullRequest(t, service.StateOf))
             : line.Claudes ? InboxMark.Idle : InboxMark.Note;
 

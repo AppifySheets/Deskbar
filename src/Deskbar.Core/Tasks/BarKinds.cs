@@ -18,6 +18,8 @@ namespace Deskbar.Core.Tasks;
 //   finished    Finished, FinishedNotRunning and DeployUnchecked: Done, waiting for him to close it;
 //   working     Working, Idle and UsageLimit: a Claude task assigned to him that is still in progress. It waits on
 //               nothing from him, so it comes last and in the quiet ink, but it was on the bar, so it is counted.
+//               While the session list is read, the bar narrows this to the turns in flight, on a task of any
+//               assignee, so it agrees with the footer's running count (task f32b14d0, FloatingBar.KindLinesOf).
 // A note, a closed and a snoozed task have no kind: the bar never counts them (a snoozed task is off the bar until it
 // comes back, FloatingBar.Lines).
 //

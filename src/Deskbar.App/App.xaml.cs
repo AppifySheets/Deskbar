@@ -3078,6 +3078,11 @@ public partial class App : Application
                 OfferedClaudeFolders = id => claudeActions?.OfferedFolders(id) ?? [],
                 // Whether a "Waits to" line on a task is kept current, for the limit's mark on the bar's lines (task ff885580).
                 KnowsClaudeActivity = () => claudeActions?.KnowsActivity ?? false,
+                // Whether a session of a task has a turn in flight (task f32b14d0): the panel's own test (TasksBoard.Busy,
+                // handed workingOf and takingMessage below), so a bar line's spinner and the "working" button follow the
+                // session list, as the footer's 1/6 does. Repainted when that list moves.
+                ClaudeBusy = task => (claudeActions?.WorkingCount(task) ?? 0) > 0 || (claudeActions?.TakingMessage(task) ?? false),
+                ClaudeActivityChanges = claudeActions?.Changed,
                 KeepClaudeFolder = (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder),
                 FolderChosen = (id, folder) => claudeActions?.SetUpFolder(id, folder),
                 // The add box's "/" list (task 3a872301): the skills Claude Code lists in the folders a task on the chip's
