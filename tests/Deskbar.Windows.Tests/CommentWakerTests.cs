@@ -1014,6 +1014,43 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Empty(stopped);
         Assert.Empty(resumed);
         Assert.Contains("stop that", File.ReadAllText(NowPath("aaaaaaaa-1")));
+        Assert.Equal(CommentWaker.NotStoppableLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // A stop that worked and a resume that was refused (review of the branch, finding 3): the thread says so rather than
+    // that the session reads the comment, and the words, the unread ones with them, wait in the inbox together.
+    [Fact]
+    public void A_stop_whose_resume_is_refused_says_so_and_keeps_every_word()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        resumeAnswer = _ => Result.Failure("Claude Code's list of sessions could not be read");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "first, unread");
+        tasks.Comment(id, Maybe<string>.None, "second, ticked", stopsTurn: true);
+
+        Assert.Single(stopped);
+        Assert.Contains("could not be resumed", Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+        Assert.Contains("first, unread", InboxText("aaaaaaaa-1"));
+        Assert.Contains("second, ticked", InboxText("aaaaaaaa-1"));
+    }
+
+    // A ticked comment whose road was a stop and a resume already (an idle background session whose waiter lapsed) keeps
+    // that road (review, finding 2): nothing says a turn was stopped, and no turn is recorded as cut off.
+    [Fact]
+    public void A_ticked_comment_to_an_idle_session_with_a_lapsed_waiter_keeps_its_own_road()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "are you there?", stopsTurn: true);
+
+        Assert.Single(stopped);
+        var message = Assert.Single(resumed).Message;
+        Assert.DoesNotContain(SessionBriefing.StoppedForComment, message);
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
     }
 
     // A stop that is refused leaves the turn running: the comment takes the unticked road, the mid-turn file, and the
