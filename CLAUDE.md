@@ -48,11 +48,12 @@ Add new detail there, and keep a rule here to a line or two.
 - **Never push to `main`, never merge.** Branch, PR, wait to be told it merged. Pushing a feature
   branch to open a PR is fine; anything beyond that needs asking.
 - **Rebase an open pull request only when GitHub cannot rebase and merge it itself**, without
-  being asked: it conflicts, or GitHub cannot replay its commits (Petre, 2026-12-04: "only do
-  rebases if pr is still open AND it can't be rebase and merged from within gh"). Merely behind
-  main is not a reason: "Rebase and merge" rebases it. Check `gh pr view <pr> --json
-  state,mergeable,mergeStateStatus` right before the rebase and again before the push; merged,
-  closed or mergeable means leave it. When your prompt line, or the note right after
+  being asked (Petre, 2026-12-04: "only do rebases if pr is still open AND it can't be rebase and
+  merged from within gh"): `mergeable` CONFLICTING, `canBeRebased` false, or `mergeStateStatus`
+  BEHIND where the repository requires it up to date. Merely behind main is not a reason: "Rebase
+  and merge" rebases it. Check right before the rebase and again before the push with the GraphQL
+  query in the `refresh-pr` skill's step 2 (`gh pr view` has no `canBeRebased`); merged, closed or
+  landable by GitHub means leave it. When your prompt line, or the note right after
   `gh pr create`, says Deskbar watches the pull request, act on its nudge and arm no Monitor;
   otherwise run `bash scripts/watch-pr.sh <pr>` in a Monitor, re-arm it when it expires after 30
   minutes, and say in the final message that the watch ends with the session.
