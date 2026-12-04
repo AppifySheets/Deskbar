@@ -396,6 +396,19 @@ public static class ClaudeStart
     public static string TerminalJoin(Guid taskId) =>
         $"Deskbar task {taskId}. Join this task with deskbar task join {taskId} and start on it. If deskbar is not found, run %APPDATA%\\Deskbar\\deskbar.cmd instead.";
 
+    /// <summary>
+    /// Whether a prompt is the first message Deskbar starts a session on a task with: the start prompt ("Deskbar task
+    /// &lt;id&gt;: &lt;title&gt;", possibly behind a skill's line, "/refresh-pr 245" and a blank line, WithSkill), or
+    /// <see cref="TerminalJoin"/>. Such a prompt is Deskbar's, not words the user gave the session, so it is never handed
+    /// to a task's holder (Deskbar task dc117467, TaskService.SaidIn): a second session Deskbar started on a held task has
+    /// nothing of the user's to carry.
+    /// </summary>
+    public static bool IsStartPrompt(string prompt) => StartPrompt.IsMatch(prompt);
+
+    static readonly Regex StartPrompt = new(
+        @"\A\s*(?:/[^\r\n]*\s+)?Deskbar task [0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[:.]",
+        RegexOptions.CultureInvariant);
+
     static string[] Message(string? firstMessage) => string.IsNullOrWhiteSpace(firstMessage) ? [] : [firstMessage];
 
     // WITHOUT WINDOWS TERMINAL (task abfe1db8, "win2022"). Windows Server 2022 ships no Windows Terminal, and a colleague's

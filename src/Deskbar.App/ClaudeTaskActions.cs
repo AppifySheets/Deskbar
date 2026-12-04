@@ -1440,6 +1440,19 @@ public sealed class ClaudeTaskActions : IDisposable
     public Maybe<bool> Busy(string sessionId) =>
         Latest.Bind(list => list.TryFirst(agent => agent.SessionId == sessionId)).Map(agent => activity.Working.Contains(agent.SessionId));
 
+    /// <summary>
+    /// Whether a session runs, by the latest `claude agents` list: false only for a row listed WITHOUT a process
+    /// (ClaudeAgent.HasProcess, task 7e59e27c), true for one with a process, and none for a session the list does not
+    /// show or while there is no list. A session missing from the list keeps the board's word because the list is a poll
+    /// up to 15 seconds old: a holder that started or joined since is not in it yet (review of the branch: the double
+    /// start of 2026-12-04 was ten seconds apart), and one that really ended is ended by the next poll's Reconcile. `task join` asks it before a newcomer stands down for a task's holder (Deskbar task
+    /// dc117467): the board keeps a session listed without a pid live (Reconcile counts any row), and Deskbar-reports #36
+    /// showed tasks holding several such sessions nothing could reach, so the board's word alone could hand the user's
+    /// words to a session that will never read them.
+    /// </summary>
+    public Maybe<bool> Running(string sessionId) =>
+        Latest.Bind(list => list.TryFirst(agent => agent.SessionId == sessionId)).Map(agent => agent.HasProcess);
+
     // Claude Code is not installed: asked first, and on "Yes" the install window opens in the folder on the task's
     // workspace, like the trust window. "No" keeps the reason in the thread, since he chose not to act on it now.
     // Since task eb28fb28 the window installs every tool that is missing (ToolSetup), Git and GitHub CLI before Claude Code,

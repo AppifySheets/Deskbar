@@ -2336,6 +2336,8 @@ public partial class App : Application
                 ClearSession = (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task overview` tells working from idle by the latest list's busy flag (ClaudeTaskActions.Busy).
                 Busy = sessionId => claudeActions?.Busy(sessionId) ?? Maybe<bool>.None,
+                // Whether a task's holder really runs, before a joining session stands down for it (Deskbar task dc117467).
+                Running = sessionId => claudeActions?.Running(sessionId) ?? Maybe<bool>.None,
                 // Subtasks: the family text a session reads names each session's transcript file, found the way the
                 // keeper finds it (worktree project folders included). Read when a command arrives, like the actions.
                 Transcript = session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,

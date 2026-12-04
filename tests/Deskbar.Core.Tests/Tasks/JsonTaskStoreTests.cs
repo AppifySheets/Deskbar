@@ -456,6 +456,27 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Equal("", new JsonTaskStore(dir).Load().Value.Tasks.Single().FirstWords);
     }
 
+    // Deskbar task dc117467: the sessions that stood down for a task's holder survive a restart, so the poll still knows
+    // them and does not adopt them; a task without any writes no field.
+    [Fact]
+    public void Handed_over_sessions_round_trip_and_others_write_nothing()
+    {
+        var store = new JsonTaskStore(dir);
+        var at = T0.AddMinutes(4);
+        var board = new TaskBoard(Sample().Tasks.Select((t, i) => i == 1
+            ? t with { HandedOver = [new TaskSession("s9", @"C:\repos\X", at, at)] }
+            : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        var handed = Assert.Single(loaded.Tasks[1].HandedOver);
+        Assert.Equal(("s9", @"C:\repos\X", at), (handed.Id, handed.Folder, handed.Joined));
+        Assert.Equal(at, handed.Ended.GetValueOrDefault());
+        Assert.True(loaded.Knows("s9"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"handedOver\""));
+    }
+
     // Ruling 19: a session /clear replaced keeps the mark across a restart, so the keeper still leaves it alone after a
     // reboot. A session without it writes no field, and a file written before it existed reads as not replaced.
     [Fact]

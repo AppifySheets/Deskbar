@@ -1,0 +1,319 @@
+using System.Text.Json;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Control;
+using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests;
+
+// A SESSION JOINING A TASK ANOTHER LIVE SESSION HOLDS HANDS ITS WORDS OVER (Deskbar task dc117467). The user, on
+// 2026-12-04, after two sessions started on one task and both set to work: "when new session joins another one, old
+// session should consider the new task as additional context". So `task join` onto a task a different live session
+// works on does not join: the user's words from the joining session go into the thread as the user's comment (which the
+// comment road delivers to the holder), the joining session goes on the task ended and marked, and its reply tells it to
+// stand down. The prompts reach Deskbar through the UserPromptSubmit hook, as in the app.
+public class JoinHandOverTests
+{
+    readonly FakeDesktops desktops = new();
+    readonly FakeMonitor monitor = new();
+    readonly FakeTitles titles = new();
+    readonly FakeStore store = new();
+    DateTimeOffset clock = new(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
+    readonly TaskService tasks;
+
+    const string Repo = @"C:\repos\TaskSpaces";
+
+    public JoinHandOverTests() => tasks = new TaskService(new MemoryTaskStore(), () => clock);
+
+    sealed class MemoryTaskStore : ITaskStore
+    {
+        public Result<TaskBoard> Load() => TaskBoard.Empty;
+
+        public Result Save(TaskBoard board) => Result.Success();
+    }
+
+    WorkspaceManager Started()
+    {
+        var manager = new WorkspaceManager(desktops, monitor, titles, store, ownProcessId: 4242);
+        Assert.True(manager.Start().IsSuccess);
+        manager.AddWorkspace("Deskbar");
+        return manager;
+    }
+
+    ControlReply Ran(WorkspaceManager manager, params string[] args) => new RemoteControl(manager, tasks: tasks).Execute(args);
+
+    ControlReply Said(WorkspaceManager manager, string session, params string[] form) =>
+        Ran(manager, ["task", .. form, "--session", session, "--from", Repo]);
+
+    // The UserPromptSubmit hook of an attended VS Code session, with the prompt the user typed.
+    void Prompted(WorkspaceManager manager, string session, string prompt)
+    {
+        var json = $$"""{"session_id":"{{session}}","cwd":"C:\\repos\\TaskSpaces","hook_event_name":"UserPromptSubmit","prompt":{{JsonSerializer.Serialize(prompt)}}}""";
+        Assert.Equal(ControlReply.Ok, Ran(manager, "claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", json).ExitCode);
+    }
+
+    // Session s1 made the task and works on it.
+    (WorkspaceManager Manager, TaskItem Task) Held()
+    {
+        var manager = Started();
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "new", "Tasks board").ExitCode);
+        return (manager, tasks.Board.Tasks.Single());
+    }
+
+    TaskItem Task(Guid id) => tasks.Board.Tasks.Single(t => t.Id == id);
+
+    [Fact]
+    public void A_join_onto_a_task_another_live_session_holds_hands_the_users_words_to_it_and_does_not_join()
+    {
+        var (manager, task) = Held();
+        var announced = new List<(Guid TaskId, TaskComment Comment, bool StopsTurn)>();
+        using var _ = tasks.Commented.Subscribe(announced.Add);
+        Prompted(manager, "s2", "also make the bar blue");
+
+        var reply = Said(manager, "s2", "join", task.Id.ToString());
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.StartsWith("Not joined", reply.Output);
+        Assert.Contains("held by live Claude session s1", reply.Output);
+        Assert.Contains("end your turn", reply.Output);
+        var after = Task(task.Id);
+        // s1 still holds it alone: s2 is kept apart, among the sessions that stood down, so no reader of Sessions (the
+        // keeper's resumes, keep-warm, Hold, the comment road) ever picks it, and the poll does not adopt it.
+        Assert.Equal("s1", Assert.Single(after.Sessions).Id);
+        Assert.True(after.Sessions.Single().IsLive);
+        Assert.Equal("s2", Assert.Single(after.HandedOver).Id);
+        Assert.True(tasks.Board.Knows("s2"));
+        Assert.Equal(Maybe<TaskItem>.None, tasks.Board.TaskOf("s2"));
+        Assert.Equal(Maybe<TaskItem>.None, tasks.Board.LastTaskOf("s2"));
+        // The words went in as the user's own comment, and it was announced, so CommentWaker delivers it to s1.
+        var comment = Assert.Single(after.Comments);
+        Assert.True(comment.SessionId.HasNoValue);
+        Assert.Contains("also make the bar blue", comment.Markdown);
+        Assert.Contains("session s2", comment.Markdown);
+        Assert.Equal(comment.Id, Assert.Single(announced).Comment.Id);
+    }
+
+    [Fact]
+    public void Deskbars_own_start_prompt_is_not_handed_over_and_the_stand_down_is_a_folded_line()
+    {
+        var (manager, task) = Held();
+        var announced = new List<(Guid TaskId, TaskComment Comment, bool StopsTurn)>();
+        using var _ = tasks.Commented.Subscribe(announced.Add);
+        // The double start of 2026-12-04: Deskbar started a second session on the task with its own start prompt.
+        Prompted(manager, "s2", $"Deskbar task {task.Id}: Tasks board\nJoin this task (deskbar task join {task.Id}) and start on it.");
+
+        var reply = Said(manager, "s2", "join", task.Id.ToString());
+
+        Assert.StartsWith("Not joined", reply.Output);
+        Assert.Contains("kept no words", reply.Output);
+        var line = Assert.Single(Task(task.Id).Comments);
+        Assert.Equal(TaskComment.DeskbarAuthor, line.SessionId.GetValueOrDefault());
+        Assert.True(line.Settled.HasValue);
+        Assert.Empty(announced);
+        Assert.True(tasks.Board.HandedOverOn(task.Id, "s2"));
+    }
+
+    // Review finding 1: Deskbar's own start records each session on its task before the session joins
+    // (ClaudeSessions.JoinStarted), and every join restamps Joined. The first session's own join must not let the second,
+    // recorded in between, count as the holder.
+    [Fact]
+    public void In_a_double_start_the_session_recorded_first_holds_the_task_even_after_it_joins_again()
+    {
+        var manager = Started();
+        Assert.Equal(ControlReply.Ok, Said(manager, "s0", "new", "Tasks board").ExitCode);
+        var task = tasks.Board.Tasks.Single();
+        tasks.SessionEnded("s0");
+        Assert.True(tasks.Join(task.Id, tasks.NewSession("s1", Repo)).IsSuccess);
+        clock = clock.AddSeconds(3);
+        Assert.True(tasks.Join(task.Id, tasks.NewSession("s2", Repo)).IsSuccess);
+        clock = clock.AddSeconds(3);
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "join", task.Id.ToString()).ExitCode);
+        clock = clock.AddSeconds(2);
+
+        var reply = Said(manager, "s2", "join", task.Id.ToString());
+
+        Assert.StartsWith("Not joined", reply.Output);
+        Assert.Equal(["s0", "s1"], Task(task.Id).Sessions.Select(s => s.Id));
+        Assert.Equal("s2", Assert.Single(Task(task.Id).HandedOver).Id);
+    }
+
+    // Review finding 7: a session Deskbar adopted as a task of its own while it was taskless leaves that task when it
+    // stands down, as it would when it joins.
+    [Fact]
+    public void A_session_that_was_adopted_leaves_its_adopted_task_when_it_stands_down()
+    {
+        var (manager, task) = Held();
+        tasks.Adopt(new ClaudeAgent("s2", "s2", Repo, false, false, "chat"), Maybe<Guid>.None);
+        Assert.Equal(2, tasks.Board.Tasks.Count);
+        Prompted(manager, "s2", "also make the bar blue");
+
+        Said(manager, "s2", "join", task.Id.ToString());
+
+        Assert.Equal(task.Id, Assert.Single(tasks.Board.Tasks).Id);
+        // Words given while only an adopted task held it are still the user's request, and go to the holder.
+        Assert.Contains("also make the bar blue", Assert.Single(Task(task.Id).Comments).Markdown);
+    }
+
+    // Second review pass, finding 2: a stood-down session's next prompt hears where its work went, not "join or create a
+    // task", and what the user types there is kept, so joining again hands it over too.
+    [Fact]
+    public void A_stood_down_session_hears_where_its_work_went_and_a_second_join_hands_the_new_words_over()
+    {
+        var (manager, task) = Held();
+        Prompted(manager, "s2", "also make the bar blue");
+        Said(manager, "s2", "join", task.Id.ToString());
+
+        var json = $$"""{"session_id":"s2","cwd":"C:\\repos\\TaskSpaces","hook_event_name":"UserPromptSubmit","prompt":"and the caption green"}""";
+        var line = Ran(manager, "claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", json).Output;
+        Assert.Contains($"stood down on task {task.Id.ToString()[..8]}", line);
+        Assert.DoesNotContain("task new", line);
+
+        Said(manager, "s2", "join", task.Id.ToString());
+        Assert.Contains("and the caption green", Task(task.Id).Comments.Last().Markdown);
+    }
+
+    // Second review pass, finding 3: a background session that stood down has nothing left to do, and the keeper stops it
+    // once idle like a finished task's session, without saying the task is finished; one that is busy, or that joined
+    // some task since, is left alone.
+    [Fact]
+    public void The_keeper_stops_a_stood_down_background_session_once_it_is_idle()
+    {
+        var (manager, task) = Held();
+        Said(manager, "s2", "join", task.Id.ToString());
+        ClaudeAgent Listed(string id, bool busy) => new(id, id, Repo, Background: true, Busy: busy, Name: "");
+        IReadOnlyList<KeeperStep.Stop> Stops(params ClaudeAgent[] live) =>
+            SessionKeeper.Stops(tasks.Board, live, _ => clock.AddMinutes(-5), _ => clock.AddMinutes(-5), _ => false, clock);
+
+        var stop = Assert.Single(Stops(Listed("s1", false), Listed("s2", false)));
+        Assert.Equal(("s2", task.Id, true), (stop.Agent.SessionId, stop.TaskId, stop.StoodDown));
+        Assert.Empty(Stops(Listed("s1", false), Listed("s2", true)));
+        Assert.True(tasks.Join(task.Id, tasks.NewSession("s2", Repo)).IsSuccess);
+        Assert.Empty(Stops(Listed("s1", false), Listed("s2", false)));
+    }
+
+    // Review finding 8: words given to a session that already works on a task are about that task.
+    [Fact]
+    public void Words_given_while_the_session_has_a_task_are_not_kept()
+    {
+        var (manager, _) = Held();
+        Prompted(manager, "s1", "rename the button");
+
+        Assert.Empty(tasks.Said("s1"));
+    }
+
+    [Fact]
+    public void The_holder_running_join_again_simply_joins()
+    {
+        var (manager, task) = Held();
+        Prompted(manager, "s1", "carry on");
+
+        var reply = Said(manager, "s1", "join", task.Id.ToString());
+
+        Assert.Equal(task.Id.ToString(), JsonDocument.Parse(reply.Output).RootElement.GetProperty("id").GetString());
+        Assert.Empty(Task(task.Id).Comments);
+        Assert.Empty(Task(task.Id).HandedOver);
+    }
+
+    [Fact]
+    public void A_task_whose_sessions_all_ended_is_joined_as_before()
+    {
+        var (manager, task) = Held();
+        tasks.SessionEnded("s1");
+        Prompted(manager, "s2", "pick this up");
+
+        var reply = Said(manager, "s2", "join", task.Id.ToString());
+
+        Assert.Equal(task.Id.ToString(), JsonDocument.Parse(reply.Output).RootElement.GetProperty("id").GetString());
+        Assert.True(Task(task.Id).Sessions.Single(s => s.Id == "s2").IsLive);
+        Assert.Empty(Task(task.Id).Comments);
+    }
+
+    // Deskbar-reports #36: the board kept sessions live that `claude agents` listed with no process, and nothing could reach
+    // them. A newcomer must not stand down for one of those; it joins, as before this change.
+    [Fact]
+    public void A_holder_the_list_shows_without_a_process_does_not_hold_the_task()
+    {
+        var (manager, task) = Held();
+        Prompted(manager, "s2", "pick this up");
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+        {
+            Running = id => id == "s1" ? false : Maybe<bool>.None,
+        };
+
+        var reply = new RemoteControl(manager, tasks: tasks, taskSessions: commands)
+            .Execute(["task", "join", task.Id.ToString(), "--session", "s2", "--from", Repo]);
+
+        Assert.Equal(task.Id.ToString(), JsonDocument.Parse(reply.Output).RootElement.GetProperty("id").GetString());
+        Assert.True(Task(task.Id).Sessions.Single(s => s.Id == "s2").IsLive);
+        Assert.Empty(Task(task.Id).Comments);
+    }
+
+    // Deskbar-reports #29: `task start` ran twice on one task ten seconds apart, after the first session had joined, and
+    // started a second session on the same work. A task a running session holds is refused, and nothing starts.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void A_start_on_a_task_a_running_session_holds_is_refused(bool holderRuns, bool starts)
+    {
+        var (manager, task) = Held();
+        var started = new List<string>();
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [Repo], (_, folder, _) => { started.Add(folder); return Result.Success(); }, (_, _) => Result.Success())
+        {
+            Running = id => id == "s1" ? holderRuns : Maybe<bool>.None,
+        };
+
+        var reply = new RemoteControl(manager, tasks: tasks, taskSessions: commands)
+            .Execute(["task", "start", task.Id.ToString()[..8], "--folder", Repo]);
+
+        Assert.Equal(starts ? ControlReply.Ok : ControlReply.Failed, reply.ExitCode);
+        Assert.Equal(starts ? 1 : 0, started.Count);
+        if (!starts) Assert.Contains("already has a running Claude session (s1)", reply.Output);
+    }
+
+    [Fact]
+    public void Words_given_before_the_session_made_its_own_task_stay_with_that_task()
+    {
+        var (manager, task) = Held();
+        Prompted(manager, "s2", "build the export");
+        Assert.Equal(ControlReply.Ok, Said(manager, "s2", "new", "Export").ExitCode);
+
+        var reply = Said(manager, "s2", "join", task.Id.ToString());
+
+        Assert.Contains("kept no words", reply.Output);
+        Assert.DoesNotContain(Task(task.Id).Comments, c => c.Markdown.Contains("build the export"));
+    }
+
+    [Fact]
+    public void Only_the_newest_prompts_are_kept_and_a_long_one_is_cut()
+    {
+        Enumerable.Range(1, TaskService.SaidKept + 2).ToList().ForEach(i => tasks.SaidIn("s9", $"prompt {i}"));
+        tasks.SaidIn("s8", new string('x', TaskService.SaidKeptChars + 50));
+
+        Assert.Equal(Enumerable.Range(3, TaskService.SaidKept).Select(i => $"prompt {i}"), tasks.Said("s9"));
+        Assert.EndsWith("(cut)", Assert.Single(tasks.Said("s8")));
+    }
+
+    [Fact]
+    public void A_listed_session_that_handed_over_is_not_brought_back_to_life_by_the_poll()
+    {
+        var (manager, task) = Held();
+        Prompted(manager, "s2", "also make the bar blue");
+        Said(manager, "s2", "join", task.Id.ToString());
+
+        tasks.Reconcile([new ClaudeAgent("s1", "s1", Repo, false, false, ""), new ClaudeAgent("s2", "s2", Repo, false, false, "")]);
+
+        Assert.Equal("s1", Assert.Single(Task(task.Id).Sessions).Id);
+        Assert.True(tasks.Board.HandedOverOn(task.Id, "s2"));
+    }
+
+    [Theory]
+    [InlineData("Deskbar task 0d7a1c2e-1111-4222-8333-944455556666: Title\nJoin this task", true)]
+    [InlineData("/humanizer Deskbar task 0d7a1c2e-1111-4222-8333-944455556666: Title", true)]
+    [InlineData("Deskbar task 0d7a1c2e-1111-4222-8333-944455556666. Join this task with deskbar task join", true)]
+    // Review finding 9: a skill's line with its arguments, then a blank line (ClaudeStart.WithSkill).
+    [InlineData("/refresh-pr 245\n\nDeskbar task 0d7a1c2e-1111-4222-8333-944455556666: Title", true)]
+    [InlineData("can you look at Deskbar task 0d7a1c2e-1111-4222-8333-944455556666: it is stuck", false)]
+    [InlineData("also make the bar blue", false)]
+    public void Start_prompts_are_told_from_the_users_words(string prompt, bool start) =>
+        Assert.Equal(start, ClaudeStart.IsStartPrompt(prompt));
+}

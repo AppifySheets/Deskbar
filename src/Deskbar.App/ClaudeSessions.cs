@@ -1984,14 +1984,15 @@ public sealed partial class ClaudeSessions : IDisposable
         var shortId = stop.Agent.ShortId.GetValueOrDefault(sessionId[..Math.Min(8, sessionId.Length)]);
         var at = scheduler.Now;
         stopSent = stopSent.SetItem(sessionId, at);
-        trace?.Invoke($"claude sessions: stopping {sessionId}, its task {stop.TaskId} is {(stop.BetweenRuns ? "between runs" : "finished")}");
+        trace?.Invoke($"claude sessions: stopping {sessionId}, its task {stop.TaskId} is {(stop.StoodDown ? "held by the session it stood down for" : stop.BetweenRuns ? "between runs" : "finished")}");
         OffThread(() => cli.Run(["stop", shortId], null, LaunchTimeout))
             .TakeUntil(stopping)
             .Subscribe(
                 result => result
                     .Tap(() =>
                     {
-                        if (!stop.BetweenRuns) Say(stop.TaskId, "Stopped, since the task is finished. Open the task to resume it.");
+                        // A stood-down session's stop (Deskbar task dc117467) is only traced: its task is not finished.
+                        if (!stop.BetweenRuns && !stop.StoodDown) Say(stop.TaskId, "Stopped, since the task is finished. Open the task to resume it.");
                     })
                     .TapError(e => trace?.Invoke($"claude sessions: stop of {sessionId} failed: {e}")),
                 error => trace?.Invoke($"claude sessions: stop of {sessionId} threw: {error.Message}"));
@@ -3541,6 +3542,14 @@ public sealed partial class ClaudeSessions : IDisposable
         // Recorded whether or not the join below works: the session started and its turn runs either way, and a turn with
         // no entry would read as typed.
         claim.Wake.Tap(wake => recordWake(new WakeEntry(wake.At, agent.SessionId, Maybe.From(claim.TaskId), wake.Reason)));
+        // The session's own `task join` came first and it stood down for the task's holder (Deskbar task dc117467,
+        // TaskBoard.HandOver; review finding 5: on a busy machine the list can show a fresh start only after the session
+        // has run its first commands). Recording it now would make it a second live session on the task it just left.
+        if (tasks.Board.HandedOverOn(claim.TaskId, agent.SessionId))
+        {
+            trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: it stood down for the task's holder");
+            return agent.SessionId;
+        }
         return (claim.Copy ? tasks.Rejoin(claim.TaskId, session) : tasks.Join(claim.TaskId, session))
             .Map(() => agent.SessionId)
             .TapError(e => trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: {e}"));

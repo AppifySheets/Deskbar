@@ -93,10 +93,107 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> AddSubtask(string sessionId, string title) =>
         Board.AddSubtask(sessionId, title, now(), makeId()).Tap(r => Commit(r.Board)).Map(r => r.Task);
 
+    // The words a session was given before it made or joined its task belong to that task from here on, so they are
+    // forgotten (SaidIn, Deskbar task dc117467): only words given since are handed over if the session later joins a task
+    // another session holds.
     public Result<TaskItem> Create(string title, Maybe<Guid> workspace, TaskSession session) =>
-        Board.Create(title, workspace, session, now(), makeId()).Tap(r => Commit(r.Board)).Map(r => r.Task);
+        Board.Create(title, workspace, session, now(), makeId()).Tap(r => Commit(r.Board)).Tap(_ => Forget(session.Id)).Map(r => r.Task);
 
-    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now()));
+    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now())).Tap(() => Forget(session.Id));
+
+    // --- a join onto a task another live session holds (Deskbar task dc117467) ------------------------------------------
+    //
+    // The user, 2026-12-04, after two sessions started on one task and both set to work on it: "when new session joins
+    // another one, old session should consider the new task as additional context". So `task join` asks the board first
+    // whether a DIFFERENT live session already holds the task (TaskBoard.Holder). When none does, it is the join it always
+    // was. When one does, the joining session does not join:
+    //   * the user's words it was given while it had no task (SaidIn) go into the task's thread as the
+    //     user's own comment, with one line saying where they came from. A comment of the user's is what CommentWaker
+    //     hands the task's session, by the roads it already has (the inbox of a running session, which a busy one reads
+    //     at its next stop; a resume of one that stopped), so the holder takes them as added context without a road of
+    //     its own;
+    //   * with no such words (a session Deskbar itself started on a task already held: the double start of 2026-12-04),
+    //     a folded line of Deskbar's says the session stood down, so the start is on record and asks nothing;
+    //   * the newcomer goes on the task ended and marked (TaskBoard.HandOver), and the pipe tells it to stop rather than
+    //     work on the task beside its holder (RemoteControl's `join`).
+    // Pushed back on in the session that filed this task, and kept: a newcomer that handed its words over and then went on
+    // working too would still be two sessions on one task, which is what went wrong.
+
+    /// <summary>What a join onto a held task did instead (<see cref="JoinOrHandOver"/>): whose task it is, and whether
+    /// the user's words went to it (false: there were none, and the session simply stood down).</summary>
+    public sealed record HandedOver(TaskSession Holder, bool Carried);
+
+    /// <summary>
+    /// The `task join` of a session: a plain <see cref="Join"/> when no other live session holds the task, else the hand-over
+    /// described above, whose outcome comes back. A closed task, or a refusal, fails as Join does. <paramref name="runs"/>
+    /// says whether a session the board has live really runs (the pipe asks the latest `claude agents` list); none, every
+    /// live session on the board counts.
+    /// </summary>
+    public Result<Maybe<HandedOver>> JoinOrHandOver(Guid id, TaskSession session, Func<TaskSession, bool>? runs = null) =>
+        Board.Holder(id, session.Id, runs ?? (_ => true)).Match(
+            holder => HandOver(id, session, holder).Map(carried => Maybe.From(new HandedOver(holder, carried))),
+            () => Join(id, session).Map(() => Maybe<HandedOver>.None));
+
+    // The board first, so a refused hand-over writes nothing into the thread and keeps the words for another try; then
+    // the words as the user's comment (announced, so CommentWaker delivers them), or the folded line when there are none.
+    Result<bool> HandOver(Guid id, TaskSession session, TaskSession holder) =>
+        Apply(Board.HandOver(id, session, now()))
+            .Map(() => TakeSaid(session.Id))
+            .Bind(said => said.Count > 0
+                ? Comment(id, Maybe<string>.None, HandOverComment(session.Id, holder.Id, said)).Map(() => true)
+                : FoldedNote(id, StoodDownNote(session.Id, holder.Id)).Map(() => false));
+
+    /// <summary>
+    /// The comment that carries a newcomer's words to the task's holder: one italic line naming both sessions, then the
+    /// words as the user gave them, oldest first, each cut at <see cref="SaidKeptChars"/>.
+    /// </summary>
+    public static string HandOverComment(string from, string holder, IReadOnlyList<string> said) =>
+        $"*Given to Claude session {Short(from)}, which joined this task while session {Short(holder)} held it and handed these words over instead of starting on it:*\n\n"
+        + string.Join("\n\n", said);
+
+    /// <summary>Deskbar's folded line for a session that joined a held task with no words of the user's to hand over.</summary>
+    public static string StoodDownNote(string from, string holder) =>
+        $"Claude session {Short(from)} joined this task while session {Short(holder)} held it. It had no words of the user's to hand over, so it stood down and changed nothing.";
+
+    static string Short(string sessionId) => sessionId.Length > 8 ? sessionId[..8] : sessionId;
+
+    // THE USER'S WORDS PER SESSION, for the hand-over above. Every prompt the user typed in a session (RemoteControl.Prompted
+    // passes only the user's own, and only while the session has no task: not Deskbar's start or deliveries, not Claude
+    // Code's notices, not words about a task the session already works on) is kept here until the
+    // session makes or joins a task (Forget) or hands them over (TakeSaid). In memory only, like `prompted` below: a
+    // Deskbar restart between the prompt and the join forgets them, and the join then stands down with nothing to carry,
+    // which its reply tells the session to say. At most SaidKept prompts, the newest, each cut at SaidKeptChars.
+    ImmutableDictionary<string, ImmutableList<string>> said = ImmutableDictionary<string, ImmutableList<string>>.Empty;
+
+    /// <summary>How many of a session's newest prompts are kept for a hand-over.</summary>
+    public const int SaidKept = 3;
+
+    /// <summary>How long one kept prompt may be; a longer one (a pasted log) is cut there and says so.</summary>
+    public const int SaidKeptChars = 6000;
+
+    /// <summary>The user gave this session these words (RemoteControl.Prompted): kept for a hand-over.</summary>
+    public void SaidIn(string sessionId, string prompt)
+    {
+        var text = prompt.Trim();
+        if (text.Length == 0) return;
+        var kept = text.Length > SaidKeptChars ? text[..SaidKeptChars] + " … (cut)" : text;
+        ImmutableInterlocked.Update(ref said, map => map.SetItem(sessionId,
+            map.GetValueOrDefault(sessionId, ImmutableList<string>.Empty).Add(kept) is var all && all.Count > SaidKept
+                ? all.RemoveRange(0, all.Count - SaidKept)
+                : all));
+    }
+
+    /// <summary>The words kept for this session, oldest first (empty when none).</summary>
+    public IReadOnlyList<string> Said(string sessionId) => said.GetValueOrDefault(sessionId, ImmutableList<string>.Empty);
+
+    IReadOnlyList<string> TakeSaid(string sessionId)
+    {
+        var taken = Said(sessionId);
+        Forget(sessionId);
+        return taken;
+    }
+
+    void Forget(string sessionId) => ImmutableInterlocked.Update(ref said, map => map.Remove(sessionId));
 
     /// <summary>A session back on its own task, the task's status kept (TaskBoard.Rejoin, Ruling 34).</summary>
     public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()));
