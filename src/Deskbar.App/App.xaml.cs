@@ -1135,11 +1135,18 @@ public partial class App : Application
 
     // The bar's usage line now (usage pacing steps 1 and 3): the last reading in words (UsageMeter.Line), with the pace and
     // the count of Deskbar's own work waiting for a slot added once ClaudeSessions is built (UsagePace.WithPace). UI thread.
+    // With no reading kept and a last attempt that got none, the line is a faint "5h ?" whose tooltip says why
+    // (UsageAttempts.MissingLine, Deskbar-reports #31), without the pace: a pace worked out with no reading says nothing.
     Maybe<Core.Tasks.UsageLine> UsageLineNow() =>
         Core.Tasks.UsageMeter.Line(manager!.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local)
             .Map(line => claudeSessions is { } sessions
                 ? Core.Tasks.UsagePace.WithPace(line, sessions.CurrentPace(), sessions.Waiting(), TimeZoneInfo.Local)
-                : line);
+                : line)
+            .Or(() => Core.Tasks.UsageAttempts.MissingLine(manager.State.Usage, claudeSessions?.LastUsageAttempt, TimeZoneInfo.Local));
+
+    // The debug dump's "Claude usage meter" section (UsageAttempts.Describe): the reading kept and the last attempt.
+    string UsageForDump() =>
+        Core.Tasks.UsageAttempts.Describe(manager!.State.Usage, claudeSessions?.LastUsageAttempt, DateTimeOffset.Now, TimeZoneInfo.Local);
 
     // The VS Code window a Claude session works in, from the session's folder, by the rule the control pipe's `open`
     // and `attention` use to find a caller's window (RemoteControl.CallerOf, EditorFolder.Best), each window offering its
@@ -1503,7 +1510,7 @@ public partial class App : Application
             open.Activate();
             return;
         }
-        var dump = Result.Try(() => DebugDump.Compose(floatingBar, manager!, screenStrips))
+        var dump = Result.Try(() => DebugDump.Compose(floatingBar, manager!, screenStrips, UsageForDump))
             .Match(text => text, error => $"(the debug dump could not be written: {error})\n");
         reportWindow = new ReportWindow(dump, ReportService.Live());
         reportWindow.Closed += (_, _) => reportWindow = null;
@@ -1519,7 +1526,7 @@ public partial class App : Application
     // shows the send and its outcome, and the user closes it.
     Result<string> SendReport(string text) => Result.Try(() =>
     {
-        var dump = Result.Try(() => DebugDump.Compose(floatingBar, manager!, screenStrips))
+        var dump = Result.Try(() => DebugDump.Compose(floatingBar, manager!, screenStrips, UsageForDump))
             .Match(composed => composed, error => $"(the debug dump could not be written: {error})\n");
         // Shown WITHOUT taking focus (review of task c28ed674): the user is often typing to the manager in its terminal,
         // where Esc interrupts Claude, and the window is topmost with Esc on Cancel. A window that took the keyboard
@@ -2212,7 +2219,7 @@ public partial class App : Application
             ProgramStarter.Start,
             // `dump` writes the same file as the menus' "Save debug dump" but opens no window: the caller
             // reads the path from the reply. The bar is read when the command arrives, as above.
-            () => DebugDump.Save(floatingBar, manager!, screenStrips),
+            () => DebugDump.Save(floatingBar, manager!, screenStrips, UsageForDump),
             // `open` starts a new window of the default browser in a background workspace (RemoteControl.Open).
             DefaultBrowser.Exe,
             // `version` reports which build answers; "packaged" comes from the Store packaging design's
@@ -2368,7 +2375,9 @@ public partial class App : Application
             // `usage log` (task 3206e543): the usage log's events, built with the wake ledger above.
             usageEvents: () => usageLog?.Events ?? [],
             // `report - --session` (Deskbar task 97354d8c): a session's own report, sent with no window (SendSessionReport).
-            fileSessionReport: SendSessionReport);
+            fileSessionReport: SendSessionReport,
+            // `usage`'s lastAttempt (Deskbar-reports #31): what the usage meter's last attempt came to.
+            usageAttempt: () => claudeSessions?.LastUsageAttempt);
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).

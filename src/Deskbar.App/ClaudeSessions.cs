@@ -278,6 +278,13 @@ public sealed partial class ClaudeSessions : IDisposable
     ImmutableDictionary<string, DateTimeOffset> probeIds = ImmutableDictionary<string, DateTimeOffset>.Empty;
     Maybe<DateTimeOffset> probeLifted = Maybe<DateTimeOffset>.None;
 
+    /// <summary>
+    /// What the last attempt to read the usage meter came to, none before the first (UsageAttempt, Deskbar-reports #31):
+    /// the bar's "5h ?" and its tooltip, `deskbar usage` and the debug dump say it, so a machine that shows no limits tells
+    /// why. In memory only; set from the probe's callback and read on the UI thread, one reference swapped whole.
+    /// </summary>
+    public UsageAttempt? LastUsageAttempt { get; private set; }
+
     // The latest proof the limit is gone, from the transcripts or the probe, whichever is later, and only while no session
     // has hit the limit since (LimitSigns.Proof, A2 of the limit-resume fix): stateless, so it holds across restarts.
     Maybe<DateTimeOffset> LimitLifted => limitSigns.Proof(LimitSigns.Later(limitSigns.Lifted, probeLifted));
@@ -2503,12 +2510,14 @@ public sealed partial class ClaudeSessions : IDisposable
                     catch (Exception ex)
                     {
                         trace?.Invoke($"claude sessions: usage reading threw {ex.GetType().Name}: {ex.Message}; output: {Clip(text)}".ReplaceLineEndings(" "));
+                        LastUsageAttempt = UsageAttempt.Failure(scheduler.Now, reason.Value, $"reading the output threw {ex.GetType().Name}: {ex.Message}");
                     }
                 },
                 error =>
                 {
                     probeRunning = false;
                     trace?.Invoke($"claude sessions: the usage limit probe failed: {error.Message}");
+                    LastUsageAttempt = UsageAttempt.Failure(scheduler.Now, reason.Value, error.Message);
                 });
     }
 
@@ -2518,6 +2527,8 @@ public sealed partial class ClaudeSessions : IDisposable
     void NoteUsage(Maybe<UsageReading> reading, string output, string reason)
     {
         var now = scheduler.Now;
+        // Kept first, so the bar, `usage` and the dump can say what came of it even should a step below throw.
+        LastUsageAttempt = UsageAttempt.Of(now, reason, output, reading.HasValue);
         reading.Match(
             read =>
             {

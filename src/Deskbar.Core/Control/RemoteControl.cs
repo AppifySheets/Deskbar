@@ -125,7 +125,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // `report - --session <id>` (RemoteControl.Report.cs, Deskbar task 97354d8c): a Claude session's own report, sent in
     // the background with no window and no dump, its outcome written folded on the task named (Reporting.SessionReport).
     // Answers the report's id at once. The network is the app's business; left null, the --session form refuses.
-    Func<string, Maybe<Guid>, Result<string>>? fileSessionReport = null)
+    Func<string, Maybe<Guid>, Result<string>>? fileSessionReport = null,
+    // `usage`'s lastAttempt (Deskbar-reports #31, UsageAttempt): what the usage meter's last attempt came to, kept in
+    // memory by ClaudeSessions. Left null, or null before the first attempt, `usage` says there was none.
+    Func<Tasks.UsageAttempt?>? usageAttempt = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.

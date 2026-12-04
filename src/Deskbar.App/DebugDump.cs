@@ -33,8 +33,8 @@ namespace Deskbar.App;
 static class DebugDump
 {
     // `strips` is the screen strips' set (ScreenStrips), null where there is none (compatibility mode, and the tests).
-    public static Result<string> Save(FloatingBar? bar, WorkspaceManager manager, ScreenStrips? strips = null) =>
-        Result.Try(() => Compose(bar, manager, strips), e => $"Could not write the debug dump: {e.Message}")
+    public static Result<string> Save(FloatingBar? bar, WorkspaceManager manager, ScreenStrips? strips = null, Func<string>? usage = null) =>
+        Result.Try(() => Compose(bar, manager, strips, usage), e => $"Could not write the debug dump: {e.Message}")
             .Bind(SaveText);
 
     // Writes a dump that was already composed. "Report a problem…" (ReportWindow) composes the dump once, when its
@@ -59,7 +59,8 @@ static class DebugDump
             .MapError(e => $"The dump is at {path}, but Notepad could not be opened: {e}")
             .Bind(_ => Result.Success());
 
-    internal static string Compose(FloatingBar? bar, WorkspaceManager manager, ScreenStrips? strips = null)
+    // `usage` is the App's "Claude usage meter" section (UsageAttempts.Describe), null where there is none (the tests).
+    internal static string Compose(FloatingBar? bar, WorkspaceManager manager, ScreenStrips? strips = null, Func<string>? usage = null)
     {
         var text = new StringBuilder();
         // Read once and shared: the window list names each window's screen by the same numbers.
@@ -75,6 +76,9 @@ static class DebugDump
         Section(text, "Visible top-level windows, top of the z-order first", () => DescribeZOrder(screens, bar?.Hwnd ?? 0));
         Section(text, "Workspaces", () => DescribeWorkspaces(manager));
         Section(text, "Active window (what the focus marker on the bar is drawn from)", () => DescribeActiveWindow(bar, manager));
+        // The usage meter's reading and last attempt (Deskbar-reports #31: a bar with no limits and a dump that could not
+        // say why, tracing being off). Before the trace, which is the dump's long tail.
+        Section(text, "Claude usage meter (the bar's 5h and week figures)", usage ?? (() => "  not available here\n"));
         Section(text, $"Trace log, last {TraceLines} lines ({ClickTrace.LogPath})", TraceTail);
         return text.ToString();
     }
