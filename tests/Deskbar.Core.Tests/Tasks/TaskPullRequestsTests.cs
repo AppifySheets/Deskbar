@@ -285,7 +285,8 @@ public sealed class TaskPullRequestsTests : IDisposable
     ControlReply Hooked(WorkspaceManager manager, string json) =>
         Ran(manager, "claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", @"C:\repos\TaskSpaces", "--json", json);
 
-    // A session's `gh pr create` puts the pull request on its task, and the session reads nothing.
+    // A session's `gh pr create` puts the pull request on its task, and (task 17239085) the session hears straight away, as
+    // the hook's additionalContext, that Deskbar watches it, so it arms no Monitor of its own that would time out.
     [Fact]
     public void A_session_that_opens_a_pull_request_puts_it_on_its_task()
     {
@@ -295,6 +296,26 @@ public sealed class TaskPullRequestsTests : IDisposable
         var reply = Hooked(manager, PostToolUse("s1", "gh pr create --fill", Url523 + "\n"));
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal([Pr(523)], tasks.Board.Tasks.Single().PullRequests);
+        using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
+        var output = json.RootElement.GetProperty("hookSpecificOutput");
+        Assert.Equal("PostToolUse", output.GetProperty("hookEventName").GetString());
+        var context = output.GetProperty("additionalContext").GetString()!;
+        Assert.Contains("Deskbar now watches Deskbar #523", context);
+        Assert.Contains("Do not start a watch loop or Monitor of your own", context);
+    }
+
+    // A pull request opened after the task was marked done goes on it all the same, but the watch leaves a Done task
+    // alone (RepoWatch.Flying: done comes last, after the merge), so the session is not told Deskbar watches it.
+    [Fact]
+    public void A_pull_request_on_a_done_task_is_not_said_to_be_watched()
+    {
+        var manager = Started();
+        Ran(manager, "task", "new", "Tasks search", "--session", "s1", "--from", @"C:\repos\TaskSpaces");
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "done", "--session", "s1").ExitCode);
+
+        var reply = Hooked(manager, PostToolUse("s1", "gh pr create --fill", Url523 + "\n"));
+
         Assert.Equal("", reply.Output);
         Assert.Equal([Pr(523)], tasks.Board.Tasks.Single().PullRequests);
     }

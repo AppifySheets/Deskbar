@@ -49,7 +49,7 @@ public sealed class TaskIssueHookTests
 
     IReadOnlyList<TaskIssue> Issues() => tasks.Board.Tasks.Single().Issues;
 
-    // A session's `gh issue create` puts the issue on its task as filed, seen from comment 0 on, and the session reads nothing.
+    // A session's `gh issue create` puts the issue on its task as filed, seen from comment 0 on.
     [Fact]
     public void A_session_that_files_an_issue_puts_it_on_its_task()
     {
@@ -58,11 +58,25 @@ public sealed class TaskIssueHookTests
         var reply = Hooked(manager, PostToolUse("s1", "gh issue create --repo octo-org/briefs --title x --body-file b.md", Url3 + "\n"));
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
-        Assert.Equal("", reply.Output);
         var issue = Assert.Single(Issues());
         Assert.Equal("octo-org/briefs#3", issue.Link.Key);
         Assert.Equal(IssueSide.Filed, issue.Side);
         Assert.Equal(0, issue.LastComment);
+    }
+
+    // The session hears, as the hook's additionalContext, that Deskbar watches the issue it filed (task 17239085), so it
+    // starts no polling loop in the turn that filed it. It used to read nothing until its next prompt line.
+    [Fact]
+    public void A_session_on_a_task_hears_that_deskbar_watches_the_issue_it_filed()
+    {
+        var manager = Started();
+
+        var reply = Hooked(manager, PostToolUse("s1", "gh issue create --repo octo-org/briefs --title x --body-file b.md", Url3 + "\n"));
+
+        using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
+        var context = json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
+        Assert.Contains("Deskbar watches briefs#3", context);
+        Assert.DoesNotContain("now watches", context);
     }
 
     // Another session's command, or one that only views an issue, adds nothing.

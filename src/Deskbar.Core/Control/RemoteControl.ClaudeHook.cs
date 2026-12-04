@@ -23,7 +23,8 @@ namespace Deskbar.Core.Control;
 //
 // THE REPLY'S OUTPUT IS WHAT THE SESSION READS: Claude Code adds a SessionStart or UserPromptSubmit hook's stdout to the
 // session's context. So it is plain text (SessionBriefing), not the JSON every other command answers, and it is EMPTY
-// unless there is something for the session to know. Exit 0 always, except for JSON that is not a hook's (exit 1,
+// unless there is something for the session to know. A PostToolUse hook's plain stdout reaches no model, so the one
+// PostToolUse answer (PullRequestsOpened) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
 // nothing on stdout): the script turns every exit into 0 anyway, because a Stop hook that exits 2 tells Claude to keep
 // going.
 //
@@ -43,7 +44,9 @@ namespace Deskbar.Core.Control;
 //   SessionEnd           the session is marked ended; its task stays open ("no live session"). Nothing to read.
 //   PostToolUse          only for a Bash or PowerShell command matching `gh pr create*` (the entries' `if` filter,
 //                        ClaudeHooks): the pull request it opened goes on the session's own task (task e7aa49b1,
-//                        TaskPullRequests). Nothing to read. Also for AskUserQuestion (DialogAnswered, below).
+//                        TaskPullRequests). When that task is in flight, the hook's JSON additionalContext tells the
+//                        session Deskbar watches it (task 17239085, SessionBriefing.Opened); otherwise nothing to
+//                        read. `gh issue create` the same way. Also for AskUserQuestion (DialogAnswered, below).
 //   PreToolUse           only for AskUserQuestion, Claude Code's multiple-choice dialog: its questions become the task's
 //                        question, as `task ask` would make them (task 493b7ba9, DialogQuestion). Nothing to read.
 //
@@ -306,24 +309,36 @@ public sealed partial class RemoteControl
     // PostToolUse (task e7aa49b1): the pull requests a `gh pr create` printed go on the session's own open task, or on the
     // task it was last on when that is closed (a session can open a pull request after Petre closed its task, and the
     // search must still find it there). A session with no task at all, or a command that is no `gh pr create`
-    // (TaskPullRequests.Created checks again, since the hook's filter is best effort), changes nothing. Silent either way:
-    // the session needs to hear nothing, and a hook's output would only clutter its transcript.
+    // (TaskPullRequests.Created checks again, since the hook's filter is best effort), changes nothing.
     //
     // The same entry hears `gh issue create` (task 4c1efc97): the issue it printed goes on the same task as the side that
     // FILED it (TaskIssues.Created checks the command again), and from then on the issue watch (IssueWatchPoll) tells the
     // session when the other side comments, so it needs no polling loop of its own.
+    //
+    // WHAT THE SESSION HEARS (task 17239085). It used to hear nothing, and learned that Deskbar watches only from its next
+    // prompt line; in the turn that opened the pull request it followed its repository's CLAUDE.md and armed a Monitor,
+    // which expired 30 minutes later, woke it for nothing and said "the watch timed out". Now, when the links went on the
+    // session's OWN task and that task is in flight (RepoWatch.Flying: Claude's, open, not done, not between runs), the
+    // reply is SessionBriefing.Opened as the hook's additionalContext (MailContext's shape, measured with claude-mail):
+    // Deskbar watches, so start no loop. A pull request that goes on a Done task, or on the task an ended session was last
+    // on (LastTaskOf, never the session's own live task), is not said to be watched, so the session hears nothing, as
+    // before. A subagent's `gh pr create` carries its parent's session id, so the note reaches the subagent, not the
+    // parent; the parent still gets WatchedHint on its next prompt line.
     static ControlReply PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
     {
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
         var issues = TaskIssues.Created(hook.ToolCommand, hook.ToolOutput);
-        if (links.Count > 0 || issues.Count > 0)
-            service.Board.TaskOf(hook.SessionId).Or(() => service.Board.LastTaskOf(hook.SessionId))
-                .Tap(task =>
-                {
-                    links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
-                    issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
-                });
-        return Quiet;
+        if (links.Count == 0 && issues.Count == 0) return Quiet;
+        var own = service.Board.TaskOf(hook.SessionId);
+        own.Or(() => service.Board.LastTaskOf(hook.SessionId))
+            .Tap(task =>
+            {
+                links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
+                issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
+            });
+        return own.Where(RepoWatch.Flying)
+            .Map(_ => SessionBriefing.Opened(links, issues))
+            .Match(text => Said(MailContext(hook.Event, text)), () => Quiet);
     }
 
     // A prompt reached the manager (see TaskEvent): when it is the user's message to the stored manager, its question and

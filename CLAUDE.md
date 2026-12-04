@@ -49,7 +49,8 @@ Add new detail there, and keep a rule here to a line or two.
   branch to open a PR is fine; anything beyond that needs asking.
 - **Keep an open pull request on top of its base without being asked**, until it is merged or
   closed: run the `refresh-pr` skill as soon as the base moves or GitHub says it conflicts. When
-  your prompt line says Deskbar watches the pull request, act on its nudge; otherwise run
+  your prompt line, or the note right after `gh pr create`, says Deskbar watches the pull request,
+  act on its nudge and arm no Monitor; otherwise run
   `bash scripts/watch-pr.sh <pr>` in a Monitor, re-arm it when it expires after 30 minutes, and
   say in the final message that the watch ends with the session.
   **Mergeability comes before the pipeline**: a base move or conflict outranks whatever you are
