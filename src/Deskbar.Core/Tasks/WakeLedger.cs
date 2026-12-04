@@ -46,7 +46,7 @@ public enum WakeReason
     DeployCheck,
     /// <summary>Another task reported a deploy this task's change may be in (DeployNotices).</summary>
     DeployNotice,
-    /// <summary>The repository watch's pull request nudge: base moved, conflict, merged, runs finished.</summary>
+    /// <summary>The repository watch's pull request nudge: GitHub cannot land it, merged, runs finished.</summary>
     WatchNudge,
     /// <summary>The Stop hook's nudge to a session that ended its turn with its question set aside.</summary>
     SetAside,

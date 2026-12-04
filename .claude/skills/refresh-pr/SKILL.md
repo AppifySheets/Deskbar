@@ -1,19 +1,26 @@
 ---
 name: refresh-pr
-description: Bring an open Deskbar pull request back on top of its base, main or the pull request below it in a stack. Rebases the branch, builds Release with warnings as errors, force-pushes with a lease straight away and leaves the tests to CI, watching the run until it is green and rebasing again if the base moves meanwhile. Use when GitHub says a pull request is out of date or conflicts, when its base moved, when asked to refresh or rebase a pull request, or when asked to stack several pull requests so they can be merged one after another.
+description: Rebase an open Deskbar pull request that GitHub cannot rebase and merge by itself onto its base, main or the pull request below it in a stack. Checks first that it is still open and really blocked, rebases, builds Release with warnings as errors, checks again and force-pushes with a lease, then leaves the tests to CI and watches the run until it is green. Use when GitHub says a pull request conflicts or cannot be rebased, when Deskbar's watch says it cannot land one, when asked to refresh or rebase a pull request, or when asked to stack several pull requests so they can be merged one after another. Not for a pull request that is merely behind its base: Rebase and merge rebases that one itself.
 argument-hint: [optional-branch-name-or-pr-number]
 allowed-tools: Bash(git *), Bash(gh *), Bash(dotnet *), Read, Grep, Glob, Edit
 ---
 
 # Refresh a pull request
 
-A pull request here should sit directly on top of its base, so "Rebase and merge" can land it
-without rewriting it. Main moves several times a day, so a branch that was fine when it was
-opened falls behind and sometimes conflicts. This skill puts it back. No version number is
-involved: the version comes from git history and a pull request never edits it. CLAUDE.md's rule on keeping open pull
-requests on top of their base says when to run it.
+Pull requests here land with "Rebase and merge", which rebases a pull request that is merely
+behind its base by itself. So a rebase is needed only when GitHub cannot do that: the pull request
+conflicts, its commits cannot be replayed onto the base, or the repository requires it to be up to
+date and it is not (Deskbar task cf33474c, Petre on 2026-12-04: "only do rebases if pr is still
+open AND it can't be rebase and merged from within gh"). A rebase of a pull request GitHub could
+land costs a CI run and can race the user's merge:
+[Deskbar #918](https://github.com/AppifySheets/Deskbar/pull/918) was rebased while it was being
+merged and once after. No version number is involved: the version comes from git history and a
+pull request never edits it. CLAUDE.md's pull request rule says when to run this.
 
-Speed is the point. A pull request that conflicts or sits behind cannot be merged, and every
+An explicit ask from the user to rebase or stack pull requests is the exception: do what was
+asked, still stopping at step 1 if the pull request is no longer open.
+
+Speed is the point. A pull request GitHub cannot land cannot be merged, and every
 minute between the base moving and the push is a minute in which the base can move again. So the
 only thing between the rebase and the push is a Release build (about 20 seconds cold). The test
 suites run on CI; locally they took minutes on
@@ -34,7 +41,7 @@ on main, each next one on the branch of the one before it, with its base set to 
 ### 1. Find the pull request and where to work on it
 
 ```bash
-gh pr view {input} --json number,url,headRefName,headRefOid,baseRefName,state
+gh pr view {input} --json number,url,headRefName,headRefOid,baseRefName,state,mergeable,mergeStateStatus
 git worktree list
 ```
 
@@ -59,14 +66,19 @@ git switch -c refresh-{number} origin/{headRefName}
 
 Tell the user afterwards that the other worktree's copy of the branch is now behind origin.
 
-### 2. Check whether there is anything to do
+### 2. Check whether GitHub can land it by itself
 
 ```bash
-gh api repos/AppifySheets/Deskbar/compare/{baseRefName}...{headRefOid} --jq '{status,behind_by}'
+gh api graphql -F n={number} -f query='query($n: Int!) { repository(owner: "AppifySheets", name: "Deskbar") {
+  pullRequest(number: $n) { state mergeable mergeStateStatus canBeRebased } } }' --jq .data.repository.pullRequest
 ```
 
-`ahead` or `identical` means the branch already sits on its base: skip to step 6 and watch the
-run. `behind` or `diverged` means rebase.
+- `mergeable` UNKNOWN: GitHub is still computing. Ask again in a minute; do not rebase on a guess.
+- `mergeable` CONFLICTING, or MERGEABLE with `canBeRebased` false, or `mergeStateStatus` BEHIND
+  (only a repository that requires branches to be up to date reports it): GitHub cannot land it,
+  so rebase.
+- Anything else, behind its base or not: GitHub can land it. Nothing to do; skip to step 6 if a
+  CI run is still going, otherwise report and stop.
 
 ### 3. Rebase onto the base
 
@@ -100,6 +112,9 @@ elsewhere first, never leave Petre without his bar.
 
 ### 5. Push to the same branch with a lease
 
+Ask again first, as in step 2. The user may have merged or closed it while you rebased and built,
+or GitHub may have come to say it can land it: then stop and leave the branch as it is on origin.
+
 ```bash
 git push --force-with-lease={headRefName}:{headRefOid} origin HEAD:{headRefName}
 ```
@@ -115,9 +130,9 @@ gh run list --branch {headRefName} --workflow CI --limit 1 --json databaseId,hea
 gh run watch {id} --exit-status
 ```
 
-Check the run's `headSha` is the head just pushed. Mergeability still outranks the run: if the
-base moves or the pull request conflicts while CI is going (the PR watch in CLAUDE.md says so),
-go back to step 2 at once rather than waiting for the result. Deskbar watches the pull request for
+Check the run's `headSha` is the head just pushed. Mergeability still outranks the run: if GitHub
+says it cannot land the pull request while CI is going (the PR watch in CLAUDE.md says so), go
+back to step 1 at once rather than waiting for the result. A base that merely moved is not that. Deskbar watches the pull request for
 you and nudges you when that happens, as long as your prompt line says it does; the Monitor loop,
 `bash scripts/watch-pr.sh <pr number>`, is the fallback, run only when the prompt line does not say so. CI cancels the run on the replaced
 head by itself (the `concurrency` group in `.github/workflows/ci.yml`).

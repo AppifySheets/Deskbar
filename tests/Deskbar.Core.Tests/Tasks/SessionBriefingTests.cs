@@ -255,14 +255,19 @@ public sealed class SessionBriefingTests
         var text = SessionBriefing.Start(Start(), Task("Tasks board"), []);
 
         // Task 97354d8c tightened the wording for the `report` line's room; every rule below is still asserted.
-        Assert.Contains("While your pull request is open, unless your prompt line says Deskbar watches it, keep it on top of its base unasked", text);
-        Assert.Contains("watch the base until it is merged or closed, and once it moves or conflicts, rebase onto it", text);
+        // Task cf33474c replaced "keep it on top of its base": rebase only what GitHub cannot rebase and merge itself, and
+        // check the state right before the rebase and the push.
+        Assert.Contains("While your pull request is open, unless your prompt line says Deskbar watches it, watch it until it is merged or closed, and rebase it only when GitHub cannot rebase and merge it itself", text);
+        Assert.Contains("merely behind is GitHub's to rebase", text);
+        Assert.Contains("Check it is still open and blocked right before the rebase and the push", text);
+        Assert.DoesNotContain("keep it on top of its base", text);
         // Task 59d0aac1: a repository whose CLAUDE.md runs no CI or rebases only before the merge wins over this rule.
         Assert.Contains("The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).", text);
         Assert.Contains("push at once with --force-with-lease", text);
-        // Task c121bab5: the tests are CI's job after the push, and a base move mid-run means rebasing again at once.
+        // Task c121bab5: the tests are CI's job after the push. Its "a base move mid-run means rebasing again" went with
+        // task cf33474c: a base move alone is no longer a reason to rebase.
         Assert.Contains("a test run never: CI tests what you pushed; test locally only if CI fails", text);
-        Assert.Contains("If the base moves again while CI runs, rebase and push again at once", text);
+        Assert.DoesNotContain("If the base moves again while CI runs", text);
     }
 
     // Task 08cdb052 ("when asking for action, prs should have links, or artifacts; make that clickable"): an ask copied

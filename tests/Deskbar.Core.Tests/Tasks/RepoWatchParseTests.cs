@@ -27,7 +27,33 @@ public sealed class RepoWatchParseTests
         Assert.Equal("main", facts.BaseRef);
         Assert.Equal("abc", facts.BaseHead);
         Assert.True(facts.MergeCommit.HasNoValue);
+        // An answer without canBeRebased or mergeStateStatus reads as "GitHub can rebase it" and not behind.
+        Assert.True(facts.CanBeRebased);
+        Assert.False(facts.Behind);
     }
+
+    // Deskbar task cf33474c: the two flags that say GitHub's "Rebase and merge" cannot land a mergeable pull request.
+    [Fact]
+    public void ParsesCanBeRebasedAndBehind()
+    {
+        const string json = """
+            {"data":{"repository":{"p12":{"state":"OPEN","mergeable":"MERGEABLE","canBeRebased":false,"mergeStateStatus":"BEHIND",
+            "baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null},
+            "p13":{"state":"OPEN","mergeable":"MERGEABLE","canBeRebased":true,"mergeStateStatus":"CLEAN",
+            "baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null}}}}
+            """;
+
+        var facts = RepoWatch.ParseRepository([Pr12, Pr13], json).Value;
+
+        Assert.False(facts[0].CanBeRebased);
+        Assert.True(facts[0].Behind);
+        Assert.True(facts[1].CanBeRebased);
+        Assert.False(facts[1].Behind);
+    }
+
+    [Fact]
+    public void QueryAsksForCanBeRebasedAndMergeStateStatus() =>
+        Assert.Contains("canBeRebased mergeStateStatus", RepoWatch.Query([Pr12]));
 
     [Fact]
     public void ParsesMergedWithMergeCommit()
