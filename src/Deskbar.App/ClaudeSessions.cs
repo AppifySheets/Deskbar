@@ -1707,6 +1707,10 @@ public sealed partial class ClaudeSessions : IDisposable
     // another click's resume, or a message's, whose big cold conversation is compacted first, 35 seconds on 2026-12-01),
     // a read that does not find it spends no attempt: the look waits for that wake to answer, however long its
     // compaction takes (it has its own timeout), and only then counts the ten seconds for the list to show the session.
+    //
+    // DESKBAR-REPORTS #32, deliberately NOT applied here: a resumed session has a transcript, and `claude --bg --resume` often
+    // forks it to a new id (NoteCopy), leaving the original row listed with no process, so "listed with no process after the
+    // resume" cannot be told from a session waiting on a question. Only a START wait says so (Found; WaitingAtStart's header).
     IObservable<Result<ClaudeAgent>> Listed(Guid taskId, string sessionId, int attemptsLeft) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .SelectMany(read => FailedMeanwhile(sessionId) is { HasValue: true } failed
@@ -3299,6 +3303,32 @@ public sealed partial class ClaudeSessions : IDisposable
 
     public bool TranscriptExists(TaskSession session) => TranscriptOf(session).HasValue;
 
+    // --- sessions waiting on a question at their start (Deskbar-reports #32) ----------------------------------------
+    //
+    // The rule and its measurements are in Core's WaitingAtStart, which holds no memory: a session waits at its start when
+    // it is listed with no process, recent, and has NO transcript at all. (An earlier version also kept a "mark" for a
+    // resumed session whose transcript did not grow; it swallowed comments on forked resumes and is gone, see the header.)
+
+    /// <summary>
+    /// Whether the session has not begun (WaitingAtStart): it has no transcript at all (Deskbar-reports #32). Only part of the
+    /// rule: WaitingAtStart.Waits and Of add "listed with no process" and "recent". CommentWaker, keep-warm and Open ask it
+    /// through those.
+    /// </summary>
+    public bool Unbegun(TaskSession session) => !TranscriptExists(session);
+
+    // The end of a START wait that found no row with a process (Found): the line to say. When the session is listed with no
+    // process, recent, and has no transcript (WaitingAtStart.AtWaitEnd), it waits on a question at its start and
+    // `waitingLine` says so. Otherwise (a resume, which passes none, or any other row) `notListed`, as before.
+    // Runs on `scheduler`.
+    string GaveUpWaiting(Maybe<ClaudeAgent> row, string folder, string notListed, string? waitingLine)
+    {
+        var now = scheduler.Now;
+        var transcript = row.Map(agent => TranscriptExists(new TaskSession(agent.SessionId, folder, now, Maybe<DateTimeOffset>.None)));
+        if (waitingLine is null || !WaitingAtStart.AtWaitEnd(row, transcript.GetValueOrDefault(false), now)) return notListed;
+        trace?.Invoke($"claude sessions: {row.Value.SessionId} is listed with no process and has no transcript after the wait, so it waits on a question at its start (Deskbar-reports #32)");
+        return waitingLine;
+    }
+
     /// <summary>
     /// Whether a session can be resumed at all: its transcript is there AND the folder it ran in still is (task 0bdf74d0).
     /// `claude --bg --resume` runs in that folder, so a session whose git worktree was removed after its work merged can
@@ -3462,28 +3492,37 @@ public sealed partial class ClaudeSessions : IDisposable
             .Bind(output => ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
             .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder) { Wake = Maybe.From(wake) }))
             .TapError(_ => StartFailed(task.Id))
-            .Match(shortId => Find(shortId), error => Observable.Return(Result.Failure<string>(error)));
+            .Match(shortId => Find(shortId, folder), error => Observable.Return(Result.Failure<string>(error)));
 
     // Reads the list until it shows the session, and joins it to its task. Still claimed when it is not found in time,
     // so the poll joins it when it does appear (and the session's own hook may too).
-    IObservable<Result<string>> Find(string shortId) =>
-        Found(shortId, FindAttempts,
-                $"Claude started session {shortId}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds. It joins the task when it appears.")
+    //
+    // DESKBAR-REPORTS #32: a session listed with no process at the end of the wait, which has written no transcript, is not
+    // "not listed": it waits on a question at its start (approving the project's MCP servers, say; WaitingAtStart). The
+    // failure then says that (WaitingAtStart.StartedLine), and the claim stays, so the poll still joins it to the task
+    // (Claim matches a listed row with or without a process), as before.
+    IObservable<Result<string>> Find(string shortId, string folder) =>
+        Found(shortId, folder, FindAttempts,
+                $"Claude started session {shortId}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds. It joins the task when it appears.",
+                WaitingAtStart.StartedLine(shortId, folder))
             .Select(found => found.Bind(agent => JoinStarted(shortId, agent)));
 
     // Reads the list until it shows the session named by `id` (its short id, or its full id: Matches takes either), a
     // pause between reads, about ten seconds in all. Shared by a task's start (Find) and the manager's (RunAndFind). Only
     // a row with a process (task 7e59e27c): a resumed manager's old row, listed with no pid until the resume comes up,
     // would otherwise be "found" on the first read and attached to.
-    IObservable<Result<ClaudeAgent>> Found(string id, int attemptsLeft, string notFound) =>
+    // Given up, the last read's row decides the words (GaveUpWaiting, Deskbar-reports #32): `waitingLine` for a recent row
+    // with no process and no transcript, `notListed` otherwise (and always when `waitingLine` is null, as for the manager's
+    // resume, whose session has a transcript). A list that cannot be read has no row.
+    IObservable<Result<ClaudeAgent>> Found(string id, string folder, int attemptsLeft, string notListed, string? waitingLine) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
-            .SelectMany(read => read.Bind(ClaudeAgents.Parse)
-                    .Map(list => list.TryFirst(agent => Matches(agent, id) && agent.HasProcess))
-                    .GetValueOrDefault(Maybe<ClaudeAgent>.None) is { HasValue: true } found
+            .Select(read => read.Bind(ClaudeAgents.Parse).GetValueOrDefault(Array.Empty<ClaudeAgent>()))
+            .SelectMany(list => list.TryFirst(agent => Matches(agent, id) && agent.HasProcess) is { HasValue: true } found
                 ? Observable.Return(Result.Success(found.Value))
                 : attemptsLeft > 1
-                    ? Observable.Timer(FindPause, scheduler).SelectMany(_ => Found(id, attemptsLeft - 1, notFound))
-                    : Observable.Return(Result.Failure<ClaudeAgent>(notFound)));
+                    ? Observable.Timer(FindPause, scheduler).SelectMany(_ => Found(id, folder, attemptsLeft - 1, notListed, waitingLine))
+                    : Observable.Return(Result.Failure<ClaudeAgent>(
+                        GaveUpWaiting(list.TryFirst(agent => Matches(agent, id)), folder, notListed, waitingLine))));
 
     /// <summary>
     /// The manager session's start and resume (ManagerActions; docs/superpowers/specs/2026-11-25-manager-session-design.md):
@@ -3499,8 +3538,11 @@ public sealed partial class ClaudeSessions : IDisposable
                 .Bind(output => sessionId is not null
                     ? Result.Success(sessionId)
                     : ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
-                .Match(id => Found(id, FindAttempts,
-                        $"Claude started session {id}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds, so no window was opened on it."),
+                // A START (no session id given) listed with no process and no transcript at the end is waiting on a question
+                // (Deskbar-reports #32). A resume has its old transcript, so it keeps the old wording.
+                .Match(id => Found(id, folder, FindAttempts,
+                        $"Claude started session {id}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds, so no window was opened on it.",
+                        sessionId is null ? WaitingAtStart.ManagerLine(id, folder) : null),
                     error => Observable.Return(Result.Failure<ClaudeAgent>(error))))
             // A fault the CLI did not turn into a Result is a failure like any other, never a dispatcher crash.
             .Catch((Exception e) => Observable.Return(Result.Failure<ClaudeAgent>(e.Message)))

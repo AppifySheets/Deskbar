@@ -2555,3 +2555,17 @@ EN6. On a task with two live sessions, open the page's ⋯ menu: "End all sessio
 EN7. Start a session again. `$ts task end-sessions <id> <short id>` ends only that session (EN3 checks). With a second live session, `$ts task end-sessions <id>` with no session ends all of them. A full session id works as well as the short one. An unknown id says so and ends nothing.
 EN8. Join a task from Claude in a VS Code window and press End on its line: the confirm warns that the VS Code or terminal session loses Claude. After Yes, that window's Claude stops (its panel shows the session closed) and the line reads "ended by you". Nothing restarts it.
 EN9. Ask the manager to end a task's sessions: it runs `task end-sessions`. Without you asking, it never does.
+
+## A session that waits on a question at its start
+
+(Deskbar-reports #32.) Needs Claude sessions on and a scratch repository with a `.mcp.json` listing an MCP server this machine has never approved (any harmless one, for example `{"mcpServers":{"probe":{"command":"cmd","args":["/c","exit"]}}}`). Use a throwaway task.
+
+QS1. Start Claude on the task in that repository. After about 12 seconds the thread says "Claude started session X in <folder>, but it is waiting on a question before it can begin, such as approving the project's MCP servers or trusting the folder. Open it to answer; it joins the task once it runs." It does not say "did not list it". `claude agents` shows the session under "Needs input".
+QS2. Within a poll the session's line is on the task. Post a comment: the thread says that session X still waits on a question at its start and to Open it to answer. `claude agents` shows no second session. Post two more comments within ten minutes: no new line, no new session. Post one after ten minutes: the line is said again, still no new session.
+QS3. Leave the task alone past a keep-warm interval and a keeper round (a few minutes): still one session in `claude agents`.
+QS4. Press Open on the session's line: a window shows the approval question (if not, run `claude agents`, select the row, press Enter). Approve. The session runs, and the next comment reaches it as usual.
+QS5. Repeat QS1 with a fresh server name, then restart Deskbar before answering. Post a comment: the thread says the session still waits (once more after the restart), and `claude agents` shows no second session.
+QS6. On a task whose session finished normally (listed with no pid, transcript present), a comment resumes it as before: no "waits on a question" line.
+QS7. Resume a finished session with a click (Open on a task whose session has no process). Whether the resume continues under the same id or forks to a new one, the thread never says "waits on a question" for it and later comments are not dropped. A resume that does not list within 12 seconds says "did not list it", as before.
+QS8. A session listed with no pid and no transcript whose start is more than a week old (a finished session whose conversation Claude Code cleaned up) is not taken for a stuck start: a comment on its task is not held back.
+QS9. With `CLAUDE_CONFIG_DIR` set to another folder for Deskbar's environment, QS1 to QS4 behave the same (the conversation files are looked for there).

@@ -32,6 +32,14 @@ public abstract record WakePlan
     /// only got "No session of this task can be resumed" in the thread and nothing woke.
     /// </summary>
     public sealed record StartNew : WakePlan;
+
+    /// <summary>
+    /// The task's session is waiting on a question at its start, such as approving the project's MCP servers, and none of
+    /// the task's sessions runs (WaitingAtStart.Of, Deskbar-reports #32): nothing is sent, nothing is started or resumed,
+    /// and the thread says that the session waits (WaitingAtStart.CommentLine, again after ten minutes). Before this, every comment on such a
+    /// task started yet another session into the same question.
+    /// </summary>
+    public sealed record WaitsAtStart(string SessionId) : WakePlan;
 }
 
 // A COMMENT WAKES ITS SESSION. Design: docs/superpowers/specs/2026-11-24-task-images-design.md, "PR 2: a comment wakes its
@@ -105,6 +113,15 @@ public abstract record WakePlan
 // Deskbar's messages or the manager's), on an open task that has had a session (a plain note is not asking Claude), none
 // of which is left to resume. The new session reads the thread first, so the comment needs carrying nowhere, as with
 // FreshRun. A recurring task between runs keeps FreshRun, asked before this.
+//
+// A SESSION WAITING ON A QUESTION AT ITS START IS WAITED FOR (Deskbar-reports #32, WaitingAtStart's header). A `claude --bg`
+// session that must first have the project's MCP servers approved (or its folder trusted) is listed with no process and
+// never writes a transcript, so the pick below finds nothing to resume, nothing runs, and the user's comment started a new
+// session (StartNew), which stopped at the same question: eight sessions on one task on the report's machine. So while
+// one of the task's sessions waits at its start (`unbegun`: no transcript at all, and a row `now` calls recent, WaitingAtStart.Of)
+// and none runs, every message gets WaitsAtStart: nothing is sent, started or resumed, and the caller says so (again after ten minutes). Asked right after FreshRun (which never
+// applies here: that session is listed), so it comes before StartNew and before any resume of an older session, which
+// would stop at the same question in the same folder. Left out, `unbegun` says no session waits, as before.
 public static class CommentWake
 {
     /// <summary>What the thread says when a message finds only sessions the user ended (Deskbar-reports #32).</summary>
@@ -112,9 +129,13 @@ public static class CommentWake
         "You ended this task's Claude sessions, so the comment was not sent to Claude. Open one of them, or Start Claude on this, to pick the task up again.";
 
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
-        Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false) =>
+        Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
+        Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
+            // A session waiting on a question at its start, and none running (see the header, Deskbar-reports #32).
+            : unbegun is not null && WaitingAtStart.Of(task, listed, unbegun, now) is { HasValue: true } waiting
+                ? new WakePlan.WaitsAtStart(waiting.Value.Id)
             // Nothing left to wake but sessions the user ended (see the header, Deskbar-reports #32): nothing starts.
             : task.Sessions.Any(session => session.EndedByUser) && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
                 ? new WakePlan.Nothing(EndedByUserNote)

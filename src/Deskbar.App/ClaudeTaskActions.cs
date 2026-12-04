@@ -291,7 +291,8 @@ public sealed class ClaudeTaskActions : IDisposable
     // and its worktree gone, wrote on the thread last. With no list ("cannot tell") the hooks' order alone, as before.
     Maybe<TaskSession> GoesTo(TaskItem task) =>
         Latest is { HasValue: true } listed
-            ? TaskViews.SessionToGoTo(task, s => ClaudeAgents.Runs(listed.Value, s.Id) || seams.TranscriptExists(s))
+            // A session waiting on a question at its start can be opened too (Open attaches to it, Deskbar-reports #32).
+            ? TaskViews.SessionToGoTo(task, s => ClaudeAgents.Runs(listed.Value, s.Id) || WaitingAtStart.Waits(s, listed.Value, seams.Unbegun, scheduler.Now) || seams.TranscriptExists(s))
             : TaskViews.SessionToGoTo(task);
 
     /// <summary>The thread's Open on one session and `task open-session`: what going to that session does.</summary>
@@ -340,6 +341,20 @@ public sealed class ClaudeTaskActions : IDisposable
             Shown(task, agent.Value, tell);
             return;
         }
+        // DESKBAR-REPORTS #32: a session waiting on a question at its start (WaitingAtStart: listed with no process, recent, and no
+        // transcript at all), such as approving the project's MCP servers. A
+        // resume would stop at the same question, and with no transcript at all it would be called expired below, so the
+        // thread's "Open it to answer" would have opened nothing. Instead a window is attached to its row: `claude attach`
+        // is what `claude agents` does on Enter, which is where the question showed on the report's machine. The collision
+        // 7e59e27c guards against above needs a wake of Deskbar's under way, and nothing of Deskbar's wakes such a session
+        // (CommentWake's WaitsAtStart, keep-warm), so it does not arise here.
+        if (listed.Value.TryFirst(a => a.SessionId == session.Id && !a.HasProcess) is { HasValue: true } waiting
+            && WaitingAtStart.Waits(session, listed.Value, seams.Unbegun, scheduler.Now))
+        {
+            trace?.Invoke($"claude actions: {session.Id} waits on a question at its start, a window is attached to it");
+            Attach(task, waiting.Value);
+            return;
+        }
         if (!seams.TranscriptExists(session))
         {
             // Said in the thread as well for his click (task 0045ddbf): CanOpen keeps the menus from offering this, but a
@@ -371,6 +386,8 @@ public sealed class ClaudeTaskActions : IDisposable
                 // Running, not merely listed (task 7e59e27c): Open resumes a row with no process, which needs the transcript,
                 // so such a row answers through TranscriptExists like an unlisted session.
                 || ClaudeAgents.Runs(listed.Value, session.Id)
+                // One waiting on a question at its start opens too (Deskbar-reports #32): Open attaches a window to it.
+                || WaitingAtStart.Waits(session, listed.Value, seams.Unbegun, scheduler.Now)
                 || seams.TranscriptExists(session))
             .GetValueOrDefault(false);
 
@@ -1324,7 +1341,8 @@ public sealed class ClaudeTaskActions : IDisposable
         void Failed(string error)
         {
             if (quiet && failed is not null) failed(error);
-            else if (quiet) Say(task.Id, $"Could not start a Claude session in {folder}:\n\n{error}");
+            // A session waiting on a question at its start was started (Deskbar-reports #32): its line says so by itself.
+            else if (quiet) Say(task.Id, WaitingAtStart.Says(error) ? error : $"Could not start a Claude session in {folder}:\n\n{error}");
             else StartFailed(task.Id, folder, error);
         }
         // A picked folder is trusted first (see the header, task f77ad68c), off the UI thread like every other write of
@@ -1392,6 +1410,15 @@ public sealed class ClaudeTaskActions : IDisposable
         if (!seams.ClaudeInstalled())
         {
             OfferInstall(taskId, folder, error);
+            return;
+        }
+        // DESKBAR-REPORTS #32: the session DID start, and waits on a question at its start, such as approving the project's
+        // MCP servers (WaitingAtStart.StartedLine says which session, in which folder, and how to answer). "Could not start
+        // a Claude session" in front of it would be untrue, so its own words go to the thread and the message box alone.
+        if (WaitingAtStart.Says(error))
+        {
+            Say(taskId, error);
+            seams.Tell(error);
             return;
         }
         Say(taskId, $"Could not start a Claude session in {folder}:\n\n{error}");
@@ -1680,6 +1707,13 @@ public sealed record ClaudeTaskSeams(
     /// Never by default, so a test that does not hand one in always offers the Start button as before.
     /// </summary>
     public Func<Guid, bool> Starting { get; init; } = _ => false;
+
+    /// <summary>
+    /// Whether a session has not begun, it has no transcript at all (ClaudeSessions.Unbegun, Deskbar-reports #32): with "listed with no process" it is a
+    /// session waiting on a question at its start (WaitingAtStart.Waits), which Open attaches a window to. Never by default,
+    /// so a test that does not hand one in opens as before.
+    /// </summary>
+    public Func<TaskSession, bool> Unbegun { get; init; } = _ => false;
 
     /// <summary>
     /// The window an interactive session runs in, found from its process (SessionWindow.Of, task 0045ddbf): the console or

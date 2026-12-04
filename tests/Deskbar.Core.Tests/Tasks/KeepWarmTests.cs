@@ -483,4 +483,29 @@ public class KeepWarmTests
 
         Assert.Empty(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld));
     }
+
+    // Deskbar-reports #32 (WaitingAtStart): a session waiting on a question at its start, listed with no pid and no transcript,
+    // is never warmed: a round resumes it, and the resume stops at the same question. The same task is a candidate when
+    // the session has begun (an ordinary finished one listed with no pid), as before.
+    [Fact]
+    public void A_task_whose_session_waits_at_its_start_is_no_candidate()
+    {
+        var task = Asking(Now.AddHours(-1));
+        IReadOnlyCollection<ClaudeAgent> listed = [new ClaudeAgent("s1", "s1", @"E:\repos\X", true, false, "") { HasProcess = false }];
+
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld, listed, unbegun: _ => true));
+        Assert.Single(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld, listed, unbegun: _ => false));
+    }
+
+    // Claude Code cleans old transcripts up: a row older than a week with no transcript is a finished session, which is
+    // still a candidate as before (WaitingAtStart.Recent).
+    [Fact]
+    public void A_week_old_row_with_no_transcript_is_still_a_candidate()
+    {
+        var task = Asking(Now.AddHours(-1));
+        IReadOnlyCollection<ClaudeAgent> listed =
+            [new ClaudeAgent("s1", "s1", @"E:\repos\X", true, false, "") { HasProcess = false, StartedAt = Maybe.From(Now.AddDays(-8)) }];
+
+        Assert.Single(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld, listed, unbegun: _ => true, now: Now));
+    }
 }

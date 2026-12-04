@@ -129,9 +129,13 @@ public static class KeepWarm
     /// seen held, <paramref name="heldSince"/>). A task that is both counts as asked.
     /// </summary>
     public static IReadOnlyList<KeepWarmCandidate> Candidates(TaskBoard board, IReadOnlyDictionary<string, DateTimeOffset> heldSince,
-        IReadOnlyCollection<ClaudeAgent>? listed = null) =>
+        IReadOnlyCollection<ClaudeAgent>? listed = null, Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default) =>
         board.Tasks
             .Where(task => task.IsOpen && task.Status != TaskStatus.Done && task.IsClaudes)
+            // NOR A TASK WHOSE SESSION WAITS ON A QUESTION AT ITS START (Deskbar-reports #32, WaitingAtStart's header): a round
+            // resumes the session, and a resume in that folder stops at the same question (the project's MCP servers to
+            // approve), so warming it would only pile one more waiting resume on the task. Left out, none waits.
+            .Where(task => unbegun is null || WaitingAtStart.Of(task, listed ?? [], unbegun, now).HasNoValue)
             // The session the reserve stop and the hold act on (ReserveStop.SessionToStop, task 7b445bda), so the one kept
             // warm is the one stopped: on 2026-11-30 a task's running session had joined before an ended copy, and the
             // latest by Joined would have warmed the copy. With nothing listed it is the latest by Joined, as before.

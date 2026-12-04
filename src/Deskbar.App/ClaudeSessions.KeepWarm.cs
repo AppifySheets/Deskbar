@@ -138,7 +138,9 @@ public sealed partial class ClaudeSessions
             .ToHashSet();
         heldSince = held.ToImmutableDictionary(id => id, id => heldSince.TryGetValue(id, out var since) ? since : now);
         // With the list, so the session kept warm is the one the reserve stop and the hold act on (task 7b445bda).
-        var candidates = KeepWarm.Candidates(tasks.Board, heldSince, lastLive);
+        // Nor one whose session waits on a question at its start (Unbegun, Deskbar-reports #32): a round would resume it into
+        // the same question.
+        var candidates = KeepWarm.Candidates(tasks.Board, heldSince, lastLive, Unbegun, now);
         JudgeOffThread(candidates)
             .TakeUntil(stopping)
             .Subscribe(
@@ -229,7 +231,8 @@ public sealed partial class ClaudeSessions
                 // THE CANDIDATE AGAIN, RIGHT BEFORE THE CALL (review of the branch): the plan is up to a scan old, and in
                 // that time the question may have been answered, the task finished or closed, the ask lapsed or the turn
                 // cut off. So the board is asked again for this very task and session, and its tail judged afresh.
-                : KeepWarm.Candidates(tasks.Board, heldSince, lastLive)
+                // A session waiting on a question at its start (Unbegun, Deskbar-reports #32) is no candidate either.
+                : KeepWarm.Candidates(tasks.Board, heldSince, lastLive, Unbegun, scheduler.Now)
                     .TryFirst(c => c.Session.Id == session.Id && c.TaskId == plan.Candidate.TaskId)
                     .Match(
                         candidate => JudgeOffThread([candidate]).Select(verdicts => (Fresh: fresh, verdicts[0].Verdict)),

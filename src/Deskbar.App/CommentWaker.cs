@@ -123,6 +123,22 @@ sealed class CommentWaker : IDisposable
     static readonly TimeSpan HandedLately = TimeSpan.FromSeconds(60);
     readonly IDisposable subscription;
 
+    /// <summary>
+    /// Whether a session has not begun (ClaudeSessions.Unbegun, Deskbar-reports #32): it has no transcript at all. With "listed with no process" it makes a
+    /// session waiting on a question at its start (WaitingAtStart.Of), for which CommentWake.Plan answers WaitsAtStart and
+    /// nothing is started or resumed on the task. None by default, so no session waits and every road is as before.
+    /// </summary>
+    public Func<TaskSession, bool>? Unbegun { get; init; }
+
+    // When the thread was last told each session waits at its start (WakePlan.WaitsAtStart), so a run of comments, or
+    // Deskbar's own messages, does not write the same line each time. It is said again for a comment that arrives at least
+    // WaitsLineEvery after the last time, so a user who comes back to a task that still waits is told it still does. UI
+    // thread only, like `handed`. In memory only: after a restart of Deskbar the line may be said once more, which is harmless.
+    ImmutableDictionary<string, DateTimeOffset> toldWaitsAtStart = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // How long after the last "waits at its start" line the next comment gets it again.
+    static readonly TimeSpan WaitsLineEvery = TimeSpan.FromMinutes(10);
+
     // startRun: a run of a recurring task between runs, started now (RecurringRunner.RunNow in the App; task 0b78269e,
     // spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, "A run ends"). CommentWake.Plan answers FreshRun
     // for such a task when none of its sessions is listed, and the comment then starts a fresh run that reads the thread,
@@ -676,7 +692,8 @@ sealed class CommentWaker : IDisposable
         // gets the old line instead, and the session that just joined reads the thread anyway.
         var startsNew = startNew is not null && delivery.Reason == WakeReason.UserComment
             && !task.Sessions.Any(session => tasks.Now - session.Joined < JustJoined);
-        var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew),
+        // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
+        var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now),
             delivery, Lapsed, typed.HasValue);
         // STOP AND SEND (task 060f6502): only a plan StopAndSend itself turned takes its road below, never one CommentWake
         // made a StopThenResume already (a lapsed waiter, a row with no process, @browser, compact first): those are not
@@ -858,6 +875,20 @@ sealed class CommentWaker : IDisposable
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();
                 if (!delivery.Quiet) tasks.Note(taskId, delivery.Unsent ?? why);
+                break;
+            // A SESSION WAITING ON A QUESTION AT ITS START (Deskbar-reports #32, WaitingAtStart): nothing is sent, started or
+            // resumed, since any of those would stop at the same question (eight sessions on one task on the report's
+            // machine). Undelivered as Nothing is (a stalled ask hands the task to the user, a retry's words go back to the
+            // inbox), and the thread says so at most once per WaitsLineEvery (ten minutes) per waiting session, not once per comment, so a run of comments or
+            // Deskbar's own messages does not fill it with the same line. A quiet delivery (a watch nudge) says nothing.
+            case WakePlan.WaitsAtStart(var waitingId):
+                delivery.Undelivered?.Invoke();
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, session {waitingId} waits on a question at its start");
+                if (!delivery.Quiet && !(toldWaitsAtStart.TryGetValue(waitingId, out var toldAt) && tasks.Now - toldAt < WaitsLineEvery))
+                {
+                    toldWaitsAtStart = toldWaitsAtStart.SetItem(waitingId, tasks.Now);
+                    tasks.Note(taskId, WaitingAtStart.CommentLine(waitingId));
+                }
                 break;
             // A recurring task between runs (see startRun at the constructor): the comment is already in the thread, which
             // the new run reads, so nothing is carried. A run that cannot start says why in the thread, as Nothing does.

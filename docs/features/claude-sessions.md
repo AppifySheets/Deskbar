@@ -186,6 +186,14 @@ Every live session line on a task's page, working or idle, has a red **End**. Th
 
 End runs `claude stop` for a background session and then ends every Claude process running that session, including windowless ones and the Claude of a VS Code or terminal session. The line then reads "ended by you" and the thread says so. From then on nothing wakes or resumes that session on its own: not keep-warm, not the session keeper, not a comment, not a limit restart. A comment on a task whose sessions were all ended is saved but not sent, and the thread says to use **Open** or **Start Claude**. **Open** on the session brings it back and clears the mark. The task keeps its status.
 
+## A session that waits on a question at its start
+
+A background session can stop before its first turn to ask something it has no screen for. The usual case is a repository whose `.mcp.json` lists MCP servers you have not approved yet; trusting a new folder is another. Such a session never runs and writes no conversation, and `claude agents` lists it under "Needs input" (for example "approve 8 new project MCP servers").
+
+Deskbar notices this when it starts the session: it is listed with no process, has no conversation file at all and started within the last week. A resumed session is not judged this way, because a resume has its old conversation and often continues under a new session id, so its row cannot be told from a session that is stuck. The thread says "Claude started session X in <folder>, but it is waiting on a question before it can begin..." instead of saying the session never appeared, and the session stays on the task. While it waits, a comment, keep-warm and the session keeper start or resume nothing else on that task, since a new session in the same folder would stop at the same question. The thread says that the session still waits, and says it again for a comment that arrives ten minutes or more after the last time.
+
+To answer it, press **Open** on the session's line. If no question shows there, run `claude agents` in a terminal, select the session and press Enter. Once you answer, the session runs and joins the task as usual. Setting `enableAllProjectMcpServers` in the project's settings did not stop the question on the machine where this was first seen, so answering it once is the reliable fix.
+
 ## Recurring tasks
 
 A [recurring task](tasks.md#recurring-tasks) starts a fresh Claude session at each time it is due. Deskbar starts it in the background, in the task's folder, on Sonnet unless the repeat names another model, and it opens no window and takes no focus. The session reads the task, does the work, comments and marks the task done. About a minute after it goes idle Deskbar stops it, unless you have it open in a window, so finished runs do not pile up in `claude agents`.
