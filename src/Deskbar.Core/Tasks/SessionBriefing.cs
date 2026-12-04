@@ -284,6 +284,16 @@ public static class SessionBriefing
     // call the flag waits for, and Petre's rule is that nothing should need typing into the terminal ("we want to bring all
     // terminal functionality to this chat"). The Skill tool is still not called: it would refuse, and its refusal tells
     // the model not to follow the skill by other means. Without a file (none found), the session says why it did not run.
+    /// <summary>
+    /// The last line of the message a session is resumed with after the user's "Stop Claude's turn and send now" (task
+    /// 060f6502; CommentWaker's stop and send). It goes AFTER the comments, never before them: the prompt must still open
+    /// with a comment's own words, or DeliveredByDeskbar would take it for the user typing and set the task's question aside.
+    /// </summary>
+    public const string StoppedForComment =
+        "Deskbar: the user stopped your turn to send the message above, as pressing Esc and typing does in a terminal. "
+        + "Read it before anything else and let it decide what you do next. The work you were in the middle of was cut off, "
+        + "and a background command you had running (a watch, a build) ended with it.\n";
+
     public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false,
         Maybe<string> skillFile = default) =>
         (byManager

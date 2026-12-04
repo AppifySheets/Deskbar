@@ -43,7 +43,7 @@ public partial class TasksBoardTests
     {
         using var t = Build();
         var id = AskedWithOptions(t);
-        var heard = new List<(Guid TaskId, TaskComment Comment)>();
+        var heard = new List<(Guid TaskId, TaskComment Comment, bool StopsTurn)>();
         using var subscription = t.Tasks.Commented.Subscribe(heard.Add);
 
         var result = t.Controller.AnswerWithOption(id, 1, MergeOrNot);

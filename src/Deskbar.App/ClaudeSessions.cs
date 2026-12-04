@@ -1123,6 +1123,45 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToTask();
 
     /// <summary>
+    /// The stop for the user's comment posted with "Stop Claude's turn and send now" ticked (task 060f6502, CommentWaker's
+    /// STOP AND SEND): `claude stop` as <see cref="StopNow"/> does, then the resume with the comment is the waker's. Two
+    /// things of the Stop button's (StopTurnNow) come with it, for the same reasons:
+    ///   * the stopped turn is saved on the task (TaskService.TurnStopped), so the cut-off rule counts it as finished.
+    ///     Should the resume with the comment then fail, the keeper does not resume the session with "continue" and carry
+    ///     on with the very work the user stopped.
+    ///   * a Deskbar window attached to the session, which the stop closes, opens again once it is listed (reopen).
+    /// Refused as StopNow refuses, while Deskbar is waking the session or has just woken it; the waker then sends the comment
+    /// the unticked way, at the turn's next tool call.
+    /// </summary>
+    public Task<Result> StopForComment(Guid taskId, TaskSession session, string shortId)
+    {
+        if (BeingWoken(shortId)) return Task.FromResult(Result.Failure("Deskbar is waking this session already."));
+        // Asked now, on the UI thread before the stop closes it (as StopTurnNow does).
+        var hadWindow = WindowOpenOn(taskId);
+        trace?.Invoke($"claude sessions: stopping the turn of {session.Id} ({shortId}) for task {taskId}, for the user's comment");
+        return EndRoundFor(session.Id)
+            .SelectMany(_ => OffThread(async () =>
+            {
+                var stopped = await cli.Run(["stop", shortId], null, LaunchTimeout);
+                // Read once the process is gone (`claude stop` returns then), so the transcript's last turn is the stopped one.
+                return stopped.IsSuccess
+                    ? (Stop: Result.Success(), Turn: LastTurnIdOf(session))
+                    : (Stop: Result.Failure(stopped.Error), Turn: Maybe<string>.None);
+            }))
+            .Catch((Exception e) => Observable.Return((Stop: Result.Failure(e.Message), Turn: Maybe<string>.None)))
+            .Select(answer =>
+            {
+                if (answer.Stop.IsFailure) return answer.Stop;
+                answer.Turn.Tap(turn => tasks.TurnStopped(session.Id, turn));
+                if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, scheduler.Now));
+                return answer.Stop;
+            })
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure("Deskbar closed before the session was stopped."))
+            .ToTask();
+    }
+
+    /// <summary>
     /// THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what
     /// esc does in terminal"). Ends the turn a background session is working on and leaves the session idle, its
     /// conversation kept, waiting for the next comment, which is what Esc does in a terminal. Called on the UI thread; the

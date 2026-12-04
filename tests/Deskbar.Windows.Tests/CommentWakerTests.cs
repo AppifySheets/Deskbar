@@ -28,6 +28,8 @@ public sealed class CommentWakerTests : IDisposable
     readonly CommentInbox inbox;
 
     Func<string, Result> resumeAnswer = _ => Result.Success();
+    // What the fake `claude stop` answers; a test sets a failure (a stop refused while Deskbar wakes the session).
+    Result stopAnswer = Result.Success();
     bool transcripts = true;
     bool endedOnApiError;
 
@@ -81,7 +83,7 @@ public sealed class CommentWakerTests : IDisposable
         shortId =>
         {
             stopped.Add(shortId);
-            return Task.FromResult(Result.Success());
+            return Task.FromResult(stopAnswer);
         },
         startRun: (id, _) =>
         {
@@ -941,6 +943,109 @@ public sealed class CommentWakerTests : IDisposable
         Assert.DoesNotContain("why did you continue?", InboxText("aaaaaaaa-1"));
         Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
         Assert.Equal(WakeReason.UserComment, wakes.First().Reason);
+    }
+
+    // STOP AND SEND (task 060f6502): the user's comment posted with "Stop Claude's turn and send now" ticked, to a background
+    // session in the middle of a turn, stops that turn and resumes the session with everything it had not read (here an
+    // earlier comment still in its mid-turn file, as behind a long `gh run watch`), then the comment, then the line saying
+    // the turn was stopped. The prompt still opens with a comment's words, so it is not taken for the user typing.
+    [Fact]
+    public void A_stop_and_send_comment_stops_the_turn_and_resumes_with_the_unread_messages_first()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "why are you rebasing anything?");
+        Assert.Empty(stopped);
+        tasks.Comment(id, Maybe<string>.None, "only rebase if the pull request is still open", stopsTurn: true);
+
+        Assert.Equal("aaaaaaaa", Assert.Single(stopped));
+        var message = Assert.Single(resumed).Message;
+        Assert.True(message.IndexOf("why are you rebasing", StringComparison.Ordinal) < message.IndexOf("only rebase if", StringComparison.Ordinal));
+        Assert.EndsWith(SessionBriefing.StoppedForComment, message);
+        Assert.True(SessionBriefing.DeliveredByDeskbar(message));
+        Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
+        Assert.Equal(CommentWaker.StoppedWithUnreadLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // With nothing unread, the thread says only that the turn was stopped.
+    [Fact]
+    public void A_stop_and_send_comment_with_nothing_unread_says_the_turn_was_stopped()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "stop, wrong branch", stopsTurn: true);
+
+        Assert.Single(stopped);
+        Assert.Contains("stop, wrong branch", Assert.Single(resumed).Message);
+        Assert.Equal(CommentWaker.StoppedLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // An idle session's live waiter hands the comment over within a second, so the tick stops nothing: the inbox, as ever.
+    [Fact]
+    public void A_stop_and_send_comment_to_an_idle_session_goes_into_its_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "carry on", stopsTurn: true);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("carry on", InboxText("aaaaaaaa-1"));
+    }
+
+    // A session in a VS Code or terminal window cannot be stopped from outside: the comment reaches it at its next step.
+    [Fact]
+    public void A_stop_and_send_comment_to_a_terminal_session_goes_to_its_mid_turn_file()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false) with { Busy = true }]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "stop that", stopsTurn: true);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("stop that", File.ReadAllText(NowPath("aaaaaaaa-1")));
+    }
+
+    // A stop that is refused leaves the turn running: the comment takes the unticked road, the mid-turn file, and the
+    // thread says the turn could not be stopped. Nothing is resumed beside the running process.
+    [Fact]
+    public void A_refused_stop_sends_the_comment_at_the_next_step_instead()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        stopAnswer = Result.Failure("Deskbar is waking this session already.");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "stop that", stopsTurn: true);
+
+        Assert.Single(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("stop that", File.ReadAllText(NowPath("aaaaaaaa-1")));
+        Assert.Contains("could not be stopped", Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // Only the user's own comment stops a turn: the manager's, even asked with the flag, goes the usual road.
+    [Fact]
+    public void The_managers_comment_never_stops_a_turn()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "The user says: stop", stopsTurn: true);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
     }
 
     // Once the turn has ended by its hooks, a comment goes into the inbox, where the live waiter reads it.

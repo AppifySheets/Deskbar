@@ -26,7 +26,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // test fixes one, so "daily 09:00" means 09:00 where Petre sits.
     public TimeZoneInfo Zone { get; } = zone ?? TimeZoneInfo.Local;
     readonly Subject<Unit> changed = new();
-    readonly Subject<(Guid TaskId, TaskComment Comment)> commented = new();
+    readonly Subject<(Guid TaskId, TaskComment Comment, bool StopsTurn)> commented = new();
 
     public TaskBoard Board { get; private set; } = TaskBoard.Empty;
 
@@ -590,7 +590,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // the command run from inside a Claude session (`task comment <id>` there carries --from-claude): stored as his,
     // announced to no one, so one session cannot wake another. A session's comment and Deskbar's own lines (Note) are
     // never announced.
-    public Result Comment(Guid id, Maybe<string> sessionId, string markdown, bool wakes = true)
+    //
+    // `stopsTurn` (task 060f6502): the user ticked "Stop Claude's turn and send now" under the comment box, which asks
+    // for what Esc and then typing do in a terminal. It is not stored on the comment, only announced with it: the app's
+    // CommentWaker stops the busy session's turn and resumes it with the comment. A comment queued again after a restart
+    // goes the usual road, since the turn it was meant to stop is long over by then. Only the user's own comment carries it.
+    public Result Comment(Guid id, Maybe<string> sessionId, string markdown, bool wakes = true, bool stopsTurn = false)
     {
         var commentId = makeId();
         // `wakes` false is the --from-claude form: a session wrote it, so it is not his reply (TaskBoard.RepliedDown).
@@ -598,12 +603,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Tap(() =>
             {
                 if ((sessionId.HasValue && sessionId.Value != TaskComment.ManagerAuthor) || !wakes) return;
-                Board.Tasks.SelectMany(t => t.Comments).TryFirst(c => c.Id == commentId).Tap(comment => commented.OnNext((id, comment)));
+                Board.Tasks.SelectMany(t => t.Comments).TryFirst(c => c.Id == commentId)
+                    .Tap(comment => commented.OnNext((id, comment, stopsTurn && sessionId.HasNoValue)));
             });
     }
 
-    /// <summary>The user's own new comments and the manager's, each with its task's id, after they are saved (see Comment).</summary>
-    public IObservable<(Guid TaskId, TaskComment Comment)> Commented => commented;
+    /// <summary>The user's own new comments and the manager's, each with its task's id, after they are saved (see Comment),
+    /// and whether the user asked for the session's running turn to be stopped for it (StopsTurn, task 060f6502).</summary>
+    public IObservable<(Guid TaskId, TaskComment Comment, bool StopsTurn)> Commented => commented;
 
     // REEVALUATE (task 3dd07539; Petre asked for "a button on a task" that makes its Claude session look at the task again,
     // after a session kept its task waiting on him for a pull request already merged). The press is announced on

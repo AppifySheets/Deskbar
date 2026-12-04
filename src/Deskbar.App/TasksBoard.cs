@@ -544,6 +544,9 @@ public sealed partial class TasksBoard : IDisposable
             // terminal session) shows on the task's line, how the stop went lands in its thread.
             StopClaude = stopClaude is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(stopClaude), id),
+            // "Stop Claude's turn and send now" under the comment box (task 060f6502): the comment, posted the way the
+            // box posts it (Comment), with the stop asked for. Only where Stop is: it stops the same sessions.
+            CommentStoppingTurn = stopClaude is null ? null : (id, markdown) => Comment(id, markdown, stopsTurn: true).IsSuccess,
             // Start anyway and Hold (task baf83d68): a refusal shows on the task's line, how it went lands in its thread.
             StartAnyway = startAnyway is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(startAnyway), id),
@@ -1852,11 +1855,13 @@ public sealed partial class TasksBoard : IDisposable
     /// task whose session it would wake, it asks first (task 7b445bda, Core's ReserveAsk): No posts nothing, and the
     /// failure keeps the words in the box (TasksWindow.Post, TaskDetailWindow.Post put them back on a refusal).
     /// </summary>
-    public Result Comment(Guid id, string markdown)
+    // `stopsTurn` (task 060f6502): posted with "Stop Claude's turn and send now" ticked, so the task's working session is
+    // stopped and resumed with it (TaskService.Comment, CommentWaker's STOP AND SEND).
+    public Result Comment(Guid id, string markdown, bool stopsTurn = false)
     {
         if (!goPastReserve(id, OwnWork.Comment)) return Report(Result.Failure(NotPastReserve), id);
         expanded.Add(id);
-        return Report(tasks.Comment(id, Maybe<string>.None, markdown), id);
+        return Report(tasks.Comment(id, Maybe<string>.None, markdown, stopsTurn: stopsTurn), id);
     }
 
     /// <summary>
@@ -3229,6 +3234,13 @@ internal sealed partial record TasksWindowActions(
     /// session idle (ClaudeTaskActions.StopTurn). None, no Stop button.
     /// </summary>
     public Action<Guid>? StopClaude { get; init; }
+
+    /// <summary>
+    /// Posts a comment with "Stop Claude's turn and send now" ticked (task 060f6502): the task's working background
+    /// session stops its turn and is resumed with the comment and whatever it had not read yet. Whether it was posted.
+    /// None, no tick box under the comment box.
+    /// </summary>
+    public Func<Guid, string, bool>? CommentStoppingTurn { get; init; }
 
     /// <summary>
     /// "Start anyway" on a line's menu (task baf83d68): ClaudeTaskActions.StartAnyway, the twin of `task start <id>
