@@ -63,6 +63,21 @@ public class UsageAttemptTests
         Assert.Equal("", attempt.Version);
     }
 
+    // Review of the fix: ClaudeCli.Run returns a Failure (not an exception) when Claude Code is not found, times out or
+    // exits non-zero, and that must not read as "no rate_limit_event".
+    [Fact]
+    public void A_failed_cli_call_is_failed_not_no_event()
+    {
+        var attempt = UsageAttempt.Of(Now, "Deskbar started", "Claude Code was not found", read: false, failed: true);
+
+        Assert.Equal(UsageAttemptOutcome.Failed, attempt.Outcome);
+        Assert.Contains("Claude Code was not found", UsageAttempts.MissingLine(null, attempt, Zone).Value.Tip);
+    }
+
+    [Fact]
+    public void A_failed_call_that_still_printed_the_event_is_a_read() =>
+        Assert.Equal(UsageAttemptOutcome.Read, UsageAttempt.Of(Now, "Deskbar started", Stream, read: true, failed: true).Outcome);
+
     [Fact]
     public void A_long_output_keeps_only_its_end()
     {
