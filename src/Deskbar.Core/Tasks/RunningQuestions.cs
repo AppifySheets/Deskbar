@@ -33,13 +33,25 @@ namespace Deskbar.Core.Tasks;
 //   * the task began waiting BEFORE this Deskbar started (runningSince). The update is what restarted it, so a question
 //     asked before the start and a change running after it means the update landed after the ask. A question asked
 //     while this build already ran the change is about something else (a session should not ask the user to install what
-//     he runs), so it is left alone.
+//     he runs), so it is left alone. ONE EXCEPTION, a deploy hand-over that names a version (task 23b1f7de, see below).
+//
+// THE HAND-OVER THAT RACED THE UPDATE (task 23b1f7de, 2026-12-04). A session read the running version (2.6.157), wrote
+// "Install Deskbar v2.6.158 from the tray's update item ... The running app is still 2.6.157" and asked it with --deploy.
+// Between its read and its ask Deskbar updated itself: 2.6.158 started at 15:25:09 and the ask landed at 15:25:33. The
+// question was 24 seconds younger than the build, so the rule above left it alone, and the user, already on 2.6.158,
+// had to file a task saying "i'm already on that version". A hand-over marked --deploy that names a version is not
+// "about something else": it asks for exactly that install, and the session read the old version just before asking. So
+// such a question is settled whenever it was asked, as long as the version it names is the one this build runs. The
+// age rule still guards every unmarked question and every hand-over that names no version ("redeploy the site", asked by
+// a task that also records a Deskbar pull request, is not answered by Deskbar's own version).
 //
 // WHAT FOLLOWS (TaskService.SettleRunning): the question is settled with a line in the thread naming the version and the
 // pull requests, and the session is woken through the watch's nudges to report the deploy and finish (deployed, done). Its
 // own `task answered` then finds the task in progress and changes nothing.
 //
-// WHEN IT IS ASKED: each time GitHub's answers change (TaskService.Arrived), which at a start is within a minute or two.
+// WHEN IT IS ASKED: each time GitHub's answers change (TaskService.Arrived), which at a start is within a minute or two,
+// and each time a question is asked (TaskService.Ask, task 23b1f7de): GitHub's answers about this build are usually all in
+// within seconds of a start, so a hand-over asked after them would otherwise wait for an answer that never changes.
 // A task that also records another app's pull request is settled only by an answer that lands after that app's deploy
 // report; until then that pull request keeps it on DeployWaits' schedule (it is not this build's), so its session is
 // woken to check either way.
@@ -86,10 +98,22 @@ public static class RunningQuestions
         DateTimeOffset runningSince) =>
         task is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true, QuestionOptions.Count: 0 }
         && AsksForThisUpdate(task, build)
-        && task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince
+        && (task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince || NamesTheInstall(task, build))
         && Ours(task, build).Count > 0
         && AskedPullRequests.In(task.Question.Value).All(link => task.PullRequests.Any(p => p.Key == link.Key))
         && RunningChanges.Of(task, build, facts).Stage == DeliveryStage.Running;
+
+    // A deploy hand-over that names THIS build's version (task 23b1f7de, THE HAND-OVER THAT RACED THE UPDATE): it asks for
+    // that very install, so it is settled even when asked after this build started. Exactly this version, not merely one
+    // it has reached (review finding): a hand-over asked after the start that names a lower number is about something
+    // else ("update Claude Code to 2.1.40", "2.1.40" being below 2.6.158), and the age rule must still guard it. Nor may
+    // it ask anything more ("install v2.6.158, then does the chip turn violet?"), which AsksForThisUpdate does not check
+    // when a version is named.
+    static bool NamesTheInstall(TaskItem task, RunningBuild build) =>
+        task.QuestionIsDeploy
+        && HighestVersion(task.Question.Value) is { HasValue: true } named
+        && Version.TryParse(build.Version, out var running) && named.Value == running
+        && !AskedPullRequests.AsksSomethingElse(task.Question.Value);
 
     // The task's recorded pull requests of this build's repository that the running build carries: what the thread line
     // and the session are told. Running is false for one closed without a merge, so it is not named.

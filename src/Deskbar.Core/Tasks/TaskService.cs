@@ -118,8 +118,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // 968c2216, TaskBoard.Ask). Not announced on Commented: a question is not a comment of Petre's that wakes a session.
     // `options`: the answers offered with the question (AnswerOptions), checked by the board; a bad list refuses the ask.
     // `deploy`: the ask is a deploy hand-over, not a question (task a87891ca, `task ask --deploy`, TaskItem.QuestionIsDeploy).
+    // A hand-over asked for an install this Deskbar already runs is settled at once (task 23b1f7de, RunningQuestions' THE
+    // HAND-OVER THAT RACED THE UPDATE): GitHub's answers about this build are usually in by then, so Arrived, which
+    // settles on a changed answer only, would never look at it.
     public Result Ask(Guid id, string question, Maybe<string> by = default, IReadOnlyList<string>? options = null, bool deploy = false) =>
-        Apply(Board.Ask(id, question, now(), by.Map(asker => (asker, makeId())), options, deploy));
+        Apply(Board.Ask(id, question, now(), by.Map(asker => (asker, makeId())), options, deploy))
+            .Tap(SettleRunningQuestions);
 
     // The open question reworded in place (task 28fd8550, TaskBoard.RewordQuestion): no new ask, so no new bubble, no move
     // to the top. A task no longer waiting on `from` saves and pulses nothing.
@@ -472,7 +476,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         changed.OnNext(Unit.Default);
         // The answer that fills a tick can also settle an "update Deskbar" question (task fa22a198): a change that now runs
         // in this Deskbar was the thing the user was asked to install.
-        RunningQuestions.Settlements(Board, build, arrivals, runningSince).ToList().ForEach(SettleRunning);
+        SettleRunningQuestions();
+    }
+
+    // The questions the running build answers, settled (RunningQuestions). Nothing before the build is known: Arrived
+    // tells it, and until then no question can be checked against it.
+    void SettleRunningQuestions()
+    {
+        if (runningBuild.HasNoValue) return;
+        RunningQuestions.Settlements(Board, runningBuild.Value, arrivals, runningSince).ToList().ForEach(SettleRunning);
     }
 
     // When the running build was first heard of (Arrived); a question asked before it may be settled by it.

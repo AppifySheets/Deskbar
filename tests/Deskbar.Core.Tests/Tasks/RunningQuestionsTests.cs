@@ -116,6 +116,99 @@ public sealed class RunningQuestionsTests
         Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
     }
 
+    // Task 23b1f7de: the session read 2.6.157, Deskbar updated itself to 2.6.158 (GitHub's answers about the build in within
+    // seconds), and the hand-over naming 2.6.158 landed 24 seconds after the start. It asks for the install this Deskbar
+    // already runs, so it is settled at the ask itself: no later answer would change and look at it again.
+    const string Handover =
+        "Install [Deskbar v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77) from the tray's update item: it carries [Deskbar #697](https://github.com/AppifySheets/Deskbar/pull/697). The running app is still 2.6.76.";
+
+    // The build started and GitHub has answered; the task, its pull request and its session are in place for the ask.
+    (TaskService Service, Guid Id, List<WatchNudge> Nudges) RunningAlready()
+    {
+        var s = new TaskService(store, () => clock);
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        clock = clock.AddSeconds(5);
+        var id = s.Create("Comment before start", ws, Session("s1", clock)).Value.Id;
+        s.AddPullRequest(id, Pr697);
+        s.Arrived(Build, Facts((Pr697, Running)));
+        clock = clock.AddSeconds(19);
+        var nudges = new List<WatchNudge>();
+        s.WatchNudges.Subscribe(nudges.Add);
+        return (s, id, nudges);
+    }
+
+    [Fact]
+    public void A_hand_over_naming_the_running_version_is_settled_when_it_is_asked()
+    {
+        var (s, id, nudges) = RunningAlready();
+
+        Assert.True(s.Ask(id, Handover, deploy: true).IsSuccess);
+
+        var task = Task(s, id);
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.False(task.Question.HasValue);
+        Assert.StartsWith("Question settled: this Deskbar runs 2.6.77", task.Comments.Last().Markdown);
+        Assert.Contains("task deployed", Assert.Single(nudges).Text);
+    }
+
+    // The same race with GitHub's answer landing after the ask: the answer settles it, though the ask is younger than the build.
+    [Fact]
+    public void A_hand_over_naming_the_running_version_is_settled_when_the_answer_lands_after_it()
+    {
+        var s = new TaskService(store, () => clock);
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        clock = clock.AddSeconds(24);
+        var id = s.Create("Comment before start", ws, Session("s1", clock)).Value.Id;
+        s.AddPullRequest(id, Pr697);
+        Assert.True(s.Ask(id, Handover, deploy: true).IsSuccess);
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+
+        clock = clock.AddSeconds(10);
+        s.Arrived(Build, Facts((Pr697, Running)));
+
+        Assert.Equal(TaskStatus.InProgress, Task(s, id).Status);
+    }
+
+    // Only the marked hand-over is read as the install: the same words asked without --deploy could be a "try it in
+    // 2.6.77" instruction, which the running version does not answer.
+    [Fact]
+    public void An_unmarked_question_naming_the_running_version_is_left_alone_when_asked_after_the_start()
+    {
+        var (s, id, nudges) = RunningAlready();
+
+        Assert.True(s.Ask(id, Handover, deploy: false).IsSuccess);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
+    // Review finding: a hand-over asked after the start that names a version other than this build's is about another
+    // install (a lower number is not "reached" in any useful sense), and one that also asks something waits for an answer.
+    [Theory]
+    [InlineData("Update Claude Code to 2.1.40 on this machine, the new hook needs it")]
+    [InlineData("Install [Deskbar v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77) from the tray, then does the chip turn violet?")]
+    public void A_hand_over_asked_after_the_start_that_is_not_just_this_install_is_left_alone(string question)
+    {
+        var (s, id, nudges) = RunningAlready();
+
+        Assert.True(s.Ask(id, question, deploy: true).IsSuccess);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
+    // A hand-over naming no version may be about another deploy ("redeploy the site"): the age rule still guards it.
+    [Fact]
+    public void A_hand_over_naming_no_version_is_left_alone_when_asked_after_the_start()
+    {
+        var (s, id, nudges) = RunningAlready();
+
+        Assert.True(s.Ask(id, "Redeploy the site from the hosting panel", deploy: true).IsSuccess);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
     // Review finding: a reboot, a crash or a later update restarts Deskbar too, so a plain instruction asked while the
     // change already ran must not read the restart as the install it asked for. It names no version, so it waits.
     [Fact]
