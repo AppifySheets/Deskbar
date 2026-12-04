@@ -194,7 +194,8 @@ public static class BusyPause
             .Where(entry => entry.Reason == WakeReason.MachineBusyPause && now - entry.At <= RecoverFor)
             .ToDictionary(entry => entry.SessionId, entry => entry.At);
 
-    static bool OtherRecord(string line) =>
+    // Internal for MachineLoadReport.How (task 42c36ad7): a task under one of these records is not held by the machine.
+    internal static bool OtherRecord(string line) =>
         ReserveStop.StoppedForLimits(line) || line.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
         || ReserveStop.IsHeld(line);
 
