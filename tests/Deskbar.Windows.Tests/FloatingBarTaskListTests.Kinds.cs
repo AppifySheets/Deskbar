@@ -99,4 +99,67 @@ public partial class FloatingBarTaskListTests
         Assert.DoesNotContain(t.Bar.TaskListLines, l => l.Id == working);
         Assert.Equal(["1 working"], t.Bar.TaskKindTexts);
     });
+
+    // Task f32b14d0 ("2 working, but 1/6"): with a session list, "working" counts the turns in flight, as the footer's
+    // stepper does. A task of Claude's own with a turn running counts, though the bar never lists it; one of the user's
+    // whose live session sits idle leaves the bar with no button (the panel's Claude tab lists it); one of his with a turn
+    // running counts; and the idle one with no live session keeps its line among the notes, as before.
+    [Fact]
+    public void With_a_session_list_working_counts_turns_in_flight_on_any_assignee() => StaThread.Run(() =>
+    {
+        var busy = new HashSet<string> { "s2", "s3" };
+        using var t = Build(knowsActivity: () => true, claudeBusy: task => task.Sessions.Any(s => busy.Contains(s.Id)));
+        ClaudeLines(t, on: false);
+        var noSession = t.Tasks.Create("No session", t.Gepha, Session("s1") with { Ended = Start }).Value.Id;
+        var mineBusy = t.Tasks.Create("Mine, running", t.Gepha, Session("s2")).Value.Id;
+        var claudesBusy = t.Tasks.Create("Claude's, running", t.Gepha, Session("s3")).Value.Id;
+        var mineQuiet = t.Tasks.Create("Mine, quiet", t.Gepha, Session("s4")).Value.Id;
+        var claudesQuiet = t.Tasks.Create("Claude's, quiet", t.Gepha, Session("s5")).Value.Id;
+        new[] { noSession, mineBusy, claudesBusy, mineQuiet, claudesQuiet }.ToList()
+            .ForEach(id => t.Tasks.SetStatus(id, Deskbar.Core.Tasks.TaskStatus.InProgress));
+        new[] { noSession, mineBusy, mineQuiet }.ToList().ForEach(id => t.Tasks.Assign(id, Assignee.Me));
+        new[] { claudesBusy, claudesQuiet }.ToList().ForEach(id => t.Tasks.Assign(id, Assignee.Claude));
+        t.Bar.UpdateLayout();
+
+        Assert.Equal(["2 working"], t.Bar.TaskKindTexts);
+        Assert.Equal([noSession], t.Bar.TaskListLines.Where(l => l.Claudes).Select(l => l.Id));
+    });
+
+    // With no session list (the feature off, nothing read yet) the old rules stand: only the user's tasks count, so a task
+    // of Claude's own with a live session is not counted, whatever the busy test would say.
+    [Fact]
+    public void Without_a_session_list_only_the_users_tasks_count() => StaThread.Run(() =>
+    {
+        using var t = Build(knowsActivity: () => false, claudeBusy: _ => true);
+        ClaudeLines(t, on: false);
+        var mine = t.Tasks.Create("Mine", t.Gepha, Session("s1")).Value.Id;
+        var claudes = t.Tasks.Create("Claude's", t.Gepha, Session("s2")).Value.Id;
+        new[] { mine, claudes }.ToList().ForEach(id => t.Tasks.SetStatus(id, Deskbar.Core.Tasks.TaskStatus.InProgress));
+        t.Tasks.Assign(mine, Assignee.Me);
+        t.Tasks.Assign(claudes, Assignee.Claude);
+        t.Bar.UpdateLayout();
+
+        Assert.Equal(["1 working"], t.Bar.TaskKindTexts);
+    });
+
+    // A finished task of the user's with a turn in flight (a deploy check, a reply to it) counts under "working" while
+    // the turn runs, as its line in the panel shows (InboxTabs.DoneAtWork), and under "finished" once it is over.
+    [Fact]
+    public void A_finished_task_with_a_turn_in_flight_counts_as_working_until_it_ends() => StaThread.Run(() =>
+    {
+        var running = true;
+        using var t = Build(knowsActivity: () => true, claudeBusy: _ => running);
+        ClaudeLines(t, on: false);
+        var done = t.Tasks.Create("Lighter terminal", t.Gepha, Session("s1")).Value.Id;
+        t.Tasks.SetStatusLine(done, "Done: the terminal is lighter");
+        t.Tasks.MarkDone(done);
+        t.Bar.UpdateLayout();
+        Assert.Equal(["1 working"], t.Bar.TaskKindTexts);
+
+        running = false;
+        // The board's pulse repaints the bar here; in the app the session list's own pulse does (ClaudeActivityChanges).
+        t.Tasks.SetStatusLine(done, "Done: the terminal is lighter still");
+        t.Bar.UpdateLayout();
+        Assert.Equal(["1 finished"], t.Bar.TaskKindTexts);
+    });
 }

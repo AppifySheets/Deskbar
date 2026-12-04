@@ -65,33 +65,82 @@ public partial class FloatingBar
     }
 
     /// <summary>
-    /// The Claude lines a kind button counts, each with its kind, in the pile's order. A Claude line left out stays a line
-    /// on the bar (PaintTaskList): one whose mark has no kind, and one the panel lists among the notes (below).
+    /// What the kind buttons do with the Claude lines, in the pile's order. <c>Counted</c>: each line a button counts, with
+    /// its kind. <c>OffTheList</c>: the ids of Petre's lines that leave the bar's list, the counted ones and the ones
+    /// "working" no longer counts (below). A line of his in neither stays a line on the bar (PaintTaskList): one whose mark
+    /// has no kind, and one the panel lists among the notes.
     /// </summary>
     // IDLE WITH NO SESSION AT WORK STAYS A LINE (review of task a0dabf4c, finding 3). A Claude task assigned to Petre, in
     // progress or backlog, whose session is not live (he took it back in the panel, or a status change cleared its "went
     // quiet" mark) gets the Idle mark, but the panel draws it in its quadrant, on the Notes tab (InboxTabs.SectionOf: it is
     // not at work, TaskViews.AtWork). Counted as "working" it would send a press to the Claude tab, where it is not. So it
     // keeps a line among the notes, which is where the panel has it too. A replied question with no live session is idle
-    // as well, but the panel puts it in the Claude tab's "Your reply", so that one is counted.
-    IReadOnlyList<(TaskLine Line, BarKind Kind)> KindLinesOf(IEnumerable<TaskLine> claudeLines)
+    // as well, but the panel puts it in the Claude tab's "Your reply", so it never keeps a line.
+    //
+    // "WORKING" IS THE TURNS IN FLIGHT, AS THE FOOTER'S STEPPER COUNTS THEM (Deskbar task f32b14d0, 2026-12-04, option A of
+    // the question asked there; Petre's screenshot read "2 working" over "1/6"). Two rules made the button and the stepper
+    // disagree. The button counted only tasks assigned to Petre (it counted the lines the bar used to draw), while the
+    // stepper (ClaudeSessions.Slots, ClaudeRunning) counts every task's sessions. And the button counted every task the
+    // panel's Claude tab holds: a session idle since its last turn, a replied question with no session, a start held by the
+    // usage limit, none of which runs anything. So while there is a session list (ClaudeBusyTest):
+    //   * a line counts under "working" only when a session of its task has a turn in flight (its mark is Working by the
+    //     busy test), and that on a task of ANY assignee: most of Claude's running tasks are assigned to Claude, and they
+    //     were the ones the stepper counted and the button missed;
+    //   * a line of Petre's whose mark still falls under "working" without a turn in flight (Idle at work or replied,
+    //     UsageLimit) leaves the bar with no button. The panel's Claude tab lists it, under Idle, Your reply or the usage
+    //     limit; it waits on nothing from him, and as a line it would crowd the notes it never sat among.
+    // The two can still differ by design, never by much: the stepper counts sessions and the button tasks (a task with two
+    // sessions at work is one task), the stepper counts a session Deskbar woke in the last minute before the list shows it
+    // working (ClaudeRunning's grace) and the manager never, and the list's working set holds a session through one quiet
+    // poll (ClaudeActivity.HoldPolls). A mark that outranks Working in InboxTabs.MarkOf keeps a running turn out of this
+    // button too: a permission held mid-step (under "questions" if the task is his, on no button if it is Claude's), a
+    // went-quiet or usage-limit mark, and a task with no live session while Deskbar takes a message to it (not at work, so
+    // Idle, and it keeps its line). A Done task of his with a turn in flight moves from "finished" to "working" until the
+    // turn ends, as its panel line does (InboxTabs.DoneAtWork). With no list the old rules stand, the stepper is hidden
+    // then, and only his lines count.
+    (IReadOnlyList<(TaskLine Line, BarKind Kind)> Counted, IReadOnlySet<Guid> OffTheList) KindLinesOf(IEnumerable<TaskLine> claudeLines)
     {
-        if (taskService is not { } service) return [];
+        if (taskService is not { } service) return NoKindLines;
         var byId = service.Board.Tasks.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
+        var busy = ClaudeBusyTest;
         bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
-        Maybe<BarKind> KindOf(TaskLine line, TaskItem task) =>
-            KindMarkOf(task, line, Replied) is var mark && mark == InboxMark.Idle && !Replied(task) ? Maybe<BarKind>.None : BarKinds.KindOf(mark);
-        return claudeLines.Select(line => (Line: line, Kind: byId.TryGetValue(line.Id, out var task) ? KindOf(line, task) : Maybe<BarKind>.None))
-            .Where(x => x.Kind.HasValue).Select(x => (x.Line, x.Kind.Value)).ToArray();
+        KindFate FateOf(TaskLine line, TaskItem task) =>
+            KindMarkOf(task, line, Replied, busy) is var mark && !NeedsYou(line)
+                // Another assignee's line is never on the bar: it only counts, while its turn is in flight.
+                ? busy is not null && mark == InboxMark.Working ? KindFate.CountedAs(BarKind.Working) : KindFate.LeftAlone
+                : mark == InboxMark.Idle && !Replied(task) && !TaskViews.AtWork(task) ? KindFate.LeftAlone
+                : BarKinds.KindOf(mark) is { HasValue: true } kind
+                    // Under "working" with no turn in flight: off the list, in no button (see above).
+                    ? busy is not null && kind.Value == BarKind.Working && mark != InboxMark.Working ? KindFate.Off : KindFate.CountedAs(kind.Value)
+                    : KindFate.LeftAlone;
+        var fates = claudeLines
+            .Select(line => (Line: line, Fate: byId.TryGetValue(line.Id, out var task) ? FateOf(line, task) : KindFate.LeftAlone))
+            .Where(x => x.Fate.Taken).ToArray();
+        return (fates.Where(x => x.Fate.Kind.HasValue).Select(x => (x.Line, x.Fate.Kind.Value)).ToArray(),
+            fates.Where(x => NeedsYou(x.Line)).Select(x => x.Line.Id).ToHashSet());
     }
+
+    // What KindLinesOf does with one Claude line: LeftAlone (it stays a line if it is Petre's), Off (it leaves the list and
+    // no button counts it) or CountedAs a kind (it leaves the list and that kind's button counts it).
+    readonly record struct KindFate(bool Taken, Maybe<BarKind> Kind)
+    {
+        public static readonly KindFate LeftAlone = new(false, Maybe<BarKind>.None);
+        public static readonly KindFate Off = new(true, Maybe<BarKind>.None);
+        public static KindFate CountedAs(BarKind kind) => new(true, kind);
+    }
+
+    // No Claude line counted or taken off: the old lines are on ("Claude lines on the bar"), or no task service.
+    static readonly (IReadOnlyList<(TaskLine Line, BarKind Kind)> Counted, IReadOnlySet<Guid> OffTheList) NoKindLines =
+        ([], System.Collections.Immutable.ImmutableHashSet<Guid>.Empty);
 
     // A Claude line's mark for its kind: the bar's own mark (BarMarkOf) plus the panel's one extra fact, whether Petre's
     // reply is the last word on the question (task 1500626c, RepliedTasks). The panel moves such a question to the Claude
-    // tab's "Your reply" section with a working or idle mark, so here it counts as working too, and a press on "questions"
-    // never opens a section that holds fewer than the button said. Kept out of BarMarkOf, which also draws the old lines.
-    InboxMark KindMarkOf(TaskItem task, TaskLine line, Func<TaskItem, bool> replied) =>
-        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
-            @unchecked: _ => line.Delivery.Unchecked, replied: replied);
+    // tab's "Your reply" section with a working or idle mark, so here it never counts as a question, and a press on
+    // "questions" never opens a section that holds fewer than the button said. Kept out of BarMarkOf, which also draws the
+    // old lines. `busy` is the session list's test (ClaudeBusyTest), none without a list.
+    InboxMark KindMarkOf(TaskItem task, TaskLine line, Func<TaskItem, bool> replied, Func<TaskItem, bool>? busy) =>
+        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), busy: busy, hollow: _ => line.Delivery.Shipping,
+            asksPermission: AsksPermission, @unchecked: _ => line.Delivery.Unchecked, replied: replied);
 
     // What the buttons show, for the paint's shape: each kind, its count and the titles its tooltip names.
     static string KindsShape(IReadOnlyList<(TaskLine Line, BarKind Kind)> kinds) =>

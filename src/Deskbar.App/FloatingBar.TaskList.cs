@@ -1012,6 +1012,7 @@ public partial class FloatingBar
         {
             taskChanges?.Dispose();
             goalChanges?.Dispose();
+            claudeActivityChanges?.Dispose();
             selectionChanges?.Dispose();
             // Every closed line's timer goes with the bar; the tasks are closed already, nothing is left to do.
             pendingCloses.ForEach(pending => pending.Timer.Dispose());
@@ -1163,19 +1164,21 @@ public partial class FloatingBar
         // RULING 48: the bar lists a Claude task only while it needs Petre (NeedsYou). The window shows everything.
         // The bar's lines in the pile's order; UnderParents draws subtasks under their parent. WithPendingCloses does it
         // again with the lines in their undo window among them (review of #467, finding 4).
-        var mine = Lines(taskService.Board, WorkspaceName, id => workspaceAccents.GetValueOrDefault(id), SessionWindow, GoalTitle,
+        // Every task's line first: the working button counts a turn in flight on a task of any assignee (KindLinesOf).
+        var everyLine = Lines(taskService.Board, WorkspaceName, id => workspaceAccents.GetValueOrDefault(id), SessionWindow, GoalTitle,
                 taskService.DeliveryOf,
                 // Asked only of the lines the bar keeps (NeedsYou): the others are dropped below, so their folders and
                 // transcripts are not looked up on every paint (task 6a57f59b review).
                 OpensClaudeSession is { } opens ? t => t.Assignee.IsMe && opens(t) : null)
-            .Where(NeedsYou).ToArray();
+            .ToArray();
+        var mine = everyLine.Where(NeedsYou).ToArray();
         // ONLY NOTES, UNLESS "Claude lines on the bar" IS TICKED (task a0dabf4c, FloatingBar.KindButtons.cs): the Claude
         // lines leave the list and are counted in the kind buttons above it. Everything below (subtasks, the fold, the
-        // slots, "+N more") then works on the notes alone, so "+N more" counts notes. A Claude line no button counts (an
-        // idle one the panel lists among the notes, KindLinesOf) keeps its line, so no task the bar listed goes missing.
-        var claudeLines = ClaudeLinesOnBar ? [] : KindLinesOf(mine.Where(l => l.Claudes));
-        var counted = claudeLines.Select(k => k.Line.Id).ToHashSet();
-        var flat = mine.Where(l => !counted.Contains(l.Id)).ToArray();
+        // slots, "+N more") then works on the notes alone, so "+N more" counts notes. A Claude line KindLinesOf neither
+        // counts nor takes off (an idle one the panel lists among the notes) keeps its line, so it does not go missing.
+        var kindLines = ClaudeLinesOnBar ? NoKindLines : KindLinesOf(everyLine.Where(l => l.Claudes));
+        var claudeLines = kindLines.Counted;
+        var flat = mine.Where(l => !kindLines.OffTheList.Contains(l.Id)).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
         // Warehouse parent and its subtasks under it: "same checkbox"). One setting, saved by the panel, so the bar and
         // the panel never disagree; a state pulse rebuilds the bar, and the rebuild repaints this list.
