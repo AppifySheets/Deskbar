@@ -1310,7 +1310,9 @@ public class RemoteControlTaskTests
              "overview", "show <id>",
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
-             "stop-claude <id>", "reopen <id>",
+             "stop-claude <id>",
+             // Deskbar-reports #32: End and End all sessions' twin.
+             "end-sessions <id> [<session>]", "reopen <id>",
              "status <id> <backlog|in-progress|waiting|done>", "rename <id> <title>|-", "move <id> <workspace>|none",
              "comment <id> <markdown>|-", "delete <id>", "flag <id> important|urgent on|off", "order <id> top|end|<n>",
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.

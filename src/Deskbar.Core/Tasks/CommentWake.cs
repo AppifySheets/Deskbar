@@ -93,6 +93,11 @@ public abstract record WakePlan
 // first. A terminal or VS Code session is left on the inbox road: stopping it would close Petre's window. Asked last, so
 // it never overrides `toInbox` (the cap and the usage limit), and only for the session the comment goes to anyway.
 //
+// A SESSION THE USER ENDED IS NOT WOKEN (Deskbar-reports #32). End and End all sessions put an end to a session for good
+// unless the user opens it again (TaskSession.EndedByUser), so no message reaches one: it is left out of the pick
+// (Chosen), and a task with nothing left to wake but sessions the user ended says so and starts nothing. On the report's
+// machine every comment on such a task resumed or started yet another session, which is how one task collected eight.
+//
 // A COMMENT ON A TASK WHOSE SESSIONS ARE ALL GONE STARTS A NEW ONE (Deskbar task b3da6664; Petre, on a task page whose
 // only session had expired and whose thread said "No session of this task can be resumed, so the comment was not sent to
 // Claude" under his "close this task if it's irrelevant": "commenting should wake it up"). Asked only when the caller says
@@ -102,10 +107,17 @@ public abstract record WakePlan
 // FreshRun. A recurring task between runs keeps FreshRun, asked before this.
 public static class CommentWake
 {
+    /// <summary>What the thread says when a message finds only sessions the user ended (Deskbar-reports #32).</summary>
+    public const string EndedByUserNote =
+        "You ended this task's Claude sessions, so the comment was not sent to Claude. Open one of them, or Start Claude on this, to pick the task up again.";
+
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false) =>
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
+            // Nothing left to wake but sessions the user ended (see the header, Deskbar-reports #32): nothing starts.
+            : task.Sessions.Any(session => session.EndedByUser) && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
+                ? new WakePlan.Nothing(EndedByUserNote)
             // No session left to resume, and the user's own comment (see the header, task b3da6664): a new session.
             // Never beside a session that still runs (review): a session whose worktree was removed under it counts as not
             // resumable (hasTranscript asks for its folder too), yet it may be alive, idle with a live waiter or open in
@@ -150,11 +162,12 @@ public static class CommentWake
                     : new WakePlan.Inbox(chosen.Value.Id);
 
     /// <summary>
-    /// The session a message to these sessions goes to (PlanFor's pick, SessionRank): not replaced, with a transcript, live
+    /// The session a message to these sessions goes to (PlanFor's pick, SessionRank): not replaced, not ended by the user
+    /// (Deskbar-reports #32), with a transcript, live
     /// first, then the last to write on the thread, then the newest joined. CommentWaker asks it too, to judge the session a
     /// waiting message will reach (a typed comment's, TypedDue; a held one's, Released) rather than any of the task's.
     /// </summary>
     public static Maybe<TaskSession> Chosen(IReadOnlyList<TaskSession> sessions, Func<TaskSession, bool> hasTranscript,
         IReadOnlyList<TaskComment>? comments = null) =>
-        sessions.Where(s => !s.Replaced && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
+        sessions.Where(s => !s.Replaced && !s.EndedByUser && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
 }

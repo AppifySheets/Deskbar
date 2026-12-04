@@ -3661,6 +3661,13 @@ public partial class TasksWindow : Window
             if (row.HoldsUntilLimits && Actions?.HoldUntilLimits is { } holdUntilLimits)
                 menu.Items.Add(Item(HoldUntilLimitsText, () => Dispatcher.BeginInvoke(() => holdUntilLimits(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.Hold));
+            // END ALL SESSIONS (Deskbar-reports #32, mockup A), right after the Hold items: every session of the task that
+            // may still run is ended, its Claude process included, and marked ended by the user. Offered only when there is
+            // one (TaskRowView.EndableSessions, the count in its label); asks first, once this menu has closed.
+            if (row.EndableSessions > 0 && Actions?.EndSessions is { } endSessions)
+                menu.Items.Add(Item(EndAllSessionsText(row.EndableSessions), () => Dispatcher.BeginInvoke(
+                        () => EndAllSessions(Window.GetWindow(this), endSessions, id, row.EndableSessions), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.EndSessions));
             // Subtasks (Petre's pick A): the add box with this line's task as the parent (a sibling on a subtask's line),
             // once this menu has closed so the box can take the keyboard.
             if (Actions?.SubtaskParent is not null)

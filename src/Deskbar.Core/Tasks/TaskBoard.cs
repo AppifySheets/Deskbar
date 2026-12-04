@@ -601,6 +601,26 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : this;
 
     /// <summary>
+    /// The user ended the session with End or End all sessions (Deskbar-reports #32): its entry on task
+    /// <paramref name="taskId"/> is ended now (if it was live) and marked <see cref="TaskSession.EndedByUserAt"/>, so
+    /// nothing brings it back on its own (the mark's comment says what honours it). The task keeps its status. Only that
+    /// task's entry: the same session on another task is that task's business. An unknown task or session is a failure;
+    /// one already marked returns this same board.
+    /// </summary>
+    public Result<TaskBoard> EndedByUser(Guid taskId, string sessionId, DateTimeOffset now) =>
+        Lookup(taskId)
+            .Ensure(task => task.Sessions.Any(s => s.Id == sessionId), $"Session {sessionId} is not on this task.")
+            .Map(task => task.Sessions.Any(s => s.Id == sessionId && !s.EndedByUser)
+                ? Replaced(task with
+                {
+                    Sessions = task.Sessions.Select(s => s.Id == sessionId
+                        ? s with { Ended = s.Ended.HasValue ? s.Ended : now, EndedByUserAt = now }
+                        : s).ToArray(),
+                    UpdatedAt = now,
+                })
+                : this);
+
+    /// <summary>
     /// Petre stopped the session's turn with the Stop button (task e58a63c4): every entry of the session, on any task,
     /// remembers <paramref name="turnId"/> as its <see cref="TaskSession.StoppedTurn"/>, the id of the transcript's last
     /// turn once `claude stop` had ended it. No change to UpdatedAt: nothing about the task changed, only how a later
@@ -660,7 +680,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// session sends it at the end of every turn while the list still shows the session.
     ///   * END: every live session entry whose id the list does not show is marked ended now.
     ///   * REVIVE: for an id the list shows, the LATEST entry (by Joined, across all tasks) that had ended is live again.
-    ///     Older entries of that id stay as they were, so one session is live on one task only.
+    ///     Older entries of that id stay as they were, so one session is live on one task only. Never an entry the user
+    ///     ended (TaskSession.EndedByUser, Deskbar-reports #32): a row Claude Code keeps listing after End, with no
+    ///     process or one the kill missed, must not put the session back on the task he cleared.
     /// Only sessions change, never a task's status, and a task's UpdatedAt moves only when one of its sessions did, so a
     /// poll that finds nothing returns this same board and the caller saves nothing. Tasks without sessions (Petre's
     /// notes) are not touched. The caller must not pass an unreadable list as an empty one: an empty list here means
@@ -677,7 +699,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .ToHashSet();
         var reconciled = Tasks.Select(t => (Old: t, Sessions: t.Sessions.Select(s =>
             listed.Contains(s.Id)
-                ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
+                ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue && !s.EndedByUser ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
                 : (s.IsLive ? s with { Ended = now } : s)).ToArray())).ToArray();
         return reconciled.All(x => x.Sessions.SequenceEqual(x.Old.Sessions))
             ? this

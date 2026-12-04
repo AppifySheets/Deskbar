@@ -654,6 +654,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     public void SessionEnded(string sessionId) => CommitIfChanged(Board.SessionEnded(sessionId, now()));
 
+    /// <summary>
+    /// The user ended a session of the task with End or End all sessions (Deskbar-reports #32, TaskBoard.EndedByUser):
+    /// ended and marked so nothing wakes it on its own. Saves and pulses only when the board changed.
+    /// </summary>
+    public Result EndedByUser(Guid taskId, string sessionId) =>
+        Board.EndedByUser(taskId, sessionId, now()).Tap(CommitIfChanged).Bind(_ => Result.Success());
+
     /// <summary>Records freshly computed task costs (task b0fd7957); saves only when one moved (TaskBoard.RecordCosts).</summary>
     public void RecordCosts(IReadOnlyList<(Guid Id, TaskCost Cost)> costs) => CommitIfChanged(Board.RecordCosts(costs));
 

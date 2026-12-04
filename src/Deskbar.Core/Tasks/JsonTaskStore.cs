@@ -113,7 +113,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // StoppedTurn: TaskSession.StoppedTurn (task e58a63c4), the transcript id of the turn the Stop button ended. Left
         // out unless set, like ReplacedAt; an older build drops it, and its next resume of that session may then tell it
         // to continue the stopped turn, as every build did before the button existed.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoppedTurn = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoppedTurn = null,
+        // EndedByUser: TaskSession.EndedByUserAt (Deskbar-reports #32), when the user ended the session with End. Left out
+        // unless set, like ReplacedAt; an older build drops it, and its keeper may then resume a session the user ended.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? EndedByUser = null);
 
     // Asks: TaskComment.Asks (task 968c2216), the question an ask wrote into the thread. Left out of the file unless set,
     // so every other comment is written as before and an older build simply drops it (the comment stays, as a plain one).
@@ -378,7 +381,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.Ended.HasValue ? s.Ended.Value.ToUniversalTime() : null,
                 s.ReplacedAt.HasValue ? s.ReplacedAt.Value.ToUniversalTime() : null,
                 s.FirstJoined.HasValue ? s.FirstJoined.Value.ToUniversalTime() : null,
-                s.StoppedTurn.HasValue ? s.StoppedTurn.Value : null)).ToArray(),
+                s.StoppedTurn.HasValue ? s.StoppedTurn.Value : null,
+                s.EndedByUserAt.HasValue ? s.EndedByUserAt.Value.ToUniversalTime() : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
                 c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null)).ToArray(),
             t.Important, t.Urgent, t.Rank,
@@ -470,6 +474,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 ReplacedAt = s.ReplacedAt is { } replaced ? replaced.ToUniversalTime() : Maybe<DateTimeOffset>.None,
                 FirstJoined = s.FirstJoined is { } first ? first.ToUniversalTime() : Maybe<DateTimeOffset>.None,
                 StoppedTurn = string.IsNullOrWhiteSpace(s.StoppedTurn) ? Maybe<string>.None : s.StoppedTurn,
+                EndedByUserAt = s.EndedByUser is { } byUser ? byUser.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
             { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false }

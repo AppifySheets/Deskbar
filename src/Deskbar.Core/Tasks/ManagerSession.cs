@@ -482,7 +482,11 @@ public static class ManagerSession
             // Task baf83d68, Petre's pick "a" on 2026-12-01: a hold records its reason, so one meant for the limits lifts
             // by itself ("make it better" sat held ten hours on 2026-11-30 with nothing saying why).
             + "When the user's reason is the usage limits, hold with task hold <id> --until-limits, which lifts by itself once they are back; "
-            + "a plain hold stays until the user lifts it, so use it only when the user wants the task to wait for them.",
+            + "a plain hold stays until the user lifts it, so use it only when the user wants the task to wait for them. "
+            // Deskbar-reports #32: End and End all sessions' twin. It ends Claude processes and marks the sessions ended by
+            // the user, so nothing wakes them again; only the user's word, never a tidy-up of the manager's own. Joined onto
+            // this line, under the 40 line cap.
+            + "Only when the user asks for it: task end-sessions <id> [<session>] ends a task's sessions and their Claude processes, and nothing wakes them again until the user opens one.",
         // Task 56b76f4a: "when asked to do the work, manager session should create a new task for it". "You do not do the
         // tasks" (the first line) told the manager what not to do, never what to do instead, so asked-for work stalled:
         // on 2026-11-25 the user's "manager doesn't have to tell me each merge" went into the manager's memory folder,

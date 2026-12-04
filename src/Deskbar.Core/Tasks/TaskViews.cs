@@ -158,8 +158,14 @@ sealed record Admit(TaskWorkspaceFilter Workspace, TaskAssigneeFilter Assignee)
 /// </summary>
 public enum SessionState { Working, Idle, Ended, Expired }
 
-/// <summary>One line of a task's session list: the session's full id, when it joined the task, and where it stands.</summary>
-public sealed record SessionView(string Id, DateTimeOffset Joined, SessionState State);
+/// <summary>
+/// One line of a task's session list: the session's full id, when it joined the task, and where it stands.
+/// <paramref name="EndedByUser"/> is TaskSession.EndedByUser (Deskbar-reports #32): the user ended it with End, so the task
+/// page reads "ended by you" in place of the state word and offers no End button on it. It rides beside State rather than
+/// being a fifth SessionState, since Claude Code may keep listing a session for a while after End, and every reader of
+/// State (Open, Clear, Compact, the live square) should still see what the list says.
+/// </summary>
+public sealed record SessionView(string Id, DateTimeOffset Joined, SessionState State, bool EndedByUser = false);
 
 public static class TaskViews
 {
@@ -397,7 +403,7 @@ public static class TaskViews
                     : list.FirstOrDefault(a => a.SessionId == s.Id) is { } agent
                     ? (working?.Contains(s.Id) ?? agent.Busy) ? SessionState.Working : SessionState.Idle
                     : Gone(s, transcriptExists),
-                () => s.IsLive ? SessionState.Idle : Gone(s, transcriptExists))))
+                () => s.IsLive ? SessionState.Idle : Gone(s, transcriptExists)), s.EndedByUser))
             .ToList();
 
     /// <summary>

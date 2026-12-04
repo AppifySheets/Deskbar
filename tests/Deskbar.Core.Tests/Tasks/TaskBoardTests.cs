@@ -1011,4 +1011,75 @@ public class TaskBoardTests
 
         Assert.Equal(other, moved.WorkspaceOfSession("cccc3333").Value);
     }
+
+    // --- ending a session as the user (Deskbar-reports #32) ------------------------------------------
+
+    [Fact]
+    public void EndedByUser_ends_a_live_session_and_marks_it()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1");
+        Later();
+
+        var session = Get(board.EndedByUser(id1, "s1", clock).Value, id1).Sessions.Single();
+
+        Assert.False(session.IsLive);
+        Assert.Equal(clock, session.Ended.Value);
+        Assert.Equal(clock, session.EndedByUserAt.Value);
+        Assert.True(session.EndedByUser);
+    }
+
+    [Fact]
+    public void EndedByUser_keeps_the_ended_time_of_an_already_ended_session_but_marks_it()
+    {
+        var endedAt = clock;
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1").SessionEnded("s1", endedAt);
+        Later(10);
+
+        var session = Get(board.EndedByUser(id1, "s1", clock).Value, id1).Sessions.Single();
+
+        Assert.Equal(endedAt, session.Ended.Value);
+        Assert.Equal(clock, session.EndedByUserAt.Value);
+    }
+
+    [Fact]
+    public void EndedByUser_of_an_unknown_session_or_task_fails()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1");
+
+        Assert.True(board.EndedByUser(id1, "nope", clock).IsFailure);
+        Assert.True(board.EndedByUser(id2, "s1", clock).IsFailure);
+    }
+
+    [Fact]
+    public void EndedByUser_of_a_marked_session_returns_the_same_board()
+    {
+        var marked = Claudes(TaskBoard.Empty, id1, ws, "s1").EndedByUser(id1, "s1", clock).Value;
+        Later();
+
+        Assert.Same(marked, marked.EndedByUser(id1, "s1", clock).Value);
+    }
+
+    [Fact]
+    public void Reconcile_does_not_revive_a_session_the_user_ended()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1").EndedByUser(id1, "s1", clock).Value;
+        Later();
+
+        var reconciled = board.Reconcile([Agent("s1")], clock);
+
+        Assert.False(Get(reconciled, id1).Sessions.Single().IsLive);
+        Assert.True(Get(reconciled, id1).Sessions.Single().EndedByUser);
+    }
+
+    [Fact]
+    public void Rejoining_a_session_the_user_ended_drops_the_mark_and_makes_it_live()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1").EndedByUser(id1, "s1", clock).Value;
+        Later();
+
+        var session = Get(board.Rejoin(id1, Session("s1"), clock).Value, id1).Sessions.Single();
+
+        Assert.True(session.IsLive);
+        Assert.False(session.EndedByUser);
+    }
 }

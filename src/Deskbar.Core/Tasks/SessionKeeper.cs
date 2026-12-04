@@ -264,8 +264,9 @@ public static class SessionKeeper
             // A session on two tasks belongs to the first in the ordering; the later task is not looked at.
             .DistinctBy(pair => pair.Session.Id)
             // /clear ended that conversation for good (Ruling 19): never resumed, and no give-up either, since nothing
-            // went wrong. The fresh session that followed joins the task by its own hook.
-            .Where(pair => !pair.Session.Replaced)
+            // went wrong. The fresh session that followed joins the task by its own hook. Nor one the user ended with End
+            // (TaskSession.EndedByUser, Deskbar-reports #32): ending it was his act, and only his Open brings it back.
+            .Where(pair => !pair.Session.Replaced && !pair.Session.EndedByUser)
             // Ruling 18: missing for less than Settle, it may still come back by itself.
             .Where(pair => now - missingSince(pair.Session.Id) >= Settle)
             .Select(pair => StepFor(pair.Task, pair.Session, ledger, transcriptExists, cutOff, limited, limitLifted, now))
@@ -284,7 +285,7 @@ public static class SessionKeeper
             .ThenByDescending(task => task.Important)
             .ThenByDescending(task => task.UpdatedAt)
             .Select(task => (Task: task, Session: task.Sessions.MaxBy(session => session.Joined)!))
-            .Where(pair => !pair.Session.Replaced)
+            .Where(pair => !pair.Session.Replaced && !pair.Session.EndedByUser)
             .Select(pair => (pair.Task, pair.Session, Agent: live.FirstOrDefault(agent => agent.SessionId == pair.Session.Id)))
             .Where(triple => triple.Agent is { Background: true, Busy: false, ShortId.HasValue: true })
             .DistinctBy(triple => triple.Session.Id)
@@ -551,7 +552,7 @@ public static class SessionKeeper
             .Where(task => !LeftAlone(task) && !GivenUp(task))
             .Where(task => task.Sessions.Count > 0)
             .Select(task => (Task: task, Session: task.Sessions.MaxBy(session => session.Joined)!))
-            .Where(pair => !pair.Session.Replaced)
+            .Where(pair => !pair.Session.Replaced && !pair.Session.EndedByUser)
             .Where(pair => live.Any(agent => agent.SessionId == pair.Session.Id && !agent.Busy))
             .DistinctBy(pair => pair.Session.Id);
 

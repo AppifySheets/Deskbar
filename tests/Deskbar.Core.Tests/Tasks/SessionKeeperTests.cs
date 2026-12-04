@@ -708,4 +708,13 @@ public class SessionKeeperTests
     public void Adoptable_leaves_out_an_unheard_copy_named_after_a_Deskbar_prompt(bool heard, bool adoptable) =>
         Assert.Equal(adoptable, SessionKeeper.Adoptable(
             new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", true, false, SessionKeeper.ResumeOpening), heard, false));
+
+    // Deskbar-reports #32: ending a session was the user's act, so the keeper never resumes it.
+    [Fact]
+    public void A_latest_session_the_user_ended_is_not_resumed()
+    {
+        var ended = Session("s1") with { Ended = Now.AddMinutes(-30), EndedByUserAt = Now.AddMinutes(-30) };
+
+        Assert.Empty(Plan([Task(TaskStatus.InProgress, 5, ended)]));
+    }
 }

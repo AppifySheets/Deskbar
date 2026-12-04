@@ -180,6 +180,12 @@ Every usage and throttling decision is one line in the usage log, with when and 
 
 `--since 30m`, `2h` or `1d` reads further back, `--task <id>` keeps one task's lines and `--kind <kind>` one kind (`reading`, `pace`, `alarm`, `hold`, `waits`, `goes`, `message`, `anyway`, `keep-warm`, `compact`, `wake`). The log is always on and keeps 14 days in `usage.log` in Deskbar's folder.
 
+## Ending a session
+
+Every live session line on a task's page, working or idle, has a red **End**. The page's ⋯ menu and the tasks panel's line menu have **End all sessions (N)** on an open task, where N is the number of live sessions. Each asks you to confirm first, and the answer is No unless you pick Yes. For a session in VS Code or a terminal the question warns that its window loses Claude.
+
+End runs `claude stop` for a background session and then ends every Claude process running that session, including windowless ones and the Claude of a VS Code or terminal session. The line then reads "ended by you" and the thread says so. From then on nothing wakes or resumes that session on its own: not keep-warm, not the session keeper, not a comment, not a limit restart. A comment on a task whose sessions were all ended is saved but not sent, and the thread says to use **Open** or **Start Claude**. **Open** on the session brings it back and clears the mark. The task keeps its status.
+
 ## Recurring tasks
 
 A [recurring task](tasks.md#recurring-tasks) starts a fresh Claude session at each time it is due. Deskbar starts it in the background, in the task's folder, on Sonnet unless the repeat names another model, and it opens no window and takes no focus. The session reads the task, does the work, comments and marks the task done. About a minute after it goes idle Deskbar stops it, unless you have it open in a window, so finished runs do not pile up in `claude agents`.
@@ -307,6 +313,7 @@ The double-click, "Start Claude on this" and a thread's Open have script forms t
 & $ts task start <id> --folder C:\src\login
 & $ts task open-session <id> <session id or short id>
 & $ts task compact-session <id> <session id or short id>   # a session line's Compact
+& $ts task end-sessions <id> [<session id or short id>]    # End; with no session, End all sessions
 & $ts task clear-session <id> <session id or short id>     # a session line's Clear
 ```
 
