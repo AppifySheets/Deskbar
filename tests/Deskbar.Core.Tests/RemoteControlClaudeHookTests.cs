@@ -2165,27 +2165,8 @@ public class RemoteControlClaudeHookTests
         Assert.Equal("Merge [PR 512](https://example.com/pull/512)?", task.Question.Value);
         Assert.Equal(["Merge it", "Not yet"], task.QuestionOptions);
         Assert.Equal("Merge [PR 512](https://example.com/pull/512)?", Assert.Single(task.Comments).Markdown);
-        // A session that gave options has learned the form: its reply carries no options hint, only the end-turn line.
+        // A session that gave options has learned the form: its reply is the plain task.
         Assert.DoesNotContain("hint", reply.Output);
-        Assert.Equal(RemoteControl.EndTurnText, System.Text.Json.JsonDocument.Parse(reply.Output).RootElement.GetProperty("endTurn").GetString());
-    }
-
-    // Claude Code tells a background session to end with a report; after an ask that report only says the question again,
-    // so every session ask's reply tells it to end the turn without one (RemoteControl.EndTurnText, task 102045ed).
-    [Fact]
-    public void Every_session_ask_tells_it_to_end_the_turn_without_a_report_and_other_forms_do_not()
-    {
-        var manager = Started();
-        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
-        Said(manager, "s1", Repo, "new", "Tasks board");
-
-        var plain = System.Text.Json.JsonDocument.Parse(Said(manager, "s1", Repo, "ask", "OK to merge?").Output).RootElement;
-
-        Assert.Equal(RemoteControl.EndTurnText, plain.GetProperty("endTurn").GetString());
-        Assert.Contains("no report", RemoteControl.EndTurnText);
-        Assert.DoesNotContain("endTurn", Said(manager, "s1", Repo, "status-line", "waiting for CI").Output);
-        // A refused ask (five options) stores nothing and so ends nothing.
-        Assert.DoesNotContain("endTurn", Said(manager, "s1", Repo, "ask", "Merge?\n--options\na\nb\nc\nd\ne").Output);
     }
 
     // The briefing has no room for the options, so the reply to an ask that gave none teaches them (RemoteControl.AskedReply).

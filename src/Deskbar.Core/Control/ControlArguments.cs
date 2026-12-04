@@ -300,7 +300,9 @@ public static class ControlArguments
     // `task subtask`'s --no-start (task fa056b2f) is the fourth: `task subtask --no-start -` must still read stdin.
     // `task ask`'s --deploy (task a87891ca) is the fifth: `task ask --deploy -` must read stdin as `task ask - --deploy` does.
     // `task deployed`'s --unknown (task 485ba96b) is the sixth: `task deployed --unknown -` must read stdin too.
-    static readonly string[] ValuelessFlags = ["--important", "--urgent", "--no-start", "--deploy", "--unknown", FromClaude];
+    // `task ask`'s --again (task bcbd8533) is the seventh: it takes no text, and with a `-` after it stdin must still be
+    // read so the server sees the text and refuses it, rather than tracing it as the flag's value.
+    static readonly string[] ValuelessFlags = ["--important", "--urgent", "--no-start", "--deploy", "--unknown", "--again", FromClaude];
 
     static bool TakesValue(string word) => IsOption(word) && !ValuelessFlags.Contains(word, StringComparer.Ordinal);
 

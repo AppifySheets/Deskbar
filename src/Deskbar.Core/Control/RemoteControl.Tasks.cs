@@ -134,7 +134,10 @@ public sealed partial class RemoteControl
             // other caller without --session still gets.
             // The manager's ask is a question of its own, never a deploy hand-over (task a87891ca): it has no task to hand over.
             ["ask", _, "--deploy"] or ["ask", "--deploy", _] when byManager => ControlReply.Fail("The manager's task ask takes no --deploy: a deploy hand-over is a session's, on its own task"),
-            ["ask", var question] when byManager => ManagerAsked(ManagerQuestion.Ask(Maybe.From(manager.State.Manager), question, service.Now)),
+            // `task ask --again` (task bcbd8533) puts back a task's set-aside question; the manager has no task, so the
+            // flag would otherwise become its question's text.
+            ["ask", "--again", ..] or ["ask", _, "--again"] when byManager => ControlReply.Fail("The manager's task ask takes no --again: it puts back a session's set-aside question, on its own task"),
+            ["ask", var question] when byManager =>ManagerAsked(ManagerQuestion.Ask(Maybe.From(manager.State.Manager), question, service.Now)),
             ["answered"] when byManager => ManagerAsked(ManagerQuestion.Answered(Maybe.From(manager.State.Manager))),
             // `task deployed <x> --unknown` without --session is either the session's form or the by-id form with the
             // reason forgotten (task 485ba96b, review finding), so the refusal names both rather than only the session's.
