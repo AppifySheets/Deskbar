@@ -34,7 +34,15 @@ namespace Deskbar.Core.Tasks;
 //   * A RESTART BEFORE THE MARK: who was told lives in memory until the mark, so a restart between the pause and the turn's
 //     end would lose it. After a start the caller takes up the ledger's unanswered pauses (Unanswered) as told.
 //   * CLEAR: once the session works again (the carry-on arrived, or Petre commented), or the ledger shows the carry-on
-//     delivered, the line is taken back. Only a line that starts exactly with one of the two is ever touched.
+//     delivered, the line is taken back. Only a line that starts exactly with one of the soft pause's lines is ever touched.
+//   * A COMMAND CLAUDE CODE STOPPED FOR LOW MEMORY (Deskbar task c8277135, MemoryReap has the story): Claude Code stops a
+//     session's background command when memory runs critically low and tells the session to start it again only when
+//     asked, so the session waits for an asking nobody sends. The caller reads that from the transcript (the candidate's
+//     Reaped). Once the session's turn is over its task carries ReapLine (MarkReap), a record like Line, with the same
+//     effects on the keeper, the stalled rules and keep-warm. Once memory has room (ReapRoom: the machine not busy and the
+//     memory average under the release threshold, a whole window after the stop) the session gets ReapCarryOnMessage on
+//     the same road as CarryOnMessage (CarryOn with Reaped), and the line becomes CarryOnLine as for any carry-on. A task
+//     marked Line whose session also waits on such a stop waits for the room too, and gets the reap's words.
 //
 // A PURE CLASS, like ReserveStop: the verdict, the candidates and what was sent in, the steps out.
 
@@ -55,9 +63,24 @@ namespace Deskbar.Core.Tasks;
 /// session reading "wait", not the session working again, so it must not take the line back (review of the branch).
 /// </param>
 /// <param name="Done">Whether the task is Done: a session that finished its work during the spell is not waiting for anything.</param>
+/// <param name="Reaped">When Claude Code stopped the session's background command for low memory, while the session still waits to run it again (MemoryReap.Waiting); none otherwise.</param>
 public sealed record BusyCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
     Maybe<DateTimeOffset> OwnWakeAt, Maybe<DateTimeOffset> Told = default, bool PauseDelivered = false, bool CarryOnSent = false,
-    bool CarryOnDelivered = false, bool PauseTurn = false, bool Done = false);
+    bool CarryOnDelivered = false, bool PauseTurn = false, bool Done = false, Maybe<DateTimeOffset> Reaped = default);
+
+/// <summary>
+/// Whether memory has room for a command Claude Code stopped for low memory (see BusyPause's header): Room says the machine
+/// is not busy and the memory average is under the release threshold; a stop counts only once Settle has passed since it,
+/// so the average covers a stretch after the shortage rather than the moments before it.
+/// </summary>
+public sealed record ReapRoom(bool Room, DateTimeOffset Now, TimeSpan Settle)
+{
+    /// <summary>No room: nothing stopped for low memory is sent back.</summary>
+    public static readonly ReapRoom None = new(false, DateTimeOffset.MinValue, TimeSpan.Zero);
+
+    /// <summary>Whether a command stopped at <paramref name="stoppedAt"/> may be run again now.</summary>
+    public bool For(DateTimeOffset stoppedAt) => Room && Now - stoppedAt >= Settle;
+}
 
 /// <summary>What the soft pause does to one task this poll.</summary>
 public abstract record BusyStep(Guid TaskId, string SessionId)
@@ -68,8 +91,14 @@ public abstract record BusyStep(Guid TaskId, string SessionId)
     /// <summary>The paused session's turn ended: mark its task with Line.</summary>
     public sealed record Mark(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
 
-    /// <summary>The machine calmed down: tell the session to carry on (paced) and mark CarryOnLine.</summary>
-    public sealed record CarryOn(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
+    /// <summary>
+    /// The machine calmed down: tell the session to carry on (paced) and mark CarryOnLine. Reaped: the session waits to run
+    /// again a command Claude Code stopped for low memory, so it is told that (ReapCarryOnMessage) instead.
+    /// </summary>
+    public sealed record CarryOn(Guid TaskId, string SessionId, bool Reaped = false) : BusyStep(TaskId, SessionId);
+
+    /// <summary>Claude Code stopped the session's background command for low memory and its turn is over: mark its task with ReapLine.</summary>
+    public sealed record MarkReap(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
 
     /// <summary>The session works again: take the line back.</summary>
     public sealed record ClearLine(Guid TaskId, string SessionId) : BusyStep(TaskId, SessionId);
@@ -79,6 +108,27 @@ public static class BusyPause
 {
     /// <summary>The status line of a task whose session waits out a busy spell. A record (see the header): never change it.</summary>
     public const string Line = "Waiting for the machine to calm down";
+
+    /// <summary>
+    /// The status line of a task whose session waits to run again a command Claude Code stopped for low memory (MarkReap).
+    /// A record too: never change it.
+    /// </summary>
+    public const string ReapLine = "Waiting for memory to free up";
+
+    /// <summary>The thread line Deskbar writes when it marks a task with ReapLine.</summary>
+    public const string ReapNote =
+        "Claude Code stopped this session's background command because memory ran low. Deskbar tells it to run the command again once memory has room.";
+
+    /// <summary>
+    /// What a session waiting on a command Claude Code stopped for low memory is told once memory has room (a watch nudge,
+    /// WakeReason.MachineBusyResume, as CarryOnMessage). It carries MemoryReap.ToldMarker, which is how the transcript shows
+    /// it was told, and says outright that this is the asking Claude Code's note waits for.
+    /// </summary>
+    public const string ReapCarryOnMessage =
+        "memory has room again, so " + MemoryReap.ToldMarker + " and carry on with your task: this is the asking Claude "
+        + "Code's note waits for. If you asked the user when to run it, run it now and settle that question with task "
+        + "answered. If it is stopped for low memory again, end your turn: Deskbar tells you once there is room. If your "
+        + "work no longer needs it, just carry on.";
 
     /// <summary>The status line while its carry-on waits to be delivered. A record too.</summary>
     public const string CarryOnLine = "Told to carry on after the machine calmed down";
@@ -106,25 +156,30 @@ public static class BusyPause
     /// <param name="mayCarryOn">Whether Deskbar's own work may go at all now (the pace above 0); carry-ons wait otherwise.</param>
     /// <param name="candidates">The latest session of every open Claude task.</param>
     /// <param name="inFlight">Sessions something is already being done to this poll.</param>
+    /// <param name="room">Whether memory has room for a command Claude Code stopped (ReapRoom); none when left out.</param>
     public static IReadOnlyList<BusyStep> Plan(Maybe<DateTimeOffset> spell, bool mayCarryOn, IEnumerable<BusyCandidate> candidates,
-        IReadOnlySet<string> inFlight) =>
+        IReadOnlySet<string> inFlight, ReapRoom? room = null) =>
         candidates
             .Where(c => !inFlight.Contains(c.SessionId))
-            .Select(c => Step(spell, mayCarryOn, c))
+            .Select(c => Step(spell, mayCarryOn, room ?? ReapRoom.None, c))
             .Where(step => step.HasValue)
             .Select(step => step.Value)
             .ToList();
 
-    static Maybe<BusyStep> Step(Maybe<DateTimeOffset> spell, bool mayCarryOn, BusyCandidate c)
+    static Maybe<BusyStep> Step(Maybe<DateTimeOffset> spell, bool mayCarryOn, ReapRoom room, BusyCandidate c)
     {
         var marked = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
+        var reapMarked = c.StatusLine.StartsWith(ReapLine, StringComparison.Ordinal);
         // A Done task's session finished its work: nothing waits, so its line goes and it is never marked or carried on
         // (a carry-on for a Done task is dropped by CommentWaker, and its line would then stand for good; review).
-        if (c.Done) return marked || told ? new BusyStep.ClearLine(c.TaskId, c.SessionId) : Maybe<BusyStep>.None;
+        if (c.Done) return marked || told || reapMarked ? new BusyStep.ClearLine(c.TaskId, c.SessionId) : Maybe<BusyStep>.None;
         // Working again while marked: the carry-on arrived, Petre commented, or something of his woke it. Not the turn the
         // pause itself started (PauseTurn): that is the session reading "wait".
-        if ((marked || told) && c.InTurn && !c.PauseTurn) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
+        if ((marked || told || reapMarked) && c.InTurn && !c.PauseTurn) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
+        // Marked for a low-memory stop the transcript no longer shows waiting: it ran the command again (Petre told it to)
+        // or the stops came too often (MemoryReap.MaxStops), so nothing of Deskbar's is due and the line goes.
+        if (reapMarked && c.Reaped.HasNoValue) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
         if (told && c.CarryOnSent && c.CarryOnDelivered) return new BusyStep.ClearLine(c.TaskId, c.SessionId);
         if (spell.TryGetValue(out var since) && c.Background && c.InTurn)
         {
@@ -139,16 +194,24 @@ public static class BusyPause
         // finished on its own and is not waiting for anything.
         // Never over another record: the reserve stop's lines or Petre's hold (ReserveStop) say more, and their own roads
         // bring the session back.
-        if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told && !OtherRecord(c.StatusLine))
+        if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told && !reapMarked && !OtherRecord(c.StatusLine))
             return new BusyStep.Mark(c.TaskId, c.SessionId);
+        // Claude Code stopped its background command for low memory and its turn is over: the record goes on its task, so
+        // the carry-on below is due once memory has room. Never over another record, as Mark.
+        if (c.Reaped.HasValue && !c.InTurn && !marked && !told && !reapMarked && !OtherRecord(c.StatusLine))
+            return new BusyStep.MarkReap(c.TaskId, c.SessionId);
         // Calm again and Deskbar's own work may go: told to carry on, paced. A CarryOnLine this run did not send (a restart
         // in between) is sent again: at worst one extra "carry on", never a session left waiting for good.
         // The turn the pause itself started (PauseTurn) does not hold the carry-on back (Deskbar-reports #20, review): after
         // a Deskbar restart no hook has been heard, so InTurn falls back to the list, which calls a session waiting on a
         // background job of its own "working" until that job ends. Its line would then stand with nothing to take it back.
         // If the session really is in a turn, the carry-on goes into its inbox and is read at that turn's Stop.
-        if ((marked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && (!c.InTurn || c.PauseTurn))
-            return new BusyStep.CarryOn(c.TaskId, c.SessionId);
+        // A session waiting to run again what Claude Code stopped for low memory waits for the room too (ReapRoom), and is
+        // told that in so many words (CarryOn's Reaped); a CarryOnLine sent again after a restart picks the same words.
+        var reaped = c.Reaped.HasValue;
+        if ((marked || reapMarked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && (!c.InTurn || c.PauseTurn)
+            && (!reaped || room.For(c.Reaped.Value)))
+            return new BusyStep.CarryOn(c.TaskId, c.SessionId, reaped);
         return Maybe<BusyStep>.None;
     }
 
@@ -201,5 +264,6 @@ public static class BusyPause
 
     /// <summary>Whether a task carries one of the soft pause's lines (the keeper, the stalled rules and keep-warm read it).</summary>
     public static bool Marked(string statusLine) =>
-        statusLine.StartsWith(Line, StringComparison.Ordinal) || statusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
+        statusLine.StartsWith(Line, StringComparison.Ordinal) || statusLine.StartsWith(CarryOnLine, StringComparison.Ordinal)
+        || statusLine.StartsWith(ReapLine, StringComparison.Ordinal);
 }

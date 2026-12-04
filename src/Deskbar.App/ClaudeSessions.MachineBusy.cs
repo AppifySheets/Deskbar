@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.IO;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -128,14 +129,18 @@ public sealed partial class ClaudeSessions
                     // The turn running is the pause's own when the pause is the session's latest wake (BusyCandidate.PauseTurn).
                     entries.Where(entry => entry.SessionId == item.Session.Id).OrderByDescending(entry => entry.At).TryFirst()
                         .Map(entry => entry.Reason == WakeReason.MachineBusyPause).GetValueOrDefault(false),
-                    item.Task.Status == Core.Tasks.TaskStatus.Done);
+                    item.Task.Status == Core.Tasks.TaskStatus.Done,
+                    // Claude Code stopped its background command for low memory and it waits to be asked to run it again
+                    // (MemoryReap, Deskbar task c8277135); read from the transcript's tail, cached per file state.
+                    ReapWaiting(item.Session, now));
             })
             .ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
         // and while the load since Deskbar started has not yet covered a window (MachineLoadState.Measuring, Deskbar task
         // d2952322): until then "not busy" is only the empty start, and a restart mid-spell sent four carry-ons into a CPU
         // at 82%.
-        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window),candidates, reserveStopping.Union(reserveStopped.Keys));
+        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window), candidates,
+            reserveStopping.Union(reserveStopped.Keys), ReapRoomNow(now));
         var paused = steps.OfType<BusyStep.Pause>().Count();
         if (paused > 0) NotePauseForProbe(paused, now);
         steps.ToList().ForEach(step => TakeBusyStep(step, now));
@@ -200,12 +205,25 @@ public sealed partial class ClaudeSessions
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {mark.TaskId}: {e}"));
                 Say(mark.TaskId, BusyPause.MarkNote);
                 break;
+            case BusyStep.MarkReap reap:
+                // Claude Code stopped the session's background command for low memory (MemoryReap): the line is the record,
+                // and the thread says once why the task waits and that Deskbar sends it back.
+                trace?.Invoke($"claude sessions: {reap.SessionId} (task {reap.TaskId}) had its background command stopped for low memory and waits to run it again");
+                tasks.SetStatusLine(reap.TaskId, BusyPause.ReapLine)
+                    .TapError(e => trace?.Invoke($"claude sessions: no status line on {reap.TaskId}: {e}"));
+                Say(reap.TaskId, BusyPause.ReapNote);
+                break;
             case BusyStep.CarryOn carryOn:
                 busyCarriedOn = busyCarriedOn.SetItem(carryOn.SessionId, now);
-                trace?.Invoke($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) waited out the busy machine; told to carry on (paced)");
+                trace?.Invoke(carryOn.Reaped
+                    ? Inv($"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) waited for memory to run again what Claude Code stopped; memory in use averages {load.Memory.GetValueOrDefault():0}%, told to run it (paced)")
+                    : $"claude sessions: {carryOn.SessionId} (task {carryOn.TaskId}) waited out the busy machine; told to carry on (paced)");
                 tasks.SetStatusLine(carryOn.TaskId, BusyPause.CarryOnLine)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {carryOn.TaskId}: {e}"));
-                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId, BusyPause.CarryOnMessage) { Reason = WakeReason.MachineBusyResume });
+                tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId, carryOn.Reaped ? BusyPause.ReapCarryOnMessage : BusyPause.CarryOnMessage)
+                {
+                    Reason = WakeReason.MachineBusyResume,
+                });
                 break;
             case BusyStep.ClearLine clear:
                 busyTold = busyTold.Remove(clear.SessionId);
@@ -215,6 +233,46 @@ public sealed partial class ClaudeSessions
                     .Tap(task => tasks.SetStatusLine(task.Id, "")
                         .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}")));
                 break;
+        }
+    }
+
+    // WHETHER MEMORY HAS ROOM FOR A COMMAND CLAUDE CODE STOPPED (BusyPause's ReapRoom, Deskbar task c8277135): a whole window
+    // of load measured since Deskbar started (the empty start reads as calm, as for the carry-on), the machine not busy, and
+    // the memory average under the release threshold Petre's memory setting gives (90% busy, 85% release until set). Asked
+    // whether the machine-busy hold is on or not: a stopped command is no less stopped with the hold off, and the readings
+    // come from the bar either way. The stop's own moment is a window back at least (ReapRoom.Settle), so the average is
+    // all after the shortage. Claude Code's own threshold is a moment of "critically low" that no average here sees (on
+    // 2026-12-04 the stop at 16:10 came with no busy spell at all), so this is the room the hold's own rule calls calm,
+    // not a promise the command fits: a stop again is sent back again, up to MemoryReap.MaxStops.
+    ReapRoom ReapRoomNow(DateTimeOffset now)
+    {
+        var settings = manager.State.BusySettings;
+        var room = !load.Samples.IsEmpty && !load.Measuring(now, settings.Window) && !load.Busy
+            && load.Memory.Map(memory => memory < settings.MemoryRelease).GetValueOrDefault(false);
+        return new ReapRoom(room, now, settings.Window);
+    }
+
+    // WHETHER CLAUDE CODE STOPPED THE SESSION'S BACKGROUND COMMAND FOR LOW MEMORY and it still waits to run it again
+    // (MemoryReap.Waiting), cached like LastTurnError until the transcript changes. The cache keeps the verdict for the
+    // moment it was read; MemoryReap's loop window is hours, so a verdict a few polls old is still right.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, Maybe<DateTimeOffset> At)> reapStops = new();
+
+    Maybe<DateTimeOffset> ReapWaiting(TaskSession session, DateTimeOffset now)
+    {
+        try
+        {
+            if (TranscriptOf(session).GetValueOrDefault() is not { } path) return Maybe<DateTimeOffset>.None;
+            var file = new FileInfo(path);
+            // Length and write time BEFORE the content, as in LastTurnError (an append between the reads is read next time).
+            var (length, written) = (file.Length, file.LastWriteTimeUtc);
+            if (reapStops.TryGetValue(path, out var known) && known.Length == length && known.Written == written) return known.At;
+            var at = MemoryReap.Waiting(Tail(path), now);
+            reapStops[path] = (length, written, at);
+            return at;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Maybe<DateTimeOffset>.None;
         }
     }
 
