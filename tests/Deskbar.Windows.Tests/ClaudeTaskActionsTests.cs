@@ -509,6 +509,58 @@ public class ClaudeTaskActionsTests
         Assert.False(rig.Actions.CanOpen(note));
     }
 
+    // Task 6ce93d20 (Deskbar-reports #30, "i can't start a session that has vscode origins"): a task Claude runs on in
+    // VS Code also holds an older session that Claude Code still lists with no process, joined later, so the plain order
+    // goes to that one. With nothing of it to resume, Open Claude had nothing to open and the page offered Start, which
+    // asked about the session running in VS Code. Now the click passes over it: VS Code's window comes forward, nothing
+    // is resumed or launched. While that session CAN be resumed it keeps the click (review: the session that asked
+    // keeps it, SessionRank), as before.
+    [Fact]
+    public void Going_to_a_task_running_in_vs_code_passes_over_a_session_that_cannot_come_back()
+    {
+        const string ended = "22222222-3333-4444-5555-666666666666";
+        foreach (var resumable in new[] { false, true })
+        {
+            using var rig = new Rig { Editor = Maybe.From((nint)0x77), Transcript = s => resumable || s.Id != ended };
+            var task = rig.ClaudeTask();
+            Assert.True(rig.Tasks.Join(task.Id, new TaskSession(ended, Folder, DateTimeOffset.UnixEpoch.AddMinutes(5), Maybe<DateTimeOffset>.None)).IsSuccess);
+            task = rig.TaskOf(task.Id);
+            Assert.Equal(ended, TaskViews.SessionToGoTo(task).Value.Id);
+            rig.Listed(Agent(SessionId, background: false) with { Pid = 4242 }, Agent(ended, background: true) with { HasProcess = false });
+
+            Assert.True(rig.Actions.CanOpen(task));
+            Assert.True(rig.Actions.Go(task).IsSuccess);
+            rig.Settle();
+
+            if (resumable)
+                Assert.Equal([(task.Id, ended)], rig.Resumes);
+            else
+            {
+                Assert.Equal([new WindowHandle(0x77)], rig.BroughtForward);
+                Assert.Empty(rig.Resumes);
+                Assert.Empty(rig.Launches);
+            }
+        }
+    }
+
+    // Task 6ce93d20, review: Start's "already has a Claude session running" question is asked only when a process runs
+    // one of the task's sessions. A row Claude Code goes on listing after its process ended runs nothing.
+    [Fact]
+    public void Starting_beside_a_session_with_no_process_does_not_ask() => StaThread.Run(() =>
+    {
+        using var rig = new Rig { Transcript = _ => false };
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true) with { HasProcess = false });
+        Assert.False(rig.Actions.CanOpen(task));
+
+        rig.StartAnswer = _ => Result.Success("6785e6b5-0d8f-4a51-9a3e-1c2b3d4e5f60");
+        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Settle();
+
+        Assert.Empty(rig.Asked);
+        Assert.Equal([("Fix the bar", Folder)], rig.Starts);
+    });
+
     // A session someone is sitting in (VS Code, a terminal) cannot be attached to: its editor window comes forward, as
     // the bar's icon finds it. With no list at all ("cannot tell") nothing is resumed or attached, the editor is all.
     [Fact]

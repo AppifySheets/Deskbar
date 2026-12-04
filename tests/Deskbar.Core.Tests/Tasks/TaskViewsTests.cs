@@ -256,6 +256,24 @@ public class TaskViewsTests
         Assert.Equal("live", TaskViews.SessionToGoTo(board.Tasks.Single(t => t.Id == id)).Value.Id);
     }
 
+    // Task 6ce93d20: told which sessions the click can open, it passes over one it cannot (no process, nothing to resume)
+    // for the next in the same order, so a task running in VS Code is not sent to a dead session of it. One it CAN open
+    // keeps its place even when another runs (review: SessionRank's asker keeps the click), and with none it can open
+    // the order above stands.
+    [Fact]
+    public void The_session_to_go_to_passes_over_one_the_click_cannot_open()
+    {
+        var id = Claudes("work", ws, "vscode");
+        clock = clock.AddMinutes(5);
+        Change(b => b.Join(id, Session("ended-process"), clock));
+        var task = board.Tasks.Single(t => t.Id == id);
+        Assert.Equal("ended-process", TaskViews.SessionToGoTo(task).Value.Id);
+
+        Assert.Equal("vscode", TaskViews.SessionToGoTo(task, s => s.Id == "vscode").Value.Id);
+        Assert.Equal("ended-process", TaskViews.SessionToGoTo(task, _ => true).Value.Id);
+        Assert.Equal("ended-process", TaskViews.SessionToGoTo(task, _ => false).Value.Id);
+    }
+
     // Task 9: the thread's session list (spec, "Task history"). Newest joined first; Working or Idle while `claude agents`
     // lists it (by its Busy); a session it does not list is Ended while its transcript is there and Expired once Claude
     // Code has deleted it.

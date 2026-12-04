@@ -278,10 +278,21 @@ public sealed class ClaudeTaskActions : IDisposable
     /// What the wake ledger records when this resumes the session (WakeLedger, Deskbar task ec5efb52): the user's click
     /// unless `task go` through the pipe asked (pipe-go).
     /// </param>
+    // The session is picked ONCE (review of task 6ce93d20): GoesTo reads the latest list, and SwitchTo's COM calls pump
+    // the STA queue, so a list arriving during the switch could have made the hold judge one session and Open another.
     public Result Go(TaskItem task, WakeReason reason = WakeReason.UserOpen) =>
-        TaskViews.SessionToGoTo(task).Map(session => Held(session, reason)).GetValueOrDefault(Result.Success())
-            .Bind(() => SwitchTo(task))
-            .Tap(() => TaskViews.SessionToGoTo(task).Tap(session => Open(task, session, reason)));
+        GoesTo(task).Match(
+            session => Held(session, reason).Bind(() => SwitchTo(task)).Tap(() => Open(task, session, reason)),
+            () => SwitchTo(task));
+
+    // The session Go and CanOpen go to (task 6ce93d20, TaskViews.SessionToGoTo(task, opens)): the hooks' order, passing
+    // over a session that can neither be shown (listed with a process) nor resumed (its folder and transcript there), so a
+    // task Claude runs on in VS Code is not offered Start Claude on this because an older session of it, with no process
+    // and its worktree gone, wrote on the thread last. With no list ("cannot tell") the hooks' order alone, as before.
+    Maybe<TaskSession> GoesTo(TaskItem task) =>
+        Latest is { HasValue: true } listed
+            ? TaskViews.SessionToGoTo(task, s => ClaudeAgents.Runs(listed.Value, s.Id) || seams.TranscriptExists(s))
+            : TaskViews.SessionToGoTo(task);
 
     /// <summary>The thread's Open on one session and `task open-session`: what going to that session does.</summary>
     /// <param name="reason">As <see cref="Go"/>'s: pipe-go for `task open-session`.</param>
@@ -355,7 +366,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // still offered Open Claude, whose click only wrote a trace line. Every place now asks this instead, and a task whose
     // session cannot come back offers Start Claude on this there, as its thread does.
     public bool CanOpen(TaskItem task) =>
-        TaskViews.SessionToGoTo(task).Map(session =>
+        GoesTo(task).Map(session =>
                 Latest is not { HasValue: true } listed
                 // Running, not merely listed (task 7e59e27c): Open resumes a row with no process, which needs the transcript,
                 // so such a row answers through TranscriptExists like an unlisted session.
@@ -955,6 +966,11 @@ public sealed class ClaudeTaskActions : IDisposable
         tasks.Note(taskId, markdown).TapError(e => trace?.Invoke($"claude sessions: no comment on {taskId}: {e}"));
 
     /// <summary>Whether a session of the task is running (listed; the hooks' word while there is no list).</summary>
+    // Whether a process runs one of the task's sessions (ClaudeAgents.Runs over the latest list), for Start's question;
+    // with no list, the hooks' word, as HasRunningSession has it.
+    bool RunsNow(TaskItem task) =>
+        Latest.Match(list => task.Sessions.Any(s => ClaudeAgents.Runs(list, s.Id)), () => task.HasLiveSession);
+
     public bool HasRunningSession(TaskItem task) =>
         Latest.Match(list => task.Sessions.Any(s => list.Any(a => a.SessionId == s.Id)), () => task.HasLiveSession);
 
@@ -1031,7 +1047,11 @@ public sealed class ClaudeTaskActions : IDisposable
                 if (showTask) seams.ShowStartedTask(task.Id);
                 return;
             }
-            if (HasRunningSession(now) && !seams.Confirm(AnotherSessionQuestion)) return;
+            // Asked only when a process runs one of its sessions (task 6ce93d20, review of the branch). A row Claude Code
+            // goes on listing after its process ended runs nothing, so "a Claude session running" would be untrue, and
+            // Start is offered at all only when no session of the task can be opened (CanOpen), the case that row is.
+            // HasRunningSession, which counts such rows, stays as it is for the recurring runner.
+            if (RunsNow(now) && !seams.Confirm(AnotherSessionQuestion)) return;
             // THE TASK'S OWN WINDOW, AT ONCE (Deskbar task 2d3ccb8d; Petre: "when i add a new task and if i want it to
             // start immediately, open its window separately, even if it's going to hold due to limits"). An add box's
             // start used to confirm itself with a "Claude started" card once the session was found (task 7b17a573). The

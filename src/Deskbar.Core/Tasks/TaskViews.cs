@@ -305,8 +305,35 @@ public static class TaskViews
     /// for a note. The bar's line uses the same rule for the icon it shows, so the icon and the click agree, and so do a
     /// comment (CommentWake.PlanFor) and the page's transcript (ClaudeChatSource.Choose).
     /// </summary>
-    public static Maybe<TaskSession> SessionToGoTo(TaskItem task) =>
-        task.Sessions.OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments).TryFirst();
+    public static Maybe<TaskSession> SessionToGoTo(TaskItem task) => SessionsToGoTo(task).TryFirst();
+
+    /// <summary>
+    /// <see cref="SessionToGoTo(TaskItem)"/> for a click that knows which sessions it can open (<paramref name="opens"/>:
+    /// running, or resumable, as ClaudeTaskActions judges them from the latest `claude agents` list and the disk): the
+    /// first session in the same order that it can open, else the same session as without it. Open Claude, and whether
+    /// a line offers it, go by this (ClaudeTaskActions.GoesTo).
+    /// </summary>
+    //
+    // TASK 6ce93d20 (Deskbar-reports #30, "i can't start a session that has vscode origins": a task page saying "Claude
+    // is idle" over a Start Claude button whose press asked "This task already has a Claude session running. Start
+    // another one?"). Claude Code goes on listing a background session whose process has ended (ClaudeAgent.HasProcess),
+    // and the list keeps such a session live on its task (TaskBoard.Reconcile), so a task can hold two live sessions: the
+    // one running in VS Code and an older one with no process. The order above picked whichever wrote on the thread last
+    // or joined last. When that was the session with no process and it could not be resumed (its worktree removed), Open
+    // Claude had nothing to open, the page offered Start instead, and Start asked about the session still running in VS
+    // Code. Such a session is now passed over for the next one that can be opened.
+    //
+    // Only a session that CANNOT be opened is passed over, not every session that would need a resume (review of the
+    // branch): SessionRank keeps the click on the session that asked even after another one joined (WEB-653, a VS Code
+    // session joining the task of a terminal session that had asked), and the page's transcript (ClaudeChatSource.Choose)
+    // and a typed comment (CommentWake) follow that session too. Putting every running session first would have sent
+    // Open Claude to the VS Code window while the page showed the other session's question.
+    public static Maybe<TaskSession> SessionToGoTo(TaskItem task, Func<TaskSession, bool> opens) =>
+        SessionsToGoTo(task).TryFirst(opens).Or(() => SessionToGoTo(task));
+
+    // Every session of the task, the one a click goes to first (SessionToGoTo's order).
+    static IEnumerable<TaskSession> SessionsToGoTo(TaskItem task) =>
+        task.Sessions.OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments);
 
     /// <summary>
     /// The first non-blank line of a markdown text as plain text, for the bar's one-line description: leading list, quote
