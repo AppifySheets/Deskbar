@@ -78,6 +78,10 @@ internal static class InboxMarks
             Ring(11.5, 8, 3.25), S("M11.5 6.3V8l1.2.8")],
         ["working"] = [Faint(Frozen(new EllipseGeometry(new Point(8, 8), 6, 6))), S("M8 2a6 6 0 0 1 6 6")],
         ["idle"] = [Ring(8, 8, 6.25), S("M6.4 5.8v4.4M9.6 5.8v4.4")],
+        // Claude's, and no session has taken it up yet (task 72358c2f, InboxMark.NotStarted): idle's ring with one dot in
+        // the middle instead of the pause bars, so it reads as Claude's (a ring, as every Claude mark is) and as nothing
+        // running yet. Never the note's box, which is for his own notes; a shape of its own in grey too.
+        ["notStarted"] = [Ring(8, 8, 6.25), Disc(8, 8, 1.5)],
         ["stuck"] = [S("M8 2.2l6.3 11H1.7z"), S("M8 6.6v3.1"), Disc(8, 11.5, .7)],
         ["note"] = [Box(2.75, 2.75, 10.5, 10.5, 2.6)],
         ["checked"] = [Box(2.75, 2.75, 10.5, 10.5, 2.6), S("M5.3 8.3l1.9 1.9 3.6-3.9")],
@@ -206,8 +210,8 @@ internal static class InboxMarks
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
-        // Claude's, no session yet (task 72358c2f): the idle mark, quiet, so it reads as Claude's and never as his note's box.
-        InboxMark.NotStarted => "idle",
+        // Claude's, no session yet (task 72358c2f): a ring of its own, quiet, so it reads as Claude's and never as his note's box.
+        InboxMark.NotStarted => "notStarted",
         _ => "note",
     };
 

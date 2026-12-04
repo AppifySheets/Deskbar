@@ -76,7 +76,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// for me only"). A note is what Petre writes himself: the add boxes, or `task add` from his own scripts, which come
     /// through <see cref="AddNote"/>. Anything a session makes is work for Claude, so it is assigned to Claude, as
     /// <see cref="AddSubtask"/>'s is: it leaves the bar (which lists only his tasks), is offered to the next session on
-    /// its workspace (<see cref="Offered"/>), and the Inbox lists it under the Claude tab's "Not started" until a session
+    /// its workspace when it has one (<see cref="Offered"/>; one on no workspace only once a session has worked on it or
+    /// its parent), and the Inbox lists it under the Claude tab's "Not started" until a session
     /// takes it up (InboxTabs.MarkOf). It still starts nothing by itself; `task subtask` is the form that starts one.
     /// </summary>
     public Result<(TaskBoard Board, TaskItem Task)> AddNoteFrom(string sessionId, string title, Maybe<Guid> workspace,
