@@ -293,7 +293,9 @@ public static class SessionKeeper
             .Select(step => step.Value);
 
         // Every session id any task holds, closed tasks included: a closed task's session is not a stranger.
-        var known = board.Tasks.SelectMany(task => task.Sessions).Select(session => session.Id).ToHashSet();
+        // So is one that stood down on a task for its holder (TaskItem.HandedOver, Deskbar task dc117467): it still runs,
+        // and adopted it would become a task of its own.
+        var known = board.Tasks.SelectMany(task => task.Sessions.Concat(task.HandedOver)).Select(session => session.Id).ToHashSet();
 
         var adopts = live
             .DistinctBy(agent => agent.SessionId)
@@ -380,7 +382,29 @@ public static class SessionKeeper
             .Where(pair => pair.Task.Status == TaskStatus.Closed || !windowOpen(pair.Task))
             .DistinctBy(pair => pair.Agent.SessionId)
             .Select(pair => new KeeperStep.Stop(pair.Task.Id, pair.Agent) { BetweenRuns = pair.Task.IsBetweenRuns })
+            .Concat(StoodDownStops(board, live, idleSince, windowOpen, now))
+            .DistinctBy(stop => stop.Agent.SessionId)
             .ToList();
+    }
+
+    // A SESSION THAT STOOD DOWN FOR A TASK'S HOLDER (TaskItem.HandedOver, Deskbar task dc117467; review of the branch). In a
+    // double start the second session is a background one Deskbar started; once it has handed over it has nothing to do,
+    // and since it is in no task's Sessions the rule above never reaches it, so it would sit in the daemon until a reboot.
+    // It is stopped on the Done task's road, whatever the status of the task it stood down on: listed as a background
+    // session, idle in every read for StopAfter, no Deskbar window attached to that task, and in no task's Sessions (a
+    // session that later joined some task is that task's to keep or stop).
+    static IEnumerable<KeeperStep.Stop> StoodDownStops(TaskBoard board, IReadOnlyCollection<ClaudeAgent> live,
+        Func<string, DateTimeOffset> idleSince, Func<TaskItem, bool> windowOpen, DateTimeOffset now)
+    {
+        var onATask = board.Tasks.SelectMany(task => task.Sessions).Select(s => s.Id).ToHashSet();
+        return board.Tasks
+            .SelectMany(task => live
+                .Where(agent => task.HandedOver.Any(session => session.Id == agent.SessionId))
+                .Select(agent => (Task: task, Agent: agent)))
+            .Where(pair => pair.Agent.Background && !onATask.Contains(pair.Agent.SessionId))
+            .Where(pair => !pair.Agent.Busy && now - idleSince(pair.Agent.SessionId) >= StopAfter)
+            .Where(pair => !windowOpen(pair.Task))
+            .Select(pair => new KeeperStep.Stop(pair.Task.Id, pair.Agent) { StoodDown = true });
     }
 
     // A task whose listed sessions Stops may end: a finished one (Done or Closed), or a recurring one between runs (a
@@ -605,6 +629,13 @@ public abstract record KeeperStep
         /// hour would otherwise write a line there every hour.
         /// </summary>
         public bool BetweenRuns { get; init; }
+
+        /// <summary>
+        /// The session stood down on this task for its holder (TaskItem.HandedOver, Deskbar task dc117467): the stop ends
+        /// a session that has nothing left to do, not the task's work. Only a flag; the App leaves the thread alone, since
+        /// "the task is finished" would be wrong there while the holder works on.
+        /// </summary>
+        public bool StoodDown { get; init; }
     }
 }
 

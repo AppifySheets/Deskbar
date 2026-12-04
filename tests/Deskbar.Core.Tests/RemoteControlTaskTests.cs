@@ -1401,6 +1401,9 @@ public class RemoteControlTaskTests
             // The App's answer is the sentence saying what went, which the reply carries as `outcome`.
             StartAnyway = (t, folder) => Done($"start-anyway:{t.Title}{folder.Match(f => ":" + f, () => "")}").Map(() => "Asked to carry on, 3 ahead."),
             Hold = (t, untilLimits) => Done(untilLimits ? $"hold-until-limits:{t.Title}" : $"hold:{t.Title}"),
+            // The fake's sessions are listed with no process (Deskbar task dc117467): these tests give a task a live
+            // session only so the session verbs have one to name, and a running holder would refuse a plain start.
+            Running = _ => false,
         };
 
         // What the fake's StopTurn refuses with, as ClaudeTaskActions.StopTurn does when nothing is working; null, it stops.

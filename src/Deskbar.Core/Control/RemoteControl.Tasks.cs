@@ -664,6 +664,23 @@ public sealed partial class RemoteControl
         return json;
     }
 
+    // `task join <id> --session <s>`: the task's JSON with its family, as a join always answered, or, when another live
+    // session already holds the task, the plain-text stand-down (Deskbar task dc117467, TaskService.JoinOrHandOver,
+    // SessionBriefing.HandedOver). The task is read back after the call, so the reply shows the board as it now is.
+    ControlReply JoinReply(TaskService service, string id, string session, string? folder)
+    {
+        // A holder counts only while it runs (TaskSessionCommands.Running); with no list read, or no Claude sessions in this
+        // copy, the board's word that it is live stands.
+        bool Runs(TaskSession holder) => taskSessions is not { } commands || commands.Running(holder.Id).GetValueOrDefault(true);
+        var outcome = service.Board.Find(id).Bind(t => service.JoinOrHandOver(t.Id, service.NewSession(session, folder ?? ""), Runs)
+            .Map((Maybe<TaskService.HandedOver> handed) => (TaskId: t.Id, Handed: handed)));
+        if (outcome.IsFailure) return ControlReply.Fail(outcome.Error);
+        var task = service.Board.Tasks.First(x => x.Id == outcome.Value.TaskId);
+        return outcome.Value.Handed.HasValue
+            ? Said(SessionBriefing.HandedOver(task, outcome.Value.Handed.Value.Holder.Id, outcome.Value.Handed.Value.Carried))
+            : Success(WithFamily(service, task));
+    }
+
     // `task parent <id> <parent-id>|none`: both ids are looked up first; the board refuses a second level.
     ControlReply TaskParent(TaskService service, string id, string parent) =>
         (parent.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)
@@ -792,17 +809,34 @@ public sealed partial class RemoteControl
     // start is not his click), but that refusal came after this reply, so on 2026-11-30 the manager's `task start` on two
     // held tasks exited 0 with the task unchanged and nothing to say why. Refused before anything starts, the caller gets
     // the reason and the way past it (`--anyway`) with a failing exit code.
+    //
+    // A TASK A RUNNING SESSION ALREADY HOLDS IS REFUSED TOO (Deskbar-reports #29, Deskbar task dc117467). On 2026-12-04 a
+    // session ran `task start cf33474c` at 10:18:21 and again at 10:18:32 (the same folder spelled with forward slashes),
+    // the first start's session had joined at 10:18:28, and the second start set a second session to build the same
+    // change. A task with a session that runs (TaskBoard.Holder, asked with the latest `claude agents` list as `join`
+    // asks it) gets no second one, and the refusal names it. Two starts quicker than
+    // the first session's join still both go; the second then stands down at its own join (TaskService.JoinOrHandOver).
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         service.Board.Find(id)
             .Ensure(task => task.IsOpen, ClosedTaskRefusal)
             // Either kind of his hold (ReserveStop.HeldByHand): one until the limits are back is his "not now" too.
             .Ensure(task => !ReserveStop.HeldByHand(task.StatusLine), task => ReserveStop.HeldStartRefusal(task.Id))
+            // No session id joins here, so "" is never the holder itself. A holder counts unless the list shows its row
+            // with no process (TaskSessionCommands.Running): one the list does not show yet keeps the board's word, which
+            // is what refuses the second start of 2026-12-04, ten seconds after the first.
+            .Bind(task => service.Board.Holder(task.Id, "", s => commands.Running(s.Id).GetValueOrDefault(true)).Match(
+                holder => Result.Failure<TaskItem>(HeldBySessionRefusal(task, holder)),
+                () => Result.Success(task)))
             .Bind(task => model.Match(name => ClaudeStart.Model(name).Map(Maybe.From), () => Maybe<string>.None)
                 .Bind(named => given.Or(() => commands.Folders(task) is [var only] ? only : Maybe<string>.None)
                     .ToResult(FolderRefusal(commands.Folders(task)))
                     .Bind(folder => (commands.StartQuietly ?? commands.Start)(task, folder, named)))
                 .Map(() => service.Board.Tasks.First(t => t.Id == task.Id)))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
+
+    // The refusal of a start on a task a running session holds (TaskStart, Deskbar-reports #29): one line, naming it.
+    static string HeldBySessionRefusal(TaskItem task, TaskSession holder) =>
+        $"Task {task.Id.ToString()[..8]} already has a running Claude session ({holder.Id[..Math.Min(8, holder.Id.Length)]}), so no second one was started.";
 
     // `task start <id> --anyway` (task baf83d68): the task as `list` prints it, plus `outcome`, the sentence saying what
     // went (StartedAnywaySaid in the App): a new session starting, a waiting start launched, a session already working,
@@ -906,6 +940,13 @@ public sealed record TaskSessionCommands(
     /// Transcript; the default knows nothing, so every live session reads as idle.
     /// </summary>
     public Func<string, Maybe<bool>> Busy { get; init; } = _ => Maybe<bool>.None;
+
+    /// <summary>
+    /// Whether a session runs by the latest `claude agents` list (false for a row with no process; ClaudeTaskActions.Running),
+    /// for `task join` and `task start` to tell a task's real holder from a session the board only remembers as live
+    /// (Deskbar task dc117467). None for a session the list does not show, or with no list: the board's word stands then. An init property for the same reason as Transcript.
+    /// </summary>
+    public Func<string, Maybe<bool>> Running { get; init; } = _ => Maybe<bool>.None;
 
     /// <summary>
     /// The manager session's folder (ManagerSession.FolderIn), which tells a call from the manager by its `--from`. An init

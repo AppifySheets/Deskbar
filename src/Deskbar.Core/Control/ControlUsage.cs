@@ -173,7 +173,9 @@ public static class ControlUsage
             // is not safe, since deskbar.cmd hands it to cmd, which runs what follows a quote it misreads.
             new("task", "join <id> --session <session>",
                 "a Claude session takes up a task (one of your notes becomes its work, in progress); the reply is the\n"
-                + "      task, with the text of its thread's unsettled comments (task show prints the whole thread)"),
+                + "      task, with the text of its thread's unsettled comments (task show prints the whole thread). A task\n"
+                + "      another live session already holds is not joined: the user's words from this session go to that\n"
+                + "      session as a comment, and the reply says to stand down"),
             new("task", "new <title>|- --session <session>",
                 "a Claude session creates its task, on the workspace of the VS Code window showing its folder, or on none.\n"
                 + "      Refused for a session already on an open task (task later or task subtask for more work) and for a\n"

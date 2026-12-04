@@ -204,6 +204,31 @@ public static class SessionBriefing
         !FromTheUser(text)
         || (text.Trim().TrimEnd('.', '…', ' ') is { Length: >= 24 } start && SessionKeeper.ResumeOpening.StartsWith(start, StringComparison.Ordinal));
 
+    /// <summary>
+    /// The reply to a `task join` that did not join because another live session holds the task (Deskbar task dc117467,
+    /// TaskService.JoinOrHandOver). Plain text, not the task's JSON, so the session cannot mistake it for a join and start
+    /// on the work: it is told who holds the task, whether the user's words went there, and to stop. <paramref name="carried"/>
+    /// false means Deskbar kept none of the user's words from this session (Deskbar started it, or restarted since the
+    /// user typed), so the session tells the user where to put the request instead.
+    /// </summary>
+    public static string HandedOver(TaskItem task, string holder, bool carried) =>
+        $"Not joined: task {task.Id.ToString()[..8]} \"{task.Title}\" is held by live Claude session {holder}, which goes on with it. "
+        + (carried
+            ? "Deskbar handed it what the user asked in this session, as a comment on the task, so it takes that as added context and answers there. "
+            : "Deskbar kept no words of the user's from this session, so it handed nothing over. If the user asked you something about this task, tell them to add it as a comment on the task, where that session reads it. ")
+        + "Do not work on this task and do not create another task for the same work. Tell the user in one or two sentences "
+        + "that the session already on the task has it, then end your turn.";
+
+    /// <summary>
+    /// The prompt reminder of a session that stood down on <paramref name="task"/> for its holder and has no task since
+    /// (Deskbar task dc117467, RemoteControl.Prompted). The way to pass on more about that work is the same join, which
+    /// hands the new words over again (the words are kept while the session has no task, TaskService.SaidIn).
+    /// </summary>
+    public static string StoodDown(string sessionId, TaskItem task) =>
+        $"Deskbar: this session stood down on task {task.Id.ToString()[..8]} \"{task.Title}\", which another Claude session works on. "
+        + $"If the user's message is about that work, run {Shim} task join {task.Id} --session {sessionId} again: it hands the message "
+        + "to that session, and then you stop. Do not create a task for that work. For other work, join or create a task as usual.";
+
     // How Claude Code opens the prompts it delivers itself (task b846f5ad). Each one fires UserPromptSubmit like a message
     // the user typed, with the text below as the hook's `prompt` (measured on 2026-11-26 in this machine's transcripts: a
     // UserPromptSubmit hook ran right after every one of them):

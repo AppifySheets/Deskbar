@@ -260,7 +260,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // Written only when true and read tolerantly like the other flags. Still version 2: an older build drops it on its
         // next save, which costs at most a stalled ask to that parent's session, or its wake if its last subtask is moved away.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? WaitsForSubtasks = null);
+        bool? WaitsForSubtasks = null,
+        // TaskItem.HandedOver (Deskbar task dc117467): the sessions that stood down for the task's holder, written like
+        // Sessions and left out of the file while there are none. Still version 2: an older build drops them on its next
+        // save, and then could adopt such a session as a task of its own if it still runs.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionDto>? HandedOver = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -415,7 +419,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Issues.Count > 0
                 ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side == IssueSide.Picked ? "picked" : "filed", i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
                 : null,
-            t.WaitsForSubtasks ? true : null);
+            t.WaitsForSubtasks ? true : null,
+            t.HandedOver.Count > 0
+                ? t.HandedOver.Select(s => new SessionDto(s.Id, s.Folder, s.Joined.ToUniversalTime(), s.Ended.HasValue ? s.Ended.Value.ToUniversalTime() : null)).ToArray()
+                : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -535,6 +542,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 .ToArray(),
             // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
             WaitsForSubtasks = d.WaitsForSubtasks == true,
+            // Deskbar task dc117467: an entry without an id names no session and is dropped.
+            HandedOver = (d.HandedOver ?? []).Where(s => !string.IsNullOrWhiteSpace(s.Id))
+                .Select(s => new TaskSession(s.Id!, s.Folder ?? "", s.Joined.ToUniversalTime(),
+                    s.Ended is { } ended ? ended.ToUniversalTime() : Maybe<DateTimeOffset>.None))
+                .DistinctBy(s => s.Id).ToArray(),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

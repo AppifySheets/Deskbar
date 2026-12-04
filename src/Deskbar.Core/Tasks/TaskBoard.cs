@@ -133,11 +133,74 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         ReopenedForItsSession(id, session.Id, now).Bind(board => board.ChangeOpen(id, t => t with
         {
             Sessions = WithSession(t.Sessions, session),
+            // A session that once stood down here (HandOver) and now joins works on the task: it is off that list.
+            HandedOver = t.HandedOver.Any(s => s.Id == session.Id) ? t.HandedOver.Where(s => s.Id != session.Id).ToArray() : t.HandedOver,
             Status = t.Status == TaskStatus.WaitingOnYou ? t.Status : TaskStatus.InProgress,
             // Ruling 57: the session works on it now, so it is Claude's; a task still waiting on Petre stays his.
             Assignee = t.Status == TaskStatus.WaitingOnYou ? t.Assignee : Assignee.Claude,
             UpdatedAt = now,
         })).Map(joined => joined.WithoutSessionElsewhere(session.Id, id, now));
+
+    // A TASK ANOTHER LIVE SESSION HOLDS (Deskbar task dc117467). On 2026-12-04 two sessions were started on one task
+    // seconds apart, and both set to work on the same change. The user's ruling: "when new session joins another one, old
+    // session should consider the new task as additional context". So a session joining an open task that a DIFFERENT
+    // live session already works on does not join it: the session that holds it carries on, and the newcomer's words go
+    // to it (TaskService.JoinOrHandOver, which writes them into the thread as the user's comment, so the comment road
+    // delivers them). Holder answers who holds it, HandOver records the newcomer.
+
+    /// <summary>
+    /// The live session that already holds an open task, when that is a session other than <paramref name="sessionId"/>:
+    /// the earliest joined (by FirstJoined: a rejoin or a resume restamps Joined, review finding 1) of the task's live
+    /// sessions that /clear did not replace and that <paramref name="runs"/> says
+    /// really run (Deskbar-reports #36: the board can keep a session live that no process runs, and a newcomer must not
+    /// stand down for it). The joining session itself always counts as running. None for a closed task (a join there is
+    /// refused or reopens it, as before), for a task with no other such session, and when the joining session is itself
+    /// live on the task and joined it before every other one (it is the holder, running join again).
+    /// </summary>
+    public Maybe<TaskSession> Holder(Guid id, string sessionId, Func<TaskSession, bool> runs) =>
+        Tasks.TryFirst(t => t.Id == id && t.IsOpen)
+            .Bind(t => t.Sessions.Where(s => s.IsLive && !s.Replaced && (s.Id == sessionId || runs(s)))
+                .OrderBy(s => s.FirstJoined.GetValueOrDefault(s.Joined)).TryFirst())
+            .Where(first => first.Id != sessionId);
+
+    /// <summary>
+    /// The session handed its words to the task's holder instead of joining (Deskbar task dc117467). It goes into the task's
+    /// <see cref="TaskItem.HandedOver"/>, NOT its Sessions (why: that property's comment), so one session shows working on
+    /// the task and no reader of Sessions ever picks it. An entry it already had in Sessions is taken out: Deskbar's own
+    /// start records a session on its task before the session joins (ClaudeSessions.JoinStarted). And it leaves whatever
+    /// other task it was live on, as a join does (WithoutSessionElsewhere), so a task Deskbar adopted for it while it was
+    /// taskless goes too (review finding 7). A closed task refuses.
+    /// </summary>
+    public Result<TaskBoard> HandOver(Guid id, TaskSession session, DateTimeOffset now) =>
+        ChangeOpen(id, t => t with
+        {
+            Sessions = t.Sessions.Where(s => s.Id != session.Id).ToArray(),
+            HandedOver = t.HandedOver.Where(s => s.Id != session.Id).Append(session with { Joined = now, Ended = now }).ToArray(),
+            UpdatedAt = now,
+        }).Map(handed => handed.WithoutSessionElsewhere(session.Id, id, now));
+
+    /// <summary>
+    /// The open task a session last stood down on for its holder (<see cref="HandOver"/>), or none. The prompt hook reads it
+    /// for a session with no task, so it hears where its work went instead of being asked to join or create one.
+    /// </summary>
+    public Maybe<TaskItem> StoodDownOn(string sessionId) =>
+        Tasks.Where(t => t.IsOpen)
+            .SelectMany(t => t.HandedOver.Where(s => s.Id == sessionId).Select(s => (Task: t, s.Joined)))
+            .OrderByDescending(x => x.Joined)
+            .Select(x => x.Task)
+            .TryFirst();
+
+    /// <summary>Whether a session stood down on this task for its holder (<see cref="HandOver"/>).</summary>
+    public bool HandedOverOn(Guid id, string sessionId) =>
+        Tasks.Any(t => t.Id == id && t.HandedOver.Any(s => s.Id == sessionId));
+
+    /// <summary>
+    /// Whether any task, closed ones included, knows the session: in its Sessions, or among those that stood down on it
+    /// (<see cref="TaskItem.HandedOver"/>). A running session no task knows is adopted as a task of its own
+    /// (<see cref="AdoptSession"/>, SessionKeeper's Adopt step).
+    /// </summary>
+    public bool Knows(string sessionId) =>
+        Tasks.Any(t => t.Sessions.Any(s => s.Id == sessionId) || t.HandedOver.Any(s => s.Id == sessionId));
 
     // RESUMING A SESSION ON A CLOSED TASK REOPENS IT (task 327e3cd0). Petre closed a task, then resumed its session to keep
     // talking about the same subject; the hooks told the session its task was closed and new work needed a new task, so it
@@ -691,7 +754,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// never makes two tasks (a closed one is Petre's decision to leave alone).
     /// </summary>
     public Result<(TaskBoard Board, TaskItem Task)> AdoptSession(ClaudeAgent agent, Maybe<Guid> workspace, DateTimeOffset now, Guid newId) =>
-        Tasks.Any(t => t.Sessions.Any(s => s.Id == agent.SessionId))
+        Knows(agent.SessionId)
             ? Result.Failure<(TaskBoard, TaskItem)>($"Session {agent.SessionId} already has a task")
             : Create(AdoptedTitle(agent), workspace, new TaskSession(agent.SessionId, agent.Folder, now, Maybe<DateTimeOffset>.None), now, newId)
                 // Marked, so it can go again if the session joins its own task after all (WithoutSessionElsewhere).

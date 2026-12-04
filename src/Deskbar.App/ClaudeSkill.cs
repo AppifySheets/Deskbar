@@ -586,7 +586,8 @@ static class ClaudeSkill
         - Join or create. Once you know what the session is working on, join the task it continues with
           `deskbar.cmd task join <id> --session <id>`, or create one with `deskbar.cmd task new - --session <id>` and a
           short title on stdin. Joining one of the user's notes makes it your work. A resumed session keeps its task;
-          you do not need to join it again.
+          you do not need to join it again. If another running session already works on the task, the join answers
+          "Not joined": the user's words from your session went to that session as a comment, so stop as it says.
         - Keep the status line current: `deskbar.cmd task status-line - --session <id>`, one short line on stdin
           ("waiting for CI on #398"), changed when what you are doing changes.
         - Ask through the task. When the next move is the user's (a pull request to merge, something to try live

@@ -552,6 +552,21 @@ public sealed record TaskItem(
     /// </summary>
     public IReadOnlyList<Guid> Related { get; init; } = [];
 
+    /// <summary>
+    /// The sessions that joined this task while another running session held it, and handed the user's words to that
+    /// session instead of working on it (Deskbar task dc117467, TaskBoard.HandOver). Each with its folder, Joined and
+    /// Ended both the moment it stood down.
+    ///
+    /// KEPT APART FROM <see cref="Sessions"/> ON PURPOSE (review of the branch, finding 3). The first build kept them in
+    /// Sessions, ended and marked; but a stood-down session is the task's NEWEST entry, and the keeper's resumes and limit
+    /// restarts, keep-warm, Hold and the reserve stop all take the newest session before they filter, so the real holder
+    /// dropped out of every one of them. Here no reader of Sessions sees them, and SessionStart, /clear and the poll find
+    /// nothing to bring back. Their one reader is "is this session known?" (TaskBoard.Knows): a running session no task
+    /// knows is adopted as a task of its own, which a stood-down session must not be. An init property, stored as an
+    /// optional `handedOver` array; absent in a file means none.
+    /// </summary>
+    public IReadOnlyList<TaskSession> HandedOver { get; init; } = [];
+
     /// <summary>A closed task that duplicates another: the views call it "Duplicate", not "Closed".</summary>
     public bool IsDuplicate => Status == TaskStatus.Closed && DuplicateOf.HasValue;
 

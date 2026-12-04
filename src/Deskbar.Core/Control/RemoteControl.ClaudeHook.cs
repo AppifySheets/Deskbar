@@ -737,7 +737,19 @@ public sealed partial class RemoteControl
         // Whether this turn began with a Stop nudge the waiter delivered (Nudge): such a turn is not nudged again.
         service.NudgedTurn(sessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false));
         if (hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true)) service.Prompted(sessionId);
+        // The user's own words are kept for a hand-over (Deskbar task dc117467, TaskService.SaidIn): if this session goes
+        // on to join a task another live session holds, they go to that session instead. Only while the session has no
+        // task: words given to a session already on one are about that task, and must not reach another's holder (review
+        // finding 8). A task Deskbar adopted for a taskless session (TaskItem.Adopted) is no task of its choosing, so words
+        // given there are kept. Deskbar's start prompt is not the user's words, nor is anything FromTheUser leaves out.
+        if (service.Board.TaskOf(sessionId) is not { HasValue: true, Value.Adopted: false })
+            hook.Prompt.Where(p => SessionBriefing.FromTheUser(p) && !ClaudeStart.IsStartPrompt(p)).Tap(p => service.SaidIn(sessionId, p));
         var own = service.Board.TaskOf(sessionId);
+        // A session that stood down for a task's holder (Deskbar task dc117467) has no task, and the usual line would ask it
+        // to join or create one: likely a duplicate of the very task it left, since the user typically goes on typing about
+        // the same work (review of the branch). It hears where that work is instead.
+        if (own.HasNoValue && service.Board.StoodDownOn(sessionId) is { HasValue: true } left)
+            return SessionBriefing.StoodDown(sessionId, left.Value);
         return SessionBriefing.Prompt(sessionId, own, own.HasValue ? Maybe<TaskItem>.None : service.Board.ClosedTaskOf(sessionId), service.ExpandImages,
             // Deskbar task c8e6967d: the session hears that Deskbar watches its pull request (and stops its own loop).
             own.HasValue && service.IsWatched(own.Value));
@@ -866,9 +878,9 @@ public sealed partial class RemoteControl
         {
             // The join reply carries the task's family (subtasks spec): a session started on a subtask reads it here,
             // since its SessionStart briefing ran before it had a task.
-            ["join", var id] => service.Board.Find(id).Bind(t => service.Join(t.Id, service.NewSession(session, folder ?? "")).Map(() => t))
-                .Map(t => service.Board.Tasks.First(x => x.Id == t.Id))
-                .Match(t => Success(WithFamily(service, t)), ControlReply.Fail),
+            // A task another live session already holds is not joined (Deskbar task dc117467, TaskService.JoinOrHandOver):
+            // the session's words go to the holder, and the reply tells it to stand down instead of the task's JSON.
+            ["join", var id] => JoinReply(service, id, session, folder),
             ["family"] => Own().Match(t => Said(AroundOf(service, t).GetValueOrDefault(NoFamily)), ControlReply.Fail),
             // TASK LINKS (docs/superpowers/specs/2026-11-25-task-links-design.md). Petre, 2026-11-25: a session that finds
             // its task is work already done or under way elsewhere closes it as a duplicate itself (he reopens it when it
