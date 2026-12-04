@@ -1134,6 +1134,9 @@ public sealed partial class WorkspaceManager(
     {
         knownWindows.Remove(window.Handle);
         memberships.Remove(window.Handle); // roster entry stays -- that's the point (spec)
+        // Shown again later it raises Appeared again, and is not a NEW window to keep off a kept-clear screen
+        // (WorkspaceManager.KeptClear.cs, KeepNewWindowOff).
+        hiddenBefore.Add(window.Handle);
 
         // Fix wave (reviewer, Important): the live panel/Windows tab must lose this row
         // (it's no longer a live window) -- nothing else in this path calls Persist(), so
@@ -1147,6 +1150,8 @@ public sealed partial class WorkspaceManager(
         lastUsed.Remove(window.Handle);
         // Its hwnd can be recycled, and the new window must not inherit a drop meant for this one.
         aimedScreen.Remove(window.Handle);
+        hiddenBefore.Remove(window.Handle);
+        keptOff.Remove(window.Handle);
         ledger = ledger.Remove(window.Handle);
         memberships.Remove(window.Handle); // roster entry stays -- ▶ Start relaunches it
         // A closed window's hwnd can be recycled by Windows for an entirely different
@@ -2885,8 +2890,6 @@ public sealed partial class WorkspaceManager(
         // The aim first, before anything moves (see aimedScreen): a move without one clears an older aim, so it
         // cannot outlive the drop that set it.
         Aim(info.Handle, monitor)
-        // A drop on a kept-clear screen allows the window's app there (WorkspaceManager.KeptClear.cs).
-        .Bind(() => AllowOnAim(info, monitor))
         // Explicitly moving a pinned window to ONE workspace is a statement that it
         // should no longer be on ALL of them -- unpin first, then place (spec).
         .Bind(() => desktops.IsPinned(info.Handle))
@@ -2975,8 +2978,16 @@ public sealed partial class WorkspaceManager(
     // So the move waits for the window to be reachable, and is applied the moment its desktop is the
     // one you are standing on. Which is not a compromise: the window ends up where the drop asked, and
     // it gets there without anything jumping.
-    public Result MoveWindowToMonitor(WindowHandle window, int monitorNumber) =>
-        MoveWindowToMonitor(window, monitorNumber, announce: true);
+    //
+    // This public door is the USER's: every bar and strip drop on a screen comes through it (Assign's screen half
+    // included). So a drop on a kept-clear screen allows the window's app there, and ends any watch that was keeping
+    // the window off it (WorkspaceManager.KeptClear.cs, DroppedOnScreen). Deskbar's own moves (a start that named a
+    // screen, the kept-clear move itself, the pending queue) call the private overload and teach nothing.
+    public Result MoveWindowToMonitor(WindowHandle window, int monitorNumber)
+    {
+        DroppedOnScreen(window, monitorNumber);
+        return MoveWindowToMonitor(window, monitorNumber, announce: true);
+    }
 
     // For a window dragged by its own title bar onto a workspace row (FloatingBar's header drop): where it
     // was when the drag began, and putting it back there before it goes to the other workspace. Petre: "go
@@ -3108,7 +3119,9 @@ public sealed partial class WorkspaceManager(
         if (settled)
         {
             Forget(window);
-            if (here && !facts.Minimized.Contains(window)) activator?.Activate(window);
+            // ...and never for a window moved OFF a kept-clear screen (keptOff, WorkspaceManager.KeptClear.cs): it opened
+            // there on its own, perhaps in the background, and Deskbar moving it is no reason for it to take the focus.
+            if (here && !facts.Minimized.Contains(window) && !keptOff.ContainsKey(window)) activator?.Activate(window);
         }
         else Hold(window, monitorNumber);
 
@@ -4056,7 +4069,8 @@ public sealed partial class WorkspaceManager(
 
     void PutOnStartedScreen(WindowInfo window, int screen)
     {
-        MoveWindowToMonitor(window.Handle, screen)
+        // The private overload: Deskbar's move, not a drop, so it allows nothing on a kept-clear screen.
+        MoveWindowToMonitor(window.Handle, screen, announce: true)
             .Tap(() => startedScreens[window.Handle] = (screen, now() + ScreenWatch))
             .TapError(error => trace?.Invoke($"start: screen {screen} for {window.ProcessName} 0x{window.Handle.Value:X}: {error}"));
     }
@@ -4074,7 +4088,7 @@ public sealed partial class WorkspaceManager(
             var on = screenLayout.RectOf(s.Key).Map(rect => MonitorMove.MonitorOf(rect, placement)).GetValueOrDefault();
             if (on is null || on == s.Value.Screen) return;
             trace?.Invoke($"start: 0x{s.Key.Value:X} drifted to screen {on} after its move, moving it back to screen {s.Value.Screen}");
-            MoveWindowToMonitor(s.Key, s.Value.Screen);
+            MoveWindowToMonitor(s.Key, s.Value.Screen, announce: true);
         });
     }
 

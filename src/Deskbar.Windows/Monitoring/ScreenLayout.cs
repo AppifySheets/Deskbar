@@ -290,11 +290,21 @@ public sealed class ScreenLayout : IScreenLayout
         return EnumDisplayDevices(null, index, ref device, 0) ? device : Maybe<DISPLAY_DEVICE>.None;
     }
 
-    // The device interface path of the first monitor on adapter output `adapterName`, or "" when it reports none.
-    static string MonitorIdOn(string adapterName)
+    // The device interface path of the first ACTIVE monitor on adapter output `adapterName`, or "" when it reports none.
+    // Walked rather than index 0, because some drivers list a stale, inactive monitor first on an output, and the
+    // kept-clear setting would then key on the wrong path (review, 2026-12-04). Capped like the adapter walk.
+    static string MonitorIdOn(string adapterName) =>
+        Enumerable.Range(0, 32)
+            .Select(index => (Ok: EnumDisplayDevicesAt(adapterName, (uint)index, out var monitor), Monitor: monitor))
+            .TakeWhile(m => m.Ok)
+            .Where(m => (m.Monitor.StateFlags & DISPLAY_DEVICE_ACTIVE) != 0)
+            .Select(m => m.Monitor.DeviceID)
+            .FirstOrDefault("");
+
+    static bool EnumDisplayDevicesAt(string adapterName, uint index, out DISPLAY_DEVICE monitor)
     {
-        var monitor = BlankDevice();
-        return EnumDisplayDevices(adapterName, 0, ref monitor, EDD_GET_DEVICE_INTERFACE_NAME) ? monitor.DeviceID : "";
+        monitor = BlankDevice();
+        return EnumDisplayDevices(adapterName, index, ref monitor, EDD_GET_DEVICE_INTERFACE_NAME);
     }
 
     // "\\.\DISPLAY12" -> 12. Null for anything that does not end in digits, which is not a

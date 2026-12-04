@@ -9,15 +9,18 @@ namespace Deskbar.Core;
 //
 //   - A new window that opens on such a screen is moved to the screen of the window used last (the most recent one
 //     NOT on a kept-clear screen), or else to the primary screen, or else to the lowest-numbered screen that is not
-//     kept clear (KeepNewWindowOff, from OnAppeared). The move is the same one a drop on a screen half makes
-//     (MoveWindowToMonitor), and the window then stays under watch for ScreenWatch, against an app that restores its
-//     own saved bounds after showing (WatchKeptOff, on the resync tick), exactly as a start that named a screen is.
-//     In a tiled workspace the Tiler places it too, by the fewest-windows rule, which never picks a kept-clear screen
-//     (Tiler.Arrival.cs); the two agree, since both take it off the screen.
+//     kept clear (KeepNewWindowOff, from OnAppeared). The move is MoveWindowToMonitor's private overload, without
+//     taking the focus, and the window then stays under watch for ScreenWatch, against an app that restores its own
+//     saved bounds after showing (WatchKeptOff, on the resync tick), exactly as a start that named a screen is.
+//   - In a tiled workspace you are standing on, the manager leaves the window to the Tiler, whose fewest-windows rule
+//     never picks a kept-clear screen (Tiler.Arrival.cs). Both acting on one arrival made it jump twice, to two
+//     different screens when the screen used last was not the emptiest (review, 2026-12-04).
 //   - What Petre puts there himself stays, and teaches: a window dragged there by hand (its move-size loop ends on the
-//     screen, NoteMovedByHand) or dropped on that screen's half of a bar row or on its strip (Assign, AllowOnAim). Its
-//     app is then allowed there, so the next window of the app (the teleprompter opening again) is left alone.
+//     screen, NoteMovedByHand) or dropped on that screen from the bar or a strip (the public MoveWindowToMonitor,
+//     DroppedOnScreen). Its app is then allowed there, so the next window of the app (the teleprompter opening
+//     again) is left alone.
 //   - Marking a screen allows the apps of the windows already on it: they are what he wants there.
+//   - A window shown again (back from the tray) raises Appeared again but is not new, and is left where it is.
 //
 // Everything is traced with a "keep-clear:" prefix, so "why did that window jump" is answered from the trace.
 public sealed partial class WorkspaceManager
@@ -26,18 +29,33 @@ public sealed partial class WorkspaceManager
     IReadOnlyDictionary<int, string> ConnectedMonitorIds() =>
         screenLayout?.MonitorIds() ?? new Dictionary<int, string>();
 
+    // Every stored entry that is connected now, with its display number. An entry found by its exact monitor path comes
+    // first and claims its screen; only then is an entry with no exact match found by its model (KeptClearScreen
+    // .ByModelAmong), and never on a screen an exact entry already claimed. Two entries can still land on one screen
+    // (two by model); KeptClearByScreen keeps the first, and SetKeptClear's off removes them all.
+    IReadOnlyList<(KeptClearScreen Entry, int Screen)> ResolvedKeptClear(IReadOnlyDictionary<int, string> connected)
+    {
+        var exact = State.KeptClearScreens
+            .Select(entry => (Entry: entry, Screen: entry.ExactlyAmong(connected)))
+            .ToList();
+        var claimed = exact.Where(e => e.Screen.HasValue).Select(e => e.Screen.Value).ToHashSet();
+        var byModel = exact
+            .Where(e => e.Screen.HasNoValue)
+            .Select(e => (e.Entry, Screen: e.Entry.ByModelAmong(connected)))
+            .Where(e => e.Screen.HasValue && !claimed.Contains(e.Screen.Value));
+        return exact.Where(e => e.Screen.HasValue).Concat(byModel)
+            .Select(e => (e.Entry, e.Screen.Value))
+            .ToList();
+    }
+
     // The connected kept-clear screens, by display number. One EnumDisplayDevices sweep, so callers ask once per
     // decision. Empty at once when nothing is marked, which is the usual case and costs no sweep at all.
-    IReadOnlyDictionary<int, KeptClearScreen> KeptClearByScreen()
-    {
-        if (State.KeptClearScreens.Count == 0) return new Dictionary<int, KeptClearScreen>();
-        var connected = ConnectedMonitorIds();
-        return State.KeptClearScreens
-            .Select(entry => (Entry: entry, Screen: entry.ScreenAmong(connected)))
-            .Where(k => k.Screen.HasValue)
-            .GroupBy(k => k.Screen.Value)
-            .ToDictionary(g => g.Key, g => g.First().Entry);
-    }
+    IReadOnlyDictionary<int, KeptClearScreen> KeptClearByScreen() =>
+        State.KeptClearScreens.Count == 0
+            ? new Dictionary<int, KeptClearScreen>()
+            : ResolvedKeptClear(ConnectedMonitorIds())
+                .GroupBy(k => k.Screen)
+                .ToDictionary(g => g.Key, g => g.First().Entry);
 
     // The display numbers of the connected kept-clear screens, for the Tiler's fewest-windows rule and the strip menu.
     public IReadOnlySet<int> KeptClearScreenNumbers() => KeptClearByScreen().Keys.ToHashSet();
@@ -71,25 +89,36 @@ public sealed partial class WorkspaceManager
 
     // The strip menu's "Keep new windows off this screen" and `deskbar.cmd keep-clear <screen> on|off`. On remembers the
     // screen's monitor, with the apps of the windows on it now allowed (what is there already is what he wants there);
-    // off forgets it and its allowed apps. Refused for a screen Windows reports no monitor identity for.
+    // off forgets every entry found on that screen, with their allowed apps. Refused for a screen Windows reports no
+    // monitor identity for.
     public Result SetKeptClear(int screen, bool on)
     {
         var connected = ConnectedMonitorIds();
         if (!connected.TryGetValue(screen, out var monitorId))
             return Result.Failure($"Screen {screen} is not connected, or Windows names no monitor for it.");
-        var current = KeptClearByScreen();
-        var existing = current.TryGetValue(screen, out var found) ? found : null;
-        var others = State.KeptClearScreens.Where(k => !ReferenceEquals(k, existing)).ToList();
+        var here = ResolvedKeptClear(connected).Where(k => k.Screen == screen).Select(k => k.Entry).ToList();
+        var others = State.KeptClearScreens.Where(k => !here.Any(h => ReferenceEquals(h, k))).ToList();
+        var unique = KeptClearScreen.ModelIsUniqueAmong(monitorId, connected);
         if (!on)
         {
-            if (existing is null) return Result.Success();
+            if (here.Count == 0) return Result.Success();
             Persist(State with { KeptClearScreens = others });
             trace?.Invoke($"keep-clear: screen {screen} ({monitorId}) is no longer kept clear");
             return Result.Success();
         }
-        if (existing is not null) return Result.Success();
+        // Already kept clear by this very monitor: nothing to do.
+        if (here.Any(h => h.MonitorId.Equals(monitorId, StringComparison.OrdinalIgnoreCase))) return Result.Success();
+        // Kept clear only through an entry found by its model (a wireless monitor back with another instance part):
+        // that entry takes this monitor's own path now, keeping its allowed apps, so the mark holds by the exact path.
+        if (here.Count > 0)
+        {
+            var rebound = here[0] with { MonitorId = monitorId, ModelIsUnique = unique };
+            Persist(State with { KeptClearScreens = [.. others, rebound] });
+            trace?.Invoke($"keep-clear: screen {screen} was kept clear by its model ({here[0].MonitorId}), now by its own monitor ({monitorId})");
+            return Result.Success();
+        }
         var already = AppsOnScreen(screen);
-        Persist(State with { KeptClearScreens = [.. others, new KeptClearScreen(monitorId, already)] });
+        Persist(State with { KeptClearScreens = [.. others, new KeptClearScreen(monitorId, already, unique)] });
         trace?.Invoke($"keep-clear: screen {screen} ({monitorId}) is kept clear, allowed: {(already.Count == 0 ? "none" : string.Join(", ", already))}");
         return Result.Success();
     }
@@ -135,36 +164,56 @@ public sealed partial class WorkspaceManager
         SetAllowedOnScreen(screen, window.ProcessName, true);
     }
 
-    // A drop aimed at a screen (Assign's monitor: a bar row's screen half, a strip): when that screen is kept clear, the
-    // app is allowed there. Always succeeds; a Result so Assign can chain it.
-    Result AllowOnAim(WindowInfo info, int? monitor)
+    // The user dropped `window` on screen `screen` (the public MoveWindowToMonitor: a bar row's screen half, a strip,
+    // a pinned row, the drop across a row's hairline). The window is no longer watched off a kept-clear screen, and
+    // when that screen is kept clear its app is allowed there.
+    void DroppedOnScreen(WindowHandle window, int screen)
     {
-        if (monitor is { } screen) AllowHere(info, screen, "dropped on");
-        return Result.Success();
+        keptOff.Remove(window);
+        if (State.KeptClearScreens.Count == 0 || !knownWindows.TryGetValue(window, out var info)) return;
+        AllowHere(info, screen, "dropped on");
     }
 
     // A move-size loop ended (WindowEventKind.Moved: the user dragged the window by its title bar or resized it). Ending
-    // on a kept-clear screen allows its app there. Windows that Deskbar or the app itself moves run no move-size loop,
-    // so they never teach this.
+    // on a kept-clear screen allows its app there, and ends any watch keeping it off. Windows that Deskbar or the app
+    // itself moves run no move-size loop, so they never teach this.
     void NoteMovedByHand(WindowInfo window)
     {
+        keptOff.Remove(window.Handle);
         if (State.KeptClearScreens.Count == 0 || screenLayout?.Snapshot().MonitorPlacement is not { } placement) return;
         if (ScreenOfWindow(window.Handle, placement) is { } screen) AllowHere(window, screen, "dragged by hand onto");
     }
 
-    // Windows moved off a kept-clear screen, watched until the time given (ScreenWatch after the move).
+    // Windows moved off a kept-clear screen, watched until the time given (ScreenWatch after the move). Also read by
+    // MoveWindowToMonitor, which does not give such a window the focus.
     readonly Dictionary<WindowHandle, DateTimeOffset> keptOff = [];
 
+    // Windows that went to the tray (OnHidden): their next Appeared is a window shown again, not a new one.
+    readonly HashSet<WindowHandle> hiddenBefore = [];
+
     // From OnAppeared, after every placement tier: a new window on a kept-clear screen whose app is not allowed there
-    // goes to another screen (see the file's header for which). Left alone: Deskbar's own windows, a window whose start
-    // named a screen (a bookmark that opens on screen n is his choice, PutOnStartedScreen already moved it), and every
+    // goes to another screen (see the file's header for which). Left alone: a window shown again from the tray,
+    // Deskbar's own windows, a window whose start named a screen (a bookmark that opens on screen n is his choice,
+    // PutOnStartedScreen already moved it), a window in the tiled workspace you are on (the Tiler places it), and every
     // window when no screen is kept clear (one count, no sweep).
     void KeepNewWindowOff(WindowInfo window)
     {
+        if (hiddenBefore.Remove(window.Handle)) return;
         if (State.KeptClearScreens.Count == 0 || screenLayout is null || IsOurs(window.Handle)) return;
         if (startedScreens.ContainsKey(window.Handle)) return;
+        if (InTiledWorkspaceHere(window.Handle))
+        {
+            trace?.Invoke($"keep-clear: {window.ProcessName} 0x{window.Handle.Value:X} opened in the tiled workspace you are on, the Tiler places it");
+            return;
+        }
         MoveOffKeptClear(window, "opened on");
     }
+
+    // Whether the window lives in a tiled workspace whose desktop is the one you are standing on: the Tiler's arrival
+    // (Tiler.Arrival.cs) decides its screen then.
+    bool InTiledWorkspaceHere(WindowHandle window) =>
+        WorkspaceOf(window).Map(w => w.Tiled && w.DesktopId is { } desk && desktops.CurrentDesktop().Map(c => c == desk).GetValueOrDefault(false))
+            .GetValueOrDefault(false);
 
     // Moves `window` off the kept-clear screen it is on, when it is on one and its app is not allowed there. True when a
     // move was made (or held for later by MoveWindowToMonitor's pending queue).
@@ -182,10 +231,12 @@ public sealed partial class WorkspaceManager
             target =>
             {
                 trace?.Invoke($"keep-clear: {window.ProcessName} 0x{window.Handle.Value:X} {why} kept-clear screen {on}, moving it to screen {target}");
-                MoveWindowToMonitor(window.Handle, target)
-                    // The watch starts with the first move and is not extended by a repeat, so an app that keeps putting its
-                    // window back cannot hold it for longer than ScreenWatch.
-                    .Tap(() => keptOff.TryAdd(window.Handle, now() + ScreenWatch))
+                // Watched from BEFORE the move, so the move itself already knows not to give it the focus. The watch
+                // starts with the first move and is not extended by a repeat, so an app that keeps putting its window
+                // back cannot hold it for longer than ScreenWatch.
+                keptOff.TryAdd(window.Handle, now() + ScreenWatch);
+                // The private overload: Deskbar's move, not a drop, so it allows nothing.
+                MoveWindowToMonitor(window.Handle, target, announce: true)
                     .TapError(error => trace?.Invoke($"keep-clear: moving 0x{window.Handle.Value:X} to screen {target} failed: {error}"));
                 return true;
             },
@@ -212,8 +263,8 @@ public sealed partial class WorkspaceManager
             .Or(() => placement.Keys.Where(n => !clear.Contains(n)).Order().TryFirst());
 
     // On the resync tick: a window moved off a kept-clear screen that came back to one by itself within ScreenWatch (an
-    // app restoring its saved bounds) is moved off again, traced. A window whose app was allowed meanwhile (he dragged
-    // it back by hand) stays: MoveOffKeptClear asks again. Free when nothing is watched.
+    // app restoring its saved bounds) is moved off again, traced. A window he dragged or dropped back meanwhile has
+    // left the watch (NoteMovedByHand, DroppedOnScreen), and its app is allowed. Free when nothing is watched.
     void WatchKeptOff()
     {
         if (keptOff.Count == 0) return;
