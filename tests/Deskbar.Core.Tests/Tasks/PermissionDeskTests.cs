@@ -749,6 +749,20 @@ public sealed class PermissionDeskTests : IDisposable
         Assert.True(next.Fetch("req-1-2", code).IsSuccess);
     }
 
+    // Task 1e8c8b98, the review: the manager's question stays the manager's across a restart, or no page would draw it
+    // while its slot is still held and the manager still waits.
+    [Fact]
+    public void A_handed_over_manager_question_stays_the_managers()
+    {
+        var old = Desk();
+        old.Register(Slot(), HookedDialog(), manager: true);
+
+        var next = Desk();
+        Assert.Equal(1, next.Resume(ThroughTheFile(old.HandOver())));
+
+        Assert.True(Assert.Single(next.OfManager).Manager);
+    }
+
     [Fact]
     public void A_question_not_read_from_a_hook_is_released_at_the_handover()
     {

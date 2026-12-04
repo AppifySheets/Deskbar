@@ -53,13 +53,15 @@ public static class PermissionChoices
     static readonly string[] AutoFrom = ["default", "acceptEdits"];
 
     /// <summary>The card's buttons for a tool permission, in the terminal's order.</summary>
-    public static IReadOnlyList<PermissionChoice> Of(PermissionRequest request) =>
+    // `manager`: the question is the manager session's (task 1e8c8b98), which never gets "switch to auto mode": auto runs
+    // everything, and the manager asks precisely so that the user decides what it runs beyond its allow rules.
+    public static IReadOnlyList<PermissionChoice> Of(PermissionRequest request, bool manager = false) =>
     [
         new(YesText, PermissionDecision.Allow, Primary: true),
         .. request.Suggestions.Select((s, i) => (Words: WordsFor(s), Index: i))
             .Where(s => s.Words is not null)
             .Select(s => new PermissionChoice(s.Words!, PermissionDecision.Allow, s.Index)),
-        .. OffersAuto(request) ? [new PermissionChoice(AutoText, PermissionDecision.AllowAuto)] : Array.Empty<PermissionChoice>(),
+        .. !manager && OffersAuto(request) ? [new PermissionChoice(AutoText, PermissionDecision.AllowAuto)] : Array.Empty<PermissionChoice>(),
         new(NoText, PermissionDecision.Deny),
     ];
 

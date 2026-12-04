@@ -2027,7 +2027,8 @@ public sealed partial class TasksBoard : IDisposable
             HereGroup = CurrentGroup().Map(g => g.Name),
             // The manager's open question (task 61e4d143, ManagerQuestion), whatever the filters: it is not a task, and it
             // has priority. Only while there is a manager to open; the Stats view leaves it out (TasksWindow draws it).
-            ManagerAsks = OpenManager is null ? null : App.ManagerAskOf(manager.State.Manager),
+            // A permission question of the manager's outranks it (task 1e8c8b98, App.ManagerAskOf).
+            ManagerAsks = OpenManager is null ? null : App.ManagerAskOf(manager.State.Manager, permissions?.OfManager),
             // The setting is Petre's and the width never changes it: a panel too narrow for the Matrix shows the List and
             // leaves AppState.TasksMatrix as it is, so widening it again brings the Matrix back.
             // A search by id shows the List even under the Matrix setting: the Matrix has no Closed or Snoozed cell, and

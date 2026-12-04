@@ -175,7 +175,11 @@ public class ManagerSessionTests
         // Task 1dd62279: the manager compacts at 100K, the least claude takes; task sessions run to 400K (task bb2edec8).
         Assert.Equal("100000", args[args.IndexOf("--autocompact") + 1]);
         Assert.Contains("--strict-mcp-config", args);
-        Assert.Equal("dontAsk", args[args.IndexOf("--permission-mode") + 1]);
+        // Task 1e8c8b98: a command off the allow list asks the user (a card on the manager's page) instead of being refused.
+        Assert.Equal("default", args[args.IndexOf("--permission-mode") + 1]);
+        // ...but only where Deskbar can show the question; otherwise refused as before, rather than waiting for good.
+        var quiet = ManagerSession.StartArguments(@"C:\b.md", "C:/shim.cmd", @"C:\pics", asks: false).ToList();
+        Assert.Equal("dontAsk", quiet[quiet.IndexOf("--permission-mode") + 1]);
         Assert.Equal(@"C:\state\manager-briefing.md", args[args.IndexOf("--append-system-prompt-file") + 1]);
         // The allow rule carries the shim's path with forward slashes, the one form measured to match.
         Assert.Equal($"Bash({Shim} task:*)", args[args.IndexOf("--allowedTools") + 1]);
@@ -229,7 +233,7 @@ public class ManagerSessionTests
     {
         var text = ManagerSession.Briefing(Shim);
 
-        Assert.Contains("![image](<path>) is a picture the user pasted: Read it (pictures are all you may Read)", text);
+        Assert.Contains("![image](<path>) is a picture the user pasted: Read it (pictures read without asking; any other file waits for the user's yes)", text);
         Assert.DoesNotContain("file reading", text);
         Assert.True(text.Split('\n').Length < 40);
     }

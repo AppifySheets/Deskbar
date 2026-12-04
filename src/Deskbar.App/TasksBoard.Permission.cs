@@ -30,7 +30,12 @@ public sealed partial class TasksBoard
     // "Asks permission, a yes or a no".
     bool AsksPermission(TaskItem task) => permissions is { } desk && desk.OfTask(tasks.Board, task.Id).Any(p => !p.Request.IsDialog);
 
-    IReadOnlyList<PermissionDesk.Pending> PermissionsOf(Guid id) => permissions?.OfTask(tasks.Board, id) ?? [];
+    // A task's questions, or the manager's for the manager's page (task 1e8c8b98): that page is keyed by
+    // ManagerSession.PageId, which no task has, and its cards are the manager session's (PermissionDesk.OfManager).
+    IReadOnlyList<PermissionDesk.Pending> PermissionsOf(Guid id) =>
+        permissions is not { } desk ? []
+        : id == ManagerSession.PageId ? desk.OfManager
+        : desk.OfTask(tasks.Board, id);
 
     Result AnswerPermission(string slot, PermissionDecision decision) =>
         permissions?.Answer(slot, decision) ?? Result.Failure("This question has ended. Answer it in the terminal.");

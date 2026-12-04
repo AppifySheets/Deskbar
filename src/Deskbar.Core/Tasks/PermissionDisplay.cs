@@ -42,6 +42,17 @@ public static class PermissionDisplay
 
     const string ClaudesWords = "description";
 
+    /// <summary>
+    /// One line saying what a question asks, for a place with no room for the card: the manager line on the bar and the
+    /// panel (task 1e8c8b98). A shell command is named in full (the line wraps, and its tooltip carries the rest), with
+    /// the same visible marks the card uses; any other tool by its name; a dialog or a plan as a question on the page.
+    /// </summary>
+    public static string AskLine(PermissionRequest request) =>
+        request.IsDialog ? "Asks you a question on its page"
+        : Of(request) is var text && text.Parts.FirstOrDefault(p => p.Main) is { Label: "command" } command
+            ? $"Asks permission to run: {command.Text.ReplaceLineEndings(" ")}"
+            : $"Asks permission to use {text.Tool}";
+
     /// <summary>The card's text for a request: every field, the main one first, and Claude's own description apart.</summary>
     public static PermissionText Of(PermissionRequest request)
     {

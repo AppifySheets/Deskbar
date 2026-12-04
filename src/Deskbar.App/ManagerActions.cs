@@ -433,7 +433,8 @@ public sealed class ManagerActions : IDisposable
     // new one started): the user's side of the day's chat stays on the page. Not after the page's Clear (keepMessages
     // false, task 3cd6deba): a cleared manager starts with an empty chat.
     IObservable<Result<ClaudeAgent>> Started(DateOnly day, string? firstMessage = null, bool keepMessages = true) =>
-        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, PicturesDir, firstMessage), folder))
+        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, PicturesDir, firstMessage,
+                asks: manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true }), folder))
             // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
             .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
             {
@@ -605,8 +606,9 @@ public sealed class ManagerActions : IDisposable
         if (manager.State.Manager is not { } current || current.SessionId != record.SessionId)
             return Observable.Return(Result.Failure("another manager is today's now"));
         var row = fresh.TryFirst(agent => agent.SessionId == record.SessionId);
-        if (row.HasValue && (row.Value.Busy || !row.Value.HasProcess))
-            return Observable.Return(Result.Failure("it is busy, or listed without a process"));
+        // A manager waiting on a permission question lists as not busy, and a stop would throw the question away (task 1e8c8b98).
+        if (row.HasValue && (row.Value.Busy || row.Value.WaitsOnPrompt || !row.Value.HasProcess))
+            return Observable.Return(Result.Failure("it is busy, waits on a permission question, or is listed without a process"));
         var running = row.HasValue;
         return StopFirst(row)
             .SelectMany(_ => running ? Gone(record.SessionId, ResumeChecks) : Observable.Return(true))

@@ -113,11 +113,15 @@ public static class CommentWake
                         ? new WakePlan.StopThenResume(chosen.Value, noProcessId.Value)
                         : new WakePlan.Resume(chosen.Value)
                 // Never a busy one (final review, I3): stopping it would kill the turn it is in; the waiter its turn's Stop starts
-                // finds the inbox at once.
+                // finds the inbox at once. Nor one blocked on a prompt (task 1e8c8b98): `claude agents` reports a session that
+                // waits on a permission question or a dialog as "waiting", not busy, with state "blocked", and a stop would
+                // throw the user's question away mid-turn. The manager asks since that task, and a page message or an event
+                // wake reaching it while its card is up must wait in the inbox for the turn's end like any other.
                 // A comment with @browser restarts an idle background session even with a live waiter (`chrome` above).
                 // A big, cold one too (task 9368d342, see the header): its resume compacts it before the comment reaches it.
                 // compactFirst is asked last, since it reads the transcript's tail.
                 : running.Value is { Background: true, Busy: false, ShortId: { HasValue: true } shortId }
+                    && !running.Value.WaitsOnPrompt
                     && (waiterLapsed(chosen.Value.Id) || chrome || compactFirst?.Invoke(chosen.Value) == true)
                     ? new WakePlan.StopThenResume(chosen.Value, shortId.Value)
                     : new WakePlan.Inbox(chosen.Value.Id);

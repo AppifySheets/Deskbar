@@ -42,20 +42,23 @@ public static class PermissionHandover
     /// </summary>
     public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(3);
 
-    /// <summary>One question as handed over. <c>Mark*</c> are the transcript mark's parts, null when there was none.</summary>
+    /// <summary>
+    /// One question as handed over. <c>Mark*</c> are the transcript mark's parts, null when there was none. <c>Manager</c>:
+    /// the manager session's question (task 1e8c8b98), which only the manager's page draws; a file from before it reads false.
+    /// </summary>
     public sealed record Entry(string Slot, string Code, string Hook, DateTimeOffset Arrived, DateTimeOffset Until, bool Listed,
-        string? MarkPath = null, long MarkLength = 0, string? MarkAsking = null)
+        string? MarkPath = null, long MarkLength = 0, string? MarkAsking = null, bool Manager = false)
     {
         /// <summary>The question as it was on the desk, read again from the hook's JSON; none when that does not read.</summary>
         public Maybe<PermissionDesk.Pending> ToPending() =>
             PermissionRequest.Parse(Hook).AsMaybe().Map(request => new PermissionDesk.Pending(Slot, request, Arrived, Until, Listed,
-                MarkPath is { Length: > 0 } path ? new TranscriptMark(path, MarkLength, Maybe.From(MarkAsking)) : null));
+                MarkPath is { Length: > 0 } path ? new TranscriptMark(path, MarkLength, Maybe.From(MarkAsking)) : null, Manager));
 
         /// <summary>A question on the desk as an entry; none for a request not read from a hook (nothing to read again).</summary>
         public static Maybe<Entry> Of(PermissionDesk.Pending pending, string code) =>
             pending.Request.Hook is { Length: > 0 } hook
                 ? new Entry(pending.Slot, code, hook, pending.Arrived, pending.Until, pending.Listed,
-                    pending.Mark?.Path, pending.Mark?.Length ?? 0, pending.Mark?.Asking.GetValueOrDefault())
+                    pending.Mark?.Path, pending.Mark?.Length ?? 0, pending.Mark?.Asking.GetValueOrDefault(), pending.Manager)
                 : Maybe<Entry>.None;
     }
 

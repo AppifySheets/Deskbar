@@ -54,6 +54,19 @@ public sealed class RemoteControlPermissionTests : IDisposable
     RemoteControl Control(WorkspaceManager manager, bool withDesk = true) =>
         new(manager, tasks: tasks, permissions: withDesk ? desk : null);
 
+    // The manager session's folder (ManagerSession.FolderIn), which the control knows through its task sessions.
+    const string ManagerDir = @"C:\State\manager";
+    const string ManagerSessionId = "99998888-7777-6666";
+    // A background session's job folder names it (ClaudeHookEvent.OwnJob); otherwise the hook reads as headless.
+    const string ManagerJob = @"C:\Users\x\.claude\jobs\99998888";
+
+    RemoteControl ManagerAware(WorkspaceManager manager) =>
+        new(manager, tasks: tasks, permissions: desk,
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                ManagerFolder = ManagerDir,
+            });
+
     static string Hook(string tool = "Bash", string session = Session, string hookEvent = "PermissionRequest") =>
         $$$"""{"session_id":"{{{session}}}","transcript_path":"t","cwd":"C:\\repos\\proj1","permission_mode":"default","hook_event_name":"{{{hookEvent}}}","tool_name":"{{{tool}}}","tool_input":{"command":"{{{Secret}}}","description":"d"}}""";
 
@@ -377,6 +390,53 @@ public sealed class RemoteControlPermissionTests : IDisposable
         Control(manager).Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", Job, "--from", Repo, "--json", notified]);
 
         Assert.True(tasks.Board.TaskOf(Session).Value.Question.HasNoValue);
+    }
+
+    // TASK 1e8c8b98: the manager has no task, yet its question goes on a card, on the manager's page. It is held as the
+    // manager's (Pending.Manager), so no task's page draws it, and only the manager's page does (PermissionDesk.OfManager).
+    [Fact]
+    public void The_managers_question_is_held_for_the_managers_page()
+    {
+        var manager = Ready(task: false);
+        var call = Call(Slot(), Hook(session: ManagerSessionId), job: ManagerJob).ToArray();
+        call[Array.IndexOf(call, "--from") + 1] = ManagerDir;
+
+        var reply = ManagerAware(manager).Execute(call);
+
+        Assert.Matches("^[0-9a-f]{32}\r\n$", reply.Output);
+        var held = Assert.Single(desk.OfManager);
+        Assert.Equal(ManagerSessionId, held.Request.SessionId);
+        Assert.True(held.Manager);
+    }
+
+    // A task's session is not the manager's, even with a control that knows the manager's folder.
+    [Fact]
+    public void A_tasks_question_is_not_the_managers()
+    {
+        var manager = Ready();
+
+        Assert.NotEqual("", ManagerAware(manager).Execute(Call(Slot(), Hook())).Output);
+
+        Assert.Empty(desk.OfManager);
+        Assert.False(Assert.Single(desk.All).Manager);
+    }
+
+    // The manager is never switched to auto mode: the desk refuses the answer and leaves the question on show.
+    [Fact]
+    public void The_managers_question_refuses_auto_mode_and_takes_yes()
+    {
+        var manager = Ready(task: false);
+        var slot = Slot();
+        var call = Call(slot, Hook(session: ManagerSessionId), job: ManagerJob).ToArray();
+        call[Array.IndexOf(call, "--from") + 1] = ManagerDir;
+        Assert.NotEqual("", ManagerAware(manager).Execute(call).Output);
+
+        Assert.True(desk.Answer(slot, PermissionDecision.AllowAuto).IsFailure);
+        Assert.Single(desk.OfManager);
+        Assert.False(File.Exists(Path.Combine(box, slot, PermissionDesk.AnswerFile)));
+
+        Assert.True(desk.Answer(slot, PermissionDecision.Allow).IsSuccess);
+        Assert.Empty(desk.OfManager);
     }
 
     // The task closed: its session has no open task, so the question stays in the terminal.

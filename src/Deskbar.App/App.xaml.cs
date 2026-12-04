@@ -1087,6 +1087,14 @@ public partial class App : Application
     // message (task 2c5de076), or null while it has neither. A question or answer saved without its time (only a
     // hand-edited state.json can) counts as asked when the manager last looked, else at the manager's start day: a FIXED
     // time, since the bar's shape key holds it and "now" would repaint the list every pass.
+    // A PERMISSION QUESTION OF THE MANAGER'S COMES FIRST (task 1e8c8b98): the manager waits on it and does nothing else
+    // until the user answers, and the card is on the manager's page, which the line opens. `waiting` is
+    // PermissionDesk.OfManager; the oldest question is named, at the time it arrived (fixed, as the shape key needs).
+    internal static ManagerAsk? ManagerAskOf(Core.Tasks.ManagerRecord? record, IReadOnlyList<Core.Tasks.PermissionDesk.Pending>? waiting = null) =>
+        waiting is [var first, ..]
+            ? new ManagerAsk(Core.Tasks.PermissionDisplay.AskLine(first.Request), first.Arrived, Permission: true)
+            : ManagerAskOf(record);
+
     internal static ManagerAsk? ManagerAskOf(Core.Tasks.ManagerRecord? record) => record switch
     {
         { Question: { } question } => new ManagerAsk(question, record.AskedAt ?? FixedTimeOf(record)),
@@ -3030,7 +3038,7 @@ public partial class App : Application
                     ? Maybe.From(capSessions.Slots() with { Cap = manager.State.ClaudeMaxSessionsInEffect }) : Maybe<ClaudeSlots>.None,
                 SetSessionCap = manager.SetClaudeMaxSessions,
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
-                ManagerAsks = () => ManagerAskOf(manager.State.Manager),
+                ManagerAsks = () => ManagerAskOf(manager.State.Manager, PermissionDesk.OfManager),
                 // ...and whether the panel is shown, for that line's "on" look: the relay the panel feeds once it exists.
                 TasksPanelShown = tasksPanelShown,
                 // A line's single click (Ruling 54): the panel on that task, picked and expanded. A double-click goes.

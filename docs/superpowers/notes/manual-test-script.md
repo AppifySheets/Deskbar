@@ -2312,6 +2312,17 @@ KW6. `deskbar.cmd keep-warm off`: no round goes and status lists nothing; `keep-
 KW7. A trace line ending "a MISS: left cold until its next real turn" means the round wrote most of its context (a model change, or the cache rules changed); that session gets no more rounds until it takes a real turn.
 KW8. A session left without a waiter (task 81f679fe): after Claude Code updates itself overnight and restarts its background sessions, or after `claude stop` and a bare `claude --bg --resume <id>` of an asking task's session, its next round's trace line says "sent by a stop and a resume, it had no live waiter" instead of "not sent: it runs without a live waiter", then "read R, wrote W" with R close to P. The session leaves `claude agents` after the reply, and the next round goes "by a resume".
 
+## The manager asks instead of refusing
+
+[Deskbar task 1e8c8b98](https://deskbar.app/task#1e8c8b98-9613-4e51-84a3-0acddd72c4fe). "Answer Claude's permission questions in Deskbar" ticked, the Inbox view on. Start a fresh manager (Clear on its page, or the first click of the day), since one started before this change keeps dontAsk.
+
+MA1. Ask the manager to run `gh pr list --repo AppifySheets/Deskbar --state open`. A card appears at the foot of the manager's panel, above the box: "It wants to run this (Bash):" with the command, then Yes, any "Yes, and don't ask again for: ..." Claude Code suggested, No and Answer in the terminal. There is no "Yes, and switch to auto mode".
+MA2. With the manager's panel closed, the bar's violet manager line reads "Manager: Asks permission to run: gh pr list ...". Click it: the panel opens on the card.
+MA3. Click **Yes**: the card goes, the manager runs the command and answers. The violet line goes back to the manager's own question, or away.
+MA4. Repeat with **No**: the manager says the user denied it, and does not try another way round.
+MA5. While a card waits, send the manager a message from its box. The card stays, nothing restarts the manager, and once you answer the card the manager takes your message after its turn.
+MA6. Open the Claude app on the phone (the "Deskbar manager" session): the same question shows there and answering it there takes the card off within a few seconds.
+
 ## Compact and Clear on sessions and on the manager
 
 ([Deskbar task 3cd6deba](https://deskbar.app/task#3cd6deba-6b86-4b4b-8b92-f18132c7f1ba).) Needs Claude sessions on, a task with a background session that has done a few turns, and today's manager.
