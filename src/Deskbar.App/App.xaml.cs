@@ -2309,6 +2309,9 @@ public partial class App : Application
                 UsageHoldOff = () => claudeSessions?.ReleaseHold() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // `machine-busy status` (task c454d19a): the hold now in words.
                 MachineBusyNow = () => claudeSessions?.MachineBusyNow() ?? Maybe<string>.None,
+                // The load and the tasks asked to pause, for `task overview`'s opening lines and `machine-busy status`'s
+                // holding list (task 42c36ad7, MachineLoadReport).
+                MachineLoadNow = () => claudeSessions?.MachineLoadNow() ?? Maybe<Core.Tasks.MachineLoadNow>.None,
                 // A session in the temp folder or a Claude job's tmp folder is a throwaway probe, offered no task and
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),

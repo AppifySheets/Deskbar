@@ -1,0 +1,92 @@
+using System.Globalization;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE MACHINE LOAD AS THE MANAGER READS IT (Deskbar task 42c36ad7, the user: "give yourself the ability to see load
+// figures"). On 2026-12-04 the manager answered three questions about why sessions were paused or idle and could not say
+// whether Deskbar still counted the machine as busy: the board it reads (`task overview`, `task show`) carried no load
+// figure, no threshold, and nothing that gathered the tasks the machine-busy hold (MachineLoad, BusyPause) was holding.
+// Its permission rules let it run the shim's `task` verbs and nothing else, so `machine-busy status` was out of reach.
+//
+// Rather than open a second allow rule, the overview it already reads opens with two lines from here:
+//
+//   machine: not busy | CPU 68%, memory 67% over the last 2 min | busy at CPU 80% or memory 90%, calm again under CPU 60% and memory 85%
+//   held for the machine: 94b4a204 start waits; a535cefa paused, waits for the calm
+//
+// The first says whether the hold is on and holding, the averages it decides by, and the thresholds both ways (the spell
+// ends only when BOTH averages are under their release, MachineLoad.Next). The second names every open task the hold
+// keeps back, by the same 8-character id the overview's lines start with, and how:
+//   * "asked to finish its step": told mid-turn to stop after its step (BusyPause's Pause), its turn still running;
+//   * "paused, waits for the calm": its turn ended on the pause, its task carries BusyPause.Line;
+//   * "told to carry on": the calm came and the carry-on went out (BusyPause.CarryOnLine), and the line stays until the
+//     session works again or the message is delivered, so a task stuck here is a carry-on that did not land;
+//   * "start waits" / "resume waits": a start or resume Deskbar queued while the pace was 0 for the machine, its line
+//     "Waits to start: machine busy" (UsagePace.QueuedReason's PaceMode.Busy words).
+// Everything but the first comes from the tasks' status lines, which are the hold's record; the first lives only in the
+// App's memory (ClaudeSessions.busyTold), so the App hands its task ids over in MachineLoadNow.
+//
+// `machine-busy status` carries the same list as JSON (RemoteControl.MachineBusy.cs).
+
+/// <summary>
+/// The load as the App's ClaudeSessions last averaged it: the CPU and memory in use (0..100) over the window, when the
+/// current busy spell began (none while calm or off), why it is busy in words, and the open tasks whose working session
+/// was asked to finish its step and wait (the pause sent, the turn not over yet).
+/// </summary>
+public sealed record MachineLoadNow(double Cpu, double Memory, Maybe<DateTimeOffset> BusySince, string Why, IReadOnlyList<Guid> AskedToPause);
+
+/// <summary>One open task the machine-busy hold keeps back, and how (see MachineLoadReport's header).</summary>
+public sealed record HeldForMachine(Guid TaskId, string Title, string How);
+
+public static class MachineLoadReport
+{
+    // What a queued start's or resume's line says after the queue's own words (ClaudeSessions.StartQueuedLine and
+    // ResumeQueuedLine, which are UsagePace.StartQueuedLine and ResumeQueuedLine) while the machine holds it.
+    const string BusyReason = "machine busy";
+
+    /// <summary>Every open task the hold keeps back, in the board's order, with how (see the header).</summary>
+    public static IReadOnlyList<HeldForMachine> Held(IEnumerable<TaskItem> tasks, IReadOnlyCollection<Guid> askedToPause) =>
+        tasks.Where(task => task.IsOpen)
+            .Select(task => How(task, askedToPause).Map(how => new HeldForMachine(task.Id, task.Title, how)))
+            .Where(held => held.HasValue)
+            .Select(held => held.Value)
+            .ToList();
+
+    // The status line first: it is the record, and a task asked to pause whose line already says more is described by it.
+    static Maybe<string> How(TaskItem task, IReadOnlyCollection<Guid> askedToPause)
+    {
+        var line = task.StatusLine ?? "";
+        bool Starts(string text) => line.StartsWith(text, StringComparison.Ordinal);
+        if (Starts(BusyPause.Line)) return "paused, waits for the calm";
+        if (Starts(BusyPause.CarryOnLine)) return "told to carry on";
+        if (Starts(UsagePace.StartQueuedLine + BusyReason)) return "start waits";
+        if (Starts(UsagePace.ResumeQueuedLine + BusyReason)) return "resume waits";
+        return askedToPause.Contains(task.Id) ? "asked to finish its step" : Maybe<string>.None;
+    }
+
+    /// <summary>
+    /// The two lines `task overview` opens with (see the header): the load against the thresholds, then the tasks held.
+    /// </summary>
+    /// <param name="settings">Petre's machine-busy settings (AppState.BusySettings).</param>
+    /// <param name="now">The load now, or none in a copy of Deskbar that has read no load yet.</param>
+    /// <param name="held">The tasks the hold keeps back (Held).</param>
+    /// <param name="zone">The zone a spell's start is shown in (Petre's local).</param>
+    public static string OverviewLines(BusySettings settings, Maybe<MachineLoadNow> now, IReadOnlyList<HeldForMachine> held, TimeZoneInfo zone)
+    {
+        var state = !settings.On ? "hold off, Deskbar's work never waits for the load"
+            : now.Bind(load => load.BusySince).Map(since =>
+                $"busy since {TimeZoneInfo.ConvertTime(since, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}, "
+                + "Deskbar's own starts, resumes and messages wait"
+                + now.Map(load => load.Why).Where(why => why.Length > 0).Map(why => $" ({why})").GetValueOrDefault(""))
+            .GetValueOrDefault("not busy");
+        var figures = now
+            .Map(load => Inv($"CPU {load.Cpu:0}%, memory {load.Memory:0}% over the last {settings.Minutes} min"))
+            .GetValueOrDefault("no load readings yet");
+        var thresholds = Inv($"busy at CPU {settings.Cpu}% or memory {settings.Memory}%, calm again under CPU {settings.CpuRelease}% and memory {settings.MemoryRelease}%");
+        var heldLine = held.Count == 0 ? "none"
+            : string.Join("; ", held.Select(h => $"{h.TaskId.ToString()[..8]} {h.How}"));
+        return $"machine: {state} | {figures} | {thresholds}\nheld for the machine: {heldLine}";
+    }
+
+    static string Inv(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}

@@ -91,7 +91,8 @@ public static class ControlUsage
                 + "      per task as JSON, or with --csv one line per task (no thread, no split by model or day)"),
             new("task", "overview", "one line per open task, for a quick look: id, status, flags, workspace, title, status line,\n"
                 + "      question, whether a Claude is working, idle or done, and its pull requests with their state (open, merged,\n"
-                + "      closed, unknown); subtasks indented, snoozed ones counted"),
+                + "      closed, unknown); subtasks indented, snoozed ones counted. It opens with two lines: the machine's load\n"
+                + "      against the machine-busy thresholds, and the tasks that hold keeps back and how"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
             new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"
@@ -476,7 +477,7 @@ public static class ControlUsage
                 + "      threshold for the window, Deskbar's own starts, resumes and messages wait, and working background\n"
                 + "      sessions are asked once to finish their step and wait, then told to carry on one at a time once it\n"
                 + "      calms down (on by default). Your own clicks and comments are never held. status, or no word, gives\n"
-                + "      the settings, the averages now and what the last pause did to the CPU"),
+                + "      the settings, the averages now, what the last pause did to the CPU and the tasks it holds (holding)"),
             new("machine-busy-cpu", "[<percent>]",
                 "the CPU average that makes the machine busy; 80 until set, 30 to 100. It stays busy until the average\n"
                 + "      falls 20 points under it. Without a percent it says what is set"),

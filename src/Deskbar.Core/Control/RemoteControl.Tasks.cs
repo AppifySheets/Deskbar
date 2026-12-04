@@ -164,7 +164,10 @@ public sealed partial class RemoteControl
             ["costs", "--csv"] => Said(CostsCsv(Costed(service))),
             // The manager session's cheap look at the board (TaskOverview): one line per open task, where `list` is JSON
             // with every thread. `show` is the other half: one task as `list` prints it, thread text included.
-            ["overview"] => Said(TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping, service.StateOf)),
+            // It opens with the machine's load and the tasks the machine-busy hold keeps back (task 42c36ad7,
+            // MachineLoadReport): the manager may run only `task` verbs, so `machine-busy status` is out of its reach.
+            ["overview"] => Said(MachineLoadLines(service) + "\n"
+                + TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping, service.StateOf)),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
             ["add", .. var more] => TaskAdd(service, more, from),
             // A task Claude is still working on refuses a plain close (task 37cd7081, TaskBoard.Close), and the refusal
@@ -1053,4 +1056,11 @@ public sealed record TaskSessionCommands(
     /// copy of Deskbar that reads no load. An init property for the same reason as Transcript.
     /// </summary>
     public Func<Maybe<string>> MachineBusyNow { get; init; } = () => Maybe<string>.None;
+
+    /// <summary>
+    /// The load for `task overview`'s opening lines and `machine-busy status`'s holding list (task 42c36ad7,
+    /// ClaudeSessions.MachineLoadNow in the app): the averages, the spell, and the tasks asked to finish their step. None
+    /// in a copy of Deskbar that reads no load. An init property for the same reason as Transcript.
+    /// </summary>
+    public Func<Maybe<MachineLoadNow>> MachineLoadNow { get; init; } = () => Maybe<MachineLoadNow>.None;
 }

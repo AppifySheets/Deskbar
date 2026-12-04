@@ -694,7 +694,8 @@ with the split by model and by day, and `deskbar.cmd task costs --csv` prints on
 for a spreadsheet (without `--csv` the same rows come as JSON).
 
 The Manager button on the bar opens one background Claude session a day, on the Fable model, that looks after the
-whole board. It reads `deskbar.cmd task overview`, which prints one line per open task, and acts only through
+whole board. It reads `deskbar.cmd task overview`, which prints the machine's load and the tasks held for it, then one
+line per open task, and acts only through
 `deskbar.cmd task` commands: it can comment on a task, which wakes an idle session, and it can pass your words to a
 task that is waiting on you. When you tell it to, it closes tasks that are already done, but never a recurring one.
 It cannot delete or finish a task, or close one that is not done, and only what you say after "The user
@@ -984,8 +985,9 @@ build, test run or subagent, end your turn and wait. Their tasks read "Waiting f
 keep-warm keeps their caches warm meanwhile. Once the CPU falls under 60% and memory under 85%, they are told to carry
 on, one a minute, so they do not all load the machine again at once. Sessions you are typing in, and ones you woke
 during the spell, are left alone. Set the thresholds and the window beside the box, or with `machine-busy-cpu`,
-`machine-busy-memory` and `machine-busy-minutes`; `deskbar.cmd machine-busy status` shows the averages now and how
-far the CPU fell after the last pause.
+`machine-busy-memory` and `machine-busy-minutes`; `deskbar.cmd machine-busy status` shows the averages now, how
+far the CPU fell after the last pause, and which tasks the hold is keeping back and how. `task overview` opens with
+the same in two lines, so the Manager can tell you why a session waits.
 
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the

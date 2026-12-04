@@ -11,6 +11,8 @@ namespace Deskbar.Core.Control;
 //   * `machine-busy-cpu <percent>`, `machine-busy-memory <percent>`, `machine-busy-minutes <n>`: the thresholds and the
 //     window, the boxes beside it. Without a value each says what is set; a word that is no whole number is refused with
 //     the usage line, and one outside the range by the manager (WorkspaceManager.SetMachineBusy*).
+//   * `machine-busy status` also lists `holding`, every open task the hold keeps back and how (task 42c36ad7,
+//     MachineLoadReport); `task overview` opens with the same in two lines, for the manager, which may run only `task` verbs.
 public sealed partial class RemoteControl
 {
     ControlReply MachineBusySetting(string word) =>
@@ -40,6 +42,19 @@ public sealed partial class RemoteControl
             minutes = settings.Minutes,
             now = taskSessions?.MachineBusyNow().GetValueOrDefault("no load readings in this copy of Deskbar")
                 ?? "no load readings in this copy of Deskbar",
+            // Task 42c36ad7: every open task the hold keeps back, and how (MachineLoadReport.Held).
+            holding = (tasks is { } service ? HeldForMachine(service) : []).Select(held => new { task = held.TaskId.ToString()[..8], title = held.Title, how = held.How }).ToArray(),
         };
     }
+
+    // The load now, from the app (none in a copy that reads no load).
+    Maybe<MachineLoadNow> LoadNow() => taskSessions?.MachineLoadNow() ?? Maybe<MachineLoadNow>.None;
+
+    // The tasks the machine-busy hold keeps back, in the board's order.
+    IReadOnlyList<HeldForMachine> HeldForMachine(TaskService service) =>
+        MachineLoadReport.Held(service.Board.Pile(), LoadNow().Map(load => load.AskedToPause).GetValueOrDefault([]));
+
+    // `task overview`'s opening lines (task 42c36ad7): the load against the thresholds, then the tasks held for it.
+    string MachineLoadLines(TaskService service) =>
+        MachineLoadReport.OverviewLines(manager.State.BusySettings, LoadNow(), HeldForMachine(service), TimeZoneInfo.Local);
 }
