@@ -447,4 +447,92 @@ public sealed class CommentWakeTests
         Assert.Equal("aaaaaaaa-2", CommentWake.Chosen([ended, other], Everyone).Value.Id);
         Assert.True(CommentWake.Chosen([ended], Everyone).HasNoValue);
     }
+
+    // --- a session waiting on a question at its start (Deskbar-reports #32, WaitingAtStart) ---------------------------
+
+    // Listed with no pid, state "blocked": what the report's stuck sessions and ordinary finished ones both look like.
+    static ClaudeAgent NoProcess(string sessionId) => Listed(sessionId) with { HasProcess = false, State = Maybe.From("blocked") };
+
+    // The report's case: the task's only session never began (no transcript), so before this the user's comment found
+    // nothing to resume and nothing running, and started a new session (StartNew) into the same question.
+    [Fact]
+    public void A_comment_on_a_task_whose_session_waits_at_its_start_starts_nothing()
+    {
+        var task = Task(TaskStatus.InProgress, Session("aaaaaaaa-1", 0));
+
+        var plan = CommentWake.Plan(task, [NoProcess("aaaaaaaa-1")], _ => false, NeverLapsed, startsNew: true, unbegun: _ => true);
+
+        Assert.Equal(new WakePlan.WaitsAtStart("aaaaaaaa-1"), plan);
+    }
+
+    // Without the new seam the old road stands, which is the pile-on the report saw: pinned so the seam is what changes it.
+    [Fact]
+    public void Without_the_seam_the_same_comment_still_starts_a_new_session()
+    {
+        var task = Task(TaskStatus.InProgress, Session("aaaaaaaa-1", 0));
+
+        Assert.Equal(new WakePlan.StartNew(), CommentWake.Plan(task, [NoProcess("aaaaaaaa-1")], _ => false, NeverLapsed, startsNew: true));
+    }
+
+    // An older session with a transcript would be resumed in the same folder, where the same question waits: not resumed.
+    [Fact]
+    public void An_older_resumable_session_is_not_resumed_beside_one_waiting_at_its_start()
+    {
+        var older = Session("aaaaaaaa-1", 0, live: false);
+        var waiting = Session("bbbbbbbb-2", 10);
+        var task = Task(TaskStatus.InProgress, older, waiting);
+
+        var plan = CommentWake.Plan(task, [NoProcess("bbbbbbbb-2")], s => s.Id == older.Id, NeverLapsed, unbegun: s => s.Id == waiting.Id);
+
+        Assert.Equal(new WakePlan.WaitsAtStart("bbbbbbbb-2"), plan);
+    }
+
+    // Claude Code cleans old transcripts up: a row older than a week with no transcript is a finished session, not a stuck
+    // start, so a comment takes the usual road (here a fresh session, as the task has nothing to resume).
+    [Fact]
+    public void A_week_old_row_with_no_transcript_is_not_taken_for_a_stuck_start()
+    {
+        var task = Task(TaskStatus.InProgress, Session("aaaaaaaa-1", 0));
+        var old = NoProcess("aaaaaaaa-1") with { StartedAt = Maybe.From(At.AddDays(-8)) };
+
+        var plan = CommentWake.Plan(task, [old], _ => false, NeverLapsed, startsNew: true, unbegun: _ => true, now: At);
+
+        Assert.Equal(new WakePlan.StartNew(), plan);
+    }
+
+    // The same row started yesterday still waits.
+    [Fact]
+    public void A_recent_row_with_no_transcript_still_waits_at_its_start()
+    {
+        var task = Task(TaskStatus.InProgress, Session("aaaaaaaa-1", 0));
+        var recent = NoProcess("aaaaaaaa-1") with { StartedAt = Maybe.From(At.AddDays(-1)) };
+
+        var plan = CommentWake.Plan(task, [recent], _ => false, NeverLapsed, startsNew: true, unbegun: _ => true, now: At);
+
+        Assert.Equal(new WakePlan.WaitsAtStart("aaaaaaaa-1"), plan);
+    }
+
+    // A session of the task that runs takes the comment by the usual road: it can read it.
+    [Fact]
+    public void A_running_session_of_the_task_still_gets_the_comment()
+    {
+        var running = Session("aaaaaaaa-1", 0);
+        var task = Task(TaskStatus.InProgress, running, Session("bbbbbbbb-2", 10));
+
+        var plan = CommentWake.Plan(task, [Listed("aaaaaaaa-1"), NoProcess("bbbbbbbb-2")], s => s.Id == running.Id, NeverLapsed, unbegun: _ => true);
+
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), plan);
+    }
+
+    // An ordinary finished session listed with no pid has begun (its transcript is there): resumed by
+    // the usual road, a stop and a resume for a background row, exactly as before.
+    [Fact]
+    public void A_finished_session_listed_with_no_process_is_resumed_as_before()
+    {
+        var session = Session("aaaaaaaa-1", 0, live: false);
+
+        var plan = CommentWake.Plan(Task(TaskStatus.InProgress, session), [NoProcess("aaaaaaaa-1")], Everyone, NeverLapsed, unbegun: _ => false);
+
+        Assert.Equal(new WakePlan.StopThenResume(session, "aaaaaaaa"), plan);
+    }
 }

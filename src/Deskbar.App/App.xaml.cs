@@ -2496,7 +2496,11 @@ public partial class App : Application
         // workspace. Several workspaces, or no such window, fall back on the workspace of the latest task worked on in
         // the session's repo (RepoWorkspace.Latest, task f905b1a7), as `task new` does; only when that is none too is
         // the task left free.
-        var claudeHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        // Claude Code's config folder: CLAUDE_CONFIG_DIR when set (Claude Code moves its whole state there, transcripts
+        // included, which "no transcript" in WaitingAtStart, Deskbar-reports #32, depends on), else %USERPROFILE%.claude.
+        var claudeHome = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } configured
+            ? configured
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         claudeSessions = new ClaudeSessions(tasks!, manager, new Deskbar.Windows.Claude.ClaudeCli(),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             folder => (EditorFolder.Best(folder, manager.KnownWindows
@@ -2646,7 +2650,12 @@ public partial class App : Application
             startNew: task => claudeActions?.StartForComment(task) ?? Result.Failure("Deskbar is still starting up"),
             // A comment posted with "Stop Claude's turn and send now" ticked (task 060f6502) stops the turn this way: the
             // stopped turn is recorded and an attached window reopens, as after the Stop button.
-            stopForComment: claudeSessions.StopForComment);
+            stopForComment: claudeSessions.StopForComment)
+        {
+            // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
+            // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).
+            Unbegun = claudeSessions.Unbegun,
+        };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.
@@ -2697,6 +2706,9 @@ public partial class App : Application
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // A start in flight hides the task window's Start button until its session is found (task ef2b68c9).
                 Starting = claudeSessions.Starting,
+                // Deskbar-reports #32: Open on a session waiting on a question at its start attaches a window to it, where the
+                // question shows, rather than resuming it into the same question or calling it expired.
+                Unbegun = claudeSessions.Unbegun,
                 // An interactive session's console or terminal window, from its process up (task 0045ddbf,
                 // SessionWindow.Of). Deskbar's own pid stops the walk: it may have started the console. The row's start
                 // moment rules out a pid Windows reused after the list was read.

@@ -717,4 +717,17 @@ public class SessionKeeperTests
 
         Assert.Empty(Plan([Task(TaskStatus.InProgress, 5, ended)]));
     }
+
+    // Deskbar-reports #32 (WaitingAtStart): a task whose newest session waits on a question at its start is listed (no
+    // pid, state "blocked"), and a task with any session listed gets no resume, so the keeper never puts a second waiting
+    // session on it, even beside an older session that was cut off. Pinned here because the report's fix relies on it.
+    [Fact]
+    public void A_task_whose_session_waits_at_its_start_gets_no_resume()
+    {
+        var older = Session("older", minutesAgo: 90);
+        var waiting = Session("waiting", minutesAgo: 1);
+        var row = new ClaudeAgent("waiting", "waiting", @"E:\repos\X", true, false, "") { HasProcess = false, State = Maybe.From("blocked") };
+
+        Assert.Empty(Plan([Task(TaskStatus.InProgress, 5, older, waiting)], live: [row], transcriptExists: s => s.Id == "older"));
+    }
 }
