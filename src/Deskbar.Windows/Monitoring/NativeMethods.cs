@@ -139,6 +139,18 @@ public static class NativeMethods
     public const nint ICON_SMALL = 0, ICON_BIG = 1, ICON_SMALL2 = 2;
     public const int GCLP_HICON = -14, GCLP_HICONSM = -34;
 
+    // Windows' stock "application" icon (IDI_APPLICATION): the generic window picture, a grey frame around a blue
+    // rectangle, that Windows draws for a program with no icon. Report 33 (Deskbar-reports #33): a remote desktop
+    // shadow window's button showed it instead of mstsc's own icon, because its window class is registered with this
+    // stock icon and IconCache took the class icon ahead of the exe's. LoadIcon(NULL, IDI_APPLICATION) is a SHARED
+    // system icon, so its handle is one value in every process of the session. Measured on Petre's machine: 0x1002B
+    // here and as the class icon of windows in DPI-unaware, system-aware and per-monitor-aware processes alike, which
+    // is what lets IconCache tell it apart by handle alone, with no pixels compared.
+    public const nint IDI_APPLICATION = 32512;
+
+    [DllImport("user32.dll", EntryPoint = "LoadIconW", CharSet = CharSet.Unicode)]
+    public static extern nint LoadIcon(nint instance, nint iconName);
+
     // Petre: "i want it to be on top of the taskbar, if i activate the taskbar, it hides the
     // floating window."
     //

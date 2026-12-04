@@ -49,6 +49,11 @@ public static class IconCache
     // shell answer and not the provisional class or exe icon a window keeps after the probe deadline. Only these are
     // something an App bookmark chip should copy (OwnIconOf). Same keys as byWindow, so it grows exactly as that does.
     static readonly HashSet<(nint Hwnd, string Path)> ownKeys = [];
+    // Which source drew each window's icon ("own", "hosted-app", "class", "exe" or "stock"), for the debug dump
+    // (SourceOf). Report 33 came with a dump that named the window but could not say where its picture came from, so
+    // the cause had to be argued from the screenshot's description. Same keys as byWindow, plus the windows still being
+    // asked, whose provisional source can change from one probe to the next.
+    static readonly Dictionary<(nint Hwnd, string Path), string> sources = [];
 
     // The shell, for a store app's icon (AskHostedApp). A seam for the tests, like the bar's pins.
     internal static ITaskbarPins Shell { get; set; } = new ShellTaskbarPins();
@@ -124,6 +129,17 @@ public static class IconCache
 
     // Whether this window is still being asked for an icon of its own. For the tests.
     internal static bool IsPending(WindowHandle window, string? processPath) => probing.ContainsKey((window.Value, processPath ?? ""));
+
+    // Where this window's icon on the bar came from, in words, for the debug dump: "own", "hosted-app", "class", "exe" or
+    // "stock" (Windows' generic picture, when nothing else had one), "claude" for a Claude session's window, and whether
+    // the window is still being asked for an icon of its own. Cache only: no Win32 call.
+    internal static string SourceOf(WindowHandle window, string? processPath, string? title)
+    {
+        if (ClaudeIconFor(processPath, title) is not null) return "claude";
+        var key = (window.Value, processPath ?? "");
+        var source = sources.GetValueOrDefault(key) ?? "not drawn yet";
+        return probing.ContainsKey(key) ? $"{source}, still asking the window for its own" : source;
+    }
 
     // For live windows. Prefer this everywhere a WindowHandle is in hand.
     //
@@ -256,6 +272,7 @@ public static class IconCache
         {
             var hosted = ToImageSource(pixels);
             byWindow[key] = hosted;
+            sources[key] = "hosted-app";
             probing.Remove(key);
             Trace(window, processPath, hosted, "hosted-app");
             return hosted;
@@ -270,11 +287,12 @@ public static class IconCache
         if (mayProbe && now - state.LastProbe >= ProbeInterval)
         {
             state = (state.FirstSeen, now);
-            var own = FromSources(window.Value, OwnIconSources);
+            var own = FromOwn(window.Value);
             if (own is not null)
             {
                 byWindow[key] = own;
                 ownKeys.Add(key);
+                sources[key] = "own";
                 probing.Remove(key);
                 Trace(window, processPath, own, "own");
                 return own;
@@ -318,17 +336,49 @@ public static class IconCache
         // publish an icon, and after it the answer really is "this window has no icon of its
         // own" -- so whatever the exe gave us (possibly null) becomes final.
         probing[key] = state;
-        // Class icon before exe icon: both are process-wide, but the class one is what the
-        // taskbar itself would draw, and it costs no message send.
-        var provisional = FromSources(window.Value, ClassIconSources) ?? FromExe(processPath);
+        var (provisional, source) = Provisional(window.Value, processPath);
+        sources[key] = source;
         if (now - state.FirstSeen >= ProbeDeadline)
         {
             byWindow[key] = provisional; // give up on the window, and stop paying for it
             probing.Remove(key);
-            Trace(window, processPath, provisional, "provisional-final");
+            Trace(window, processPath, provisional, $"provisional-final ({source})");
         }
         return provisional;
     }
+
+    // The picture a window without an icon of its own is drawn with, and which source gave it.
+    //
+    // Class icon before exe icon: both are process-wide, but the class one is what the taskbar itself would draw, and it
+    // costs no message send. EXCEPT when the class icon is Windows' stock application icon (report 33). A class
+    // registered with LoadIcon(NULL, IDI_APPLICATION) says nothing about its program: it is the generic window picture a
+    // program gets when it names no icon of its own, and it beat the exe's real icon. Seen on a remote desktop shadow
+    // window (mstsc's SrApiViewerAxContainerClass, "Controlling ... on localhost"): a grey frame around a blue rectangle
+    // where mstsc's monitor was expected. Measured here too: Windows' own CoreWindow and MSCTFIME UI classes are
+    // registered with exactly this icon. So such a class is passed over, and the stock picture is drawn only when the
+    // exe has nothing either (an elevated process's window, whose path cannot be read), which is what the bar drew for
+    // such a window before.
+    static (ImageSource? Icon, string Source) Provisional(nint hwnd, string? processPath) =>
+        FromClass(hwnd) is { } fromClass ? (fromClass, "class")
+        : FromExe(processPath) is { } fromExe ? (fromExe, "exe")
+        : (StockIcon(), "stock");
+
+    // The window class's icon, or null when the class has none or has only the stock one. The class's small icon is
+    // passed over with it: Windows makes a class's small icon from its big one when the class names no small icon
+    // (measured: a class registered with only the stock big icon reports a small icon at a handle of its own), so its
+    // handle cannot be told apart from a real small icon, while the big one can.
+    static ImageSource? FromClass(nint hwnd) =>
+        IsStockIcon(NativeMethods.GetClassLongPtr(hwnd, NativeMethods.GCLP_HICON))
+            ? null
+            : FromSources(hwnd, ClassIconSources);
+
+    // Windows' stock application icon (see NativeMethods.IDI_APPLICATION for why one handle names it in every process).
+    // Loaded once: a shared system icon is never destroyed, so the handle stays good for the life of the session.
+    static readonly nint stockIcon = NativeMethods.LoadIcon(nint.Zero, NativeMethods.IDI_APPLICATION);
+
+    static bool IsStockIcon(nint hicon) => hicon != nint.Zero && hicon == stockIcon;
+
+    static ImageSource? StockIcon() => stockIcon == nint.Zero ? null : Convert(stockIcon);
 
     // Which source answered, at what size, and with what fingerprint. Trace only, and written once per
     // window when its icon is settled.
@@ -422,12 +472,23 @@ public static class IconCache
     // THIS WINDOW's own icon, asked of the owning process. The only source specific to the
     // window rather than to its whole process, and therefore the only FINAL answer.
     // Lazily evaluated, so a window that answers ICON_BIG never pays for the other two.
-    static readonly IReadOnlyList<Func<nint, nint>> OwnIconSources =
-    [
-        hwnd => Ask(hwnd, NativeMethods.ICON_BIG),     // usually 32px: scales DOWN to the bar's 20px, which is the sharp direction
-        hwnd => Ask(hwnd, NativeMethods.ICON_SMALL2),  // the one Windows synthesises for the window when the app set none
-        hwnd => Ask(hwnd, NativeMethods.ICON_SMALL),
-    ];
+    //
+    // ICON_BIG is asked first on its own, because when it is Windows' stock application icon (report 33), ICON_SMALL2
+    // is no answer either: Windows makes it from the big icon. Measured on a window whose big icon was set to the stock
+    // one: ICON_BIG 0x1002B, ICON_SMALL 0, ICON_SMALL2 0x158318E9, a small copy of the stock picture at a handle of
+    // its own, which the handle check cannot catch. ICON_SMALL is still asked: it is only ever what the app set itself.
+    static ImageSource? FromOwn(nint hwnd)
+    {
+        var big = Ask(hwnd, NativeMethods.ICON_BIG); // usually 32px: scales DOWN to the bar's 20px, which is the sharp direction
+        return IsStockIcon(big)
+            ? FromSources(hwnd, [h => Ask(h, NativeMethods.ICON_SMALL)])
+            : FromSources(hwnd,
+            [
+                _ => big,
+                h => Ask(h, NativeMethods.ICON_SMALL2), // the one Windows synthesises for the window when the app set none
+                h => Ask(h, NativeMethods.ICON_SMALL),
+            ]);
+    }
 
     // Registered on the window CLASS, so it is shared by every window of that class in the
     // process -- and that is exactly why it cannot be a final answer.
@@ -450,7 +511,11 @@ public static class IconCache
     static ImageSource? FromSources(nint hwnd, IReadOnlyList<Func<nint, nint>> sources) =>
         sources
             .Select(ask => ask(hwnd))
-            .Where(icon => icon != nint.Zero)
+            // The stock application icon is no answer from any source (report 33, see Provisional): a window that set it
+            // as its own icon, or a class whose small icon is it, has named no icon of its own. Passed over, the window
+            // is asked again until the probe deadline, like a window that answers nothing, and meanwhile is drawn with
+            // its exe's icon.
+            .Where(icon => icon != nint.Zero && !IsStockIcon(icon))
             .Select(Convert)
             .FirstOrDefault(source => source is not null);
 
