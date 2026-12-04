@@ -76,9 +76,14 @@ public static class AnswerOptions
     // buttons is the limit (MaxCount) and a list cut short would offer answers the question does not. A letter met twice
     // counts once, so a recap line "A: ..." under the choices does not break the run. Anything else gives no buttons, and
     // the session's own --options always win over this (RemoteControl's Ask uses it only when the session gave none).
+    // Two things that look like choices are not (review of the PR): a drive path, since "C:\repos" under "A:" and "B:"
+    // read as a third button and "E:\..." broke the run, so a colon followed by a slash or backslash does not count; and
+    // the lines of a ``` code block, since a YAML sample "A: 1" is no choice either.
     static readonly System.Text.RegularExpressions.Regex LetterLine = new(
-        @"^\s*(?:[-*]\s+)?(?:\*\*)?(?<letter>[A-Z])(?:\*\*)?(?:\s*\([^()\n]{1,40}\))?\s*(?:\*\*)?:",
+        @"^\s*(?:[-*]\s+)?(?:\*\*)?(?<letter>[A-Z])(?:\*\*)?(?:\s*\([^()\n]{1,40}\))?\s*(?:\*\*)?:(?![\\/])",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    static bool IsFence(string line) => line.TrimStart().StartsWith("```", StringComparison.Ordinal);
 
     /// <summary>
     /// The letters of a question that lists its choices as lines "A: ...", "B (my pick): ...", as one-letter options, or
@@ -86,7 +91,10 @@ public static class AnswerOptions
     /// </summary>
     public static IReadOnlyList<string> Lettered(string question)
     {
-        var letters = (question ?? "").Replace("\r\n", "\n").Split('\n')
+        var lines = (question ?? "").Replace("\r\n", "\n").Split('\n');
+        // A line is inside a code block when an odd number of fence lines come before it; fence lines are skipped too.
+        var letters = lines
+            .Where((line, i) => !IsFence(line) && lines.Take(i).Count(IsFence) % 2 == 0)
             .Select(line => LetterLine.Match(line))
             .Where(m => m.Success)
             .Select(m => m.Groups["letter"].Value)
