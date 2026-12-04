@@ -196,8 +196,11 @@ sealed class CommentWaker : IDisposable
         // Each comment is written to the queue's file as it joins the queue (PendingComments, QUEUED AGAIN AFTER A RESTART
         // below), so a restart before its turn does not lose it.
         var comments = tasks.Commented.Select(commented => CommentDelivery(commented.TaskId, commented.Comment, commented.StopsTurn));
-        var reevaluations = tasks.Reevaluations.Select(taskId => new Delivery(taskId, "a reevaluate request", SessionBriefing.Reevaluate)
+        var reevaluations = tasks.ReevaluationRequests.Select(request => new Delivery(request.TaskId, "a reevaluate request", SessionBriefing.Reevaluate)
         {
+            // The user's press on a working task stops its turn first (task 060f6502, STOP AND SEND), so the session reads
+            // the request and the comments it had not read yet at once, not at the turn's end.
+            StopsTurn = request.StopsTurn,
             // A press of Reevaluate is the user's click, so it is his act like his comment.
             ByUser = true,
             Reason = WakeReason.Reevaluate,
@@ -815,8 +818,8 @@ sealed class CommentWaker : IDisposable
                 // has them delivered (Retry), so the line says that.
                 var resumed = await Resumed(taskId, session, words, delivery, typed.HasValue);
                 tasks.Note(taskId, resumed.IsSuccess
-                    ? unread.HasValue ? StoppedWithUnreadLine : StoppedLine
-                    : $"Claude's turn was stopped, but the session could not be resumed with your comment ({resumed.Error}). "
+                    ? StoppedLine(ForWhat(delivery), unread.HasValue)
+                    : $"Claude's turn was stopped, but the session could not be resumed with {ForWhat(delivery)} ({resumed.Error}). "
                       + "It waits for the session: double-click the task to resume it.");
                 break;
             }
@@ -934,9 +937,13 @@ sealed class CommentWaker : IDisposable
 
     internal const string NotStoppableLine = "This session runs in a VS Code or terminal window, which Deskbar cannot stop, so your comment reaches it at its next step. Press Esc in that window to stop it now.";
 
-    // The thread's lines for a stop and send (WithUnread).
-    internal const string StoppedLine = "Stopped Claude's turn for your comment. The session reads it now.";
-    internal const string StoppedWithUnreadLine = "Stopped Claude's turn for your comment. The session reads it now, with the earlier messages it had not read yet.";
+    // The thread's line for a stop and send that went: what it was for (ForWhat), and whether earlier messages went with it.
+    internal static string StoppedLine(string forWhat, bool unread) =>
+        $"Stopped Claude's turn for {forWhat}. The session reads it now" + (unread ? ", with the earlier messages it had not read yet." : ".");
+
+    // How the thread names what stopped the turn: the user's comment, or his press of Reevaluate (task 060f6502).
+    static string ForWhat(Delivery delivery) =>
+        delivery.Reason == WakeReason.Reevaluate ? "your Reevaluate" : "your comment";
 
     // The thread's line when a comment starts a new session (WakePlan.StartNew, task b3da6664), in place of the old "No
     // session of this task can be resumed, so the comment was not sent to Claude".

@@ -539,7 +539,8 @@ public sealed partial class TasksBoard : IDisposable
             MarkDeployed = id => Report(tasks.MarkDeployed(id, TaskService.MarkedByHand), id),
             // "Reevaluate" (task 3dd07539): the task's session looks at the task again; a refusal shows on the task's line.
             // Inside the usage reserve it asks first (task 7b445bda); No does nothing and says so on the line.
-            Reevaluate = id => Report(this.goPastReserve(id, OwnWork.Reevaluate) ? tasks.Reevaluate(id) : Result.Failure(NotPastReserve), id),
+            // A press on a working task stops its turn first (task 060f6502, TaskService.Reevaluate's stopsTurn).
+            Reevaluate = id => Report(this.goPastReserve(id, OwnWork.Reevaluate) ? tasks.Reevaluate(id, stopsTurn: true) : Result.Failure(NotPastReserve), id),
             // The Stop button (task e58a63c4): ClaudeTaskActions.StopTurn; a refusal (nothing working any more, only a
             // terminal session) shows on the task's line, how the stop went lands in its thread.
             StopClaude = stopClaude is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)

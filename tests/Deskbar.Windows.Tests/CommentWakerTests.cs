@@ -966,7 +966,7 @@ public sealed class CommentWakerTests : IDisposable
         Assert.EndsWith(SessionBriefing.StoppedForComment, message);
         Assert.True(SessionBriefing.DeliveredByDeskbar(message));
         Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
-        Assert.Equal(CommentWaker.StoppedWithUnreadLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+        Assert.Equal(CommentWaker.StoppedLine("your comment", unread: true), Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
     }
 
     // With nothing unread, the thread says only that the turn was stopped.
@@ -981,7 +981,40 @@ public sealed class CommentWakerTests : IDisposable
 
         Assert.Single(stopped);
         Assert.Contains("stop, wrong branch", Assert.Single(resumed).Message);
-        Assert.Equal(CommentWaker.StoppedLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+        Assert.Equal(CommentWaker.StoppedLine("your comment", unread: false), Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // Reevaluate pressed by the user on a working task (task 060f6502, the user's "a"): the turn stops, and the session is
+    // resumed with the comments it had not read, then the request. The pipe's `task reevaluate` (the manager's) does not stop.
+    [Fact]
+    public void The_users_reevaluate_on_a_working_task_stops_the_turn_and_carries_the_unread_comments()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "you should only rebase if the pull request is still open");
+        tasks.Reevaluate(id, stopsTurn: true);
+
+        Assert.Single(stopped);
+        var message = Assert.Single(resumed).Message;
+        Assert.True(message.IndexOf("only rebase if", StringComparison.Ordinal) < message.IndexOf("asked you to reevaluate", StringComparison.Ordinal));
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.Markdown == CommentWaker.StoppedLine("your Reevaluate", unread: true));
+    }
+
+    // The pipe's `task reevaluate`, which the manager runs, never stops a turn: it waits for the turn's end, as before.
+    [Fact]
+    public void A_reevaluate_from_the_pipe_does_not_stop_a_working_turn()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Reevaluate(id);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("asked you to reevaluate", InboxText("aaaaaaaa-1"));
     }
 
     // An idle session's live waiter hands the comment over within a second, so the tick stops nothing: the inbox, as ever.

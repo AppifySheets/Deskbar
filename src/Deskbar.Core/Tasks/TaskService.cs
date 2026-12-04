@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Reactive;
+using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
 
@@ -619,19 +620,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // a visible effect even before the session answers. Refused for a task no session has worked on (nobody to ask) and
     // for a closed one (history; Reopen comes first). Every caller, the button at the top of an open task, the bar's menu and
     // `task reevaluate <id>`, comes through here.
-    public Result Reevaluate(Guid id) =>
+    //
+    // `stopsTurn` (task 060f6502; the user picked "a": Reevaluate should "do that", stop what Claude is doing): the user's
+    // own press, on the task's page or the bar's menu, stops a background session in a turn and resumes it with the
+    // request and every comment it had not read yet, as a comment posted with "Stop Claude's turn and send now" does
+    // (CommentWaker's STOP AND SEND). The pipe's `task reevaluate`, which the manager runs, and Start anyway leave it off:
+    // neither is the user looking at the task and overriding its turn.
+    public Result Reevaluate(Guid id, bool stopsTurn = false) =>
         Board.Tasks.TryFirst(t => t.Id == id).ToResult("no such task")
             .Ensure(t => t.IsClaudes, "no Claude session has worked on this task, so there is no one to reevaluate it")
             .Ensure(t => t.Status != TaskStatus.Closed, "the task is closed; reopen it first")
-            .Bind(t => Note(t.Id, ReevaluateNote).Tap(() => reevaluations.OnNext(t.Id)));
+            .Bind(t => Note(t.Id, ReevaluateNote).Tap(() => reevaluationRequests.OnNext((t.Id, stopsTurn))));
 
     /// <summary>The thread's line for a press of Reevaluate (Reevaluate).</summary>
     public const string ReevaluateNote = "Asked Claude to reevaluate the task.";
 
-    readonly Subject<Guid> reevaluations = new();
+    readonly Subject<(Guid TaskId, bool StopsTurn)> reevaluationRequests = new();
 
     /// <summary>The tasks whose session is to reevaluate them (Reevaluate), each after its thread line is saved.</summary>
-    public IObservable<Guid> Reevaluations => reevaluations;
+    public IObservable<Guid> Reevaluations => reevaluationRequests.Select(request => request.TaskId);
+
+    /// <summary>The same requests, each with whether the user's press asked for the running turn to be stopped for it
+    /// (Reevaluate's stopsTurn, task 060f6502). The app's CommentWaker delivers these.</summary>
+    public IObservable<(Guid TaskId, bool StopsTurn)> ReevaluationRequests => reevaluationRequests;
 
     /// <summary>
     /// Petre sent a session a message. These two run on every prompt and every session end, nearly always with

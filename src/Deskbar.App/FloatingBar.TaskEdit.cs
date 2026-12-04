@@ -179,7 +179,8 @@ public partial class FloatingBar
         if (line.Claudes)
             menu.Items.Add(TaskMenuItem(TasksWindow.ReevaluateText, () =>
             {
-                if (GoPastReserve?.Invoke(id, OwnWork.Reevaluate) ?? true) Report(taskService.Reevaluate(id));
+                // The user's press: a working task's turn stops first (task 060f6502, TaskService.Reevaluate's stopsTurn).
+                if (GoPastReserve?.Invoke(id, OwnWork.Reevaluate) ?? true) Report(taskService.Reevaluate(id, stopsTurn: true));
             }).WithIcon(TaskMenuIcons.Reevaluate));
         // OPEN PARENT (task 54b39c4c; Petre: "subtask should show its parent and have a way to open the parent easily"):
         // a subtask's line on the bar shows only "↳", so this item reaches the parent, shown in the tasks panel with its
