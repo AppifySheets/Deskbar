@@ -257,9 +257,9 @@ public sealed class SessionBriefingTests
         // Task 97354d8c tightened the wording for the `report` line's room; every rule below is still asserted.
         // Task cf33474c replaced "keep it on top of its base": rebase only what GitHub cannot rebase and merge itself, and
         // check the state right before the rebase and the push.
-        Assert.Contains("While your pull request is open, unless your prompt line says Deskbar watches it, watch it until it is merged or closed, and rebase it only when GitHub cannot rebase and merge it itself", text);
+        Assert.Contains("While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it", text);
         Assert.Contains("merely behind is GitHub's to rebase", text);
-        Assert.Contains("Check it is still open and blocked right before the rebase and the push", text);
+        Assert.Contains("Check it is still open and blocked just before the rebase and the push", text);
         Assert.DoesNotContain("keep it on top of its base", text);
         // Task 59d0aac1: a repository whose CLAUDE.md runs no CI or rebases only before the merge wins over this rule.
         Assert.Contains("The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).", text);
