@@ -2505,7 +2505,7 @@ public sealed partial class ClaudeSessions : IDisposable
                     // unhandled exception on the dispatcher.
                     try
                     {
-                        NoteUsage(UsageMeter.Parse(text, scheduler.Now), text, reason.Value);
+                        NoteUsage(UsageMeter.Parse(text, scheduler.Now), text, reason.Value, output.IsFailure);
                     }
                     catch (Exception ex)
                     {
@@ -2524,11 +2524,13 @@ public sealed partial class ClaudeSessions : IDisposable
     // A reading landed (or did not): kept in state.json, and one trace line either way. The event line itself is traced
     // whenever a window does not allow requests, or the output had an event but no window could be read from it: that is
     // the refused shape the design's step 1 has to measure (UsageMeter's header), so it goes on record whole.
-    void NoteUsage(Maybe<UsageReading> reading, string output, string reason)
+    // `failed`: the CLI call itself failed (ClaudeCli.Run's Failure: Claude Code not found, a timeout, a non-zero exit),
+    // which UsageAttempt tells apart from an answer that only lacked the event (review of Deskbar-reports #31's fix).
+    void NoteUsage(Maybe<UsageReading> reading, string output, string reason, bool failed)
     {
         var now = scheduler.Now;
         // Kept first, so the bar, `usage` and the dump can say what came of it even should a step below throw.
-        LastUsageAttempt = UsageAttempt.Of(now, reason, output, reading.HasValue);
+        LastUsageAttempt = UsageAttempt.Of(now, reason, output, reading.HasValue, failed);
         reading.Match(
             read =>
             {

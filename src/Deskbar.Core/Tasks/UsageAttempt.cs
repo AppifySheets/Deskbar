@@ -36,7 +36,10 @@ public enum UsageAttemptOutcome
     NoEvent,
     /// <summary>The output had a rate_limit_event, but no window could be read from it.</summary>
     NoWindow,
-    /// <summary>The probe did not run to an output (it could not start, timed out, or reading it threw).</summary>
+    /// <summary>
+    /// The probe did not run to an answer: ClaudeCli.Run failed (Claude Code not found, could not start, timed out, exited
+    /// non-zero) with no reading in what it printed, or reading the output threw. The error is the tail.
+    /// </summary>
     Failed,
 }
 
@@ -52,15 +55,17 @@ public sealed record UsageAttempt(DateTimeOffset At, string Reason, UsageAttempt
 
     /// <summary>
     /// The attempt the probe's output describes. <paramref name="output"/> is what the CLI printed, or the failure's text
-    /// (which carries stdout after its own words), exactly what ClaudeSessions hands UsageMeter.Parse.
+    /// (which carries stdout after its own words), exactly what ClaudeSessions hands UsageMeter.Parse; <paramref name="failed"/>
+    /// says the CLI call failed (ClaudeCli.Run's Failure). A failure that still printed a readable event counts as a read.
     /// </summary>
-    public static UsageAttempt Of(DateTimeOffset at, string reason, string output, bool read)
+    public static UsageAttempt Of(DateTimeOffset at, string reason, string output, bool read, bool failed = false)
     {
         var lines = UsageMeter.JsonLines(output).ToArray();
         var init = lines.Select(line => line.Json)
             .Where(json => UsageMeter.Text(json, "type") == "system" && UsageMeter.Text(json, "subtype") == "init")
             .TryFirst();
         var outcome = read ? UsageAttemptOutcome.Read
+            : failed ? UsageAttemptOutcome.Failed
             : UsageMeter.EventLine(output).HasValue ? UsageAttemptOutcome.NoWindow
             : UsageAttemptOutcome.NoEvent;
         return new UsageAttempt(at, reason, outcome,
@@ -105,8 +110,16 @@ public static class UsageAttempts
     // The tooltip: what happened, in words a user reads, and where the details are.
     static string Tip(UsageAttempt attempt, TimeZoneInfo zone) =>
         $"Claude's usage limits could not be read on this computer.\nDeskbar asked Claude Code at {Clock(attempt.At, zone)}: "
-        + $"{Said(attempt.Outcome)}{VersionWords(attempt)}\nIt asks again while Claude sessions run. "
+        + $"{Said(attempt.Outcome)}{VersionWords(attempt)}{ErrorWords(attempt)}\nIt asks again while Claude sessions run. "
         + "Run deskbar usage, or send a report (Report a problem…), for what Claude Code printed.";
+
+    // A failed attempt's error, its first ErrorInTip characters, in the tooltip: the error usually leads (ClaudeCli's
+    // failure text puts its own words before what was printed), and it is the likeliest answer to "why no limits".
+    static string ErrorWords(UsageAttempt attempt) =>
+        attempt.Outcome != UsageAttemptOutcome.Failed || attempt.Tail.Length == 0 ? ""
+        : $"\n{(attempt.Tail.Length <= ErrorInTip ? attempt.Tail : attempt.Tail[..ErrorInTip] + "...")}";
+
+    const int ErrorInTip = 200;
 
     /// <summary>What an outcome means, in words: the tooltip's and the dump's.</summary>
     public static string Said(UsageAttemptOutcome outcome) => outcome switch
