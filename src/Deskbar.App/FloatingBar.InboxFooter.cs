@@ -48,7 +48,8 @@ public partial class FloatingBar
     // usage limits"). One faint line at the top of the footer, above its buttons: the five-hour window on the left
     // ("5h 44% · 4h33m") and the week on the right ("week 7%"), the words UsageMeter.Line makes from the reading
     // state.json keeps, its tooltip saying both in full and when they were read. It shows only in the Inbox look, as the
-    // footer does, and only once a reading exists. The App hands in UsageLine and calls RepaintUsage when its words may
+    // footer does, and only once a reading exists, or once an attempt to read got none: then it is a faint "5h ?" whose
+    // tooltip says why (UsageAttempts.MissingLine, Deskbar-reports #31). The App hands in UsageLine and calls RepaintUsage when its words may
     // have changed (a new reading, or a window's reset passing). Step 3 of the design adds "pace 3 of 5" to it.
     //
     // The five-hour figure ("5h 72%") is its own Run so it alone can be coloured: bold true yellow from 70% and bold red

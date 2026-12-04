@@ -1227,6 +1227,7 @@ public sealed partial class RemoteControl
         var reading = manager.State.Usage;
         var estimate = usageEstimate?.Invoke();
         var paced = usagePace?.Invoke();
+        var attempt = usageAttempt?.Invoke();
         static double? Round(double? value) => value is { } v ? Math.Round(v, 1) : null;
         object? Window(Tasks.UsageWindow? window) => window is null ? null : new
         {
@@ -1239,6 +1240,17 @@ public sealed partial class RemoteControl
         return Success(new
         {
             usage = Tasks.UsageMeter.Summary(reading, now, TimeZoneInfo.Local),
+            // What the meter's last attempt came to (Deskbar-reports #31, UsageAttempt): with no reading, this says why.
+            lastAttempt = attempt is null ? null : new
+            {
+                at = attempt.At.ToLocalTime(),
+                reason = attempt.Reason,
+                outcome = attempt.Outcome.ToString(),
+                said = Tasks.UsageAttempts.Said(attempt.Outcome),
+                claudeCodeVersion = attempt.Version,
+                apiKeySource = attempt.KeySource,
+                printed = attempt.Tail,
+            },
             fiveHour = Window(reading?.FiveHour),
             week = Window(reading?.SevenDay),
             reckoning = estimate is null ? null : Tasks.UsageReckoning.Summary(estimate, now),

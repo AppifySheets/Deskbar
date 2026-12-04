@@ -399,7 +399,7 @@ public static class UsageMeter
 
     // Every line of the output that holds a JSON object from its first brace on, parsed. The documents are cloned out
     // so nothing has to be disposed by the caller.
-    static IEnumerable<(string Text, JsonElement Json)> JsonLines(string output) =>
+    internal static IEnumerable<(string Text, JsonElement Json)> JsonLines(string output) =>
         output.Split('\n')
             .Select(line => line.Trim())
             .Select(line => line.IndexOf('{') >= 0 ? line[line.IndexOf('{')..] : "")
