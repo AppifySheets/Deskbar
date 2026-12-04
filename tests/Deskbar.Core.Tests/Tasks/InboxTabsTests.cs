@@ -301,6 +301,26 @@ public class InboxTabsTests
         Assert.Equal(("Someday", "neither"), InboxTabs.CaptionOf(InboxSection.Someday));
     }
 
+    // Task 72358c2f: a task assigned to Claude that no session has taken up (a session's `later`, a subtask started with
+    // --no-start) is not a note. It wears its own mark and sits last in the Claude tab, under "Not started"; the notes he
+    // writes himself stay in Notes.
+    [Fact]
+    public void Claudes_task_with_no_session_is_not_started_not_a_note()
+    {
+        var mine = Note("Call the bank");
+        var claudes = Note("Rename the guard");
+        Change(b => b.Assign(claudes, Assignee.Claude, clock));
+
+        var view = Inbox(_ => false);
+
+        Assert.Equal(InboxMark.NotStarted, view.Lines.Single(l => l.Id == claudes).Mark);
+        Assert.Equal((InboxSection.NotStarted, claudes), Sections(view, InboxTab.Claude).Last());
+        Assert.DoesNotContain(view.In(InboxTab.Notes), l => l.Id == claudes);
+        Assert.Equal(InboxMark.Note, view.Lines.Single(l => l.Id == mine).Mark);
+        Assert.Contains(view.In(InboxTab.Notes), l => l.Id == mine);
+        Assert.Equal(("Not started", "Claude's, no session yet"), InboxTabs.CaptionOf(InboxSection.NotStarted));
+    }
+
     // A subtask drawn under its parent goes where the parent goes, even when its own state would put it elsewhere; its
     // mark still says its own state.
     [Fact]

@@ -457,6 +457,8 @@ public partial class TasksWindow
         : row.Status == TaskStatus.Done && (row.WorkingCount > 0 || row.TakingMessage) ? InboxMark.Working
         // Its session cannot check the deploy (task 485ba96b): the dashed ring, as the task's Inbox line has.
         : row.Status == TaskStatus.Done ? row.Delivery.Shipping ? row.Delivery.Unchecked ? InboxMark.DeployUnchecked : InboxMark.FinishedNotRunning : InboxMark.Finished
+        // Claude's with no session yet is not a note (task 72358c2f, InboxTabs.NotStarted): a note is one of Petre's own.
+        : !row.Claudes && row.Assignee.IsClaude ? InboxMark.NotStarted
         : !row.Claudes ? InboxMark.Note
         : row.LiveCount > 0 && row.WorkingCount > 0 ? InboxMark.Working
         // An open pull request and nothing asked: waits for someone else's merge, as InboxTabs.MarkOf has it.
@@ -484,6 +486,8 @@ public partial class TasksWindow
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Waits for your yes or no",
         InboxMark.WaitsForDeploy => DeployWait.Words(row.DeployBuilt is { } built ? Maybe.From(built) : Maybe<bool>.None),
+        // Claude's, and no session has taken it up (task 72358c2f): nothing starts it by itself, so the words say how.
+        InboxMark.NotStarted => "Claude's. Not started yet",
         _ => "A note. No Claude on it yet",
     };
 
