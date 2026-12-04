@@ -738,6 +738,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// children are also closed"): the parent stands for the whole piece of work, so it cannot be ticked off while part
     /// of that work is still open. The refusal names what is left (<see cref="TaskViews.CloseSubtasksFirst(IReadOnlyList{string})"/>), and
     /// every way to close (the bar's tick and menu, the window's, `task close`) comes through here, so none can skip it.
+    /// A Done subtask does not hold the close: it closes with the parent (task a718f630, <see cref="CloseHeldBy"/>).
     /// </summary>
     //
     // CLAUDE STILL AT IT (task 37cd7081, 2026-11-25, Petre: "let's prohibit closing tasks that aren't yet done", then,
@@ -770,8 +771,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         // Only an OPEN task is checked for open subtasks, so closing a closed task still says it is closed.
         // The refusal names the open subtasks (task 452487b4): Petre met it on a parent whose subtask was out of sight
         // and read it as "it doesn't have a subtask", so the words say which task is in the way.
-        Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } && OpenSubtaskTitles(id) is { Count: > 0 } open
-            ? Result.Failure<TaskBoard>(TaskViews.CloseSubtasksFirst(open))
+        // Only the subtasks a close would not carry along hold it back (CloseHeldBy, task a718f630).
+        Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } && CloseHeldBy(id) is { Count: > 0 } held
+            ? Result.Failure<TaskBoard>(TaskViews.CloseSubtasksFirst(held.Select(t => t.Title).ToArray()))
             // ClaudeStillWorking is false for a closed task, so closing a closed task still says it is closed.
             : !stoppingClaude && Tasks.FirstOrDefault(t => t.Id == id) is { } task && ClaudeStillWorking(task)
                 ? Result.Failure<TaskBoard>(TaskViews.ClaudeStillWorkingRefusal)
@@ -779,7 +781,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 : !stoppingClaude && !anyway && Tasks.FirstOrDefault(t => t.Id == id) is { } unfinished
                   && Unfinished(unfinished, merged?.Invoke(unfinished) ?? false)
                     ? Result.Failure<TaskBoard>(TaskViews.UnfinishedRefusal)
-                    : ChangeOpen(id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now });
+                    // Its Done subtasks close with it, in the same change (task a718f630, CarriedSubtasks).
+                    : ChangeOpen(id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now })
+                        .Bind(board => board.WithCarriedClosed(CarriedSubtasks(id), now));
 
     /// <summary>
     /// Whether the task is not finished (see <see cref="Close"/>, task 579f2e4c): it is open and not Done, it still asks
@@ -864,7 +868,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// subtask whose parent was closed in those six seconds brings the parent back (<see cref="WithParentReopened"/>).
     /// </summary>
     // A recurring task undone from a close resumes its repeat from now (Resumed), like every way out of Closed.
-    public Result<TaskBoard> UndoClose(Guid id, TaskStatus was, Maybe<string> question, DateTimeOffset now, TimeZoneInfo? zone = null) =>
+    // `carried`: the subtasks the close took along, as they were before it (CarriedSubtasks, task a718f630); see below.
+    public Result<TaskBoard> UndoClose(Guid id, TaskStatus was, Maybe<string> question, DateTimeOffset now, TimeZoneInfo? zone = null,
+        IReadOnlyList<TaskItem>? carried = null) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } ? Result.Failure<TaskBoard>(TaskIsNotClosed)
         : was == TaskStatus.Closed ? Result.Failure<TaskBoard>("A closed task cannot come back closed")
         : Change(id, t => Resumed(t, t with
@@ -874,7 +880,25 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             UpdatedAt = now,
         }, now, zone))
             .Bind(board => board.WithParentReopened(id, now, zone))
-            .Map(board => board.SleepUntilNextRun(id, now));
+            .Map(board => board.SleepUntilNextRun(id, now))
+            .Bind(board => board.WithCarriedReopened(carried ?? [], now));
+
+    // THE DONE SUBTASKS THE CLOSE TOOK COME BACK WITH IT (task a718f630). A parent's close closes its Done subtasks in the
+    // same change (Close, WithCarriedClosed), so Undo, which is exactly undo (Ruling 31), brings them back too. Which ones
+    // is not read off the board: the bar and the panel ask CarriedSubtasks just before the close and keep the answer with
+    // the rest of what Undo gives back (their PendingClose). A first cut matched the closed subtasks' stamp against the
+    // parent's, and the review found that broken on the common road: "Stop Claude and close" writes a note on the parent
+    // right after its close, which restamps it, and a later change stamping a parent and a subtask closed earlier by hand
+    // at once (a deleted workspace, a session that ends) would have brought back one the close never took.
+    // Each comes back as it was before the close: its status (Done), and its snooze, which the close's change of status
+    // dropped (Woken) and which the second change puts back now that the status no longer moves. One no longer closed, or
+    // gone, is left alone.
+    Result<TaskBoard> WithCarriedReopened(IReadOnlyList<TaskItem> carried, DateTimeOffset now) =>
+        carried.Aggregate(Result.Success(this), (board, was) => board.Bind(b =>
+            b.Tasks.Any(t => t.Id == was.Id && !t.IsOpen)
+                ? b.Change(was.Id, t => t with { Status = was.Status, UpdatedAt = now })
+                    .Bind(back => back.Change(was.Id, t => t with { SnoozedUntil = was.SnoozedUntil }))
+                : Result.Success(b)));
 
     /// <summary>
     /// Any status but Closed, by hand, from any status (a closed task set to Done is reopened as Done, at the top of
@@ -1477,6 +1501,51 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     public IReadOnlyList<TaskItem> OpenSubtasks(Guid id) =>
         Tasks.Where(t => t.ParentId == id && t.IsOpen).ToArray();
+
+    // --- a parent's close takes its done subtasks along (Deskbar task a718f630) -----------------------------------------
+    //
+    // Petre, 2026-12-04, with a screenshot of a parent whose only subtask had a Done tick and whose own tick said "Close its
+    // open subtask first": "closing a parent should close all children if they're all done". The close refusal (task
+    // 842e1ba4) counted every OPEN subtask, and a Done subtask is open until he closes it, so a finished family had to be
+    // closed bottom up, one tick per subtask, for nothing: a Done subtask's work is in (SubtaskWait's header, "finished
+    // means Done or closed"). Now a close of the parent closes those subtasks with it, and only the ones whose work is
+    // not in still hold the close back.
+    //
+    // What a close carries along (CarriedByClose): an open subtask that is Done, is not recurring (closing a recurring
+    // task ends its schedule, his call to make on that task, not a side effect of tidying its parent), and has nothing
+    // holding ITS close back in turn, so a Done subtask over an unfinished one of its own stays, and is named. Every other
+    // open subtask holds the close (CloseHeldBy): the set the refusal names and every tick, menu and page counts. The
+    // carried ones close in the same change as the parent, and Undo brings exactly them back (UndoClose).
+    // A carried subtask's own live session is treated as any closed task's: SessionKeeper stops it once idle. A Done
+    // task's work is in, and closing a Done task by hand did the same before this.
+
+    /// <summary>
+    /// The open subtasks that hold the task's close back (task a718f630): every open subtask a close would not take
+    /// along (see <see cref="CarriedByClose"/>), in board order. Close's refusal names these, and every tick, menu and
+    /// page counts these rather than every open subtask, so none of them can disagree with the refusal.
+    /// </summary>
+    public IReadOnlyList<TaskItem> CloseHeldBy(Guid id) =>
+        OpenSubtasks(id).Where(sub => !CarriedByClose(sub)).ToArray();
+
+    /// <summary>How many open subtasks hold the task's close back (<see cref="CloseHeldBy"/>); 0 lets it close.</summary>
+    public int CloseHeldByCount(Guid id) => CloseHeldBy(id).Count;
+
+    // A Done, non-recurring subtask with nothing holding its own close: a close of its parent closes it too.
+    bool CarriedByClose(TaskItem sub) =>
+        sub.Status == TaskStatus.Done && !sub.Repeat.HasValue && CloseHeldBy(sub.Id).Count == 0;
+
+    /// <summary>
+    /// Every open subtask a close of the task would take with it, each before its own subtasks, as they are now; none
+    /// while anything holds the close back (<see cref="CloseHeldBy"/>), since then the close is refused. The bar and the
+    /// panel keep this answer, asked just before the close, for <see cref="UndoClose"/>.
+    /// </summary>
+    public IReadOnlyList<TaskItem> CarriedSubtasks(Guid id) =>
+        CloseHeldByCount(id) > 0 ? [] : OpenSubtasks(id).SelectMany(sub => CarriedSubtasks(sub.Id).Prepend(sub)).ToArray();
+
+    // The close of each carried subtask, stamped with the parent's close (`now`).
+    Result<TaskBoard> WithCarriedClosed(IReadOnlyList<TaskItem> carried, DateTimeOffset now) =>
+        carried.Aggregate(Result.Success(this), (board, sub) => board.Bind(b =>
+            b.ChangeOpen(sub.Id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now })));
 
     // A task's subtasks: open ones in the pile's order, then closed ones latest closed first (closing stamps UpdatedAt),
     // the same orders `task list` and `task list --closed` print them in.

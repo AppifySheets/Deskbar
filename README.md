@@ -618,7 +618,7 @@ parent's title, which you can click to show the parent (on the subtask's page in
 bar) does the same; a subtask's own window has a Parent button that opens the parent's window. Untick "Subtasks" at the top of the tasks panel to fold them into their parent's
 line, in the panel and on the bar, which keeps the count; a subtask waiting on you stays in view. Drag a task onto the middle of another to put it
 under that task; drop a subtask anywhere else, between two lines, to make it a plain task again. That holds for a subtask on a line of its own too (its parent snoozed or Claude's, or the subtask waiting on you); dropped back on its own line it stays as it is. In the tasks panel that works from the parent's open thread too: with Subtasks unticked a subtask is only listed there, and its entry drags out the same way. A parent closes last: while
-any of its subtasks is open its tick will not close it, and its tooltip says how many are left. Claude finishes a parent
+any of its subtasks is still unfinished its tick will not close it, and its tooltip says how many are left. Subtasks that are done close with the parent, so a finished family closes with one tick on the parent, and Undo brings them all back. Claude finishes a parent
 last too: its session cannot mark it done while a subtask is still being worked on or waits on you, its status line
 says "Waits for its subtasks to finish" instead, and once the last subtask is done or closed Deskbar wakes the parent's
 session to look over the whole piece of work and finish it.

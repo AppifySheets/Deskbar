@@ -321,7 +321,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // it is not "refused because it is not finished": the tick must report "Close its open subtask first", not offer
     // "Close anyway", which the board would refuse in turn. Found on main, where the subtask refusal (task 452487b4) and
     // this rule merged the same morning and a waiting parent's tick opened the menu instead of naming its subtask.
-    public bool Unfinished(TaskItem task) => Board.OpenSubtaskCount(task.Id) == 0 && TaskBoard.Unfinished(task, Merged(task));
+    // Since task a718f630 only the subtasks a close would not carry along count here (TaskBoard.CloseHeldBy).
+    public bool Unfinished(TaskItem task) => Board.CloseHeldByCount(task.Id) == 0 && TaskBoard.Unfinished(task, Merged(task));
 
     /// <summary>
     /// Whether the task's work is merged, for the close refusal (TaskBoard.Close, task 579f2e4c): it recorded at least one
@@ -545,7 +546,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public string ExpandImages(string markdown) => filesRoot is null ? markdown : TaskImages.Expand(markdown, filesRoot);
 
     /// <summary>Undo on a line just closed: back exactly as it was, status, question and place (TaskBoard.UndoClose).</summary>
-    public Result UndoClose(Guid id, TaskStatus was, Maybe<string> question) => Apply(Board.UndoClose(id, was, question, now(), Zone));
+    // `carried`: what CarriedSubtasks answered just before the close (task a718f630), so Undo brings those back too.
+    public Result UndoClose(Guid id, TaskStatus was, Maybe<string> question, IReadOnlyList<TaskItem>? carried = null) =>
+        Apply(Board.UndoClose(id, was, question, now(), Zone, carried));
 
     // The flags and the manual order (Task 12). A change that changes nothing (a flag set to what it is, a drop where
     // the task already was) saves and pulses nothing, so a click that went nowhere costs no redraw.

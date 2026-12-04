@@ -800,12 +800,14 @@ public static class TaskViews
     // `working` (task 37cd7081): Claude is still at it (TaskBoard.ClaudeStillWorking), so the tick offers to stop it first.
     // `unfinished` (task 579f2e4c): it still asks something or has a live session and is not merged (TaskBoard.Unfinished),
     // so the tick asks before it closes.
-    public static string TickTip(bool claudes, int openSubtasks, bool working = false, bool unfinished = false) =>
+    // `openSubtasks` is the count that HOLDS the close (TaskBoard.CloseHeldBy, task a718f630), not every open subtask.
+    // `carriesDone`: the task still has open subtasks, all Done, which its close takes along, so the tip says so.
+    public static string TickTip(bool claudes, int openSubtasks, bool working = false, bool unfinished = false, bool carriesDone = false) =>
         openSubtasks > 0 ? CloseSubtasksFirst(openSubtasks)
         : working ? "Claude is still working on this: tick to stop Claude and close"
         : unfinished ? "Not finished and not merged yet: tick asks before closing"
-        : claudes ? "Tick off: closes Claude's task"
-        : "Tick off: closes the note";
+        : (claudes ? "Tick off: closes Claude's task" : "Tick off: closes the note")
+          + (carriesDone ? " and its done subtasks" : "");
 
     /// <summary>What goes between a title and its subtask count: " ·" and a no-break space, so the dot stays with the count.</summary>
     public const string SubtaskCountSeparator = " ·\u00A0";

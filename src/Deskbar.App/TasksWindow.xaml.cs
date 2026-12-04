@@ -756,7 +756,7 @@ public partial class TasksWindow : Window
             // working changes the squares' halos and nothing else, and must still redraw the line. Not in a Matrix cell's:
             // a compact line draws no sessions, so it would only rebuild the Matrix for nothing (review minor 2).
             string.Join('\u0002', view.Cells.Select(c => $"{c.Header}:" + string.Join('\u0003', c.Rows.Select(r =>
-                $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.ClaudeWorking}|{r.Unfinished}|" +
+                $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|" +
                 // The ring or the disc and its tooltip line (task 8470d176): GitHub's answer changes nothing else on a line.
                 $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
                 // A start in flight hides the line's Start Claude on this (task ef2b68c9, StartsClaude).
@@ -771,7 +771,7 @@ public partial class TasksWindow : Window
     // own row, read the same way inside braces, so a comment or a session on it redraws the parent's thread.
     static string ListRowSignature(TaskRowView r) =>
         $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{r.Sessions}|{r.SessionCount}|{r.LiveCount}|{PlaceSignature(r.Place)}|{r.CommentCount}|" +
-        $"{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.WorkingCount}|{r.TakingMessage}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.ClaudeWorking}|{r.Unfinished}|{r.Nested}|{r.DeployBuilt}|" +
+        $"{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.WorkingCount}|{r.TakingMessage}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|{r.Nested}|{r.DeployBuilt}|" +
         // Which Claude button the line has (task 6a57f59b, OpensSession): it changes when the first agents list arrives or
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
@@ -1822,8 +1822,9 @@ public partial class TasksWindow : Window
     UIElement LeftOf(TaskRowView row, string? title = null) =>
         // A parent with open subtasks is refused by the board (task 842e1ba4), so its box is held (task d73038e1): drawn
         // faint and not clickable, with the tip saying why.
-        TickOf(row.Id, row.Status, row.Closing, TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking, row.Unfinished), title,
-            inThread: row.Nested, held: row.SubtaskCount > 0);
+        // Since task a718f630 only the subtasks its close would not take along hold it (TaskRowView.CloseHeldBy).
+        TickOf(row.Id, row.Status, row.Closing, TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, row.Unfinished, row.SubtaskCount > 0), title,
+            inThread: row.Nested, held: row.CloseHeldBy > 0);
 
     // A CLOSED SUBTASK MUST LOOK CLOSED IN ITS PARENT'S THREAD (task a78ce57a: "i can't really tell the
     // subtask is closed"). Inside a thread a closed subtask lost only its tick box and read almost like an open sibling.
@@ -3634,7 +3635,7 @@ public partial class TasksWindow : Window
         menu.Items.Add(status);
         menu.Items.Add(row.Status == TaskStatus.Closed && !row.Closing
             ? Item("Reopen", () => Actions?.Reopen(id)).WithIcon(TaskMenuIcons.Reopen)
-            : row.SubtaskCount > 0 && !row.Closing ? HeldCloseItem(row.SubtaskCount)
+            : row.CloseHeldBy > 0 && !row.Closing ? HeldCloseItem(row.CloseHeldBy)
             : Item("Close", () => Actions?.Close(id)).WithIcon(TaskMenuIcons.Close));
         // MARK DEPLOYED (task 8470d176, phase 2; RunningChanges' header). A Done task whose pull request in another
         // repository is merged keeps its hollow ring until a deploy is reported, and Deskbar cannot see that app's

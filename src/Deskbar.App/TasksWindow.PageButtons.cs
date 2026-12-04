@@ -66,12 +66,13 @@ public partial class TasksWindow
         // there but dimmed and dead, the refusal's words on hover, as the menu's held Close is (HeldCloseItem).
         if (open && !finishedRow)
         {
-            var close = Make("checked", CloseTaskText, TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking), _ => Actions?.Close(row.Id));
-            if (row.SubtaskCount > 0)
+            // Done subtasks close with it and hold nothing (TaskRowView.CloseHeldBy, task a718f630).
+            var close = Make("checked", CloseTaskText, TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0), _ => Actions?.Close(row.Id));
+            if (row.CloseHeldBy > 0)
             {
                 close.IsEnabled = false;
                 close.Opacity = 0.4;
-                close.ToolTip = TaskViews.CloseSubtasksFirst(row.SubtaskCount);
+                close.ToolTip = TaskViews.CloseSubtasksFirst(row.CloseHeldBy);
                 ToolTipService.SetShowOnDisabled(close, true);
             }
             buttons.Add(close);

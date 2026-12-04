@@ -471,7 +471,7 @@ public partial class TasksWindow
         InboxMark.WentQuiet => row.Status == TaskStatus.WaitingOnYou ? "Could not be restarted" : "Went quiet: no update for a while",
         // A finished parent with open subtasks cannot be closed yet (task d73038e1, TaskViews.FinishedWaitsForSubtasks), so
         // the page does not ask for the close: it says what the close waits for.
-        InboxMark.Finished => row.SubtaskCount > 0 ? TaskViews.FinishedWaitsForSubtasks(row.SubtaskCount) : "Finished. Check it and close",
+        InboxMark.Finished => row.CloseHeldBy > 0 ? TaskViews.FinishedWaitsForSubtasks(row.CloseHeldBy) : "Finished. Check it and close",
         InboxMark.FinishedNotRunning => "Finished. Not running yet",
         InboxMark.DeployUnchecked => "Finished. " + RunningChanges.UncheckedWords,
         InboxMark.Working => "Claude is working",
@@ -1067,7 +1067,8 @@ public partial class TasksWindow
         var row2 = new StackPanel { Orientation = Orientation.Horizontal };
         // NO CLOSE WHILE A SUBTASK IS OPEN (task d73038e1): the board refuses that close, so the row does not offer it.
         // The subtasks it waits on are in the header's shelf; "Not done yet…" stays, with no gap before it.
-        if (row.SubtaskCount == 0) row2.Children.Add(close);
+        // Done subtasks close with it (task a718f630), so only the ones holding the close take the button away.
+        if (row.CloseHeldBy == 0) row2.Children.Add(close);
         else notYet.Margin = new Thickness(0);
         row2.Children.Add(notYet);
         return new Border
