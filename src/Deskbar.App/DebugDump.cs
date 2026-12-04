@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
+using Deskbar.Core.Domain;
 using Deskbar.Windows.Monitoring;
 using Deskbar.Windows.Processes;
 
@@ -273,10 +274,24 @@ static class DebugDump
 
     // --- workspaces and the trace log --------------------------------------------------------------------
 
-    static string DescribeWorkspaces(WorkspaceManager manager) =>
-        $"  {manager.State.Workspaces.Count} workspaces, {manager.KnownWindows.Count()} windows known\n"
-        + string.Concat(manager.State.Workspaces.Select(w =>
-            $"  {(manager.CurrentWorkspaceId == w.Id ? "*" : " ")} {w.Name}  desktop {w.DesktopId?.ToString() ?? "none"}\n"));
+    // Each workspace with the windows Deskbar knows on it, and for each window where IconCache's icon for it came from
+    // (IconCache.SourceOf). A browser window the bar draws with its tab's favicon still shows IconCache's source here,
+    // since the favicon is the bar's own (FloatingBar's FaviconOf), and a window the bar has not drawn says so. Report 33 ("wrong icon" on a workspace's only button) came with a dump that counted two known
+    // windows but named neither, so which window the button was, and which icon source had answered for it, had to be
+    // worked out from the z-order list and the screenshot's description. Windows on an unnamed desktop, or pinned to
+    // every desktop, are listed last under "no workspace".
+    static string DescribeWorkspaces(WorkspaceManager manager)
+    {
+        var windows = manager.KnownWindows.Select(w => (Window: w, Workspace: manager.WorkspaceOf(w.Handle))).ToList();
+        string Lines(IEnumerable<WindowInfo> those) => string.Concat(those.Select(w =>
+            $"      0x{w.Handle.Value:X}  {w.ProcessName}  \"{w.Title}\"  icon: {IconCache.SourceOf(w.Handle, w.ProcessPath, w.Title)}\n"));
+        var unplaced = windows.Where(w => w.Workspace.HasNoValue).Select(w => w.Window).ToList();
+        return $"  {manager.State.Workspaces.Count} workspaces, {windows.Count} windows known\n"
+               + string.Concat(manager.State.Workspaces.Select(w =>
+                   $"  {(manager.CurrentWorkspaceId == w.Id ? "*" : " ")} {w.Name}  desktop {w.DesktopId?.ToString() ?? "none"}\n"
+                   + Lines(windows.Where(x => x.Workspace.HasValue && x.Workspace.Value.Id == w.Id).Select(x => x.Window))))
+               + (unplaced.Count == 0 ? "" : "    no workspace\n" + Lines(unplaced));
+    }
 
     // Written for the second report from a Server 2022 terminal server: "it draws dotted and dashed lines, but active
     // window only has a ring if it's fullscreened". The trail rings on the rows were there, so the bar was drawing;
