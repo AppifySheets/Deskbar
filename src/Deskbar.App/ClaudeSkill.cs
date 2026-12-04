@@ -557,6 +557,8 @@ static class ClaudeSkill
     // ask names what to open as a link the tasks panel can click (task 08cdb052; reasoning above SessionBriefing.Commands).
     // A change to another app is reported once it runs there, `task deployed` (task 8470d176, phase 2; reasoning above
     // SessionBriefing.Commands and in RunningChanges' header).
+    // Questions with a few short answers carry answer buttons (--options), because the user would rather click than type
+    // (task bd2642d9; AnswerOptions.Lettered is the fallback for lettered choices asked as prose).
     // Deskbar's own bugs are reported unasked with `report --session` (Deskbar task 97354d8c; the reasoning is above the
     // `report` line in SessionBriefing.Commands and in Reporting.SessionReport). The bullet is the long form: what counts,
     // what to write, and what not to report.
@@ -597,6 +599,10 @@ static class ClaudeSkill
           Explorer.
           The user answers a `task ask` on the task's page, with an answer button or a comment, so never tell them to
           answer in your terminal: the words send them to a window they do not need to open.
+          The user would rather click than type, so give every question with a few short answers (a choice between
+          options, merge or wait, yes or no) its answer buttons: end the stdin text with a line `--options`, then up to
+          4 answers, one per line, each at most 40 characters ("A (my pick)", "B", "Merge it", "Not yet"). A question
+          whose lines start "A: ...", "B: ..." gets a button per letter even without them, but your own words are better.
           Once you have asked, end your turn and wait for the answer. Do not build "the rest meanwhile": anything you
           build that the answer decides is a choice made without the user. Put the choices you would make into the
           ask itself, with your recommendation, so the user approves them before the work starts.

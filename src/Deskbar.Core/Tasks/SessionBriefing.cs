@@ -912,7 +912,13 @@ public static class SessionBriefing
         // contributor's pull request waits on the repository's owner, and a session that asked anyway put "Waits for your
         // answer" on a task with nothing for the user to do; Deskbar shows such a task as "Waits for merge" by itself
         // (InboxMark.WaitsForMerge). The two characters came from "they answer it on the task", now "they answer on the task".
-        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, never in your terminal. Then end your turn: build nothing it decides. Once they have done it, run {Shim} task answered --session {sessionId})",
+        // BUTTONS OVER TYPING (task bd2642d9, Petre: "when asking questions, prefer showing buttons i can click, instead of
+        // typing"). The --options form was taken out of this line once for room (1f30239d) and taught only in the ask's
+        // reply, which comes after the question went out without buttons, so sessions kept asking A or B as prose. It is
+        // back, short; AnswerOptions.Lettered makes buttons of lettered choices for a session that still forgets. The room
+        // came from the same line, whose `task answered` follow-up is now the short form (the full command is two lines
+        // down), and from the `task later` line's wording.
+        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, never in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4). Then end your turn: build nothing it decides. Once they have done it, run task answered)",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
@@ -1002,7 +1008,7 @@ public static class SessionBriefing
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
-        $"  {Shim} task later - --session {sessionId}   (the title of a follow-up note on your workspace, linked to your task as related)",
+        $"  {Shim} task later - --session {sessionId}   (a follow-up note on your workspace, its title on stdin, linked as related)",
         // SESSIONS REPORT DESKBAR'S OWN BUGS (Deskbar task 97354d8c, Petre: "whenever a bug or inconsistency in deskbar is
         // identified by a task, file a bug report in deskbar. tell sessions to look for inconsistencies and file bugs
         // automatically, without user's involvement, let them know if they want to know"). Every task session drives

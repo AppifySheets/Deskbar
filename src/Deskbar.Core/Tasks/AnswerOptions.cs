@@ -67,6 +67,35 @@ public static class AnswerOptions
             : Check(given).Map(options => (string.Join("\n", lines.Take(at)), options));
     }
 
+    // LETTERED CHOICES BECOME BUTTONS (Deskbar task bd2642d9, Petre: "when asking questions, prefer showing buttons i can
+    // click, instead of typing"). Sessions mostly ask a choice as prose, "A (my pick): ... B: ...", and forget the
+    // --options lines, so the user had to type "a" into a comment box. A question whose lines start with consecutive
+    // letters from A, each followed by a colon (an optional parenthesis between, "B (my pick):", and an optional list
+    // dash or markdown bold around the letter), gets one button per letter: what the user would have typed anyway. The
+    // letters must run A, B[, C[, D]] with no gap, at least two of them, and no fifth letter (E:) may follow, since four
+    // buttons is the limit (MaxCount) and a list cut short would offer answers the question does not. A letter met twice
+    // counts once, so a recap line "A: ..." under the choices does not break the run. Anything else gives no buttons, and
+    // the session's own --options always win over this (RemoteControl's Ask uses it only when the session gave none).
+    static readonly System.Text.RegularExpressions.Regex LetterLine = new(
+        @"^\s*(?:[-*]\s+)?(?:\*\*)?(?<letter>[A-Z])(?:\*\*)?(?:\s*\([^()\n]{1,40}\))?\s*(?:\*\*)?:",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The letters of a question that lists its choices as lines "A: ...", "B (my pick): ...", as one-letter options, or
+    /// none when the lines do not run A, B, ... with no gap, or run past MaxCount, or name fewer than two.
+    /// </summary>
+    public static IReadOnlyList<string> Lettered(string question)
+    {
+        var letters = (question ?? "").Replace("\r\n", "\n").Split('\n')
+            .Select(line => LetterLine.Match(line))
+            .Where(m => m.Success)
+            .Select(m => m.Groups["letter"].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var expected = Enumerable.Range(0, letters.Length).Select(i => ((char)('A' + i)).ToString());
+        return letters.Length is >= 2 and <= MaxCount && letters.SequenceEqual(expected) ? letters : [];
+    }
+
     // Any character that ends a line: an option is one line of a button.
     static bool HasLineBreak(string option) => option.Any(c => c is '\r' or '\n' or (char)0x85 or (char)0x2028 or (char)0x2029);
 
