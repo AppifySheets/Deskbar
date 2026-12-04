@@ -39,6 +39,9 @@ public sealed partial class TasksBoard
         window.Actions = actions;
         window.CloseManagerDock = HideManager;
         window.ResizeManagerDock = ResizeManager;
+        // Covering or making room, as last chosen (task 4c4a78ce; covering until the page's "Make room" is first ticked).
+        // Before any Show, so the first dock is already the chosen kind and a covering start never registers at all.
+        strip.SetReserves(manager.State.ManagerDockMakesRoom);
         // The grip goes on the edge facing the windows, as the tasks panel's does (TasksPanel.Edge, at once and on each change).
         managerSubscriptions.Add(strip.Edge.Subscribe(window.SetInnerEdge));
     }
@@ -106,6 +109,19 @@ public sealed partial class TasksBoard
         var width = ManagerDockLayout.Clamp(widthDips, double.MaxValue);
         _ = manager.SaveManagerDockWidth(width);
         managerPanel?.SetWidth(width);
+    }
+
+    // THE DOCKED PAGE'S "MAKE ROOM" BOX (task 4c4a78ce, the owner: "manager should have a checkbox for whether it's on top
+    // of other windows or has other windows readjust their sizes; it should be off by default, meaning it should cover the
+    // windows, not have them resize"). Saved, then the strip told (TasksPanel.SetReserves), which re-docks it at once when it
+    // is on screen: registering it as an app bar when ticked, giving the registration up and lying over the windows when
+    // unticked. Then the page redrawn, so the box shows its new state (its signature reads the saved value).
+    internal void SetManagerMakesRoom(bool makesRoom)
+    {
+        if (shutDown) return;
+        _ = manager.SaveManagerDockMakesRoom(makesRoom);
+        managerPanel?.SetReserves(makesRoom);
+        RefreshManagerDock();
     }
 
     // Brought to the user as the tasks panel is (Arrived): raised and activated through the App's seam, never over a

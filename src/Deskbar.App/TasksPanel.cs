@@ -132,6 +132,33 @@ internal sealed class TasksPanel : IDisposable
     internal Func<double, double, double> ClampWidth { get; init; } = TasksPanelLayout.Clamp;
     internal bool OnTop { get; init; } = true;
 
+    // RESERVE OR COVER (task 4c4a78ce, the owner: "manager should have a checkbox for whether it's on top of other windows
+    // or has other windows readjust their sizes; it should be off by default, meaning it should cover the windows"). True,
+    // the default and the tasks panel's only mode, is everything above: an app bar, so the shell shrinks the work area and
+    // maximized windows, Snap and new windows keep clear. False is COVERING: no registration at all, and the window takes
+    // the same strip the app bar would have been granted, worked out from the screen's work area instead (CoverRect), at
+    // the same place in the topmost band, over the windows there, which keep their size. Only the manager's panel ever
+    // covers (TasksBoard.SetManagerMakesRoom).
+    //
+    // What covering turns off, each for its reason: the registration and its shell notices (nothing is registered); the
+    // move of restored windows off the strip (ClearUnder: they are meant to stay under it); and the guard's judgement of
+    // the work area (Held: the work area always reaches under a covering panel, so it would "repair" for ever). The guard
+    // instead keeps the window on the strip as it moves (KeepCovering): an app bar inside it that changes width re-docks in
+    // place and announces nothing, and only a registered panel hears the shell's position notice about it.
+    bool reserves = true;
+    internal bool Reserves => reserves;
+
+    // The strip the shell had granted when "Make room" was unticked, used as the covering strip by that one dock. It is the
+    // rectangle CoverRect works out once the shell has given the room back, but the work area read right after ABM_REMOVE
+    // can still exclude the panel's own strip, which would put it one panel width further in for a tick (review finding).
+    WindowRect? coverFromGrant;
+
+    // THE SHELL'S FULL-SCREEN NOTICE, SECONDHAND. A covering panel holds no registration, so the shell never sends it
+    // ABN_FULLSCREENAPP (StepAside); the bar's app bar hears it for the screen both dock on (FloatingBar.FullScreenAppOpen).
+    // Without it the panel had only its own look (CoveringWindow), which a topmost overlay in front of a full-screen
+    // window defeats, and it climbed back over the video every second (review finding). Read on the 1 s tick.
+    internal Func<bool> BarFullScreen { get; init; } = () => false;
+
     // Every registration made afresh, with the bar's notice it was placed by: what a strip inside this one answers, so it
     // registers again AFTER this one and stays inside it (ManagerDock, which merges this with the bar's own notices). Said
     // after the window is placed, on the dispatcher; never for an in-place re-ask, which keeps the order.
@@ -296,6 +323,21 @@ internal sealed class TasksPanel : IDisposable
         if (docked && !shutDown && !awaitingBar) _ = Dock(fresh: false, "width");
     }
 
+    // Switches between reserving and covering (see `reserves`). A panel on screen docks again at once, afresh: from covering
+    // to reserving it registers (newer than the bar's and the tasks panel's, so still inside them), and from reserving to
+    // covering Dock gives the registration up first, so the windows the shell had pushed aside get their room back. Closed,
+    // it only remembers, and its next Show docks the new way.
+    internal void SetReserves(bool value)
+    {
+        if (reserves == value || shutDown) return;
+        reserves = value;
+        coverFromGrant = value ? null : granted;
+        Say(() => $"{Name}: {(value ? "makes room for itself" : "covers the windows under it")}");
+        // A strip cleared under the old registration says nothing about the new one, so the next reserving dock clears again.
+        clearedFor = null;
+        if (docked && !awaitingBar) _ = Dock(fresh: true, value ? "makes room" : "covers");
+    }
+
     // THE 1 S GUARD, the docked bar's (FloatingBar.KeepDockedStrip) for the panel: the shell can stop holding a strip
     // without saying so. On the same two clocks: never within SettleFor of a dock, at most once every RetryEvery. It
     // judges the OUTCOME, the screen's work area against the strip the shell granted, and when the work area reaches
@@ -303,6 +345,13 @@ internal sealed class TasksPanel : IDisposable
     public void Keep()
     {
         if (!docked || docking || shutDown || placement is not { } at) return;
+        // A covering panel holds no registration, so there is nothing for the shell to take back and no clock to wait on:
+        // it only follows the strip, on every tick (see `reserves`).
+        if (!reserves)
+        {
+            KeepCovering(at);
+            return;
+        }
         var now = Clock();
         if (awaitingBar)
         {
@@ -319,6 +368,36 @@ internal sealed class TasksPanel : IDisposable
         repairs++;
         Say(() => $"{Name}: taken back by the guard ({repairs} so far)");
     }
+
+    // THE COVERING PANEL'S GUARD, on the same 1 s tick: the strip it covers is worked out from the work area (CoverRect),
+    // and the work area moves without a word to an unregistered window. The tasks panel inside it closes, or is dragged
+    // wider and re-docks in place (neither announces a registration), the taskbar changes size, a screen strip comes or
+    // goes. So each tick works the strip out again and docks onto it when it differs from where the window is. Cheap (one
+    // GetMonitorInfo), and with no loop: a covering panel does not change the work area it reads. A dock that was refused
+    // (nothing granted) is tried again here too.
+    void KeepCovering(PanelPlacement at)
+    {
+        var scale = ScaleOf(at.Screen);
+        if (!(scale > 0) || double.IsInfinity(scale)) return;
+        // No verdict while the screen's work area cannot be read (a screen waking, a display change before the bar's
+        // notice), as Held gives none: a dock now would only be refused and hide the panel, every tick (review finding).
+        var work = WorkAreaOf(at.Screen);
+        if (work.Width <= 0 || work.Height <= 0) return;
+        var thickness = (int)Math.Round(ClampWidth(width, at.Screen.Width / scale) * scale);
+        if (granted is { } now && CoverRect(at.Edge, work, thickness) == now) return;
+        _ = Dock(fresh: false, "the work area moved");
+    }
+
+    // WHERE A COVERING PANEL GOES: the strip `thickness` wide against the work area's edge on the panel's side, the work
+    // area's full height. The work area is what the shell leaves once every app bar has its strip, so its edge is the inner
+    // edge of whatever is registered there (the tasks panel, else the bar, else the screen's own edge) and its top and
+    // bottom are below the screen strip and above the taskbar: the same rectangle the shell grants an app bar registered
+    // after those (measured 2026-12-04 on the left screen: granted -1998,322 to -1008,2446, the work area's right edge
+    // -1008 and its top 322). Empty when the work area cannot be read, which Dock refuses.
+    internal static WindowRect CoverRect(PanelEdge edge, WindowRect work, int thickness) =>
+        work.Width <= 0 || work.Height <= 0 ? new WindowRect(0, 0, 0, 0)
+        : edge == PanelEdge.Left ? new WindowRect(work.Left, work.Top, Math.Min(work.Left + thickness, work.Right), work.Bottom)
+        : new WindowRect(Math.Max(work.Right - thickness, work.Left), work.Top, work.Right, work.Bottom);
 
     // Topmost is a shared band (CLAUDE.md): the taskbar and the Start menu climb over anything in it when activated, so
     // the App re-asserts it on the 1 s timer beside the bar's. Not while a full-screen window is up. SWP_NOACTIVATE is
@@ -351,6 +430,13 @@ internal sealed class TasksPanel : IDisposable
             fullScreenFound = false;
             fullScreenOpen = false;
             Say(() => $"{Name}: the full-screen window it found has gone, back on top");
+        }
+        // A covering panel takes the bar's word for a full-screen app (BarFullScreen), on this tick, as a registered one
+        // would have taken the shell's at once.
+        if (!reserves && BarFullScreen() is var barSays && barSays != fullScreenOpen)
+        {
+            Say(() => barSays ? $"{Name}: the bar says a full-screen app is up, steps aside" : $"{Name}: the bar says the full-screen app has gone");
+            StepAside(barSays);
         }
         if (fullScreenOpen) return;
         var overflow = OverflowInFront();
@@ -426,7 +512,9 @@ internal sealed class TasksPanel : IDisposable
     // send it.
     internal void OnExplorerRestarted()
     {
-        if (!docked || shutDown) return;
+        // A covering panel has no registration to put back in order, so it does not wait for the bar (its guard keeps it
+        // on the strip meanwhile). Its app bar object can still hear the restart if it once reserved.
+        if (!docked || shutDown || !reserves) return;
         awaitingBar = true;
         awaitingSince = Clock();
         Say(() => $"{Name}: Explorer restarted, waiting for the bar to register first");
@@ -508,9 +596,14 @@ internal sealed class TasksPanel : IDisposable
             // The width clamped to the panel's minimum and half of THIS screen, in this screen's DIPs, then its pixels.
             var dips = ClampWidth(width, at.Screen.Width / scale);
             var thickness = (int)Math.Round(dips * scale);
-            var got = DockWith(at.Edge, at.Screen, thickness);
+            // Reserving, the shell grants the strip; covering, it is worked out from the work area and nothing registers
+            // (see `reserves`; a switch to covering came in `fresh`, so the registration was given up just above).
+            var got = reserves ? DockWith(at.Edge, at.Screen, thickness)
+                : coverFromGrant is { } grantedBefore && grantedBefore.Width == thickness ? grantedBefore
+                : CoverRect(at.Edge, WorkAreaOf(at.Screen), thickness);
+            coverFromGrant = null;
             if (got.Width <= 0 || got.Height <= 0)
-                return Refuse($"the shell granted no room on {Format(at.Screen)}");
+                return Refuse(reserves ? $"the shell granted no room on {Format(at.Screen)}" : $"the work area of {Format(at.Screen)} cannot be read right now");
 
             granted = got;
             // Said before the window is placed and shown, so a board redrawing for a new width (slim lines, the Matrix
@@ -521,9 +614,10 @@ internal sealed class TasksPanel : IDisposable
             grantedStrip.OnNext(Maybe.From(got));
             if (fresh && lastNotice is { } placedBy) registered.OnNext(placedBy);
 
-            Say(() => $"{Name}: docked ({reason}), {at.Edge} edge, {thickness} px{(fresh ? ", registered afresh" : "")}");
+            Say(() => $"{Name}: docked ({reason}), {at.Edge} edge, {thickness} px{(!reserves ? ", covering" : fresh ? ", registered afresh" : "")}");
             TraceGeometry();
-            ClearUnder(at, got, scale);
+            // Only a strip the shell reserved pushes the windows under it aside; a covering panel is meant to lie over them.
+            if (reserves) ClearUnder(at, got, scale);
             return Result.Success();
         }
         finally

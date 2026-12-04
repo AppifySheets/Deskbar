@@ -73,6 +73,8 @@ public class TasksPanelTests
         public nint Cover;
         // The bar's own window (FloatingBar.Hwnd), or 0 for no bar.
         public nint BarHwnd;
+        // What the bar last heard from the shell about a full-screen app (FloatingBar.FullScreenAppOpen).
+        public bool BarSaysFullScreen;
         // The restored windows the panel is told about (TasksPanel.RestoredWindows), and every Nudge it made, in order.
         // A nudge that works moves the window in this list too, as the real one would.
         public List<(WindowHandle Window, WindowRect Rect)> Restored = [];
@@ -111,6 +113,7 @@ public class TasksPanelTests
                 OverflowInFront = () => Overflow,
                 CoveringWindow = _ => Cover,
                 BarWindow = () => BarHwnd,
+                BarFullScreen = () => BarSaysFullScreen,
                 RestoredWindows = () => Restored,
                 Nudge = (window, to) =>
                 {
@@ -1010,4 +1013,132 @@ public class TasksPanelTests
         dock.Close();
         panel.Close();
     });
+
+    // COVERING (task 4c4a78ce: the manager's panel covers the windows on its edge unless its "Make room" box is ticked). A
+    // work area as the shell leaves it with the bar's 300 px strip on the right and a 50 px screen strip along the top.
+    static readonly WindowRect WorkBesideBar = new(Screen.Left, Screen.Top + 50, Screen.Right - 300, Screen.Bottom);
+
+    // A covering panel never registers (no DockWith; the one Undock is the fresh dock giving up whatever was held, which
+    // is nothing), lies on the work area's inner edge at the work area's height, stays topmost, and moves no window off
+    // its strip.
+    [Fact]
+    public void A_covering_panel_registers_nothing_and_lies_against_the_work_area() => StaThread.Run(() =>
+    {
+        var rig = new Rig { Work = WorkBesideBar, Restored = [(Under, UnderRect)] };
+        rig.Panel.SetReserves(false);
+        rig.Bar.OnNext(Docked("right"));
+        rig.Pump();
+
+        rig.Panel.Show(TasksPanelLayout.DefaultWidth);
+
+        Assert.DoesNotContain(rig.Calls, call => call.Name == "DockWith");
+        Assert.True(rig.Window.IsVisible);
+        Assert.True(IsTopmost(rig.Window));
+        var rect = RectOf(rig.Window);
+        Assert.Equal((WorkBesideBar.Right - 690, WorkBesideBar.Top, WorkBesideBar.Right, WorkBesideBar.Bottom),
+            (rect.Left, rect.Top, rect.Right, rect.Bottom));
+        Assert.Empty(rig.Nudged);
+        rig.Close();
+    });
+
+    // Unticking "Make room" on an open panel gives the registration up at once and covers; ticking it again registers
+    // afresh (Undock, then DockWith), so the windows make room again.
+    [Fact]
+    public void Switching_between_covering_and_making_room_re_docks_at_once() => StaThread.Run(() =>
+    {
+        var rig = new Rig().Open();
+        rig.Work = WorkBesideBar;
+
+        rig.Panel.SetReserves(false);
+
+        // At the switch it stays on the strip the shell had granted (the work area read right after ABM_REMOVE may not have
+        // the room back yet); the next guard tick puts it against the work area as it then is.
+        Assert.Equal([Call.Undock], rig.Calls);
+        var covering = RectOf(rig.Window);
+        Assert.Equal((Screen.Right - 690, Screen.Top), (covering.Left, covering.Top));
+        rig.Panel.Keep();
+        covering = RectOf(rig.Window);
+        Assert.Equal((WorkBesideBar.Right - 690, WorkBesideBar.Top), (covering.Left, covering.Top));
+
+        rig.Calls.Clear();
+        rig.Work = Held;
+        rig.Panel.SetReserves(true);
+
+        Assert.Equal([Call.Undock, Call.Dock(PanelEdge.Right, 690)], rig.Calls);
+        rig.Close();
+    });
+
+    // A covering panel hears nothing when the strip inside it changes (the tasks panel closing, or dragged wider), so the
+    // 1 s guard works the strip out again on every tick, with no settling wait, and follows it, still registering nothing.
+    // A tick that finds it already in place does nothing.
+    [Fact]
+    public void A_covering_panel_follows_the_work_area_on_the_guard_tick() => StaThread.Run(() =>
+    {
+        var rig = new Rig { Work = WorkBesideBar };
+        rig.Panel.SetReserves(false);
+        rig.Open();
+
+        rig.Panel.Keep();
+        Assert.DoesNotContain(rig.Lines, line => line.Contains("docked"));
+
+        var wider = WorkBesideBar with { Right = WorkBesideBar.Right - 400 };
+        rig.Work = wider;
+        rig.Panel.Keep();
+
+        var rect = RectOf(rig.Window);
+        Assert.Equal((wider.Right - 690, wider.Right), (rect.Left, rect.Right));
+        Assert.DoesNotContain(rig.Calls, call => call.Name == "DockWith");
+        rig.Close();
+    });
+
+    // A covering panel registers nothing, so the shell's full-screen notice reaches it through the bar: on the tick after
+    // the bar heard it, the panel leaves the topmost band, and it climbs back once the bar hears the app has gone. A
+    // reserving panel ignores the bar's word (the shell tells it directly).
+    [Fact]
+    public void A_covering_panel_steps_aside_on_the_bars_full_screen_notice() => StaThread.Run(() =>
+    {
+        var rig = new Rig { Work = WorkBesideBar };
+        rig.Panel.SetReserves(false);
+        rig.Open();
+
+        rig.BarSaysFullScreen = true;
+        rig.Panel.ReclaimTopmost();
+        Assert.False(IsTopmost(rig.Window));
+        rig.Panel.ReclaimTopmost();
+        Assert.False(IsTopmost(rig.Window));
+
+        rig.BarSaysFullScreen = false;
+        rig.Panel.ReclaimTopmost();
+        Assert.True(IsTopmost(rig.Window));
+        rig.Close();
+    });
+
+    // A work area that cannot be read (a screen waking) gives the covering guard no verdict: the panel stays where it is,
+    // shown, rather than being refused and hidden on every tick.
+    [Fact]
+    public void A_covering_panel_stays_put_while_the_work_area_cannot_be_read() => StaThread.Run(() =>
+    {
+        var rig = new Rig { Work = WorkBesideBar };
+        rig.Panel.SetReserves(false);
+        rig.Open();
+
+        rig.Work = new WindowRect(0, 0, 0, 0);
+        rig.Panel.Keep();
+
+        Assert.True(rig.Window.IsVisible);
+        Assert.DoesNotContain(rig.Lines, line => line.Contains("refused"));
+        rig.Close();
+    });
+
+    // The rule itself: against the work area's left or right edge, its full height, no wider than the work area, and
+    // nothing at all when the work area cannot be read (Dock refuses an empty rectangle).
+    [Fact]
+    public void The_covering_strip_is_cut_from_the_work_area()
+    {
+        var work = new WindowRect(100, 40, 1100, 1000);
+        Assert.Equal(new WindowRect(100, 40, 400, 1000), TasksPanel.CoverRect(PanelEdge.Left, work, 300));
+        Assert.Equal(new WindowRect(800, 40, 1100, 1000), TasksPanel.CoverRect(PanelEdge.Right, work, 300));
+        Assert.Equal(work, TasksPanel.CoverRect(PanelEdge.Right, work, 5000));
+        Assert.Equal(0, TasksPanel.CoverRect(PanelEdge.Right, new WindowRect(0, 0, 0, 0), 300).Width);
+    }
 }

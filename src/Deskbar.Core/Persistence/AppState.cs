@@ -674,6 +674,14 @@ public sealed record AppState(
     // TasksPanel.Open reopens the tasks panel. False in every state.json written before this key: closed.
     public bool ManagerDockOpen { get; init; }
 
+    // Whether the manager's docked panel makes room (task 4c4a78ce, the owner: "manager should have a checkbox for whether
+    // it's on top of other windows or has other windows readjust their sizes; it should be off by default, meaning it should
+    // cover the windows, not have them resize"). Off, the panel sits over the windows on the edge, topmost, and reserves
+    // nothing, so no window is resized or moved for it; ticked (the page's "Make room"), it registers as an app bar as it
+    // did before, and maximized windows, Snap and new windows keep clear of it. False in every state.json written before
+    // this key: covers.
+    public bool ManagerDockMakesRoom { get; init; }
+
     // Where a task window (the app's TaskDetailWindow, task dca4ebeb: "a separate view that will open a task in,
     // especially for longer tasks") was last left. ONE place shared by every task window (Petre: "remember size and
     // position"): the next task opened lands where the last one was closed or moved to. Null until a task window is first

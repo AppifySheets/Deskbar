@@ -182,7 +182,8 @@ public partial class TasksWindow
         !managerPage ? ""
         : $"|manager|{managerFrom}|{transcript?.Source.Kind}|{transcript?.Source.SessionId}|"
           + (Actions?.ManagerMessages?.Invoke() is { } messages ? $"{messages.Count}{messages.LastOrDefault()?.Id}" : "")
-          + PermissionSignature(ManagerSession.PageId);
+          + PermissionSignature(ManagerSession.PageId)
+          + $"|room:{Actions?.ManagerMakesRoom?.Invoke()}";
 
     // The page, drawn in DrawInbox's place for a task's page.
     void DrawManagerPage()
@@ -271,13 +272,54 @@ public partial class TasksWindow
         });
         var words = Text(ManagerStateWords(), 12, InboxLook.Ink2, FontWeights.SemiBold, new Thickness(36, 6, 0, 4));
         AutomationProperties.SetName(words, "State");
+        // The state line, with the docked window's "Make room" box at its right (task 4c4a78ce), where the title line has
+        // no room left at the panel's narrowest width (Clear, Compact and the × are there). The words fill what is left.
+        var second = new DockPanel { LastChildFill = true };
+        if (MakeRoomBox() is { } box)
+        {
+            DockPanel.SetDock(box, Dock.Right);
+            second.Children.Add(box);
+        }
+        second.Children.Add(words);
         return new Border
         {
             Padding = new Thickness(8, 10, 10, 6),
             BorderBrush = InboxLook.Hairline,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = new StackPanel { Children = { first, words } },
+            Child = new StackPanel { Children = { first, second } },
         };
+    }
+
+    internal const string MakeRoomText = "Make room";
+
+    internal const string MakeRoomOnTip =
+        "Other windows make room for the manager: maximized and new windows keep clear of it, and windows under it move aside. Untick to have it lie over them instead";
+
+    internal const string MakeRoomOffTip =
+        "The manager lies over the windows on this edge, which keep their size. Tick to have other windows make room for it instead";
+
+    /// <summary>For the tests: whether the docked page's "Make room" box is drawn ticked, or null when it is not drawn.</summary>
+    internal bool? MakeRoomOn { get; private set; }
+
+    // "MAKE ROOM" (task 4c4a78ce, the owner: "manager should have a checkbox for whether it's on top of other windows or has
+    // other windows readjust their sizes; it should be off by default, meaning it should cover the windows, not have them
+    // resize"). Unticked, the default, the docked manager covers the windows on its edge; ticked, it reserves its strip and
+    // the windows readjust (TasksPanel.SetReserves has both). Only in the docked window, the one thing it is about, and drawn
+    // as the toolbar's "Subtasks" box is, a Flat chip with the icon font's box rather than a stock CheckBox, for the reason
+    // given there (a light Windows theme would draw a stock one light on this dark page).
+    Button? MakeRoomBox()
+    {
+        MakeRoomOn = null;
+        if (!ManagerOnly || Actions?.ManagerMakesRoom is not { } read || Actions.SetManagerMakesRoom is not { } set) return null;
+        var on = read();
+        MakeRoomOn = on;
+        var box = Flat(CheckContent(on, MakeRoomText), MakeRoomText, () => set(!on), new Thickness(6, 2, 8, 2));
+        Picked(box, on);
+        box.VerticalAlignment = VerticalAlignment.Center;
+        box.Margin = new Thickness(6, 2, 0, 0);
+        box.ToolTip = on ? MakeRoomOnTip : MakeRoomOffTip;
+        AutomationProperties.SetItemStatus(box, on ? "checked" : "unchecked");
+        return box;
     }
 
     // The state under the title, from the transcript the poll chose (it asks the board at every tick, so a manager that

@@ -1256,6 +1256,11 @@ public partial class FloatingBar : Window
 
     static readonly nint HWND_NOTOPMOST = -2;
 
+    // Whether the shell last said a full-screen app is up on the docked bar's screen (OnFullScreenApp). Read by the
+    // manager's panel while it covers (TasksPanel.BarFullScreen, task 4c4a78ce): it registers nothing, so the shell never
+    // tells it, and it docks on the bar's screen, so the bar's word is the one that applies to it.
+    internal bool FullScreenAppOpen => fullScreenAppOpen;
+
     // The bar's floating geometry as it would be saved, for keeping it while docked.
     FloatingBarState FloatingState() => new(Left, Top, !Minimized)
     {

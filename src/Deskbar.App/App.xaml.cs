@@ -3528,6 +3528,8 @@ public partial class App : Application
                 BarWindow = () => bar.Hwnd,
                 RestoredWindows = RestoredUnderStrips,
                 Nudge = panelLayout.Nudge,
+                // While it covers (task 4c4a78ce) it registers nothing, so the shell's full-screen notice reaches it through the bar.
+                BarFullScreen = () => bar.FullScreenAppOpen,
             };
             PinWhenShown(managerWindow, managerHwnd, "manager panel");
             var tasksActivator = new WindowActivator();

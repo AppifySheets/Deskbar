@@ -493,6 +493,9 @@ public sealed partial class TasksBoard : IDisposable
             // App sets them after this constructor. A refusal shows on the page.
             CompactManager = () => ReportManager(CompactManager?.Invoke() ?? Result.Failure("The manager is not available.")),
             ClearManager = () => ReportManager(ClearManager?.Invoke() ?? Result.Failure("The manager is not available.")),
+            // The docked manager's "Make room" box (task 4c4a78ce): whether its panel reserves its strip or covers the windows.
+            ManagerMakesRoom = () => manager.State.ManagerDockMakesRoom,
+            SetManagerMakesRoom = SetManagerMakesRoom,
             // The transcript the task's Inbox page reads Claude's messages and steps from (TasksWindow.Transcript.cs).
             TranscriptOf = transcriptOf is null ? null : ChatSourceOf,
             SubtaskParent = id => tasks.Board.SubtaskParentFor(id)
@@ -3103,6 +3106,15 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The manager page's Clear (task 3cd6deba). None, no Clear button on the page.</summary>
     public Action? ClearManager { get; init; }
+
+    /// <summary>
+    /// Whether the manager's docked panel makes room for itself (task 4c4a78ce, AppState.ManagerDockMakesRoom): the docked
+    /// page's "Make room" box. None, no box.
+    /// </summary>
+    public Func<bool>? ManagerMakesRoom { get; init; }
+
+    /// <summary>The docked page's "Make room" box ticked (true) or unticked (TasksBoard.SetManagerMakesRoom). None, no box.</summary>
+    public Action<bool>? SetManagerMakesRoom { get; init; }
 
     /// <summary>
     /// The transcript a task's Inbox page follows for Claude's messages and steps (ClaudeChatSource.Choose over the task's
