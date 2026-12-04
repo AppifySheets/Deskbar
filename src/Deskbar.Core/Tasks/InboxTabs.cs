@@ -454,6 +454,27 @@ public static class InboxTabs
         busy is not null && busy(task);
 
     /// <summary>
+    /// The mark a task's PAGE shows, given the mark its line (or MarkOfRow) gives and whether the chat the page follows
+    /// shows a turn under way in a live session: a finished mark becomes <see cref="InboxMark.Working"/> while that turn
+    /// runs, every other mark is kept.
+    /// </summary>
+    // A FINISHED TASK'S PAGE TAKES ITS OWN CHAT'S WORD (task 6664f5e3, 2026-12-04, Petre with a screenshot: "working
+    // shouldn't be closed"). He asked a follow-up on a finished task. Its session ran `task done` on it, opened a new task
+    // for the follow-up, joined that one and went on working in the same turn. The page still follows that session's
+    // transcript, so its chat said "Working · thinking", while the header said "Finished. Check it and close" above a
+    // "Close task" row: the line's mark (DoneAtWork) asks the session list about the sessions ON THIS TASK, and the
+    // session had just left it. Measured in the trace: `task done` 15:14:35, the turn's Stop 15:15:03.
+    // The page draws both, so the two must agree, and the chat's is the word he reads. So while the transcript the page
+    // follows shows a turn (ChatProgress.Working, a live session only, as the chat's working line asks), a finished mark
+    // turns to Working: "Claude is working", the turning icon, and no "Close task" row (DrawInboxPage). When the turn ends
+    // the finished mark and its Close come back. Only the finished marks change: a question, a deploy wait or a limit stop
+    // says something the turn does not undo, and a task in progress already reads Working or Idle by the session list.
+    // The line in the list keeps the session list's answer: the session works for another task now, and a line spinning
+    // for a task nobody works on would mislead in the other direction.
+    public static InboxMark WithTurnUnderWay(InboxMark mark, bool turnUnderWay) =>
+        turnUnderWay && mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked ? InboxMark.Working : mark;
+
+    /// <summary>
     /// When the state a mark shows began, for the line's time: since it asked (WaitingSince, else Raised), since it was
     /// handed back, since it finished (Raised, which becoming Done sets; UpdatedAt moves with every comment), since its
     /// last update while Claude has it, since it was added for a note.

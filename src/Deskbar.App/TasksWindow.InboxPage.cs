@@ -309,6 +309,9 @@ public partial class TasksWindow
             + PermissionSignature(id) + AnswersSignature(view, id)
             // A start in flight (task ef2b68c9): the page's play button goes until its session is found (ClaudeAction).
             + (AllRows(view).Any(r => r.Id == id && r.Starting) ? "|starting" : "")
+            // A finished task's chat starting or ending a turn (task 6664f5e3, InboxTabs.WithTurnUnderWay): the header's
+            // words and the Close row follow it. Only a Done task's, so other pages do not redraw at every turn.
+            + (AllRows(view).Any(r => r.Id == id && r.Status == TaskStatus.Done) && TurnUnderWay(id) ? "|turn" : "")
             + TerminalSignature;
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,
@@ -334,7 +337,11 @@ public partial class TasksWindow
         }
         var hold = HeldPlace(row.Id);
         var line = view.Inbox!.Lines.FirstOrDefault(l => l.Id == row.Id);
-        var mark = line?.Mark ?? MarkOfRow(row);
+        // A finished task whose chat shows a turn under way reads as Claude working, with no Close row (task 6664f5e3,
+        // InboxTabs.WithTurnUnderWay). What was drawn is kept, so ApplyTranscript redraws when the turn starts or ends.
+        var turn = TurnUnderWay(row.Id);
+        pageTurnDrawn = row.Status == TaskStatus.Done ? turn : null;
+        var mark = InboxTabs.WithTurnUnderWay(line?.Mark ?? MarkOfRow(row), turn);
         Scroller.Visibility = Visibility.Collapsed;
         EmptyText.Visibility = Visibility.Collapsed;
         InboxHeader.Visibility = Visibility.Collapsed;

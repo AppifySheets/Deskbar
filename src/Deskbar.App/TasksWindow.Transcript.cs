@@ -68,6 +68,7 @@ public partial class TasksWindow
         transcript?.Stop();
         stream = null;
         streamTask = null;
+        pageTurnDrawn = null;
         progressPanel?.Show(null, [], false);
     }
 
@@ -90,6 +91,18 @@ public partial class TasksWindow
 
     void ShowProgress(InboxTranscript poll) =>
         progressPanel?.Show(poll.Latest?.Progress, poll.Latest?.Items ?? [], poll.Source.Kind == ChatSourceKind.Live);
+
+    // Whether the page of `task` follows a live session whose transcript shows a turn under way: exactly when the chat's
+    // working line says "Working" (ChatProgressPanel.Show, without its background card). A finished task's page then reads
+    // as Claude working (task 6664f5e3, InboxTabs.WithTurnUnderWay). False while the poll follows another task or has
+    // not read yet.
+    bool TurnUnderWay(Guid task) =>
+        transcript is { Task: { } followed } poll && followed == task && poll.Source.Kind == ChatSourceKind.Live
+        && poll.Latest?.Progress.Working == true;
+
+    // What the page now drawn took TurnUnderWay to be, for a Done task's page only; null for any other page or none.
+    // ApplyTranscript compares it with the poll's newest word and redraws the page when they differ.
+    bool? pageTurnDrawn;
 
     // The read runs on the thread pool; its result comes back through the dispatcher at Background priority, so a busy
     // window is never held up by it. A failed read is the same as a quiet one.
@@ -142,6 +155,11 @@ public partial class TasksWindow
         // the owner: "manager working should show as do the regular tasks"; ManagerBoxArea docks it there). The Terminal
         // tab is a task page's only: the manager has its own terminal window.
         ShowProgress(transcript);
+        // A finished task's turn started or ended since its page was drawn (task 6664f5e3): the header's words and the Close
+        // row follow the chat. Posted, as the manager's redraw above, since this can run inside a draw; checked again when
+        // it runs. The signature carries the turn (InboxPageSignature), so the redraw is not skipped as unchanged.
+        if (!managerPage && TurnChangedOnPage())
+            Dispatcher.BeginInvoke(new Action(() => { if (TurnChangedOnPage()) RedrawInbox(); }), DispatcherPriority.Background);
         if (!managerPage) ApplyTerminal();
         if (scroller is not null && pinned)
         {
@@ -149,6 +167,10 @@ public partial class TasksWindow
             scroller.ScrollToEnd();
         }
     }
+
+    // A Done task's page is open and its chat's turn is not what the page was drawn with (pageTurnDrawn).
+    bool TurnChangedOnPage() =>
+        !managerPage && inboxPage is { } shown && pageTurnDrawn is { } drawn && TurnUnderWay(shown) != drawn;
 
     // The manager's page follows a transcript it has no stream of its own for (task 6c4c067f): none built yet, or the stream
     // still the task page's it was opened over. A source with nothing to read (None) needs none.

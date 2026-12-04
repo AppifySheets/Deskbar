@@ -432,6 +432,30 @@ public class InboxTabsTests
         Assert.Equal(InboxMark.Working, Inbox(BusyOne).Lines.Single(l => l.Id == done).Mark);
     }
 
+    // Task 6664f5e3 ("working shouldn't be closed"): a finished task's session ran `task done`, moved to a new task and kept
+    // working, so the page's chat said "Working" over "Finished. Check it and close". The page takes its chat's word: a
+    // turn under way turns each finished mark to Working, and leaves every other mark alone.
+    [Theory]
+    [InlineData(InboxMark.Finished)]
+    [InlineData(InboxMark.FinishedNotRunning)]
+    [InlineData(InboxMark.DeployUnchecked)]
+    public void A_finished_page_whose_chat_shows_a_turn_shows_claude_working(InboxMark finished)
+    {
+        Assert.Equal(InboxMark.Working, InboxTabs.WithTurnUnderWay(finished, turnUnderWay: true));
+        Assert.Equal(finished, InboxTabs.WithTurnUnderWay(finished, turnUnderWay: false));
+    }
+
+    [Theory]
+    [InlineData(InboxMark.Asks)]
+    [InlineData(InboxMark.WaitsForDeploy)]
+    [InlineData(InboxMark.ReadyToMerge)]
+    [InlineData(InboxMark.UsageLimit)]
+    [InlineData(InboxMark.Idle)]
+    [InlineData(InboxMark.Closed)]
+    [InlineData(InboxMark.Snoozed)]
+    public void A_turn_under_way_leaves_every_mark_but_the_finished_ones(InboxMark mark) =>
+        Assert.Equal(mark, InboxTabs.WithTurnUnderWay(mark, turnUnderWay: true));
+
     // Task 573d3323 (Petre: "working session shows the chip for done, when it should say working immediately"): he wrote on
     // a finished task whose session had ended, and while Deskbar compacted the cold conversation and resumed it with his
     // message, no session was live and the page kept the done tick. The busy test counts a session Deskbar is taking a
