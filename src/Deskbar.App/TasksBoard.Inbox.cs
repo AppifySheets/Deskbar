@@ -29,6 +29,9 @@ public sealed partial class TasksBoard
     /// </summary>
     public void ShowInbox(bool on)
     {
+        // Another view: the lines he closed in the one he leaves go (task 0469ea9b, TasksBoard.LineHold.cs). Only on a
+        // real change of view: a press on the view already shown leaves them.
+        if (statsShown || PanelState.Inbox != on) EndPendingCloses();
         statsShown = false;
         // A no-op write when it is already so (SaveTasksPanel compares); the redraw then still runs, for Stats' sake.
         _ = manager.SaveTasksPanel(PanelState with { Inbox = on });

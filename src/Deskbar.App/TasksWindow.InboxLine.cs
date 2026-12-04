@@ -457,7 +457,9 @@ public partial class TasksWindow
             return;
         }
         if (tab.Value == inboxTab) return;
+        var was = inboxTab;
         inboxTab = tab.Value;
+        TabMovedFrom(was);
         inboxGlowPending = id;
         inboxFollowed = null;
     }
@@ -469,7 +471,12 @@ public partial class TasksWindow
         inboxJustAdded = id;
         if (inboxPage is not null || managerPage) return true;
         // TabToShow: on All the line is on show already, so All stays (it holds the line in every tab it moves to).
-        if (inbox.Tabbed && inbox.TabToShow(id, inboxTab) is { HasValue: true } tab) inboxTab = tab.Value;
+        if (inbox.Tabbed && inbox.TabToShow(id, inboxTab) is { HasValue: true } tab)
+        {
+            var was = inboxTab;
+            inboxTab = tab.Value;
+            TabMovedFrom(was);
+        }
         inboxFollowed = id;
         inboxFollowedFilters = FollowFilters(latest);
         inboxGlowPending = id;

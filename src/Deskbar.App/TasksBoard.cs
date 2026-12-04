@@ -424,6 +424,10 @@ public sealed partial class TasksBoard : IDisposable
             // view is drawn here as well: "List" pressed on Stats while the List is already the setting must still show it.
             ShowMatrix: on =>
             {
+                // Another view: the lines he closed in the one he leaves go (task 0469ea9b, TasksBoard.LineHold.cs). Only
+                // on a real change of view: a press on the view already shown leaves them. The view DRAWN, not the setting:
+                // a panel too narrow for the Matrix (or a search by id) draws the List under a Matrix setting (review).
+                if (statsShown || PanelState.Inbox || (lastView?.Matrix ?? false) != on) EndPendingCloses();
                 statsShown = false;
                 LeaveInbox();
                 Report(manager.SetTasksMatrix(on));
@@ -540,6 +544,10 @@ public sealed partial class TasksBoard : IDisposable
             HoldUntilLimits = holdUntilLimits is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(holdUntilLimits), id),
             ShowInbox = ShowInbox,
+            // Closed lines leave once he leaves the list: the pointer out of the panel, another Inbox tab (task 0469ea9b,
+            // TasksBoard.LineHold.cs).
+            PointerLeft = PointerLeft,
+            LeftList = LeftList,
             OpenPage = OpenPage,
             Select = Select,
             PermissionsOf = PermissionsOf, AnswerPermission = AnswerPermission, AnswerSuggestion = AnswerSuggestion,
@@ -1386,6 +1394,8 @@ public sealed partial class TasksBoard : IDisposable
     public void ShowStats()
     {
         if (!IsOpen) Show();
+        // Another view: the lines he closed in the one he leaves go (task 0469ea9b, TasksBoard.LineHold.cs).
+        if (!statsShown) EndPendingCloses();
         statsShown = true;
         Refresh();
     }
@@ -2130,10 +2140,12 @@ public sealed partial class TasksBoard : IDisposable
     // as with a close from the pipe). While he is still at the panel the line stays where it was, struck through with Undo
     // (Undo still works: nothing he can see has changed), and it leaves when the panel goes idle (OnIdleTick) or is hidden
     // (Hide). Every line closed in that stretch leaves in the same redraw, so the list moves once, while he is not at it.
+    // Since task 0469ea9b the pointer leaving the panel ends it too (PointerLeft): a line whose six seconds run out while
+    // the pointer is away leaves at once, as on an idle panel.
     void UndoWindowOver(Guid id)
     {
         if (!pendingCloses.TryGetValue(id, out var pending)) return;
-        if (idle)
+        if (idle || pointerAway)
         {
             Forget(id);
             return;
@@ -2143,9 +2155,9 @@ public sealed partial class TasksBoard : IDisposable
         pendingCloses[id] = pending with { Over = true };
     }
 
-    // The panel went idle or was hidden: every line whose six seconds ran out while he was at the panel leaves. Only takes
-    // them off the pending list; the caller redraws: the whole board (OnIdleTick), or the task windows only (Hide, whose
-    // panel is going off screen).
+    // The panel went idle or was hidden, or the pointer left it (PointerLeft): every line whose six seconds ran out while
+    // he was at the panel leaves. Only takes them off the pending list; the caller redraws: the whole board (OnIdleTick,
+    // PointerLeft), or the task windows only (Hide, whose panel is going off screen).
     void LetOverClosesGo() =>
         pendingCloses.Where(p => p.Value.Over).Select(p => p.Key).ToList().ForEach(id =>
         {

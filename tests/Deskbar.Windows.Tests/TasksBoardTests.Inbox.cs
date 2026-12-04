@@ -514,6 +514,29 @@ public partial class TasksBoardTests
         Assert.Equal(TaskStatus.Done, t.Tasks.Board.Tasks.Single(x => x.Id == k.Done).Status);
     });
 
+    // Task 0469ea9b: a finished task he closed on Needs you stays there, struck through, while he works the tab; another
+    // tab lets it go, and it does not follow him into All struck through.
+    [Fact]
+    public void Another_tab_lets_the_finished_lines_he_closed_go() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: x => x.Status == TaskStatus.Done ? 0 : 1);
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        TouchPanel(t.Window);
+
+        Click(ButtonNamed(LineOf(t.Window, k.Done), "Close"));
+        t.Timers.FireAll();
+        Assert.True(t.Window.IsClosing(k.Done));
+
+        t.Window.ChooseInboxTab(InboxTab.All);
+
+        Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
+        Assert.DoesNotContain(k.Done, DrawnInboxLines(t));
+        Assert.Contains(k.Note, DrawnInboxLines(t));
+        Assert.Equal(TaskStatus.Closed, t.Tasks.Board.Tasks.Single(x => x.Id == k.Done).Status);
+    });
+
     // Task 9b7ac449: a Done task whose live session is busy right now shows Claude working, on its line and on its page,
     // in place of the done tick and "Finished. Check it and close". It stays Done, and its tick comes back when the
     // session goes idle.

@@ -122,10 +122,12 @@ public sealed partial class TasksBoard
         return moved;
     }
 
-    // A touch: the panel is not idle, and the idle timer runs if it was not running.
+    // A touch: the panel is not idle, and the idle timer runs if it was not running. Every touch is a pointer or a key in
+    // the panel, so the pointer is back (task 0469ea9b, see PointerLeft).
     void Touch()
     {
         idle = false;
+        pointerAway = false;
         touchedSinceTick = true;
         idleTimer ??= undoTimer(IdleAfter, OnIdleTick);
     }
@@ -218,9 +220,78 @@ public sealed partial class TasksBoard
         return view;
     }
 
+    // CLOSED LINES LEAVE ONCE HE LEAVES THE LIST (task 0469ea9b, Petre: "finished should clear up as soon as i'm out of the
+    // bar, or i switch to any other section, like claude or all. they should be there so that i'm not interrupted when i'm
+    // literally in that section and actively closing things").
+    //
+    // A line he closed stays, struck through with Undo, while he is at the panel (task af38579b, UndoWindowOver), so the
+    // lines under his pointer do not move while he goes down the list ticking. Until this task "at the panel" ended only
+    // when the panel went untouched for IdleAfter, so 45 to 90 seconds after he had moved on, the Finished section still
+    // showed twenty struck lines. The hold is for the list he is closing things in, while he is in it, so it now also ends:
+    //   - when the pointer leaves the panel (PointerLeft; the window checks it really is outside, TasksWindow.PointerOut):
+    //     every line past its six seconds leaves at once, and a line still inside its six seconds leaves when they end,
+    //     unless he has come back by then (a touch clears pointerAway);
+    //   - when he switches to another Inbox tab (Needs you, Claude, Notes, All) or another view (List, Matrix, Inbox,
+    //     Stats): LeftList / EndPendingCloses. Every line he closed goes, the ones still inside their six seconds too, since
+    //     the list he closed them in is no longer on screen; otherwise a struck line from Needs you would follow him into
+    //     All and wait there for the idle timer.
+    // Undo is gone for those lines from then on, as it is after the idle timer. The task stays closed either way.
+
+    // The pointer left the panel since its last touch (task 0469ea9b). Read by UndoWindowOver.
+    bool pointerAway;
+
+    /// <summary>
+    /// The pointer left the panel (TasksWindow's MouseLeave, once it has checked the pointer is really outside and no menu
+    /// or drag of the panel's is in flight): the lines he closed whose six seconds are over leave in one redraw.
+    /// </summary>
+    internal void PointerLeft()
+    {
+        if (disposed) return;
+        pointerAway = true;
+        if (!pendingCloses.Values.Any(p => p.Over)) return;
+        LetOverClosesGo();
+        Refresh();
+    }
+
+    /// <summary>
+    /// He switched the Inbox's tab: every line he closed leaves, and the board redraws. Whether it redrew, so the window
+    /// skips its own redraw when the board's already drew the new tab.
+    /// </summary>
+    internal bool LeftList()
+    {
+        if (disposed || !EndPendingCloses()) return false;
+        Refresh();
+        return true;
+    }
+
+    // Ends the undo window of every line he closed, past its six seconds or not: each leaves, out of a held list too (as
+    // Forget does, task 106bc422). The caller redraws. Whether there was any.
+    bool EndPendingCloses()
+    {
+        if (pendingCloses.Count == 0) return false;
+        pendingCloses.ToList().ForEach(p =>
+        {
+            p.Value.Timer.Dispose();
+            pendingCloses.Remove(p.Key);
+            letGo.Add(p.Key);
+        });
+        return true;
+    }
+
     // Started with the board's other subscriptions (the constructor), ended with them.
     IDisposable WatchTouches() =>
         new System.Reactive.Disposables.CompositeDisposable(
             Touched().Subscribe(_ => Touch()),
             System.Reactive.Disposables.Disposable.Create(() => idleTimer?.Dispose()));
+}
+
+internal sealed partial record TasksWindowActions
+{
+    /// <summary>The pointer left the panel (task 0469ea9b): TasksBoard.PointerLeft. None, nothing happens.</summary>
+    public Action? PointerLeft { get; init; }
+
+    /// <summary>
+    /// Another Inbox tab was chosen (task 0469ea9b): TasksBoard.LeftList, whether the board redrew. None, nothing happens.
+    /// </summary>
+    public Func<bool>? LeftList { get; init; }
 }

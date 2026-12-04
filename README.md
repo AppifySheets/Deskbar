@@ -531,8 +531,9 @@ skills for that workspace, the ones its repos keep in `.claude/skills` (the list
 gets its whole second row; click a line to open its task in the tasks panel, and close it there or
 with Close in the line's right-click menu, with six seconds to undo. In the tasks panel a line you close
 keeps its place, struck through and with Undo, for as long as you keep working in the panel, so the lines
-under it do not move up while you go down the list; it goes once you leave the panel alone for a minute or
-so, or hide it.
+under it do not move up while you go down the list; it goes as soon as the pointer leaves the panel or you
+switch to another tab (Needs you, Claude, Notes, All) or view, once you leave the panel alone for a minute or
+so, or when you hide it.
 An important task's title is bold and an urgent one's italic, which sorts the list into Covey's four
 quadrants; set them from a line's right-click menu or the toggles in the tasks panel, and drag a line up
 or down to reorder it. When there are more tasks than fit, the list scrolls with the mouse wheel.

@@ -181,6 +181,14 @@ public partial class TasksWindow : Window
         Activated += (_, _) => KeepKeysInPanel();
         // A press outside the keys card closes it (TasksWindow.KeysCard.cs).
         PreviewMouseDown += (_, e) => CloseKeysCardOnPressOutside(e);
+        // The pointer leaving the panel lets the lines he closed in it go (task 0469ea9b, TasksBoard.LineHold.cs), once
+        // PointerOut has made sure it really left.
+        MouseLeave += (_, _) =>
+        {
+            if (PointerOut()) Actions?.PointerLeft?.Invoke();
+        };
+        // A capture let go of (a press, a menu's) with the pointer already away: the MouseLeave came while it held.
+        LostMouseCapture += (_, _) => RecheckPointer();
         // Esc undoes the innermost thing; F2 edits the selected line's title in place (Ruling 38); Ctrl+F goes to the
         // search box (Task 7). Through Press, so the tests can hand it the modifiers a synthetic key event cannot carry.
         // Shift+F10 and Alt+letter come in as Key.System with the real key in SystemKey (TaskDetailWindow does the same), so
@@ -484,6 +492,32 @@ public partial class TasksWindow : Window
         // A text's height grip being dragged (task 2088e1ed, TasksWindow.BodyGrip.cs): a redraw would replace the grip.
         || bodyGripDragging
         || (Mouse.LeftButton == MouseButtonState.Pressed && IsMouseOver);
+
+    // Whether a MouseLeave of the window means the pointer left the panel (task 0469ea9b). Not while a menu of the panel's
+    // is open (its popup is a window of its own, and may hang past the panel's edge), nor while a line, a drop or a text
+    // grip is being dragged, nor while anything holds the mouse. And the cursor itself must be outside the window's
+    // rectangle, read from Windows rather than from WPF's last mouse position, which is the last point INSIDE: a popup or a
+    // tooltip over the panel can take a MouseLeave with the pointer still on the panel. GetCursorPos is in physical pixels
+    // (the app is per-monitor aware); PointFromScreen turns them into this window's DIPs.
+    bool PointerOut()
+    {
+        if (openMenu?.IsOpen == true || DragInFlight || bodyGripDragging || Mouse.Captured is not null) return false;
+        if (PresentationSource.FromVisual(this) is null || !NativeMethods.GetCursorPos(out var cursor)) return false;
+        var at = PointFromScreen(new Point(cursor.X, cursor.Y));
+        return at.X < 0 || at.Y < 0 || at.X >= ActualWidth || at.Y >= ActualHeight;
+    }
+
+    // WPF raises the window's MouseLeave once, when the pointer goes out. If PointerOut turned it down then (a menu open, a
+    // drag or a capture in flight), nothing raises it again once that ends with the pointer already away, and the lines he
+    // closed would wait for the idle timer after all (review of task 0469ea9b). So the end of each of those asks again:
+    // the menu's Closed, the drag's and drop's end, the window's LostMouseCapture. After the current step, at Background,
+    // since each of these runs in the middle of a press, a drop or a menu's close, and the board's redraw must not
+    // re-enter it. A pointer back over the panel by then is not out, and the board does nothing.
+    void RecheckPointer() =>
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+        {
+            if (!IsMouseOver && PointerOut()) Actions?.PointerLeft?.Invoke();
+        });
 
     // What waited is drawn now that nothing holds it. Not from inside a draw: clearing the rows takes the keyboard
     // from a box being replaced, and its LostKeyboardFocus lands here (CLAUDE.md, "Re-entrancy in the bar's rebuild",
@@ -3818,6 +3852,8 @@ public partial class TasksWindow : Window
         {
             if (openMenu == menu) openMenu = null;
             Flush();
+            // A menu dismissed with the pointer already away took the panel's MouseLeave while it was open (task 0469ea9b).
+            RecheckPointer();
         };
         openMenu = menu;
         menu.IsOpen = true;
