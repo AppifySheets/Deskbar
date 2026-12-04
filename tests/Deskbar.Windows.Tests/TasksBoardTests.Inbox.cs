@@ -801,6 +801,46 @@ public partial class TasksBoardTests
         Assert.False(t.Window.CurrentWorkspaceOn);
     });
 
+    // Task 6f96cb6e: the scope buttons are named after where you are, the workspace in front and, while it is in one, its
+    // group. The group button shows the tasks of every workspace in the group, and a fresh open keeps it.
+    [Fact]
+    public void The_scope_buttons_name_the_workspace_and_its_group() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var group = t.Harness.Manager.CreateGroup("IAM.GE", t.Sparrow).Value.Id;
+        Assert.True(t.Harness.Manager.MoveIntoGroup(t.Gepha, group).IsSuccess);
+        var sparrow = t.Tasks.AddNote("Sparrow note", t.Sparrow).Value.Id;
+        var gepha = t.Tasks.AddNote("GEPHA note", t.Gepha).Value.Id;
+        var free = t.Tasks.AddNote("Free note", Maybe<Guid>.None).Value.Id;
+        SwitchTo(t, t.Sparrow);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+
+        Assert.Equal("Sparrow", TextOf(ButtonNamed(t.Window.InboxHeaderShown!, "This workspace")));
+        Assert.Equal("IAM.GE", TextOf(ButtonNamed(t.Window.InboxHeaderShown!, "This group")));
+        // Under Everywhere a switch moves no line, and the names follow all the same (the Inbox's redraw signature).
+        SwitchTo(t, t.Gepha);
+        Assert.Equal("GEPHA", TextOf(ButtonNamed(t.Window.InboxHeaderShown!, "This workspace")));
+        SwitchTo(t, t.Sparrow);
+        Assert.Equal("Sparrow", TextOf(ButtonNamed(t.Window.InboxHeaderShown!, "This workspace")));
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "This group"));
+        Assert.True(t.Harness.Manager.State.TasksPanel!.CurrentGroup);
+        Assert.False(t.Harness.Manager.State.TasksPanel!.CurrentWorkspace);
+        var shown = t.Window.InboxShown!.Lines.Select(l => l.Id).ToArray();
+        Assert.Contains(sparrow, shown);
+        Assert.Contains(gepha, shown);
+        Assert.DoesNotContain(free, shown);
+
+        // A workspace that stands alone has no group button, and the group choice shows its own tasks meanwhile.
+        Assert.True(t.Harness.Manager.LeaveGroup(t.Gepha).IsSuccess);
+        SwitchTo(t, t.Gepha);
+        Assert.Equal("GEPHA", TextOf(ButtonNamed(t.Window.InboxHeaderShown!, "This workspace")));
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, "This group"));
+        Assert.Equal([gepha], t.Window.InboxShown!.Lines.Select(l => l.Id).Where(id => id == sparrow || id == gepha || id == free));
+    });
+
     // "By workspace" in the Filter sheet (task 522f234d, "make grouping by workspace in the tasks optional"). Ticked by
     // default, the grouping task 5fbb78ea shipped: under Everywhere a section's lines are in runs by workspace. Unticked,
     // they keep the List's order with no group set, so no workspace caption is drawn; the Filter button counts it, and the

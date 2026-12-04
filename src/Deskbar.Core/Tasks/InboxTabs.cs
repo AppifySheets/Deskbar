@@ -439,10 +439,12 @@ public static class InboxTabs
     /// unticked box changes no line and is not counted.
     /// </summary>
     // The hiding filters (see Hiding) plus the two that only arrange: folded subtasks and the unticked "By workspace" box.
+    // The group button (task 6f96cb6e) groups too, but only on a workspace in a group, which this cannot see: the caller
+    // passes the box as unticked only where it would group (TasksBoard.WithInbox), and the choice lets it through here.
     public static int FiltersOn(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where, TaskAssigneeFilter who,
         TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped) =>
         Hiding(status, claude, where, who, goal).Count
-        + new[] { subtasksFolded, workspacesUngrouped && where.Any }.Count(on => on);
+        + new[] { subtasksFolded, workspacesUngrouped && (where.Any || where.FollowsCurrentGroup) }.Count(on => on);
 
     /// <summary>
     /// The filters in force that HIDE tasks, in the Filter sheet's order: a status other than Open, the Claude switch, a
@@ -461,7 +463,7 @@ public static class InboxTabs
         {
             (Filter: InboxFilter.Status, On: status != TaskFilter.Open),
             (Filter: InboxFilter.Claude, On: claude != ClaudeSessionFilter.Off),
-            (Filter: InboxFilter.Workspace, On: !where.Any && !where.FollowsCurrent),
+            (Filter: InboxFilter.Workspace, On: !where.Any && !where.Follows),
             (Filter: InboxFilter.Assignee, On: who.Kind.HasValue),
             (Filter: InboxFilter.Goal, On: !goal.Any),
         }.Where(x => x.On).Select(x => x.Filter).ToArray();

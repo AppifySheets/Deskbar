@@ -998,6 +998,11 @@ public sealed record TasksPanelState(bool Open, double Width)
     // before it loads as false, and no migration.
     public bool CurrentWorkspace { get; init; }
 
+    // Whether the workspace filter is on the Inbox's group button (TaskWorkspaceFilter.CurrentGroup, task 6f96cb6e): the
+    // tasks of every workspace in the group of the one in front. Kept for the same reason as CurrentWorkspace, and never
+    // true together with it (TasksBoard.FilterWorkspace writes both). An init property, so an older file loads as false.
+    public bool CurrentGroup { get; init; }
+
     // Whether the "Subtasks" checkbox is UNticked (task 173ef268): subtasks folded into their parent's line, which still
     // counts them ("· 8 subtasks"), instead of drawn under it. Kept across opens and restarts for the same reason as
     // CurrentWorkspace: it is how Petre likes the list, not a look at the moment. Stored as the hiding, so false (an

@@ -899,12 +899,16 @@ public partial class TasksWindow : Window
             Filters.Children.Add(lines);
         }
         ClaudeLinesOn = view.ShowsClaudeLinesOnBar;
-        var following = view.Where.FollowsCurrent;
+        // Ticked under the Inbox's group button too (task 6f96cb6e): the list follows the desktop then as well, by the
+        // workspace's group, and unticking goes to every workspace either way.
+        var following = view.Where.Follows;
         var current = Flat(CheckContent(following, "Current workspace"), "Current workspace",
             () => Actions?.FilterWorkspace(following ? TaskWorkspaceFilter.All : TaskWorkspaceFilter.Current), new Thickness(6, 2, 8, 2));
         Picked(current, following);
         current.Margin = new Thickness(0, 0, 6, ChipRowGap);
-        current.ToolTip = "Only the tasks of the workspace you are on, following you when you switch desktops";
+        current.ToolTip = view.Where.FollowsCurrentGroup
+            ? "Only the tasks of the group of the workspace you are on (its own, when it is in no group), following you when you switch desktops"
+            : "Only the tasks of the workspace you are on, following you when you switch desktops";
         // A screen reader hears it as a checkbox's state, the same word the tests read.
         AutomationProperties.SetItemStatus(current, following ? "checked" : "unchecked");
         // Not in the Inbox's Filter sheet: its header's "This workspace | Everywhere" is this switch (task 740a2231).
@@ -3677,7 +3681,7 @@ public partial class TasksWindow : Window
     // chip is: an id no workspace has stands for "none of these". Under the checkbox the workspace in front is in the menu
     // too, but outlining it would say the filter is pinned to it, and picking it does pin it (and unticks the box).
     ContextMenu WorkspaceFilterMenu(TasksView view, Button anchor) =>
-        WorkspaceChipMenu.Build(view.Places, view.Where.Any || view.Where.FollowsCurrent ? Maybe.From(Guid.Empty) : view.Where.Workspace,
+        WorkspaceChipMenu.Build(view.Places, view.Where.Any || view.Where.Follows ? Maybe.From(Guid.Empty) : view.Where.Workspace,
             workspace => Actions?.FilterWorkspace(TaskWorkspaceFilter.On(workspace)), anchor,
             extra: [new WorkspaceChipMenu.Extra("All workspaces", view.Where.Any, () => Actions?.FilterWorkspace(TaskWorkspaceFilter.All))]);
 
