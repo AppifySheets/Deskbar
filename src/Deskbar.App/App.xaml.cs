@@ -3049,6 +3049,8 @@ public partial class App : Application
                 SessionWindow = SessionWindowOf,
                 // A line menu's "Start Claude on this" (Task 9): ClaudeTaskActions.Offer, which may open a pick list.
                 StartClaude = id => claudeActions?.Offer(id),
+                // "Start when there's room" under it (Deskbar task a535cefa): a start that waits its turn for a free slot.
+                StartWhenRoom = id => claudeActions?.OfferWhenRoom(id),
                 // The bar's Reevaluate asks first inside the usage reserve (task 7b445bda, App.ReserveAsk.cs).
                 GoPastReserve = GoPastReserve,
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
@@ -3517,6 +3519,9 @@ public partial class App : Application
                 // line menu and in the thread, and a redraw whenever `claude agents --json` gives a new list.
                 sessionsOf: task => claudeActions?.SessionsOf(task) ?? [],
                 startClaude: id => claudeActions?.Offer(id),
+                // "Start when there's room" under it (Deskbar task a535cefa): the same folder pick, then a start that
+                // waits its turn for a free slot, as `task start <id>` does.
+                startWhenRoom: id => claudeActions?.OfferWhenRoom(id),
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
                 // same start in the background, with no terminal; the task's own window opens without the keyboard (task 2d3ccb8d).
                 startClaudeInBackground: id => claudeActions?.OfferInBackground(id),
