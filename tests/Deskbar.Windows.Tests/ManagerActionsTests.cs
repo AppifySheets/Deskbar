@@ -367,6 +367,28 @@ public class ManagerActionsTests
     // Spec, "Where it runs": nothing stored, so the click starts Fable in the manager's own folder with the measured flags
     // (the briefing by its path in that folder, the shim by its full path with forward slashes), writes the briefing
     // there first, stores the new session's full id with today, and opens its window on the workspace in front.
+    // Task 1e8c8b98: the manager asks for what its allow rules do not cover only where Deskbar can show the question (the
+    // permission setting on, the Inbox look, the default for a profile with no panel state); the rig's profile has the
+    // setting off, so the starts below are dontAsk, and this one turns it on.
+    [Fact]
+    public void A_manager_started_with_permission_cards_on_asks_instead_of_being_refused()
+    {
+        using var rig = new Rig();
+        // The card needs the skill, the task hooks and the permission setting (AppState.ClaudePermissionsInEffect).
+        Assert.True(rig.Harness.Manager.SetClaudeSkill(true).IsSuccess);
+        Assert.True(rig.Harness.Manager.SetClaudeTasks(true).IsSuccess);
+        Assert.True(rig.Harness.Manager.SetClaudePermissions(true).IsSuccess);
+        rig.Harness.Manager.SaveTasksPanel(Deskbar.Core.Persistence.TasksPanelState.Default with { Inbox = true });
+        Assert.True(rig.Harness.Manager.State.ClaudePermissionsInEffect, "the permission setting is not in effect");
+        Assert.True(rig.Harness.Manager.State.TasksInbox, "the Inbox look is off");
+
+        Assert.True(rig.Manager.Open().IsSuccess);
+        rig.Settle();
+
+        var start = Assert.Single(rig.Cli.Acts).Arguments.ToList();
+        Assert.Equal("default", start[start.IndexOf("--permission-mode") + 1]);
+    }
+
     [Fact]
     public void First_click_starts_fable_in_the_manager_folder_and_stores_the_day()
     {
@@ -376,7 +398,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), start.Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, asks: false), start.Arguments);
         Assert.Contains("fable", start.Arguments);
         Assert.Contains($"Bash({rig.ShimForward} task:*)", start.Arguments);
         Assert.Equal(rig.Folder, start.Folder);
@@ -437,7 +459,7 @@ public class ManagerActionsTests
 
         Assert.Equal(2, rig.Cli.Acts.Count);
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), rig.Cli.Acts[1].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, asks: false), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         AssertAttachedOnTheWorkspaceInFront(rig, rig.Cli.NextId);
     }
@@ -685,7 +707,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir), rig.Cli.Acts[1].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, asks: false), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         Assert.Single(rig.Launches);
         Assert.Empty(rig.Told);
@@ -850,7 +872,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, ManagerSession.PageMessage("start with this", Maybe<string>.None)),
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, ManagerSession.PageMessage("start with this", Maybe<string>.None), asks: false),
             start.Arguments);
         var stored = rig.Harness.Manager.State.Manager!;
         Assert.Equal(rig.Cli.NextId, stored.SessionId);
