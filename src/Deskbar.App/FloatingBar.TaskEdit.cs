@@ -200,7 +200,8 @@ public partial class FloatingBar
         // Greyed out on a parent with open subtasks (task d73038e1), as on the panel's menu: the board refuses that close
         // (TaskBoard.Close, task 842e1ba4), so the item says why on hover instead of offering the click.
         var close = TaskMenuItem("Close", () => CloseWithUndo(line)).WithIcon(TaskMenuIcons.Close);
-        if (taskService.Board.OpenSubtaskCount(id) is > 0 and var open)
+        // Only the subtasks its close would not take along hold it (TaskBoard.CloseHeldBy, task a718f630).
+        if (taskService.Board.CloseHeldByCount(id) is > 0 and var open)
         {
             close.IsEnabled = false;
             close.ToolTip = TaskViews.CloseSubtasksFirst(open);

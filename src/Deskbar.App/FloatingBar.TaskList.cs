@@ -503,6 +503,9 @@ public partial class FloatingBar
     {
         public Maybe<string> Question { get; init; } = Maybe<string>.None;
 
+        // The Done subtasks the close takes along (TaskBoard.CarriedSubtasks, task a718f630), as they were: Undo's too.
+        public IReadOnlyList<TaskItem> Carried { get; init; } = [];
+
         public bool Selected { get; init; }
     }
 
@@ -2009,7 +2012,8 @@ public partial class FloatingBar
         // OPEN SUBTASKS FIRST (task 452487b4): nothing gets past them, not "Stop Claude and close" and not "Close anyway",
         // so a parent with an open subtask is refused at once, naming the subtask, rather than offering a menu whose
         // every item is then refused. The board's own Close checks them first too.
-        if (taskService.Board.OpenSubtaskCount(line.Id) > 0)
+        // Done subtasks close with it and hold nothing (TaskBoard.CloseHeldBy, task a718f630).
+        if (taskService.Board.CloseHeldByCount(line.Id) > 0)
         {
             Report(taskService.Close(line.Id));
             return;
@@ -2032,6 +2036,7 @@ public partial class FloatingBar
         {
             Question = taskService.Board.Tasks.TryFirst(t => t.Id == line.Id).Bind(t => t.Question),
             Selected = selection.IsSelected(line.Id),
+            Carried = taskService.Board.CarriedSubtasks(line.Id),
         };
         pending = pending with { Timer = TaskUndoTimer(UndoWindow, () => ForgetPendingClose(pendingCloses.FirstOrDefault(p => p.Line.Id == line.Id), repaint: true)) };
         pendingCloses.Add(pending);
@@ -2122,7 +2127,7 @@ public partial class FloatingBar
     {
         if (taskService is null || pendingCloses.FirstOrDefault(p => p.Line.Id == id) is not { } pending) return;
         ForgetPendingClose(pending, repaint: false);
-        var reopened = taskService.UndoClose(id, pending.Was, pending.Question);
+        var reopened = taskService.UndoClose(id, pending.Was, pending.Question, pending.Carried);
         // The line Petre had picked is picked again: the close took the selection away (ruling 21), the undo gives it back.
         if (reopened.IsSuccess && pending.Selected) selection.Select(id);
         // Reopen pulses Changed, which repaints; a refusal (the task is gone) still needs the line taken away.

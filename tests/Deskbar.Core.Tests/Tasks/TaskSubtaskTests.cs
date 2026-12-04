@@ -328,6 +328,102 @@ public class TaskSubtaskTests
         Assert.Equal(clock, closed.UpdatedAt);
     }
 
+    // --- a parent's close takes its done subtasks along (task a718f630: "closing a parent should close all children if
+    // they're all done") ----------------------------------------------------------------------------
+
+    // Both subtasks Done: the parent's tick closes the three of them, in one change, all with the close's stamp.
+    [Fact]
+    public void Closing_a_parent_closes_its_done_subtasks_with_it()
+    {
+        var board = Family().SetStatus(child, TaskStatus.Done, clock).Value.SetStatus(sibling, TaskStatus.Done, clock).Value;
+        Later();
+
+        var closed = board.Close(parent, clock).Value;
+
+        new[] { parent, child, sibling }.ToList().ForEach(id =>
+        {
+            Assert.Equal(TaskStatus.Closed, Get(closed, id).Status);
+            Assert.Equal(clock, Get(closed, id).UpdatedAt);
+        });
+        Assert.True(Get(closed, loner).IsOpen);
+        Assert.Equal(0, board.CloseHeldByCount(parent));
+    }
+
+    // A subtask already closed by hand stays as it was: the close carries open Done subtasks only.
+    [Fact]
+    public void A_subtask_closed_earlier_keeps_its_own_close()
+    {
+        var board = Family().Close(child, clock).Value.SetStatus(sibling, TaskStatus.Done, clock).Value;
+        var childClosedAt = Get(board, child).UpdatedAt;
+        Later();
+
+        var closed = board.Close(parent, clock).Value;
+
+        Assert.Equal(childClosedAt, Get(closed, child).UpdatedAt);
+        Assert.Equal(TaskStatus.Closed, Get(closed, sibling).Status);
+    }
+
+    // One Done and one not: only the unfinished one holds the close, and only it is named.
+    [Fact]
+    public void Only_an_unfinished_subtask_holds_the_close_back()
+    {
+        var board = Family().SetStatus(child, TaskStatus.Done, clock).Value;
+
+        var refused = board.Close(parent, clock);
+
+        Assert.Equal("Close its open subtask first: \"Sibling\"", refused.Error);
+        Assert.Equal(1, board.CloseHeldByCount(parent));
+        Assert.Equal(TaskStatus.Done, Get(board, child).Status);
+    }
+
+    // A recurring subtask is never carried: closing it would end its schedule, which is his call on that task.
+    [Fact]
+    public void A_done_recurring_subtask_holds_the_close_back()
+    {
+        var repeat = new TaskRepeat(TaskRepeats.Parse("every 1h 09:00-19:00").Value, "sonnet", @"E:\repos\TaskSpaces");
+        var board = Family().SetStatus(child, TaskStatus.Done, clock).Value.SetStatus(sibling, TaskStatus.Done, clock).Value;
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == sibling ? t with { Repeat = repeat } : t).ToArray());
+
+        Assert.Equal("Close its open subtask first: \"Sibling\"", board.Close(parent, clock).Error);
+    }
+
+    // Undo brings back exactly what the close took: the parent as it was, and its carried subtasks as Done.
+    [Fact]
+    public void Undo_brings_the_carried_subtasks_back_as_done()
+    {
+        var board = Family().Close(child, clock).Value;
+        Later();
+        board = board.SetStatus(sibling, TaskStatus.Done, clock).Value.SetStatus(parent, TaskStatus.Done, clock).Value;
+        board = board.Snooze(sibling, clock.AddDays(1), clock).Value;
+        Later();
+        var carried = board.CarriedSubtasks(parent);
+        var closed = board.Close(parent, clock).Value;
+        Later();
+        // "Stop Claude and close" notes on the parent right after its close, which restamps it: Undo must not care.
+        closed = closed.Comment(parent, Maybe<string>.None, "Stopped", clock, Guid.NewGuid()).Value;
+
+        var undone = closed.UndoClose(parent, TaskStatus.Done, Maybe<string>.None, clock, carried: carried).Value;
+
+        Assert.Equal([sibling], carried.Select(t => t.Id));
+        Assert.Equal(TaskStatus.Done, Get(undone, parent).Status);
+        Assert.Equal(TaskStatus.Done, Get(undone, sibling).Status);
+        // Its snooze came back with it: the close's change of status had dropped it.
+        Assert.Equal(Get(board, sibling).SnoozedUntil, Get(undone, sibling).SnoozedUntil);
+        // Closed by hand before the parent's close: not the close's to give back.
+        Assert.Equal(TaskStatus.Closed, Get(undone, child).Status);
+    }
+
+    [Fact]
+    public void Nothing_is_carried_while_the_close_is_held() =>
+        Assert.Empty(Family().SetStatus(child, TaskStatus.Done, clock).Value.CarriedSubtasks(parent));
+
+    [Fact]
+    public void The_tick_says_a_close_takes_the_done_subtasks_along()
+    {
+        Assert.Equal("Tick off: closes Claude's task and its done subtasks", TaskViews.TickTip(true, 0, carriesDone: true));
+        Assert.Equal("Close its open subtask first", TaskViews.TickTip(true, 1, carriesDone: true));
+    }
+
     // "Stop Claude and close" (task 37cd7081) gets past a live session only, never past open subtasks.
     [Fact]
     public void Stopping_claude_never_closes_a_parent_with_open_subtasks() =>

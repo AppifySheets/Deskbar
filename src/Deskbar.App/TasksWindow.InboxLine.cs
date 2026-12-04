@@ -183,10 +183,11 @@ public partial class TasksWindow
         // A parent with an open subtask is not closeable (task d73038e1, TaskViews.FinishedWaitsForSubtasks' comment): its
         // tile is the plain mark, not a tick to click, and says why on hover. Not the recheck branch below either, which
         // would turn a finished task's mark into a "recheck" it never had.
-        else if (row.SubtaskCount > 0 && line.Mark is InboxMark.Note or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
+        // Only the subtasks its close would not take along count (TaskRowView.CloseHeldBy, task a718f630).
+        else if (row.CloseHeldBy > 0 && line.Mark is InboxMark.Note or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
         {
             tile.Child = Centred(icon);
-            tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {TaskViews.CloseSubtasksFirst(row.SubtaskCount)}";
+            tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {TaskViews.CloseSubtasksFirst(row.CloseHeldBy)}";
         }
         else if (line.Mark is InboxMark.Note or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
         {
@@ -194,7 +195,7 @@ public partial class TasksWindow
             // open subtasks), drawn as the mockup's empty box. A finished task's tick closes it the same way: it is drawn
             // as a tick in a circle, which reads as a tick box, and a click on it used to open the page instead (Luka on
             // build 4: "I had impression that if task is finished I could click on this tick and task would close").
-            var close = Small(icon, "Close", () => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking));
+            var close = Small(icon, "Close", () => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
             close.Padding = new Thickness(0);
             close.Width = 36;
             close.Height = 36;
@@ -351,7 +352,7 @@ public partial class TasksWindow
             Add("open", OpenInWindowText, _ => openWindow(row.Id), "Read and edit the whole task in a window of its own");
         if (open && Actions?.Snooze is not null) Add("snooze", "Snooze", b => OpenSnoozeMenu(row.Id, b), "Hide it for a while");
         // No Close while a subtask is open (task d73038e1): the board would refuse it, so the button is not offered.
-        if (open && row.SubtaskCount == 0) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.SubtaskCount, row.ClaudeWorking));
+        if (open && row.CloseHeldBy == 0) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
         if (!row.Closing)
         {
             Add("more", "More", _ => OpenMenuFor(row.Id), "Edit, status, move, delete");

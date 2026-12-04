@@ -304,6 +304,9 @@ public sealed partial class TasksBoard : IDisposable
     {
         public Maybe<string> Question { get; init; } = Maybe<string>.None;
 
+        // The Done subtasks the close takes along (TaskBoard.CarriedSubtasks, task a718f630), as they were: Undo's too.
+        public IReadOnlyList<TaskItem> Carried { get; init; } = [];
+
         public bool Selected { get; init; }
 
         public bool Expanded { get; init; }
@@ -1588,7 +1591,8 @@ public sealed partial class TasksBoard : IDisposable
         // OPEN SUBTASKS FIRST (task 452487b4): neither menu below gets past them ("Stop Claude and close" and "Close anyway"
         // are both refused for a parent with an open subtask), so the refusal, naming the subtask, comes straight away on
         // the line instead of a menu whose every item is then refused. The board's own Close checks them first too.
-        if (tasks.Board.OpenSubtaskCount(id) > 0) return Report(tasks.Close(id), id);
+        // Done subtasks close with it and hold nothing (TaskBoard.CloseHeldBy, task a718f630).
+        if (tasks.Board.CloseHeldByCount(id) > 0) return Report(tasks.Close(id), id);
         if (!stopClaude && TaskBoard.ClaudeStillWorking(task))
         {
             window.OpenStopClaudeMenu(id);
@@ -1611,6 +1615,7 @@ public sealed partial class TasksBoard : IDisposable
             Question = task.Question,
             Selected = selection.IsSelected(id),
             Expanded = wasExpanded,
+            Carried = tasks.Board.CarriedSubtasks(id),
         };
         var closed = !stopClaude ? tasks.Close(id, anyway: anyway)
             : stopClaudeAndClose is { } stop ? stop(task)
@@ -1634,7 +1639,7 @@ public sealed partial class TasksBoard : IDisposable
         pending.Timer.Dispose();
         // The thread the close folded opens again, before UndoClose's pulse redraws (task 44605767, see Close).
         if (pending.Expanded) expanded.Add(id);
-        var back = tasks.UndoClose(id, pending.Was, pending.Question);
+        var back = tasks.UndoClose(id, pending.Was, pending.Question, pending.Carried);
         if (back.IsSuccess && pending.Selected) selection.Select(id);
         // SetStatus pulses Changed, which redraws; a refusal (the task is gone) still needs the line taken away.
         if (back.IsFailure) Refresh();
@@ -2296,6 +2301,8 @@ public sealed partial class TasksBoard : IDisposable
         // parent" in the line's menu, the task window's Parent section).
         ParentId = tasks.Board.ParentOf(task).Map(p => (Guid?)p.Id).GetValueOrDefault(),
         SubtaskCount = tasks.Board.OpenSubtaskCount(task.Id),
+        // ...and how many of them hold its close back (task a718f630): Done ones close with it, so they do not.
+        CloseHeldBy = tasks.Board.CloseHeldByCount(task.Id),
         // Claude still at it (task 37cd7081): the tick's tip says it will offer to stop Claude.
         ClaudeWorking = TaskBoard.ClaudeStillWorking(task),
         // Not finished and not merged (task 579f2e4c): the tick's tip says it will ask before closing.
@@ -2329,7 +2336,8 @@ public sealed partial class TasksBoard : IDisposable
                         Closing = pendingCloses.ContainsKey(c.Id),
                         // For a drag of its entry out of the thread (task f64d06ae): the drop rule asks for it.
                         Quadrant = c.Quadrant,
-                        TickTip = TaskViews.TickTip(c.IsClaudes, tasks.Board.OpenSubtaskCount(c.Id), TaskBoard.ClaudeStillWorking(c), tasks.Unfinished(c)),
+                        TickTip = TaskViews.TickTip(c.IsClaudes, tasks.Board.CloseHeldByCount(c.Id), TaskBoard.ClaudeStillWorking(c), tasks.Unfinished(c),
+                            carriesDone: tasks.Board.OpenSubtaskCount(c.Id) > 0),
                     }).ToArray())
                 .GetValueOrDefault([])
             : [],
@@ -2803,6 +2811,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>How many open subtasks the task has, drawn after its title ("· 2 subtasks"); 0 for none.</summary>
     public int SubtaskCount { get; init; }
+
+    /// <summary>
+    /// How many of its open subtasks hold its close back (TaskBoard.CloseHeldBy, task a718f630); 0 lets it close. Every
+    /// tick, Close button and menu item gates on this, not on <see cref="SubtaskCount"/>: Done subtasks close with it.
+    /// </summary>
+    public int CloseHeldBy { get; init; }
 
     /// <summary>Whether Claude is still working on the task (TaskBoard.ClaudeStillWorking): its tick offers to stop it.</summary>
     public bool ClaudeWorking { get; init; }
