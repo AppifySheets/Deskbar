@@ -29,7 +29,7 @@ Every screen's strip, the current workspace's titled list and the Windows taskba
 
 ## Settings
 
-The **Window list** submenu sets where the list goes. The fewest lines the window list keeps is a slider on Manage's Settings tab.
+The **Window list** submenu sets where the list goes. **Keep new windows off this screen**, at the top of a strip's menu, keeps that one screen for what you put there yourself (see [Where windows go](where-windows-go.md#a-screen-kept-clear)). The fewest lines the window list keeps is a slider on Manage's Settings tab.
 
 The previous workspace's item follows **Show the previous workspace on the strips and the taskbar** in Manage. Until you choose, it is on while the window list is on the screens and Windows' taskbar auto-hides, and off otherwise. Once you tick or untick the box, your choice holds from then on, and it takes effect at once.
 

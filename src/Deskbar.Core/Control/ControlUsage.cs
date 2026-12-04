@@ -414,6 +414,12 @@ public static class ControlUsage
                 + "      starts the exe again bare; VS Code and a browser then restore their own windows, and the folder\n"
                 + "      each editor window has open puts it back in the workspace it was in)"),
         ]),
+        new("Screen strip menu", [
+            new("keep-clear", "[<screen> on|off | <screen> allow|disallow <app>]",
+                "Keep new windows off this screen (a new window that opens there moves to another screen, unless its\n"
+                + "      app is allowed there; a window you drag or drop there allows its app). With no arguments, lists\n"
+                + "      every screen, whether it is kept clear and its allowed apps; allow|disallow edits that list"),
+        ]),
         new("Bar", [
             new("bar", "minimize|restore|dock|undock|across|edge",
                 "Minimize bar, or bring it back; turn the Dock to screen edge setting on or off; dock across the line between two screens, or back to one screen's edge"),

@@ -28,7 +28,7 @@ namespace Deskbar.Core;
 //                    a workspace lists what belongs to it even when nothing is running)
 // Single-threaded by design: all events arrive on the UI dispatcher thread (WinEvent
 // hooks deliver there), and all UI calls originate there too. No locks needed.
-public sealed class WorkspaceManager(
+public sealed partial class WorkspaceManager(
     IVirtualDesktopService desktops,
     IWindowMonitor monitor,
     IWindowTitles titles,
@@ -448,7 +448,12 @@ public sealed class WorkspaceManager(
             // memory, not the rename ledger. What it can change is which MONITOR the window is
             // on, and that is read fresh from the OS on every overview build, so the only thing
             // ever missing was a reason to build one.
-            case WindowEventKind.Moved: stateChanged.OnNext(Unit.Default); break;
+            // ...and since the kept-clear screens (WorkspaceManager.KeptClear.cs), one thing it does change: a window
+            // dragged by hand onto a kept-clear screen allows its app there.
+            case WindowEventKind.Moved:
+                NoteMovedByHand(e.Window);
+                stateChanged.OnNext(Unit.Default);
+                break;
             // Same deal, same reason: a window going down or coming back up changes nothing this
             // class owns, and whether it is iconic is read fresh from the OS on every overview
             // build. All that was missing was a reason to build one -- without it the icon kept
@@ -527,6 +532,10 @@ public sealed class WorkspaceManager(
                     if (decided.Screen is { } screen) PutOnStartedScreen(window, screen);
                 });
 
+        // After every placement tier, so a window placed on a kept-clear screen by memory or a rule is still taken off
+        // it, and a start that named that screen (PutOnStartedScreen above) is not (WorkspaceManager.KeptClear.cs).
+        KeepNewWindowOff(window);
+
         // Fire-and-forget for the same reason as above. WantedName rather than the rules directly, so an
         // app named by its folder (#136) gets that name here too -- which for a window that opens with a
         // folder already loaded is the only chance before it is on screen.
@@ -594,6 +603,8 @@ public sealed class WorkspaceManager(
         // (WatchStartedScreens).
         RecheckAppStarts();
         WatchStartedScreens();
+        // A window moved off a kept-clear screen that an app put back there (WorkspaceManager.KeptClear.cs).
+        WatchKeptOff();
     }
 
     // The window list, reconciled against the OS. Rides the same 5s sweep ResyncActiveWindow does.
@@ -2874,6 +2885,8 @@ public sealed class WorkspaceManager(
         // The aim first, before anything moves (see aimedScreen): a move without one clears an older aim, so it
         // cannot outlive the drop that set it.
         Aim(info.Handle, monitor)
+        // A drop on a kept-clear screen allows the window's app there (WorkspaceManager.KeptClear.cs).
+        .Bind(() => AllowOnAim(info, monitor))
         // Explicitly moving a pinned window to ONE workspace is a statement that it
         // should no longer be on ALL of them -- unpin first, then place (spec).
         .Bind(() => desktops.IsPinned(info.Handle))

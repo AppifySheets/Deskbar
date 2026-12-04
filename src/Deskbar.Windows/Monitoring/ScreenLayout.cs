@@ -265,6 +265,38 @@ public sealed class ScreenLayout : IScreenLayout
         return (numbers, primary, placement, workAreas);
     }
 
+    // Display number -> the attached monitor's device interface path (NativeMethods.DISPLAY_DEVICE has the shape), for
+    // the kept-clear screens (WorkspaceManager.KeptClear.cs). Numbered by the same "\\.\DISPLAYn" reading MonitorNumbers
+    // uses, so a number here is a number there; only displays MonitorNumbers also reports are kept. A display whose
+    // monitor reports no path is left out, and a kept-clear entry then simply finds no screen.
+    public IReadOnlyDictionary<int, string> MonitorIds()
+    {
+        var connected = MonitorNumbers().Placement.Keys.ToHashSet();
+        return Enumerable.Range(0, 32)
+            .Select(i => Adapter((uint)i))
+            .TakeWhile(a => a.HasValue)
+            .Select(a => (Number: Number(a.Value.DeviceName), Id: MonitorIdOn(a.Value.DeviceName)))
+            .Where(m => m.Number is { } n && connected.Contains(n) && !string.IsNullOrEmpty(m.Id))
+            .GroupBy(m => m.Number!.Value)
+            .ToDictionary(g => g.Key, g => g.First().Id);
+    }
+
+    static DISPLAY_DEVICE BlankDevice() => new() { cb = System.Runtime.InteropServices.Marshal.SizeOf<DISPLAY_DEVICE>() };
+
+    // The adapter output at `index`, or None past the last one (the enumeration ends at the first refusal).
+    static Maybe<DISPLAY_DEVICE> Adapter(uint index)
+    {
+        var device = BlankDevice();
+        return EnumDisplayDevices(null, index, ref device, 0) ? device : Maybe<DISPLAY_DEVICE>.None;
+    }
+
+    // The device interface path of the first monitor on adapter output `adapterName`, or "" when it reports none.
+    static string MonitorIdOn(string adapterName)
+    {
+        var monitor = BlankDevice();
+        return EnumDisplayDevices(adapterName, 0, ref monitor, EDD_GET_DEVICE_INTERFACE_NAME) ? monitor.DeviceID : "";
+    }
+
     // "\\.\DISPLAY12" -> 12. Null for anything that does not end in digits, which is not a
     // shape Windows produces but is cheaper to tolerate than to assume away.
     static int? Number(string device)

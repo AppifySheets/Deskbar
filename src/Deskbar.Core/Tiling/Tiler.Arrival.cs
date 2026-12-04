@@ -168,9 +168,15 @@ public sealed partial class Tiler
 
     // The screen an arrival must stay on: the one a by-hand move aimed it at (taken from the manager, so one drop
     // decides one arrival), or, for a window just restored from minimized, the screen it is on.
+    //
+    // A third kind of window keeps its screen too (task c32c28bc, WorkspaceManager.KeptClear.cs): one that opened on a
+    // KEPT-CLEAR screen whose app is allowed there (the teleprompter opening on its screen). Free to move, the
+    // fewest-windows rule would carry it off a screen it belongs on.
     Maybe<int> KeptScreenOf(WindowHandle window) =>
         manager.TakeAimedScreen(window)
-            .Or(() => unminimized == window ? surface.ScreenOf(window) : Maybe<int>.None);
+            .Or(() => unminimized == window ? surface.ScreenOf(window) : Maybe<int>.None)
+            .Or(() => surface.ScreenOf(window) is var s && manager.KeptClearScreenNumbers().Contains(s) && manager.MayStayOn(window, s)
+                ? Maybe<int>.From(s) : Maybe<int>.None);
 
     // The tile last used among those on screen `number` (LastUsed's rules otherwise), for an aimed arrival.
     Maybe<WindowHandle> LastUsedOn(TileBoard board, WindowHandle except, int number) =>
@@ -222,12 +228,17 @@ public sealed partial class Tiler
         WindowHandle window, Maybe<int> recentScreen, int own)
     {
         var guarded = ProtectedAmong(board);
+        // A KEPT-CLEAR screen (task c32c28bc, WorkspaceManager.KeptClear.cs) comes after every other one, blocked ones
+        // included: a new window goes there only when every screen is kept clear.
+        var clear = manager.KeptClearScreenNumbers();
         var counts = screens.Keys.Order()
             .Select(n => (Number: n, Windows: board.On(n).Count + aside.Count(w => surface.ScreenOf(w) == n),
+                KeptClear: clear.Contains(n),
                 Blocked: BlockedReason(board, n, guarded) is not null && !HasOpening(workspace, screens[n], board.On(n).Count)))
             .ToList();
         var chosen = counts
-            .OrderBy(c => c.Blocked)
+            .OrderBy(c => c.KeptClear)
+            .ThenBy(c => c.Blocked)
             .ThenBy(c => c.Windows)
             .ThenBy(c => recentScreen == c.Number ? 0 : c.Number == own ? 1 : 2)
             .ThenBy(c => c.Number)
@@ -235,7 +246,7 @@ public sealed partial class Tiler
             .TryFirst()
             .GetValueOrDefault(own);
         // One line per arrival with every screen's count, so "why did it go there" is answered from the trace alone.
-        trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, windows per screen {string.Join(", ", counts.Select(c => $"{c.Number}:{c.Windows}{(c.Blocked ? " (blocked)" : "")}"))}, it goes to screen {chosen}");
+        trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, windows per screen {string.Join(", ", counts.Select(c => $"{c.Number}:{c.Windows}{(c.KeptClear ? " (kept clear)" : c.Blocked ? " (blocked)" : "")}"))}, it goes to screen {chosen}");
         return chosen;
     }
 
@@ -313,8 +324,9 @@ public sealed partial class Tiler
     // not maximized (still restoring; TileArrival never splits those either).
     Maybe<int> FreeElsewhere(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board, int except,
         IReadOnlySet<WindowHandle> guarded) =>
+        // Never a kept-clear screen (task c32c28bc): the redirect is for a window free to move, which never goes there.
         screens.Values
-            .Where(s => s.Number != except)
+            .Where(s => s.Number != except && !manager.KeptClearScreenNumbers().Contains(s.Number))
             .Select(s => (s.Number, Area: LargestFreeArea(workspace, s, board.On(s.Number), guarded)))
             .Where(c => c.Area.HasValue)
             .OrderByDescending(c => c.Area.Value)

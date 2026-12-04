@@ -406,7 +406,8 @@ public partial class FloatingBar
     // the bar's own is, and held like every menu on this surface (HoldFadeWhileOpen), so a rebuild waits for it.
     ContextMenu? stripMenu;
 
-    internal void OpenStripMenu()
+    // `strip` is the strip that was right-clicked, for the items about its own screen (FloatingBar.KeptClear.cs).
+    internal void OpenStripMenu(ScreenStrip? strip = null)
     {
         if (stripMenu is null)
         {
@@ -417,6 +418,7 @@ public partial class FloatingBar
         // it that screen's scaling (OwnMenus.AtPointer). Kept when the pointer is over none of the app's windows.
         stripMenu.PlacementTarget = OwnMenus.WindowUnderPointer() ?? stripMenu.PlacementTarget;
         FillBarMenu(stripMenu);
+        if (strip is not null) AddKeepClearItems(stripMenu, strip.Screen);
         stripMenu.IsOpen = true;
     }
 

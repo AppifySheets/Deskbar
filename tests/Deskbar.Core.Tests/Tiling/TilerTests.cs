@@ -93,8 +93,10 @@ public sealed partial class TilerTests : IDisposable
 
     // Starts the manager and the Tiler with Alpha current. Alpha starts tiled and Pro on, unless a test says
     // otherwise. `gap` and `layouts` (Alpha's stored split trees) are for a test that starts from a hand-made shape.
+    // `layout` gives the manager a screen layout, for a test that needs its monitor identities (the kept-clear
+    // screens); every other test runs without one, as before.
     void Start(bool alphaTiled = true, bool betaTiled = false, IScheduler? inputs = null, int gap = Gap,
-        ValueList<ScreenTileLayout>? layouts = null)
+        ValueList<ScreenTileLayout>? layouts = null, FakeScreenLayout? layout = null)
     {
         new[] { alpha, beta }.ToList().ForEach(w => desktops.Desktops.Add(new DesktopInfo(w.DesktopId!.Value, w.Name)));
         desktops.CurrentDesktopId = alpha.DesktopId!.Value;
@@ -103,7 +105,7 @@ public sealed partial class TilerTests : IDisposable
             TileGap = gap,
             Workspaces = [alpha with { Tiled = alphaTiled, TileLayouts = layouts ?? [] }, beta with { Tiled = betaTiled }],
         };
-        manager = new WorkspaceManager(desktops, monitor, titles, store);
+        manager = new WorkspaceManager(desktops, monitor, titles, store, screenLayout: layout);
         Assert.True(manager.Start().IsSuccess);
         tiler = new Tiler(manager, desktops, monitor, surface, () => pro, traced.Add, () => time, dropping.Contains, inputs);
         tiler.Start();

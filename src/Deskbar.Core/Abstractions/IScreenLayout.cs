@@ -47,4 +47,10 @@ public interface IScreenLayout
     // Restored only: the caller has already left out maximized, snapped and minimized windows, whose rectangles are
     // the shell's (a maximized or snapped window's) or nonsense (a minimized one's, at -32000).
     Result Nudge(WindowHandle window, WindowRect rect);
+
+    // Display number -> the monitor's own identity (its device interface path, see ScreenLayout.MonitorIds), which
+    // survives the display being renumbered or unplugged and plugged back in. For the kept-clear screens
+    // (WorkspaceManager.KeptClear.cs, task c32c28bc). Empty by default, for fakes and compatibility mode, where a
+    // kept-clear setting then finds no screen and does nothing.
+    IReadOnlyDictionary<int, string> MonitorIds() => new Dictionary<int, string>();
 }
