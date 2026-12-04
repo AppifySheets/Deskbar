@@ -345,6 +345,21 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
         .GetValueOrDefault(Maybe<string>.None);
 
     /// <summary>
+    /// Everything still waiting for a session whose process has just been stopped (task 060f6502, the comment box's "Stop
+    /// Claude's turn and send now"): a claim a mail script left behind when the stop ended it mid-hook, the mid-turn file
+    /// and the inbox, oldest first, taken out as <see cref="Take"/> takes them. None when nothing waits.
+    /// </summary>
+    // Only once the process is gone (`claude stop` returns then): a claim left behind is safe to take only when no tool
+    // call of the session can still be in its hooks, which Register otherwise waits for by running at the turn's end.
+    public Maybe<string> TakeAfterStop(string sessionId) =>
+        Named(sessionId).Map(name =>
+            {
+                Result.Try(() => RestoreClaims(name));
+                return Take(sessionId);
+            })
+            .GetValueOrDefault(Maybe<string>.None);
+
+    /// <summary>
     /// The session's waiter is retired, its inbox kept: only the gen file goes, so every waiter still running for it exits
     /// at its next look (task daeaa26c). Deskbar calls this right before it resumes a session. A waiter outlives the Claude
     /// process that started it (measured 2026-11-26: two waiters were still polling a day after their sessions' processes

@@ -3254,8 +3254,55 @@ public partial class TasksWindow : Window
                 },
                 // The pictures waiting to go with the comment, each with its x (TasksWindow.Images.cs).
                 PendingRow(id),
+                // "Stop Claude's turn and send now" (task 060f6502), while there is a turn to stop (StopTickRow).
+                StopTickRow(id, stop is not null && !toManager),
             },
         };
+    }
+
+    // STOP CLAUDE'S TURN AND SEND NOW (task 060f6502; the user: "my messages should have a way to override what claude is
+    // doing. a checkbox next to it that will do what escape would in the terminal, stop current work and have my last
+    // messages considered"). A tick box under the comment box, shown only while the box carries Stop (a background session
+    // of the task in a turn, the Stop button's own rule), since only such a turn can be stopped from here. Ticked, the next
+    // post ends that turn as Esc does and the session reads the comment at once, with anything it had not read yet
+    // (TasksWindowActions.CommentStoppingTurn, CommentWaker's STOP AND SEND); unticked, the comment reaches it at its next
+    // tool call, as before. It unticks after each post, so one stop is one decision, and it is forgotten once the turn
+    // is over, so a later turn never starts with it already ticked. Drawn as the toolbar's boxes are (CheckContent), not
+    // a WPF CheckBox, which a light Windows theme would draw light on this dark page. Not bound to Esc in the box: Esc
+    // already leaves a task's page and closes the box's lists there (Escape).
+    readonly HashSet<Guid> stopAndSend = [];
+
+    internal const string StopAndSendText = "Stop Claude's turn and send now";
+
+    UIElement StopTickRow(Guid id, bool shown)
+    {
+        if (!shown || Actions?.CommentStoppingTurn is null)
+        {
+            stopAndSend.Remove(id);
+            return new Border { Visibility = Visibility.Collapsed };
+        }
+        // The toggle is Flat's own press: Flat marks the click handled, so a Click handler added afterwards never runs.
+        Button? tick = null;
+        tick = Flat(CheckContent(stopAndSend.Contains(id), StopAndSendText), StopAndSendText, () =>
+        {
+            if (!stopAndSend.Remove(id)) stopAndSend.Add(id);
+            Show();
+        }, new Thickness(6, 2, 8, 2));
+        void Show()
+        {
+            var on = stopAndSend.Contains(id);
+            if (tick is null) return;
+            tick.Content = CheckContent(on, StopAndSendText);
+            tick.Background = Brushes.Transparent;
+            tick.ToolTip = on
+                ? "Your next comment stops what Claude is doing, as Esc does in a terminal, and Claude reads it at once, with any earlier messages it had not read yet. Untick to let it arrive at Claude's next step"
+                : "Tick to stop what Claude is doing when you post, as Esc does in a terminal, so it reads your comment at once. Unticked, the comment reaches Claude at its next step";
+            AutomationProperties.SetItemStatus(tick, on ? "checked" : "unchecked");
+        }
+        Show();
+        tick.HorizontalAlignment = HorizontalAlignment.Left;
+        tick.Margin = new Thickness(6, 2, 0, 0);
+        return tick;
     }
 
     // The Stop beside send (task e58a63c4): a white square on a round grey disc, send's size, the stop face chat apps use. Grey
@@ -3344,8 +3391,13 @@ public partial class TasksWindow : Window
         drafts.Remove(id);
         if (commentBoxes.TryGetValue(id, out var box)) box.Text = "";
         // The manager's box (task 6c4c067f) sends to the manager rather than posting a comment on a task.
-        if (id == Deskbar.Core.Tasks.ManagerSession.PageId ? SendToManager(comment.Markdown) : Actions.Comment(id, comment.Markdown))
+        // Ticked "Stop Claude's turn and send now" (task 060f6502, StopTickRow): posted with the stop asked for, and unticked.
+        var stopsTurn = stopAndSend.Contains(id) && Actions.CommentStoppingTurn is not null;
+        if (id == Deskbar.Core.Tasks.ManagerSession.PageId ? SendToManager(comment.Markdown)
+            : stopsTurn ? Actions.CommentStoppingTurn!(id, comment.Markdown)
+            : Actions.Comment(id, comment.Markdown))
         {
+            stopAndSend.Remove(id);
             Posted(id);
             return true;
         }

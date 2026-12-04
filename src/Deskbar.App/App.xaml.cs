@@ -2624,7 +2624,10 @@ public partial class App : Application
             // Deskbar task b3da6664 ("commenting should wake it up"): the user's comment on a task none of whose sessions can
             // be resumed starts a new session there (WakePlan.StartNew). The Claude actions are built just below; this is
             // read when a comment arrives.
-            startNew: task => claudeActions?.StartForComment(task) ?? Result.Failure("Deskbar is still starting up"));
+            startNew: task => claudeActions?.StartForComment(task) ?? Result.Failure("Deskbar is still starting up"),
+            // A comment posted with "Stop Claude's turn and send now" ticked (task 060f6502) stops the turn this way: the
+            // stopped turn is recorded and an attached window reopens, as after the Stop button.
+            stopForComment: claudeSessions.StopForComment);
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.
