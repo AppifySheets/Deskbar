@@ -180,7 +180,10 @@ public sealed class ClaudeTaskActions : IDisposable
             }),
             // A session starting or stopping to take a message (task 573d3323) changes TakingMessage between two lists, so
             // the lines and the page redraw then too, not only at the next list.
-            seams.TakingMessageChanged.Subscribe(_ => changed.OnNext(Unit.Default)));
+            seams.TakingMessageChanged.Subscribe(_ => changed.OnNext(Unit.Default)),
+            // A turn its hooks saw start or end (task 94b4a204) changes what WorkingCount and SessionsOf say by the hooks'
+            // word (ClaudeActivity.TurnBeganSinceList), so the header, the marks and the session lines redraw then too.
+            tasks.Turns.ObserveOn(scheduler).Subscribe(_ => changed.OnNext(Unit.Default)));
     }
 
     /// <summary>Pulses when the list changes, so a thread showing the sessions' states redraws.</summary>
@@ -1469,14 +1472,24 @@ public sealed class ClaudeTaskActions : IDisposable
     // See SessionsOf. TurnsStarted and TurnsEnded are immutable snapshots, read fresh on every call, so the page's 2-second
     // poll (InboxTranscript) picks up a prompt hook between two lists.
     bool Waking(string sessionId) =>
-        seams.TakingMessage(sessionId) || activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
+        seams.TakingMessage(sessionId) || TurnBegan(sessionId);
 
     /// <summary>
     /// How many of the task's live sessions are working (ClaudeActivity, task 10b49554: busy with the turn in flight, held
     /// through one quiet list), for the tasks panel's session halos (tasks panel plan, Task 8) and for which part of the
     /// Claude working block its line sits in. 0 before the first list and while the feature is off (Latest).
     /// </summary>
-    public int WorkingCount(TaskItem task) => Latest.HasValue ? activity.WorkingCount(task) : 0;
+    //
+    // A live session whose turn its hooks saw begin after the last list counts too (task 94b4a204; task 67585e3c folded
+    // in): Petre answered a question with "b" at 11:37:41 and at 11:37:44 the page's header said "Claude is idle" over a
+    // chat already showing "Working", the list not read since his prompt. Only the hooks' half of Waking: a message being
+    // taken to a session (TakingMessage) stays apart, for the halo reason TakingMessage(TaskItem) gives.
+    public int WorkingCount(TaskItem task) =>
+        Latest.HasValue
+            ? task.Sessions.Count(s => s.IsLive && (activity.Working.Contains(s.Id) || TurnBegan(s.Id)))
+            : 0;
+
+    bool TurnBegan(string sessionId) => activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
 
     /// <summary>
     /// Whether Deskbar is taking a message to one of the task's sessions right now, live or not (task 573d3323,

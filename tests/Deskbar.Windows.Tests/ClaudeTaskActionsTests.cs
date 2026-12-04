@@ -226,6 +226,39 @@ public class ClaudeTaskActionsTests
     static ClaudeAgent Agent(string id, bool background, bool busy = false) =>
         new(id, background ? Maybe.From(id[..8]) : Maybe<string>.None, Folder, background, busy, "");
 
+    // Task 94b4a204 (67585e3c folded in): a session resumed or started since the last `claude agents` read is missing from
+    // it for up to 15 seconds, and the page said "Session ended" (and its header "Claude is idle") under a session already
+    // working. A turn its hooks saw begin after that read counts as working at once, for the header's count and for the
+    // session lines, with a redraw pulse; the next list that still lacks it, a poll later, takes the claim back.
+    [Fact]
+    public void A_turn_the_hooks_saw_begin_since_the_last_list_is_working_before_the_list_shows_it()
+    {
+        using var rig = new Rig();
+        // The rig's TaskService clock reads 2026-11-23 09:00 (its prompt times); the scheduler is brought just before it,
+        // so the list's time and the prompt's compare as they do in the app, where both are the wall clock.
+        rig.Clock.AdvanceTo(new DateTimeOffset(2026, 11, 23, 8, 59, 55, TimeSpan.Zero).UtcTicks);
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        Assert.Equal(0, rig.Actions.WorkingCount(rig.TaskOf(task.Id)));
+        Assert.Equal(SessionState.Ended, rig.Actions.SessionsOf(rig.TaskOf(task.Id)).Single().State);
+        var redraws = 0;
+        using var counting = rig.Actions.Changed.Subscribe(_ => redraws++);
+
+        rig.Tasks.TurnStarted(SessionId);
+        rig.Settle();
+
+        Assert.Equal(1, redraws);
+        Assert.Equal(1, rig.Actions.WorkingCount(rig.TaskOf(task.Id)));
+        Assert.Equal(SessionState.Working, rig.Actions.SessionsOf(rig.TaskOf(task.Id)).Single().State);
+
+        // A list read more than a poll after the prompt, still without the session: the list's word stands again.
+        rig.Clock.AdvanceBy(TimeSpan.FromSeconds(20).Ticks);
+        rig.Listed();
+
+        Assert.Equal(0, rig.Actions.WorkingCount(rig.TaskOf(task.Id)));
+        Assert.Equal(SessionState.Ended, rig.Actions.SessionsOf(rig.TaskOf(task.Id)).Single().State);
+    }
+
     // Spec, "Where the clicks are": a running background session is shown by a terminal attached to it, on the task's
     // workspace. The workspace switch comes first, and the window is expected there through StartIn by Windows
     // Terminal's process name, since wt hands the window to WindowsTerminal.

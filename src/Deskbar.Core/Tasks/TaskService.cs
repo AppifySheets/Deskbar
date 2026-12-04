@@ -777,7 +777,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var at = now();
         ImmutableInterlocked.Update(ref turnsStarted, map => map.SetItem(sessionId, at));
+        turns.OnNext(sessionId);
     }
+
+    // Pulses a session's id when its hooks say a turn started or ended (task 94b4a204), so what shows "Claude working" by
+    // the hooks' word (ClaudeTaskActions.WorkingCount and SessionsOf, through ClaudeActivity.TurnBeganSinceList) redraws
+    // then, not at the next session list up to 15 seconds later. On the UI thread, as the hooks' pipe calls are (header).
+    readonly Subject<string> turns = new();
+
+    /// <summary>A session's turn started or ended by its hooks (TurnStarted, TurnEnded).</summary>
+    public IObservable<string> Turns => turns;
 
     /// <summary>When each session last had a prompt of any kind (TurnStarted), for ClaudeActivity and ClaudeRunning.</summary>
     public IReadOnlyDictionary<string, DateTimeOffset> TurnsStarted => turnsStarted;
@@ -799,6 +808,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // working while its question is open (watching its pull request, say) saves once per turn it ends.
         if (turnsStarted.TryGetValue(sessionId, out var started))
             CommitIfChanged(Board.AnsweredInReply(sessionId, started, at));
+        turns.OnNext(sessionId);
     }
 
     /// <summary>When each session's turn last ended (TurnEnded), for ClaudeRunning.</summary>
