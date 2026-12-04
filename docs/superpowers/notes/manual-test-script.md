@@ -2403,11 +2403,12 @@ RA5. Hold a task, then have the manager pass on your words to it ("The user says
 
 [Deskbar task a535cefa](https://deskbar.app/task#a535cefa-cbab-4be8-8975-2e7d690f28eb).
 
-SW1. On a note with no session, open its menu on the bar and in the tasks panel: **Start when there's room** sits right under **Start Claude on this**. A Claude task's menu (Open Claude) has neither.
-SW2. With a free slot (the usage line not held, fewer sessions running than the pace allows), pick it on a note in a workspace with one folder: a background session starts on it, no terminal opens and no box asks, even past the reserve.
-SW3. With no free slot (set the pace's cap low with `claude-max-sessions`, or with usage held): pick it on a note. Its line reads "Waits to start: ..." with the reason, and the menu now has **Start anyway** and **Hold** and no longer offers **Start when there's room**. Free a slot: within a poll it starts, and the waiting line goes.
+SW1. On a note with no session, open its menu on the bar and in the tasks panel: **Start when there's room** sits right under **Start Claude on this**. A Claude task's menu has neither: Open Claude, or Start Claude on this alone when its session cannot come back.
+SW2. With a free slot (the usage line not held, fewer sessions running than the pace allows), pick it on a note in a workspace with one folder: a background session starts on it and no terminal opens.
+SW3. With no free slot (set the pace's cap low with `claude-max-sessions`, or with usage held, or past the reserve, where no box asks): pick it on a note. Its line reads "Waits to start: ..." with the reason, the tasks panel's menu now has **Start anyway** and **Hold**, and neither menu offers **Start when there's room** any more. Hold it: the bar's menu still leaves the item out. Free a slot: within a poll it starts, and the waiting line goes.
+SW3a. A start that fails (a note in a folder Claude Code has not trusted): a message box says so and offers the trust terminal, as Start Claude on this does, and the thread has the reason.
 SW4. On a note in a workspace with several folders, the pick list opens first; closing it without a pick queues nothing.
-SW5. Queue one (SW3), restart Deskbar: the note still waits, and starts once a slot frees.
+SW5. Queue one (SW3) on a note whose workspace has one folder, restart Deskbar: the note still waits, and starts once a slot frees. With several folders the thread says the start was dropped and to start it again, as for any waiting start.
 
 ## Cold resumes spread out, warm and small ones first
 

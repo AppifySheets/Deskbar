@@ -156,9 +156,13 @@ public partial class FloatingBar
                 if (start(id) is { } pick) HoldFadeWhileOpen(pick);
             }, System.Windows.Threading.DispatcherPriority.Input)).WithClaude(hasSession: false));
             // START WHEN THERE'S ROOM (Deskbar task a535cefa, Petre's pick B), as in the panel's menu: the same start,
-            // waiting its turn for a free slot. Left out while the line already says its start waits (the status line
-            // ClaudeSessions writes for a queued start), where it would only queue the same start again.
-            if (StartWhenRoom is { } whenRoom && !line.Detail.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal))
+            // waiting its turn for a free slot. On a note only, as there. Left out while the line already says its start
+            // waits (the status line ClaudeSessions writes for a queued start), where it would only queue the same start
+            // again, and while Petre holds the task, where a start nobody clicked for is refused (ReserveStop.HeldByHand):
+            // the panel's menu leaves it out on both through its row's StartsAnyway.
+            if (StartWhenRoom is { } whenRoom && !line.Claudes
+                && !line.Detail.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal)
+                && !ReserveStop.HeldByHand(line.Detail))
                 menu.Items.Add(TaskMenuItem(TasksWindow.StartWhenRoomText, () => Dispatcher.BeginInvoke(() =>
                 {
                     if (whenRoom(id) is { } pick) HoldFadeWhileOpen(pick);

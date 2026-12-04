@@ -1037,9 +1037,12 @@ public sealed class ClaudeTaskActions : IDisposable
     // What differs from Offer, each on purpose:
     //   * no usage reserve question (ReserveAsk): Offer asks because a click means "now" and the reserve makes that
     //     costly; here waiting for room is the point, and the reserve holds the queue by itself (the pace is 0 inside it);
-    //   * no "another session is running" question: the item is only offered on a task no session has joined;
-    //   * quiet: when it goes, it opens no window and no terminal, since Petre is busy with something else by then. A
-    //     failure lands in the task's thread, as a recurring run's or a pipe start's does.
+    //   * no "another session is running" question: the item is only offered on a note, a task no session has joined;
+    //   * quiet: when it goes, it opens no window and no terminal, since Petre is busy with something else by then;
+    //   * but a FAILURE is told the loud way, as Offer's is (StartFailed: the message box, the trust terminal for an
+    //     untrusted folder, the install offer without Claude Code). A quiet start's failure is only a comment in the
+    //     thread, and the "Waits to start" line is gone by then, so the note would look as if nothing had been asked
+    //     (review of the branch). He asked for this start, so a start that cannot go needs him, whenever it fails.
     // A folder he picked from the list is trusted before the start, as Offer's is (task f77ad68c): it is his own pick.
     public ContextMenu? OfferWhenRoom(Guid id)
     {
@@ -1057,7 +1060,8 @@ public sealed class ClaudeTaskActions : IDisposable
         return PickFolder(task, (folder, picked) =>
         {
             trace?.Invoke($"claude actions: task {task.Id} starts in {folder} when there is room");
-            Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, trust: picked));
+            Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, failed: error => StartFailed(task.Id, folder, error),
+                trust: picked));
         });
     }
 

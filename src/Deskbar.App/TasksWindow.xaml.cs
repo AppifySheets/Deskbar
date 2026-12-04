@@ -3576,9 +3576,11 @@ public partial class TasksWindow : Window
                 menu.Items.Add(Item(StartClaudeText, () => Dispatcher.BeginInvoke(() => start(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithClaude(hasSession: false));
                 // START WHEN THERE'S ROOM (Deskbar task a535cefa, Petre's pick B): the same start, but waiting its turn
-                // for a free slot (ClaudeTaskActions.OfferWhenRoom says why there is no flag behind it). Left out while
-                // a start of the task already waits or is in flight: Start anyway below is then the item that acts.
-                if (Actions.StartWhenRoom is { } whenRoom && !row.StartsAnyway && !row.Starting)
+                // for a free slot (ClaudeTaskActions.OfferWhenRoom says why there is no flag behind it). On a note only:
+                // a Claude task whose session cannot come back gets Start Claude on this, but a second session on it is a
+                // choice to make now, not one to queue. Left out while a start of the task already waits, is held or is
+                // in flight: Start anyway below is then the item that acts.
+                if (Actions.StartWhenRoom is { } whenRoom && !row.Claudes && !row.StartsAnyway && !row.Starting)
                     menu.Items.Add(Item(StartWhenRoomText, () => Dispatcher.BeginInvoke(() => whenRoom(id), System.Windows.Threading.DispatcherPriority.Input))
                         .WithIcon(TaskMenuIcons.StartAnyway));
             }
