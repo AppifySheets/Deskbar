@@ -7,8 +7,8 @@ namespace Deskbar.Core.Tasks;
 // notes\tasks-inbox-design.md, section 4). The Inbox is a fourth view of the panel beside List, Matrix and Stats. It
 // shows exactly the lines the List shows, under three buttons instead of one long list:
 //
-//   Needs you   the questions (waiting on you), the tasks handed back because their session went quiet, the tasks that
-//               only wait for his deploy, then the Done tasks (full discs before rings, as the List's pinned block
+//   Needs you   the questions (waiting on you), the tasks handed back because their session went quiet, the tasks
+//               that only wait for his merge, those that only wait for his deploy, then the Done tasks (full discs before rings, as the List's pinned block
 //               orders them);
 //   Claude      the List's Claude working block: working now, then the ones waiting for a pull request's merge, then
 //               idle, then the ones waiting for a slot under the cap on running sessions, then the ones stopped on the
@@ -66,6 +66,13 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal }
 /// </summary>
 // Permissions (Allow / Deny from a task's page) comes first: a permission question holds Claude mid-step, so it is the
 // most urgent thing the Inbox can show.
+// Merges (task fc4c01dd, Petre with a screenshot of Needs you: "merged should be separate from questions"): a question that
+// only asks him to merge a pull request (InboxMark.ReadyToMerge, AskedPullRequests.AsksMerge) leaves Questions for a "To
+// merge" section of its own. Its line already wore the merge glyph, yet it sat among the "?" bubbles, while the bar's kind
+// buttons have counted "to merge" apart from "questions" since task a0dabf4c; the panel now draws what the bar counts.
+// It sits below Went quiet and above To deploy, the bar's own order (BarKind: questions, to merge, to deploy, finished)
+// and the order a change goes through: an answer unblocks a session, a merge comes next, then the deploy. It stays in
+// Needs you, since only he merges it.
 // Deploys (task 1f6ae26e): a task that only waits for his deploy (InboxMark.WaitsForDeploy, DeployWait) sits below the
 // questions and the quiet sessions, above Finished. Petre, on such a line among the questions: "this chip shouldn't ask
 // for my attention, or should it? if it shouldn't, let it sit below those that are asking for my attention". It is still
@@ -90,7 +97,7 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal }
 // session had ended, so the tasks waiting on a merge were nowhere together. It is Claude's work, so it sits in the Claude
 // tab, below Working now (those still move) and above Idle (those have nothing pending anywhere). Placed by the mark
 // (ForMerge), as Deploys is, so the section never disagrees with the line's glyph.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, UsageLimit, DoFirst, Plan, QuickOnes, Someday, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -166,7 +173,8 @@ public static class InboxTabs
     /// <summary>The tab a section belongs to.</summary>
     public static InboxTab TabOf(InboxSection section) => section switch
     {
-        InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Deploys or InboxSection.Finished => InboxTab.NeedsYou,
+        InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Merges or InboxSection.Deploys
+            or InboxSection.Finished => InboxTab.NeedsYou,
         InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.UsageLimit => InboxTab.Claude,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
@@ -183,6 +191,7 @@ public static class InboxTabs
         InboxSection.Permissions => ("Asks permission", "a yes or a no"),
         InboxSection.Questions => ("Questions", ""),
         InboxSection.WentQuiet => ("Went quiet", "no update for a while"),
+        InboxSection.Merges => ("To merge", "a pull request waits for you"),
         InboxSection.Deploys => ("To deploy", "merged, not running yet"),
         InboxSection.Finished => ("Finished", "check, then close"),
         InboxSection.Replied => ("Your reply", "Claude's turn"),
@@ -245,7 +254,7 @@ public static class InboxTabs
         // its parent counts with the parent's block, as before.
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
-                ? TabOf(ForMerge(ForReply(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark))
+                ? TabOf(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark))
                 : TabOf(own);
         var lines = new List<InboxLine>();
         foreach (var group in listed)
@@ -262,7 +271,7 @@ public static class InboxTabs
                 var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, blockReplied, waitsForMerge);
                 if (!under)
                 {
-                    own = ForMerge(ForReply(ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark);
+                    own = ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(group.Kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark);
                     section = PinnedOnTop(task, own) ? InboxSection.Pinned : own;
                 }
                 lines.Add(new InboxLine(task.Id, under ? TabUnder(task, section, own, mark) : TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
@@ -308,6 +317,13 @@ public static class InboxTabs
     // with answer buttons, or one whose session said it cannot check the deploy, stays a question here as in MarkOf.
     static InboxSection ForDeploy(InboxSection section, InboxMark mark) =>
         section == InboxSection.Questions && mark == InboxMark.WaitsForDeploy ? InboxSection.Deploys : section;
+
+    // A question that only asks for his merge moves from Questions to Merges (task fc4c01dd, see the section's comment).
+    // Asked of the mark, as ForDeploy is, so the section never disagrees with the merge glyph: a merge ask he has replied
+    // to shows Claude's turn (MarkOf ranks the reply above the glyph) and goes on to Replied, and one with answer buttons
+    // is a plain question and stays.
+    static InboxSection ForMergeAsk(InboxSection section, InboxMark mark) =>
+        section == InboxSection.Questions && mark == InboxMark.ReadyToMerge ? InboxSection.Merges : section;
 
     // A question Petre has replied to leaves Questions for the Claude tab's Replied section (task 1500626c, see the
     // section's comment). Asked of the mark, as ForDeploy is, so the section and the mark MarkOf gives a replied question

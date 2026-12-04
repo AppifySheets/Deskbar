@@ -624,7 +624,29 @@ public class InboxTabsTests
 
         Assert.Equal(InboxMark.ReadyToMerge, view.Lines.Single(l => l.Id == merge).Mark);
         Assert.Equal(InboxMark.Asks, view.Lines.Single(l => l.Id == question).Mark);
-        Assert.All(view.Lines, l => Assert.Equal(InboxSection.Questions, l.Section));
+        // Task fc4c01dd: the merge ask has its own section, the question stays among the questions.
+        Assert.Equal(InboxSection.Merges, view.Lines.Single(l => l.Id == merge).Section);
+        Assert.Equal(InboxSection.Questions, view.Lines.Single(l => l.Id == question).Section);
+    }
+
+    // Task fc4c01dd ("merged should be separate from questions"): a question that only asks for his merge sits under "To
+    // merge", below the questions and the quiet sessions and above "To deploy", the bar's order of kinds. It is asked
+    // first here, so the List's order (oldest ask first) would have put it at the top of the questions.
+    [Fact]
+    public void A_merge_ask_sits_in_its_own_section_between_went_quiet_and_the_deploys()
+    {
+        var merge = Claudes("Headplane ACL", "m0");
+        Change(b => b.Ask(merge, "Merge [shop #41](https://github.com/Example/shop/pull/41): CI is green", clock));
+        var deploy = Claudes("Manager panel", "d0");
+        Change(b => b.Ask(deploy, "Install v2.6.86, which has the panel.", clock, deploy: true));
+        var k = EveryKind();
+        var view = Inbox(Busy);
+
+        Assert.Equal([(InboxSection.Questions, k.Asking), (InboxSection.WentQuiet, k.Quiet), (InboxSection.Merges, merge),
+            (InboxSection.Deploys, deploy), (InboxSection.Finished, k.Done)], Sections(view, InboxTab.NeedsYou));
+        Assert.Equal(InboxMark.ReadyToMerge, view.Lines.Single(l => l.Id == merge).Mark);
+        Assert.Equal(InboxTab.NeedsYou, InboxTabs.TabOf(InboxSection.Merges));
+        Assert.Equal(("To merge", "a pull request waits for you"), InboxTabs.CaptionOf(InboxSection.Merges));
     }
 
     [Fact]

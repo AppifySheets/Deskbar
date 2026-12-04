@@ -47,7 +47,7 @@ public class BarKindsTests
     [Fact]
     public void A_merge_question_opens_the_question_section_and_working_opens_the_claude_tab()
     {
-        Assert.Equal([InboxSection.Questions], BarKinds.SectionsOf(BarKind.ToMerge));
+        Assert.Equal([InboxSection.Merges], BarKinds.SectionsOf(BarKind.ToMerge));
         Assert.Equal(InboxTab.Claude, BarKinds.TabOf(BarKind.Working));
         Assert.Equal(InboxTab.NeedsYou, BarKinds.TabOf(BarKind.Questions));
     }

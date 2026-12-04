@@ -21,8 +21,8 @@ namespace Deskbar.Core.Tasks;
 // A note, a closed and a snoozed task have no kind: the bar never counts them (a snoozed task is off the bar until it
 // comes back, FloatingBar.Lines).
 //
-// ORDER is the enum's: what stops work first, the Inbox's own order of sections (Questions before Deploys before
-// Finished, then the Claude tab).
+// ORDER is the enum's: what stops work first, the Inbox's own order of sections (Questions before Merges before Deploys
+// before Finished, then the Claude tab).
 public enum BarKind { Questions, ToMerge, ToDeploy, Finished, Working }
 
 /// <summary>One kind button: the kind and how many tasks it counts (never zero: a kind with none has no button).</summary>
@@ -79,12 +79,12 @@ public static class BarKinds
 
     /// <summary>
     /// The Inbox sections a kind's tasks sit in, in the panel's order: a press scrolls the panel to the first of these
-    /// that is on show. A merge question sits among the questions (InboxTabs.SectionOf), so "to merge" lands there too.
+    /// that is on show. A merge question has its own "To merge" section (task fc4c01dd, InboxTabs.ForMergeAsk).
     /// </summary>
     public static IReadOnlyList<InboxSection> SectionsOf(BarKind kind) => kind switch
     {
         BarKind.Questions => [InboxSection.Permissions, InboxSection.Questions, InboxSection.WentQuiet],
-        BarKind.ToMerge => [InboxSection.Questions],
+        BarKind.ToMerge => [InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],
         _ => [InboxSection.Replied, InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot, InboxSection.UsageLimit],
