@@ -662,11 +662,13 @@ throwaway folder Claude Code trusts, and tracing on for the `claude actions:` an
     has "Open Claude" in that place on both menus and no "Start Claude on this" there (task b6f068b1: one Claude item
     per menu); its open thread has "Open Claude" in its row of buttons and no start button either (task 5e02e99f),
     until its session has expired.
-91. Pick "Start Claude on this" on a note whose workspace knows exactly one folder: no question, no list. Within a few
-    seconds a Windows Terminal window titled "<the note's title> · Claude" opens on the note's workspace, in the Deskbar
-    Claude look, attached to a session that is already working on the note (its first message names the task). The
-    note turns into a Claude task with that session. The window's icon on the bar is Claude's orange mark, not
-    Windows Terminal's; a second tab opened in it (Ctrl+Shift+T) turns the icon back into the terminal's.
+91. Pick "Start Claude on this" on a note whose workspace knows exactly one folder: no question, no list. No terminal
+    opens (task 4bbdcaf7), and neither does the task's own window: within a few seconds the note turns into a Claude
+    task whose session is already working on it (its first message names the task). The play button in an open
+    thread, on a task's page and in "Open in window" does the same. Then Open Claude on it: a Windows Terminal window
+    titled "<the note's title> · Claude" opens on the note's workspace, in the Deskbar Claude look, attached to that
+    session. The window's icon on the bar is Claude's orange mark, not Windows Terminal's; a second tab opened in it
+    (Ctrl+Shift+T) turns the icon back into the terminal's.
 91a. The model (task e52e33cb). `$ts claude-model` answers `opus` on a profile that never set it. Start Claude on a
     note as in 91 and type `/status` (or `/model`) in its window: the model is Opus, whatever `"model"` in
     `~/.claude/settings.json` says. `$ts claude-model sonnet`, start Claude on another note: that session is on
@@ -1540,8 +1542,8 @@ TB1. Open the thread of a Claude task with one session, still working or idle: i
 TB1a. (Task 6a57f59b.) Take a Claude task whose session ran in a git worktree that has since been removed (a merged
      PR's task, once its worktree is cleaned up). Its line in the tasks panel shows the plain spark, Start Claude on
      this, not the orange one; its "⋯" menu and its menu on the bar have **Start Claude on this** and no **Open
-     Claude**; its thread's row agrees. Press the spark: Claude starts in the repo the worktree belonged to and a
-     window opens on it. Before the fix the orange spark showed and a press did nothing at all.
+     Claude**; its thread's row agrees. Press the spark: Claude starts in the repo the worktree belonged to, in the
+     background, and the line turns orange once the session is listed (no terminal opens, task 4bbdcaf7). Before the fix the orange spark showed and a press did nothing at all.
 TB2. Open the thread of a note: the row reads **Open in window**, **Start Claude on this**, **Add subtask**. Press
      **Add subtask**: the box opens right under the row and the button leaves the row; Esc brings it back.
 TB3. Open the thread of a task with two sessions: each session line that can be opened has its Open again. Narrow
