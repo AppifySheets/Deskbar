@@ -2399,6 +2399,16 @@ RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-
 RA5. Hold a task, then have the manager pass on your words to it ("The user says: ..."): the task stays held, its thread says the manager's comment has not reached the session because the task is held by you, and the trace has "waits, the task is held by the user". Choose Start anyway (or comment yourself): the hold ends and the relayed comment goes on the next list.
 
 
+## Start a note when there's room
+
+[Deskbar task a535cefa](https://deskbar.app/task#a535cefa-cbab-4be8-8975-2e7d690f28eb).
+
+SW1. On a note with no session, open its menu on the bar and in the tasks panel: **Start when there's room** sits right under **Start Claude on this**. A Claude task's menu (Open Claude) has neither.
+SW2. With a free slot (the usage line not held, fewer sessions running than the pace allows), pick it on a note in a workspace with one folder: a background session starts on it, no terminal opens and no box asks, even past the reserve.
+SW3. With no free slot (set the pace's cap low with `claude-max-sessions`, or with usage held): pick it on a note. Its line reads "Waits to start: ..." with the reason, and the menu now has **Start anyway** and **Hold** and no longer offers **Start when there's room**. Free a slot: within a poll it starts, and the waiting line goes.
+SW4. On a note in a workspace with several folders, the pick list opens first; closing it without a pick queues nothing.
+SW5. Queue one (SW3), restart Deskbar: the note still waits, and starts once a slot frees.
+
 ## Cold resumes spread out, warm and small ones first
 
 (Pacing step 4, section 6 of `docs/superpowers/specs/2026-11-29-usage-pacing-design.md`; the rule is Core's `ReloadSpread`.)

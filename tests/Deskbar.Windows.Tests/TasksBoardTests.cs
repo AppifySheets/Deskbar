@@ -106,7 +106,9 @@ public partial class TasksBoardTests
         Func<TaskItem, string, Result>? compactSession = null,
         Func<TaskItem, string, Result>? clearSession = null,
         // The Stop button (task e58a63c4): whether a task has a turn to stop, and the stop itself. None: no Stop is drawn.
-        Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null)
+        Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
+        // "Start when there's room" (Deskbar task a535cefa): the waiting start under Start Claude on this. None: no item.
+        Action<Guid>? startWhenRoom = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -143,7 +145,7 @@ public partial class TasksBoardTests
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, shootWindow: shootWindow,
             enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
-            stopsClaude: stopsClaude, stopClaude: stopClaude)
+            stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
@@ -5285,6 +5287,41 @@ public partial class TasksBoardTests
         plain.Controller.ToggleThread(other);
         Assert.DoesNotContain(plain.Window.OpenMenuFor(other).Items.OfType<MenuItem>(), i => i.Header is TextBlock { Text: "Start Claude on this" });
         Assert.DoesNotContain(Inside(plain.Window).OfType<Button>(), b => AutomationProperties.GetName(b) == "Start Claude on this");
+    });
+
+    // Deskbar task a535cefa (Petre's pick B): a note's menu offers "Start when there's room" right under Start Claude on
+    // this, and its click reaches the App's ClaudeTaskActions.OfferWhenRoom through `startWhenRoom` once the menu closed.
+    // It is never there without Start Claude on this (a copy without Claude sessions), nor on a task a session has joined,
+    // whose menu has Open Claude instead.
+    [Fact]
+    public void Start_when_theres_room_sits_under_Start_Claude_on_a_notes_menu() => StaThread.Run(() =>
+    {
+        var queued = new List<Guid>();
+        using var t = Build(startClaude: _ => { }, startWhenRoom: queued.Add);
+        var id = t.Tasks.AddNote("Shrink the test card", t.Gepha).Value.Id;
+        var claudes = t.Tasks.Create("work", t.Gepha, Session("s1")).Value.Id;
+        t.Controller.Show();
+
+        var menu = t.Window.OpenMenuFor(id);
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        var words = MenuWords(menu).ToList();
+        var at = words.IndexOf(TasksWindow.StartClaudeText);
+        Assert.Equal(TasksWindow.StartWhenRoomText, words[at + 1]);
+        items[at + 1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        // Run once the menu has closed (an Input-priority dispatch): a lower priority runs after it.
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Equal([id], queued);
+
+        var withSession = t.Window.OpenMenuFor(claudes);
+        Assert.DoesNotContain(TasksWindow.StartWhenRoomText, MenuWords(withSession));
+        withSession.IsOpen = false;
+
+        // The seam alone shows nothing: no Start Claude on this, no item under it.
+        using var plain = Build(startWhenRoom: _ => { });
+        var other = plain.Tasks.AddNote("Errand", plain.Gepha).Value.Id;
+        plain.Controller.Show();
+        Assert.DoesNotContain(TasksWindow.StartWhenRoomText, MenuWords(plain.Window.OpenMenuFor(other)));
     });
 
     // Task 494d34ee (Petre: "add a task from the window open on the screen as a separate button near the urgent/important
