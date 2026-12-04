@@ -201,6 +201,11 @@ public sealed record AppState(
     // cannot attach to an unrelated window the way a recycled handle could. Empty by default.
     public IReadOnlyList<string> SplitLastApps { get; init; } = [];
 
+    // The screens new windows are kept off, each with the apps allowed to open there anyway (Domain/KeptClearScreen.cs
+    // has Petre's words, task c32c28bc). Set from a right-click on the screen's strip or `deskbar.cmd keep-clear`.
+    // Empty by default: no screen is kept clear until one is marked.
+    public IReadOnlyList<KeptClearScreen> KeptClearScreens { get; init; } = [];
+
     // The order Petre arranged the bar's icons in, as a sequence of app identities (exe path plus
     // arguments). Petre: "go with the first-seen order, with the possibility of dragging those icons."
     //

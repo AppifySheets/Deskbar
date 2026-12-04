@@ -298,6 +298,12 @@ public sealed class FakeScreenLayout : IScreenLayout
         return Result.Success();
     }
 
+    // Display number -> monitor identity (IScreenLayout.MonitorIds), for the kept-clear screens. Empty unless a test
+    // names its monitors.
+    public Dictionary<int, string> Ids { get; } = [];
+
+    public IReadOnlyDictionary<int, string> MonitorIds() => Ids;
+
     // Front-to-back, which is the order EnumWindows reports and therefore the order the real
     // ScreenLayout indexes.
     public static ScreenFacts On(int primary, params (WindowHandle Window, int Monitor)[] frontToBack) =>

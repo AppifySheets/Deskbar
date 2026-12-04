@@ -288,4 +288,48 @@ public sealed partial class TilerTests
         AssertArranged([W(1), W(3)], Columns([0.5, 0.5], [1.0], [1.0]));
         AssertArranged([W(2)], TileLayout.Automatic(1), Area2, screen: 2);
     }
+
+    // KEPT-CLEAR SCREENS (task c32c28bc, WorkspaceManager.KeptClear.cs). The manager gets monitor identities for screens 1
+    // and 2 and no placement, so only the Tiler acts on the arrival here; the manager's own move is tested in
+    // KeptClearScreenTests.
+    FakeScreenLayout KeptClearLayout()
+    {
+        var layout = new FakeScreenLayout();
+        layout.Ids[1] = @"\\?\DISPLAY#DELD107#a#{g}";
+        layout.Ids[2] = @"\\?\DISPLAY#SPD0001#b#{g}";
+        return layout;
+    }
+
+    // Screen 2 is empty, so the fewest-windows rule would pick it, but it is kept clear: W2 splits W1 on screen 1.
+    [Fact]
+    public void A_new_window_never_goes_to_a_kept_clear_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Start(layout: KeptClearLayout());
+        Assert.True(manager.SetKeptClear(2, true).IsSuccess);
+        Uses(W(1));
+
+        Opens(W(2), alpha, screen: 2);
+
+        AssertArranged([W(1), W(2)], Columns([0.5, 0.5], [1.0], [1.0]));
+        Assert.Empty(tiler.Board.On(2));
+    }
+
+    // A window whose app is allowed on the kept-clear screen keeps it: the teleprompter opening on its own screen.
+    [Fact]
+    public void A_window_whose_app_is_allowed_stays_on_the_kept_clear_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Start(layout: KeptClearLayout());
+        Assert.True(manager.SetKeptClear(2, true).IsSuccess);
+        Assert.True(manager.SetAllowedOnScreen(2, "Code", true).IsSuccess);
+        Uses(W(1));
+
+        Opens(W(100), alpha, screen: 2);
+
+        Assert.Equal([W(1)], tiler.Board.On(1));
+        Assert.Equal([W(100)], tiler.Board.On(2));
+    }
 }

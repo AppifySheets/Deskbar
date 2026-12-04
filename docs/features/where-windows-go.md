@@ -31,9 +31,19 @@ A few more cases:
 - An automated browser, one a tool started with its own `--user-data-dir`, is placed by the launched-by rule, so it lands beside the tool that started it.
 - Rules are no longer written by hand. Placement rules written by an earlier version still apply, but nothing creates new ones.
 
+### A screen kept clear
+
+A screen can be kept for what you put there yourself, such as a teleprompter or a presentation screen. Right-click that screen's strip and tick **Keep new windows off this screen**. From then on, a new window that opens there moves to the screen of the window you used last, in a tiled workspace or not. In a tiled workspace it goes to the screen with the fewest windows, and never to the kept screen.
+
+Whatever is on the screen when you tick it may stay, and so may anything you put there later. Drag a window onto the screen by its title bar, or drop its icon on that screen's half of a bar row or on its strip, and from then on every window of that app may open there. The allowed apps are listed under the item, ticked; untick one to take it off the list. Untick **Keep new windows off this screen** to let every window open there again.
+
+Deskbar remembers the monitor itself, not its display number, so the setting holds when a wireless screen disconnects and comes back.
+
 ## Settings
 
 The only switch is per app: **Remember *app*'s workspace** on a window icon's menu decides whether that app goes back to its workspace when it opens. Manage does not list these. Placement memory is kept in `%APPDATA%\Deskbar\state.json`.
+
+A screen kept clear is set from its strip's right-click menu, so it needs the window list on the screens. With the list elsewhere, use `keep-clear` below.
 
 ## From a script
 
@@ -42,6 +52,12 @@ Three commands put windows in a workspace on purpose:
 - `move <ws> (--title <text> | --hwnd <h>)` moves windows that are already open.
 - `start <ws> -- <program> [arguments...]` starts a program and puts its window in that workspace as it opens.
 - `open <link>` opens a link in the workspace of the VS Code window it was called from.
+
+One command keeps a screen clear:
+
+- `keep-clear` lists every screen, whether it is kept clear and the apps allowed on it.
+- `keep-clear <screen> on|off` keeps a screen clear, or stops.
+- `keep-clear <screen> allow|disallow <app>` adds or removes an allowed app, by process name (`Teleprompter`).
 
 See [Driving it from scripts](scripts.md) for the details.
 

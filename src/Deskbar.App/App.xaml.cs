@@ -4135,7 +4135,7 @@ public partial class App : Application
         ScreenStrip? strip = null;
         strip = new ScreenStrip(screen)
         {
-            MenuRequested = () => floatingBar?.OpenStripMenu(),
+            MenuRequested = () => floatingBar?.OpenStripMenu(strip!),
             Dropped = window => floatingBar?.DropOnStrip(strip!, window),
         };
         return strip;

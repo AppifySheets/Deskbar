@@ -302,6 +302,27 @@ public static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")]
     public static extern bool GetMonitorInfoEx(nint hMonitor, ref MONITORINFOEX info);
 
+    // A display adapter output ("\\.\DISPLAY2") or, asked again with that name, the monitor attached to it. With
+    // EDD_GET_DEVICE_INTERFACE_NAME the monitor's DeviceID is its device interface path,
+    // "\\?\DISPLAY#DELD107#5&2b778957&0&UID4354#{e6f07b5f-...}", which names the MONITOR rather than the slot it is in:
+    // the one stable key for a per-screen setting (ScreenLayout.MonitorIds, the kept-clear screen of task c32c28bc).
+    // Measured on Petre's machine 2026-12-04 with a probe declared exactly like this. Unicode, or every string is garbage.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DISPLAY_DEVICE
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+
+    public const uint EDD_GET_DEVICE_INTERFACE_NAME = 0x1;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumDisplayDevicesW")]
+    public static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE device, uint flags);
+
     // dwFlags bit meaning "this is the main monitor". Not the same question as "is this display
     // 1": on the setup this was built against, the primary is DISPLAY2.
     public const uint MONITORINFOF_PRIMARY = 1;
