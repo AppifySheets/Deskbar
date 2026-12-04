@@ -2245,6 +2245,7 @@ PC3. Ask it to write a file: the card offers Yes and No only, as the terminal do
 PC4. **No** on any card refuses the call and the session says the user denied it in Deskbar.
 
 DP1. (task 1f6ae26e) With a plain question waiting, a quiet task handed back and a task handed over with `task ask - --deploy` (merged, waiting for your deploy) asked before both: the Inbox's Needs you tab lists Questions first, then Went quiet, then a "To deploy" caption ("merged, not running yet") holding the deploy task with its amber ring, then Finished.
+DP2. (task fc4c01dd) Add a task whose question only asks to merge a pull request ("Merge [repo #12](https://github.com/...): CI is green"), asked before the others in DP1: Needs you lists Questions, Went quiet, then a "To merge" caption ("a pull request waits for you") holding it with the merge glyph, then To deploy, then Finished. The merge task is no longer among the questions. Click "1 to merge" on the bar: the panel scrolls to the To merge caption.
 
 ## The panel from the keyboard alone
 
