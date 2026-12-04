@@ -87,6 +87,30 @@ public sealed class DeployWaitsTests
         Assert.Equal(asked.AddMinutes(15), step.Nudged[id1]);
     }
 
+    // Task a193f19f: the iam.ge hand-over stood from 11-29 to 12-04 with no check, because its only pull request was
+    // recorded as a deploy one (`task pr <url> --deploy`) and the wait read PullRequests alone.
+    [Fact]
+    public void A_deploy_hand_over_whose_pull_request_is_recorded_as_a_deploy_one_is_checked()
+    {
+        var task = Waiting() with
+        {
+            PullRequests = [], DeployPullRequests = [portal], DeployPullRequestsEnded = [portal.Key], QuestionIsDeploy = true,
+        };
+        var none = new Dictionary<string, PullRequestArrival>();
+        Assert.Equal([id1], Step(task, asked.AddMinutes(15), states: none).Nudge);
+        // GitHub's answer from before `task pr --deploy` moved it over stays Open for the life of the process; the end the
+        // repository watch saw wins over it. Only Closed (never merged) does not ship.
+        var stale = new Dictionary<string, PullRequestArrival> { [portal.Key] = new(PullRequestState.Open, false) };
+        Assert.Equal([id1], Step(task, asked.AddMinutes(15), states: stale).Nudge);
+        var closed = new Dictionary<string, PullRequestArrival> { [portal.Key] = new(PullRequestState.Closed, false) };
+        Assert.Empty(Step(task, asked.AddMinutes(15), states: closed).Nudge);
+        // Not ended yet: the repository watch tells the session of the merge instead.
+        Assert.Empty(Step(task with { DeployPullRequestsEnded = [] }, asked.AddMinutes(15), states: none).Nudge);
+        // Reported deployed: nothing left to check.
+        var reported = task with { Deployed = [new DeployedPullRequest(portal.Key, asked.AddMinutes(5), "running")] };
+        Assert.Empty(Step(reported, asked.AddMinutes(15), states: none).Nudge);
+    }
+
     [Fact]
     public void A_slot_is_nudged_once_and_the_next_comes_30_minutes_later()
     {

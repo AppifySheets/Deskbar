@@ -95,7 +95,8 @@ public static class DeployWaits
         && (AsksDeploy(task) || DeployRecipes.DroppedUnreported(task).HasValue)
         && task.Sessions.Any(s => s.IsLive)
         && DeployNotices.WaitingOn(task,
-            task.PullRequests.Select(p => DeployNotices.RepositoryOf(p.Key)).Distinct().ToList(),
+            // Its deploy pull requests too (task a193f19f, DeployNotices' A DEPLOY PULL REQUEST IS THE TASK'S TOO).
+            DeployNotices.Recorded(task).Select(p => DeployNotices.RepositoryOf(p.Key)).Distinct().ToList(),
             pullRequests, selfChecked).Count > 0;
 
     // The task waits on the user with a deploy question. A deploy hand-over (`task ask --deploy`, task a87891ca) says so

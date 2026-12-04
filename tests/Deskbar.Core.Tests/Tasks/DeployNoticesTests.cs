@@ -52,6 +52,29 @@ public sealed class DeployNoticesTests
         Assert.Equal(["appifysheets/portal"], notice.Repositories);
     }
 
+    // Task a193f19f: the waiting task's session recorded its own pull request with `task pr <url> --deploy`, so it sat in
+    // DeployPullRequests alone, and the dozens of deploys other tasks reported never told it. GitHub has no answer for a
+    // deploy pull request; the repository watch's record that it ended stands in.
+    [Fact]
+    public void A_deploy_tells_a_task_whose_merged_pull_request_is_recorded_as_its_deploy_one()
+    {
+        var recordedAsDeploy = Waiting(portal2) with { PullRequests = [], DeployPullRequests = [portal2], DeployPullRequestsEnded = [portal2.Key] };
+        var notice = Assert.Single(Report(Reporter(), recordedAsDeploy, Merged(portal1)));
+        Assert.Equal(["appifysheets/portal"], notice.Repositories);
+        // Still open (not ended), or closed by GitHub's own answer: nothing of it shipped.
+        Assert.Empty(Report(Reporter(), recordedAsDeploy with { DeployPullRequestsEnded = [] }, Merged(portal1)));
+        var closed = new Dictionary<string, PullRequestArrival>(Merged(portal1)) { [portal2.Key] = new(PullRequestState.Closed, false) };
+        Assert.Empty(Report(Reporter(), recordedAsDeploy, closed));
+    }
+
+    // The other way round: a reporter whose merged change is recorded as its deploy pull request still makes a deploy.
+    [Fact]
+    public void A_report_on_a_deploy_pull_request_tells_the_waiting_tasks()
+    {
+        var reporting = Reporter() with { PullRequests = [], DeployPullRequests = [portal1], DeployPullRequestsEnded = [portal1.Key] };
+        Assert.Single(Report(reporting, Waiting(portal2), Merged(portal2)));
+    }
+
     [Fact]
     public void A_deploy_nobody_waits_on_tells_nobody()
     {

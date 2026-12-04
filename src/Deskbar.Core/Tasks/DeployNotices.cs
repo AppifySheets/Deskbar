@@ -98,9 +98,10 @@ public static class DeployNotices
         // A report stamps every unreported pull request of the task, open ones too (TaskBoard.MarkDeployed). Only a MERGED
         // one can have gone out, so only its repository counts as deployed: an open infra pull request beside the app's
         // must not tell the infra repository's tasks that anything shipped there.
+        // Its deploy pull requests count as its own here (see A DEPLOY PULL REQUEST IS THE TASK'S TOO below).
         return fresh
-            .Select(d => reporter.PullRequests.FirstOrDefault(p => p.Key == d.Key))
-            .Where(link => link is not null && !selfChecked(link) && IsMerged(link, pullRequests))
+            .Select(d => Recorded(reporter).FirstOrDefault(p => p.Key == d.Key))
+            .Where(link => link is not null && !selfChecked(link) && Shipped(reporter, link, pullRequests))
             .Select(link => RepositoryOf(link!.Key))
             .Distinct().Order(StringComparer.Ordinal).ToList();
     }
@@ -120,9 +121,41 @@ public static class DeployNotices
     public static IReadOnlyList<string> WaitingOn(TaskItem task, IReadOnlyList<string> repositories,
         IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked) =>
         Waits(task)
-            ? repositories.Where(r => task.PullRequests.Any(p => RepositoryOf(p.Key) == r && !selfChecked(p)
-                && task.Deployed.All(d => d.Key != p.Key) && IsMerged(p, pullRequests))).ToList()
+            ? repositories.Where(r => Recorded(task).Any(p => RepositoryOf(p.Key) == r && !selfChecked(p)
+                && task.Deployed.All(d => d.Key != p.Key) && Shipped(task, p, pullRequests))).ToList()
             : [];
+
+    // A DEPLOY PULL REQUEST IS THE TASK'S TOO (Deskbar task a193f19f, 2026-12-04). The user, on an iam.ge task whose
+    // deploy hand-over had stood since 11-29 while the portal ran the change from 12-03: "this was never rechecked for
+    // doneness, should have been". Its session had recorded its own code pull request with `task pr <url> --deploy`
+    // (personalized-health #649), so the pull request sat in TaskItem.DeployPullRequests and PullRequests stayed empty.
+    // Everything here read PullRequests alone, so the task waited on no repository: DeployWaits never woke its session
+    // on the 15 minute to 2 hour schedule, and none of the dozens of personalized-health deploys other tasks reported
+    // from 11-29 on told it. A deploy pull request (a stacks pin, or a code one recorded the wrong way) is the task's
+    // change as much as its own pull requests are, and a report stamps both (TaskBoard.MarkDeployed), so both count.
+    //
+    // SHIPPED. GitHub's answers (the running-change watch) cover the task's own pull requests only (RunningChanges.Watched),
+    // so a deploy pull request has none as a rule. For one, the repository watch's record stands in: it is in
+    // DeployPullRequestsEnded once the session was told it merged or closed. Closed without a merge counts too, since
+    // the usual reason is a replacement (stacks #308 by #309, DeployWait's header) and the check that follows costs one
+    // short turn. Only GitHub's CLOSED overrides that record (a closed one never shipped); its OPEN does not, because it
+    // can be stale for the life of the process (review finding): `gh pr create` records the pull request as the task's
+    // own, the running-change watch asks about it while open and keeps the answer, then `task pr --deploy` moves it to
+    // the deploy list (TaskBoard.AddDeployPullRequest), where the watch never asks again. That is how #649 got there.
+
+    /// <summary>
+    /// The task's recorded pull requests, its own and its deploy ones (see A DEPLOY PULL REQUEST IS THE TASK'S TOO),
+    /// each once: what DeployWaits and the deploy notices read as the task's change.
+    /// </summary>
+    public static IReadOnlyList<PullRequestLink> Recorded(TaskItem task) =>
+        task.PullRequests.Concat(task.DeployPullRequests).DistinctBy(p => p.Key).ToArray();
+
+    // Whether the pull request has gone out as far as Deskbar knows (see SHIPPED above): a deploy pull request the
+    // repository watch saw end, unless GitHub says it closed without a merge; any other one merged by GitHub's answer.
+    static bool Shipped(TaskItem task, PullRequestLink link, IReadOnlyDictionary<string, PullRequestArrival> pullRequests) =>
+        task.DeployPullRequestsEnded.Contains(link.Key)
+            ? !(pullRequests.TryGetValue(link.Key, out var told) && told.State == PullRequestState.Closed)
+            : pullRequests.TryGetValue(link.Key, out var arrival) && arrival.State == PullRequestState.Merged;
 
     /// <summary>How long a task told about a repository's deploy is not told again about the same repository.</summary>
     // One deploy is often reported by several tasks in turn: each waiting session that finds its change running reports it
@@ -150,9 +183,6 @@ public static class DeployNotices
     static bool Waits(TaskItem task) =>
         task.Sessions.Count > 0 && task.Status is not (TaskStatus.Done or TaskStatus.Closed) && !task.IsSnoozed && !task.IsBetweenRuns
         && !task.HasLiveRecipe;
-
-    static bool IsMerged(PullRequestLink link, IReadOnlyDictionary<string, PullRequestArrival> pullRequests) =>
-        pullRequests.TryGetValue(link.Key, out var arrival) && arrival.State == PullRequestState.Merged;
 
     /// <summary>"owner/repo" from a PullRequestLink.Key ("owner/repo#12"), lower case like the key.</summary>
     public static string RepositoryOf(string key) => key.LastIndexOf('#') is var hash and > 0 ? key[..hash] : key;
