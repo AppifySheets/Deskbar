@@ -18,7 +18,10 @@ namespace Deskbar.Core.Tasks;
 // WHEN A QUESTION IS SETTLED (Settles): no linked pull request is open any more, AND at least one of them was merged or
 // closed at or after the moment the task began waiting (TaskItem.WaitingSince). The second half is what keeps a question
 // that only MENTIONS a finished pull request ("now that [#500] is in, do you want A or B?") from vanishing the moment it
-// is asked: nothing linked closed after the ask, so it waits for Petre as before. Closed without a merge counts too: a
+// is asked: nothing linked closed after the ask, so it waits for Petre as before. A question that only asks for a merge
+// also settles on a merge from before the ask (task b7b41050, see Ended): a session can ask for a merge minutes after it
+// happened.
+// Closed without a merge counts too: a
 // pull request someone closed is no longer something Petre can merge, so the question is moot either way, and the thread
 // line says which it was. A pull request GitHub cannot tell about (gh missing, offline, no access) blocks the settling:
 // unknown is never read as closed.
@@ -109,15 +112,44 @@ public static class AskedPullRequests
             .Where(x => x.Links.Count > 0)
             .ToArray();
 
+    // A MERGE ASKED FOR AFTER THE MERGE (task b7b41050, 2026-12-04, the owner: "wrong status. it's merged"). Seen on task
+    // fc4c01dd: Deskbar #912 merged at 07:29, while its session still waited for CI to report, and at 07:32 the session asked
+    // "Merge [Deskbar #912](...)". Nothing linked ended after the ask, so the timing half kept the question open, and the
+    // task sat under "Waits for your merge" for hours over a pull request that was already in. The timing half is there for
+    // questions that only MENTION a finished pull request, and those ask something ("now that [#500] is in, A or B?"). A
+    // question that only asks for a merge (AsksMerge: it opens with merge, links a pull request, has no "?", no answer
+    // buttons, no deploy hand-over) cannot be that. So when nothing it links ended after the ask, its links that MERGED
+    // before the ask stand in: that merge is the work the question asked for. Only merges: a merge-only question whose links
+    // were all closed WITHOUT a merge before the ask still waits (review finding), since settling it would tell nobody and
+    // take a broken hand-over off the user's list. And only as a fallback (review finding): when something linked did end
+    // after the ask, the old rule picks the links, so "merge [#505], stacked on [#504], merged yesterday" neither records
+    // nor tells #504.
+
+    /// <summary>
+    /// The links of a question whose ending settles it, and so the ones its session hears about and its task records
+    /// (Settlement.Ended): the links merged or closed at or after <paramref name="waitingSince"/>; when there are none and
+    /// <paramref name="asksMerge"/>, the links merged before it (see above). Empty while any link is unknown or still open:
+    /// <paramref name="facts"/> holds what was learned, keyed by <see cref="PullRequestLink.Key"/>, and unknown settles nothing.
+    /// </summary>
+    public static IReadOnlyList<PullRequestLink> Ended(IReadOnlyList<PullRequestLink> links, IReadOnlyDictionary<string, PullRequestFacts> facts,
+        DateTimeOffset waitingSince, bool asksMerge = false)
+    {
+        if (!links.All(link => facts.TryGetValue(link.Key, out var f) && f.State != PullRequestState.Open))
+            return [];
+        var since = links.Where(link => facts[link.Key].ClosedAt.Map(at => at >= waitingSince).GetValueOrDefault(false)).ToArray();
+        return since.Length > 0 || !asksMerge
+            ? since
+            : links.Where(link => facts[link.Key].State == PullRequestState.Merged).ToArray();
+    }
+
     /// <summary>
     /// Whether the question is settled by what GitHub says (see the header): every link known, none open, and at least
-    /// one merged or closed at or after <paramref name="waitingSince"/>. <paramref name="facts"/> holds what was learned,
-    /// keyed by <see cref="PullRequestLink.Key"/>; a link missing from it is unknown, and unknown settles nothing.
+    /// one ended in a way that settles it (<see cref="Ended"/>): merged or closed at or after <paramref name="waitingSince"/>,
+    /// or, for a question that only asks for a merge (<paramref name="asksMerge"/>), merged at any time.
     /// </summary>
-    public static bool Settles(IReadOnlyList<PullRequestLink> links, IReadOnlyDictionary<string, PullRequestFacts> facts, DateTimeOffset waitingSince) =>
-        links.Count > 0
-        && links.All(link => facts.TryGetValue(link.Key, out var f) && f.State != PullRequestState.Open)
-        && links.Any(link => facts[link.Key].ClosedAt.Map(at => at >= waitingSince).GetValueOrDefault(false));
+    public static bool Settles(IReadOnlyList<PullRequestLink> links, IReadOnlyDictionary<string, PullRequestFacts> facts, DateTimeOffset waitingSince,
+        bool asksMerge = false) =>
+        links.Count > 0 && Ended(links, facts, waitingSince, asksMerge).Count > 0;
 
     /// <summary>
     /// The questions to settle now, from the board and what GitHub said: for each, the task, the question as it was read
@@ -126,14 +158,14 @@ public static class AskedPullRequests
     /// </summary>
     public static IReadOnlyList<Settlement> Settlements(TaskBoard board, IReadOnlyDictionary<string, PullRequestFacts> facts, DateTimeOffset now) =>
         Watched(board)
-            .Where(x => Settles(x.Links, facts, x.Task.WaitingSince.GetValueOrDefault(x.Task.Raised)))
+            // The links whose ending settles each question (Ended). The task's AsksMerge, not the text's (task b7b41050): a
+            // deploy hand-over ("merge it, then redeploy") or a question with answer buttons asks more than the merge, so it
+            // keeps the timing rule. In "now that [#500] is in, merge [#501]" the long-merged #500 is neither news to the
+            // session nor this task's work, and Ended leaves it out.
+            .Select(x => (x.Task, x.Links, Ended: Ended(x.Links, facts, x.Task.WaitingSince.GetValueOrDefault(x.Task.Raised), AsksMerge(x.Task))))
+            .Where(x => x.Ended.Count > 0)
             .Select(x => new Settlement(x.Task.Id, x.Task.Question.Value, Note(x.Links, facts),
-                // Only the links that ended while the task waited (the same test as Settles' second half): in "now that
-                // [#500] is in, merge [#501]" the long-merged #500 is neither news to the session nor this task's work.
-                x.Links
-                    .Where(link => facts[link.Key].ClosedAt.Map(at => at >= x.Task.WaitingSince.GetValueOrDefault(x.Task.Raised)).GetValueOrDefault(false))
-                    .Select(link => (link, facts[link.Key].State))
-                    .ToArray()))
+                x.Ended.Select(link => (link, facts[link.Key].State)).ToArray()))
             .ToArray();
 
     // A SETTLED QUESTION WAKES ITS SESSION (task ede8dbe8, 2026-11-27). Seen on a colleague's task: the session asked for a

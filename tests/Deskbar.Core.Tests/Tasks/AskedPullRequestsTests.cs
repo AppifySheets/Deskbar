@@ -101,6 +101,40 @@ public sealed class AskedPullRequestsTests
         Assert.False(AskedPullRequests.Settles(links, new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(-5)) }, Asked));
     }
 
+    // Task b7b41050: a session asked "Merge [Deskbar #912]" three minutes after the user had merged it. A question that only
+    // asks for a merge has nothing left to ask once nothing it links is open, whenever the merge happened.
+    [Fact]
+    public void A_merge_only_question_settles_on_a_merge_from_before_the_ask()
+    {
+        var links = AskedPullRequests.In(Url504);
+        var mergedBefore = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(-3)) };
+
+        Assert.True(AskedPullRequests.Settles(links, mergedBefore, Asked, asksMerge: true));
+        Assert.False(AskedPullRequests.Settles(links, new Dictionary<string, PullRequestFacts> { [Key504] = Open }, Asked, asksMerge: true));
+        Assert.False(AskedPullRequests.Settles(links, new Dictionary<string, PullRequestFacts>(), Asked, asksMerge: true));
+    }
+
+    // Review finding: links all closed WITHOUT a merge before the ask settle nothing, or the question would vanish with
+    // nobody told (Ended would be empty).
+    [Fact]
+    public void A_merge_only_question_does_not_settle_on_old_closes_alone()
+    {
+        var links = AskedPullRequests.In($"Merge {Url505}, which replaces {Url504}");
+        var closed = new Dictionary<string, PullRequestFacts> { [Key504] = ClosedAt(Asked.AddDays(-1)), [Key505] = ClosedAt(Asked.AddMinutes(-2)) };
+
+        Assert.False(AskedPullRequests.Settles(links, closed, Asked, asksMerge: true));
+    }
+
+    // Review finding: when a link ended after the ask, a merge from before it is only mentioned, not this task's work.
+    [Fact]
+    public void A_merge_after_the_ask_leaves_an_earlier_merge_out()
+    {
+        var links = AskedPullRequests.In($"Merge {Url505}, stacked on {Url504}, merged yesterday");
+        var facts = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddDays(-1)), [Key505] = Merged(Asked.AddMinutes(4)) };
+
+        Assert.Equal([Key505], AskedPullRequests.Ended(links, facts, Asked, asksMerge: true).Select(l => l.Key));
+    }
+
     [Fact]
     public void Every_linked_pull_request_must_be_done_and_one_of_them_after_the_ask()
     {
@@ -275,6 +309,72 @@ public sealed class AskedPullRequestsTests
         // The next look finds no waiting question: nothing more is said.
         watch.Clock.AdvanceBy(PullRequestWatch.Poll.Ticks);
         Assert.Single(heard);
+    }
+
+    // Task b7b41050, end to end: the merge came before the ask, so the question is settled on the first look, the pull
+    // request is recorded on the task (its deploy needs it) and the session hears it is merged.
+    [Fact]
+    public void A_merge_asked_for_after_it_happened_settles_records_and_wakes()
+    {
+        var (board, id) = Waiting($"Merge [Deskbar #504]({Url504}) (CI green). The section moved.");
+        using var watch = new Watch(board);
+        var heard = new List<WatchNudge>();
+        using var _ = watch.Tasks.WatchNudges.Subscribe(heard.Add);
+        watch.GitHub[Key504] = Merged(Asked.AddMinutes(-3));
+
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.Equal([Key504], task.PullRequests.Select(p => p.Key));
+        Assert.Contains("Deskbar #504", Assert.Single(heard).Text);
+    }
+
+    // The fallback is for merge-only questions: one that opens with merge but also asks something ("?") still waits.
+    [Fact]
+    public void A_merge_question_that_asks_something_else_still_waits()
+    {
+        var (board, id) = Waiting($"Merge [Deskbar #504]({Url504}), or should I close it?");
+        using var watch = new Watch(board);
+        watch.GitHub[Key504] = Merged(Asked.AddMinutes(-3));
+
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, watch.Tasks.Board.Tasks.Single(t => t.Id == id).Status);
+    }
+
+    // A deploy hand-over asks for more than the merge (the redeploy after it), so a merge from before the ask settles nothing.
+    [Fact]
+    public void A_deploy_hand_over_keeps_the_timing_rule()
+    {
+        var made = TaskBoard.Empty.Create("Floating bar over panel", Maybe<Guid>.None, Session("s1"), Asked.AddHours(-1), Guid.NewGuid()).Value;
+        var board = made.Board.Ask(made.Task.Id, $"Merge [Deskbar #504]({Url504}) and redeploy", Asked, deploy: true).Value;
+        using var watch = new Watch(board);
+        watch.GitHub[Key504] = Merged(Asked.AddMinutes(-3));
+
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, watch.Tasks.Board.Tasks.Single(t => t.Id == made.Task.Id).Status);
+    }
+
+    // A merge-only question that also links a pull request closed without a merge long before the ask ("Merge #505, which
+    // replaces #504"): settled once #505 is in, and only #505 is told and recorded; #504 was history when it was asked.
+    [Fact]
+    public void An_old_close_in_a_merge_only_question_is_not_told()
+    {
+        var (board, id) = Waiting($"Merge [Deskbar #505]({Url505}), which replaces [Deskbar #504]({Url504})");
+        using var watch = new Watch(board);
+        var heard = new List<WatchNudge>();
+        using var _ = watch.Tasks.WatchNudges.Subscribe(heard.Add);
+        watch.GitHub[Key504] = ClosedAt(Asked.AddDays(-1));
+        watch.GitHub[Key505] = Merged(Asked.AddMinutes(-3));
+
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.Equal([Key505], task.PullRequests.Select(p => p.Key));
+        Assert.DoesNotContain("#504", Assert.Single(heard).Text);
     }
 
     // A pull request closed without a merge also settles the question and is told, but is not recorded: it never ran
