@@ -984,9 +984,11 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Equal(CommentWaker.StoppedLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
     }
 
-    // An idle session's live waiter hands the comment over within a second, so the tick stops nothing: the inbox, as ever.
+    // Task b237f02f: the tick stays under the box while the session is idle too, and ticked it restarts the idle background
+    // session with the comment at once, rather than trusting its live waiter (which on 2026-12-04 took a comment and
+    // started no turn). The thread and the prompt say it was restarted, not that a turn was cut off.
     [Fact]
-    public void A_stop_and_send_comment_to_an_idle_session_goes_into_its_inbox()
+    public void A_stop_and_send_comment_to_an_idle_session_restarts_it_with_the_comment()
     {
         var id = ClaudeTask("aaaaaaaa-1");
         inbox.Register("aaaaaaaa-1");
@@ -995,9 +997,43 @@ public sealed class CommentWakerTests : IDisposable
 
         tasks.Comment(id, Maybe<string>.None, "carry on", stopsTurn: true);
 
-        Assert.Empty(stopped);
-        Assert.Empty(resumed);
-        Assert.Contains("carry on", InboxText("aaaaaaaa-1"));
+        Assert.Equal("aaaaaaaa", Assert.Single(stopped));
+        var message = Assert.Single(resumed).Message;
+        Assert.Contains("carry on", message);
+        Assert.EndsWith(SessionBriefing.RestartedForComment, message);
+        Assert.DoesNotContain(SessionBriefing.StoppedForComment, message);
+        Assert.True(SessionBriefing.DeliveredByDeskbar(message));
+        // Never put in the inbox, where the idle session's waiter would have taken it: the file is not even there.
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+        Assert.Equal(CommentWaker.RestartedLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // The case the user met (task b237f02f): an earlier comment the idle session's waiter took and no turn acted on, then a
+    // ticked one. The restart carries both, the earlier first, says so in the thread, and no second restart follows when
+    // the pickup minute is up.
+    [Fact]
+    public void A_ticked_comment_after_one_the_waiter_took_restarts_with_both_once()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "where are we?");
+        inbox.Take("aaaaaaaa-1");
+        clock = At + TimeSpan.FromSeconds(10);
+        tasks.Comment(id, Maybe<string>.None, "so?", stopsTurn: true);
+
+        Assert.Single(stopped);
+        var message = Assert.Single(resumed).Message;
+        Assert.True(message.IndexOf("where are we?", StringComparison.Ordinal) < message.IndexOf("so?", StringComparison.Ordinal));
+        Assert.Equal(CommentWaker.RestartedWithUnreadLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(30);
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Single(stopped);
+        Assert.Single(resumed);
     }
 
     // A session in a VS Code or terminal window cannot be stopped from outside: the comment reaches it at its next step.

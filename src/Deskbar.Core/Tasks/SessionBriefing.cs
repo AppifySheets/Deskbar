@@ -294,6 +294,15 @@ public static class SessionBriefing
         + "Read it before anything else and let it decide what you do next. The work you were in the middle of was cut off, "
         + "and a background command you had running (a watch, a build) ended with it.\n";
 
+    /// <summary>
+    /// The same last line when the session was idle (task b237f02f): the user's ticked comment restarted it rather than
+    /// waiting for it to pick the comment up, so there was no turn to cut off. Also after the comments, for the same reason.
+    /// </summary>
+    public const string RestartedForComment =
+        "Deskbar: the user restarted this idle session to send the message above at once. "
+        + "Read it before anything else and let it decide what you do next. "
+        + "A background command you had left running (a watch, a monitor) ended with the restart.\n";
+
     public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false,
         Maybe<string> skillFile = default) =>
         (byManager

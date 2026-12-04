@@ -548,7 +548,8 @@ public sealed partial class TasksBoard : IDisposable
             StopClaude = stopClaude is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(stopClaude), id),
             // "Stop Claude's turn and send now" under the comment box (task 060f6502): the comment, posted the way the
-            // box posts it (Comment), with the stop asked for. Only where Stop is: it stops the same sessions.
+            // box posts it (Comment), with the stop asked for. Only where Stop is: it stops the same sessions. The box shows
+            // the tick on every open Claude task, idle or working (task b237f02f, TasksWindow.TicksStopAndSend).
             CommentStoppingTurn = stopClaude is null ? null : (id, markdown) => Comment(id, markdown, stopsTurn: true).IsSuccess,
             // Start anyway and Hold (task baf83d68): a refusal shows on the task's line, how it went lands in its thread.
             StartAnyway = startAnyway is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
