@@ -49,6 +49,8 @@ public sealed partial class ClaudeSessions
         "Stopped on the usage limit",
         BusyPause.Line,
         BusyPause.CarryOnLine,
+        // A command Claude Code stopped for low memory, waiting for the room (Deskbar task c8277135).
+        BusyPause.ReapLine,
     ];
 
     ImmutableDictionary<Guid, UsageWait> usageWaits = ImmutableDictionary<Guid, UsageWait>.Empty;

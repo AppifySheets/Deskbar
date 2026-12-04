@@ -65,6 +65,8 @@ public static class MachineLoadReport
         // mayCarryOn): "waits for the calm" would then read wrong beside a "not busy" line (task d2952322's question).
         if (Starts(BusyPause.Line)) return busy ? "paused, waits for the calm" : "paused, calm now, its carry-on waits its turn";
         if (Starts(BusyPause.CarryOnLine)) return "told to carry on";
+        // Claude Code stopped its background command for low memory (Deskbar task c8277135): it waits for memory, not the CPU.
+        if (Starts(BusyPause.ReapLine)) return "command stopped for low memory, waits for memory";
         if (Starts(UsagePace.StartQueuedLine + BusyReason)) return "start waits";
         if (Starts(UsagePace.ResumeQueuedLine + BusyReason)) return "resume waits";
         if (BusyPause.OtherRecord(line)) return Maybe<string>.None;

@@ -614,6 +614,9 @@ static class ClaudeSkill
           A pull request ready to merge is an ask, never a comment and `task done`: done sits below the waiting
           tasks, so the merge would wait where the user does not look. A reply finishing is not an ask; do not ask for
           routine progress.
+          Never ask the user to say when to run again a command Claude Code stopped because memory ran low: say in
+          your reply what was stopped and end your turn. Deskbar marks the task "Waiting for memory to free up" and
+          tells you to run it again once memory has room; that message is the asking Claude Code's note waits for.
         - Resolve it yourself. A message from the user does not settle your question: you do. When their reply settles
           it, or you settle it yourself, run `deskbar.cmd task answered --session <id>` straight away. The task goes
           back to in progress, the blink stops, and your comments written since you asked are settled: kept, but folded
