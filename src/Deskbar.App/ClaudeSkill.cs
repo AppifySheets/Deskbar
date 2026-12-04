@@ -655,8 +655,9 @@ static class ClaudeSkill
           session. Do not ask the user to test it; put what to try in the status line ("deployed; try dragging a row
           onto a group") and the user closes the task once they have tried it and it works. Never close or delete a task: only the user closes one. A message from the user leaves a done task done; when it gives you more work on it,
           run `deskbar.cmd task join <task id> --session <id>` to put it back in progress. A follow-up for later is
-          `deskbar.cmd task later - --session <id>`, its title on stdin, a note on your workspace
-          linked to your task as related, so it says where it came from.
+          `deskbar.cmd task later - --session <id>`, its title on stdin, a task for Claude (never a
+          note: notes are the user's own) on your workspace, linked to your task as related, so it says where it came
+          from. It starts nothing; the next session on that workspace is offered it.
         - Link your task. Put its link near the top of everything you make for it that the user opens outside
           Deskbar: pull requests, issues, published pages and mockups (artifacts), documents and reports.
           `deskbar.cmd task link <task id>` prints it as markdown, [Deskbar task 1a2b3c4d](https://deskbar.app/task#...);
