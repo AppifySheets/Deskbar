@@ -710,7 +710,9 @@ The manager waits until you answer. Messages you send it meanwhile are kept and 
 manager started before this change keeps refusing such commands until the next day's manager, or until you use Clear.
 
 The manager opens in a panel of its own, docked just inside the tasks panel (just inside the bar while the tasks panel
-is closed), so your tasks stay where they were. It shows what the manager said and did as a chat, drawn like a task's
+is closed), so your tasks stay where they were. It lies over the windows on that side of the screen, which keep their
+size. Tick "Make room" under its title to have the windows make room for it instead: maximized and new windows then keep
+clear of the panel, and a window under it moves aside. Deskbar remembers the choice. It shows what the manager said and did as a chat, drawn like a task's
 page, with a box at the foot that has the keyboard as soon as the panel opens. While the manager works, the line above
 the box says so as it does on a task's page: what it is running, how long the turn has taken, and its to-do list if it
 made one. Type in the box and press Enter to send it

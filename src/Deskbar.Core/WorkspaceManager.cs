@@ -4755,6 +4755,13 @@ public sealed class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { ManagerDockOpen = open }));
 
+    // Whether the manager's docked panel makes room for itself (AppState.ManagerDockMakesRoom, task 4c4a78ce), saved as its
+    // page's "Make room" box is ticked or unticked. A no-op when unchanged. Only the record: the board re-docks the panel.
+    public Result SaveManagerDockMakesRoom(bool makesRoom) =>
+        State.ManagerDockMakesRoom == makesRoom
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { ManagerDockMakesRoom = makesRoom }));
+
     // Where the task windows open (AppState.TaskWindow, one place shared by all of them): saved when one is moved, resized
     // or closed. A no-op when unchanged, so a window closed where it already was writes nothing.
     public Result SaveTaskWindow(TaskWindowState state) =>

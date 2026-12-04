@@ -239,4 +239,35 @@ public partial class TasksBoardTests
         Assert.True(t.Controller.ManagerDockOpen);
         Assert.True(d.Window.ManagerPageShown);
     });
+
+    // Task 4c4a78ce ("it should be off by default, meaning it should cover the windows, not have them resize"): the docked
+    // manager opens covering, so nothing registers with the shell, and its page shows "Make room" unticked. Ticking it saves
+    // the choice and registers the strip at once, so the windows make room; unticking gives the registration up again.
+    [Fact]
+    public void The_docked_manager_covers_until_Make_room_is_ticked() => StaThread.Run(() =>
+    {
+        var fake = new ManagerFake();
+        using var t = BuildWithManager(fake);
+        using var d = DockManager(t);
+        t.Controller.ShowManager();
+
+        Assert.False(d.Strip.Panel.Reserves);
+        Assert.DoesNotContain(d.Strip.Calls, call => call.StartsWith("DockWith"));
+        Assert.False(d.Window.MakeRoomOn);
+
+        d.Strip.Calls.Clear();
+        Click(DockButton(d, TasksWindow.MakeRoomText));
+
+        Assert.True(t.Harness.Manager.State.ManagerDockMakesRoom);
+        Assert.True(d.Strip.Panel.Reserves);
+        Assert.Contains(d.Strip.Calls, call => call.StartsWith("DockWith"));
+        Assert.True(d.Window.MakeRoomOn);
+
+        d.Strip.Calls.Clear();
+        Click(DockButton(d, TasksWindow.MakeRoomText));
+
+        Assert.False(t.Harness.Manager.State.ManagerDockMakesRoom);
+        Assert.Equal(["Undock"], d.Strip.Calls);
+        Assert.False(d.Window.MakeRoomOn);
+    });
 }
