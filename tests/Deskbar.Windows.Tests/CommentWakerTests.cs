@@ -1544,6 +1544,7 @@ public sealed class CommentWakerTests : IDisposable
     {
         var id = ClaudeTask("aaaaaaaa-1");
         transcripts = false;
+        clock = At.AddMinutes(30);
         live.OnNext([]);
         using var waker = Waker();
 
@@ -1561,6 +1562,7 @@ public sealed class CommentWakerTests : IDisposable
         var id = ClaudeTask("aaaaaaaa-1");
         transcripts = false;
         startNewAnswer = Result.Failure("No folder is known");
+        clock = At.AddMinutes(30);
         live.OnNext([]);
         using var waker = Waker();
 
@@ -1569,6 +1571,22 @@ public sealed class CommentWakerTests : IDisposable
         var lines = tasks.Board.Tasks.Single().Comments.Where(c => c.ByDeskbar).Select(c => c.Markdown).ToList();
         Assert.Contains(lines, line => line.Contains("no new one could be started") && line.Contains("No folder is known"));
         Assert.DoesNotContain(CommentWaker.StartedNewLine, lines);
+    }
+
+    // Review: a session that joined moments ago may have no transcript yet and not be on the list, so a comment then must
+    // not start a second session beside it.
+    [Fact]
+    public void A_comment_right_after_a_session_joined_starts_no_second_one()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        clock = At.AddMinutes(1);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "and the other one");
+
+        Assert.Empty(startedNew);
     }
 
     // Only his own comment starts one: the manager's comment on such a task still says it was not sent, as before.
@@ -1580,6 +1598,7 @@ public sealed class CommentWakerTests : IDisposable
         live.OnNext([]);
         using var waker = Waker();
 
+        clock = At.AddMinutes(30);
         tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "anyone?");
 
         Assert.Empty(startedNew);

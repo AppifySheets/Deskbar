@@ -107,7 +107,11 @@ public static class CommentWake
         task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
             // No session left to resume, and the user's own comment (see the header, task b3da6664): a new session.
+            // Never beside a session that still runs (review): a session whose worktree was removed under it counts as not
+            // resumable (hasTranscript asks for its folder too), yet it may be alive, idle with a live waiter or open in
+            // VS Code, and a second session would then work the task beside it.
             : startsNew && task.IsOpen && task.Sessions.Count > 0 && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
+              && !task.Sessions.Any(session => !session.Replaced && listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
                 ? new WakePlan.StartNew()
             : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst, task.Comments);
 

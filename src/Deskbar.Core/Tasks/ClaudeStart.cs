@@ -30,8 +30,13 @@ public static class ClaudeStart
     // is left after that line (itself cut to MaxSkillLine, so the join line always fits).
     // Only when the caller knows Claude Code lists that skill in the start folder (`runsSkill`, review of task 3a872301):
     // a title such as "/logout button does nothing" must never run a command nobody chose.
+    //
+    // ONLY ON THE TASK'S FIRST SESSION (Deskbar task b3da6664, review). A task that has had a session carries on from its
+    // thread (CarryOn) rather than starting its job again: a comment that starts a new session there ("why did CI fail?"
+    // on a task titled "/refresh-pr 245" whose session expired) must not rebase and force-push once more before it is
+    // even read. The new session can still run the skill itself if the thread says it should.
     public static string FirstMessage(TaskItem task, bool runsSkill = false) =>
-        runsSkill && ClaudeSkills.SkillOf(task.Title).HasValue ? WithSkill(task, SkillLine(task.Title)) : FirstMessage(task, MaxMessage);
+        runsSkill && task.Sessions.Count == 0 && ClaudeSkills.SkillOf(task.Title).HasValue ? WithSkill(task, SkillLine(task.Title)) : FirstMessage(task, MaxMessage);
 
     static string WithSkill(TaskItem task, string skill) => skill + "\n\n" + FirstMessage(task, MaxMessage - skill.Length - 2, shorten: false);
 

@@ -143,6 +143,17 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.Resume(gone), CommentWake.Plan(Task(TaskStatus.InProgress, gone), [], Everyone, NeverLapsed, startsNew: true));
     }
 
+    // Review: a session whose worktree was removed under it counts as not resumable, but while it still runs no second
+    // session starts beside it. Listed with no process, it is gone, and the comment does start one.
+    [Fact]
+    public void No_new_session_starts_beside_one_that_still_runs()
+    {
+        var task = Task(TaskStatus.InProgress, Session("aaaaaaaa-1", 0));
+
+        Assert.IsType<WakePlan.Nothing>(CommentWake.Plan(task, [Listed("aaaaaaaa-1")], _ => false, NeverLapsed, startsNew: true));
+        Assert.IsType<WakePlan.StartNew>(CommentWake.Plan(task, [Listed("aaaaaaaa-1") with { HasProcess = false }], _ => false, NeverLapsed, startsNew: true));
+    }
+
     // One comment, one session: the live one first, then the newest, as a double-click goes to (TaskViews.SessionToGoTo),
     // among those with a transcript.
     [Fact]
