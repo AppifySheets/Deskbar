@@ -99,7 +99,17 @@ public sealed class CommentWakerTests : IDisposable
         heldByYou: heldByHand.Contains,
         endHold: id => heldByHand.Remove(id),
         pending: pendingComments,
-        paceStopped: () => paceStopped);
+        paceStopped: () => paceStopped,
+        startNew: task =>
+        {
+            startedNew.Add(task.Id);
+            return startNewAnswer;
+        });
+
+    // The new sessions a comment started on a task with none left to resume (CommentWaker's startNew, task b3da6664), and
+    // what the start answers.
+    readonly List<Guid> startedNew = [];
+    Result startNewAnswer = Result.Success();
 
     // The queue's file (Deskbar task 42d9a932, PendingComments): what a restart must not lose.
     // One instance, shared by every waker a test builds, as the app has one per run.
@@ -1527,16 +1537,52 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("first", InboxText("aaaaaaaa-1"));
     }
 
+    // Deskbar task b3da6664 ("commenting should wake it up"): the user's comment on a task none of whose sessions can be
+    // resumed starts a new session, which reads the thread, and the thread says so.
     [Fact]
-    public void A_task_with_nothing_to_resume_says_so_in_its_thread()
+    public void The_users_comment_on_a_task_with_nothing_to_resume_starts_a_new_session()
     {
         var id = ClaudeTask("aaaaaaaa-1");
         transcripts = false;
         live.OnNext([]);
         using var waker = Waker();
 
+        tasks.Comment(id, Maybe<string>.None, "close this task if it is irrelevant");
+
+        Assert.Equal([id], startedNew);
+        Assert.Empty(resumed);
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewLine);
+    }
+
+    // A start refused at once says why in the thread, in place of the line that a new session is on its way.
+    [Fact]
+    public void A_new_session_that_cannot_start_says_why_in_the_thread()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        startNewAnswer = Result.Failure("No folder is known");
+        live.OnNext([]);
+        using var waker = Waker();
+
         tasks.Comment(id, Maybe<string>.None, "anyone?");
 
+        var lines = tasks.Board.Tasks.Single().Comments.Where(c => c.ByDeskbar).Select(c => c.Markdown).ToList();
+        Assert.Contains(lines, line => line.Contains("no new one could be started") && line.Contains("No folder is known"));
+        Assert.DoesNotContain(CommentWaker.StartedNewLine, lines);
+    }
+
+    // Only his own comment starts one: the manager's comment on such a task still says it was not sent, as before.
+    [Fact]
+    public void A_managers_comment_with_nothing_to_resume_starts_nothing_and_says_so()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "anyone?");
+
+        Assert.Empty(startedNew);
         Assert.Empty(resumed);
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown.Contains("was not sent to Claude"));
     }

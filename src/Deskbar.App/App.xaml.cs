@@ -2617,7 +2617,11 @@ public partial class App : Application
             // Task 42d9a932: comments waiting their turn are kept in comment-queue.json beside state.json (so DESKBAR_APPDATA
             // moves it too), and the ones a restart cut off are queued again at this start.
             pending: new Core.Tasks.PendingComments(Path.Combine(AppPaths.NewStateDir, Core.Tasks.PendingComments.FileName),
-                ClickTrace.On ? ClickTrace.Write : null));
+                ClickTrace.On ? ClickTrace.Write : null),
+            // Deskbar task b3da6664 ("commenting should wake it up"): the user's comment on a task none of whose sessions can
+            // be resumed starts a new session there (WakePlan.StartNew). The Claude actions are built just below; this is
+            // read when a comment arrives.
+            startNew: task => claudeActions?.StartForComment(task) ?? Result.Failure("Deskbar is still starting up"));
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.

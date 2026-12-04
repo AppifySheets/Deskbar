@@ -23,6 +23,8 @@ namespace Deskbar.App;
 //      Nothing: one line of Deskbar's in the thread saying why.
 //      FreshRun: a recurring task between runs with no session listed starts a run now (startRun, RecurringRunner.RunNow;
 //      task 0b78269e, spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md), even one that never had a session.
+//      StartNew: the user's own comment on a task none of whose sessions can be resumed starts a new session in the task's
+//      folder (startNew, ClaudeTaskActions.StartForComment; Deskbar task b3da6664), which reads the thread first.
 //
 // HELD FOR A SLOT (usage pacing step 3, section 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md). A message
 // Deskbar wrote (anything not ByUser: a watch nudge, deploy check or notice, the manager's comment, a set-aside question to
@@ -65,6 +67,10 @@ sealed class CommentWaker : IDisposable
     readonly Action<string>? trace;
     // The task's id, and whether the user asked for the run himself (his comment), which starts it uncapped.
     readonly Func<Guid, bool, Result>? startRun;
+    // A new session on a task whose sessions can no longer be resumed, for the user's own comment (WakePlan.StartNew,
+    // Deskbar task b3da6664; ClaudeTaskActions.StartForComment in the App). None, such a comment says why in the thread,
+    // as before.
+    readonly Func<TaskItem, Result>? startNew;
     // Whether a comment's opening skill is one the task's sessions have (task 29bdd158); none, no comment asks for a skill.
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
     // Whether such a skill is one Claude Code runs only when typed (ClaudeSkills.UserOnly; Deskbar-reports #13). None, never.
@@ -141,8 +147,10 @@ sealed class CommentWaker : IDisposable
         Func<TaskSession, bool>? heldByLimit = null, Func<int>? freeSlots = null, Action<string>? woke = null,
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
         Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
-        PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null)
+        PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null,
+        Func<TaskItem, Result>? startNew = null)
     {
+        this.startNew = startNew;
         this.skillFileOf = skillFileOf ?? ((_, _) => Maybe<string>.None);
         this.paceStopped = paceStopped ?? (() => false);
         // The queue's file (Deskbar task 42d9a932): comments waiting for their turn survive a restart. None, they do not.
@@ -644,7 +652,11 @@ sealed class CommentWaker : IDisposable
         bool ToInbox(TaskSession session) => !delivery.ByUser && heldByLimit(session);
         // A typed comment restarts an idle background session as an @browser comment does (CommentWake's `chrome`): only a
         // resume can carry a typed prompt.
-        var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst), delivery, Lapsed, typed.HasValue);
+        // Only the user's own comment may start a new session when none is left to resume (WakePlan.StartNew, task
+        // b3da6664): not his Reevaluate press, not the manager's comment, not any of Deskbar's own messages.
+        var startsNew = startNew is not null && delivery.Reason == WakeReason.UserComment;
+        var plan = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew),
+            delivery, Lapsed, typed.HasValue);
         // THE MACHINE-BUSY PAUSE (task c454d19a, MidTurnOnly): only into a running turn, the way a comment reaches one (the
         // Inbox case below, with a live waiter and a turn running). A session whose turn ended meanwhile is not woken to be
         // told to wait: the message is dropped, and BusyPause has nothing to carry on for it either.
@@ -779,9 +791,24 @@ sealed class CommentWaker : IDisposable
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a run of the recurring task"))
                     .TapError(e => tasks.Note(taskId, $"No run was started for {delivery.What} between runs: {e}"));
                 break;
+            // No session of the task is left to resume (task b3da6664): the user's comment starts a new one, which reads
+            // the thread first (ClaudeStart.CarryOn), so nothing is carried here either. A typed skill goes as words in
+            // the thread then: no resume is there to type it. The start answers at once; a start that then fails says so
+            // in the thread itself (ClaudeTaskActions.Start, quiet), and one refused here says why at once.
+            case WakePlan.StartNew:
+                if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
+                (startNew?.Invoke(task) ?? Result.Failure("Deskbar cannot start sessions yet"))
+                    .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
+                    .Tap(() => tasks.Note(taskId, StartedNewLine))
+                    .TapError(e => tasks.Note(taskId, $"No session of this task can be resumed, and no new one could be started for the comment: {e}"));
+                break;
         }
         return System.Reactive.Unit.Default;
     }
+
+    // The thread's line when a comment starts a new session (WakePlan.StartNew, task b3da6664), in place of the old "No
+    // session of this task can be resumed, so the comment was not sent to Claude".
+    internal const string StartedNewLine = "No session of this task could be resumed, so the comment started a new one, which reads the thread first.";
 
     // AN @browser RESTART HELD BACK (task 3c321bab). The plan stops a live session for an @browser comment only on the
     // chrome road (its waiter is alive), and that road is turned back into the inbox when the restart would do harm or
@@ -1059,7 +1086,7 @@ sealed class CommentWaker : IDisposable
     bool StartsTurn(WakePlan plan, IReadOnlyCollection<ClaudeAgent> listed, Func<string, bool> lapsed) =>
         plan switch
         {
-            WakePlan.Resume or WakePlan.StopThenResume => true,
+            WakePlan.Resume or WakePlan.StopThenResume or WakePlan.StartNew => true,
             WakePlan.Inbox(var sessionId) => !lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess && !InTurn(agent)),
             _ => false,
         };
