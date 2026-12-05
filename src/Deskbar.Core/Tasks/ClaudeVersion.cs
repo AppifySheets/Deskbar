@@ -29,6 +29,18 @@ public static class ClaudeVersion
 
     public static bool SupportsPermissionHook(string versionOutput) => AtLeast(versionOutput, PermissionHookSince);
 
+    /// <summary>
+    /// The oldest Claude Code measured to run the comment waiter from a SessionStart hook (Deskbar task 9884f7ec,
+    /// ClaudeHooks.Wanted): on 2026-12-05 a throwaway session on 2.1.337, in a pseudo console with nothing typed, ran a
+    /// SessionStart entry with "asyncRewake" in the background, and when it exited 2 eight seconds later the session woke
+    /// and answered its text. Async hooks are documented for every event, but an older build that ran the entry as an
+    /// ordinary SessionStart hook would hold the session's start for the waiter's month-long timeout, so the entry is
+    /// written only from the build it was measured on; an older one keeps the Stop waiter alone, as before.
+    /// </summary>
+    public static readonly Version StartWaiterSince = new(2, 1, 337);
+
+    public static bool SupportsStartWaiter(string versionOutput) => AtLeast(versionOutput, StartWaiterSince);
+
     static bool AtLeast(string versionOutput, Version since) =>
         Leading.Match(versionOutput ?? "") is { Success: true } m
         && new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) >= since;

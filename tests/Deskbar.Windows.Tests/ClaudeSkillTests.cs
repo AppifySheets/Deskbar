@@ -528,6 +528,44 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.Contains("claude-wait", File.ReadAllText(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
     }
 
+    // Task 9884f7ec: with `startWaiter`, the same waiter entry also follows the task entry on SessionStart, so a session
+    // resumed with nothing to do has a waiter from its start. Without it (an older Claude Code), SessionStart keeps the
+    // task entry alone, and a start waiter written before goes.
+    [Fact]
+    public void The_waiter_joins_session_start_only_when_asked()
+    {
+        Directory.CreateDirectory(Path.Combine(home, ".claude"));
+        File.WriteAllText(Settings, WithABell);
+
+        ClaudeSkill.Sync(true, true, home, Deskbar, startWaiter: true);
+
+        var start = Commands(File.ReadAllText(Settings), "SessionStart");
+        Assert.Equal(2, start.Length);
+        Assert.Contains("claude-task-hook.cmd", start[0]);
+        Assert.Contains("claude-wait-hook.cmd", start[1]);
+        var wait = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["SessionStart"]!.AsArray()
+            .Select(e => e!["hooks"]![0]!).Single(h => h["command"]!.GetValue<string>().Contains("claude-wait-hook.cmd"));
+        Assert.True(wait["asyncRewake"]!.GetValue<bool>());
+        Assert.Equal("Deskbar", wait["rewakeSummary"]!.GetValue<string>());
+
+        ClaudeSkill.Sync(true, true, home, Deskbar);
+
+        Assert.Single(Commands(File.ReadAllText(Settings), "SessionStart"));
+        Assert.NotNull(WaitHook(File.ReadAllText(Settings)));
+    }
+
+    // Task 9884f7ec: the start waiter needs the waiter itself; an older Claude Code gets neither.
+    [Fact]
+    public void No_start_waiter_without_the_waiter()
+    {
+        Directory.CreateDirectory(Path.Combine(home, ".claude"));
+        File.WriteAllText(Settings, WithABell);
+
+        ClaudeSkill.Sync(true, true, home, Deskbar, waiter: false, startWaiter: true);
+
+        Assert.Single(Commands(File.ReadAllText(Settings), "SessionStart"));
+    }
+
     // Final review, I6: with a Claude Code not known to honour asyncRewake, no waiter is written (it would hold the session
     // after every turn), and one written before goes.
     [Fact]

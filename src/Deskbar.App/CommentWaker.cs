@@ -799,6 +799,13 @@ sealed class CommentWaker : IDisposable
                     if (delivery.ByUser && delivery.Retrying is null && midTurn.HasNoValue && !Lapsed(sessionId)
                         && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false }))
                         AwaitPickup(taskId, sessionId, message, delivery);
+                    // The user's own message into an inbox nothing reads, of an idle window (task 9884f7ec): said, not
+                    // left silent. See UnwakeableLine.
+                    // The inbox's own word (review of the branch), not the waker's Lapsed, which also counts a session
+                    // whose last turn ended on an API error while its waiter still polls and will wake it.
+                    if (delivery.ByUser && !delivery.Quiet && midTurn.HasNoValue && inbox.Lapsed(sessionId)
+                        && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Background: false } && !InTurn(agent)))
+                        TellUnwakeable(taskId, sessionId);
                 }
                 break;
             }
@@ -1283,6 +1290,31 @@ sealed class CommentWaker : IDisposable
         $"Your comment at {when} reached the session, but it started no turn within a minute. The session runs in a terminal or VS Code window, which Deskbar cannot restart: type anything there to wake it.";
 
     internal static string NotPickedUpInWindowWords(string when) => $"Your comment at {when} was not picked up: type anything in its terminal";
+
+    // --- a window nothing can wake (task 9884f7ec) ------------------------------------------------------------------
+
+    // A SESSION IN A WINDOW WITH NO WAITER. Measured on 2026-12-05 (task 4a2aae40, session 9fcaeab3): a click resumed the
+    // session in a terminal with no message, so no turn ran and no waiter started, and the user's Reevaluate and two
+    // comments went into its inbox and sat there while the thread said only "Asked Claude to reevaluate the task". A
+    // terminal or VS Code session cannot be stopped and resumed from outside, so the plan's inbox is the only road there
+    // (CommentWake.PlanFor). Since that task a waiter also starts on SessionStart (ClaudeHooks.Sync's `startWaiter`), so a
+    // session started by a current Deskbar and Claude Code has one. This line is for the rest: a session started before
+    // that, while Deskbar was not running, or by an older Claude Code. The words stay in the inbox (the next waiter hands
+    // them over), and the thread says how to wake the session now. At most once per WaitsLineEvery per session, as the
+    // waiting-at-start line, so a run of comments does not repeat it.
+    void TellUnwakeable(Guid taskId, string sessionId)
+    {
+        trace?.Invoke($"comment waker: {sessionId} runs in a window with no waiter, so the message waits in its inbox");
+        if (toldUnwakeable.TryGetValue(sessionId, out var toldAt) && tasks.Now - toldAt < WaitsLineEvery) return;
+        toldUnwakeable = toldUnwakeable.SetItem(sessionId, tasks.Now);
+        tasks.Note(taskId, UnwakeableLine);
+    }
+
+    // When the thread last said UnwakeableLine for each session. UI thread only, as `stranded`.
+    ImmutableDictionary<string, DateTimeOffset> toldUnwakeable = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    internal const string UnwakeableLine =
+        "Claude's session is idle in a terminal or VS Code window that Deskbar cannot wake from here, so your message waits for its next turn: type anything in that window and Claude reads it.";
 
     // --- held for a slot (usage pacing step 3; HELD FOR A SLOT in the header) ------------------------------------------
 

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 // System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
@@ -95,12 +96,46 @@ public sealed partial class RemoteControl
     // since only the sources named here are known to mean a new process (review of the branch). A headless run (`claude -p --resume`, Deskbar's own compaction among them) gets
     // no waiter of its own (ClaudeWait) and is left out too, so it never takes the live process's waiter away; a
     // subagent never starts a session.
+    //
+    // THE WAITER AT A SESSION'S START IS NOT AN ORPHAN (task 9884f7ec). Since a waiter also starts on SessionStart
+    // (ClaudeHooks.Sync's `startWaiter`), the same start runs two hooks side by side: the task script's, which lands here,
+    // and the waiter's registration (ClaudeWait). They reach the pipe in either order. Retired first, nothing is lost: the
+    // registration that follows writes a new generation. Retired AFTER, the retirement would take the fresh waiter of the
+    // new process and leave the session waiterless again, the very bug the start waiter is for. So a waiter registered by
+    // this session's own start within StartWaiterGrace is left alone: its registration already wrote a newer generation
+    // than any orphan's, so every orphan has lost the inbox to it anyway.
     void OrphanedWaiterRetired(ClaudeHookEvent hook)
     {
         if (inbox is { } box && hook.Event == "SessionStart" && !hook.Headless && !hook.FromSubagent
-            && hook.Source.Map(source => source is "startup" or "resume").GetValueOrDefault(true))
+            && hook.Source.Map(source => source is "startup" or "resume").GetValueOrDefault(true)
+            && !(startWaiters.TryGetValue(hook.SessionId, out var registered) && HookNow - registered < StartWaiterGrace))
             box.Retire(hook.SessionId);
     }
+
+    // When each session last registered a waiter from its SessionStart hook (ClaudeWait). Requests run on the UI thread
+    // one at a time, so it needs no lock. An entry older than StartWaiterGrace means nothing, and is overwritten by the
+    // session's next start.
+    ImmutableDictionary<string, DateTimeOffset> startWaiters = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // How far apart one start's two hooks may reach Deskbar: both are started together, and the waiter's client asks a
+    // silent Deskbar again for up to a minute (ControlClient.WaiterPatience), so the task script's call may come that late.
+    // Two separate starts of one session inside this are not a worry: the later start's waiter registers a newer generation.
+    static readonly TimeSpan StartWaiterGrace = TimeSpan.FromMinutes(2);
+
+    DateTimeOffset HookNow => tasks?.Now ?? DateTimeOffset.UtcNow;
+
+    // Whether a waiter registers for this hook (task 9884f7ec). Every Stop does, as before. A SessionStart does when it
+    // means a new process (startup, resume, or no source named, OrphanedWaiterRetired's own set) or a new session id in a
+    // running one (clear, fork: idle at the prompt until the user types). Not on compact: a compaction runs inside a turn
+    // or right before one, and a waiter alive in a turn would hand over the inbox at its next step instead of leaving a
+    // comment to the mid-turn file (ClaudeMail), which the waker counts on.
+    // Whether this SessionStart is a keep-warm round's resume, or its fork (KeepWarmDesk.Starting, as KeptWarm asks it).
+    bool RoundStarting(ClaudeHookEvent hook, string? from) =>
+        hook.Event == "SessionStart" && taskSessions?.KeepWarm is { } desk
+        && desk.Starting(hook.SessionId, hook.Source, Folder(from) ?? Folder(hook.Folder), (a, b) => FolderPath.Same(a, b, LongPath));
+
+    static bool WaiterStarts(ClaudeHookEvent hook) =>
+        hook.Event != "SessionStart" || hook.Source.Map(source => source is "startup" or "resume" or "clear" or "fork").GetValueOrDefault(true);
 
     // Every hook that is not a keep-warm round's, as before keep-warm existed.
     ControlReply Heard(ClaudeHookRequest request, ClaudeHookEvent hook) =>
@@ -132,13 +167,22 @@ public sealed partial class RemoteControl
             // A keep-warm round that RESUMED its session gets no waiter (task c7626c04, KeepWarmDesk.HoldsWaiter): Deskbar
             // stops the session after its reply, and a waiter would first hand it what waits in its inbox, which is work
             // the cap holds. Such a message stays there for the session's next real turn, as before the round.
+            // The waiter on SessionStart (task 9884f7ec) registers only for the starts WaiterStarts names, and is remembered so
+            // the same start's task hook does not retire it (OrphanedWaiterRetired).
             .Match(found => inbox is { } box && !found.hook.Headless && manager.State.ClaudeTasksInEffect
+                    && WaiterStarts(found.hook)
                     && !(taskSessions?.KeepWarm?.HoldsWaiter(found.hook.SessionId) ?? false)
+                    // A keep-warm round's own start holds it back too (review of task 9884f7ec's branch): HoldsWaiter is
+                    // set by the round's prompt, which comes AFTER its SessionStart, so without this the start waiter of a
+                    // resumed round would hand it the inbox's held work, which the round's stop then loses.
+                    && !RoundStarting(found.hook, found.request.From)
                     // The waiter's Claude process (task adccefa9) goes into its .claude file, so the waiter is retired once
                     // that process is gone (CommentInbox.Orphans) instead of polling for as long as the machine runs.
-                    ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude).Match(
-                        waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),
-                        _ => Quiet)
+                    ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude)
+                        .Tap(_ => { if (found.hook.Event == "SessionStart") startWaiters = startWaiters.SetItem(found.hook.SessionId, HookNow); })
+                        .Match(
+                            waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),
+                            _ => Quiet)
                     : Quiet,
                 ControlReply.Fail);
 

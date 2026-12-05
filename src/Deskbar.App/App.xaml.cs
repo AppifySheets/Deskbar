@@ -2453,19 +2453,24 @@ public partial class App : Application
         // The permission hook's entry (Allow / Deny from a task's page) rides along the same way: only while its setting is
         // on, and only for a Claude Code at least as new as the one it was measured on (ClaudeVersion.SupportsPermissionHook).
         Observable.FromAsync(() => new Deskbar.Windows.Claude.ClaudeCli().Run(["--version"], null, TimeSpan.FromSeconds(15)))
+            // The waiter at a session's start too (task 9884f7ec, ClaudeVersion.SupportsStartWaiter): only on top of the
+            // Stop waiter, and only for a build it was measured on.
             .Select(read => (Waiter: read.Map(Core.Tasks.ClaudeVersion.SupportsAsyncRewake).GetValueOrDefault(false),
-                PermissionHook: read.Map(Core.Tasks.ClaudeVersion.SupportsPermissionHook).GetValueOrDefault(false)))
-            .Catch((Exception _) => Observable.Return((Waiter: false, PermissionHook: false)))
+                PermissionHook: read.Map(Core.Tasks.ClaudeVersion.SupportsPermissionHook).GetValueOrDefault(false),
+                StartWaiter: read.Map(Core.Tasks.ClaudeVersion.SupportsStartWaiter).GetValueOrDefault(false)))
+            .Catch((Exception _) => Observable.Return((Waiter: false, PermissionHook: false, StartWaiter: false)))
             .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
             .Subscribe(claude =>
             {
                 var waiter = claude.Waiter;
-                ClickTrace.Write($"claude skill: the comment waiter is {(waiter ? "on" : "off (Claude Code too old, or not found)")}");
-                ClaudeSkill.Sync(manager.State.ClaudeSkill, manager.State.ClaudeTasks, waiter, manager.State.ClaudePermissions && claude.PermissionHook);
+                var startWaiter = waiter && claude.StartWaiter;
+                ClickTrace.Write($"claude skill: the comment waiter is {(waiter ? "on" : "off (Claude Code too old, or not found)")}"
+                    + $", {(startWaiter ? "also" : "not")} at a session's start");
+                ClaudeSkill.Sync(manager.State.ClaudeSkill, manager.State.ClaudeTasks, waiter, manager.State.ClaudePermissions && claude.PermissionHook, startWaiter);
                 manager.StateChanged
                     .Select(_ => (manager.State.ClaudeSkill, manager.State.ClaudeTasks, manager.State.ClaudePermissions))
                     .DistinctUntilChanged()
-                    .Subscribe(settings => ClaudeSkill.Sync(settings.ClaudeSkill, settings.ClaudeTasks, waiter, settings.ClaudePermissions && claude.PermissionHook));
+                    .Subscribe(settings => ClaudeSkill.Sync(settings.ClaudeSkill, settings.ClaudeTasks, waiter, settings.ClaudePermissions && claude.PermissionHook, startWaiter));
             });
 
         // ...and the Windows Terminal profile "Deskbar Claude" (TerminalFragment), which the windows on background sessions
