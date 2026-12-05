@@ -13,13 +13,28 @@ namespace Deskbar.Core.Tasks;
 // `"$D" task ask - --session $S <<'EOF' >/dev/null` with the path in a variable, `& "$env:APPDATA\Deskbar\deskbar.cmd"
 // task ask ...` in PowerShell, `deskbar task ask` on a Store machine. What they share is the two words `task ask`, so
 // that is what counts, with `--again` and `--deploy` alike (each is an ask). Words such as "task asks" or "taskask" do not.
-// A command whose heredoc only MENTIONS `task ask` would count too; the handler's second check (the session's task is
-// waiting on the user with a question) keeps that from saying anything unless a question really is open, and then
-// "end your turn" is the right advice anyway.
+// A command that only MENTIONS `task ask` (a grep, a commit message, a heredoc's text) counts too, so the words alone
+// decide nothing: the handler also needs a question asked just now (Fresh), which a mention never makes.
 public static class TaskAsks
 {
     static readonly Regex Ask = new(@"\btask\s+ask\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// How recent a question must be for the hook to treat it as the command's own ask. The hook runs the moment the
+    /// command ends, so a real ask is seconds old; two minutes leaves room for a compound command that does more after
+    /// asking (a status line, an echo), and is far shorter than the gap before a session greps or commits mid-work.
+    /// </summary>
+    public static readonly TimeSpan AskJustNow = TimeSpan.FromMinutes(2);
+
     /// <summary>Whether a session's shell command runs `task ask` (see the header); false when there is no command.</summary>
     public static bool In(Maybe<string> command) => command.HasValue && Ask.IsMatch(command.Value);
+
+    /// <summary>
+    /// Whether the task's question was asked within <see cref="AskJustNow"/> of <paramref name="now"/>: the later of its
+    /// Raised (an ask moves it to the ask's time, TaskBoard.Ask) and its newest question bubble. A refused ask moves
+    /// neither, so the question it failed to replace stays as old as it was.
+    /// </summary>
+    public static bool Fresh(TaskItem task, DateTimeOffset now) =>
+        new[] { task.Raised }.Concat(task.Comments.Where(c => c.Asks).Select(c => c.At)).Max() is var asked
+        && asked <= now && now - asked <= AskJustNow;
 }

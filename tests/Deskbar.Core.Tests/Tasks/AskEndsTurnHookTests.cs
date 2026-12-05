@@ -11,9 +11,11 @@ namespace Deskbar.Core.Tests.Tasks;
 // tests, so if one of these fails after a rebase, the conflict dropped the guard: put it back, do not delete the test.
 public sealed class AskEndsTurnHookTests
 {
-    static readonly DateTimeOffset clock = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+    DateTimeOffset clock = new(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
 
-    readonly TaskService tasks = new(new MemoryTaskStore(), () => clock);
+    readonly TaskService tasks;
+
+    public AskEndsTurnHookTests() => tasks = new(new MemoryTaskStore(), () => clock);
 
     sealed class MemoryTaskStore : ITaskStore
     {
@@ -83,6 +85,36 @@ public sealed class AskEndsTurnHookTests
         Assert.Equal("", Hooked(manager, PostToolUse("s1", DroppedReplyAsk, "ok\n")).Output);
         Ran(manager, "task", "ask", "Turn updates back on?", "--session", "s1");
         Assert.Equal("", Hooked(manager, PostToolUse("s1", "deskbar.cmd task status-line - --session s1", "")).Output);
+    }
+
+    // Only right after a REAL ask (review of the branch): with a question asked earlier still open, a refused second ask
+    // (five options) or a grep that merely mentions `task ask` must not tell the working session to stop.
+    [Fact]
+    public void An_older_open_question_does_not_end_a_later_turn()
+    {
+        var manager = Started();
+        Ran(manager, "task", "ask", "Turn updates back on?", "--session", "s1");
+        clock += TimeSpan.FromMinutes(20);
+
+        var refused = Ran(manager, "task", "ask", "Which?\n--options\na\nb\nc\nd\ne", "--session", "s1");
+
+        Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
+        Assert.Equal("", Hooked(manager, PostToolUse("s1", "\"$D\" task ask - --session $S <<'EOF' >/dev/null\nWhich?\nEOF", "")).Output);
+        Assert.Equal("", Hooked(manager, PostToolUse("s1", "grep -rn \"task ask\" src", "src/a.cs: task ask")).Output);
+    }
+
+    // A second question asked while the first still stands is a fresh ask, and a compound command that goes on for a
+    // while after asking is still within the two minutes.
+    [Fact]
+    public void A_new_question_over_an_open_one_is_fresh_again()
+    {
+        var manager = Started();
+        Ran(manager, "task", "ask", "Turn updates back on?", "--session", "s1");
+        clock += TimeSpan.FromMinutes(20);
+        Ran(manager, "task", "ask", "Run the script as admin?", "--session", "s1");
+        clock += TimeSpan.FromSeconds(90);
+
+        Assert.Equal(RemoteControl.EndTurnText, ContextOf(Hooked(manager, PostToolUse("s1", DroppedReplyAsk, "ok\n"))));
     }
 
     // A subagent's tool call carries its parent's session id, but "end your turn" there would stop the helper.
