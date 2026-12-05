@@ -39,27 +39,32 @@ public sealed partial class RemoteControl
         var (args, session) = SplitSession(words);
         var text = string.Join(' ', args).Trim();
         if (string.IsNullOrWhiteSpace(session) || text.Length == 0) return ControlReply.Fail(ControlUsage.LineFor("usage"));
-        return WithSessions(c =>
-        {
-            var past = manager.State.UsageInvestigations ?? [];
-            return UsageInvestigations.AlertFrom(past, service.Board, session.Trim())
-                .Bind(investigation => service.Board.Tasks.TryFirst(t => t.Id == investigation.TaskId)
-                    .ToResult("this investigation's task is gone")
-                    .Map(task => (investigation, task)))
-                .Map(found =>
-                {
-                    var told = c.ManagerAlert(ManagerWakes.UsageAlert(text, found.task));
-                    if (told.IsFailure) service.SetFlag(found.task.Id, TaskFlag.Urgent, true);
-                    // Marked whichever way it went: the alert reached the user once, through the manager or the flag.
-                    manager.SetUsageInvestigations(
-                        past.Select(p => p == found.investigation ? p with { Alerted = true } : p).ToList(), service.Now);
-                    return told.IsSuccess
-                        ? "Deskbar wakes the manager with your alert. Now stop."
-                        : $"No manager to tell ({told.Error}), so your task is marked urgent for the user instead. Now stop.";
-                })
-                .Match(said => Success(new { usage = said }), ControlReply.Fail);
-        });
+        return WithSessions(c => SendInvestigatorAlert(c, service, manager.State.UsageInvestigations ?? [],
+                kept => manager.SetUsageInvestigations(kept, service.Now),
+                task => ManagerWakes.UsageAlert(text, task), "usage alert", session.Trim())
+            .Match(said => Success(new { usage = said }), ControlReply.Fail));
     }
+
+    // THE ONE ALERT PATH of both investigators (`usage alert`, `memory alert`): the open investigation of <session> that has
+    // not alerted yet (UsageInvestigations.AlertFrom, its refusal words naming <verb>), its task, then today's manager woken
+    // with the text <wake> builds from that task. With no manager the task is marked urgent instead. The record is marked
+    // Alerted, through <save>, whichever way it went: the alert reached the user once, through the manager or the flag.
+    // Each caller has already checked the folder and keeps its own record list, reply key and wake wording.
+    Result<string> SendInvestigatorAlert(TaskSessionCommands c, TaskService service, IReadOnlyList<UsageInvestigation> past,
+        Action<IReadOnlyList<UsageInvestigation>> save, Func<TaskItem, string> wake, string verb, string session) =>
+        UsageInvestigations.AlertFrom(past, service.Board, session, verb)
+            .Bind(investigation => service.Board.Tasks.TryFirst(t => t.Id == investigation.TaskId)
+                .ToResult("this investigation's task is gone")
+                .Map(task => (investigation, task)))
+            .Map(found =>
+            {
+                var told = c.ManagerAlert(wake(found.task));
+                if (told.IsFailure) service.SetFlag(found.task.Id, TaskFlag.Urgent, true);
+                save(past.Select(p => p == found.investigation ? p with { Alerted = true } : p).ToList());
+                return told.IsSuccess
+                    ? "Deskbar wakes the manager with your alert. Now stop."
+                    : $"No manager to tell ({told.Error}), so your task is marked urgent for the user instead. Now stop.";
+            });
 
     // `usage log [--since <span>] [--task <id>] [--kind <kind>]` (task 3206e543, UsageLog): the log's lines, oldest first,
     // in local time, as plain text rather than JSON, since it is read by eye and pasted into a task. The span is minutes,
