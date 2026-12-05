@@ -24,7 +24,8 @@ namespace Deskbar.Core.Tasks;
 //              (measured), so callers apply a grace before trusting it. Nor of a turn in flight: a session whose turn
 //              ended with a background job of its own still running stays busy until the job ends (TurnOver).
 //   State      state: "working", "done" or "blocked" on a background row; what TurnOver reads.
-//   Name       name, or "" when the row has none.
+//   Waiting    status == "waiting": the session waits on a permission question or a dialog mid-turn (WaitsOnPrompt).
+//   Name      name, or "" when the row has none.
 //
 // A finished background session (status "idle", state "done") is STILL listed, so presence in the list means "can be
 // attached", never "is working".
@@ -77,11 +78,28 @@ public sealed record ClaudeAgent(string SessionId, Maybe<string> ShortId, string
     public bool TurnOver => !Busy || State.Match(state => state is "done" or "blocked", () => false);
 
     /// <summary>
-    /// Whether the session waits on the user mid-turn: a permission question or a dialog (state "blocked", with status
-    /// "waiting", so Busy is false; PermissionKeeper.Blocked). Stopping such a session throws the question away, so
-    /// nothing that stops a "not busy" session may stop it (task 1e8c8b98: CommentWake, the manager's cold compaction).
+    /// The row's status is "waiting": what `claude agents --json` shows while a permission question or a dialog waits
+    /// mid-turn (measured in task 1e8c8b98's spike: "status":"waiting","waitingFor":"permission prompt","state":"blocked").
+    /// An init property, so every agent built before it still is, not waiting.
     /// </summary>
-    public bool WaitsOnPrompt => State.Map(state => state == "blocked").GetValueOrDefault(false);
+    public bool Waiting { get; init; }
+
+    /// <summary>
+    /// Whether the session waits on the user mid-turn: a permission question or a dialog (status "waiting", so Busy is
+    /// false). Stopping such a session throws the question away, so nothing that stops a "not busy" session may stop it
+    /// (task 1e8c8b98: CommentWake, the manager's cold compaction).
+    /// </summary>
+    // STATUS, NOT STATE (task 7bd78518, 2026-12-05). This read state "blocked" alone until then, and state "blocked" is
+    // also what a session shows when its last turn ENDED with a question: status "idle", state "blocked", at a plain
+    // prompt with nothing waiting on screen (`claude logs`). Nearly every task session ends its turn with `task ask`, so
+    // they all read as "waits on a prompt", and CommentWake never stopped and resumed one whose waiter had lapsed: the
+    // comment went to an inbox nobody would read. Measured on task 4a2aae40: its session, resumed by Deskbar with no
+    // prompt (so no turn, no Stop hook, no waiter), kept a reevaluate request, two user comments and a manager comment in
+    // its inbox for over eight minutes, unanswered, while the list read idle/blocked. 24 of 36 listed sessions read
+    // "blocked" that morning. Probed the same day (CLI on haiku, background sessions): an AskUserQuestion dialog lists as
+    // "status":"waiting","waitingFor":"input needed","state":"blocked", and so does one opened while the session's own
+    // run_in_background job still runs (status "waiting" wins over "busy"), so every dialog measured is still protected.
+    public bool WaitsOnPrompt => Waiting;
 }
 
 public static partial class ClaudeAgents
@@ -132,7 +150,7 @@ public static partial class ClaudeAgents
         row.ValueKind == JsonValueKind.Object && Text(row, "sessionId") is { HasValue: true } session
             ? new ClaudeAgent(session.Value, Text(row, "id"), Text(row, "cwd").GetValueOrDefault(""),
                 Text(row, "kind").GetValueOrDefault("") == "background", Text(row, "status").GetValueOrDefault("") == "busy",
-                Text(row, "name").GetValueOrDefault("")) { StartedAt = Started(row), State = Text(row, "state"), HasProcess = row.TryGetProperty("pid", out var pid) && pid.ValueKind == JsonValueKind.Number, Pid = PidOf(row) }
+                Text(row, "name").GetValueOrDefault("")) { StartedAt = Started(row), State = Text(row, "state"), Waiting = Text(row, "status").GetValueOrDefault("") == "waiting",HasProcess = row.TryGetProperty("pid", out var pid) && pid.ValueKind == JsonValueKind.Number, Pid = PidOf(row) }
             : Maybe<ClaudeAgent>.None;
 
     // "pid" as a whole number a process id can be; none when absent or anything else.

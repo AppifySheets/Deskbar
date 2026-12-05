@@ -57,6 +57,20 @@ public class ClaudeAgentsTests
         Assert.Equal(turnOver, Assert.Single(ClaudeAgents.Parse(json).Value).TurnOver);
     }
 
+    // Task 7bd78518: only status "waiting" is a prompt waiting mid-turn. State "blocked" with status "idle" is a turn that
+    // ended with a question (measured 2026-12-05), and busy/blocked a turn over with a job of its own still running.
+    [Theory]
+    [InlineData("""{"status":"waiting","state":"blocked"}""", true)]
+    [InlineData("""{"status":"idle","state":"blocked"}""", false)]
+    [InlineData("""{"status":"busy","state":"blocked"}""", false)]
+    [InlineData("""{"state":"blocked"}""", false)]
+    public void Only_a_waiting_row_waits_on_a_prompt(string fields, bool waits)
+    {
+        var json = "[" + fields.Replace("{", """{"id":"abcd1234","cwd":"E:\\x","kind":"background","sessionId":"abcd1234-1",""") + "]";
+
+        Assert.Equal(waits, Assert.Single(ClaudeAgents.Parse(json).Value).WaitsOnPrompt);
+    }
+
     // startedAt (milliseconds since 1970, as measured) tells the newest of several sessions in the manager's folder
     // (ManagerSession.Next); a row without it, or with something else there, is still read, with no start time.
     [Fact]

@@ -53,12 +53,26 @@ public sealed class CommentWakeTests
     public void A_session_blocked_on_a_prompt_is_never_stopped()
     {
         var session = Session("aaaaaaaa-1", 0);
-        var blocked = Listed("aaaaaaaa-1") with { State = Maybe.From(PermissionKeeper.Blocked) };
+        var blocked = Listed("aaaaaaaa-1") with { State = Maybe.From(PermissionKeeper.Blocked), Waiting = true };
 
         var plan = CommentWake.Plan(Task(TaskStatus.InProgress, session), [blocked], Everyone, _ => true, compactFirst: _ => true);
 
         Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), plan);
         Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.PlanFor([session], [blocked], Everyone, _ => true));
+    }
+
+    // Task 7bd78518, measured 2026-12-05: a session whose last turn ENDED with a question lists idle with state "blocked",
+    // at a plain prompt. That is no prompt to protect, so with its waiter lapsed it is stopped and resumed with the comment
+    // like any idle one; read as a prompt, its comments sat in an inbox nobody would read.
+    [Fact]
+    public void An_idle_session_whose_turn_ended_with_a_question_is_stopped_then_resumed()
+    {
+        var session = Session("aaaaaaaa-1", 0);
+        var asked = Listed("aaaaaaaa-1") with { State = Maybe.From(PermissionKeeper.Blocked) };
+
+        var plan = CommentWake.Plan(Task(TaskStatus.InProgress, session), [asked], Everyone, _ => true);
+
+        Assert.Equal(new WakePlan.StopThenResume(session, "aaaaaaaa"), plan);
     }
 
     // Final review, I3: a lapsed background session that is busy is never stopped (that would kill the turn it is in);
