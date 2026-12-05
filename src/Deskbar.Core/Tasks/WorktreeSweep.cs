@@ -1,0 +1,114 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE RULES FOR REMOVING A WORKTREE A CLOSED TASK LEFT BEHIND (Deskbar task f3a15645, 2026-12-05). Design:
+// docs/superpowers/specs/2026-12-05-done-task-cleanup-design.md, "When a candidate is removed".
+//
+// WHY. Every task's session makes a git worktree under <repo>\.claude\worktrees\<topic> with its own bin, obj and
+// node_modules, and nothing removed them, so C: filled every few days. Deskbar now removes them by fixed rules, with no
+// Claude session and no tokens.
+//
+// THIS IS A PURE FUNCTION. It judges FACTS somebody else gathered (git, gh, the process list, transcripts), so it is
+// unit tested without git or processes, and "now" comes in. The App's WorktreeCleanup gathers the facts and acts on
+// the verdict.
+//
+// WHEN IN DOUBT, KEEP. Each check that fails becomes the reason the worktree is kept, checked in the spec's order:
+// owners, locked or Deskbar's own folder, a live session, recent activity, real changes, work not on the default
+// branch, then processes. The first failing check is the reason; the list of reasons is what "kept for you to judge"
+// shows Petre.
+
+/// <summary>A task that owns a worktree (WorktreeOwnership): its status, when it was last closed and its sessions.</summary>
+public sealed record WorktreeOwner(
+    Guid TaskId,
+    string Title,
+    TaskStatus Status,
+    Maybe<DateTimeOffset> ClosedAt,
+    IReadOnlyList<string> SessionIds);
+
+/// <summary>A process found running from a worktree's folder (image path under it, or command line naming it).</summary>
+public sealed record WorktreeProcess(int Pid, string Name, string CommandLine);
+
+/// <summary>
+/// Everything the rules need to know about one worktree. OtherActivity is the newest transcript write in its project
+/// folder by a session that is NOT an owner's (an owner's own writes are left out on purpose: SessionKeeper stops a
+/// Done task's session about a minute after its last write, so counting them would keep everything). OnDefaultBranch is
+/// true when `git cherry` shows no `+`, or when a merged pull request's head contains HEAD.
+/// </summary>
+public sealed record WorktreeFacts(
+    string Path,
+    string Repo,
+    Maybe<string> Branch,
+    bool Locked,
+    bool DeskbarRunsHere,
+    IReadOnlyList<WorktreeOwner> Owners,
+    bool LiveSessionThere,
+    Maybe<DateTimeOffset> OtherActivity,
+    Maybe<DateTimeOffset> ReflogMoved,
+    IReadOnlyList<string> RealChanges,
+    bool OnDefaultBranch,
+    IReadOnlyList<WorktreeProcess> Processes,
+    DateTimeOffset Created);
+
+/// <summary>What the rules say: remove it (ending these helper processes first) or keep it, with the reason.</summary>
+public abstract record WorktreeVerdict
+{
+    /// <summary>Remove the worktree after ending <see cref="EndFirst"/>.</summary>
+    public sealed record Remove(IReadOnlyList<WorktreeProcess> EndFirst) : WorktreeVerdict;
+
+    /// <summary>Keep the worktree; <see cref="Reason"/> says why, in words fit for the dry-run report.</summary>
+    public sealed record Keep(string Reason) : WorktreeVerdict;
+}
+
+public static class WorktreeSweep
+{
+    /// <summary>How long nobody else may have touched a worktree before it can go (the spec's 12 hours).</summary>
+    public static readonly TimeSpan Quiet = TimeSpan.FromHours(12);
+
+    /// <summary>A task closed longer ago than this gets no chat line (so old threads are not woken), and a kept worktree older than this with no open owner is "kept for you".</summary>
+    public static readonly TimeSpan Speaks = TimeSpan.FromDays(7);
+
+    // Helpers that rules 1 and 2 already make leftovers: ended before removal. Anything else running from the folder
+    // (a Deskbar.exe test build Petre runs) keeps the worktree.
+    static readonly string[] HelperNames = ["testhost.exe", "VBCSCompiler.exe", "node.exe"];
+    static readonly string[] DotnetHelperWords = ["msbuild", "vstest", "testhost"];
+
+    static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether Deskbar may end this process before removing the worktree.</summary>
+    public static bool IsHelper(WorktreeProcess process) =>
+        HelperNames.Any(n => Is(n, process.Name))
+        || (Is("dotnet.exe", process.Name)
+            && DotnetHelperWords.Any(w => process.CommandLine.Contains(w, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>The first rule the worktree fails, as a Keep, or None when every rule holds (the processes are judged after).</summary>
+    static Maybe<string> FirstFailure(WorktreeFacts f, DateTimeOffset now) =>
+        f.Owners.FirstOrDefault(o => o.Status != TaskStatus.Closed) is { } open
+            ? $"not closed: task \"{open.Title}\" is {open.Status}"
+        : f.Locked ? "locked by git"
+        : f.DeskbarRunsHere ? "Deskbar runs from it"
+        : f.LiveSessionThere ? "a session is at it"
+        : f.OtherActivity.Where(t => now - t < Quiet).HasValue ? "another session wrote there in the last 12 hours"
+        // The reflog only matters without an owner: an owner's own last commit is exactly what a finished task leaves.
+        : f.Owners.Count == 0 && f.ReflogMoved.Where(t => now - t < Quiet).HasValue ? "its branch moved in the last 12 hours"
+        : f.RealChanges.Count > 0 ? $"uncommitted changes, such as {f.RealChanges[0]}"
+        : !f.OnDefaultBranch ? "work not on main yet"
+        : Maybe<string>.None;
+
+    /// <summary>Judges one worktree. Remove carries the helper processes to end first.</summary>
+    public static WorktreeVerdict Judge(WorktreeFacts facts, DateTimeOffset now) =>
+        FirstFailure(facts, now).Match<WorktreeVerdict, string>(
+            reason => new WorktreeVerdict.Keep(reason),
+            () => facts.Processes.FirstOrDefault(p => !IsHelper(p)) is { } stranger
+                ? new WorktreeVerdict.Keep($"{stranger.Name} (pid {stranger.Pid}) runs from it")
+                : new WorktreeVerdict.Remove(facts.Processes.ToArray()));
+
+    /// <summary>
+    /// Kept, no owner that is not Closed, and older than <see cref="Speaks"/>: what is "kept for you to judge" in the
+    /// overview. A young worktree or one an open task owns is plainly in use, not a leftover for Petre.
+    /// </summary>
+    public static bool KeptForYou(WorktreeFacts facts, WorktreeVerdict verdict, DateTimeOffset now) =>
+        verdict is WorktreeVerdict.Keep
+        && facts.Owners.All(o => o.Status == TaskStatus.Closed)
+        && now - facts.Created > Speaks;
+}
