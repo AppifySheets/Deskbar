@@ -44,14 +44,23 @@ public partial class TasksWindow
     /// <summary>For the tests: the stream the page draws, null when the page has none.</summary>
     internal ChatStreamPanel? StreamShown => stream;
 
+    /// <summary>Where the window's trace lines go: the shared trace (ClickTrace, written only while tracing is on); the tests' own.</summary>
+    internal Action<string> TraceLine { get; set; } = ClickTrace.Write;
+
     // A page of `task` is about to be drawn: its transcript is followed (the same task again changes nothing).
     void FollowTranscript(Guid task)
     {
-        if (Actions?.TranscriptOf is not { } sourceOf) return;
+        if (Actions?.TranscriptOf is not { } sourceOf)
+        {
+            if (ManagerOnly) TraceManagerPage("no transcript to follow: the window has no TranscriptOf yet");
+            return;
+        }
         if (transcript is null)
         {
+            // The manager's docked page traces its source and reads (Deskbar task f5010c42: after a restart it showed the owner's
+            // messages and no replies, and nothing on record said what it had read). Task pages are not traced.
             transcript = new InboxTranscript(sourceOf, TranscriptReader ?? (() => new ClaudeChatReader().Read), RunTranscriptRead,
-                TranscriptTimer ?? DispatcherOnce, ApplyTranscript);
+                TranscriptTimer ?? DispatcherOnce, ApplyTranscript, ManagerOnly ? line => TraceLine(line) : null);
             // A hidden panel reads nothing; shown again with its page open it reads at once.
             IsVisibleChanged += (_, e) =>
             {
