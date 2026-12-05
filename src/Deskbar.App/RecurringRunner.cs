@@ -134,6 +134,14 @@ sealed class RecurringRunner(
     // Claude's own words in the thread, then the question, which keeps the next occurrences from trying again on their own.
     void Failed(Guid id, string folder, string error)
     {
+        // The run DID start; Claude Code only listed its session late (LateListing), and the claim joins it to the task when
+        // it shows up. So no question holding the next runs back, and the start stays counted as in flight (`starting`):
+        // Forget drops it once the session is seen, or after StartingFor, so a comment in the gap cannot start a second run.
+        if (LateListing.Says(error))
+        {
+            Say(id, error);
+            return;
+        }
         starting = starting.Remove(id);
         Say(id, $"Could not start a scheduled run in {folder}:\n\n{error}");
         tasks.Ask(id, RecurringRuns.StartFailedQuestion).TapError(e => trace?.Invoke($"recurring: {id} not asked after a failed start: {e}"));

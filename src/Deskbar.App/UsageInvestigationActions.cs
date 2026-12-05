@@ -268,7 +268,9 @@ public sealed class UsageInvestigationActions : IDisposable
     void Failed(TaskItem task, string error)
     {
         trace?.Invoke($"usage investigator: not started on {task.Id}: {error}");
-        tasks.Note(task.Id, $"The usage investigator did not start: {error}");
+        // A session Claude Code listed late did start (LateListing), and Tick picks its id up once it is listed: its line
+        // goes on the task as it is, not as a failure.
+        tasks.Note(task.Id, LateListing.Says(error) ? error : $"The usage investigator did not start: {error}");
         if (error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
     }
 

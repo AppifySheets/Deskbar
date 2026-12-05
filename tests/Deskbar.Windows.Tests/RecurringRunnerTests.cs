@@ -161,6 +161,30 @@ public sealed class RecurringRunnerTests : IDisposable
         Assert.Single(starts);
     }
 
+    // A run whose session Claude Code listed late (LateListing) DID start, and its claim joins it when it shows up. So its
+    // line goes to the thread as it is, no question holds the next runs back, and the start still counts as in flight: a
+    // comment in the gap starts no second run beside it.
+    [Fact]
+    public void A_late_listed_run_asks_nothing_and_still_counts_as_starting()
+    {
+        var id = Hourly();
+        var runner = Runner();
+        using var waker = Waker(runner);
+        Pass(PastTheHour);
+        runner.RunDue();
+        var line = LateListing.Line("4643b31d", Folder, 12);
+
+        Assert.Single(failures)(line);
+
+        Assert.False(Task(id).Question.HasValue);
+        Assert.NotEqual(TaskStatus.WaitingOnYou, Task(id).Status);
+        Assert.Contains(Task(id).Comments, c => c.ByDeskbar && c.Markdown == line);
+
+        tasks.Comment(id, Maybe<string>.None, "also look at the logs");
+
+        Assert.Single(starts);
+    }
+
     // "Claude Code sessions keep their tasks" off: no session can join its task, so no run starts and nothing moves.
     [Fact]
     public void RunDue_does_nothing_while_claude_tasks_are_off()

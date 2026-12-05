@@ -12,7 +12,11 @@ namespace Deskbar.Core.Tasks;
 // list joins a claimed session to its task the moment it shows up (ClaudeSessions.Claim), so the task gets its session
 // without anyone doing anything. A modal box asks for a click about something that needs none, and "could not start" in
 // front of it is untrue. So the line goes to the task's thread alone, as it is: no "Could not start a Claude session" before
-// it and no message box (ClaudeTaskActions.StartFailed and the quiet start's Failed).
+// it and no message box (ClaudeTaskActions.StartFailed and the quiet start's Failed). A recurring run asks no question that
+// would hold its next runs back (RecurringRunner.Failed), and the usage investigator notes it as it is.
+//
+// WHAT IS NOT COVERED. A claim never lapses, so a session that dies before Claude Code ever lists it leaves the task waiting
+// with nothing more said. The line therefore tells Petre to start the task again if it has not joined in a few minutes.
 //
 // HOW IT IS TOLD APART. The start wait hands its callers a plain failure string, as every other start failure does, so the
 // line carries a marker the callers look for (Says), the way WaitingAtStart's lines do. The two are different cases: a session
@@ -31,7 +35,7 @@ public static class LateListing
     /// </summary>
     public static string Line(string shortId, string folder, double waited) =>
         $"Claude started session {shortId} in {folder}. Claude Code had not listed it after {waited:0} seconds, which a busy "
-        + $"computer can cause, so it {Marker}. Nothing needs doing.";
+        + $"computer can cause, so it {Marker}. If it has not joined in a few minutes, start the task again.";
 
     /// <summary>Whether a start failure's text is <see cref="Line"/>: the session started, so it is no failure to show.</summary>
     public static bool Says(string text) => text.Contains(Marker, StringComparison.Ordinal);
