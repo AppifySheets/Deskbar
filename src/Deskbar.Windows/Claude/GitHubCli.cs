@@ -90,6 +90,37 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>
+    /// The merged pull requests whose head branch is <paramref name="branch"/> (Deskbar task f3a15645, the worktree sweep):
+    /// <c>gh pr list --head &lt;branch&gt; --state merged --json number,headRefOid</c>, run in <paramref name="repoDir"/> so
+    /// gh finds the repository from its remote. A squash-merged branch is not an ancestor of main, so the sweep asks whether
+    /// the merged head contains the worktree's HEAD instead (WorktreeFacts.OnDefaultBranch). A failure when gh cannot be
+    /// found or run, or prints anything but the expected JSON.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<(int Number, string HeadSha)>>> MergedHeads(string repoDir, string branch) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["pr", "list", "--head", branch, "--state", "merged", "--json", "number,headRefOid"], repoDir, Timeout)
+                .Bind(ParseMergedHeads)
+            : Task.FromResult(Result.Failure<IReadOnlyList<(int Number, string HeadSha)>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    // `[{"number":12,"headRefOid":"abc..."}]` -> (12, "abc..."). Anything else is a failure, not an empty list: an empty list
+    // would read as "no merged pull request", and the worktree would be kept for the wrong reason.
+    static Result<IReadOnlyList<(int Number, string HeadSha)>> ParseMergedHeads(string json)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            return Result.Success<IReadOnlyList<(int Number, string HeadSha)>>(document.RootElement.EnumerateArray()
+                .Select(pr => (pr.GetProperty("number").GetInt32(), pr.GetProperty("headRefOid").GetString() ?? ""))
+                .Where(pr => pr.Item2.Length > 0)
+                .ToList());
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return Result.Failure<IReadOnlyList<(int Number, string HeadSha)>>($"gh pr list answered something unexpected: {e.Message}");
+        }
+    }
+
+    /// <summary>
     /// The GitHub login gh is signed in as (<c>gh api user --jq .login</c>): the issue watch counts an unmarked comment as
     /// the other side's only when another login wrote it. A failure when gh is missing, signed out or offline.
     /// </summary>
