@@ -111,6 +111,18 @@ public static class ManagerWakes
             $"Deskbar's usage investigator found this and asked the user on task {Name(investigation)}, where the options are.",
             "Put it to the user in one line with your task ask, naming that task so they answer there; do not answer it yourself.");
 
+    /// <summary>
+    /// THE MEMORY ALERT (section 6 of docs/superpowers/specs/2026-12-05-memory-investigator-design.md). The memory
+    /// investigator freed something or found something that needs the user, and sent `memory alert` with a short finding;
+    /// Deskbar wakes the manager with this so it puts the alert in front of the user, exactly as <see cref="UsageAlert"/>
+    /// does and exempt from the same things (<see cref="MinGap"/>, Since untouched, no manager started for it).
+    /// </summary>
+    public static string MemoryAlert(string finding, TaskItem investigation) =>
+        string.Join("\n",
+            $"{Prefix} Memory alert: {Cut(finding, 300)}",
+            $"Deskbar's memory investigator found this and acted or asked the user on task {Name(investigation)}, where the details and options are.",
+            "Put it to the user in one line with your task ask, naming that task so they answer there; do not answer it yourself.");
+
     // ---- THE RELAY WHILE AWAY (Deskbar task 7290502b) ------------------------------------------------------------------
     //
     // The user: "can you ask tasks to send questions to you so that you can ask me in the mobile app?" The manager is the
