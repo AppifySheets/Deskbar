@@ -1260,7 +1260,10 @@ public class ClaudeTaskActionsTests
     });
 
     // An open-in-window start answered No at the usage reserve is held as any add box's start is: the task is kept and
-    // shown in the tasks panel (ShowHeldTask), and no window of its own opens (task 567c28f9).
+    // shown in the tasks panel (ShowHeldTask), and no window of its own opens (task 567c28f9). Since task 6ea4e6fb that
+    // hold is a CAPPED start (none past the cap), which waits in ClaudeSessions' queue until the usage allows, as
+    // An_add_box_start_refused_at_the_reserve_keeps_the_task_and_queues_its_start checks for the plain add box. The two
+    // merged on the same day, and this test still expected no start at all.
     [Fact]
     public void An_open_in_window_start_held_at_the_reserve_shows_the_panel_only() => StaThread.Run(() =>
     {
@@ -1272,8 +1275,10 @@ public class ClaudeTaskActionsTests
         Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
         rig.Settle();
 
-        Assert.Empty(rig.Starts);
-        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
+        Assert.Equal([(task.Title, Folder)], rig.Starts);
+        Assert.Empty(rig.UncappedStarts);
+        Assert.Single(rig.TaskWindows);
+        Assert.Equal(task.Id, rig.TaskWindows[0].Task);
         Assert.Empty(rig.OpenedWindows);
     });
 
