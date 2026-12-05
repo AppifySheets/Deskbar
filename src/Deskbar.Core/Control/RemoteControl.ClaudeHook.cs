@@ -278,6 +278,8 @@ public sealed partial class RemoteControl
         // after Deskbar stopped it puts it back on its task first. Its prompts, stops and ends go the usual way: they are
         // its task's events.
         "SessionStart" when IsInvestigatorFolder(folder) => Said(InvestigatorStarted(service, hook, folder)),
+        // The memory investigator is the same case with its own folder and its own line (MemoryInvestigator.SessionStartLine).
+        "SessionStart" when IsMemoryInvestigatorFolder(folder) => Said(MemoryInvestigatorStarted(service, hook, folder)),
         "UserPromptSubmit" when IsManagerFolder(folder) => ManagerPrompted(hook),
         // A throwaway's SessionStart is decided inside SessionStarted, after a /clear or a resume has had the chance to
         // put it back on its task (review of task 98a6378a's branch); its prompts are decided here.
@@ -459,6 +461,9 @@ public sealed partial class RemoteControl
     bool IsManagerFolder(string? folder) => ManagerSession.IsManager(folder, taskSessions?.ManagerFolder ?? "", LongPath);
 
     bool IsInvestigatorFolder(string? folder) => UsageInvestigator.IsInvestigator(folder, taskSessions?.InvestigatorFolder ?? "", LongPath);
+
+    // The memory investigator's folder, told the same way (a copy with none configured matches nothing).
+    bool IsMemoryInvestigatorFolder(string? folder) => MemoryInvestigator.IsInvestigator(folder, taskSessions?.MemoryInvestigatorFolder ?? "", LongPath);
 
     // A THROWAWAY SESSION IS LEFT OUT OF TASKS (task 98a6378a, ThrowawayFolder has the story): a session working in a temp
     // folder or a Claude job's tmp folder, that no task has ever held, is answered before Attended runs, as the manager is
@@ -818,6 +823,14 @@ public sealed partial class RemoteControl
     {
         Rejoined(service, hook, folder);
         return UsageInvestigator.SessionStartLine(hook.SessionId);
+    }
+
+    // The memory investigator's SessionStart: as the usage investigator's, back on its task if it is a resume, then its
+    // own line, which tells it to pass --session to every task and memory command.
+    string MemoryInvestigatorStarted(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        Rejoined(service, hook, folder);
+        return MemoryInvestigator.SessionStartLine(hook.SessionId);
     }
 
     // UserPromptSubmit (Ruling 49): a prompt NO LONGER settles a question. A task Waiting on the user stays waiting, and

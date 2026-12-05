@@ -1097,6 +1097,35 @@ public sealed record TaskSessionCommands(
     public Func<string, Result<string>> UsageInvestigate { get; init; } = _ => Result.Failure<string>("The usage investigator is not available in this copy of Deskbar");
 
     /// <summary>
+    /// The memory investigator's folder (MemoryInvestigator.FolderIn), which tells its SessionStart hook from a task
+    /// session's and gates `memory stop` and `memory alert` (spec section 3 of
+    /// docs/superpowers/specs/2026-12-05-memory-investigator-design.md), as <see cref="InvestigatorFolder"/> does for the usage
+    /// investigator. An init property for the same reason as Transcript; "" means none, and matches no folder.
+    /// </summary>
+    public string MemoryInvestigatorFolder { get; init; } = "";
+
+    /// <summary>
+    /// `memory investigate [<note>]`, a memory trip by hand (the app's memory investigation actions, Task 6): decides by the
+    /// cooldown, answers at once with what it decided, and does the slow half off the pipe's thread. An init property for
+    /// the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<string, Result<string>> MemoryInvestigate { get; init; } = _ => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
+
+    /// <summary>
+    /// `memory processes`: the memory snapshot taken fresh (MemorySnapshot), as the text the investigator reads. An init
+    /// property for the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<Result<string>> MemoryProcesses { get; init; } = () => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
+
+    /// <summary>
+    /// `memory stop <pid> [--approved] --session <id>`: the process id, whether `--approved` was given, and the caller's
+    /// session id. RemoteControl has already checked the caller's folder and that the session is the open memory
+    /// investigation's; the app runs the stop guard (MemoryStops.Check, which reads the user's approval from the task's
+    /// thread) and ends the tree. An init property for the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<int, bool, string, Result<string>> MemoryStop { get; init; } = (_, _, _) => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
+
+    /// <summary>
     /// Wakes today's manager with a usage alert's text (ManagerWakes.UsageAlert; ManagerActions.Alert in the app), at the next
     /// sessions poll and outside the event wakes' gap. Fails when there is no manager today, and then RemoteControl marks the
     /// investigation's task urgent instead; nothing starts a manager for an alert. An init property for the same reason as
