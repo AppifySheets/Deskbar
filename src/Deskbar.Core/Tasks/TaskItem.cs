@@ -194,6 +194,14 @@ public sealed record TaskComment(Guid Id, Maybe<string> SessionId, DateTimeOffse
     /// is not a question.
     /// </summary>
     public bool Asks { get; init; }
+
+    /// <summary>
+    /// A Claude session wrote it with `task comment --from-claude`, which stores it with no session id, so by id alone it
+    /// reads as Petre's (see the summary above). Nothing may take it for his word: the memory stop guard
+    /// (MemoryStops.Approved) counts only a comment that is neither a session's nor this. An init property like
+    /// <see cref="Asks"/>: a comment saved before it existed is not marked.
+    /// </summary>
+    public bool FromClaude { get; init; }
 }
 
 /// <summary>

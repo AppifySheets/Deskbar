@@ -1342,7 +1342,12 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         bool reply = true) =>
         CleanText(markdown, "A comment needs text").Bind(_ => Change(id, t => t with
         {
-            Comments = t.Comments.Append(new TaskComment(newId, sessionId, now, markdown.TrimEnd().TrimStart('\r', '\n'))).ToArray(),
+            Comments = t.Comments.Append(new TaskComment(newId, sessionId, now, markdown.TrimEnd().TrimStart('\r', '\n'))
+            {
+                // `reply` false with no session is `task comment --from-claude`: stored as his, but a session wrote it,
+                // and the mark says so (TaskComment.FromClaude).
+                FromClaude = sessionId.HasNoValue && !reply,
+            }).ToArray(),
             UpdatedAt = now,
             // Petre's comment is his edit (Ruling 11b, see WithoutSessionElsewhere); a session's leaves the mark.
             Adopted = t.Adopted && sessionId.HasValue,

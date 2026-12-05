@@ -122,7 +122,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // so every other comment is written as before and an older build simply drops it (the comment stays, as a plain one).
     sealed record CommentDto(Guid Id, string? SessionId, DateTimeOffset At, string? Markdown,
         [property: JsonConverter(typeof(TolerantTimeConverter))] DateTimeOffset? Settled = null,
-        [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Asks = null);
+        [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Asks = null,
+        // FromClaude: TaskComment.FromClaude, a session's `task comment --from-claude` stored with no session id. Left out
+        // unless set; an older build drops it and reads the comment as the user's, as every build did before the flag existed.
+        [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FromClaude = null);
 
     sealed record TaskDto(
         Guid Id,
@@ -388,7 +391,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.StoppedTurn.HasValue ? s.StoppedTurn.Value : null,
                 s.EndedByUserAt.HasValue ? s.EndedByUserAt.Value.ToUniversalTime() : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
-                c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null)).ToArray(),
+                c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null)).ToArray(),
             t.Important, t.Urgent, t.Rank,
             t.GoalId.HasValue ? t.GoalId.Value : null,
             new AssigneeDto(t.Assignee.Kind.ToString().ToLowerInvariant(), t.Assignee.Id, t.Assignee.Name),
@@ -484,7 +487,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 EndedByUserAt = s.EndedByUser is { } byUser ? byUser.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
-            { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false }
+            { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false }
             // Deskbar's own lines saved before they had an author of their own (TaskComment.DeskbarAuthor).
             .Attributed()).ToArray())
         {
