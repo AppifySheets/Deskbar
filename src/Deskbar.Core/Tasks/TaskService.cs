@@ -884,6 +884,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     public void SessionEnded(string sessionId) => CommitIfChanged(Board.SessionEnded(sessionId, now()));
 
+    /// <summary>A removed worktree's sessions move to the repo (TaskBoard.Refolder); saves only when a session was there.</summary>
+    public void Refolder(string fromFolder, string toFolder) => CommitIfChanged(Board.Refolder(fromFolder, toFolder, now()));
+
     /// <summary>
     /// The user ended a session of the task with End or End all sessions (Deskbar-reports #32, TaskBoard.EndedByUser):
     /// ended and marked so nothing wakes it on its own. Saves and pulses only when the board changed.

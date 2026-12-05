@@ -91,6 +91,29 @@ public class TaskBoardTests
         Assert.True(Assert.Single(task.Sessions).IsLive);
     }
 
+    // Task f3a15645: a removed worktree's sessions move to the repo (the key ignores case and slashes), others stay.
+    [Fact]
+    public void Refolder_moves_matching_sessions_only()
+    {
+        var worktree = @"E:\repos\T\.claude\worktrees\x";
+        var board = TaskBoard.Empty
+            .Create("In worktree", ws, new TaskSession("s1", worktree, clock, Maybe<DateTimeOffset>.None), clock, id1).Value.Item1
+            .Create("Elsewhere", ws, new TaskSession("s2", @"E:\repos\T", clock, Maybe<DateTimeOffset>.None), clock, id2).Value.Item1;
+
+        var moved = board.Refolder("e:/repos/t/.claude/worktrees/x/", @"E:\repos\T", clock);
+
+        Assert.Equal(@"E:\repos\T", Assert.Single(Get(moved, id1).Sessions).Folder);
+        Assert.Same(Get(board, id2), Get(moved, id2));
+    }
+
+    [Fact]
+    public void Refolder_without_match_is_the_same_board()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws);
+
+        Assert.Same(board, board.Refolder(@"E:\repos\T\.claude\worktrees\none", @"E:\repos\T", clock));
+    }
+
     // Ruling 19: /clear marks the session replaced and ended, its task keeps its status, and a session starting with
     // source "clear" in the same folder within a minute finds that task; later, or in another folder, it does not.
     [Fact]
