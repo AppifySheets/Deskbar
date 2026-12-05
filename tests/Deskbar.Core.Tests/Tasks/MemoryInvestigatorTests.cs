@@ -102,6 +102,10 @@ public sealed class MemoryInvestigatorTests
         Assert.Contains("name the pids", brief);
         Assert.Contains("memory stop <pid> --approved", brief);
         Assert.Contains("only for what the user chose", brief);
+        // The pipe sends every --session form to the session's own task forms, which have no close arm, so the close the
+        // user may pick must be written without --session (as the usage brief writes it) or it is refused.
+        Assert.Contains($"{Shim} task close <task id> --stop-claude`", brief);
+        Assert.DoesNotContain("--stop-claude --session", brief);
     }
 
     [Fact]

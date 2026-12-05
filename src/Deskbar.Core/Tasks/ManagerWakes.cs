@@ -121,7 +121,9 @@ public static class ManagerWakes
         string.Join("\n",
             $"{Prefix} Memory alert: {Cut(finding, 300)}",
             $"Deskbar's memory investigator found this and acted or asked the user on task {Name(investigation)}, where the details and options are.",
-            "Put it to the user in one line with your task ask, naming that task so they answer there; do not answer it yourself.");
+            // Two endings send this: "freed it" (the task is done, nothing to answer) and "needs the user" (a question waits),
+            // so the words point at the task for both rather than assuming a question.
+            "Put it to the user in one line with your task ask, naming that task, where the details and any question are; do not answer it yourself.");
 
     // ---- THE RELAY WHILE AWAY (Deskbar task 7290502b) ------------------------------------------------------------------
     //
