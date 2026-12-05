@@ -878,7 +878,7 @@ public class RemoteControlClaudeHookTests
 
             HookedWithInbox(manager, "UserPromptSubmit", PromptField(HandBack));
             Assert.Equal("", HookedWithInbox(manager, "Stop"));
-            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+            Assert.Equal(WakeEcho.For(SessionBriefing.ParkedNudge, ""), Inbox().Trim());
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -900,7 +900,7 @@ public class RemoteControlClaudeHookTests
             HookedWithInbox(manager, "UserPromptSubmit", PromptField(commentWake));
 
             Assert.Equal("", HookedWithInbox(manager, "Stop"));
-            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+            Assert.Equal(WakeEcho.For(SessionBriefing.ParkedNudge, ""), Inbox().Trim());
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -918,7 +918,7 @@ public class RemoteControlClaudeHookTests
             HookedWithInbox(manager, "UserPromptSubmit", PromptField("and also look at the tray"));
 
             Assert.Equal("", HookedWithInbox(manager, "Stop"));
-            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+            Assert.Equal(WakeEcho.For(SessionBriefing.ParkedNudge, ""), Inbox().Trim());
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
