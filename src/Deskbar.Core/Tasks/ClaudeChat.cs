@@ -483,7 +483,8 @@ public static class ClaudeChat
         // matching the opening anywhere hid a prompt that quoted it, or a background task's report that printed it):
         //   * resumed: a human prompt (origin human or absent) whose own words, Claude Code's injected blocks taken off,
         //     START with the opening;
-        //   * handed over by a waiter: a task-notification line that is Deskbar's wake (<summary>Deskbar</summary>) and
+        //   * handed over by a waiter: a task-notification line that is Deskbar's wake (its <summary> is the waiter's label,
+        //     WakeEcho.IsWakeSummary) and
         //     carries the Stop hook's text with the opening right after its prefix (the measured shape, 2026-11-29).
         // Never isMeta, a compaction's summary or another session's message. Either way the words must be the round
         // alone (SessionBriefing.OnlyKeepWarm), as a round joined by a comment is work.
@@ -495,7 +496,8 @@ public static class ClaudeChat
                 ? InjectedBlock.Replace(text, "").TrimStart().StartsWith(SessionBriefing.KeepWarmOpening, StringComparison.Ordinal)
                 : Str(origin, "kind") == "task-notification"
                     && text.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal)
-                    && text.Contains("<summary>Deskbar</summary>", StringComparison.Ordinal)
+                    // The label changed in task 0a2ec478; a waiter started before it, and older transcripts, carry the old one.
+                    && WakeEcho.IsWakeSummary(text)
                     && text.Contains(StopHookPrefix + SessionBriefing.KeepWarmOpening, StringComparison.Ordinal);
         }
 

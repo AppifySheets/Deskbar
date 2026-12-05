@@ -556,13 +556,16 @@ public class ClaudeChatTests
     static readonly string RoundMessage = SessionBriefing.KeepWarm(Guid.Parse("2c3b4c5c-0000-0000-0000-000000000000"));
 
     // A round handed over by a waiter: a task-notification line wrapping the Stop hook's text (the measured shape).
-    static string NotifiedRound(string uuid) =>
-        $$$"""{"type":"user","uuid":{{{J(uuid)}}},"timestamp":"2026-01-02T04:00:00Z","origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":{{{J("<task-notification>\n<summary>Deskbar</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": " + RoundMessage + "\n\n</system-reminder>")}}}}}""";
+    // The summary is the waiter's label (WakeEcho.Label since task 0a2ec478; a waiter started before then wrote the old one).
+    static string NotifiedRound(string uuid, string label = WakeEcho.Label) =>
+        $$$"""{"type":"user","uuid":{{{J(uuid)}}},"timestamp":"2026-01-02T04:00:00Z","origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":{{{J("<task-notification>\n<summary>" + label + "</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": " + RoundMessage + "\n\n</system-reminder>")}}}}}""";
 
-    [Fact]
-    public void A_round_handed_over_by_a_waiter_is_one_marker_and_its_OK_is_not_shown()
+    [Theory]
+    [InlineData(WakeEcho.Label)]
+    [InlineData(WakeEcho.OldLabel)]
+    public void A_round_handed_over_by_a_waiter_is_one_marker_and_its_OK_is_not_shown(string label)
     {
-        var chat = ClaudeChat.Parse([Human("Fix it"), Said("Done, waiting on you", "m1"), NotifiedRound("k1"), Said("OK", "m2", "a-ok1")]);
+        var chat = ClaudeChat.Parse([Human("Fix it"), Said("Done, waiting on you", "m1"), NotifiedRound("k1", label), Said("OK", "m2", "a-ok1")]);
 
         Assert.Equal(["Fix it", "Done, waiting on you"], chat.Take(2).Select(i => Message(i).Text));
         var marker = Assert.IsType<ChatMarker>(chat[2]);

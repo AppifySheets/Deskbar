@@ -244,7 +244,8 @@ static class ClaudeHooks
     /// <summary>The waiter's line in the session's terminal when a comment or a Stop nudge wakes it.</summary>
     // A whole phrase since task 0a2ec478 ("deskbar word in the terminal, why?"): the bare word read like stray output. The
     // label is fixed, so it cannot say which message woke the session; the session's own first line does (WakeEcho).
-    internal const string WakeSummary = "Deskbar woke this session";
+    // Kept in Core, because the task page also recognises a wake by it in the transcript (ClaudeChat's IsRound).
+    internal const string WakeSummary = Core.Tasks.WakeEcho.Label;
 
     // The change itself, on the parsed file: whether anything changed, and whether every event could be kept in step
     // (false when an event's value is not an array and was left alone).

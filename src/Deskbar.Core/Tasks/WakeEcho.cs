@@ -27,9 +27,23 @@ public static class WakeEcho
     /// <summary>The start of the line a woken session writes first, saying what woke it.</summary>
     public const string Marker = "> Deskbar:";
 
+    /// <summary>
+    /// The waiter's label: the hook entry's rewakeSummary (ClaudeHooks.WakeSummary), which Claude Code shows in the
+    /// terminal and also writes into the transcript as the wake's &lt;summary&gt; (ClaudeChat's IsRound reads it there).
+    /// </summary>
+    public const string Label = "Deskbar woke this session";
+
+    /// <summary>The label before task 0a2ec478: waiters started under the old settings entry and older transcripts carry it.</summary>
+    public const string OldLabel = "Deskbar";
+
+    /// <summary>Whether a transcript line is a waiter's wake: its task-notification summary is either label.</summary>
+    public static bool IsWakeSummary(string text) =>
+        text.Contains($"<summary>{Label}</summary>", StringComparison.Ordinal)
+        || text.Contains($"<summary>{OldLabel}</summary>", StringComparison.Ordinal);
+
     /// <summary>What a message delivered by the waiter carries after it, asking the session to say what woke it.</summary>
     public static readonly string Request =
-        "Deskbar's hook woke you with this, so your terminal shows the user only \"Deskbar woke this session\", not what "
+        $"Deskbar's hook woke you with this, so your terminal shows the user only \"{Label}\", not what "
         + "woke it. So write it before anything else, before your next tool call too: one line, "
         + $"\"{Marker} \" followed by what woke you: the user's comment copied unchanged on that one line (their lines "
         + "joined with \" / \", cut with … after 200 characters), or for Deskbar's own message a few words saying what it "
