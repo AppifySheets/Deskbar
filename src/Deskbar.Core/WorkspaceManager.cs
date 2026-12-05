@@ -4849,15 +4849,6 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { QuestionSound = on }));
 
-    // Whether an add box's start opens the task's own window (true, the default) or shows the task in the tasks panel
-    // (Deskbar task bf20f870): Manage's "Open a started task in its own window" box. Kept in the tasks panel's record
-    // (TasksPanelState.StartedTaskStaysInPanel, stored as the unticking), which TasksBoard.ShowStartedTask reads each time.
-    // Compares first, so an unchanged value writes nothing, and an unset panel record is not created by opening Manage.
-    public Result SetStartedTaskInWindow(bool on) =>
-        State.StartedTaskInWindow == on
-            ? Result.Success()
-            : SaveTasksPanel((State.TasksPanel ?? TasksPanelState.Default) with { StartedTaskStaysInPanel = !on });
-
     // Whether a background session's permission questions go on its task's page (AppState.ClaudePermissions): Manage's
     // box and `claude-permissions on|off`. A no-op when unchanged, like SetClaudeTasks.
     public Result SetClaudePermissions(bool on) =>

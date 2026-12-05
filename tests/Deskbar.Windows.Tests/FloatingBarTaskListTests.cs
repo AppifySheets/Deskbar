@@ -115,7 +115,8 @@ public partial class FloatingBarTaskListTests
         Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null,
         Func<Maybe<Deskbar.Core.Tasks.UsageLine>>? usageLine = null, Func<Maybe<ClaudeSlots>>? sessionSlots = null,
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
-        Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null)
+        Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
+        Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -143,6 +144,10 @@ public partial class FloatingBarTaskListTests
             // The session list (task f32b14d0): none unless a test hands one in, so the marks fall back to "a live session is at work".
             KnowsClaudeActivity = knowsActivity ?? (() => false),
             ClaudeBusy = claudeBusy ?? (_ => false),
+            // The "running · pending" chip (task bb7c200c): no start in flight and nothing lit unless a test says so.
+            ClaudeStarting = claudeStarting ?? (_ => false),
+            LastAddStart = lastAddStart ?? (() => Maybe<Guid>.None),
+            OpenTaskWindow = openTaskWindow,
             TasksPanelShown = panelShown,
             // A line's single click opens its task in the window (Ruling 54); a test that hands in a goTo probe sees that click
             // too, which is what the click-guard tests watch for. A double-click goes through goTo itself.

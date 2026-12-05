@@ -1006,12 +1006,12 @@ public partial class TasksBoardTests
         Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Claude lines on the bar")));
     });
 
-    // Manage's "Open a started task in its own window" (Deskbar task bf20f870; task 2d3ccb8d: an add box's start opens the
-    // task's own window, which a contributor did not want). Ticked by default: the start opens the window, as it did.
-    // Unticked: no window, and the panel shows the task's page, whatever "Open in windows" says (the two boxes are
-    // independent). The choice is saved and survives a fresh open. Manage's box itself is tested in ManageSettingsTabTests.
+    // An add box's task the usage reserve's No kept unstarted (task b120db86) is shown in the panel, on its page
+    // (TasksBoard.ShowAddedTask, ClaudeTaskSeams.ShowHeldTask), and no window opens, whatever "Open in windows" says. It was
+    // the task's own window by default until task bb7c200c, when a start stopped opening anything and Manage's "Open a
+    // started task in its own window" (task bf20f870) went with it.
     [Fact]
-    public void A_started_task_opens_its_window_or_shows_in_the_panel_by_the_manage_setting() => StaThread.Run(() =>
+    public void An_added_task_held_at_the_reserve_shows_in_the_panel_and_opens_no_window() => StaThread.Run(() =>
     {
         using var t = Build(workingOf: _ => 1);
         var k = InboxTasks(t);
@@ -1019,37 +1019,18 @@ public partial class TasksBoardTests
         ChooseInbox(t);
         try
         {
-            // Ticked by default: the window opens, and the panel shows no page.
-            Assert.True(t.Harness.Manager.State.StartedTaskInWindow);
-            Assert.True(t.Controller.ShowStartedTask(k.Asking).IsSuccess);
-            Assert.True(t.Controller.HasWindow(k.Asking));
-            Assert.Null(t.Window.InboxPageShown);
-
-            Assert.True(t.Harness.Manager.SetStartedTaskInWindow(false).IsSuccess);
-            Assert.True(t.Harness.Manager.State.TasksPanel?.StartedTaskStaysInPanel);
-
-            // Unticked: no window, the panel on the task's page. Also with "Open in windows" ticked.
-            Assert.True(t.Controller.ShowStartedTask(k.Working).IsSuccess);
+            Assert.True(t.Controller.ShowAddedTask(k.Working).IsSuccess);
             Assert.False(t.Controller.HasWindow(k.Working));
             Assert.Equal(k.Working, t.Window.InboxPageShown);
             Assert.True(t.Window.Press(Key.Escape, ModifierKeys.None));
             if (!t.Window.InboxFilterSheetOpen) Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
             Click(ButtonNamed(t.Window.InboxHeaderShown!, "Open in windows"));
             Assert.True(t.Window.InWindowsOn);
-            Assert.True(t.Controller.ShowStartedTask(k.Note).IsSuccess);
+            Assert.True(t.Controller.ShowAddedTask(k.Note).IsSuccess);
             Assert.False(t.Controller.HasWindow(k.Note));
             Assert.Equal(k.Note, t.Window.InboxPageShown);
-            // A task gone from the board is a failure and opens nothing.
-            Assert.True(t.Controller.ShowStartedTask(Guid.NewGuid()).IsFailure);
-
-            // Kept across a fresh open, and ticking it again brings the window back.
-            t.Controller.Hide();
-            t.Controller.Show();
-            Assert.False(t.Harness.Manager.State.StartedTaskInWindow);
-            Assert.True(t.Harness.Manager.SetStartedTaskInWindow(true).IsSuccess);
-            Assert.False(t.Harness.Manager.State.TasksPanel?.StartedTaskStaysInPanel);
-            Assert.True(t.Controller.ShowStartedTask(k.Working).IsSuccess);
-            Assert.True(t.Controller.HasWindow(k.Working));
+            // A task gone from the board is a failure and shows nothing.
+            Assert.True(t.Controller.ShowAddedTask(Guid.NewGuid()).IsFailure);
         }
         finally
         {

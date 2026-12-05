@@ -146,15 +146,18 @@ public partial class FloatingBar
     static string KindsShape(IReadOnlyList<(TaskLine Line, BarKind Kind)> kinds) =>
         string.Join(';', kinds.Select(k => $"{k.Kind}:{k.Line.Id}:{k.Line.Title}"));
 
-    // Draws the row afresh (PaintTaskList calls it only when its shape changed).
-    void PaintKindButtons(IReadOnlyList<(TaskLine Line, BarKind Kind)> kinds)
+    // Draws the row afresh (PaintTaskList calls it only when its shape changed): the kind buttons, then the "running ·
+    // pending" chip (task bb7c200c, FloatingBar.RunChip.cs) when Claude runs or is about to run anything.
+    void PaintKindButtons(IReadOnlyList<(TaskLine Line, BarKind Kind)> kinds, IReadOnlyList<RunEntry> runs)
     {
         shownKinds = BarKinds.Count(kinds.Select(k => k.Kind));
+        var runChip = RunChip(runs);
         if (taskKindsPanel is null) return;
         taskKindsPanel.Children.Clear();
         shownKinds.Select(kind => KindButton(kind, kinds.Where(k => k.Kind == kind.Kind).Select(k => k.Line).ToArray()))
             .ToList().ForEach(button => taskKindsPanel.Children.Add(button));
-        taskKindsPanel.Visibility = shownKinds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (runChip is not null) taskKindsPanel.Children.Add(runChip);
+        taskKindsPanel.Visibility = taskKindsPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // One pill: the mark, the count in the mark's ink, the words. Working's ink is the bar's dim grey rather than the

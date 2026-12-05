@@ -665,11 +665,6 @@ public sealed record AppState(
     [JsonIgnore]
     public bool TasksInbox => (TasksPanel ?? TasksPanelState.Default).Inbox;
 
-    // Whether an add box's start opens the task's own window (the default) and not the tasks panel: the reading of
-    // TasksPanelState.StartedTaskStaysInPanel (Deskbar task bf20f870), with no panel state read as the default. Not written.
-    [JsonIgnore]
-    public bool StartedTaskInWindow => !(TasksPanel ?? TasksPanelState.Default).StartedTaskStaysInPanel;
-
     // The width of the manager's dock (task f171bca6, ManagerDockLayout), in DIPs, as the user last dragged it. Null
     // until the first drag, which is every state.json written before this key: read it as ManagerDockLayout.DefaultWidth.
     public double? ManagerDockWidth { get; init; }
@@ -1043,13 +1038,10 @@ public sealed record TasksPanelState(bool Open, double Width)
     // loads it as false, gets the new bar.
     public bool ClaudeLinesOnBar { get; init; }
 
-    // Whether Manage's "Open a started task in its own window" box is UNticked (Deskbar task bf20f870; task 2d3ccb8d made an
-    // add box's start open the task's own window, a contributor wanted it as an option, and Petre keeps it on): the started
-    // task then shows in the tasks panel (TasksBoard.ShowStartedTask, its page in the Inbox) and no window opens. Kept
-    // across restarts. Stored as the turning off, as UngroupWorkspaces is: false, which an older file loads as, is the
-    // window 2d3ccb8d shipped. Lives here, with the tasks panel's own choices, because that is where ShowStartedTask reads it;
-    // Manage reads and writes it through WorkspaceManager.SetStartedTaskInWindow.
-    public bool StartedTaskStaysInPanel { get; init; }
+    // GONE: StartedTaskStaysInPanel, Manage's "Open a started task in its own window" unticked (Deskbar task bf20f870).
+    // Since task bb7c200c an add box's start opens neither the task's window nor the panel (the bar's "running · pending"
+    // chip lists it), so there was nothing left to choose. A file that still has the key loads as before: an unknown key
+    // is skipped (JsonPersistenceStoreTests).
 
     // Whether the "Claude working" chip is on (task 93fa0b9b, 2026-11-25, Petre: "just like with current workspace"):
     // kept across opens and restarts for the same reason. An init property, so an older file loads as false. Only READ

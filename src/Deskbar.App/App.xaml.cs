@@ -1287,7 +1287,7 @@ public partial class App : Application
     // would switch there. A switch that fails is traced and the activation still goes ahead, since activating the window
     // on its desktop makes Windows go there anyway.
     //
-    // `activate` false is TasksBoard.ShowTaskWindowHere (Deskbar task 2d3ccb8d, an add box's start): the same move and
+    // `activate` false is TasksBoard.ShowTaskWindowHere (Deskbar task 2d3ccb8d, an add box's start until task bb7c200c): the same move and
     // raise but NO switch, a minimized window restored without activation, and the keyboard left where Petre is typing
     // (task 7b17a573: "don't even take me away from my current thread"). A task added on another workspace than the one
     // in front therefore shows its window here for the moment the shell takes to place it, then goes over there.
@@ -2739,11 +2739,10 @@ public partial class App : Application
                 // Task eb28fb28: Git and GitHub CLI are looked for too, so a clicked start can offer the setup window.
                 MissingTools = Deskbar.Windows.Claude.ToolLocator.Missing,
                 Tell = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
-                // The add boxes' Enter and play button (task 7b17a573): the task's own window, opened at once on the
-                // desktop in front without the keyboard (Deskbar task 2d3ccb8d; it replaced the "Claude started" card), or
-                // the tasks panel on the task when Manage's "Open a started task in its own window" is unticked
-                // (Deskbar task bf20f870; TasksBoard.ShowStartedTask).
-                ShowStartedTask = id => (tasksBoard?.ShowStartedTask(id) ?? Result.Failure("the tasks board is not ready"))
+                // An add box's task the usage reserve's No kept unstarted (task b120db86): the tasks panel on it
+                // (TasksBoard.ShowAddedTask). A start that goes opens nothing since task bb7c200c: the bar's "running ·
+                // pending" chip lists it.
+                ShowHeldTask = id => (tasksBoard?.ShowAddedTask(id) ?? Result.Failure("the tasks board is not ready"))
                     .TapError(e => ClickTrace.Write($"add box start: could not show task {id}: {e}")),
                 // A double-click that brings back a task the keeper gave up on clears the give-up's resume count.
                 Forget = claudeSessions.Forget,
@@ -3105,7 +3104,7 @@ public partial class App : Application
                 // The bar's Reevaluate asks first inside the usage reserve (task 7b445bda, App.ReserveAsk.cs).
                 GoPastReserve = GoPastReserve,
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
-                // same start in the background, with no terminal; the task's own window opens without the keyboard (task 2d3ccb8d).
+                // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
                 StartClaudeInBackground = id => claudeActions?.OfferInBackground(id),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
@@ -3122,6 +3121,10 @@ public partial class App : Application
                 // session list, as the footer's 1/6 does. Repainted when that list moves.
                 ClaudeBusy = task => (claudeActions?.WorkingCount(task) ?? 0) > 0 || (claudeActions?.TakingMessage(task) ?? false),
                 ClaudeActivityChanges = claudeActions?.Changed,
+                // The "running · pending" chip (task bb7c200c, FloatingBar.RunChip.cs): a start in flight counts as pending,
+                // and the last add-box start is lit in the chip's list. Both change with a pulse of Changed above.
+                ClaudeStarting = task => claudeActions?.Starting(task) ?? false,
+                LastAddStart = () => claudeActions?.LastAddStart ?? Maybe<Guid>.None,
                 KeepClaudeFolder = (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder),
                 FolderChosen = (id, folder) => claudeActions?.SetUpFolder(id, folder),
                 // The add box's "/" list (task 3a872301): the skills Claude Code lists in the folders a task on the chip's
@@ -3581,7 +3584,7 @@ public partial class App : Application
                 // waits its turn for a free slot, as `task start <id>` does.
                 startWhenRoom: id => claudeActions?.OfferWhenRoom(id),
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
-                // same start in the background, with no terminal; the task's own window opens without the keyboard (task 2d3ccb8d).
+                // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
                 startClaudeInBackground: id => claudeActions?.OfferInBackground(id),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
                 // no subtasks, so no parent.
@@ -3666,8 +3669,9 @@ public partial class App : Application
                 // the activator, as the panel is (a `task open` typed in a terminal carries no foreground right). Each
                 // window is an ordinary window, not pinned, so between opens it stays where Petre puts it.
                 BringTaskWindowForward = BringTaskWindowHere,
-                // The same without the activation or the switch, for an add box's start (Deskbar task 2d3ccb8d): the
-                // window lands on top on its task's workspace while the keyboard stays in the box.
+                // The same without the activation or the switch, for TasksBoard.OpenWindow(activate: false) (an add box's
+                // start from Deskbar task 2d3ccb8d until task bb7c200c): the window lands on top on its task's workspace
+                // while the keyboard stays where it was.
                 ShowTaskWindowHere = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false),
                 // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
                 // no switch or activation, so a start does not take the keyboard from where Petre is working.
