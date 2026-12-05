@@ -283,9 +283,10 @@ public static class ManagerSession
     /// around them. A reply that does not open with the marker is returned as it is. Several page messages claimed in one
     /// wake may give several echo lines.
     /// </summary>
+    // Since task 0a2ec478 every session's wake asks for an echo too, behind WakeEcho.Marker, so both markers open one.
     public static string WithoutEcho(string reply)
     {
-        if (!reply.TrimStart().StartsWith(EchoMarker, StringComparison.Ordinal)) return reply;
+        if (!IsEchoStart(reply)) return reply;
         var lines = reply.Split('\n');
         // TakeWhile keeps every earlier line an echo line, so a quote line counts only straight after the marker or after
         // another quote line that continued it; a quote of the manager's own after a blank line stays.
@@ -296,7 +297,9 @@ public static class ManagerSession
         return string.Join('\n', lines.Skip(echoed));
     }
 
-    static bool IsEchoStart(string line) => line.TrimStart().StartsWith(EchoMarker, StringComparison.Ordinal);
+    static bool IsEchoStart(string line) =>
+        line.TrimStart() is var start
+        && (start.StartsWith(EchoMarker, StringComparison.Ordinal) || start.StartsWith(WakeEcho.Marker, StringComparison.Ordinal));
 
     static bool IsQuote(string line) => line.TrimStart().StartsWith('>');
 

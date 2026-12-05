@@ -779,7 +779,7 @@ public class RemoteControlClaudeHookTests
             Waited(manager, "s1");
 
             Assert.Equal("", HookedWithInbox(manager, "Stop"));
-            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+            Assert.Equal(WakeEcho.For(SessionBriefing.ParkedNudge, ""), Inbox().Trim());
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -815,7 +815,7 @@ public class RemoteControlClaudeHookTests
 
             HookedWithInbox(manager, "UserPromptSubmit", PromptField("carry on"));
             Assert.Equal("", HookedWithInbox(manager, "Stop"));
-            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+            Assert.Equal(WakeEcho.For(SessionBriefing.ParkedNudge, ""), Inbox().Trim());
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -832,7 +832,7 @@ public class RemoteControlClaudeHookTests
 
             HookedWithInbox(manager, "UserPromptSubmit", PromptField(both));
             Assert.Equal("", HookedWithInbox(manager, "Stop"));
-            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+            Assert.Equal(WakeEcho.For(SessionBriefing.ParkedNudge, ""), Inbox().Trim());
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
@@ -2208,7 +2208,8 @@ public class RemoteControlClaudeHookTests
             box.DeliverNow("s1", "Deskbar: the user commented: three", began);
 
             Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.now.md")));
-            Assert.Equal("Deskbar: the user commented: one\n\nDeskbar: the user commented: two\n\nDeskbar: the user commented: three\n",
+            // Folded for the waiter, the words carry the echo request once (task 0a2ec478, WakeEcho); the mid-turn file did not.
+            Assert.Equal($"Deskbar: the user commented: one\n\nDeskbar: the user commented: two\n\n{WakeEcho.Request}\n\nDeskbar: the user commented: three\n",
                 File.ReadAllText(Path.Combine(InboxFolder, "s1.md")));
         }
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
@@ -2230,7 +2231,7 @@ public class RemoteControlClaudeHookTests
 
             Waited(Started(), "s1");
 
-            Assert.Equal("Deskbar: a watch nudge\n\nDeskbar: the user commented: first\n\nDeskbar: the user commented: second\n\nDeskbar: the user commented: third\n",
+            Assert.Equal($"Deskbar: a watch nudge\n\n{WakeEcho.Request}\n\nDeskbar: the user commented: first\n\nDeskbar: the user commented: second\n\nDeskbar: the user commented: third\n",
                 File.ReadAllText(Path.Combine(InboxFolder, "s1.md")));
             Assert.False(Directory.Exists(Path.Combine(InboxFolder, Claim)));
             Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.now.md")));

@@ -162,8 +162,21 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
             Directory.CreateDirectory(folder);
             var path = InboxPath(name);
             if (!SessionBriefing.OnlyKeepWarm(message) && File.Exists(path) && SessionBriefing.OnlyKeepWarm(File.ReadAllText(path))) File.Delete(path);
-            Append(path, message);
+            ToInbox(name, message);
         }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
+
+    // EVERY WORD BOUND FOR THE WAITER GOES IN HERE (task 0a2ec478, WakeEcho): the waiter's wake shows the user only the
+    // hook's label, so a message carries the request to say what woke the session, once per inbox, never on a keep-warm
+    // round. The mid-turn file stays without it (the mail hook hands its words over during a turn, not as a wake); its
+    // words get the request when they are folded in here at the turn's end. A waiter that claims the inbox between the
+    // read and the append leaves the new message in a fresh file, which then lacks the request only when what was read
+    // held one: the session is still woken, its terminal just shows the label alone.
+    void ToInbox(string name, string message)
+    {
+        var path = InboxPath(name);
+        var waiting = File.Exists(path) ? Result.Try(() => File.ReadAllText(path)).GetValueOrDefault("") : "";
+        Append(path, WakeEcho.For(message, waiting));
+    }
 
     /// <summary>
     /// The message for a session in the middle of a turn (task 7bd78518): into its mid-turn file, which the mail hook hands
@@ -218,7 +231,7 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
             try
             {
                 var text = File.ReadAllText(claimed);
-                if (text.Trim().Length > 0) Append(InboxPath(name), text);
+                if (text.Trim().Length > 0) ToInbox(name, text);
                 File.Delete(claimed);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -301,7 +314,7 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
                         .Select(File.ReadAllText)
                         .Where(text => text.Trim().Length > 0)
                         .ToList()
-                        .ForEach(text => Append(InboxPath(name), text));
+                        .ForEach(text => ToInbox(name, text));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
@@ -330,7 +343,9 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
                 {
                     var text = File.ReadAllText(claimed);
                     File.Delete(claimed);
-                    return text;
+                    // Taken, the words become a resume's prompt, which the terminal shows as the user's own line, so
+                    // the request to echo them goes (task 0a2ec478, WakeEcho).
+                    return WakeEcho.Without(text);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {

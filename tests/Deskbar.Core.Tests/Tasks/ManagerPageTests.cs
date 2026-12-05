@@ -60,6 +60,9 @@ public sealed class ManagerPageTests : IDisposable
     [InlineData("> From your page: fix A\n\n> a quote of my own\n\nDone.", "> a quote of my own\n\nDone.")]
     [InlineData("Rebased.\n\n> From your page: later in the reply", "Rebased.\n\n> From your page: later in the reply")]
     [InlineData("> a quote of my own\n\nRebased.", "> a quote of my own\n\nRebased.")]
+    // Task 0a2ec478: every session's echo of what woke it (WakeEcho.Marker) goes the same way.
+    [InlineData("> Deskbar: why are you rebasing?\n\nI was not.", "I was not.")]
+    [InlineData("> Deskbar: PR 918 merged, release run followed", "")]
     public void WithoutEcho_drops_only_the_echo_lines_at_the_start(string reply, string shown) =>
         Assert.Equal(shown, ManagerSession.WithoutEcho(reply));
 

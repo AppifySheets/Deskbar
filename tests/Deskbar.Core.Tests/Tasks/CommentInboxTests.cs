@@ -72,7 +72,8 @@ public sealed class CommentInboxTests : IDisposable
         inbox.Deliver("s1", "first");
         inbox.Deliver("s1", "second");
 
-        Assert.Equal("first\n\nsecond", File.ReadAllText(paths.InboxPath).Trim());
+        // Task 0a2ec478: the first carries the request to echo what woke the session, the second adds none.
+        Assert.Equal($"first\n\n{WakeEcho.Request}\n\nsecond", File.ReadAllText(paths.InboxPath).Trim());
     }
 
     // The registration is the gen file itself, so a Deskbar restarted since (every merge releases one) still knows a
@@ -135,7 +136,56 @@ public sealed class CommentInboxTests : IDisposable
 
         Inbox().Deliver("s1", "a comment");
 
-        Assert.Equal("a comment", File.ReadAllText(Path.Combine(folder, "s1.md")).Trim());
+        Assert.Equal($"a comment\n\n{WakeEcho.Request}", File.ReadAllText(Path.Combine(folder, "s1.md")).Trim());
+    }
+
+    // Task 0a2ec478: the waiter's wake shows the user only the hook's label, so a message carries the request to say what
+    // woke the session; a keep-warm round, answered with OK alone, never does.
+    [Fact]
+    public void A_keep_warm_round_carries_no_echo_request()
+    {
+        var round = SessionBriefing.KeepWarm(Guid.NewGuid());
+
+        Inbox().Deliver("s1", round);
+
+        Assert.Equal(round, File.ReadAllText(Path.Combine(folder, "s1.md")).Trim());
+    }
+
+    // ...a manager page message already carries the manager's own request, so it gets no second one...
+    [Fact]
+    public void A_page_message_keeps_the_managers_request_alone()
+    {
+        var page = ManagerSession.ByWaiter(ManagerSession.PageMessage("hello", CSharpFunctionalExtensions.Maybe<string>.None));
+
+        Inbox().Deliver("s1", page);
+
+        var stored = File.ReadAllText(Path.Combine(folder, "s1.md"));
+        Assert.Contains(ManagerSession.EchoRequest, stored);
+        Assert.DoesNotContain(WakeEcho.Request, stored);
+    }
+
+    // ...and a message taken for a resume becomes a prompt the terminal shows as the user's own line, so it goes without.
+    [Fact]
+    public void A_taken_message_loses_the_echo_request()
+    {
+        Inbox().Deliver("s1", "first");
+        Inbox().Deliver("s1", "second");
+
+        Assert.Equal("first\n\nsecond", Inbox().Take("s1").Value.Trim());
+    }
+
+    // A mid-turn comment goes to the mail hook without the request (it is no wake); folded into the inbox at the turn's
+    // end, it gets it, because the waiter hands it over then.
+    [Fact]
+    public void A_mid_turn_comment_gets_the_request_only_when_folded_for_the_waiter()
+    {
+        Inbox().DeliverNow("s1", "while working", clock);
+        Assert.Equal("while working", File.ReadAllText(Path.Combine(folder, "s1.now.md")).Trim());
+
+        clock = clock.AddSeconds(5);
+        Inbox().Register("s1");
+
+        Assert.Equal($"while working\n\n{WakeEcho.Request}", File.ReadAllText(Path.Combine(folder, "s1.md")).Trim());
     }
 
     [Fact]
