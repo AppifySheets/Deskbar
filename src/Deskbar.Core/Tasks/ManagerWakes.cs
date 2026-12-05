@@ -27,6 +27,11 @@ public abstract record ManagerWake
 //     (same MinGap, same busy rule) with a "Failed runs on merge commits" section that carries its own instruction: the
 //     briefing is at its line cap, so the wake says what to do. A cancelled run is never red (RepoWatch), so a burst of
 //     merges cancelling older release builds wakes nobody.
+//   * THE THIRD TRIGGER, the triage of new tasks (Deskbar task d425527d, TaskTriage). Each new task with no session is
+//     sorted into the open ones by a cheap Sonnet call, and Deskbar applies its answer on its own. Petre: "that agent
+//     report to the manager every 30 minutes". So what the triage did since the last wake wakes the manager (same
+//     MinGap, same busy rule) with a "New tasks Deskbar's triage sorted" section and its own instruction, as the red
+//     runs do. An answer of "none" did nothing and is not reported, so a quiet day wakes nobody.
 //   * QUESTIONS ARE NOT CARRIED (task 6a87df67). Step 2 also woke on a question two hours old and listed new questions
 //     alongside; the manager then repeated them to the user, who said "manager doesn't have to tell me each merge and
 //     needs you now" and "tasks do it themselves already on the bar". Every waiting task shows its question on the bar
@@ -55,7 +60,8 @@ public static class ManagerWakes
     public const string Prefix = "Deskbar wake.";
 
     public static ManagerWake Plan(ManagerRecord record, TaskBoard board, IReadOnlyCollection<ClaudeAgent> listed,
-        DateOnly today, DateTimeOffset now, IReadOnlyList<RedRun>? red = null)
+        DateOnly today, DateTimeOffset now, IReadOnlyList<RedRun>? red = null,
+        IReadOnlyList<TriageDecision>? triage = null)
     {
         // Yesterday's manager is not woken: a new day's manager starts only when the user opens it.
         if (record.Day != today) return new ManagerWake.Nothing(record);
@@ -73,11 +79,14 @@ public static class ManagerWakes
         // Red runs newer than the last wake, from TaskService.RedRuns (a day's worth, in memory).
         var failed = (red ?? []).Where(r => r.At > since).ToList();
 
-        if (handedBack.Count == 0 && failed.Count == 0) return new ManagerWake.Nothing(record);
+        // What the triage of new tasks did since the last wake, from TaskService.Triaged (a day's worth, in memory).
+        var sorted = (triage ?? []).Where(d => d.At > since).ToList();
+
+        if (handedBack.Count == 0 && failed.Count == 0 && sorted.Count == 0) return new ManagerWake.Nothing(record);
 
         var before = record.HandedBack ?? [];
         return new ManagerWake.Wake(
-            Message(handedBack, before, failed, board),
+            Message(handedBack, before, failed, sorted, board),
             record with
             {
                 Since = now,
@@ -230,7 +239,8 @@ public static class ManagerWakes
 
     // The wake's text: what happened, one line per task, then one line pointing at the briefing's wake rules
     // (ManagerSession.Briefing), which say what to do with it. Kept short: the manager pays for every character.
-    static string Message(IReadOnlyList<TaskItem> handedBack, IReadOnlyList<Guid> nudgedBefore, IReadOnlyList<RedRun> failed, TaskBoard board) =>
+    static string Message(IReadOnlyList<TaskItem> handedBack, IReadOnlyList<Guid> nudgedBefore, IReadOnlyList<RedRun> failed,
+        IReadOnlyList<TriageDecision> sorted, TaskBoard board) =>
         string.Join("\n", new[]
             {
                 new[] { $"{Prefix} Since your last look:" },
@@ -242,6 +252,12 @@ public static class ManagerWakes
                     failed.Select(f => $"{f.Repository}: {f.Name} {f.Url}, task {TaskName(board, f.TaskId)}")),
                 failed.Count > 0
                     ? new[] { "Tell the user in one line only if several tasks are blocked by it; the task's session was nudged." }
+                    : [],
+                Section("New tasks Deskbar's triage sorted (already done, nobody waited on the user):",
+                    sorted.Select(d => $"{TaskName(board, d.TaskId)} {(d.Applied ? "is now" : "was suggested to its session as")} "
+                        + $"{TaskTriage.Phrase(d.Kind)} {TaskName(board, d.Target)}: {Cut(d.Reason, 160)}")),
+                sorted.Count > 0
+                    ? new[] { "Undo one only if it is clearly wrong (reopen the task, or move it out), and then tell the user in one line." }
                     : [],
                 new[] { "Handle it as your briefing says for a Deskbar wake, then stop." },
             }.SelectMany(lines => lines));

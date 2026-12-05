@@ -531,7 +531,7 @@ public sealed class ManagerActions : IDisposable
                 return;
             }
         }
-        switch (ManagerWakes.Plan(record, tasks.Board, listed, today(), scheduler.Now, tasks.RedRuns))
+        switch (ManagerWakes.Plan(record, tasks.Board, listed, today(), scheduler.Now, tasks.RedRuns, tasks.Triaged))
         {
             case ManagerWake.Nothing(var kept) when kept != record:
                 manager.SetManagerSession(kept);

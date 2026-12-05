@@ -441,7 +441,7 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
-        Func<Guid, bool>? leaveAlone = null)
+        Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false)
     {
         this.leaveAlone = leaveAlone ?? (_ => false);
         this.recordWake = recordWake ?? (_ => { });
@@ -493,6 +493,9 @@ public sealed partial class ClaudeSessions : IDisposable
         subscriptions.Add(drainTimer);
         // Task c7626c04: keep-warm's rounds and measurements come back, and a round cut by the restart is ended.
         RestoreKeepWarm();
+        // Task d425527d: each new task is sorted into the open ones by a cheap triage call (ClaudeSessions.Triage.cs). Off
+        // unless the app asks for it, so a test that adds tasks runs no `claude -p` it did not plan for.
+        if (triageNewTasks) WatchNewTasks();
     }
 
     /// <summary>Every list `claude agents --json` gave that could be read, latest first to a new subscriber.</summary>
