@@ -990,7 +990,8 @@ session restarts within 30 minutes is not stopped twice: the investigator asks y
 own app or a whole session, it asks you about with up to three choices and has the manager tell you. Name the pids in
 your answer and it may then stop them with `--approved`; a window or a session is never stopped that way, so you close
 those. One investigation is open at a time, with 30 minutes of quiet after it closes, and four a day at most
-(`memory-investigations-per-day`; at 0 a trip starts nothing). `memory investigate [<note>]` starts one by hand and
+(`memory-investigations-per-day`). Past the four, a trip still writes its snapshot on a task but starts no session; at
+0 a trip starts nothing at all. `memory investigate [<note>]` starts one by hand and
 does not count against the cap, and `memory processes` prints the snapshot now. `memory-investigator-model` picks the
 model.
 
