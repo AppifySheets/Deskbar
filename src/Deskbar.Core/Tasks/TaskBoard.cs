@@ -664,6 +664,24 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : this;
 
     /// <summary>
+    /// A removed worktree's sessions move to <paramref name="toFolder"/> (the repo): every session whose recorded Folder
+    /// is <paramref name="fromFolder"/> (compared by WorktreeOwnership.Key, so case and slashes do not matter) gets it.
+    /// Why (task f3a15645): ClaudeSessions.Resumable looks at the session's joined folder, so a session started inside a
+    /// worktree that the cleanup removes would stop being resumable and a comment would start afresh instead. Pointing it
+    /// at the repo keeps it resumable. No session there returns this same board.
+    /// </summary>
+    public TaskBoard Refolder(string fromFolder, string toFolder, DateTimeOffset now) =>
+        WorktreeOwnership.Key(fromFolder) is var key && Tasks.Any(t => t.Sessions.Any(s => WorktreeOwnership.Key(s.Folder) == key))
+            ? new TaskBoard(Tasks.Select(t => t.Sessions.Any(s => WorktreeOwnership.Key(s.Folder) == key)
+                ? t with
+                {
+                    Sessions = t.Sessions.Select(s => WorktreeOwnership.Key(s.Folder) == key ? s with { Folder = toFolder } : s).ToArray(),
+                    UpdatedAt = now,
+                }
+                : t).ToArray())
+            : this;
+
+    /// <summary>
     /// The user ended the session with End or End all sessions (Deskbar-reports #32): its entry on task
     /// <paramref name="taskId"/> is ended now (if it was live) and marked <see cref="TaskSession.EndedByUserAt"/>, so
     /// nothing brings it back on its own (the mark's comment says what honours it). The task keeps its status. Only that
