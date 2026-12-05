@@ -443,8 +443,13 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
-        Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null)
+        Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null,
+        string? waitingStartsFile = null)
     {
+        // Where the waiting starts' folders are kept across a restart (WaitingStartsSaved, task 6ea4e6fb); none keeps them
+        // in memory only, as before. Read once here: RequeueStart needs them at the first poll after the restart.
+        this.waitingStartsFile = waitingStartsFile;
+        savedStartFolders = waitingStartsFile is null ? new Dictionary<Guid, string>() : WaitingStartsSaved.Read(waitingStartsFile);
         this.leaveAlone = leaveAlone ?? (_ => false);
         this.repoClosed = repoClosed ?? (_ => { });
         this.recordWake = recordWake ?? (_ => { });
@@ -638,10 +643,10 @@ public sealed partial class ClaudeSessions : IDisposable
                 : Result.Failure<string>("The start did not go.")), TaskContinuationOptions.ExecuteSynchronously);
             return went;
         }
-        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0)) return Launch(task, folder, model, reason);
+        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts())) return Launch(task, folder, model, reason);
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason, scheduler.Now));
-        tasks.SetStatusLine(task.Id, StartQueuedLine + HeldBecause("starts"))
+        tasks.SetStatusLine(task.Id, StartQueuedLine + StartHeldBecause())
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}"));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waits its turn, {Running()} task sessions are running, the cap is {Cap}");
         return done.Task;
@@ -852,9 +857,25 @@ public sealed partial class ClaudeSessions : IDisposable
     // Start wrote is taken back as the start goes.
     void ReleaseStarts()
     {
-        if (pendingStarts.IsEmpty) return;
+        if (pendingStarts.IsEmpty)
+        {
+            // The queue the reserve held has drained: the one-a-minute pacing after it ends (ReserveHoldsStarts).
+            if (lastInReserve is not null && !InReserve().HasValue) (lastInReserve, lastReserveRelease) = (null, null);
+            return;
+        }
+        // A task closed or gone while its start waited leaves the queue now, not when a slot frees (second review of task
+        // 6ea4e6fb): inside the reserve no slot frees for hours, and its "Waits to start" line would stay on a closed task
+        // meanwhile. Its caller hears the closed-task refusal, which the add box and Start when there's room keep quiet
+        // about (ClaudeTaskActions.QueuedStartFailed).
+        var gone = pendingStarts.Where(pending => Current(pending.TaskId) is not { HasValue: true } task || !task.Value.IsOpen).ToList();
+        gone.ForEach(pending =>
+        {
+            Current(pending.TaskId).Tap(ClearStartLine);
+            pending.Done.TrySetResult(Result.Failure<string>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal));
+        });
+        if (gone.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => !gone.Contains(pending)));
         pendingStarts = ImmutableQueue.CreateRange(StartOrder.Of(pendingStarts, pending => Current(pending.TaskId), pending => pending.Asked));
-        while (!pendingStarts.IsEmpty && FreeSlots() > 0)
+        while (!pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts())
         {
             pendingStarts = pendingStarts.Dequeue(out var next);
             var task = Current(next.TaskId);
@@ -872,6 +893,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 continue;
             }
             trace?.Invoke($"claude sessions: the waiting start of task {next.TaskId} goes, a slot is free");
+            NoteReserveRelease();
             // Launch never faults (its errors are failed Results), so the result is all there is to pass on.
             Launch(task.Value, next.Folder, next.Model, next.Reason)
                 .ContinueWith(went => next.Done.TrySetResult(went.Result), TaskContinuationOptions.ExecuteSynchronously);
@@ -996,7 +1018,7 @@ public sealed partial class ClaudeSessions : IDisposable
         if (!pendingStarts.IsEmpty)
         {
             var waiting = pendingStarts.Select(pending => pending.TaskId).ToHashSet();
-            var startLine = StartQueuedLine + HeldBecause("starts");
+            var startLine = StartQueuedLine + StartHeldBecause();
             tasks.Board.Tasks
                 .Where(task => waiting.Contains(task.Id) && task.IsOpen && task.StatusLine != startLine
                     && task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal))
@@ -1027,14 +1049,21 @@ public sealed partial class ClaudeSessions : IDisposable
     // once Deskbar is closing. The model it was asked for was in memory only, so it starts on the default model. With
     // several folders, or none, the start cannot be guessed: the line goes and the thread says so, so Petre can start it
     // again.
+    //
+    // THE SAVED FOLDER FIRST (task 6ea4e6fb, WaitingStartsSaved): the folder the start was asked for, kept in
+    // waiting-starts.json while it waited, wins over the folders known now, as long as it still exists. Only a start with
+    // no saved folder (one queued before this file existed, or a file that could not be written) falls back to the one
+    // known folder, and is dropped without one.
     void RequeueStart(TaskItem task)
     {
-        if (FoldersOf(task) is not [var folder])
+        var saved = savedStartFolders.TryGetValue(task.Id, out var kept) && folderExists(kept) ? Maybe.From(kept) : Maybe<string>.None;
+        if (saved.Or(() => FoldersOf(task) is [var only] ? Maybe.From(only) : Maybe<string>.None) is not { HasValue: true } known)
         {
             ClearStartLine(task);
             Say(task.Id, "The start that waited for a slot when Deskbar closed was dropped: its folder is not known. Start it again.");
             return;
         }
+        var folder = known.Value;
         var done = new TaskCompletionSource<Result<string>>();
         done.Task.ToObservable()
             .ObserveOn(scheduler)
@@ -1043,6 +1072,25 @@ public sealed partial class ClaudeSessions : IDisposable
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, Maybe<string>.None, done,
             task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart, task.Created));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waited when Deskbar closed, back in the queue for {folder}");
+    }
+
+    readonly string? waitingStartsFile;
+    readonly IReadOnlyDictionary<Guid, string> savedStartFolders;
+    // What waiting-starts.json was last written with, so a poll whose queue did not change writes nothing.
+    string? savedStartsJson;
+
+    // Every poll, after the queue has moved (RequeueStart, ReleaseStarts): the waiting starts' folders, by task, written
+    // to waiting-starts.json when they changed since the last write (WaitingStartsSaved, task 6ea4e6fb). A start queued
+    // and the app closed before the next poll (a few seconds) is not saved; it falls back to RequeueStart's old rule.
+    void SaveWaitingStarts()
+    {
+        if (waitingStartsFile is null) return;
+        var folders = pendingStarts.GroupBy(pending => pending.TaskId).ToDictionary(group => group.Key, group => group.First().Folder);
+        var json = WaitingStartsSaved.ToJson(folders);
+        if (json == savedStartsJson) return;
+        WaitingStartsSaved.Write(waitingStartsFile, folders)
+            .Tap(() => savedStartsJson = json)
+            .TapError(e => trace?.Invoke($"claude sessions: {e}"));
     }
 
     void ClearStartLine(TaskItem task)
@@ -1929,6 +1977,8 @@ public sealed partial class ClaudeSessions : IDisposable
         queue = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(queue, resume => Current(resume.TaskId), resume => ReloadOf(resume.Session.Id)));
         // Starts waiting for a slot go before the queued resumes: each was asked for (C3).
         ReleaseStarts();
+        // ...and the folders of those still waiting are kept for a restart (task 6ea4e6fb).
+        SaveWaitingStarts();
         NoteLimits(listed, now, resuming);
         // Task 777a8519: a resume the cap holds says so on its task, and the line goes once it is no longer queued. After
         // NoteLimits, which takes back a "Stopped on the usage limit" line at the reset, so the poll that clears that line

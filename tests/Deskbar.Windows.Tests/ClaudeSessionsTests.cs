@@ -163,6 +163,9 @@ public class ClaudeSessionsTests
         public List<string> Traces { get; } = [];
         // Folders that no longer exist (a removed worktree, task 0bdf74d0); every other made-up folder counts as there.
         public HashSet<string> GoneFolders { get; } = [];
+        // Where the waiting starts' folders are kept across a restart (task 6ea4e6fb); none, in memory only, unless a test
+        // gives a file. Set before Begin.
+        public string? WaitingStartsFile { get; init; }
         // Folders that count as a throwaway's (the temp folder, a job's tmp folder; task 98a6378a); no other does.
         public HashSet<string> ThrowawayFolders { get; } = [];
 
@@ -187,7 +190,8 @@ public class ClaudeSessionsTests
             Sessions = new ClaudeSessions(Tasks, Manager, Cli, Clock, WorkspaceOfFolder, Home, background: Scheduler.Immediate, trace: Traces.Add,
                 windowOpen: task => WindowOpen(task), managerFolder: ManagerFolder, folderExists: folder => !GoneFolders.Contains(folder),
                 throwaway: folder => ThrowawayFolders.Contains(folder),
-                windowInFront: task => WindowInFront(task), reopenWindow: (task, agent) => Reopened.Add((task.Id, agent.SessionId, Clock.Now)));
+                windowInFront: task => WindowInFront(task), reopenWindow: (task, agent) => Reopened.Add((task.Id, agent.SessionId, Clock.Now)),
+                waitingStartsFile: WaitingStartsFile);
             return Sessions;
         }
 
@@ -2514,6 +2518,120 @@ public class ClaudeSessionsTests
 
         Assert.Equal(1, starts);
         Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
+    // Task 6ea4e6fb (review of the branch): a waiting start's folder is kept in waiting-starts.json while it waits, and after
+    // a restart the start comes back in that folder even where the task now has several folders to start in, which used
+    // to drop it ("its folder is not known").
+    [Fact]
+    public void A_waiting_start_keeps_its_folder_over_a_restart()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"deskbar-waiting-starts-{Guid.NewGuid():N}.json");
+        try
+        {
+            // Before the restart: a capped start waits behind the cap, and the poll saves its folder.
+            using (var before = new Rig { WaitingStartsFile = file })
+            {
+                Assert.True(before.Manager.SetClaudeMaxSessions(1).IsSuccess);
+                var (_, busyId) = before.Running("Busy one");
+                before.Cli.Busy.Add(busyId);
+                var note = before.Tasks.AddNote("Added past the reserve", Maybe<Guid>.None).Value;
+                var sessions = before.Begin();
+                before.RunTo(Seconds(1));
+                _ = sessions.Start(note, @"E:\repos\Picked");
+                before.RunTo(Seconds(20));
+
+                Assert.StartsWith(ClaudeSessions.StartQueuedLine, before.Task(note.Id).StatusLine);
+                Assert.Equal(@"E:\repos\Picked", WaitingStartsSaved.Read(file)[note.Id]);
+            }
+
+            // After it: the line is all the board carries, and the task could start in two folders now.
+            using var rig = new Rig { WaitingStartsFile = file };
+            var saved = WaitingStartsSaved.Read(file).Single();
+            var task = rig.Tasks.AddNote("Added past the reserve", Maybe<Guid>.None).Value;
+            Assert.True(WaitingStartsSaved.Write(file, new Dictionary<Guid, string> { [task.Id] = saved.Value }).IsSuccess);
+            Assert.True(rig.Tasks.SetStatusLine(task.Id, ClaudeSessions.StartQueuedLine + "usage reserve").IsSuccess);
+            var folders = new List<string>();
+            rig.Cli.Start = (_, folder) =>
+            {
+                folders.Add(folder ?? "");
+                var id = "7a000001-0000-4000-8000-000000000000";
+                rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+                return Result.Success($"backgrounded · {id[..8]} · started");
+            };
+            var after = rig.Begin();
+            after.FoldersOf = _ => [@"E:\repos\One", @"E:\repos\Two"];
+
+            rig.RunTo(Seconds(40));
+
+            Assert.Equal([@"E:\repos\Picked"], folders);
+            Assert.DoesNotContain(rig.Task(task.Id).Comments, c => c.Markdown.Contains("was dropped", StringComparison.Ordinal));
+            // Gone from the queue, so gone from the file.
+            Assert.Empty(WaitingStartsSaved.Read(file));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    // Task 6ea4e6fb (review of the branch): with usage pacing off the pace is the setting's number even inside the reserve,
+    // so a capped start used to launch on any free slot there, although the reserve question goes on asking (UsagePace.
+    // Reserve holds "either way"). An add box's task Petre answered No for would have started at once. Now the reserve
+    // holds the start queue by itself, the line names the reserve, and the start goes once the window has reset.
+    [Fact]
+    public void Inside_the_reserve_a_capped_start_waits_with_pacing_off()
+    {
+        using var rig = new Rig();
+        rig.Manager.SetUsagePace(false);
+        // Four hours before the reset, so the reserve is the full setting (it shrinks to 5% in the last hour, ReserveAt).
+        var resets = Origin + TimeSpan.FromHours(4);
+        rig.Manager.RecordUsage(new UsageReading(new UsageWindow(0.95, resets, "allowed_warning", Origin), null));
+        var note = rig.Tasks.AddNote("Added past the reserve", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"7b{++starts:D6}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        Assert.True(sessions.InReserve().HasValue);
+
+        _ = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(30));
+
+        Assert.Equal(0, starts);
+        Assert.StartsWith(ClaudeSessions.StartQueuedLine + "usage reserve", rig.Task(note.Id).StatusLine);
+        Assert.True(sessions.WaitsToGo(rig.Task(note.Id)));
+
+        // Past the reset (and the minute the hold outlasts the reserve by, ReserveHoldsStarts) it goes by itself.
+        rig.RunTo(resets - rig.T0 + TimeSpan.FromMinutes(3));
+
+        Assert.Equal(1, starts);
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+    }
+
+    // Second review of task 6ea4e6fb: a task closed while its start waits inside the reserve leaves the queue at the next
+    // poll, its line goes, and its caller hears the closed-task refusal then, not hours later when the reserve ends.
+    [Fact]
+    public async Task A_task_closed_while_its_start_waits_in_the_reserve_leaves_the_queue()
+    {
+        using var rig = new Rig();
+        rig.Manager.SetUsagePace(false);
+        rig.Manager.RecordUsage(new UsageReading(new UsageWindow(0.95, Origin + TimeSpan.FromHours(4), "allowed_warning", Origin), null));
+        var note = rig.Tasks.AddNote("Closed while it waits", Maybe<Guid>.None).Value;
+        var sessions = rig.Begin();
+        var waiting = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(10));
+        Assert.False(waiting.IsCompleted);
+
+        Assert.True(rig.Tasks.Close(note.Id).IsSuccess);
+        rig.RunTo(Seconds(30));
+
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal, (await waiting).Error);
+        Assert.False(sessions.WaitsToGo(rig.Task(note.Id)));
     }
 
     // A start is counted from the moment it goes, under the key "start:<task id>" since its session id is not known yet.

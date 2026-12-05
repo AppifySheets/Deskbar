@@ -40,6 +40,9 @@ public class ClaudeTaskActionsTests
         public List<WindowHandle> BroughtForward { get; } = [];
         public List<(Guid Task, string Session)> Resumes { get; } = [];
         public List<(string Title, string Folder)> Starts { get; } = [];
+        // The starts that went past the cap (seams.StartUncapped, a click's): a start missing here was capped, so it waits
+        // in ClaudeSessions' queue for the pace (task 6ea4e6fb tells the two apart).
+        public List<string> UncappedStarts { get; } = [];
 
         // The model each start was given (task e52e33cb): none unless the caller named one.
         public List<Maybe<string>> Models { get; } = [];
@@ -148,6 +151,13 @@ public class ClaudeTaskActionsTests
                 Tell = Told.Add,
                 ShowHeldTask = id => TaskWindows.Add((id, Starts.Count)),
                 OpenTaskWindow = id => OpenedWindows.Add((id, Starts.Count)),
+                StartUncapped = (task, folder, model) =>
+                {
+                    Starts.Add((task.Title, folder));
+                    UncappedStarts.Add(task.Title);
+                    Models.Add(model);
+                    return System.Threading.Tasks.Task.FromResult(StartAnswer(folder));
+                },
                 GoPastReserve = (_, work) =>
                 {
                     ReserveAsked.Add(work);
@@ -1295,11 +1305,13 @@ public class ClaudeTaskActionsTests
     });
 
     // Deskbar task b120db86 (Petre: "no should still create a task, but not start it"): an add box's start answered No in
-    // the usage reserve keeps the task it added, starts nothing, and shows the task in the tasks panel (ShowHeldTask), so
-    // it does not look dropped. The question is the add box's own, whose wording says No keeps the task. Nothing was
-    // started, so the chip's list has no start to light.
+    // the usage reserve keeps the task it added and shows it in the tasks panel (ShowHeldTask), so it does not look
+    // dropped. Since task 6ea4e6fb (Petre: "they should be added to the tasks that will be picked up automatically") No
+    // also hands it to the CAPPED start, not the click's uncapped one: inside the reserve ClaudeSessions queues it under
+    // "Waits to start: usage reserve ...", and it goes once the usage allows. It did not go now, so the chip's list has
+    // no add-box start to light.
     [Fact]
-    public void An_add_box_start_refused_at_the_reserve_keeps_and_shows_the_task() => StaThread.Run(() =>
+    public void An_add_box_start_refused_at_the_reserve_keeps_the_task_and_queues_its_start() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
@@ -1310,11 +1322,29 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([OwnWork.AddAndStart], rig.ReserveAsked);
-        Assert.Empty(rig.Starts);
-        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
+        Assert.Equal([(task.Title, Folder)], rig.Starts);
+        Assert.Empty(rig.UncappedStarts);
+        Assert.Single(rig.TaskWindows);
+        Assert.Equal(task.Id, rig.TaskWindows[0].Task);
         Assert.Contains(rig.Tasks.Board.Tasks, t => t.Id == task.Id);
         Assert.Empty(rig.Told);
         Assert.False(rig.Actions.LastAddStart.HasValue);
+    });
+
+    // The add box's Yes at the reserve still starts now, past the cap, as his click.
+    [Fact]
+    public void An_add_box_start_let_past_the_reserve_starts_uncapped() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Settle();
+
+        Assert.Equal([task.Title], rig.UncappedStarts);
+        Assert.Empty(rig.TaskWindows);
+        Assert.Equal(task.Id, rig.Actions.LastAddStart.GetValueOrDefault());
     });
 
     // The menu's Start Claude on this, refused at the reserve, still asks the plain start question and opens nothing:

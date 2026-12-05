@@ -98,6 +98,51 @@ public sealed partial class ClaudeSessions
                 decision.Mode == PaceMode.Held ? LiveHold(scheduler.Now).Map(h => string.Join(", ", h.Trips.Select(trip => trip.Signal))) : Maybe<string>.None)
             : $"{Cap} task sessions are running, the most Deskbar {verb} at once";
 
+    // THE RESERVE HOLDS A START NOBODY CLICKED FOR, PACING ON OR OFF (Deskbar task 6ea4e6fb, review of the branch). With
+    // pacing on, the pace is 0 inside the reserve, so FreeSlots already holds the start queue. With pacing off the pace is
+    // the setting's number, and a capped start launched on any free slot while the reserve question
+    // (UsagePace.Reserve, which holds "either way") went on asking. So an add box's task Petre answered No for, which waits
+    // in this queue until the usage allows, would have started at once, and ReserveStop would have stopped it a poll later.
+    // Starts only: what the cap holds of resumes and deliveries is unchanged.
+    //
+    // NOT ON A BLIP (second review). Near the line the reserve's answer flickers (a fresh reading pulls the estimate back to
+    // 84.6%, ClaudeSessions.ReserveStop.cs). With pacing on the pace rises by one a minute at most after the reserve
+    // (UsagePace.RiseEvery), so a blip lets one start go; with pacing off one poll outside it would let every waiting start
+    // go up to the cap, and the next poll back inside would stop them all at the reserve. So the hold lasts until the
+    // reserve has been clear for RiseEvery, and the queue then drains one start per RiseEvery (lastReserveRelease), as the
+    // pace's own rise would let it.
+    bool ReserveHoldsStarts()
+    {
+        var now = scheduler.Now;
+        if (InReserve().HasValue)
+        {
+            lastInReserve = now;
+            return true;
+        }
+        return lastInReserve is { } inside && (now - inside < UsagePace.RiseEvery
+            || lastReserveRelease is { } released && released > inside && now - released < UsagePace.RiseEvery);
+    }
+
+    // When the reserve last held the start queue, and when a start last went after it (ReserveHoldsStarts, NoteReserveRelease).
+    DateTimeOffset? lastInReserve;
+    DateTimeOffset? lastReserveRelease;
+
+    // A waiting start went while the reserve's after-blip pacing applies (ReleaseStarts): the next waits RiseEvery.
+    void NoteReserveRelease()
+    {
+        if (lastInReserve is not null) lastReserveRelease = scheduler.Now;
+    }
+
+    // The words after "Waits to start: ": the pace's or the cap's (HeldBecause), but the reserve's own words while the
+    // reserve holds the queue with pacing off (ReserveHoldsStarts), so the task's line says "usage reserve until the 14:50
+    // reset" and the Inbox files it under Usage limit, not under Waiting for a slot.
+    string StartHeldBecause() =>
+        CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
+            ? HeldBecause("starts")
+            : InReserve() is { HasValue: true } reserve
+                ? UsagePace.QueuedReason(reserve.Value, HeldUntil(reserve.Value.Mode), TimeZoneInfo.Local)
+                : HeldBecause("starts");
+
     // When what holds the work ends, for HeldBecause: the usage watch's hold its EndsAt (renewed by a new trip, so it can
     // move later), the reserve the five-hour window's reset, the week reserve the week's. None for the pace's own sum,
     // which has no end time, and when the reading lacks the window.
