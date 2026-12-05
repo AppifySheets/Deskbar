@@ -311,6 +311,10 @@ Before a session starts on a task, it looks through the open and closed tasks fo
 
 A task whose sessions have all ended stays open and says so. Sessions nobody is sitting at (`claude -p`, Agent SDK runs) make no tasks. The setting is **Claude Code sessions keep their tasks in the task list** in Manage; see [Claude Code sessions](claude-sessions.md).
 
+### When you close a task
+
+Once you close a task, Deskbar removes the git worktree its sessions worked in (`<repo>\.claude\worktrees\<topic>`), the worktree's local branch, and any test host or build process still running from it. It runs right after you close the task, once the task's session has stopped, and every six hours for older leftovers, including worktrees no task owns, in every repository your tasks have worked in. A worktree is removed only when every task that worked in it is closed (a Done task keeps its worktree until you close it), no running session is at it, nothing in it is uncommitted, and its work is on the main branch: its commits are there, or a merged pull request holds its last commit. A program of yours running from it, such as a Deskbar test build, also keeps it. A task closed in the last week gets one line in its chat, "Removed its worktree `topic` and branch `topic` (3.1 GB)". Worktrees older than a week that Deskbar keeps but cannot judge are counted in one line of the manager's overview. `deskbar.cmd cleanup` sweeps now and says what it removed and what it kept and why, `cleanup --dry-run` only says, and `worktree-cleanup off` turns the sweeps off (`cleanup` still works).
+
 ## Related
 
 - [Goals](goals.md) covers the weekly and monthly goals tasks count toward.

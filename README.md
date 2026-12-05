@@ -1023,6 +1023,18 @@ or with "Choose a folder…" is marked trusted for Claude Code first, since pick
 still untrusted (a lone guess you never saw, or Claude Code has never run on this computer), Claude's message goes in the thread and Deskbar offers a terminal there for the trust
 prompt, where the task's own session then starts on the task. A task's thread lists its sessions, newest first, as working, idle, ended or expired,
 each but the expired ones with Open. `deskbar.cmd task go|start|open-session` do the same from a script.
+
+Once you close a task, Deskbar cleans up after it. Each session works in its own git worktree under
+`<repo>\.claude\worktrees\`, with its own build output, and those folders used to pile up until the drive was full.
+Now Deskbar removes a closed task's worktree, its local branch and any test host or build process still running from
+it. It does this right after you close the task, once the task's session has stopped, and every six hours for older
+leftovers, including worktrees no task owns. It removes one only when all of these hold: every task that worked in it
+is closed (a Done task keeps its worktree until you close it), no session is at it, nothing in it is uncommitted, and
+its work is on the main branch. A program of yours running from it, such as a test build, also keeps it. The task gets
+one line, "Removed its worktree x and branch x (3.1 GB)", when it was closed in the last week. Whatever Deskbar keeps
+but cannot judge shows as one line in the manager's overview. `deskbar.cmd cleanup` sweeps now,
+`deskbar.cmd cleanup --dry-run` lists what it would remove and what it keeps and why, and
+`deskbar.cmd worktree-cleanup off` turns the sweeps off.
 When a Claude task looks stale, say it still asks you to merge a pull request you merged an hour ago, press
 Reevaluate. The task's session wakes up (an idle or ended one too, the way a comment reaches it), checks where the
 task really stands with gh and git, and follows it up. It looks at what is in each open pull request and does its
