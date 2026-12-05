@@ -105,7 +105,8 @@ public partial class FloatingBar
     InboxMark BarMarkOf(TaskLine line) =>
         taskService is { } service && service.Board.Tasks.FirstOrDefault(t => t.Id == line.Id) is { } task
             ? InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), busy: ClaudeBusyTest, hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
-                @unchecked: _ => line.Delivery.Unchecked, waitsForMerge: t => InboxTabs.HasOpenPullRequest(t, service.StateOf))
+                @unchecked: _ => line.Delivery.Unchecked, waitsForMerge: t => InboxTabs.HasOpenPullRequest(t, service.StateOf),
+                waitsForMachine: InboxMarks.WaitsForMachine(KnowsClaudeActivity()))
             : line.Claudes ? InboxMark.Idle : InboxMark.Note;
 
     // The caption's count on the Waiting on you block's first line, or null on every other line. The block is the bar's

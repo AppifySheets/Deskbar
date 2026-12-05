@@ -98,7 +98,8 @@ public sealed partial class TasksBoard
     InboxMark InboxMarkOf(TaskItem task) =>
         InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(knowsActivity()), busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
-            @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge);
+            @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge,
+            waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()));
 
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
@@ -129,7 +130,9 @@ public sealed partial class TasksBoard
                 // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
                 replied: Replied,
                 // An open pull request with nothing asked and no turn running: "Waiting for merge" in the Claude tab.
-                waitsForMerge: WaitsForMerge);
+                waitsForMerge: WaitsForMerge,
+                // Held by the busy machine (task 635f96d2): its own "Machine busy" section and chip, apart from the limit.
+                waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()));
         var inbox = SplitOf(listed, nested, ownKinds);
         // THE FILTERS THAT HIDE TASKS, NAMED (task e11a8854, InboxTabs.Hiding has the why): a chip each under the header
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
@@ -210,7 +213,7 @@ public sealed partial class TasksBoard
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,
-            waitsForMerge: WaitsForMerge);
+            waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()));
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
             PlaceOf(manager.CurrentWorkspaceId))
         {

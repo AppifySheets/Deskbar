@@ -316,11 +316,18 @@ public partial class TasksWindow
         var order = Enum.GetValues<InboxTab>();
         order.Select((tab, i) => (tab, i)).ToList().ForEach(x =>
         {
-            tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // The Claude card's held counts (task 635f96d2, see TabButton): its lines waiting for the usage limit and those
+            // the busy machine holds, none on the other cards.
+            var held = x.tab == InboxTab.Claude
+                ? new HeldCounts(inbox.Marked(x.tab, InboxMark.UsageLimit), inbox.Marked(x.tab, InboxMark.MachineBusy))
+                : HeldCounts.None;
+            // A card showing held counts is half as wide again as the others, as in the picked mockup, so "0 ⌃6 ▢2" keeps its
+            // full size at the usual widths; with nothing held all four share the row equally, as before.
+            tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(held.Any ? 1.5 : 1, GridUnitType.Star) });
             // The Claude card shows how many of its lines are working, not how many lines it holds (see TabButton).
             // "of N" (task e11a8854): the tab's count with every hiding filter cleared, while one is on.
             var total = view.InboxTotals is { } totals && totals.TryGetValue(x.tab, out var n) ? Maybe<int>.From(n) : Maybe<int>.None;
-            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? Maybe.From(inbox.Working(x.tab)) : Maybe<int>.None, total);
+            var button = TabButton(x.tab, inbox.Count(x.tab), inbox.Tabbed, x.tab == InboxTab.Claude ? Maybe.From(inbox.Working(x.tab)) : Maybe<int>.None, total, held);
             button.Margin = new Thickness(x.i == 0 ? 0 : 3, 0, x.i == order.Length - 1 ? 0 : 3, 0);
             Grid.SetColumn(button, x.i);
             tabs.Children.Add(button);
@@ -398,16 +405,29 @@ public partial class TasksWindow
     //      Sessions started anyway past the usage pace (task 3206e543) are counted apart on that footer only ("8/6 +6
     //      anyway"); the card does not know them.
     // The number is not a line count, so this card never says "of N" (below).
+    //   4. HELD COUNTS AFTER THE NUMBER (task 635f96d2, Petre with a screenshot of the card reading 0 over six tasks under
+    //      Usage limit: "show held tasks on the chip", then "held tasks should be differentiated for why they're being
+    //      hold - ai limit vs computer resources"; he picked A of https://claude.ai/artifact/SWinDJCFWKNyuA1dSb7Zd8). The
+    //      big number stays what step 3 made it. After it, small, come the lines held back: the usage limit's ceiling in
+    //      its red with how many wait for the usage, then the machine's chip in teal with how many the busy machine holds
+    //      (InboxView.Marked over the same lines, so each count is what that section of the list holds). A count of 0 is not
+    //      drawn, so an ordinary card looks as it did. The cap on running sessions is not a hold here: "Waiting for a slot"
+    //      runs as soon as a slot frees and keeps its own section, uncounted on the card.
     //
     // "OF N" (task e11a8854): while a filter hides tasks, a card whose count it shrinks says what it would count with every
     // hiding filter cleared, small and quiet after the number: "40 of 112". So a drop in a count says it is a filter's
     // doing, with the filter's chip right under the header. Not on the Claude card: its number is not a line count.
-    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<int> working = default, Maybe<int> total = default)
+    Button TabButton(InboxTab tab, int count, bool tabbed, Maybe<int> working = default, Maybe<int> total = default, HeldCounts? held = null)
     {
         var chosen = tab == inboxTab && tabbed;
         var (name, mark, ink) = TabFace(tab);
+        var holds = held ?? HeldCounts.None;
         var numbers = Row(InboxMarks.Icon(mark, 18, ink, chosen ? InboxLook.Raised : InboxLook.Surface),
             Text(working.HasValue ? $"{working.Value}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
+        // Step 4 above: each hold with lines in it, its mark and its count in the mark's colour, the limit first.
+        new[] { (Count: holds.Limit, Mark: InboxMark.UsageLimit), (Count: holds.Machine, Mark: InboxMark.MachineBusy) }
+            .Where(h => h.Count > 0).ToList()
+            .ForEach(h => numbers.Children.Add(HeldCount(h.Mark, h.Count)));
         // Only when the filters really take lines from this card: an equal total says nothing, and a smaller one (the task
         // kept on show past the Claude switch while it is selected) would read as nonsense.
         var hidden = working.HasNoValue && total.HasValue && total.Value > count;
@@ -422,7 +442,7 @@ public partial class TasksWindow
         // with "of 112" (task e11a8854) is wider than its face. Its row therefore shrinks to fit when, and only when, it
         // does not: a Viewbox that scales down, never up, so at every usual width it is drawn exactly as the other cards'
         // rows are.
-        content.Children.Add(hidden
+        content.Children.Add(hidden || holds.Any
             ? new Viewbox { Child = numbers, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }
             : numbers);
         var caption = Text(name, 12, chosen ? InboxLook.Ink : InboxLook.Ink2, chosen ? FontWeights.SemiBold : FontWeights.Normal, new Thickness(0, 3, 0, 0));
@@ -452,11 +472,36 @@ public partial class TasksWindow
         // Dimmed while the tabs do not apply (a search, Closed or Snoozed): the list is the matches, whatever tab is chosen.
         button.Opacity = tabbed ? 1 : 0.45;
         button.ToolTip = working.HasValue
-            ? $"{name}: {count}. {working.Value} working now"
+            ? $"{name}: {count}. " + string.Join(", ", new[]
+                {
+                    $"{working.Value} working now",
+                    holds.Limit > 0 ? $"{holds.Limit} {Wait(holds.Limit)} for the usage limit" : "",
+                    holds.Machine > 0 ? $"{holds.Machine} {Wait(holds.Machine)} for the machine" : "",
+                }.Where(part => part.Length > 0))
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");
         return button;
+    }
+
+    // One held count on the Claude card (step 4 of TabButton's comment): the hold's mark at 13 DIP and the count beside it,
+    // both in the mark's colour, 3 DIP apart, a little after what comes before it (the mockup's .held). No tooltip of its
+    // own: the card's says it in words for every count at once.
+    static FrameworkElement HeldCount(InboxMark mark, int count)
+    {
+        var held = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        held.Children.Add(InboxMarks.Icon(InboxMarks.IconOf(mark), 13, InboxMarks.InkOf(mark)));
+        held.Children.Add(Text($"{count}", 13, InboxMarks.InkOf(mark), FontWeights.SemiBold, new Thickness(3, 0, 0, 0)));
+        return held;
+    }
+
+    static string Wait(int count) => count == 1 ? "waits" : "wait";
+
+    /// <summary>The Claude card's held counts (task 635f96d2): lines waiting for the usage limit, lines the busy machine holds.</summary>
+    internal sealed record HeldCounts(int Limit, int Machine)
+    {
+        internal static readonly HeldCounts None = new(0, 0);
+        internal bool Any => Limit > 0 || Machine > 0;
     }
 
     // A tab card's name, its mark (an InboxMarks icon) and the mark's colour. Each of the first three wears the mark of what

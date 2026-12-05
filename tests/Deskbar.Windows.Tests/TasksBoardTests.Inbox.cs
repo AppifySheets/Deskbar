@@ -133,7 +133,10 @@ public partial class TasksBoardTests
     [InlineData(ClaudeSessions.StartQueuedLine + "usage held (fast-burn) until 20:36", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ClaudeSessions.ResumeQueuedLine + "usage pace allows 1 session now, 6 at most", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ClaudeSessions.ResumeQueuedLine + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.Idle)]
-    [InlineData(ClaudeSessions.ResumeQueuedLine + "machine busy", InboxSection.WaitingForSlot, InboxMark.Idle)]
+    // The busy machine's holds have their own section and chip since task 635f96d2, apart from both the limit and the cap.
+    [InlineData(ClaudeSessions.ResumeQueuedLine + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
+    [InlineData(BusyPause.Line, InboxSection.MachineBusy, InboxMark.MachineBusy)]
+    [InlineData(BusyPause.CarryOnLine, InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(ReserveStop.HeldSince + "Mon 19:20: Start anyway or a comment carries on", InboxSection.Idle, InboxMark.Idle)]
     public void A_wait_for_the_usage_is_under_usage_limit_and_others_are_not(string statusLine, InboxSection section, InboxMark mark) => StaThread.Run(() =>
     {
@@ -338,6 +341,31 @@ public partial class TasksBoardTests
         // Under GEPHA: the one working line elsewhere is out.
         t.Controller.FilterWorkspace(TaskWorkspaceFilter.On(t.Gepha));
         Assert.Equal(["4", "Claude"], CardTexts());
+    });
+
+    // Task 635f96d2 (the owner's pick A): after the working number the Claude card shows how many of its lines wait for the
+    // usage limit and how many the busy machine holds, each with its mark, and the tooltip says both in words. A hold with
+    // no lines draws nothing, so the card reads as before.
+    [Fact]
+    public void The_claude_card_counts_the_limit_and_the_machine_holds_apart() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: task => task.Title == "Review the diff" ? 1 : 0);
+        InboxTasks(t);
+        IReadOnlyList<string> CardTexts() => Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Claude")).OfType<TextBlock>().Select(b => b.Text).ToArray();
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.Equal(["1", "Claude"], CardTexts());
+        Assert.Equal("Claude: 2. 1 working now", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+
+        new[] { "Store icons", "Docs pass" }.ToList().ForEach(title =>
+            t.Tasks.SetStatusLine(t.Tasks.Create(title, t.Gepha, Session(title)).Value.Id, ClaudeSessions.LimitLine + "Thu 06:00"));
+        t.Tasks.SetStatusLine(t.Tasks.Create("Paused build", t.Gepha, Session("p1")).Value.Id, BusyPause.Line);
+
+        Assert.Equal(["1", "2", "1", "Claude"], CardTexts());
+        Assert.Equal("Claude: 5. 1 working now, 2 wait for the usage limit, 1 waits for the machine",
+            ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Claude"));
+        Assert.Equal(["Working now", "Idle", "Machine busy", "Usage limit"], t.Window.Headers);
     });
 
     // A filter that hides lines leaves no "of N" on the Claude card: its number is not a line count. Another card still has it.

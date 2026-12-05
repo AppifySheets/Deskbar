@@ -276,6 +276,65 @@ public class InboxTabsTests
         Assert.Equal(InboxSection.Idle, Inbox(Busy).In(InboxTab.Claude).Single(l => l.Id == heldResume).Section);
     }
 
+    // Task 635f96d2 ("held tasks should be differentiated for why they're being hold - ai limit vs computer resources"): a
+    // task the machine-busy hold keeps back leaves Idle (a landed pause), Waiting for a slot (a start queued with "machine
+    // busy", which the slot test reads too) and its quadrant for "Machine busy", below the cap's slot and above the usage
+    // limit, with the chip mark. The usage limit keeps its own section and mark, and the card counts the two apart.
+    [Fact]
+    public void A_task_the_busy_machine_holds_sits_under_machine_busy_apart_from_the_usage_limit()
+    {
+        var k = EveryKind();
+        var paused = Claudes("Paused for the machine", "s7");
+        Change(b => b.SetStatusLine(paused, BusyPause.Line, clock));
+        var told = Claudes("Told to carry on", "s8");
+        Change(b => b.SetStatusLine(told, BusyPause.CarryOnLine, clock));
+        var capped = Claudes("Resume held by the cap", "s9");
+        Change(b => b.SetStatusLine(capped, UsagePace.ResumeQueuedLine + "10 task sessions are running", clock));
+        var queued = Note("Start held by the machine");
+        Change(b => b.SetStatusLine(queued, UsagePace.StartQueuedLine + "machine busy", clock));
+        static bool Waits(TaskItem task) => task.StatusLine.StartsWith("Waits to ", StringComparison.Ordinal);
+        static bool Machine(TaskItem task) => MachineLoadReport.WaitsForMachine(task.StatusLine, readsQueue: true);
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
+
+        var view = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits, waitsForMachine: Machine);
+
+        // The sections in order; inside Machine busy the List's own order stands, which these tests do not pin.
+        Assert.Equal([InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot,
+                InboxSection.MachineBusy, InboxSection.MachineBusy, InboxSection.MachineBusy, InboxSection.UsageLimit],
+            view.In(InboxTab.Claude).Select(l => l.Section));
+        Assert.Equal([k.Working, k.Idle, capped], view.In(InboxTab.Claude).Take(3).Select(l => l.Id));
+        Assert.Equal(new[] { paused, told, queued }.Order(), view.In(InboxTab.Claude).Where(l => l.Section == InboxSection.MachineBusy).Select(l => l.Id).Order());
+        Assert.Equal(k.Limited, view.In(InboxTab.Claude).Last().Id);
+        Assert.All(view.Lines.Where(l => l.Section == InboxSection.MachineBusy), l => Assert.Equal(InboxMark.MachineBusy, l.Mark));
+        Assert.Equal(("Machine busy", "carries on when the load drops"), InboxTabs.CaptionOf(InboxSection.MachineBusy));
+        Assert.Equal(InboxTab.Claude, InboxTabs.TabOf(InboxSection.MachineBusy));
+        // The card's counts: one working, one on the usage limit, three held by the machine; the cap's wait in neither.
+        Assert.Equal(1, view.Working(InboxTab.Claude));
+        Assert.Equal(1, view.Marked(InboxTab.Claude, InboxMark.UsageLimit));
+        Assert.Equal(3, view.Marked(InboxTab.Claude, InboxMark.MachineBusy));
+        Assert.Equal(0, view.Marked(InboxTab.NeedsYou, InboxMark.MachineBusy));
+        Assert.Equal(3, view.Marked(InboxTab.All, InboxMark.MachineBusy));
+        // Without the test (a caller that does not know the hold) nothing moves: the paused task is idle as before.
+        Assert.Equal(InboxSection.Idle, Inbox(Busy).In(InboxTab.Claude).Single(l => l.Id == paused).Section);
+    }
+
+    // A pause sent mid-turn leaves the session working until its step is over, and a session typed into by hand runs
+    // anyway: while the list shows it working its line spins under Working now, whatever the hold's line says. With no
+    // busy test (the bar before its first list) the line decides. A limit stop outranks the machine, as MarkOf asks it first.
+    [Fact]
+    public void A_held_task_whose_session_works_anyway_keeps_the_working_mark()
+    {
+        var paused = Claudes("Review the diff", "s1");
+        Change(b => b.SetStatusLine(paused, BusyPause.Line, clock));
+        var both = Claudes("Limit and machine", "s2");
+        Change(b => b.SetStatusLine(both, LimitLine, clock));
+        static bool Machine(TaskItem task) => task.StatusLine == BusyPause.Line || task.Title == "Limit and machine";
+
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(paused), Limited, Busy, waitsForMachine: Machine));
+        Assert.Equal(InboxMark.MachineBusy, InboxTabs.MarkOf(Task(paused), Limited, waitsForMachine: Machine));
+        Assert.Equal(InboxMark.UsageLimit, InboxTabs.MarkOf(Task(both), Limited, Busy, waitsForMachine: Machine));
+    }
+
     [Fact]
     public void Without_a_busy_test_every_live_task_is_working_as_in_the_list()
     {
