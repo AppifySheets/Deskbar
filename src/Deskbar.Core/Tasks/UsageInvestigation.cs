@@ -82,7 +82,15 @@ public static class UsageInvestigations
     /// the one-at-a-time rule.
     /// </summary>
     public static InvestigationStep Decide(IReadOnlyList<UsageInvestigation> past, TaskBoard board, UsageTrip trip, int perDay,
-        TimeZoneInfo zone)
+        TimeZoneInfo zone) =>
+        Decide(past, board, trip, perDay, zone, SameSignalGap, AnyGap);
+
+    /// <summary>
+    /// The same cooldown with the two gaps given, so the memory investigator (MemoryInvestigations, spec section 5) shares
+    /// the rule with its own 30 minutes for both: it has two signals of a different kind and one gap is enough.
+    /// </summary>
+    public static InvestigationStep Decide(IReadOnlyList<UsageInvestigation> past, TaskBoard board, UsageTrip trip, int perDay,
+        TimeZoneInfo zone, TimeSpan sameSignalGap, TimeSpan anyGap)
     {
         var tasks = past.Select(p => (Record: p, Task: board.Tasks.TryFirst(t => t.Id == p.TaskId))).ToList();
         var open = tasks.Where(p => p.Task.Map(IsOpen).GetValueOrDefault(false)).OrderByDescending(p => p.Record.At).ToList();
@@ -90,7 +98,7 @@ public static class UsageInvestigations
         if (trip.Signal == UsageTrip.Manual) return new InvestigationStep.Start();
 
         var recent = tasks.Select(p => (p.Record, Closed: ClosedAt(p.Record, p.Task)))
-            .Where(p => trip.At - p.Closed < (p.Record.Signal == trip.Signal ? SameSignalGap : AnyGap))
+            .Where(p => trip.At - p.Closed < (p.Record.Signal == trip.Signal ? sameSignalGap : anyGap))
             .ToList();
         if (recent.Count > 0)
             return new InvestigationStep.Wait(
