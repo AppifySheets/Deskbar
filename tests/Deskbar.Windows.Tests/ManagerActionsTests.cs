@@ -121,7 +121,6 @@ public class ManagerActionsTests
         public string Shim => Path.Combine(StateDir, "deskbar.cmd");
         public string ShimForward => Shim.Replace('\\', '/');
         public string BriefingPath => Path.Combine(Folder, ManagerSession.BriefingFile);
-        public string PicturesDir => Path.Combine(StateDir, TaskImages.Folder);
 
         public List<ProgramLaunch> Launches { get; } = [];
         public List<string> Told { get; } = [];
@@ -398,7 +397,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, asks: false), start.Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), start.Arguments);
         Assert.Contains("fable", start.Arguments);
         Assert.Contains($"Bash({rig.ShimForward} task:*)", start.Arguments);
         Assert.Equal(rig.Folder, start.Folder);
@@ -459,7 +458,7 @@ public class ManagerActionsTests
 
         Assert.Equal(2, rig.Cli.Acts.Count);
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, asks: false), rig.Cli.Acts[1].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         AssertAttachedOnTheWorkspaceInFront(rig, rig.Cli.NextId);
     }
@@ -707,7 +706,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, asks: false), rig.Cli.Acts[1].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         Assert.Single(rig.Launches);
         Assert.Empty(rig.Told);
@@ -737,7 +736,7 @@ public class ManagerActionsTests
         var shim = ManagerActions.ShimCommand(@"C:\Users\John Doe\AppData\Roaming\Deskbar\deskbar.cmd", path => path);
 
         Assert.Equal("\"C:/Users/John Doe/AppData/Roaming/Deskbar/deskbar.cmd\"", shim);
-        Assert.Contains("Bash(\"C:/Users/John Doe/AppData/Roaming/Deskbar/deskbar.cmd\" task:*)", ManagerSession.StartArguments("b.md", shim, "C:/state/task-images"));
+        Assert.Contains("Bash(\"C:/Users/John Doe/AppData/Roaming/Deskbar/deskbar.cmd\" task:*)", ManagerSession.StartArguments("b.md", shim));
     }
 
     // As "Start Claude on this": while Claude sessions are off, the click is refused with the reason and runs nothing.
@@ -872,7 +871,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, rig.PicturesDir, ManagerSession.PageMessage("start with this", Maybe<string>.None), asks: false),
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, ManagerSession.PageMessage("start with this", Maybe<string>.None), asks: false),
             start.Arguments);
         var stored = rig.Harness.Manager.State.Manager!;
         Assert.Equal(rig.Cli.NextId, stored.SessionId);

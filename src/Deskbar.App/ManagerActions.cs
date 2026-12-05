@@ -433,7 +433,7 @@ public sealed class ManagerActions : IDisposable
     // new one started): the user's side of the day's chat stays on the page. Not after the page's Clear (keepMessages
     // false, task 3cd6deba): a cleared manager starts with an empty chat.
     IObservable<Result<ClaudeAgent>> Started(DateOnly day, string? firstMessage = null, bool keepMessages = true) =>
-        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, PicturesDir, firstMessage,
+        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, firstMessage,
                 asks: manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true }), folder))
             // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
             .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
@@ -458,9 +458,6 @@ public sealed class ManagerActions : IDisposable
     // be written starts nothing, since the manager would run without its rules.
     IObservable<Result<ClaudeAgent>> Briefed(Func<string, IObservable<Result<ClaudeAgent>>> next) =>
         WriteBriefing().Match(next, error => Observable.Return(Result.Failure<ClaudeAgent>(error)));
-
-    /// <summary>The folder of every task's pictures, the one place the manager may Read (ManagerSession.PicturesRule).</summary>
-    internal string PicturesDir => Path.Combine(stateDir, TaskImages.Folder);
 
     Result<string> WriteBriefing()
     {

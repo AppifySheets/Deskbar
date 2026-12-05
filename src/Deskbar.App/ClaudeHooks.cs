@@ -295,7 +295,7 @@ static class ClaudeHooks
     /// case, forward slashes, then "/task-images/**". C:\Users\p\AppData\Roaming\Deskbar gives
     /// Read(//c/Users/p/AppData/Roaming/Deskbar/task-images/**), the form measured to work on 2026-11-24.
     /// </summary>
-    // The same rule the manager is started with (task d6317e51), so the two cannot drift apart.
+    // Built by ManagerSession.PicturesRule, the form the manager was started with until task a30c951a gave it Read everywhere.
     internal static string ImagesRule(string stateDir) =>
         Core.Tasks.ManagerSession.PicturesRule(Path.Combine(Path.GetFullPath(stateDir).TrimEnd('\\', '/'), Core.Tasks.TaskImages.Folder));
 
