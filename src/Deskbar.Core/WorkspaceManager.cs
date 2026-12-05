@@ -4901,6 +4901,13 @@ public sealed partial class WorkspaceManager(
         if (State.MachineBusyOff == on) Persist(State with { MachineBusyOff = !on });
     }
 
+    // Closed tasks' worktrees removed by Deskbar itself (AppState.NoWorktreeCleanup, Deskbar task f3a15645): `worktree-cleanup
+    // on|off`. An unchanged value writes nothing.
+    public void SetWorktreeCleanup(bool on)
+    {
+        if (State.NoWorktreeCleanup == on) Persist(State with { NoWorktreeCleanup = !on });
+    }
+
     public Result SetMachineBusyCpu(int percent) =>
         InRange(percent, Tasks.MachineLoad.MinCpu, Tasks.MachineLoad.MaxCpu, "The CPU threshold", "a percent")
             .Tap(() => { if (State.BusySettings.Cpu != percent) Persist(State with { MachineBusyCpu = percent }); });

@@ -2415,7 +2415,9 @@ public partial class App : Application
             .Subscribe(orphans => orphans.Where(commentInbox.RetireOrphan).ToList()
                 .ForEach(orphan => ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone")));
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
-            args => Dispatcher.InvokeAsync(() =>
+            // `cleanup` (task f3a15645) runs git for a long time, so it is answered off the UI thread, right here on the
+            // pipe's own thread (RemoteControl.Cleanup.cs says why); every other verb runs on the UI thread as before.
+            args => RemoteControl.IsAsync(args) ? control.ExecuteAsync(args) : Dispatcher.InvokeAsync(() =>
             {
                 var reply = control.Execute(args);
                 // A hook's JSON (the user's prompt, Claude's last reply) never reaches the trace (ForTrace).

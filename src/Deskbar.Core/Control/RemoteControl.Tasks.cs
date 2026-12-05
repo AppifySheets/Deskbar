@@ -170,7 +170,8 @@ public sealed partial class RemoteControl
             // with every thread. `show` is the other half: one task as `list` prints it, thread text included.
             // It opens with the machine's load and the tasks the machine-busy hold keeps back (task 42c36ad7,
             // MachineLoadReport): the manager may run only `task` verbs, so `machine-busy status` is out of its reach.
-            ["overview"] => Said(MachineLoadLines(service) + "\n"
+            // Then, only when there are some, the worktrees kept for Petre to judge (task f3a15645, WorktreeKeptLines).
+            ["overview"] => Said(MachineLoadLines(service) + "\n" + WorktreeKeptLines()
                 + TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping, service.StateOf)),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
             ["add", .. var more] => TaskAdd(service, more, from),
@@ -1146,4 +1147,20 @@ public sealed record TaskSessionCommands(
     /// in a copy of Deskbar that reads no load. An init property for the same reason as Transcript.
     /// </summary>
     public Func<Maybe<MachineLoadNow>> MachineLoadNow { get; init; } = () => Maybe<MachineLoadNow>.None;
+
+    /// <summary>
+    /// `cleanup` and `cleanup --dry-run` (Deskbar task f3a15645, WorktreeCleanup in the app): runs a worktree sweep now
+    /// (argument: dry run, which only says) and returns the report text. A Task because a sweep runs git for minutes on a
+    /// big repo: RemoteControl.ExecuteAsync awaits it OFF the UI thread (see RemoteControl.Cleanup.cs). An init property for
+    /// the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<bool, Task<Result<string>>> WorktreeCleanupRun { get; init; } =
+        _ => Task.FromResult(Result.Failure<string>("no worktree cleanup in this copy of Deskbar"));
+
+    /// <summary>
+    /// The line `task overview` carries when worktrees are kept for Petre to judge (WorktreeCleanup.KeptLine in the app,
+    /// "N worktrees kept for you to judge (deskbar.cmd cleanup --dry-run lists them)"); none when there are none. An init
+    /// property for the same reason as Transcript.
+    /// </summary>
+    public Func<Maybe<string>> WorktreeKeptLine { get; init; } = () => Maybe<string>.None;
 }
