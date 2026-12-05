@@ -18,8 +18,9 @@ namespace Deskbar.Core.Tasks;
 // THE RULE, the way a merge settles a merge question (AskedPullRequests, task b7f987b4) and wakes the session (task
 // ede8dbe8). A waiting task's question is settled once the running build carries the task's change, when ALL of these hold:
 //   * the task is open, Waiting on you, with a question and no answer buttons (buttons ask for a choice, not an update);
-//   * the question asks for the update: it names a version ("v2.6.77", or a releases/tag/v2.6.77 link) and the highest
-//     version it names is one this build has reached, or it is a deploy hand-over (`task ask --deploy`) that names none.
+//   * the question asks for the update: it names a version ("v2.6.77", or a releases/tag/v2.6.77 link) and the
+//     version it asks for (AskedVersion: the highest it names, leaving out a running build written with its commit)
+//     is one this build has reached, or it is a deploy hand-over (`task ask --deploy`) that names none.
 //     All three asks seen named v2.6.77, and one was asked without --deploy, so the flag alone would have missed it. A
 //     plain instruction that names no version ("Look at the new chip on the bar") is never settled: any restart (a
 //     reboot, a crash, a later update) would otherwise read as the install it asked for (review finding). A version
@@ -64,20 +65,43 @@ public static class RunningQuestions
     static readonly Regex VersionToken = new(@"(?<![\w.])v?(?<v>\d+\.\d+\.\d+)(?!\.?\d)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>The highest version a text names (see VersionToken), or none.</summary>
-    public static Maybe<Version> HighestVersion(string text) =>
-        VersionToken.Matches(text)
+    // A commit written after a version: "+6b7d601" in "2.6.441+6b7d601". Six hex characters at least and then no more
+    // letters or digits, so "2.6.86+dev" or "+fix" is not read as one.
+    static readonly Regex CommitSuffix = new(@"\G\+[0-9a-f]{6,40}(?![0-9a-z])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // THE VERSION ASKED FOR, NOT A RUNNING BUILD THE QUESTION MENTIONS (task f1ebd415, 2026-12-05). A hand-over often names
+    // two versions: the release to install and the build running now. On 11-28 task 71aae045 asked "Install [v2.6.86]
+    // (.../releases/tag/v2.6.86) ... The Deskbar running now is a test build from the recent-workspaces-picker worktree
+    // (2.6.441+6b7d601)". The highest version named was the test build's 2.6.441, which no release had reached a week
+    // later (the user ran 2.6.170), so the question never settled and the task asked for a deploy long done: "it's
+    // deployed, still waiting". A version written as a build, a number plus a commit, is what a session writes to say what
+    // runs; nobody is asked to install a commit. So those are left out and the highest of the rest is the version asked
+    // for. Still the HIGHEST of the rest, on purpose (review finding): preferring a linked release instead would let an
+    // old release linked as context ("broken since [v2.6.50](...), install v2.6.80"), the running version linked ("you
+    // run [v2.6.158](...), install 2.6.160", which NamesTheInstall would then match at once) or another project's release
+    // settle the question early. A question that names only builds keeps the old reading, the highest of them, so a
+    // "try the test build 2.6.441+6b7d601" hand-over waits for that number rather than counting as naming none.
+    /// <summary>The version a question asks the user to install (see the comment above), or none.</summary>
+    public static Maybe<Version> AskedVersion(string text) =>
+        VersionToken.Matches(text).ToArray() is var named
+        && Highest(named.Where(m => !CommitSuffix.IsMatch(text, m.Index + m.Length))) is { HasValue: true } asked
+            ? asked
+            : Highest(named);
+
+    static Maybe<Version> Highest(IEnumerable<Match> matches) =>
+        matches
             .Select(m => Version.TryParse(m.Groups["v"].Value, out var version) ? version : null)
             .OfType<Version>()
             .OrderByDescending(v => v)
             .FirstOrDefault() is { } highest ? Maybe.From(highest) : Maybe<Version>.None;
 
     /// <summary>
-    /// Whether the question asks for an update this build carries out (see the rule): the highest version it names is
-    /// one this build has reached, or, naming none, it is a deploy hand-over that asks nothing else.
+    /// Whether the question asks for an update this build carries out (see the rule): the version it asks for
+    /// (AskedVersion) is one this build has reached, or, naming none, it is a deploy hand-over that asks nothing else.
     /// </summary>
     public static bool AsksForThisUpdate(TaskItem task, RunningBuild build) =>
-        HighestVersion(task.Question.Value) is { HasValue: true } named
+        AskedVersion(task.Question.Value) is { HasValue: true } named
             ? Version.TryParse(build.Version, out var running) && named.Value <= running
             : task.QuestionIsDeploy && !AskedPullRequests.AsksSomethingElse(task.Question.Value);
 
@@ -111,7 +135,7 @@ public static class RunningQuestions
     // when a version is named.
     static bool NamesTheInstall(TaskItem task, RunningBuild build) =>
         task.QuestionIsDeploy
-        && HighestVersion(task.Question.Value) is { HasValue: true } named
+        && AskedVersion(task.Question.Value) is { HasValue: true } named
         && Version.TryParse(build.Version, out var running) && named.Value == running
         && !AskedPullRequests.AsksSomethingElse(task.Question.Value);
 

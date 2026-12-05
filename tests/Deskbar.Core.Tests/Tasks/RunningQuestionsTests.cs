@@ -251,8 +251,33 @@ public sealed class RunningQuestionsTests
     [InlineData("[Deskbar 2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77)", "2.6.77")]
     [InlineData("Reach it at 10.0.0.12 after the update", "")]
     [InlineData("Nothing versioned here", "")]
-    public void The_highest_version_a_question_names_is_read(string text, string expected) =>
-        Assert.Equal(expected, RunningQuestions.HighestVersion(text).Map(v => v.ToString()).GetValueOrDefault(""));
+    // Task f1ebd415: a version written as a build (number plus commit) says what runs, not what to install.
+    [InlineData("Install [v2.6.86](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.86). The Deskbar running now is a test build (2.6.441+6b7d601).", "2.6.86")]
+    [InlineData("Install 2.6.86 from the tray. Running now: 2.6.441+6b7d601.", "2.6.86")]
+    // Naming only builds keeps the old reading, so the hand-over still waits for that number.
+    [InlineData("Try the test build 2.6.441+6b7d601", "2.6.441")]
+    // "+dev" is not a commit.
+    [InlineData("Install 2.6.86+dev, you run 2.6.80", "2.6.86")]
+    // Still the highest of the rest, not a linked release (review finding): an old release linked as context, or the
+    // running version linked, must not decide.
+    [InlineData("Broken since [v2.6.50](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.50). Install v2.6.80 from the tray.", "2.6.80")]
+    [InlineData("You run [v2.6.158](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.158). Install 2.6.160 from the tray.", "2.6.160")]
+    public void The_version_a_question_asks_for_is_read(string text, string expected) =>
+        Assert.Equal(expected, RunningQuestions.AskedVersion(text).Map(v => v.ToString()).GetValueOrDefault(""));
+
+    // Task f1ebd415 (71aae045 on 11-28): the hand-over named the running test build 2.6.441, above every release, and
+    // waited for it for a week after the linked release was installed.
+    [Fact]
+    public void A_hand_over_that_mentions_a_higher_running_test_build_is_settled_by_the_linked_release()
+    {
+        var (s, id, _) = Waiting(
+            "Install [v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77), which has the change. The Deskbar running now is a test build from another worktree (2.6.441+6b7d601). It predates the change and outranks every release.",
+            deploy: true, options: null, Pr697);
+
+        Updated(s, Facts((Pr697, Running)));
+
+        Assert.Equal(TaskStatus.InProgress, Task(s, id).Status);
+    }
 
     [Fact]
     public void A_question_that_asks_something_is_left_alone()
