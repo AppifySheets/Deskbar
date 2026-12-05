@@ -541,7 +541,7 @@ public sealed partial class RemoteControl
     // THE LOOP GUARD MOVES WITH IT. A block's next Stop carries stop_hook_active, which is what lets Parked and SetAside
     // nudge a turn once. A waiter's wake is a NEW turn, whose Stop does not carry it, so without a guard every nudged turn
     // would be nudged again. TaskService.TurnFromNudge says whether the session's current turn began with a nudge
-    // (Prompted records it), and Parked and SetAside stand down for such a turn.
+    // (TurnBegan records it), and Parked and SetAside stand down for such a turn.
     // A nudge put in the inbox is told to the task service (NudgeSent), which counts the session busy until the waiter has
     // woken it, so the poll does not read the second of idleness in between as a quiet session (review of the branch).
     //
@@ -583,10 +583,27 @@ public sealed partial class RemoteControl
     // prompts that reach TaskEvent: a headless run, a throwaway session and the manager are answered before it, while
     // TurnOver marks every Stop. Without this mark such a session, once its first Stop was heard, would read as idle on
     // every later turn. Marked again by Prompted for the others, which only moves the time by the length of the call.
+    //
+    // THE NUDGE MARK IS DECIDED HERE TOO, just before the turn is marked (Deskbar task 72929f75): whether this prompt's turn
+    // began with a Stop nudge the waiter delivered (Nudge), so that turn's Stop is not nudged again. It has to be read
+    // before TurnStarted moves the turn's start, because a notice of Claude Code's own arriving while a turn still runs
+    // (a subagent's hand-back queued mid-turn; SessionBriefing.HarnessNoticeOnly) keeps the running turn's mark
+    // (TaskService.NudgedTurn). A subagent's own prompt hook (agent_id set) belongs to the session's running turn as well
+    // and leaves the mark alone.
     void TurnBegan(ClaudeHookEvent hook)
     {
-        if (hook.Event == "UserPromptSubmit") tasks?.TurnStarted(hook.SessionId);
+        if (hook.Event != "UserPromptSubmit" || tasks is not { } service) return;
+        if (!hook.FromSubagent)
+            service.NudgedTurn(hook.SessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false),
+                hook.Prompt.Map(SessionBriefing.HarnessNoticeOnly).GetValueOrDefault(false));
+        service.TurnStarted(hook.SessionId);
     }
+
+    // Whether a UserPromptSubmit is the user typing to the session: neither Deskbar nor Claude Code delivered it
+    // (SessionBriefing.FromTheUser; a hook with no prompt field counts, as it always has), and no subagent fired it
+    // (Deskbar-reports #34). Prompted, PromptsSettledBy and QuestionsSettledBy all read a prompt this one way.
+    static bool TheUserTyped(ClaudeHookEvent hook) =>
+        !hook.FromSubagent && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true);
 
     // A KEEP-WARM ROUND (task c7626c04; KeepWarm and KeepWarmDesk in Core have the rules, the design's "Mechanics" the
     // reasons). Deskbar sent the session one tiny turn to keep its prompt cache alive while its task waits, and that turn
@@ -853,13 +870,11 @@ public sealed partial class RemoteControl
         // EVERY prompt, whoever put it there, starts a turn: the tasks panel's working part takes it as proof the session
         // is working, past the resume grace (ClaudeActivity, task 10b49554).
         service.TurnStarted(sessionId);
-        // Whether this turn began with a Stop nudge the waiter delivered (Nudge): such a turn is not nudged again.
-        // A subagent's prompt hook belongs to the session's turn already running, so it leaves that turn's mark alone.
-        if (!hook.FromSubagent)
-            service.NudgedTurn(sessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false));
+        // Whether this turn began with a Stop nudge was already recorded by TurnBegan, which every prompt that reaches
+        // here passed first (Heard): it has to read the turn's state before the prompt moves it.
         // A hook a SUBAGENT fired (it carries agent_id) is never the user replying either (Deskbar-reports #34): whatever
-        // reaches a subagent comes from the session that runs it, under that session's id.
-        if (!hook.FromSubagent && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true)) service.Prompted(sessionId);
+        // reaches a subagent comes from the session that runs it, under that session's id (TheUserTyped).
+        if (TheUserTyped(hook)) service.Prompted(sessionId);
         // The user's own words are kept for a hand-over (Deskbar task dc117467, TaskService.SaidIn): if this session goes
         // on to join a task another live session holds, they go to that session instead. Only while the session has no
         // task: words given to a session already on one are about that task, and must not reach another's holder (review

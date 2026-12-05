@@ -284,6 +284,23 @@ public static class SessionBriefing
     /// </summary>
     public static bool FromTheUser(string prompt) => !DeliveredByDeskbar(prompt) && !DeliveredByClaudeCode(prompt);
 
+    // Every opening of a message Deskbar puts in a session, looked for ANYWHERE in a prompt by HarnessNoticeOnly: a waiter
+    // hands its inbox over wrapped in Claude Code's own <task-notification>, so the opening is not at the start there.
+    static readonly IReadOnlyList<string> DeskbarOpenings =
+        [StopNudgeOpening, ManagerCommentOpening, UserCommentOpening, ReevaluateOpening, StalledOpening, DeployOpening,
+         WatchNudgeOpening, DeployCheckOpening, KeepWarmOpening, RegenerateOpening, SessionKeeper.ResumeOpening];
+
+    /// <summary>
+    /// Whether a prompt is a notice of Claude Code's own and nothing of Deskbar's (Deskbar task 72929f75): a subagent's
+    /// hand-back, a background job's notice, another session's message. Such a notice can be queued while a turn runs and
+    /// then belongs to that turn (TaskService.NudgedTurn). A waiter's wake is wrapped in the same notice but carries a
+    /// message of Deskbar's (a comment, a nudge, a resume), and Deskbar only delivers one at a Stop or by a resume, so it
+    /// always begins a turn of its own: false for it. A hand-back that merely quotes one of Deskbar's messages is false too,
+    /// which costs at worst one extra nudge, as before this rule.
+    /// </summary>
+    public static bool HarnessNoticeOnly(string prompt) =>
+        DeliveredByClaudeCode(prompt) && !DeskbarOpenings.Any(opening => prompt.Contains(opening, StringComparison.Ordinal));
+
     /// <summary>The line in <see cref="Commented"/> that sends the answer to the reply, not to a comment as well (why: at Commented).</summary>
     internal const string AnswerInReply =
         "\nAnswer in your reply as usual: the task's page shows your replies among its comments, so do not also post the answer with task comment, or the user reads it twice. Run any task command before the reply, and write the answer once.\n";

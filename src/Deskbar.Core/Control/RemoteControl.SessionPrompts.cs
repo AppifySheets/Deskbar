@@ -192,7 +192,7 @@ public sealed partial class RemoteControl
             "Stop" or "SessionEnd" => true,
             // A subagent's prompt hook (agent_id set) is not the user typing to the session either (Deskbar-reports #34),
             // the same rule RemoteControl.Prompted applies.
-            "UserPromptSubmit" => !hook.FromSubagent && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true),
+            "UserPromptSubmit" => TheUserTyped(hook),
             "Notification" => SessionPrompt.Settles(hook.NotificationType.GetValueOrDefault("")),
             _ => false,
         };

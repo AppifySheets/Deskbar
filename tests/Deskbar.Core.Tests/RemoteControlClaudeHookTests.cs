@@ -837,6 +837,92 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
+    // Deskbar task 72929f75: a subagent's hand-back that Claude Code queues while the nudged turn still runs starts no turn
+    // of its own, so it must not wipe that turn's mark; it used to, and the turn's Stop was nudged a second time.
+    const string HandBack =
+        "Another Claude session sent a message:\n<agent-message from=\"ad1408d297de9c093\">\n[Subagent hand-back] done\n</agent-message>";
+
+    string WokenByNudge => "<task-notification>\n<summary>Deskbar</summary>\n</task-notification>\nStop hook blocking error from command \"Stop\": "
+        + SessionBriefing.ParkedNudge;
+
+    [Fact]
+    public void A_hand_back_queued_mid_turn_keeps_the_nudge_mark()
+    {
+        try
+        {
+            var manager = WithTask();
+            Waited(manager, "s1");
+
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(WokenByNudge));
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(HandBack));
+
+            Assert.Equal("", HookedWithInbox(manager, "Stop"));
+            Assert.Equal("", Inbox());
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // The other side of the same rule: once the nudged turn's Stop has ended it, a hand-back starts a turn of its own, which
+    // did not begin with a nudge and may be nudged.
+    [Fact]
+    public void A_hand_back_after_the_nudged_turn_ended_starts_a_turn_that_may_be_nudged()
+    {
+        try
+        {
+            var manager = WithTask();
+            Waited(manager, "s1");
+
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(WokenByNudge));
+            Assert.Equal("", HookedWithInbox(manager, "Stop"));
+            Assert.Equal("", Inbox());
+
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(HandBack));
+            Assert.Equal("", HookedWithInbox(manager, "Stop"));
+            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // Review of the branch: a turn can look running when it is not (no Stop came: an Esc interrupt, a cut-off). A waiter's
+    // wake carrying a comment is wrapped in Claude Code's notice too, but it is Deskbar's and always begins a turn, so it
+    // still clears the stale mark and its turn may be nudged.
+    [Fact]
+    public void A_comment_wake_clears_the_mark_even_when_no_stop_ended_the_nudged_turn()
+    {
+        try
+        {
+            var manager = WithTask();
+            Waited(manager, "s1");
+            var commentWake = "<task-notification>\n<summary>Deskbar</summary>\n</task-notification>\n"
+                + SessionBriefing.Commented(Titled("Tasks board"), "look at this");
+
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(WokenByNudge));
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(commentWake));
+
+            Assert.Equal("", HookedWithInbox(manager, "Stop"));
+            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // The user's own words mid-turn still decide the mark, as before: only a prompt that is not theirs keeps it.
+    [Fact]
+    public void The_users_words_mid_turn_still_clear_the_nudge_mark()
+    {
+        try
+        {
+            var manager = WithTask();
+            Waited(manager, "s1");
+
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField(WokenByNudge));
+            HookedWithInbox(manager, "UserPromptSubmit", PromptField("and also look at the tray"));
+
+            Assert.Equal("", HookedWithInbox(manager, "Stop"));
+            Assert.Equal(SessionBriefing.ParkedNudge, Inbox().Trim());
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // Ruling 57: the assignee follows the session. `task ask` hands the task to Petre, `task answered` back to Claude, and
     // `task done` to Petre, who closes it.
     [Fact]

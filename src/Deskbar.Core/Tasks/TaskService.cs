@@ -997,14 +997,42 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         ImmutableInterlocked.Update(ref nudgesSent, map => map.SetItem(sessionId, at));
     }
 
-    /// <summary>Records whether the turn that just started in this session began with a Stop nudge.</summary>
-    public void NudgedTurn(string sessionId, bool byNudge) =>
+    /// <summary>
+    /// Records whether the turn a prompt starts in this session began with a Stop nudge. Called BEFORE <see cref="TurnStarted"/>
+    /// marks that prompt (RemoteControl.TurnBegan), since it reads whether a turn was already running.
+    /// </summary>
+    /// <remarks>
+    /// A notice of Claude Code's own (<paramref name="harnessNotice"/>, SessionBriefing.HarnessNoticeOnly: a subagent's
+    /// hand-back, a background job's notice) arriving while the session's turn still runs belongs, for this mark, to the
+    /// turn already going (Deskbar task 72929f75). It leaves that turn's mark alone, or a turn a nudge began would lose its
+    /// mark to the hand-back and be nudged a second time at its Stop. TurnStarted still marks the prompt, so the panel and
+    /// the cap see the session working as before. Everything else decides the mark as before: the user's own words, the
+    /// Stop nudge itself, and Deskbar's other messages (a comment, a resume), which only ever begin a turn. Keeping the
+    /// rule to Claude Code's notices matters because TurnRunning can read true for an idle session (see there): a comment
+    /// that woke such a session must still clear a stale mark, or that turn would lose its nudge.
+    /// </remarks>
+    public void NudgedTurn(string sessionId, bool byNudge, bool harnessNotice = false)
+    {
+        if (!byNudge && harnessNotice && TurnRunning(sessionId)) return;
         ImmutableInterlocked.Update(ref turnsFromNudge, set => byNudge ? set.Add(sessionId) : set.Remove(sessionId));
+    }
+
+    /// <summary>
+    /// Whether the session's turn is still running by its hooks' word: a prompt started one after its last Stop ended one
+    /// (<see cref="TurnEnded"/>). False for a session neither map knows (after a restart), so such a prompt is read as
+    /// starting a turn, as before. A Stop that ended no turn (Deskbar's own block, or a background subagent still running,
+    /// RemoteControl.TurnOver) leaves it true, so a hand-back that arrives after such a Stop still counts as that turn's.
+    /// It also stays true, wrongly, for a turn that never got a Stop at all (an Esc interrupt, a usage-limit cut-off, a
+    /// killed process), until the session's next Stop: only Claude Code's own notices are read through it (NudgedTurn).
+    /// </summary>
+    public bool TurnRunning(string sessionId) =>
+        turnsStarted.TryGetValue(sessionId, out var started)
+        && (!turnsEnded.TryGetValue(sessionId, out var ended) || ended < started);
 
     /// <summary>Whether the session's current turn began with a Stop nudge, so its Stop must not nudge again.</summary>
     public bool TurnFromNudge(string sessionId) => turnsFromNudge.Contains(sessionId);
 
-    /// <summary>A prompt of any kind was submitted in this session (RemoteControl.Prompted): a turn started.</summary>
+    /// <summary>A prompt of any kind was submitted in this session (RemoteControl.TurnBegan, and again in Prompted): a turn started.</summary>
     public void TurnStarted(string sessionId)
     {
         var at = now();

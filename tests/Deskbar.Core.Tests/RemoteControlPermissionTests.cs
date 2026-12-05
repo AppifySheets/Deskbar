@@ -507,6 +507,40 @@ public sealed class RemoteControlPermissionTests : IDisposable
         Assert.Equal(!settles, Directory.Exists(Path.Combine(box, slot)));
     }
 
+    // Deskbar task 72929f75: a prompt that is not the user typing (a subagent's hand-back queued while the permission prompt
+    // waits, a background job's notice, a subagent's own prompt hook under the session's id) does not mean the prompt was
+    // answered, so the card stays. It used to come off on every UserPromptSubmit.
+    [Theory]
+    [InlineData(",\"prompt\":\"<agent-message from=\\\"ad1408d297de9c093\\\">\\n[Subagent hand-back] done\\n</agent-message>\"")]
+    [InlineData(",\"prompt\":\"<task-notification>\\n<task-id>x</task-id>\\n</task-notification>\"")]
+    [InlineData(",\"prompt\":\"look at the tray\",\"agent_id\":\"ad1408d297de9c093\"")]
+    public void A_prompt_the_user_did_not_type_leaves_the_card(string extra)
+    {
+        var manager = Ready();
+        var slot = Slot();
+        Registered(manager, Call(slot, Hook()));
+
+        Control(manager).Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", Job, "--from", Repo,
+            "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"UserPromptSubmit"{{extra}}}"""]);
+
+        Assert.True(desk.Asks(Session));
+        Assert.True(Directory.Exists(Path.Combine(box, slot)));
+    }
+
+    // The user's own words still take it off: they typed to the session, so its prompt is no longer waiting.
+    [Fact]
+    public void The_users_prompt_takes_the_card_off()
+    {
+        var manager = Ready();
+        var slot = Slot();
+        Registered(manager, Call(slot, Hook()));
+
+        Control(manager).Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", Job, "--from", Repo,
+            "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"UserPromptSubmit","prompt":"carry on"}"""]);
+
+        Assert.False(desk.Asks(Session));
+    }
+
     [Fact]
     public void A_registration_never_prints_an_answer()
     {

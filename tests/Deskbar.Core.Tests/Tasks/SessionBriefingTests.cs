@@ -21,6 +21,24 @@ public sealed class SessionBriefingTests
 
     static readonly string[] Dashes = ["\u2014", "\u2013"];
 
+    // Deskbar task 72929f75: only Claude Code's own notices, carrying nothing of Deskbar's, can belong to a running turn.
+    // A waiter's wake is wrapped in the same notice, so a comment or a nudge inside it makes it Deskbar's.
+    [Theory]
+    [InlineData("<agent-message from=\"ad1408d297de9c093\">\n[Subagent hand-back] done\n</agent-message>", true)]
+    [InlineData("<task-notification>\n<task-id>x</task-id>\n</task-notification>", true)]
+    [InlineData("carry on", false)]
+    public void A_harness_notice_is_claude_codes_alone(string prompt, bool notice) =>
+        Assert.Equal(notice, SessionBriefing.HarnessNoticeOnly(prompt));
+
+    [Fact]
+    public void A_waiters_wake_carrying_deskbars_message_is_no_harness_notice()
+    {
+        const string wake = "<task-notification>\n<summary>Deskbar</summary>\n</task-notification>\n";
+
+        Assert.False(SessionBriefing.HarnessNoticeOnly(wake + SessionBriefing.Commented(Task("Fix the bar"), "hi")));
+        Assert.False(SessionBriefing.HarnessNoticeOnly(wake + SessionBriefing.ParkedNudge));
+    }
+
     [Fact]
     public void Commented_by_manager_says_only_the_quoted_words_are_the_users()
     {
