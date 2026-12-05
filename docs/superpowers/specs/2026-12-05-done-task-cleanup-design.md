@@ -60,7 +60,9 @@ to be removed.
 - After a Closed task's session stop succeeds (`ClaudeSessions.Stop`, the "Stopped, since the task is finished"
   path), for that task's repos. A task closed while its session still runs keeps the worktree until that stop.
 - Every 6 hours, and once 10 minutes after Deskbar starts, for every known repo.
-- `deskbar.cmd cleanup` runs one now and prints what it did. `deskbar.cmd cleanup --dry-run` prints what it would do.
+- `deskbar.cmd cleanup` starts one now in the background and answers at once (the control pipe serves one client at a time
+  with a 10 s timeout, so it must not wait for a sweep). `cleanup --dry-run` starts one that only judges. `cleanup report`
+  prints the last finished sweep's report with its time (or "a sweep is running since HH:mm", or "no sweep has finished yet").
 - One sweep at a time, off the UI thread. A trigger that comes in while one runs is folded into a single follow-up
   sweep, not queued.
 - `deskbar.cmd worktree-cleanup on|off` switches it, stored as `AppState.NoWorktreeCleanup` (an opt-out, so it is on
@@ -106,7 +108,10 @@ All of these must hold, and each check that fails becomes the reason it is kept:
    used: any `git status` refreshes it.
 3. No real uncommitted changes. `git status --porcelain` with machine-written paths filtered out: `.claude-flow/`,
    `.claude/proven-config.json`, `.claude/.proven-config-version`, `.serena/`, `.playwright-mcp/`. Untracked files
-   that are not ignored count as real.
+   that are not ignored count as real. Ignored files count too unless they are regenerable: `git status --ignored
+   --porcelain=v1` `!!` entries with a `bin`, `obj`, `node_modules`, `.vs`, `TestResults`, `packages`, `artifacts`, `dist`,
+   `.serena`, `.claude-flow` or `.playwright-mcp` segment, or the two machine-written `.claude` files, are fine; any other
+   (a `.env`) keeps the worktree, because `worktree remove --force` deletes ignored files.
 4. Its work is on the default branch. After one `git fetch --quiet origin` per repo per sweep, `git cherry
    origin/<default> HEAD` shows no `+` line (this covers rebase merges and a branch with no commits of its own), or
    `gh pr list --head <branch> --state merged` finds a pull request whose head commit contains the local HEAD (this
@@ -123,7 +128,8 @@ All of these must hold, and each check that fails becomes the reason it is kept:
 ### Removing
 
 `git worktree remove --force <path>`. `--force` is needed because bin, obj and the machine-written files are
-untracked, and rule 3 has already ruled out real changes. Then `git branch -D <branch>`, which rule 4 makes safe, and
+untracked, and rule 3 has already ruled out real changes. Then `git branch -D <branch>`, which rule 4 makes safe and which is never run on the default branch (or `main` or
+`master`), and
 `git worktree prune`. The size is measured just before removal, off the UI thread. If the removal fails part way (a
 locked file, a long path), the worktree is reported as kept with git's message, and `prune` tidies git's entry if the
 folder is gone.
@@ -137,7 +143,7 @@ folder is gone.
 - A worktree with no owner is removed with a trace line only.
 - Kept worktrees that are not plainly in use, meaning older than 7 days with no open owner, are what "lists them for
   you" means. `task overview` (which the manager reads) gains one line when there are any: "N worktrees kept for you to
-  judge (deskbar.cmd cleanup --dry-run lists them)". `cleanup --dry-run` prints each with its repo, branch, age, size
+  judge (deskbar.cmd cleanup --dry-run, then cleanup report, lists them)". `cleanup report` after a dry run prints each with its repo, branch, age, size
   and reason.
 - Nothing asks a question.
 - Every sweep traces a summary: removed, kept by reason, time taken.

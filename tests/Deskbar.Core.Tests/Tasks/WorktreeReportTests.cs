@@ -61,7 +61,7 @@ public class WorktreeReportTests
             Kept(Facts("c", createdDaysAgo: 1), "work not on main yet"),
             Removed(Facts("d", createdDaysAgo: 10), 5),
         };
-        Assert.Equal("2 worktrees kept for you to judge (deskbar.cmd cleanup --dry-run lists them)", WorktreeReport.KeptLine(outcomes, now).Value);
+        Assert.Equal("2 worktrees kept for you to judge (deskbar.cmd cleanup --dry-run, then cleanup report, lists them)", WorktreeReport.KeptLine(outcomes, now).Value);
         Assert.True(WorktreeReport.KeptLine([Removed(Facts("d"), 5)], now).HasNoValue);
     }
 

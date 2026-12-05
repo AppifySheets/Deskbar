@@ -280,11 +280,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("machine-busy-memory", [var percent]) => MachineBusyNumber("machine-busy-memory", percent, manager.SetMachineBusyMemory),
         ("machine-busy-minutes", []) => Success(DescribeMachineBusy()),
         ("machine-busy-minutes", [var minutes]) => MachineBusyNumber("machine-busy-minutes", minutes, manager.SetMachineBusyMinutes),
-        // Closed tasks' worktrees (task f3a15645, RemoteControl.Cleanup.cs). `cleanup` is asynchronous, so it is answered
-        // by ExecuteAsync before Dispatch is reached; this arm is only what a synchronous caller (Execute) gets.
+        // Closed tasks' worktrees (task f3a15645, RemoteControl.Cleanup.cs). `cleanup` only starts a sweep and `cleanup report`
+        // reads it, so both are quick like every other verb.
         ("worktree-cleanup", [] or ["status"]) => Success(DescribeWorktreeCleanup()),
         ("worktree-cleanup", [var word]) => WorktreeCleanupSetting(word),
-        ("cleanup", _) => ControlReply.Fail("cleanup runs off the UI thread and is answered by RemoteControl.ExecuteAsync"),
+        ("cleanup", _) => Cleanup(rest),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),

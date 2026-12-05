@@ -33,9 +33,14 @@ namespace Deskbar.App;
 // ONE SWEEP AT A TIME. A SemaphoreSlim gate holds a sweep. Automatic requests (timer, triggers) do not queue behind it
 // one by one: they add their repos to a pending set, and one drain loop runs a follow-up sweep over the whole set once the
 // gate is free, so a burst of ten triggers while a sweep runs is ONE follow-up. A timer tick is the "every repo" request.
-// Run(dryRun) waits for the gate like any sweep, then runs its own.
+// Start(dryRun) (the `cleanup` verb) runs its own sweep on the pool, waiting for the gate like any sweep.
 //
-// THREADS. Run is awaited by the pipe thread (RemoteControl.ExecuteAsync) and the drain loop runs on the pool, so nothing
+// THE VERB NEVER WAITS FOR A SWEEP (review finding 1). The control pipe answers one client at a time with a 10 s request
+// timeout, so a `cleanup` that held it for a sweep would block every hook and verb. Start only STARTS the sweep and
+// returns a sentence; Report() says the last finished sweep's text (kept in memory, from manual and automatic sweeps
+// alike), or that one is running, or that none has finished.
+//
+// THREADS. Start returns at once on the caller's (UI) thread, and the sweeps run on the pool, so nothing
 // here touches the UI. TaskService is single-threaded state that belongs to the UI thread, so Refolder and Note go through
 // `ui` (the dispatcher scheduler ClaudeSessions already holds) and are awaited. Reading tasks.Board from the pool is a plain
 // read of an immutable snapshot.
@@ -51,6 +56,9 @@ public sealed class WorktreeCleanup : IDisposable
     // How long to wait for the UI thread to do a Refolder or a Note before giving up on that step (it never takes more than
     // milliseconds; this only stops a dispatcher that has shut down from hanging a sweep forever).
     static readonly TimeSpan UiWait = TimeSpan.FromSeconds(30);
+
+    // How long `git worktree remove --force` may take (review finding 11).
+    static readonly TimeSpan RemoveTimeout = TimeSpan.FromMinutes(10);
 
     readonly TaskService tasks;
     readonly Func<bool> enabled;
@@ -83,6 +91,11 @@ public sealed class WorktreeCleanup : IDisposable
     // The outcomes of each repo's latest real sweep, by repo key: what KeptLine counts (a triggered sweep of one repo
     // must not erase what the others kept).
     ImmutableDictionary<string, IReadOnlyList<WorktreeOutcome>> latest = ImmutableDictionary<string, IReadOnlyList<WorktreeOutcome>>.Empty;
+
+    // What `cleanup report` says (guarded by pendingLock): when the sweep that is running began (None when none runs; a
+    // manual one counts from the moment it was asked for, while it waits for the gate), and the last finished sweep.
+    DateTimeOffset? sweepingSince;
+    (string Text, DateTimeOffset At, bool DryRun)? lastReport;
 
     /// <param name="tasks">The board, and where Refolder and Note go (on <paramref name="ui"/>).</param>
     /// <param name="enabled">Whether automatic sweeps run (AppState.NoWorktreeCleanup is off). Run ignores it.</param>
@@ -131,21 +144,63 @@ public sealed class WorktreeCleanup : IDisposable
     public void Trigger(string repo) => triggers.OnNext(repo);
 
     /// <summary>
-    /// The `cleanup` verb: a sweep over every known repo, now, once any running sweep is done. A dry run only judges.
-    /// The report says what was (or would be) removed and what was kept and why.
+    /// The `cleanup` verb: STARTS a sweep over every known repo in the background and returns at once with a sentence
+    /// saying so. A dry run only judges. A failure (not a sweep) when one is already running, so the verb cannot pile up
+    /// sweeps; `cleanup report` says the result when it is done.
     /// </summary>
-    public async Task<Result<string>> Run(bool dryRun)
+    public Result<string> Start(bool dryRun)
+    {
+        var at = now();
+        lock (pendingLock)
+        {
+            if (sweepingSince is { } since)
+                return Result.Failure<string>($"a sweep is already running since {since.ToLocalTime():HH:mm}; `deskbar.cmd cleanup report` shows the result when it is done");
+            sweepingSince = at;
+        }
+
+        var repos = KnownRepos(tasks.Board, []).Count;
+        _ = Task.Run(() => RunManual(dryRun));
+        return Result.Success($"started a cleanup{(dryRun ? " (dry run)" : "")} of {repos} repos; `deskbar.cmd cleanup report` shows the result when it is done");
+    }
+
+    // The manual sweep's own task: waits for the gate, sweeps, and records the report (or the failure, as the report).
+    async Task RunManual(bool dryRun)
     {
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var outcomes = await Sweep(null, dryRun).ConfigureAwait(false);
-            return Result.Success(WorktreeReport.Cli(outcomes, now(), dryRun));
+            await Sweep(null, dryRun).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // A sweep that throws is a bug in here; it is traced and the report says so, rather than staying "running".
+            trace?.Invoke($"worktree sweep: failed unexpectedly: {e}");
+            Finished($"the sweep failed: {e.Message}", dryRun);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    // Records the end of a sweep: the text `cleanup report` will say, and nothing running any more.
+    void Finished(string text, bool dryRun)
+    {
+        lock (pendingLock)
+        {
+            lastReport = (text, now(), dryRun);
+            sweepingSince = null;
+        }
+    }
+
+    /// <summary>`cleanup report`: the last finished sweep's report with its time and kind, "a sweep is running since HH:mm", or "no sweep has finished yet".</summary>
+    public string Report()
+    {
+        lock (pendingLock)
+            return sweepingSince is { } since ? $"a sweep is running since {since.ToLocalTime():HH:mm}"
+                : lastReport is { } last
+                    ? $"{(last.DryRun ? "Dry run" : "Sweep")} finished {last.At.ToLocalTime():yyyy-MM-dd HH:mm}.\n{last.Text}"
+                    : "no sweep has finished yet";
     }
 
     /// <summary>The overview's "N worktrees kept for you to judge" line from the latest sweeps, None before any or when nothing is.</summary>
@@ -200,12 +255,16 @@ public sealed class WorktreeCleanup : IDisposable
             await gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                // `cleanup report` says "running since" for an automatic sweep too.
+                lock (pendingLock)
+                    sweepingSince ??= now();
                 await Sweep(take.All ? null : take.Repos, dryRun: false).ConfigureAwait(false);
             }
             catch (Exception e)
             {
                 // A sweep that throws is a bug in here, not a reason to stop the schedule. Traced, and the next tick tries again.
                 trace?.Invoke($"worktree sweep: failed unexpectedly: {e}");
+                Finished($"the sweep failed: {e.Message}", dryRun: false);
             }
             finally
             {
@@ -222,7 +281,11 @@ public sealed class WorktreeCleanup : IDisposable
         var clock = Stopwatch.StartNew();
         var board = tasks.Board;
         var found = new ConcurrentBag<string>();
-        var owners = WorktreeOwnership.Owners(board, session => WorkedIn(session, found));
+        // Repo keys with a session whose transcript could not be read (review finding 6): its owners are unknown, so
+        // every worktree of that repo is kept this sweep.
+        var unreadable = new ConcurrentBag<string>();
+        var owners = WorktreeOwnership.Owners(board, session => WorkedIn(session, found, unreadable));
+        var unknownRepos = unreadable.ToHashSet();
         var agents = liveAgents();
 
         var repos = (only ?? KnownRepos(board, found))
@@ -236,7 +299,7 @@ public sealed class WorktreeCleanup : IDisposable
         foreach (var repo in repos)
         {
             if (disposed) break;
-            var ofRepo = await SweepRepo(repo, owners, agents, dryRun).ConfigureAwait(false);
+            var ofRepo = await SweepRepo(repo, owners, agents, unknownRepos.Contains(WorktreeOwnership.Key(repo)), dryRun).ConfigureAwait(false);
             outcomes.AddRange(ofRepo);
             if (!dryRun)
                 lock (pendingLock)
@@ -245,6 +308,8 @@ public sealed class WorktreeCleanup : IDisposable
 
         if (!dryRun) await SayLines(WorktreeReport.ChatLines(outcomes, now())).ConfigureAwait(false);
         trace?.Invoke(WorktreeReport.Summary(outcomes, clock.Elapsed, dryRun));
+        // What `cleanup report` will say, for manual and automatic sweeps alike.
+        Finished(WorktreeReport.Cli(outcomes, now(), dryRun), dryRun);
         return outcomes;
     }
 
@@ -264,20 +329,27 @@ public sealed class WorktreeCleanup : IDisposable
 
     // The worktree roots a session worked in, read from its transcript; cached while the file is unchanged. Roots found are
     // also added to `found` (the repos of worktrees seen in transcripts count as known repos).
-    IReadOnlyList<string> WorkedIn(TaskSession session, ConcurrentBag<string> found)
+    //
+    // A transcript that cannot be READ (an IO or access error) is not "owns nothing" (review finding 6): the session's repo
+    // key goes into `unreadable` and the sweep keeps every worktree of that repo. A transcript that does not exist is not
+    // an error: a session that never wrote one worked nowhere.
+    IReadOnlyList<string> WorkedIn(TaskSession session, ConcurrentBag<string> found, ConcurrentBag<string> unreadable)
     {
-        var roots = transcriptOf(session).Map(RootsOf).GetValueOrDefault(Array.Empty<string>());
+        var (roots, ok) = transcriptOf(session).Map(RootsOf).GetValueOrDefault((Roots: (IReadOnlyList<string>)[], Readable: true));
+        if (!ok && session.Folder.Length > 0)
+            unreadable.Add(WorktreeOwnership.Key(ClaudeStart.RepoOf(session.Folder)));
         roots.ToList().ForEach(found.Add);
         return roots;
     }
 
-    IReadOnlyList<string> RootsOf(string path)
+    (IReadOnlyList<string> Roots, bool Readable) RootsOf(string path)
     {
         try
         {
+            if (!File.Exists(path)) return ([], true);
             var file = new FileInfo(path);
             if (workedInCache.TryGetValue(path, out var known) && known.Length == file.Length && known.Written == file.LastWriteTimeUtc)
-                return known.Roots;
+                return (known.Roots, true);
             // Open for sharing: the session that owns the transcript may be writing it. Only lines that name a worktree can
             // matter (the cwd of a line outside one is never kept), so the rest are not parsed.
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -288,18 +360,18 @@ public sealed class WorktreeCleanup : IDisposable
                     lines.Add(line);
             var roots = WorktreeOwnership.WorkedIn(lines);
             workedInCache[path] = (file.Length, file.LastWriteTimeUtc, roots);
-            return roots;
+            return (roots, true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return [];
+            return ([], false);
         }
     }
 
     // --- one repo --------------------------------------------------------------------------------------------------------
 
     async Task<IReadOnlyList<WorktreeOutcome>> SweepRepo(string repo, IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners,
-        IReadOnlyCollection<ClaudeAgent> agents, bool dryRun)
+        IReadOnlyCollection<ClaudeAgent> agents, bool ownersUnknown, bool dryRun)
     {
         // A repo whose folder is gone, or that git does not know, is skipped (a project that was deleted, a plain folder).
         if (!Directory.Exists(repo)) return [];
@@ -312,7 +384,10 @@ public sealed class WorktreeCleanup : IDisposable
 
         // One fetch per repo per sweep, so "merged" is judged against the real origin. A failure (offline) only means the
         // judgement uses the last fetch, which can only make a merge look later, never earlier.
-        (await git.Run(repo, "fetch", "--quiet", "origin").ConfigureAwait(false))
+        // `-c credential.interactive=never` (review finding 12): a fetch from a background sweep must fail, not pop a
+        // credential prompt in front of Petre. (ClaudeCli cannot add environment variables, so GIT_TERMINAL_PROMPT and
+        // GCM_INTERACTIVE are not set; its stdin is closed at once, which already stops a terminal prompt.)
+        (await git.Run(repo, "-c", "credential.interactive=never", "fetch", "--quiet", "origin").ConfigureAwait(false))
             .TapError(e => trace?.Invoke($"worktree sweep: {repo}: fetch failed, using what is local: {e}"));
         var defaultBranch = await DefaultBranch(repo).ConfigureAwait(false);
 
@@ -333,7 +408,7 @@ public sealed class WorktreeCleanup : IDisposable
         foreach (var worktree in candidates)
         {
             if (disposed) break;
-            outcomes.Add(await Handle(repo, defaultBranch, worktree, owners, agents, dryRun).ConfigureAwait(false));
+            outcomes.Add(await Handle(repo, defaultBranch, worktree, owners, agents, ownersUnknown, dryRun).ConfigureAwait(false));
         }
         return outcomes;
     }
@@ -353,17 +428,33 @@ public sealed class WorktreeCleanup : IDisposable
     // for the dearer facts (git status in a big tree, the gh call, the process scan). The order of Judge's rules is the
     // order of the stages, so stopping early gives the same reason the full set of facts would.
     async Task<WorktreeOutcome> Handle(string repo, string defaultBranch, GitWorktree worktree,
-        IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners, IReadOnlyCollection<ClaudeAgent> agents, bool dryRun)
+        IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners, IReadOnlyCollection<ClaudeAgent> agents, bool ownersUnknown, bool dryRun)
     {
         var path = worktree.Path.Replace('/', '\\');
         var at = now();
-        var owned = owners.GetValueOrDefault(WorktreeOwnership.Key(path), []);
+        // OwnersOf, not a plain key lookup: owner keys stop at the first folder under worktrees\, git may list a nested
+        // name (review finding 7).
+        var owned = WorktreeOwnership.OwnersOf(owners, path);
+
+        // The outcome for a worktree whose facts could not be gathered: minimal facts, and the verdict is a Keep.
+        WorktreeOutcome Unjudged(string reason) =>
+            Kept(new WorktreeFacts(path, repo, worktree.Branch, worktree.Locked, false, owned, false, Maybe<DateTimeOffset>.None,
+                Maybe<DateTimeOffset>.None, [], false, [], at), new WorktreeVerdict.Keep(reason));
+
         try
         {
+            var (reflog, gitDirFound) = ReflogMoved(path);
+            // Fail closed (findings 6 and 8): an unreadable transcript in this repo means an owner may be missing, and a
+            // worktree with no owner whose git folder cannot be found has no reflog to say it is quiet. Reading None as
+            // "quiet" there would remove a worktree somebody may be working in.
+            var doubt = ownersUnknown ? Maybe<string>.From("could not read a session's transcript")
+                : owned.Count == 0 && !gitDirFound ? Maybe<string>.From("could not read its git folder")
+                : Maybe<string>.None;
+
             // Stage 0: what needs no git. RealChanges, OnDefaultBranch and Processes hold their "all clear" values for now.
             var facts = new WorktreeFacts(path, repo, worktree.Branch, worktree.Locked, DeskbarRunsHere(path), owned,
-                LiveSessionThere(path, agents), OtherActivity(path, owned), ReflogMoved(path), [], true, [],
-                Directory.Exists(path) ? Directory.GetCreationTimeUtc(path) : at);
+                LiveSessionThere(path, owned, agents), OtherActivity(path, owned), reflog, [], true, [],
+                Directory.Exists(path) ? Directory.GetCreationTimeUtc(path) : at) { Doubt = doubt };
             if (WorktreeSweep.Judge(facts, at) is WorktreeVerdict.Keep keep0) return Kept(facts, keep0);
 
             // Stage 1: uncommitted work. A failing git status keeps it (it may be a folder that is gone or damaged).
@@ -371,6 +462,13 @@ public sealed class WorktreeCleanup : IDisposable
             if (status.IsFailure) return Kept(facts, new WorktreeVerdict.Keep($"git status failed: {status.Error}"));
             facts = facts with { RealChanges = GitOutput.RealChanges(status.Value) };
             if (WorktreeSweep.Judge(facts, at) is WorktreeVerdict.Keep keep1) return Kept(facts, keep1);
+
+            // Stage 1b: ignored files (finding 10). `git worktree remove --force` deletes them, and a `.env` is the only
+            // copy of itself. Without -uall, so an ignored folder (bin/, node_modules/) is one `!!` line, not every file.
+            var ignored = await git.Run(path, "status", "--ignored", "--porcelain=v1").ConfigureAwait(false);
+            if (ignored.IsFailure) return Kept(facts, new WorktreeVerdict.Keep($"git status failed: {ignored.Error}"));
+            facts = facts with { IgnoredFiles = GitOutput.IgnoredThatMatter(ignored.Value) };
+            if (WorktreeSweep.Judge(facts, at) is WorktreeVerdict.Keep keep1b) return Kept(facts, keep1b);
 
             // Stage 2: is its work on the default branch.
             facts = facts with { OnDefaultBranch = await OnDefaultBranch(repo, defaultBranch, path, worktree.Branch).ConfigureAwait(false) };
@@ -380,15 +478,20 @@ public sealed class WorktreeCleanup : IDisposable
             facts = facts with { Processes = processesIn(path) };
             var verdict = WorktreeSweep.Judge(facts, at);
             return verdict is WorktreeVerdict.Remove remove && !dryRun
-                ? await Remove(facts, remove).ConfigureAwait(false)
+                ? await Remove(facts, remove, defaultBranch).ConfigureAwait(false)
                 : new WorktreeOutcome(facts, verdict, Maybe<string>.None, 0);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Reading the folder failed (a path too long, a denied folder): keep it, say why. Minimal facts: the verdict is a Keep.
-            var facts = new WorktreeFacts(path, repo, worktree.Branch, worktree.Locked, false, owned, false, Maybe<DateTimeOffset>.None,
-                Maybe<DateTimeOffset>.None, [], false, [], at);
-            return Kept(facts, new WorktreeVerdict.Keep($"could not read it: {e.Message}"));
+            // Reading the folder failed (a path too long, a denied folder): keep it, say why.
+            return Unjudged($"could not read it: {e.Message}");
+        }
+        catch (Exception e)
+        {
+            // Anything else unexpected is this worktree's problem only (finding 3): traced, kept as "failed", and the
+            // sweep goes on to the next worktree instead of aborting every repo after it.
+            trace?.Invoke($"worktree sweep: {path}: failed unexpectedly: {e}");
+            return Unjudged($"failed: {e.Message}");
         }
     }
 
@@ -402,9 +505,13 @@ public sealed class WorktreeCleanup : IDisposable
     bool DeskbarRunsHere(string path) => deskbarFolders.Any(f => Under(f, path));
 
     // A row of the latest `claude agents` list WITH a process whose cwd is the worktree or inside it. A row without a
-    // process is a stopped or finished session and does not count.
-    static bool LiveSessionThere(string path, IReadOnlyCollection<ClaudeAgent> agents) =>
-        agents.Any(a => a.HasProcess && a.Folder.Length > 0 && Under(a.Folder, path));
+    // process is a stopped or finished session and does not count. Also live (review finding 5): a row with a process whose
+    // session is one of the OWNERS' sessions. Task sessions start at the repo root, so their cwd is not the worktree
+    // even while they are working in it.
+    static bool LiveSessionThere(string path, IReadOnlyList<WorktreeOwner> owned, IReadOnlyCollection<ClaudeAgent> agents) =>
+        owned.SelectMany(o => o.SessionIds).ToHashSet(StringComparer.OrdinalIgnoreCase) is var theirs
+        && agents.Any(a => a.HasProcess
+            && ((a.Folder.Length > 0 && Under(a.Folder, path)) || theirs.Contains(a.SessionId)));
 
     // The newest write of a transcript in the worktree's project folder that is not one of the owners' own sessions.
     Maybe<DateTimeOffset> OtherActivity(string path, IReadOnlyList<WorktreeOwner> owned)
@@ -422,16 +529,18 @@ public sealed class WorktreeCleanup : IDisposable
     }
 
     // When the worktree's HEAD last moved: the write time of <git dir>\logs\HEAD, where the worktree's `.git` FILE says the
-    // git dir is (`gitdir: <common>\worktrees\<id>`). None when the file is missing or says nothing.
-    static Maybe<DateTimeOffset> ReflogMoved(string path)
+    // git dir is (`gitdir: <common>\worktrees\<id>`). Found says whether the file could be located at all: a missing `.git`
+    // file or reflog is NOT "the branch is quiet" (review finding 8), so the caller keeps a worktree with no owner when it
+    // is false. A relative `gitdir:` (git can write one) is resolved against the worktree folder, not the process's cwd.
+    static (Maybe<DateTimeOffset> Moved, bool Found) ReflogMoved(string path)
     {
         var dotGit = Path.Combine(path, ".git");
-        if (!File.Exists(dotGit)) return Maybe<DateTimeOffset>.None;
+        if (!File.Exists(dotGit)) return (Maybe<DateTimeOffset>.None, false);
         var gitdir = File.ReadLines(dotGit).FirstOrDefault(l => l.StartsWith("gitdir:", StringComparison.Ordinal))?["gitdir:".Length..].Trim();
-        var log = gitdir is { Length: > 0 } ? Path.Combine(gitdir.Replace('/', '\\'), "logs", "HEAD") : "";
+        var log = gitdir is { Length: > 0 } ? Path.GetFullPath(Path.Combine(path, gitdir.Replace('/', '\\'), "logs", "HEAD")) : "";
         return log.Length > 0 && File.Exists(log)
-            ? new DateTimeOffset(File.GetLastWriteTimeUtc(log), TimeSpan.Zero)
-            : Maybe<DateTimeOffset>.None;
+            ? (new DateTimeOffset(File.GetLastWriteTimeUtc(log), TimeSpan.Zero), true)
+            : (Maybe<DateTimeOffset>.None, false);
     }
 
     // Work on the default branch: `git cherry` shows no `+` (rebase merges and an empty branch), or a merged pull request's
@@ -451,7 +560,7 @@ public sealed class WorktreeCleanup : IDisposable
             // but a fresh clone has never seen it), so it is fetched from refs/pull/<n>/head first.
             var have = await git.Run(path, "cat-file", "-e", $"{sha}^{{commit}}").ConfigureAwait(false);
             if (have.IsFailure)
-                (await git.Run(path, "fetch", "--quiet", "origin", $"pull/{number}/head").ConfigureAwait(false)).TapError(_ => { });
+                (await git.Run(path, "-c", "credential.interactive=never", "fetch", "--quiet", "origin", $"pull/{number}/head").ConfigureAwait(false)).TapError(_ => { });
             if ((await git.Run(path, "merge-base", "--is-ancestor", "HEAD", sha).ConfigureAwait(false)).IsSuccess) return true;
         }
         return false;
@@ -462,10 +571,24 @@ public sealed class WorktreeCleanup : IDisposable
     // The real removal: end helpers, measure, move sessions to the repo (UI thread), git worktree remove, branch -D, prune.
     // A failing step becomes the outcome's RemoveError (the worktree counts as kept) and the sweep goes on; prune runs anyway,
     // since it tidies git's entry when the folder is already gone.
-    async Task<WorktreeOutcome> Remove(WorktreeFacts facts, WorktreeVerdict.Remove verdict)
+    async Task<WorktreeOutcome> Remove(WorktreeFacts facts, WorktreeVerdict.Remove verdict, string defaultBranch)
     {
         endProcesses(verdict.EndFirst);
         var bytes = SizeOf(facts.Path);
+
+        // LOOK AGAIN, right before removing (review finding 9). The facts are minutes old by now (the gh call, the process
+        // scan, the size count of a huge tree), and a session that was only idle can have written a file since. Anything
+        // real that appeared keeps the worktree, with Judge's own wording.
+        var again = await git.Run(facts.Path, "status", "--porcelain=v1", "-uall").ConfigureAwait(false);
+        if (again.IsFailure) return Kept(facts, new WorktreeVerdict.Keep($"git status failed: {again.Error}"));
+        var fresh = facts with { RealChanges = GitOutput.RealChanges(again.Value) };
+        if (WorktreeSweep.Judge(fresh, now()) is WorktreeVerdict.Keep appeared) return Kept(fresh, appeared);
+
+        // The default branch (and main, master) is never deleted (finding 4). A worktree checked out on it is removed, and
+        // its line then names only the worktree: Branch goes None in the outcome's facts.
+        var deleteBranch = facts.Branch.Where(b => !GitOutput.IsProtectedBranch(b, defaultBranch));
+        if (facts.Branch.HasValue && deleteBranch.HasNoValue)
+            facts = facts with { Branch = Maybe<string>.None };
         try
         {
             // Before the removal, so a removal that fails half way still leaves a session pointing at the repo, which resumes.
@@ -476,9 +599,12 @@ public sealed class WorktreeCleanup : IDisposable
             return new WorktreeOutcome(facts, verdict, $"the sessions could not be moved to the repo: {e.Message}", bytes);
         }
 
-        var error = (await git.Run(facts.Repo, "worktree", "remove", "--force", facts.Path).ConfigureAwait(false)).Match(_ => Maybe<string>.None, e => Maybe<string>.From(e));
-        if (error.HasNoValue && facts.Branch.HasValue)
-            error = (await git.Run(facts.Repo, "branch", "-D", facts.Branch.Value).ConfigureAwait(false)).Match(_ => Maybe<string>.None, e => Maybe<string>.From(e));
+        // Ten minutes, not GitCli's minute (finding 11): deleting a folder of gigabytes of build output is honestly slow.
+        var error = (await git.Run(facts.Repo, RemoveTimeout, "worktree", "remove", "--force", facts.Path).ConfigureAwait(false)).Match(_ => Maybe<string>.None, e => Maybe<string>.From(e));
+        if (error.HasNoValue && deleteBranch.HasValue)
+            error = (await git.Run(facts.Repo, "branch", "-D", deleteBranch.Value).ConfigureAwait(false)).Match(_ => Maybe<string>.None, e => Maybe<string>.From(e));
+        // Prune runs after a failed remove too (finding 11): a remove that timed out or half deleted the folder leaves git's
+        // entry behind, and prune tidies the one whose folder is gone.
         (await git.Run(facts.Repo, "worktree", "prune").ConfigureAwait(false)).TapError(e => trace?.Invoke($"worktree sweep: prune in {facts.Repo} failed: {e}"));
         return new WorktreeOutcome(facts, verdict, error, bytes);
     }

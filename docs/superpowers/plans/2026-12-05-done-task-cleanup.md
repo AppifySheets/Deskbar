@@ -29,7 +29,7 @@ UI thread. Two control verbs and an overview line expose it.
 - Helper processes ended before removal: `testhost.exe`, `VBCSCompiler.exe`, `node.exe`, and `dotnet.exe` whose
   command line names MSBuild, vstest or testhost. Any other process from the folder keeps the worktree.
 - Chat line text: ``Removed its worktree `<name>` and branch `<branch>` (<size>).``
-- Overview line text: `N worktrees kept for you to judge (deskbar.cmd cleanup --dry-run lists them)`.
+- Overview line text: `N worktrees kept for you to judge (deskbar.cmd cleanup --dry-run, then cleanup report, lists them)`.
 - `AppState.NoWorktreeCleanup` (opt-out, default on). No Manage box.
 - C# style from the user's global rules: expression bodies, `var`, immutable records, readonly collections, lambdas over
   loops, `Result`/`Maybe` for expected failures. Ample comments that say why. No em dashes in comments or text.

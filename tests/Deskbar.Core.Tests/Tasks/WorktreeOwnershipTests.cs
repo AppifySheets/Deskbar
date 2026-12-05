@@ -21,6 +21,35 @@ public class WorktreeOwnershipTests
 
     static string[] Keys(IEnumerable<string> roots) => roots.Select(WorktreeOwnership.Key).ToArray();
 
+    static IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> OwnedBy(string root) =>
+        new Dictionary<string, IReadOnlyList<WorktreeOwner>>
+        {
+            [WorktreeOwnership.Key(root)] = [new WorktreeOwner(id1, "T", TaskStatus.Closed, Maybe<DateTimeOffset>.None, ["s1"])],
+        };
+
+    // Finding 7: owner keys stop at worktrees\a, git may list worktrees\a\b, and either way round the owner is found.
+    [Theory]
+    [InlineData(@"E:\repos\T\.claude\worktrees\a", @"E:\repos\T\.claude\worktrees\a", 1)]
+    [InlineData(@"E:\repos\T\.claude\worktrees\a", @"E:\repos\T\.claude\worktrees\a\b", 1)]
+    [InlineData(@"E:\repos\T\.claude\worktrees\a\b", @"E:\repos\T\.claude\worktrees\a", 1)]
+    [InlineData(@"E:\repos\T\.claude\worktrees\a", @"E:\repos\T\.claude\worktrees\ab", 0)]
+    [InlineData(@"E:\repos\T\.claude\worktrees\a", @"E:\repos\T\.claude\worktrees\b", 0)]
+    public void Owner_lookup_follows_nested_names(string ownerRoot, string gitPath, int expected) =>
+        Assert.Equal(expected, WorktreeOwnership.OwnersOf(OwnedBy(ownerRoot), gitPath).Count);
+
+    // Finding 2: the folder must end at a boundary in the command line.
+    [Theory]
+    [InlineData(@"node.exe E:\repos\T\.claude\worktrees\foo\x.js", true)]
+    [InlineData(@"node.exe E:/repos/T/.claude/worktrees/FOO/x.js", true)]
+    [InlineData(@"node.exe E:\repos\T\.claude\worktrees\foo", true)]
+    [InlineData(@"node.exe ""E:\repos\T\.claude\worktrees\foo""", true)]
+    [InlineData(@"node.exe --dir=E:\repos\T\.claude\worktrees\foo ok", true)]
+    [InlineData(@"node.exe E:\repos\T\.claude\worktrees\foo-bar\x.js", false)]
+    [InlineData(@"node.exe E:\repos\T\.claude\worktrees\foobar", false)]
+    [InlineData(@"node.exe E:\repos\T\.claude\worktrees\foo-bar\x.js E:\repos\T\.claude\worktrees\foo\y", true)]
+    public void Command_line_names_a_folder_only_at_a_boundary(string line, bool expected) =>
+        Assert.Equal(expected, WorktreeOwnership.NamesFolder(line, @"E:\repos\T\.claude\worktrees\foo"));
+
     [Fact]
     public void Last_worktree_cwd_owns() =>
         Assert.Equal(Keys([A, B]).Order(), Keys(WorktreeOwnership.WorkedIn(Lines(A, 12).Concat(Lines(B, 2)))).Order());

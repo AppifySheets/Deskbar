@@ -115,6 +115,6 @@ public static class WorktreeReport
     /// </summary>
     public static Maybe<string> KeptLine(IEnumerable<WorktreeOutcome> outcomes, DateTimeOffset now) =>
         outcomes.Count(o => WorktreeSweep.KeptForYou(o.Facts, o.Effective, now)) is var n and > 0
-            ? $"{n} worktree{(n == 1 ? "" : "s")} kept for you to judge (deskbar.cmd cleanup --dry-run lists them)"
+            ? $"{n} worktree{(n == 1 ? "" : "s")} kept for you to judge (deskbar.cmd cleanup --dry-run, then cleanup report, lists them)"
             : Maybe<string>.None;
 }

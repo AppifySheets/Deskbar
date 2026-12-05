@@ -58,16 +58,20 @@ public class WorktreeCleanupGitTests(ITestOutputHelper output)
             await G(git, root, "init", "--bare", "-b", "main", origin);
             await G(git, root, "clone", origin, repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "README.md"), "first\n");
+            // .env is an ignored file that may matter (finding 10), bin/ is regenerable build output.
+            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), ".env\nbin/\n");
             await G(git, repo, "add", ".");
             await G(git, repo, "commit", "-m", "first");
             await G(git, repo, "branch", "-M", "main");
             await G(git, repo, "push", "-u", "origin", "main");
 
-            var folders = new[] { "a", "b", "c" }.ToDictionary(n => n, n => Path.Combine(repo, ".claude", "worktrees", n));
+            var folders = new[] { "a", "b", "c", "d", "e" }.ToDictionary(n => n, n => Path.Combine(repo, ".claude", "worktrees", n));
             // One after the other: git locks the repo while it adds a worktree.
             await G(git, repo, "worktree", "add", "-b", "a", folders["a"]);
             await G(git, repo, "worktree", "add", "-b", "b", folders["b"]);
             await G(git, repo, "worktree", "add", "-b", "c", folders["c"]);
+            await G(git, repo, "worktree", "add", "-b", "d", folders["d"]);
+            await G(git, repo, "worktree", "add", "-b", "e", folders["e"]);
 
             // (a) merged: a commit of its own that is also on origin/main.
             await File.WriteAllTextAsync(Path.Combine(folders["a"], "a.txt"), "a\n");
@@ -82,11 +86,18 @@ public class WorktreeCleanupGitTests(ITestOutputHelper output)
             Directory.CreateDirectory(Path.Combine(folders["c"], "src"));
             await File.WriteAllTextAsync(Path.Combine(folders["c"], "src", "New.cs"), "class New {}\n");
 
-            // One Closed task owning all three through the folders its sessions recorded.
+            // (d) merged and clean, but with an ignored .env nobody committed. (e) the same with only ignored build output.
+            await File.WriteAllTextAsync(Path.Combine(folders["d"], ".env"), "SECRET=1\n");
+            Directory.CreateDirectory(Path.Combine(folders["e"], "bin"));
+            await File.WriteAllTextAsync(Path.Combine(folders["e"], "bin", "x.dll"), "x");
+
+            // One Closed task owning all five through the folders its sessions recorded.
             var tasks = new TaskService(new MemoryStore(), () => DateTimeOffset.UtcNow);
             var task = tasks.Create("Finished work", Maybe<Guid>.None, new TaskSession("s-a", folders["a"], DateTimeOffset.UtcNow, Maybe<DateTimeOffset>.None)).Value;
             tasks.Join(task.Id, new TaskSession("s-b", folders["b"], DateTimeOffset.UtcNow, Maybe<DateTimeOffset>.None));
             tasks.Join(task.Id, new TaskSession("s-c", folders["c"], DateTimeOffset.UtcNow, Maybe<DateTimeOffset>.None));
+            tasks.Join(task.Id, new TaskSession("s-d", folders["d"], DateTimeOffset.UtcNow, Maybe<DateTimeOffset>.None));
+            tasks.Join(task.Id, new TaskSession("s-e", folders["e"], DateTimeOffset.UtcNow, Maybe<DateTimeOffset>.None));
             var closed = tasks.Close(task.Id, stoppingClaude: true, anyway: true);
             output.WriteLine($"close: {(closed.IsSuccess ? "ok" : closed.Error)}");
             Assert.True(closed.IsSuccess);
@@ -96,12 +107,18 @@ public class WorktreeCleanupGitTests(ITestOutputHelper output)
                 ImmediateScheduler.Instance, Path.Combine(root, "claude-home"), line => { traces.Add(line); output.WriteLine(line); },
                 background: new NeverScheduler(), processesIn: _ => [], endProcesses: _ => 0, deskbarFolders: []);
 
-            var dry = await cleanup.Run(dryRun: true);
-            output.WriteLine(dry.Value);
+            // `cleanup` starts the sweep and returns at once; the report is read once it has finished (finding 1).
+            var started = cleanup.Start(dryRun: true);
+            Assert.True(started.IsSuccess);
+            Assert.Contains("started a cleanup (dry run)", started.Value);
+            var dry = await Finished(cleanup);
+            output.WriteLine(dry);
+            Assert.StartsWith("Dry run finished", dry);
             Assert.True(Directory.Exists(folders["a"]), "a dry run removes nothing");
 
-            var real = await cleanup.Run(dryRun: false);
-            output.WriteLine(real.Value);
+            Assert.True(cleanup.Start(dryRun: false).IsSuccess);
+            var real = await Finished(cleanup);
+            output.WriteLine(real);
 
             // (a) is gone, with its branch.
             Assert.False(Directory.Exists(folders["a"]));
@@ -109,20 +126,33 @@ public class WorktreeCleanupGitTests(ITestOutputHelper output)
             // (b) and (c) stay, each with its reason.
             Assert.True(Directory.Exists(folders["b"]));
             Assert.True(Directory.Exists(folders["c"]));
-            Assert.Contains("not on main", real.Value);
-            Assert.Contains("New.cs", real.Value);
+            Assert.Contains("not on main", real);
+            Assert.Contains("New.cs", real);
+            // (d) stays for its ignored .env, (e) goes: only its ignored bin/ folder was there.
+            Assert.True(Directory.Exists(folders["d"]));
+            Assert.False(Directory.Exists(folders["e"]));
+            Assert.Contains("ignored files that may matter, such as .env", real);
 
             // The closed task got one line, for the removed one only, and its session moved to the repo.
             var after = tasks.Board.Tasks.Single();
             Assert.Contains(after.Comments, c => c.Markdown.StartsWith("Removed its worktree `a` and branch `a` ("));
-            Assert.DoesNotContain(after.Comments, c => c.Markdown.Contains("`b`") || c.Markdown.Contains("`c`"));
+            Assert.DoesNotContain(after.Comments, c => c.Markdown.Contains("`b`") || c.Markdown.Contains("`c`") || c.Markdown.Contains("`d`"));
             Assert.Equal(Path.GetFullPath(repo), Path.GetFullPath(after.Sessions.Single(s => s.Id == "s-a").Folder));
-            Assert.Contains(traces, t => t.StartsWith("worktree sweep: removed 1"));
+            Assert.Contains(traces, t => t.StartsWith("worktree sweep: removed 2"));
         }
         finally
         {
             Delete(root);
         }
+    }
+
+    // Waits for the sweep `Start` began (Report says "a sweep is running" until it is done) and returns its report.
+    static async Task<string> Finished(WorktreeCleanup cleanup)
+    {
+        var deadline = DateTime.UtcNow.AddMinutes(2);
+        while (cleanup.Report().StartsWith("a sweep is running") && DateTime.UtcNow < deadline)
+            await Task.Delay(50);
+        return cleanup.Report();
     }
 
     // A scheduler that never runs anything, so the sweep's 10-minute timer cannot fire during a test.

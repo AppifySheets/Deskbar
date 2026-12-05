@@ -1032,8 +1032,9 @@ leftovers, including worktrees no task owns. It removes one only when all of the
 is closed (a Done task keeps its worktree until you close it), no session is at it, nothing in it is uncommitted, and
 its work is on the main branch. A program of yours running from it, such as a test build, also keeps it. The task gets
 one line, "Removed its worktree x and branch x (3.1 GB)", when it was closed in the last week. Whatever Deskbar keeps
-but cannot judge shows as one line in the manager's overview. `deskbar.cmd cleanup` sweeps now,
-`deskbar.cmd cleanup --dry-run` lists what it would remove and what it keeps and why, and
+but cannot judge shows as one line in the manager's overview. `deskbar.cmd cleanup` starts a sweep now,
+`deskbar.cmd cleanup --dry-run` starts one that only judges, `deskbar.cmd cleanup report` lists what the last one removed or
+would remove and what it keeps and why, and
 `deskbar.cmd worktree-cleanup off` turns the sweeps off.
 When a Claude task looks stale, say it still asks you to merge a pull request you merged an hour ago, press
 Reevaluate. The task's session wakes up (an idle or ended one too, the way a comment reaches it), checks where the
