@@ -1,0 +1,141 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using Xunit;
+
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The memory snapshot's pure rules (spec 2026-12-05-memory-investigator-design.md, section 2), on a process list modelled on
+// the machine of 2026-12-05: Claude's daemon pty host, the session under it, Serena and its python chain, a 6.8 GB python.
+public sealed class MemorySnapshotTests
+{
+    const long Gib = 1024L * 1024 * 1024;
+    const string SessionId = "4ca42453-42c0-44e9-bf8a-1b7db4736e1f";
+    static readonly DateTimeOffset Now = new(2026, 12, 5, 15, 0, 0, TimeSpan.Zero);
+
+    static ProcessSample P(int pid, string name, int parent, long bytes, DateTimeOffset? started = null) => new(pid, name, parent, bytes, started, false);
+
+    static readonly IReadOnlyList<ProcessSample> Processes =
+    [
+        P(1, "explorer", 0, 1 * Gib),
+        P(10, "claude", 1, 1 * Gib),              // the daemon's pty host
+        P(11, "claude", 10, 2 * Gib),             // the session under it
+        P(12, "serena", 11, 1 * Gib),
+        P(13, "python", 12, 1 * Gib),
+        P(14, "python", 13, (long)(6.8 * Gib), Now - TimeSpan.FromMinutes(192)),
+        P(15, "cmd", 14, 1 * Gib),
+        P(16, "dotnet", 15, 1 * Gib),
+        P(20, "Code", 1, 3 * Gib),
+    ];
+
+    static readonly IReadOnlyDictionary<int, ProcessSample> ByPid = Processes.ToDictionary(p => p.ProcessId);
+
+    static Maybe<string> CommandLine(int pid) => pid switch
+    {
+        10 => @"claude.exe --bg-pty-host \\.\pipe\cc-daemon-37b43e613ddb8ec4-pty-4ca42453 200 50 -- claude.exe --resume x",
+        11 => @"claude --resume C:\Users\p\.claude\projects\E--repos-x\" + SessionId + ".jsonl --model opus",
+        14 => @"python.exe -m something",
+        _ => Maybe<string>.None,
+    };
+
+    static TaskBoard BoardWithSession() => new(
+    [
+        new TaskItem(Guid.Parse("11111111-2222-3333-4444-555555555555"), "Fix the bar", Maybe<Guid>.None, TaskStatus.InProgress, "", Maybe<string>.None,
+            Now, Now, Now, [new TaskSession(SessionId, @"E:\repos\x", Now, Maybe<DateTimeOffset>.None)], []),
+    ]);
+
+    static MemorySnapshot Build(IReadOnlyList<ProcessSample>? processes = null, Func<int, Maybe<string>>? commandLine = null, TaskBoard? board = null,
+        Func<int, Result>? stoppable = null) =>
+        MemorySnapshots.Build(processes ?? Processes, commandLine ?? CommandLine, board ?? BoardWithSession(), 96, 63.8, 95, Now, stoppable ?? (_ => Result.Success()));
+
+    [Fact]
+    public void Owner_walks_through_shells_and_interpreters()
+    {
+        var owner = ProcessOwners.Of(16, ByPid, CommandLine, BoardWithSession());
+        Assert.True(owner.HasValue);
+        Assert.Equal(SessionId, owner.Value.SessionId);
+        Assert.Equal(11, owner.Value.ClaudeProcessId);
+        Assert.Equal("Fix the bar", owner.Value.Task.Value.Title);
+    }
+
+    [Fact]
+    public void SessionIdIn_reads_pty_host_session_id_and_resume()
+    {
+        Assert.Equal("4ca42453", ProcessOwners.SessionIdIn(CommandLine(10).Value).Value);
+        Assert.Equal(SessionId, ProcessOwners.SessionIdIn(CommandLine(11).Value).Value);
+        Assert.Equal(SessionId, ProcessOwners.SessionIdIn($"claude.exe --session-id {SessionId} --model opus").Value);
+        Assert.Equal(SessionId, ProcessOwners.SessionIdIn($"claude.exe --resume {SessionId}").Value);
+        Assert.True(ProcessOwners.SessionIdIn("claude.exe --model opus \"say --resume abc\"").HasNoValue);
+    }
+
+    [Fact]
+    public void The_pty_host_id_finds_the_task_by_prefix()
+    {
+        var owner = ProcessOwners.Of(10, ByPid, CommandLine, BoardWithSession());
+        Assert.Equal("4ca42453", owner.Value.SessionId);
+        Assert.True(owner.Value.Task.HasValue);
+    }
+
+    [Fact]
+    public void Groups_sum_by_name_largest_first()
+    {
+        var groups = Build().Groups;
+        Assert.Equal("python.exe", groups[0].Name);
+        Assert.Equal(2, groups[0].Count);
+        Assert.Equal((long)(6.8 * Gib) + 1 * Gib, groups[0].Bytes);
+        Assert.True(groups.Zip(groups.Skip(1)).All(p => p.First.Bytes >= p.Second.Bytes));
+    }
+
+    [Fact]
+    public void Top_rows_cut_command_lines_at_160()
+    {
+        var snapshot = Build(commandLine: pid => pid == 14 ? new string('x', 400) : Maybe<string>.None);
+        Assert.Equal(160, snapshot.Top.First(r => r.Process.ProcessId == 14).CommandLine.Length);
+        Assert.Equal(14, snapshot.Top[0].Process.ProcessId);
+    }
+
+    [Fact]
+    public void Sessions_sum_everything_under_each_owner()
+    {
+        var sessions = Build().Sessions;
+        var session = Assert.Single(sessions);
+        Assert.Equal(SessionId, session.Owner.SessionId);
+        // pty host 1 + session 2 + serena 1 + python 1 + python 6.8 + cmd 1 + dotnet 1 = 13.8
+        Assert.Equal((long)(6.8 * Gib) + 7 * Gib, session.Bytes);
+    }
+
+    [Fact]
+    public void Process_with_no_claude_ancestor_has_no_owner()
+    {
+        Assert.True(ProcessOwners.Of(20, ByPid, CommandLine, BoardWithSession()).HasNoValue);
+        Assert.True(Build().Top.First(r => r.Process.ProcessId == 20).Owner.HasNoValue);
+    }
+
+    [Fact]
+    public void Tree_is_the_process_and_all_descendants()
+    {
+        var tree = ProcessOwners.Tree(12, ByPid);
+        Assert.Equal([12, 13, 14, 15, 16], tree);
+    }
+
+    [Fact]
+    public void Markdown_names_the_owner_task_and_stoppable_flag()
+    {
+        var markdown = Build(stoppable: pid => pid == 20 ? Result.Failure("a window of yours") : Result.Success()).Markdown(TimeZoneInfo.Utc);
+        Assert.Contains("96% in use of 63.8 GB", markdown);
+        Assert.Contains("task 11111111 \"Fix the bar\"", markdown);
+        Assert.Contains("no Claude session", markdown);
+        Assert.Contains("not stoppable: a window of yours", markdown);
+        Assert.Contains("stoppable", markdown);
+        Assert.Contains("3h 12m", markdown);
+        Assert.Contains("| python.exe | 2 | 7.8 GB |", markdown);
+    }
+
+    [Fact]
+    public void Short_names_memory_and_the_top_groups()
+    {
+        var text = Build().Short();
+        Assert.StartsWith("memory 96%, python.exe x2 7.8 GB", text);
+    }
+}

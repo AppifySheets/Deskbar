@@ -1,0 +1,209 @@
+using System.Globalization;
+using System.Text;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Rehydration;
+
+namespace Deskbar.Core.Tasks;
+
+// THE MEMORY SNAPSHOT (spec 2026-12-05-memory-investigator-design.md, section 2): what the memory investigator is told
+// before its session starts, built by code from a process list so the session's first `task show` already has the facts.
+//
+// Pure, like UsageInvestigation next door: the process list, the command lines, the board and the stop guard all arrive as
+// values or delegates, so every rule here is testable without a process on the machine. Reading the processes (private
+// bytes, parents, WMI command lines) lives in the App layer and runs off the UI thread, once per trip.
+//
+// WHY THE OWNER WALK IS NOT LaunchedBy.BackgroundSession. That walk stops at shells (NotLaunchers), and what holds the
+// memory is rarely a direct child of claude. Measured 2026-12-05, the 6.8 GB holder sat here:
+//
+//   claude (daemon pty host) <- claude --resume <path>.jsonl <- serena.exe <- python.exe <- python.exe <- cmd.exe <- dotnet.exe
+//
+// so an MCP server's whole tree runs under interpreters and shells, and the owner walk has to go through all of them. It
+// reads the command line only of processes named claude, which keeps it to a handful of WMI reads per snapshot.
+
+/// <summary>One process as the snapshot sees it. Name is as System.Diagnostics.Process gives it, usually without ".exe".</summary>
+public sealed record ProcessSample(int ProcessId, string Name, int ParentProcessId, long PrivateBytes, DateTimeOffset? Started, bool OwnsVisibleWindow);
+
+/// <summary>The Claude session a process runs under: the claude process that named it, the session id and its Deskbar task, if Deskbar knows it.</summary>
+public sealed record ClaudeOwner(int ClaudeProcessId, string SessionId, Maybe<TaskItem> Task);
+
+public static class ProcessOwners
+{
+    // Long enough for the measured chain (seven hops from dotnet.exe to the claude that names the session) with room for
+    // deeper MCP wrappers; short enough that a miss is bounded.
+    const int MaxHops = 16;
+
+    // A claude command line to the session it runs, or None. Tried in order, the first that answers wins:
+    //   1. the pty host's id, `--bg-pty-host \\.\pipe\cc-daemon-...-pty-4ca42453` (8 characters, LaunchedBy.PtyHostSession);
+    //   2. `--session-id <id>` (a new session, the full id);
+    //   3. `--resume <path>.jsonl` (the file name is the id) or a bare `--resume <id>`.
+    // The line is split into arguments first (ClaudeSessionProcess.Arguments), so a prompt that quotes someone's
+    // `--resume <id>` is one argument and is never read as the flag.
+    public static Maybe<string> SessionIdIn(string claudeCommandLine) =>
+        LaunchedBy.PtyHostSession(claudeCommandLine).Or(() => FlagValue(claudeCommandLine));
+
+    static Maybe<string> FlagValue(string commandLine)
+    {
+        var args = ClaudeSessionProcess.Arguments(commandLine);
+        Maybe<string> After(string flag) => args.Zip(args.Skip(1))
+            .TryFirst(pair => pair.First == flag && pair.Second.Trim().Length > 0)
+            .Map(pair => pair.Second.Trim());
+
+        return After("--session-id").Or(() => After("--resume").Map(IdOfResumeValue));
+    }
+
+    // `C:\...\4ca42453-....jsonl` -> the file name without its extension; a bare id stays as it is. Lower case, as session
+    // ids are written everywhere else.
+    static string IdOfResumeValue(string value) =>
+        value.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetFileNameWithoutExtension(value.Replace('/', '\\').Split('\\')[^1]).ToLowerInvariant()
+            : value.ToLowerInvariant();
+
+    static bool IsClaude(ProcessSample process) =>
+        process.Name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase).Equals("claude", StringComparison.OrdinalIgnoreCase);
+
+    // The Claude session the process runs under: the process itself (when it is a claude), then its parents up to 16 hops,
+    // through any process, the first claude whose command line names a session. A chain that loops or leaves the list ends
+    // the walk with None.
+    public static Maybe<ClaudeOwner> Of(int processId, IReadOnlyDictionary<int, ProcessSample> byPid, Func<int, Maybe<string>> commandLineOf, TaskBoard board)
+    {
+        var seen = new HashSet<int>();
+        var at = processId;
+        for (var hop = 0; hop <= MaxHops; hop++)
+        {
+            if (!seen.Add(at) || !byPid.TryGetValue(at, out var process)) return Maybe<ClaudeOwner>.None;
+
+            var session = IsClaude(process) ? commandLineOf(at).Bind(SessionIdIn) : Maybe<string>.None;
+            if (session.HasValue) return new ClaudeOwner(at, session.Value, TaskOf(session.Value, board));
+
+            at = process.ParentProcessId;
+        }
+        return Maybe<ClaudeOwner>.None;
+    }
+
+    // The board's task with a session whose id equals the found id or starts with it (the pty host gives only 8 characters).
+    static Maybe<TaskItem> TaskOf(string sessionId, TaskBoard board) =>
+        board.Tasks.TryFirst(t => t.Sessions.Any(s => s.Id.Equals(sessionId, StringComparison.OrdinalIgnoreCase)
+            || s.Id.StartsWith(sessionId, StringComparison.OrdinalIgnoreCase)));
+
+    // The process and every descendant, parents before children. Built from the parent links, with a seen set so a loop
+    // in the (pid-reuse-prone) list cannot run forever.
+    public static IReadOnlyList<int> Tree(int processId, IReadOnlyDictionary<int, ProcessSample> byPid)
+    {
+        var children = byPid.Values.ToLookup(p => p.ParentProcessId, p => p.ProcessId);
+        var seen = new HashSet<int> { processId };
+        var order = new List<int> { processId };
+        for (var i = 0; i < order.Count; i++)
+            children[order[i]].Where(seen.Add).ToList().ForEach(order.Add);
+        return order;
+    }
+}
+
+/// <summary>One of the top processes: the sample, its (cut) command line, its owner and whether `memory stop` would accept it.</summary>
+public sealed record SnapshotRow(ProcessSample Process, string CommandLine, Maybe<ClaudeOwner> Owner, Result Stoppable);
+
+/// <summary>The snapshot (see the file header). Groups are per program, Top per process, Sessions per Claude session.</summary>
+public sealed record MemorySnapshot(
+    DateTimeOffset At,
+    double MemoryPercent,
+    double TotalGb,
+    double AverageForTrip,
+    IReadOnlyList<(string Name, int Count, long Bytes)> Groups,
+    IReadOnlyList<SnapshotRow> Top,
+    IReadOnlyList<(ClaudeOwner Owner, long Bytes)> Sessions)
+{
+    const double GiB = 1024d * 1024 * 1024;
+
+    static string Gb(long bytes) => (bytes / GiB).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+
+    // "3h 12m", "5d", "12m"; "?" when the start is unknown.
+    static string Age(DateTimeOffset at, DateTimeOffset? started) =>
+        started is not { } s ? "?" : (at - s) switch
+        {
+            var d when d.TotalDays >= 1 => $"{(int)d.TotalDays}d",
+            var d when d.TotalHours >= 1 => $"{(int)d.TotalHours}h {d.Minutes}m",
+            var d => $"{Math.Max(0, (int)d.TotalMinutes)}m",
+        };
+
+    // Table cells must stay on one line and cannot hold a pipe.
+    static string Cell(string text) => text.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
+
+    static string OwnerText(Maybe<ClaudeOwner> owner) =>
+        owner.HasNoValue ? "no Claude session" : OwnerText(owner.Value);
+
+    static string OwnerText(ClaudeOwner owner) =>
+        owner.Task.HasValue
+            ? $"task {owner.Task.Value.Id.ToString("N")[..8]} \"{owner.Task.Value.Title}\""
+            : $"session {owner.SessionId}";
+
+    static string Program(string name) => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe";
+
+    /// <summary>The snapshot as the Markdown Deskbar writes on the task: a heading line and three small tables.</summary>
+    public string Markdown(TimeZoneInfo zone)
+    {
+        var text = new StringBuilder();
+        var local = TimeZoneInfo.ConvertTime(At, zone);
+        text.AppendLine(string.Create(CultureInfo.InvariantCulture,
+            $"**Memory snapshot {local:yyyy-MM-dd HH:mm}:** {MemoryPercent:0}% in use of {TotalGb:0.0} GB, two-minute average {AverageForTrip:0}%."));
+        text.AppendLine();
+
+        text.AppendLine("| Program | Count | Private memory |");
+        text.AppendLine("|---|---|---|");
+        Groups.ToList().ForEach(g => text.AppendLine($"| {Cell(g.Name)} | {g.Count} | {Gb(g.Bytes)} |"));
+        text.AppendLine();
+
+        text.AppendLine("| Pid | Name | Private | Age | Owner | Stop | Command line |");
+        text.AppendLine("|---|---|---|---|---|---|---|");
+        Top.ToList().ForEach(r => text.AppendLine(
+            $"| {r.Process.ProcessId} | {Cell(r.Process.Name)} | {Gb(r.Process.PrivateBytes)} | {Age(At, r.Process.Started)} | {Cell(OwnerText(r.Owner))} | "
+            + $"{(r.Stoppable.IsSuccess ? "stoppable" : "not stoppable: " + Cell(r.Stoppable.Error))} | {Cell(r.CommandLine)} |"));
+        text.AppendLine();
+
+        text.AppendLine("| Claude session | Everything under it |");
+        text.AppendLine("|---|---|");
+        Sessions.ToList().ForEach(s => text.AppendLine($"| {Cell(OwnerText(s.Owner))} | {Gb(s.Bytes)} |"));
+        return text.ToString();
+    }
+
+    /// <summary>One line for a status line or a log: "memory 96%, python.exe x16 27.3 GB, dotnet.exe x9 4.1 GB, Code.exe x31 3.0 GB".</summary>
+    public string Short() =>
+        string.Join(", ", Groups.Take(3).Select(g => $"{Program(g.Name)} x{g.Count} {Gb(g.Bytes)}")
+            .Prepend(string.Create(CultureInfo.InvariantCulture, $"memory {MemoryPercent:0}%")));
+}
+
+public static class MemorySnapshots
+{
+    const int TopGroups = 8, TopRows = 12, TopSessions = 5, CommandLineLimit = 160;
+
+    // Groups by program, rows by private bytes, sessions by what is under each. `stoppable` is Task 3's guard without
+    // approval, so every row says whether `memory stop` would accept it and the session does not have to guess.
+    public static MemorySnapshot Build(
+        IReadOnlyList<ProcessSample> processes, Func<int, Maybe<string>> commandLineOf, TaskBoard board,
+        double memoryPercent, double totalGb, double average, DateTimeOffset at, Func<int, Result> stoppable)
+    {
+        var byPid = processes.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
+        Maybe<ClaudeOwner> OwnerOf(ProcessSample p) => ProcessOwners.Of(p.ProcessId, byPid, commandLineOf, board);
+
+        // "python" and "python.exe" are one program; shown with ".exe" as Windows people write it.
+        var groups = processes
+            .GroupBy(p => p.Name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Name: g.Key + ".exe", Count: g.Count(), Bytes: g.Sum(p => p.PrivateBytes)))
+            .OrderByDescending(g => g.Bytes).Take(TopGroups).ToArray();
+
+        var top = processes.OrderByDescending(p => p.PrivateBytes).Take(TopRows)
+            .Select(p => new SnapshotRow(p, Cut(commandLineOf(p.ProcessId).GetValueOrDefault("")), OwnerOf(p), stoppable(p.ProcessId)))
+            .ToArray();
+
+        // The pty host and the session under it name the same session, the host by its first 8 characters and the session
+        // by its full id, so they are one key (the first 8 characters) and the full-id owner is the one shown.
+        var sessions = processes
+            .Select(p => (p.PrivateBytes, Owner: OwnerOf(p)))
+            .Where(x => x.Owner.HasValue)
+            .GroupBy(x => x.Owner.Value.SessionId.ToLowerInvariant()[..Math.Min(8, x.Owner.Value.SessionId.Length)])
+            .Select(g => (Owner: g.Select(x => x.Owner.Value).MaxBy(o => o.SessionId.Length)!, Bytes: g.Sum(x => x.PrivateBytes)))
+            .OrderByDescending(s => s.Bytes).Take(TopSessions).ToArray();
+
+        return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions);
+    }
+
+    static string Cut(string commandLine) => commandLine.Length <= CommandLineLimit ? commandLine : commandLine[..CommandLineLimit];
+}
