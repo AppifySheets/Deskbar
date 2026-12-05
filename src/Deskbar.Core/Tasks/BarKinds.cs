@@ -16,7 +16,7 @@ namespace Deskbar.Core.Tasks;
 //   to merge    ReadyToMerge: the question only asks for a pull request's merge (AskedPullRequests.AsksMerge);
 //   to deploy   WaitsForDeploy: merged, waiting for his deploy (DeployWait);
 //   finished    Finished, FinishedNotRunning and DeployUnchecked: Done, waiting for him to close it;
-//   working     Working, Idle and UsageLimit: a Claude task assigned to him that is still in progress. It waits on
+//   working     Working, Idle, UsageLimit and MachineBusy (task 635f96d2): a Claude task assigned to him that is still in progress. It waits on
 //               nothing from him, so it comes last and in the quiet ink, but it was on the bar, so it is counted.
 //               While the session list is read, the bar narrows this to the turns in flight, on a task of any
 //               assignee, so it agrees with the footer's running count (task f32b14d0, FloatingBar.KindLinesOf).
@@ -89,6 +89,6 @@ public static class BarKinds
         BarKind.ToMerge => [InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],
-        _ => [InboxSection.Replied, InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot, InboxSection.UsageLimit],
+        _ => [InboxSection.Replied, InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot, InboxSection.MachineBusy, InboxSection.UsageLimit],
     };
 }

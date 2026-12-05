@@ -52,7 +52,6 @@ public class MachineLoadReportTests
         }, held);
     }
 
-    // A closed task holds nothing, even with a stale line or a pause in memory.
     // Task 635f96d2: the Inbox's "Machine busy" section and the Claude card's chip count read the same lines Held does, the
     // queued ones only while Deskbar reads Claude's activity (nothing takes a leftover one back otherwise). Never the
     // usage's queued words, the cap's, or a line a session wrote.
@@ -70,6 +69,7 @@ public class MachineLoadReportTests
     public void Waits_for_machine_reads_only_the_holds_own_lines(string line, bool readsQueue, bool waits) =>
         Assert.Equal(waits, MachineLoadReport.WaitsForMachine(line, readsQueue));
 
+    // A closed task holds nothing, even with a stale line or a pause in memory.
     [Fact]
     public void Held_leaves_out_a_closed_task()
     {
