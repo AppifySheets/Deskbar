@@ -65,8 +65,13 @@ public sealed class ClaudeMailScriptTests : IDisposable
         start.Environment.Remove("CLAUDE_PROJECT_DIR");
         if (session is not null) start.Environment["CLAUDE_CODE_SESSION_ID"] = session;
         using var process = Process.Start(start)!;
-        process.StandardInput.Write("""{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}""");
-        process.StandardInput.Close();
+        // The script never reads its stdin when nothing waits, and may exit before the write ends: "The pipe is being
+        // closed" (seen on CI, PR 950). Claude Code does not mind a hook that leaves its input unread, so neither does this.
+        // As ClaudePermissionScriptTests: the close flushes too, so it gets its own guard.
+        try { process.StandardInput.BaseStream.Write(Encoding.UTF8.GetBytes("""{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}""")); }
+        catch (IOException) { }
+        try { process.StandardInput.Close(); }
+        catch (IOException) { }
         var stdout = process.StandardOutput.ReadToEndAsync();
         if (!process.WaitForExit(TimeSpan.FromSeconds(20)))
         {
