@@ -522,8 +522,8 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.NotNull(wait);
         Assert.True(wait!["asyncRewake"]!.GetValue<bool>());
         Assert.Equal(2592000, wait["timeout"]!.GetValue<long>());
-        // Task 8710ac09: the wake shows as one line reading "Deskbar", not "Stop hook feedback".
-        Assert.Equal("Deskbar", wait["rewakeSummary"]!.GetValue<string>());
+        // Task 8710ac09: the wake shows as one line of Deskbar's, not "Stop hook feedback" (a phrase since task 0a2ec478).
+        Assert.Equal("Deskbar woke this session", wait["rewakeSummary"]!.GetValue<string>());
         Assert.True(File.Exists(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
         Assert.Contains("claude-wait", File.ReadAllText(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
     }
@@ -546,7 +546,7 @@ public sealed class ClaudeSkillTests : IDisposable
         var wait = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["SessionStart"]!.AsArray()
             .Select(e => e!["hooks"]![0]!).Single(h => h["command"]!.GetValue<string>().Contains("claude-wait-hook.cmd"));
         Assert.True(wait["asyncRewake"]!.GetValue<bool>());
-        Assert.Equal("Deskbar", wait["rewakeSummary"]!.GetValue<string>());
+        Assert.Equal("Deskbar woke this session", wait["rewakeSummary"]!.GetValue<string>());
 
         ClaudeSkill.Sync(true, true, home, Deskbar);
 

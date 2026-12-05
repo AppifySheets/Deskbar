@@ -46,7 +46,8 @@ public static class ClaudeChatStream
         items
             .Where(item => item is not ChatMessage { Role: ChatRole.User } message || !DeliveredByDeskbar(message.Text))
             // The manager's echo of a page message (task fa99f981, ManagerSession.WithoutEcho) sits right under the stored
-            // bubble with the same words, so the page drops it; a reply that held nothing else is not drawn at all.
+            // bubble with the same words, so the page drops it; a reply that held nothing else is not drawn at all. Every
+            // session's echo of what woke it (task 0a2ec478, WakeEcho) goes the same way: the comment is on the page already.
             .SelectMany(item => item is ChatMessage { Role: ChatRole.Claude } reply && ManagerSession.WithoutEcho(reply.Text) is var shown && shown != reply.Text
                 ? shown.Trim().Length > 0 ? new ChatItem[] { reply with { Text = shown } } : []
                 : new[] { item })
