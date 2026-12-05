@@ -1187,17 +1187,23 @@ public sealed record TaskSessionCommands(
     public Func<Maybe<MachineLoadNow>> MachineLoadNow { get; init; } = () => Maybe<MachineLoadNow>.None;
 
     /// <summary>
-    /// `cleanup` and `cleanup --dry-run` (Deskbar task f3a15645, WorktreeCleanup in the app): runs a worktree sweep now
-    /// (argument: dry run, which only says) and returns the report text. A Task because a sweep runs git for minutes on a
-    /// big repo: RemoteControl.ExecuteAsync awaits it OFF the UI thread (see RemoteControl.Cleanup.cs). An init property for
-    /// the same reason as Transcript; the default refuses.
+    /// `cleanup` and `cleanup --dry-run` (Deskbar task f3a15645, WorktreeCleanup in the app): STARTS a worktree sweep in
+    /// the background (argument: dry run, which only judges) and returns at once with a sentence saying so, or a failure
+    /// when one already runs. It never waits for the sweep, which would hold the control pipe (RemoteControl.Cleanup.cs).
+    /// An init property for the same reason as Transcript; the default refuses.
     /// </summary>
-    public Func<bool, Task<Result<string>>> WorktreeCleanupRun { get; init; } =
-        _ => Task.FromResult(Result.Failure<string>("no worktree cleanup in this copy of Deskbar"));
+    public Func<bool, Result<string>> WorktreeCleanupStart { get; init; } =
+        _ => Result.Failure<string>("no worktree cleanup in this copy of Deskbar");
+
+    /// <summary>
+    /// `cleanup report`: the text of the last finished sweep (dry run or real, with its time), "no sweep has finished yet",
+    /// or "a sweep is running since HH:mm". An init property for the same reason as Transcript.
+    /// </summary>
+    public Func<string> WorktreeCleanupReport { get; init; } = () => "no worktree cleanup in this copy of Deskbar";
 
     /// <summary>
     /// The line `task overview` carries when worktrees are kept for Petre to judge (WorktreeCleanup.KeptLine in the app,
-    /// "N worktrees kept for you to judge (deskbar.cmd cleanup --dry-run lists them)"); none when there are none. An init
+    /// "N worktrees kept for you to judge (deskbar.cmd cleanup --dry-run, then cleanup report, lists them)"); none when there are none. An init
     /// property for the same reason as Transcript.
     /// </summary>
     public Func<Maybe<string>> WorktreeKeptLine { get; init; } = () => Maybe<string>.None;

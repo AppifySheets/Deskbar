@@ -53,6 +53,29 @@ public class GitOutputTests
         Assert.True(GitOutput.CherryClean(""));
     }
 
+    // Review finding 10: only ignored entries that are not build output or caches matter.
+    [Fact]
+    public void Ignored_build_output_does_not_matter() =>
+        Assert.Empty(GitOutput.IgnoredThatMatter(
+            "!! bin/\n!! src/Foo/obj/\n!! NODE_MODULES/\n!! .vs/\n!! TestResults/\n!! .serena/cache/x\n!! .claude/proven-config.json\n!! .claude/.proven-config-version\n!! .playwright-mcp/\n!! dist/\n"));
+
+    [Fact]
+    public void Ignored_env_file_matters_and_is_named_first()
+    {
+        var found = GitOutput.IgnoredThatMatter("!! bin/\n!! .env\n?? src/New.cs\n M a.cs\n!! binary.txt\n!! .claude/settings.local.json\n");
+        Assert.Equal([".env", "binary.txt", ".claude/settings.local.json"], found);
+    }
+
+    // Review finding 4: the default branch (and main or master) is never deleted.
+    [Theory]
+    [InlineData("main", "main", true)]
+    [InlineData("master", "trunk", true)]
+    [InlineData("trunk", "trunk", true)]
+    [InlineData("TRUNK", "trunk", true)]
+    [InlineData("topic", "main", false)]
+    public void Default_branch_is_never_deleted(string branch, string defaultBranch, bool kept) =>
+        Assert.Equal(kept, GitOutput.IsProtectedBranch(branch, defaultBranch));
+
     [Fact]
     public void Default_branch_comes_from_the_symbolic_ref()
     {

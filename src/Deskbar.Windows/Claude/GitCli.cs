@@ -14,6 +14,9 @@ public interface IGit
     /// git's own message (non-zero exit, timeout, git not found).
     /// </summary>
     Task<Result<string>> Run(string repoOrWorktree, params string[] arguments);
+
+    /// <summary>The same with its own time limit, for the one step that honestly takes long (`worktree remove --force` of a huge folder).</summary>
+    Task<Result<string>> Run(string repoOrWorktree, TimeSpan timeout, params string[] arguments);
 }
 
 // git is run through ClaudeCli with git.exe as the program, as GitHubCli does with gh.exe: ClaudeCli is a general "run a
@@ -27,8 +30,11 @@ public sealed class GitCli : IGit
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
     public Task<Result<string>> Run(string repoOrWorktree, params string[] arguments) =>
+        Run(repoOrWorktree, Timeout, arguments);
+
+    public Task<Result<string>> Run(string repoOrWorktree, TimeSpan timeout, params string[] arguments) =>
         Find() is { HasValue: true } git
-            ? new ClaudeCli(git.Value).Run(arguments, repoOrWorktree, Timeout)
+            ? new ClaudeCli(git.Value).Run(arguments, repoOrWorktree, timeout)
             : Task.FromResult(Result.Failure<string>("git.exe is not on the PATH or in %ProgramFiles%\\Git\\cmd"));
 
     /// <summary>

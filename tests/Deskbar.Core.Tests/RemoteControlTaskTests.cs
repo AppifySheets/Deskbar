@@ -1164,8 +1164,7 @@ public class RemoteControlTaskTests
     }
 
     // Deskbar task f3a15645 (WorktreeCleanup, RemoteControl.Cleanup.cs): `worktree-cleanup off` persists, `cleanup --dry-run`
-    // asks the app's sweep to only say and relays its text (awaited through ExecuteAsync, off the UI thread), and
-    // `task overview` carries the kept-worktrees line only when there is one.
+    // starts the app's sweep and replies at once, `cleanup report` relays the last result, and `task overview` carries the kept-worktrees line only when there is one.
     [Fact]
     public void Worktree_cleanup_off_persists_and_replies_off()
     {
@@ -1182,26 +1181,44 @@ public class RemoteControlTaskTests
     }
 
     [Fact]
-    public async Task Cleanup_dry_run_passes_true_and_replies_the_report()
+    public void Cleanup_starts_a_sweep_and_report_reads_it()
     {
         var manager = Started();
         var asked = new List<bool>();
         var control = new RemoteControl(manager, tasks: tasks, goals: goals,
             taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
             {
-                WorktreeCleanupRun = dryRun => { asked.Add(dryRun); return Task.FromResult(Result.Success("kept x: not on main")); },
+                WorktreeCleanupStart = dryRun => { asked.Add(dryRun); return Result.Success("started a cleanup"); },
+                WorktreeCleanupReport = () => "kept x: not on main",
             });
 
-        Assert.True(RemoteControl.IsAsync(["CLEANUP", "--dry-run"]));
-        var dry = await control.ExecuteAsync(["cleanup", "--dry-run"]);
-        var real = await control.ExecuteAsync(["cleanup"]);
-        var wrong = await control.ExecuteAsync(["cleanup", "--now"]);
+        // Plain synchronous verbs: neither waits for a sweep, so neither can hold the control pipe (review finding 1).
+        var dry = control.Execute(["cleanup", "--dry-run"]);
+        var real = control.Execute(["cleanup"]);
+        var report = control.Execute(["cleanup", "report"]);
+        var wrong = control.Execute(["cleanup", "--now"]);
 
         Assert.Equal(ControlReply.Ok, dry.ExitCode);
-        Assert.Equal("kept x: not on main", dry.Output);
+        Assert.Equal("started a cleanup", dry.Output);
         Assert.Equal(ControlReply.Ok, real.ExitCode);
         Assert.Equal([true, false], asked);
+        Assert.Equal("kept x: not on main", report.Output);
         Assert.Equal(ControlReply.Failed, wrong.ExitCode);
+    }
+
+    [Fact]
+    public void Cleanup_start_that_is_refused_fails()
+    {
+        var control = new RemoteControl(Started(), tasks: tasks, goals: goals,
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                WorktreeCleanupStart = _ => Result.Failure<string>("a cleanup is already running"),
+            });
+
+        var reply = control.Execute(["cleanup"]);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("already running", reply.Output);
     }
 
     [Fact]
@@ -1211,7 +1228,7 @@ public class RemoteControlTaskTests
         Added(manager, "A task");
         TaskSessionCommands With(Func<Maybe<string>> kept) =>
             new(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success()) { WorktreeKeptLine = kept };
-        var line = "2 worktrees kept for you to judge (deskbar.cmd cleanup --dry-run lists them)";
+        var line = "2 worktrees kept for you to judge (deskbar.cmd cleanup --dry-run, then cleanup report, lists them)";
 
         var without = new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: With(() => Maybe<string>.None)).Execute(["task", "overview"]).Output;
         var with = new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: With(() => line)).Execute(["task", "overview"]).Output;

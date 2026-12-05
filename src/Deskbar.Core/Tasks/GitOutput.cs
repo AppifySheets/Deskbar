@@ -19,6 +19,16 @@ public static class GitOutput
     static readonly string[] MachineWritten =
         [".claude-flow/", ".claude/proven-config.json", ".claude/.proven-config-version", ".serena/", ".playwright-mcp/"];
 
+    // IGNORED FILES THAT CAN BE REGENERATED (review finding 10 of the worktree sweep). A path with one of these folder names
+    // among its segments is build output or a tool's cache, and so are the two machine-written .claude files. Any other
+    // ignored path (a `.env`, a local settings file, a database) may be the only copy of something that matters, and
+    // `git worktree remove --force` deletes ignored files too. Compared case-insensitively, segment by segment, so
+    // `src/Foo/bin/` and `BIN/` both match but `binary.txt` does not.
+    static readonly string[] RegenerableSegments =
+        ["bin", "obj", "node_modules", ".vs", "TestResults", "packages", "artifacts", "dist", ".serena", ".claude-flow", ".playwright-mcp"];
+
+    static readonly string[] RegenerableFiles = [".claude/proven-config.json", ".claude/.proven-config-version"];
+
     static IEnumerable<string> LinesOf(string text) =>
         text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0);
 
@@ -56,6 +66,31 @@ public static class GitOutput
             .Where(p => p.Length > 0)
             .Where(p => !MachineWritten.Any(m => m.EndsWith('/') ? p.StartsWith(m, StringComparison.Ordinal) : p == m))
             .ToArray();
+
+    /// <summary>
+    /// The ignored entries (`!! path`) of `git status --ignored --porcelain=v1` that may matter: every one that is not
+    /// regenerable build output or a tool's cache. Empty means the worktree holds nothing ignored worth keeping. Lines
+    /// that are not `!!` (modified, untracked) are not this method's business.
+    /// </summary>
+    public static IReadOnlyList<string> IgnoredThatMatter(string statusIgnoredPorcelain) =>
+        LinesOf(statusIgnoredPorcelain)
+            .Where(l => l.StartsWith("!! ", StringComparison.Ordinal))
+            .Select(PathOf)
+            .Where(p => p.Length > 0)
+            .Where(p => !IsRegenerable(p))
+            .ToArray();
+
+    static bool IsRegenerable(string path) =>
+        RegenerableFiles.Contains(path, StringComparer.OrdinalIgnoreCase)
+        || path.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Any(segment => RegenerableSegments.Contains(segment, StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether `git branch -D` must never touch this branch: the repo's default branch, and `main` or `master` whatever
+    /// origin/HEAD says (review finding 4: a worktree checked out on the default branch is removed, its branch is not).
+    /// </summary>
+    public static bool IsProtectedBranch(string branch, string defaultBranch) =>
+        new[] { defaultBranch, "main", "master" }.Contains(branch, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>`git cherry origin/main HEAD` marks a commit missing upstream with `+`; no such line means all of it is on main (an empty answer too).</summary>
     public static bool CherryClean(string cherry) =>

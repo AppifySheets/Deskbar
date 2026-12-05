@@ -48,7 +48,21 @@ public sealed record WorktreeFacts(
     IReadOnlyList<string> RealChanges,
     bool OnDefaultBranch,
     IReadOnlyList<WorktreeProcess> Processes,
-    DateTimeOffset Created);
+    DateTimeOffset Created)
+{
+    /// <summary>
+    /// Ignored files that may matter (GitOutput.IgnoredThatMatter): a `.env`, a local database. Init, not positional, so
+    /// a fact set that does not know them reads "none". Judged right after RealChanges, before the default branch.
+    /// </summary>
+    public IReadOnlyList<string> IgnoredFiles { get; init; } = [];
+
+    /// <summary>
+    /// A reason the facts above cannot be trusted, so the worktree is kept whatever else they say (fail closed): a
+    /// transcript that could not be read (an owner may be missing), or a git folder that could not be found for a
+    /// worktree with no owner. None when everything was read. Judged first.
+    /// </summary>
+    public Maybe<string> Doubt { get; init; }
+}
 
 /// <summary>What the rules say: remove it (ending these helper processes first) or keep it, with the reason.</summary>
 public abstract record WorktreeVerdict
@@ -83,7 +97,8 @@ public static class WorktreeSweep
 
     /// <summary>The first rule the worktree fails, as a Keep, or None when every rule holds (the processes are judged after).</summary>
     static Maybe<string> FirstFailure(WorktreeFacts f, DateTimeOffset now) =>
-        f.Owners.FirstOrDefault(o => o.Status != TaskStatus.Closed) is { } open
+        f.Doubt.HasValue ? f.Doubt.Value
+        : f.Owners.FirstOrDefault(o => o.Status != TaskStatus.Closed) is { } open
             ? $"not closed: task \"{open.Title}\" is {open.Status}"
         : f.Locked ? "locked by git"
         : f.DeskbarRunsHere ? "Deskbar runs from it"
@@ -92,6 +107,7 @@ public static class WorktreeSweep
         // The reflog only matters without an owner: an owner's own last commit is exactly what a finished task leaves.
         : f.Owners.Count == 0 && f.ReflogMoved.Where(t => now - t < Quiet).HasValue ? "its branch moved in the last 12 hours"
         : f.RealChanges.Count > 0 ? $"uncommitted changes, such as {f.RealChanges[0]}"
+        : f.IgnoredFiles.Count > 0 ? $"ignored files that may matter, such as {f.IgnoredFiles[0]}"
         : !f.OnDefaultBranch ? "work not on main yet"
         : Maybe<string>.None;
 

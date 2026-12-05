@@ -50,6 +50,35 @@ public static class WorktreeOwnership
             ? slashed.IndexOf('\\', start) is var end and >= 0 ? slashed[..end] : slashed
             : path;
 
+    /// <summary>
+    /// The owners of a worktree git lists at <paramref name="gitPath"/>, from the dictionary <see cref="Owners"/> makes.
+    /// Owner keys come from <see cref="WorktreeRoot"/>, which stops at the first folder under `worktrees\`, while git may
+    /// list a nested name (`worktrees\a\b`): review finding 7. An owner counts when its key IS the path, when the path is
+    /// inside the key, or when the key is inside the path, so a nested layout never loses an owner. Wrongly keeping a
+    /// worktree is safe; wrongly removing one is not.
+    /// </summary>
+    public static IReadOnlyList<WorktreeOwner> OwnersOf(IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners, string gitPath) =>
+        Key(gitPath) is var p
+            ? owners
+                .Where(kv => kv.Key == p || p.StartsWith(kv.Key + "\\", StringComparison.Ordinal) || kv.Key.StartsWith(p + "\\", StringComparison.Ordinal))
+                .SelectMany(kv => kv.Value)
+                .GroupBy(o => o.TaskId)
+                .Select(g => g.First() with { SessionIds = g.SelectMany(o => o.SessionIds).Distinct().ToArray() })
+                .ToArray()
+            : [];
+
+    /// <summary>
+    /// Whether a command line names the folder: the folder text, in either slash, any case, followed by a boundary (end of
+    /// text, a backslash, a quote, or a space). `...\worktrees\foo` must not match `...\worktrees\foo-bar\x`: review
+    /// finding 2, a plain Contains made a neighbouring worktree's processes keep (or be ended with) this one.
+    /// </summary>
+    public static bool NamesFolder(string commandLine, string folder) =>
+        Slashes(folder).TrimEnd('\\') is { Length: > 0 } needle
+        && Slashes(commandLine) is var line
+        && Enumerable.Range(0, line.Length)
+            .Where(i => line.AsSpan(i).StartsWith(needle, StringComparison.OrdinalIgnoreCase))
+            .Any(i => i + needle.Length >= line.Length || line[i + needle.Length] is '\\' or '"' or '\'' or ' ');
+
     // The cwd of one transcript line, None when the line is not JSON or has no string cwd.
     static Maybe<string> CwdOf(string line)
     {

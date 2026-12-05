@@ -96,6 +96,21 @@ public class WorktreeSweepTests
         Assert.False(WorktreeSweep.IsHelper(new(2, "dotnet.exe", "dotnet.exe run")));
     }
 
+    // Review finding 10: an ignored file that is not build output keeps it, after real changes and before the default branch.
+    [Fact]
+    public void Ignored_file_that_may_matter_keeps_it()
+    {
+        AssertKept(WorktreeSweep.Judge(Facts() with { IgnoredFiles = [".env"] }, now), "ignored files that may matter, such as .env");
+        AssertKept(WorktreeSweep.Judge(Facts(changes: ["a.cs"]) with { IgnoredFiles = [".env"] }, now), "uncommitted");
+        AssertKept(WorktreeSweep.Judge(Facts(onDefault: false) with { IgnoredFiles = [".env"] }, now), "ignored files");
+    }
+
+    // Findings 6 and 8: facts that could not be read keep it, whatever the other rules say.
+    [Fact]
+    public void Doubt_keeps_it_first() =>
+        AssertKept(WorktreeSweep.Judge(Facts(owners: [Owner(TaskStatus.Done)]) with { Doubt = "could not read a session's transcript" }, now),
+            "could not read a session's transcript");
+
     [Fact]
     public void Kept_for_you_needs_age_and_no_open_owner()
     {

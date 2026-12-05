@@ -62,7 +62,9 @@ public static class FolderProcesses
             process.Kill(entireProcessTree: true);
             return true;
         }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException)
+        // AggregateException: Kill(entireProcessTree: true) collects the failures of the children it could not end into
+        // one (review finding 3), and without it one stubborn child would abort the whole sweep.
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException or AggregateException)
         {
             return false;
         }
@@ -77,7 +79,9 @@ public static class FolderProcesses
             if (image.Length == 0) return null;
             var line = ProcessCommandLine.TryRead((uint)process.Id) ?? "";
             var underFolder = Normalise(image).StartsWith(needle + "\\", StringComparison.OrdinalIgnoreCase);
-            var namesFolder = Normalise(line).Contains(needle, StringComparison.OrdinalIgnoreCase);
+            // With a boundary after the folder (WorktreeOwnership.NamesFolder): `...\worktrees\foo` must not claim a process
+            // that runs from the neighbour `...\worktrees\foo-bar` (review finding 2).
+            var namesFolder = WorktreeOwnership.NamesFolder(line, needle);
             return underFolder || namesFolder
                 ? new WorktreeProcess(process.Id, Path.GetFileName(image), line)
                 : null;

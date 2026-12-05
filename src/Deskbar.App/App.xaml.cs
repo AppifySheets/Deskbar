@@ -2332,9 +2332,10 @@ public partial class App : Application
                 UsageHoldOff = () => claudeSessions?.ReleaseHold() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // `machine-busy status` (task c454d19a): the hold now in words.
                 MachineBusyNow = () => claudeSessions?.MachineBusyNow() ?? Maybe<string>.None,
-                // `cleanup [--dry-run]` and the overview's kept-worktrees line (task f3a15645, WorktreeCleanup.cs).
-                WorktreeCleanupRun = dry => worktreeCleanup?.Run(dry)
-                    ?? System.Threading.Tasks.Task.FromResult(Result.Failure<string>(ClaudeActionsNotReady)),
+                // `cleanup [--dry-run]` starts a sweep and answers at once, `cleanup report` reads the last one, and the
+                // overview has its kept-worktrees line (task f3a15645, WorktreeCleanup.cs).
+                WorktreeCleanupStart = dry => worktreeCleanup?.Start(dry) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                WorktreeCleanupReport = () => worktreeCleanup?.Report() ?? ClaudeActionsNotReady,
                 WorktreeKeptLine = () => worktreeCleanup?.KeptLine() ?? Maybe<string>.None,
                 // The load and the tasks asked to pause, for `task overview`'s opening lines and `machine-busy status`'s
                 // holding list (task 42c36ad7, MachineLoadReport).
@@ -2432,9 +2433,7 @@ public partial class App : Application
             .Subscribe(orphans => orphans.Where(commentInbox.RetireOrphan).ToList()
                 .ForEach(orphan => ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone")));
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
-            // `cleanup` (task f3a15645) runs git for a long time, so it is answered off the UI thread, right here on the
-            // pipe's own thread (RemoteControl.Cleanup.cs says why); every other verb runs on the UI thread as before.
-            args => RemoteControl.IsAsync(args) ? control.ExecuteAsync(args) : Dispatcher.InvokeAsync(() =>
+            args => Dispatcher.InvokeAsync(() =>
             {
                 var reply = control.Execute(args);
                 // A hook's JSON (the user's prompt, Claude's last reply) never reaches the trace (ForTrace).
