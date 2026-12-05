@@ -49,6 +49,10 @@ public class ClaudeTaskActionsTests
         // ShowHeldTask), by task, and how many starts had been asked of Claude by then. Since task bb7c200c a start that
         // goes shows nothing, so outside that No this stays empty.
         public List<(Guid Task, int StartsBefore)> TaskWindows { get; } = [];
+
+        // The windows the open-in-window start opened (task 567c28f9, OpenTaskWindow), by task, and how many starts had
+        // been asked of Claude by then.
+        public List<(Guid Task, int StartsBefore)> OpenedWindows { get; } = [];
         // The usage reserve's question (task 7b445bda, GoPastReserve): each act asked about, and Petre's answer (yes by
         // default, as outside the reserve).
         public List<OwnWork> ReserveAsked { get; } = [];
@@ -143,6 +147,7 @@ public class ClaudeTaskActionsTests
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
                 ShowHeldTask = id => TaskWindows.Add((id, Starts.Count)),
+                OpenTaskWindow = id => OpenedWindows.Add((id, Starts.Count)),
                 GoPastReserve = (_, work) =>
                 {
                     ReserveAsked.Add(work);
@@ -1106,6 +1111,62 @@ public class ClaudeTaskActionsTests
         Assert.Empty(rig.Told);
         Assert.Empty(rig.Asked);
         Assert.Equal(Maybe.From(task.Id), rig.Actions.LastAddStart);
+    });
+
+    // Task 567c28f9 (Petre: "two more buttons for adding a note and adding a task AND opening its window"): the add rows'
+    // open-in-window button starts through OfferInBackgroundAndOpen. The start is the background one (no terminal, the
+    // desktop left alone, remembered for the chip), and the task's own window opens after it, once the start has gone.
+    [Fact]
+    public void An_open_in_window_start_opens_the_tasks_window_after_the_start() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+
+        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
+        rig.Settle();
+
+        Assert.Equal([("Fix the bar", Folder)], rig.Starts);
+        Assert.Equal([(task.Id, 1)], rig.OpenedWindows);
+        Assert.Empty(rig.TaskWindows);
+        Assert.Empty(rig.Launches);
+        Assert.Empty(rig.Consoles);
+        Assert.Empty(rig.Told);
+        Assert.Equal(Maybe.From(task.Id), rig.Actions.LastAddStart);
+    });
+
+    // A failed open-in-window start is told, and opens no window (task 567c28f9): nothing runs to look at.
+    [Fact]
+    public void A_failed_open_in_window_start_is_told_and_opens_nothing() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.StartAnswer = _ => Result.Failure<string>("claude exited with code 1.");
+
+        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
+        rig.Settle();
+
+        Assert.Single(rig.Told);
+        Assert.Empty(rig.OpenedWindows);
+    });
+
+    // An open-in-window start answered No at the usage reserve is held as any add box's start is: the task is kept and
+    // shown in the tasks panel (ShowHeldTask), and no window of its own opens (task 567c28f9).
+    [Fact]
+    public void An_open_in_window_start_held_at_the_reserve_shows_the_panel_only() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.PastReserve = false;
+
+        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
+        rig.Settle();
+
+        Assert.Empty(rig.Starts);
+        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
+        Assert.Empty(rig.OpenedWindows);
     });
 
     // Task 4bbdcaf7 (Petre: "starting a task by pressing the play shouldn't open the terminal, just start it"): the

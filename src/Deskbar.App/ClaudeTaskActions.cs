@@ -1066,6 +1066,15 @@ public sealed class ClaudeTaskActions : IDisposable
     public ContextMenu? OfferInBackground(Guid id) => Offer(id, fromAddBox: true);
 
     /// <summary>
+    /// <see cref="OfferInBackground"/>, and once the session has started, the task's own window opened and brought to
+    /// the front (Deskbar task 567c28f9; Petre: "two more buttons for adding a note and adding a task AND opening its
+    /// window"): the add rows' open-in-window button. What every add-box start did from task 2d3ccb8d until task bb7c200c,
+    /// now only when that button asks for it. A held start (the reserve's No) shows the task in the panel as
+    /// OfferInBackground does; a refused or failed one opens nothing.
+    /// </summary>
+    public ContextMenu? OfferInBackgroundAndOpen(Guid id) => Offer(id, fromAddBox: true, openWindow: true);
+
+    /// <summary>
     /// The task the last add-box start was for (<see cref="OfferInBackground"/>, once its folder was chosen and the usage
     /// reserve let it go): the bar's "running · pending" chip lights it in its list (FloatingBar.RunChip.cs, task bb7c200c).
     /// </summary>
@@ -1073,8 +1082,8 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // `fromAddBox` is the add box's start (OfferInBackground): it is remembered for the chip (LastAddStart), and when the
     // usage reserve's No keeps the task unstarted it is shown in the panel (ShowHeldTask). Both kinds of start run in the
-    // background.
-    ContextMenu? Offer(Guid id, bool fromAddBox)
+    // background. `openWindow` (OfferInBackgroundAndOpen) opens the task's window once the start has gone.
+    ContextMenu? Offer(Guid id, bool fromAddBox, bool openWindow = false)
     {
         if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return null;
         if (!manager.State.ClaudeTasksInEffect)
@@ -1131,7 +1140,12 @@ public sealed class ClaudeTaskActions : IDisposable
             // moment (ClaudeSessions.Starting), whoever it is assigned to, and its list lights the task remembered here.
             if (fromAddBox) LastAddStart = task.Id;
             // Always in the background (task 4bbdcaf7, see Offer): no clicked start attaches a terminal any more.
-            Told(Start(task, folder, background: true, clicked: true, trust: picked));
+            var started = Start(task, folder, background: true, clicked: true, trust: picked);
+            Told(started);
+            // UNLESS PETRE ASKED FOR THE WINDOW (Deskbar task 567c28f9, OfferInBackgroundAndOpen): the add row's "open its
+            // window" button. The window opens here, once the folder is picked and the reserve let the start go, so a pick
+            // list is never covered by it and a start that did not happen opens nothing (a failure was just told).
+            if (openWindow && started.IsSuccess) seams.OpenTaskWindow(task.Id);
         });
     }
 
@@ -1850,6 +1864,12 @@ public sealed record ClaudeTaskSeams(
     /// own window for every add-box start (task 2d3ccb8d). Nothing by default.
     /// </summary>
     public Action<Guid> ShowHeldTask { get; init; } = _ => { };
+
+    /// <summary>
+    /// The task's own window, opened and brought to the front (the app's TasksBoard.OpenWindow), after a start from the
+    /// add rows' open-in-window button (Deskbar task 567c28f9, ClaudeTaskActions.OfferInBackgroundAndOpen). Nothing by default.
+    /// </summary>
+    public Action<Guid> OpenTaskWindow { get; init; } = _ => { };
 
     /// <summary>
     /// Forget a session's past resumes (ClaudeSessions.Forget), when a click brings back a task the keeper had given up

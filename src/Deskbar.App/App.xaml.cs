@@ -2751,6 +2751,9 @@ public partial class App : Application
                 // pending" chip lists it.
                 ShowHeldTask = id => (tasksBoard?.ShowAddedTask(id) ?? Result.Failure("the tasks board is not ready"))
                     .TapError(e => ClickTrace.Write($"add box start: could not show task {id}: {e}")),
+                // The add rows' open-in-window button (task 567c28f9): once its start has gone, the task's own window.
+                OpenTaskWindow = id => (tasksBoard?.OpenWindow(id) ?? Result.Failure("the tasks board is not ready"))
+                    .TapError(e => ClickTrace.Write($"add box start: could not open the window of task {id}: {e}")),
                 // A double-click that brings back a task the keeper gave up on clears the give-up's resume count.
                 Forget = claudeSessions.Forget,
                 // "Stop Claude and close" (task 37cd7081): the same `claude stop` the comment wake uses.
@@ -3113,6 +3116,8 @@ public partial class App : Application
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
                 // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
                 StartClaudeInBackground = id => claudeActions?.OfferInBackground(id),
+                // The add row's open-in-window button (task 567c28f9): the same start, then the task's own window.
+                StartClaudeInBackgroundAndOpen = id => claudeActions?.OfferInBackgroundAndOpen(id),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
                 // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store, trust, and a
@@ -3593,6 +3598,8 @@ public partial class App : Application
                 // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
                 // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
                 startClaudeInBackground: id => claudeActions?.OfferInBackground(id),
+                // The add box's open-in-window button (task 567c28f9): the same start, then the task's own window.
+                startClaudeAndOpen: id => claudeActions?.OfferInBackgroundAndOpen(id),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
                 // no subtasks, so no parent.
                 enterStartsClaude: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,

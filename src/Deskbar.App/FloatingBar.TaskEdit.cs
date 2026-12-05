@@ -67,6 +67,13 @@ public partial class FloatingBar
     internal Func<Guid, ContextMenu?>? StartClaudeInBackground { get; init; }
 
     /// <summary>
+    /// The add row's open-in-window button (Deskbar task 567c28f9): the App's ClaudeTaskActions.OfferInBackgroundAndOpen,
+    /// <see cref="StartClaudeInBackground"/>'s start, then the task's own window opened in front once the session has
+    /// started. Unset (the tests), the button is not shown.
+    /// </summary>
+    internal Func<Guid, ContextMenu?>? StartClaudeInBackgroundAndOpen { get; init; }
+
+    /// <summary>
     /// Whether a plain Enter in the add box starts Claude on the note it adds (task 64c9eb8f; Petre: "switch enter vs
     /// ctrl+enter"), for the note's workspace and, for a subtask, its parent: the App's
     /// ClaudeTaskActions.EnterStartsClaude, Claude sessions on and a folder for such a task to start in. Where it says no,

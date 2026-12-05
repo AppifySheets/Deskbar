@@ -2593,6 +2593,17 @@ NT8. With the usage pace stopping automatic work (Claude card says held for the 
 NT9. Add a note and type its description within the first 45 seconds: the triage waits until 45 seconds after the last edit, and judges the description too.
 NT10. Repeat NT1 while the other task waits on you with a merge question: the new note is linked as related and stays open; nothing is sent to the other task's session.
 
+## The add row's note and window buttons
+
+(Deskbar task 567c28f9.) Claude sessions on, a workspace with one folder in front.
+
+AN1. In the bar's add box type "Call the bank" and press the note button (just before the play button): the task is added for you, selected and glowing, no session starts and the running · pending chip does not count it. The keyboard goes back to the window you were in.
+AN2. Type "Fix the build" and press the window button (between the note and the play button): the task is added, the chip shows it pending, and once the session has started the task's own window opens in front with the keyboard in it. No terminal opens.
+AN3. Repeat AN2 on a workspace with two folders: the folder pick list opens first and keeps the keyboard; pick one and the window opens after. Esc on the list starts nothing and opens no window; the task stays as a note.
+AN4. Inside the usage reserve, press the window button and answer No: the task is kept and shown in the tasks panel, and no window of its own opens.
+AN5. In the tasks panel, + Add: the same two buttons sit before the play button and do the same.
+AN6. With the panel on the Inbox, the bar's add row draws both buttons like the camera, quiet glyphs among the chips.
+
 ## A session waiting on its merge's runs says so, not "idle"
 
 (Deskbar task 6467ebcd.) A Claude task in a repository with workflows on main, a pull request of its own that Deskbar watches (the `gh pr create` hook said so), and gh signed in.
