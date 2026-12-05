@@ -1,0 +1,90 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE BAR'S "RUNNING · PENDING" CHIP, pure (Deskbar task bb7c200c; Petre: "starting a new task shouldn't open a new window
+// immediately. let it start in the bg and show me a separate chip for all tasks that are running AND are pending so i can
+// interact with the newly added task", then option A of the mockup, https://claude.ai/artifact/XuWMsG3TAp9skD9MBwxr4s:
+// "let's do a").
+//
+// WHY A CHIP OF ITS OWN. An add box's start used to open the task's own window (task 2d3ccb8d) because once Claude joins,
+// the task is assigned to Claude and leaves the bar: the kind buttons (BarKinds) count Petre's tasks, and "working" counts
+// only the turns in flight. So the window was the only place the new task showed, and it landed on top of whatever he was
+// doing. Now the start opens nothing, and this chip gathers every task Claude is running or about to run, whoever it is
+// assigned to, so the task he just started is one press away (FloatingBar.RunChip.cs draws it and its list).
+//
+// WHAT COUNTS (the mockup's "What the chip counts"):
+//   pending   a start in flight (ClaudeSessions.Starting: asked for, the session not found yet), a start or resume held
+//             for a slot under the session cap or the pace (InboxSection.WaitingForSlot), one held for the usage limit
+//             (InboxMark.UsageLimit). Nothing runs yet, but it will without him.
+//   running   a live session on an open task, at work on a turn or idle between turns (TaskBoard.ClaudeStillWorking's
+//             test, plus a Done task with a turn in flight, InboxTabs.DoneAtWork, which wears the working mark).
+// NOT COUNTED: anything waiting on him (a question, a permission, a went-quiet hand-back, a merge, a deploy, a Done task
+// waiting to be closed). Those already have their own kind buttons, and a press there is the way to them. A start in flight
+// is pending even on a task that still asks: the press just made is the newer news. A closed or snoozed task never counts.
+//
+// ORDER: pending before running (the mockup: "pending first"), and in each the newest first: the start Petre just made is
+// at the top of the list.
+public enum RunPhase { Pending, Running }
+
+/// <summary>
+/// One task in the chip's list: its phase, the words after its title ("starting", "waiting for a slot", "usage limit",
+/// "working", "idle") and the moment its list order is taken from (see <see cref="ClaudeRuns.Order"/>).
+/// </summary>
+public sealed record RunEntry(Guid Id, string Title, RunPhase Phase, string Words, DateTimeOffset Since);
+
+public static class ClaudeRuns
+{
+    // The marks that mean the task waits on Petre: each has its kind button (BarKinds.KindOf), so this chip leaves it out.
+    static readonly IReadOnlySet<InboxMark> WaitsOnYou = new HashSet<InboxMark>
+    {
+        InboxMark.Asks, InboxMark.AsksPermission, InboxMark.WentQuiet, InboxMark.ReadyToMerge, InboxMark.WaitsForDeploy,
+        InboxMark.Finished, InboxMark.FinishedNotRunning, InboxMark.DeployUnchecked,
+    };
+
+    /// <summary>
+    /// The task's line in the chip's list, or none when the chip does not count it (see the header). <paramref name="mark"/>
+    /// is the line's Inbox mark as the bar works it out (InboxTabs.MarkOf with the session list's busy test);
+    /// <paramref name="starting"/> whether a start of it is in flight; <paramref name="waitsForSlot"/> whether a start or
+    /// resume of it waits for a slot; <paramref name="busy"/> whether a session of it has a turn in flight.
+    /// </summary>
+    public static Maybe<RunEntry> EntryOf(TaskItem task, InboxMark mark, bool starting, bool waitsForSlot, bool busy) =>
+        PhaseOf(task, mark, starting, waitsForSlot)
+            .Map(phase => new RunEntry(task.Id, task.Title, phase, WordsOf(phase, mark, starting, waitsForSlot, busy), SinceOf(task, phase)));
+
+    /// <summary>Pending or running, or none (see the header for the rules and their order).</summary>
+    public static Maybe<RunPhase> PhaseOf(TaskItem task, InboxMark mark, bool starting, bool waitsForSlot) =>
+        !task.IsOpen || task.IsSnoozed ? Maybe<RunPhase>.None
+        : starting ? RunPhase.Pending
+        : WaitsOnYou.Contains(mark) ? Maybe<RunPhase>.None
+        : mark == InboxMark.UsageLimit || waitsForSlot ? RunPhase.Pending
+        : task.HasLiveSession && (task.Status != TaskStatus.Done || mark == InboxMark.Working) ? RunPhase.Running
+        : Maybe<RunPhase>.None;
+
+    // The words after the title: why a pending task does not run yet, or whether a running one has a turn in flight.
+    static string WordsOf(RunPhase phase, InboxMark mark, bool starting, bool waitsForSlot, bool busy) =>
+        phase == RunPhase.Pending
+            ? starting ? "starting" : mark == InboxMark.UsageLimit ? "usage limit" : waitsForSlot ? "waiting for a slot" : "pending"
+            : busy || mark == InboxMark.Working ? "working" : "idle";
+
+    // The order's moment. Pending: the task's last change, which a start held back or just asked for has just made (a new
+    // task's creation is its last change). Running: the newest session's join, so the session that started last is on top.
+    static DateTimeOffset SinceOf(TaskItem task, RunPhase phase) =>
+        phase == RunPhase.Running && task.Sessions.Count > 0 ? task.Sessions.Max(s => s.Joined) : task.UpdatedAt;
+
+    /// <summary>The list's order: pending first, then running, each newest first.</summary>
+    public static IReadOnlyList<RunEntry> Order(IEnumerable<RunEntry> entries) =>
+        entries.OrderBy(e => e.Phase).ThenByDescending(e => e.Since).ToArray();
+
+    /// <summary>
+    /// The chip's words: "4 running · 2 pending", or only the half that is not zero ("2 pending"), or empty when there
+    /// is nothing to count (then the chip is not drawn).
+    /// </summary>
+    public static string TextOf(IReadOnlyCollection<RunEntry> entries) =>
+        string.Join(" · ", new[]
+            {
+                (Count: entries.Count(e => e.Phase == RunPhase.Running), Words: "running"),
+                (Count: entries.Count(e => e.Phase == RunPhase.Pending), Words: "pending"),
+            }
+            .Where(part => part.Count > 0).Select(part => $"{part.Count} {part.Words}"));
+}

@@ -384,11 +384,11 @@ public sealed class JsonPersistenceStoreTests : IDisposable
 
         // CurrentWorkspace (task ed1a01fc) is an init property, so it is checked to make the round trip too.
         // HideSubtasks (task 173ef268) likewise, and the resizable columns' widths (task 3df2d28f), and the Inbox view
-        // once chosen (task 740a2231), and Manage's "Open a started task in its own window" unticked (Deskbar task bf20f870).
+        // once chosen (task 740a2231).
         var panel = new TasksPanelState(Open: true, Width: 512.5)
         {
             CurrentWorkspace = true, HideSubtasks = true, Columns = Deskbar.Core.Tasks.TaskColumnWidths.Default with { Sessions = 101.5 },
-            Inbox = true, StartedTaskStaysInPanel = true,
+            Inbox = true,
         };
         Assert.True(manager.SaveTasksPanel(panel).IsSuccess);
         Assert.Equal(panel, store.Load().Value.TasksPanel);
@@ -462,19 +462,21 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.True(TasksPanelState.Default.Inbox);
     }
 
-    // An older panel state has no "started task stays in the panel" key and loads as ticked, the window Deskbar task 2d3ccb8d
-    // shipped: the key stores the unticking (AppState.TasksPanelState.StartedTaskStaysInPanel).
+    // Manage's "Open a started task in its own window" is gone (Deskbar task bb7c200c), and with it the key that stored its
+    // unticking (StartedTaskStaysInPanel, task bf20f870). A file written while it existed still loads, the rest of the
+    // panel's state with it: the old key is skipped.
     [Fact]
-    public void A_panel_state_without_the_started_task_key_still_opens_the_window()
+    public void A_panel_state_with_the_removed_started_task_key_still_loads()
     {
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir, "state.json"),
-            """{"Workspaces":[],"WorkspaceRules":[],"RenameRules":[],"Inventory":{},"TasksPanel":{"Open":true,"Width":500}}""");
+            """{"Workspaces":[],"WorkspaceRules":[],"RenameRules":[],"Inventory":{},"TasksPanel":{"Open":true,"Width":500,"StartedTaskStaysInPanel":true}}""");
 
         var loaded = new JsonPersistenceStore(dir).Load();
 
         Assert.True(loaded.IsSuccess);
-        Assert.False(loaded.Value.TasksPanel!.StartedTaskStaysInPanel);
+        Assert.True(loaded.Value.TasksPanel!.Open);
+        Assert.Equal(500, loaded.Value.TasksPanel.Width);
     }
 
     // The old opt-in key is not read (task 43a11881): every save wrote "Inbox": false for a profile that never picked the

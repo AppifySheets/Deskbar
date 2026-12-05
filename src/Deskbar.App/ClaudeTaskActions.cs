@@ -1053,23 +1053,28 @@ public sealed class ClaudeTaskActions : IDisposable
     // `claude --bg` answers and the list shows the session, the start button is gone from the panel's line and thread
     // (TaskRowView.Starting) and the task's own window says Claude is starting; then the line shows the session working.
     // A failure is told as before (StartFailed). Open Claude on the task is the way to its terminal.
-    public ContextMenu? Offer(Guid id) => Offer(id, showTask: false);
+    public ContextMenu? Offer(Guid id) => Offer(id, fromAddBox: false);
 
     /// <summary>
     /// <see cref="Offer"/> for the add boxes' Enter (Ctrl+Enter until task 64c9eb8f) and play button (task 7b17a573; Petre: "only start a task and
     /// don't open a terminal. confirm it has started as a mild notification, don't even take me away from my current
     /// thread"). Everything is Offer's (the refusals, the folder pick list when there are several, the session in the
-    /// background with no terminal attached), but the note was only just added, so the task is shown as well
-    /// (<see cref="ClaudeTaskSeams.ShowStartedTask"/>, Deskbar task 2d3ccb8d; see Start): by default in its own window, on top
-    /// but without the keyboard, or in the tasks panel when Manage's "Open a started task in its own window" is unticked.
-    /// A failed start is still told the loud way, as Offer's is, since it needs Petre: nothing runs and nothing else
-    /// would say so.
+    /// background with no terminal attached), and it opens nothing (Deskbar task bb7c200c): the bar's "running · pending"
+    /// chip lists the task, lit as the last add-box start (<see cref="LastAddStart"/>). A failed start is still told the
+    /// loud way, as Offer's is, since it needs Petre: nothing runs and nothing else would say so.
     /// </summary>
-    public ContextMenu? OfferInBackground(Guid id) => Offer(id, showTask: true);
+    public ContextMenu? OfferInBackground(Guid id) => Offer(id, fromAddBox: true);
 
-    // `showTask` is the add box's start (OfferInBackground): the task it has just added is shown (ShowStartedTask) before
-    // the start, and also when the usage reserve's No keeps it unstarted. Both kinds of start run in the background.
-    ContextMenu? Offer(Guid id, bool showTask)
+    /// <summary>
+    /// The task the last add-box start was for (<see cref="OfferInBackground"/>, once its folder was chosen and the usage
+    /// reserve let it go): the bar's "running · pending" chip lights it in its list (FloatingBar.RunChip.cs, task bb7c200c).
+    /// </summary>
+    public Maybe<Guid> LastAddStart { get; private set; }
+
+    // `fromAddBox` is the add box's start (OfferInBackground): it is remembered for the chip (LastAddStart), and when the
+    // usage reserve's No keeps the task unstarted it is shown in the panel (ShowHeldTask). Both kinds of start run in the
+    // background.
+    ContextMenu? Offer(Guid id, bool fromAddBox)
     {
         if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return null;
         if (!manager.State.ClaudeTasksInEffect)
@@ -1104,11 +1109,12 @@ public sealed class ClaudeTaskActions : IDisposable
             // From an add box (background) the task was added before this is asked, so No keeps it as a plain note
             // (Deskbar task b120db86; Petre: "no should still create a task, but not start it"). An add box's start does
             // not select or scroll to the note it adds (task 7b17a573), so on No nothing showed where it went and it read
-            // as dropped: the task is shown as a start would show it (ShowStartedTask, task 2d3ccb8d, which already opens
-            // "even if it's going to hold due to limits"), its own window or the tasks panel, with no session on it.
-            if (!seams.GoPastReserve(now, showTask ? OwnWork.AddAndStart : OwnWork.Start))
+            // as dropped: the tasks panel shows it (ShowHeldTask), with no session on it. It was the task's own window
+            // until task bb7c200c; a start that goes opens nothing now, and a No is an answer to a box Petre is looking
+            // at, so the panel coming forward is expected, where a window of its own was one more thing to close.
+            if (!seams.GoPastReserve(now, fromAddBox ? OwnWork.AddAndStart : OwnWork.Start))
             {
-                if (showTask) seams.ShowStartedTask(task.Id);
+                if (fromAddBox) seams.ShowHeldTask(task.Id);
                 return;
             }
             // Asked only when a process runs one of its sessions (task 6ce93d20, review of the branch). A row Claude Code
@@ -1116,19 +1122,14 @@ public sealed class ClaudeTaskActions : IDisposable
             // Start is offered at all only when no session of the task can be opened (CanOpen), the case that row is.
             // HasRunningSession, which counts such rows, stays as it is for the recurring runner.
             if (RunsNow(now) && !seams.Confirm(AnotherSessionQuestion)) return;
-            // THE TASK'S OWN WINDOW, AT ONCE (Deskbar task 2d3ccb8d; Petre: "when i add a new task and if i want it to
-            // start immediately, open its window separately, even if it's going to hold due to limits"). An add box's
-            // start used to confirm itself with a "Claude started" card once the session was found (task 7b17a573). The
-            // task window (TasksBoard.OpenWindow, "Open in window") replaces that card: it opens here, once a folder is
-            // chosen and BEFORE the start, so it shows whatever happens next, the session arriving or the failure note in
-            // the thread, and it is there even when a limit holds the start back or the start never goes. It comes to the
-            // top of the desktop in front but does not take the keyboard, which goes back to where Petre was typing
-            // (7b17a573's "don't even take me away from my current thread"). Still no terminal: the window is Deskbar's
-            // own page on the task. Here and not in Start, because Start's other background caller, a session line's
-            // Clear (ClearSession), is not an add box and opens nothing.
-            // A contributor did not want that window, so Manage's "Open a started task in its own window" can be unticked (Deskbar task bf20f870);
-            // the seam (TasksBoard.ShowStartedTask) then shows the task in the tasks panel instead. It is called either way.
-            if (showTask) seams.ShowStartedTask(task.Id);
+            // NOTHING OPENS (Deskbar task bb7c200c; Petre: "starting a new task shouldn't open a new window immediately.
+            // let it start in the bg and show me a separate chip for all tasks that are running AND are pending so i can
+            // interact with the newly added task"). From task 2d3ccb8d to here an add box's start opened the task's own
+            // window at this point, on top of the desktop in front, because once Claude joined the task left the bar and
+            // the window was the only place it showed; Manage could swap it for the tasks panel (task bf20f870). Both
+            // are gone. The bar's "running · pending" chip (FloatingBar.RunChip.cs, ClaudeRuns) counts it from this
+            // moment (ClaudeSessions.Starting), whoever it is assigned to, and its list lights the task remembered here.
+            if (fromAddBox) LastAddStart = task.Id;
             // Always in the background (task 4bbdcaf7, see Offer): no clicked start attaches a terminal any more.
             Told(Start(task, folder, background: true, clicked: true, trust: picked));
         });
@@ -1316,7 +1317,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <see cref="Offer"/> since task 4bbdcaf7 (the menus, the line's button, the play buttons; before it only the add
     /// boxes' Enter and play button, task 7b17a573, through <see cref="OfferInBackground"/>) and a session line's Clear.
     /// Like <paramref name="quiet"/> it attaches no terminal, but a failure is told as a clicked start's is. For an add
-    /// box, Offer has already shown the task, in its own window or in the panel (<see cref="ClaudeTaskSeams.ShowStartedTask"/>).
+    /// box, the bar's "running · pending" chip shows the task (task bb7c200c, <see cref="LastAddStart"/>).
     /// Left false, the started session gets its terminal: nothing passes that today but the tests.
     /// </summary>
     //
@@ -1843,12 +1844,12 @@ public sealed record ClaudeTaskSeams(
     public Action<string> Tell { get; init; } = _ => { };
 
     /// <summary>
-    /// An add box's start is about to go (Deskbar task 2d3ccb8d, ClaudeTaskActions.OfferInBackground, once a folder is
-    /// chosen): show the task (the app's TasksBoard.ShowStartedTask). By default its own window, opened on the desktop in
-    /// front without taking the keyboard; with Manage's "Open a started task in its own window" unticked, the tasks panel on
-    /// the task and no window. Called before the start, so it shows whether the start goes, waits or fails. Nothing by default.
+    /// An add box's task the usage reserve's No kept unstarted (task b120db86, ClaudeTaskActions.OfferInBackground): the
+    /// tasks panel on it (the app's TasksBoard.ShowAddedTask), so it does not read as dropped. A start that goes shows
+    /// nothing since task bb7c200c (the bar's "running · pending" chip lists it); until then this also opened the task's
+    /// own window for every add-box start (task 2d3ccb8d). Nothing by default.
     /// </summary>
-    public Action<Guid> ShowStartedTask { get; init; } = _ => { };
+    public Action<Guid> ShowHeldTask { get; init; } = _ => { };
 
     /// <summary>
     /// Forget a session's past resumes (ClaudeSessions.Forget), when a click brings back a task the keeper had given up

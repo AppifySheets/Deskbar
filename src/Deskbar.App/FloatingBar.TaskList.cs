@@ -1181,6 +1181,9 @@ public partial class FloatingBar
         // counts nor takes off (an idle one the panel lists among the notes) keeps its line, so it does not go missing.
         var kindLines = ClaudeLinesOnBar ? NoKindLines : KindLinesOf(everyLine.Where(l => l.Claudes));
         var claudeLines = kindLines.Counted;
+        // Claude's tasks running or about to run, any assignee (task bb7c200c, FloatingBar.RunChip.cs): the chip after the
+        // kind buttons, drawn whether or not "Claude lines on the bar" is ticked.
+        var runs = RunEntriesNow();
         var flat = mine.Where(l => !kindLines.OffTheList.Contains(l.Id)).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
         // Warehouse parent and its subtasks under it: "same checkbox"). One setting, saved by the panel, so the bar and
@@ -1213,7 +1216,7 @@ public partial class FloatingBar
             $"{InboxBarOn}|{taskListExpanded}|{ToggleTasksPanel is null}|{TextOffset}|{problem.GetValueOrDefault("")}|{slots}|{editingTask}|{managerAsk}|{PermissionShape()}|" +
             $"{fold.At}|{fold.KeptSelected}|{string.Join(',', fold.Folded.Select(l => $"{l.Id}:{l.Status}:{l.Title}"))}|" +
             // The kind buttons (task a0dabf4c): a count, a kind or a tooltip title changed repaints them.
-            KindsShape(claudeLines)));
+            KindsShape(claudeLines) + "|" + RunsShape(runs)));
         if (shape == lastTaskListShape) return;
         lastTaskListShape = shape;
 
@@ -1232,7 +1235,7 @@ public partial class FloatingBar
             taskProblemHost.Visibility = problem.HasValue ? Visibility.Visible : Visibility.Collapsed;
         }
         PaintManagerLine(managerAsk);
-        PaintKindButtons(claudeLines);
+        PaintKindButtons(claudeLines, runs);
         shownTaskLines.ToList().ForEach(line => taskLinesPanel.Children.Add(TaskLineButton(line)));
         // The folded Waiting on you lines' one line, where the block ends (FoldWaiting).
         if (fold.Any) taskLinesPanel.Children.Insert(fold.At, WaitingGroupButton(fold));
@@ -1244,8 +1247,10 @@ public partial class FloatingBar
         // The manager line showing or going moves every task line down or up, so it is part of the key too.
         // The group line coming, going or moving moves the lines below it, so its place is part of the key as well.
         // The kind buttons (task a0dabf4c) by kind and count: a button coming or going, one kind taking another's place, or
-        // a count that rewraps the row onto a second line moves the buttons or the lines under the pointer.
-        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}|{string.Join(',', shownKinds)}"));
+        // a count that rewraps the row onto a second line moves the buttons or the lines under the pointer. So does the
+        // "running · pending" chip (task bb7c200c): the first add-box start can show the row with only the chip in it, a
+        // second after the press, and every note line drops by a row; its words changing width can rewrap the row too.
+        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}|{string.Join(',', shownKinds)}|{RunChipText}"));
         if (placesKey != taskLinePlaces)
         {
             taskLinePlaces = placesKey;
@@ -2418,7 +2423,8 @@ public partial class FloatingBar
                 EndTyping(clear: true, handBack: !starts);
                 // A note handed to Claude is not selected or scrolled to (task 7b17a573, Petre: "don't even take me away
                 // from my current thread"): the selection is shared with the tasks panel, and moving it would scroll the
-                // panel off the thread he has open. The task's own window, opened without the keyboard (task 2d3ccb8d), says where it went instead.
+                // panel off the thread he has open. The bar's "running · pending" chip says where it went instead (task
+                // bb7c200c; from task 2d3ccb8d until then the task's own window opened).
                 if (starts) StartAddedTask(task.Id);
                 else ShowAddedTask(task.Id);
             })
@@ -2473,8 +2479,8 @@ public partial class FloatingBar
     //
     // Since task 7b17a573 the start runs in the background (StartClaudeInBackground, the App's
     // ClaudeTaskActions.OfferInBackground): no Claude terminal opens, so with one folder the keyboard goes straight back to
-    // where Petre was. The task's own window opens on top without taking the keyboard (Deskbar task 2d3ccb8d; it replaced
-    // the "Claude started" card), so the hand-back below still lands in the window he typed from.
+    // where Petre was. Since task bb7c200c no window opens either (from task 2d3ccb8d the task's own window did): the
+    // "running · pending" chip counts the task, and is repainted once the start has gone (RepaintAfterStart).
     void StartAddedTask(Guid id)
     {
         if (AddedTaskStarter is not { } start) return;
@@ -2490,10 +2496,26 @@ public partial class FloatingBar
                 // message box in front keeps it.
                 if (StartClaudeInBackground is not null)
                     pick.Closed += (_, _) => Dispatcher.BeginInvoke(() => HandBackAfterPick(PickBoxWaits), DispatcherPriority.Background);
+                pick.Closed += (_, _) => RepaintAfterStart();
             }
-            else GiveTaskKeyboardBack();
+            else
+            {
+                GiveTaskKeyboardBack();
+                RepaintAfterStart();
+            }
         }, DispatcherPriority.Input);
     }
+
+    // THE CHIP CATCHES THE START AT ONCE (review of task bb7c200c). The start's own pulse (ClaudeSessions.Launch, through
+    // ClaudeActivityChanges) repaints the bar, but that paint is skipped while the list must wait (TaskListMustWait: the
+    // pick list still open, the press not yet released), and nothing on the board changes then, so the chip would wait for
+    // the next poll, 15 seconds on, to say "pending". Once the press or the pick is over this paints again; the paint
+    // compares its shape, so when the pulse already drew the chip it costs a comparison.
+    void RepaintAfterStart() =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!TaskListMustWait) PaintTaskList();
+        }, DispatcherPriority.Background);
 
     // The keyboard goes back once the pick is over, BOXES INCLUDED (Deskbar task 27fd078f). The usage reserve's question
     // now comes after the folder is picked (ClaudeTaskActions.Offer: a pick list opened the moment a box closed showed

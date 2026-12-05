@@ -1718,31 +1718,32 @@ UC5. "Check for updates…" from the tray finds the newest release whatever the 
 
 AS1. Type a note into the bar's box. After the important and urgent toggles there is a play button, "Add and start
      Claude". Press it: the note is added, the box empties and the keyboard goes back to the window you were typing
-     in. No Claude terminal opens and the desktop does not change (task 7b17a573). The task's own window opens at once
-     (Deskbar task 2d3ccb8d), the same window "Open in window" gives, on top of the other windows but without the
-     keyboard: keep typing and the keys go to the window you were in. The session shows up in the task window as it
-     starts. The task shows in the tasks panel's Claude block.
-AS2. (Task 64c9eb8f.) Type another note and press Enter, Enter instead: the same, its task window opens. Ctrl+Enter,
-     Enter only adds (and selects the new note) and opens no window. On a workspace with no folder (no repo, no VS Code
-     window), Enter, Enter only adds too and no folder list opens; the play button there still opens it.
+     in. No Claude terminal opens and the desktop does not change (task 7b17a573). No window opens either (task
+     bb7c200c; until then the task's own window opened, task 2d3ccb8d): keep typing and the keys go to the window you
+     were in. The kind row above the notes gets a blue chip, "1 pending" (or "N running · 1 pending" beside other
+     sessions), and within a few seconds the count moves from pending to running.
+AS2. (Task 64c9eb8f.) Type another note and press Enter, Enter instead: the same, nothing opens and the chip counts it.
+     Ctrl+Enter, Enter only adds (and selects the new note), and the chip does not count it. On a workspace with no
+     folder (no repo, no VS Code window), Enter, Enter only adds too and no folder list opens; the play button there
+     still opens it.
 AS3. The tasks panel, + Add: the same play button sits after the toggles, before the workspace chip, and Enter
      does the same (Ctrl+Enter only adds). The box closes once the note is added, the panel stays on the task and
-     thread you had open, and the task's window opens beside it without taking the keyboard.
-AS3a. (Task 2d3ccb8d.) While usage is past the hold (the bar's meter red, or "Waits to start" lines on other tasks),
-     add a note with Enter, Enter: its window still opens straight away and shows what happens to the start.
-AS3b. Make a start fail (a workspace whose one folder is untrusted): Enter still tells you at once, with the
-     trust offer, and the task window, already open, shows the failure in its thread.
-AS3c. Two notes added with Enter in a row: two task windows, the second a little down and right of the first. With two
-     folders, pick one from the list: the task window opens after the pick, and the keyboard goes back to the window
-     you were typing in. Esc on the list opens no window.
-AS3d. (Open a started task in its own window, Inbox view.) Open Manage, Settings: under "Claude Code sessions keep
-     their tasks in the task list" the box "Open a started task in its own window" is ticked (the tasks panel's Filter
-     sheet has no such box). Untick it. Add a note in the bar's box with Enter, Enter: no task window opens, and the
-     tasks panel comes forward on the new task's page, with Claude's messages coming in. No "Claude started" card
-     shows. Do the same from the panel's own add box and with the play button: the same. Tick "Open in windows" in the
-     Filter sheet as well: a started task still opens no window (the two boxes do not depend on each other). Close and
-     reopen the panel, then restart Deskbar: the box is still unticked. Untick "Claude Code sessions keep their tasks
-     in the task list": the box greys out. Tick everything again: Enter, Enter opens the task window as in AS1.
+     thread you had open, and no task window opens.
+AS3a. (Task bb7c200c.) Click the chip: a list drops from it, "Pending" first, then "Running", the newest at the top of
+     each, every task with its state after the title (starting, waiting for a slot, usage limit, working, idle). The
+     task you last started from an add box is highlighted. Tasks assigned to Claude are in it, though the bar has no
+     line for them. A task waiting on you (a question, a merge, a finished one) is not: its kind button counts it.
+     Click a task: its own window opens. Esc, or a click elsewhere, closes the list.
+AS3b. While usage is past the hold (the bar's meter red, or "Waits to start" lines on other tasks), add a note with
+     Enter, Enter and answer Yes: the chip counts it as pending, and its line in the list says "usage limit" or
+     "waiting for a slot". Answer No instead: the note is kept, nothing starts, the chip does not count it, and the
+     tasks panel comes forward on the note (task b120db86).
+AS3c. Make a start fail (a workspace whose one folder is untrusted): Enter still tells you at once, with the trust
+     offer, no window opens, and the chip drops the task once the start has given up.
+AS3d. Manage, Settings: under "Claude Code sessions keep their tasks in the task list" there is no "Open a started
+     task in its own window" box any more (task bb7c200c). A profile that had it unticked still starts as before.
+AS3e. Tick "Claude lines on the bar" in the Inbox's Filter sheet: the chip stays, still counting Claude's own tasks.
+     With no session running and nothing waiting to start, the chip is gone.
 AS4. In a workspace whose tasks know several folders (or none), the button adds the note and opens the folder pick
      list at the pointer, as "Start Claude on this" does. Esc on the list leaves a plain note.
 AS5a. (Task 3a872301.) Type `/` in the bar's box on a workspace whose tasks know this repo. A list opens under the box
@@ -1772,7 +1773,7 @@ AS5. The button on an empty box adds nothing and starts nothing. With Claude ses
 
 AW1. Work in a browser window, then press the camera in the bar's add row, right after the important and urgent
      toggles. Without typing anything: a task called "Picture" is added to the workspace you are on, Claude starts on it
-     in the background and the task's own window opens without the keyboard (task 2d3ccb8d). The keyboard goes back to the browser. Open the task: its
+     in the background, nothing opens and the bar's running/pending chip counts it (task bb7c200c). The keyboard goes back to the browser. Open the task: its
      description reads "Picture of the window "<the browser's title>" (msedge) on screen." with the picture under it,
      the browser window alone (no bar, no strip, no black border round it). The session renames the task after reading.
 AW2. Type "Why is this red" in the box, then press the camera: the task is called "Why is this red", same picture.
@@ -2411,7 +2412,7 @@ RA1. With usage past the line, Start Claude on this on a task with no session: a
 RA2. A comment on a task with a session, past the line: the same box, "Send it anyway?". No: the comment is not posted and the words are still in the box. Yes: it posts and wakes the session. A comment on a task no Claude works on posts without a box.
 RA3. Reevaluate (panel and bar menus), Wake now on a recurring task, and a session line's Clear each ask first; No leaves things as they were (Clear stops nothing).
 RA4. Under the line none of these ask. Start anyway and Open Claude never ask.
-RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board as a note with no session, and its own window opens on it (or the tasks panel shows it, with "Open a started task in its own window" unticked); nothing starts and no Waits-to-start line. The same from the panel's add box. Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
+RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board as a note with no session, and the tasks panel comes forward on it (task bb7c200c; until then its own window opened); nothing starts and no Waits-to-start line. The same from the panel's add box. Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
 RA5. Hold a task, then have the manager pass on your words to it ("The user says: ..."): the task stays held, its thread says the manager's comment has not reached the session because the task is held by you, and the trace has "waits, the task is held by the user". Choose Start anyway (or comment yourself): the hold ends and the relayed comment goes on the next list.
 
 

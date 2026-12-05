@@ -467,7 +467,7 @@ public sealed partial class TasksBoard : IDisposable
             TaskSkills = taskSkills,
             TaskMentions = taskMentions,
             // The add box's Start Claude button (task 3c40dec9): none, as StartClaude, while Claude cannot be started.
-            // Since task 7b17a573 it starts in the background (`startClaudeInBackground`, no terminal; the task's own window opens without the keyboard, task 2d3ccb8d)
+            // Since task 7b17a573 it starts in the background (`startClaudeInBackground`, no terminal; nothing opens, task bb7c200c)
             // when the App gives that; the tests give only `startClaude`.
             AddNoteAndStartClaude = (startClaudeInBackground ?? startClaude) is { } start
                 ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(start, title, workspace, quadrant, describe)
@@ -942,10 +942,10 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     /// <param name="id">The task.</param>
     /// <param name="activate">
-    /// False for an add box's start (Deskbar task 2d3ccb8d, ClaudeTaskSeams.OpenTaskWindow): the window opens, or comes
-    /// to the desktop in front, on top of the other windows, but the keyboard stays where Petre was typing, since he may
-    /// be adding the next note (task 7b17a573: "don't even take me away from my current thread"). Every click on "Open
-    /// in window" activates, as before.
+    /// False: the window opens, or comes to the desktop in front, on top of the other windows, but the keyboard stays
+    /// where Petre was typing (task 7b17a573: "don't even take me away from my current thread"). An add box's start
+    /// passed it from task 2d3ccb8d until task bb7c200c, when that start stopped opening any window; the windows reopened
+    /// at start use the same no-activation path (RestoreWindows). Every click on "Open in window" activates, as before.
     /// </param>
     public Result OpenWindow(Guid id, bool activate = true) => OpenWindow(id, activate, restore: null);
 
@@ -1274,15 +1274,14 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
-    /// What an add box's start does for the task, once a folder is chosen and before the session starts (Deskbar task
-    /// 2d3ccb8d, ClaudeTaskSeams.ShowStartedTask). By default its own window, on top of the desktop in front without the
-    /// keyboard (OpenWindow with activate: false). With Manage's "Open a started task in its own window" unticked, no
-    /// window: the panel comes forward on the task (ShowTask, which in the Inbox is the task's page). Whatever the panel's
-    /// view is, and whatever "Open in windows" says: the two boxes are independent, since that one is about a task Petre opens himself.
+    /// An add box's task the usage reserve's No kept unstarted (task b120db86, ClaudeTaskSeams.ShowHeldTask): the panel comes
+    /// forward on it (ShowTask, which in the Inbox is the task's page), so it does not read as dropped. Until task bb7c200c
+    /// every add-box start came here and, by default, opened the task's own window (task 2d3ccb8d; Manage's "Open a
+    /// started task in its own window", task bf20f870, chose between the two). A start that goes now opens nothing: the
+    /// bar's "running · pending" chip lists it.
     /// </summary>
-    public Result ShowStartedTask(Guid id)
+    public Result ShowAddedTask(Guid id)
     {
-        if (manager.State.StartedTaskInWindow) return OpenWindow(id, activate: false);
         if (shutDown) return Result.Failure("Deskbar is closing");
         // OpenWindow says an unknown task as a failure; ShowTask would select it and open the panel on nothing.
         if (!tasks.Board.Tasks.Any(t => t.Id == id)) return Result.Failure("that task is no longer on the board");
@@ -1803,7 +1802,7 @@ public sealed partial class TasksBoard : IDisposable
     bool AddNoteAndStartClaude(Action<Guid> startClaude, string title, Maybe<Guid> workspace, Quadrant quadrant,
         Func<Guid, Result<string>>? describe) =>
         // Not selected or scrolled to (show: false, task 7b17a573; Petre: "don't even take me away from my current
-        // thread"): the panel stays on the thread he has open, and the task's own window, opened without the keyboard (task 2d3ccb8d), shows the start.
+        // thread"): the panel stays on the thread he has open, and the bar's "running · pending" chip lists the start (task bb7c200c).
         AddNote(title, workspace, quadrant, describe: describe, show: false,
             added: id => window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input)).IsSuccess;
 

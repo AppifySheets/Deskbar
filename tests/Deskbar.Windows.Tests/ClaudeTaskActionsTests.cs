@@ -45,8 +45,9 @@ public class ClaudeTaskActionsTests
         public List<Maybe<string>> Models { get; } = [];
         public List<string> Asked { get; } = [];
         public List<string> Told { get; } = [];
-        // The task windows an add box's start opened (Deskbar task 2d3ccb8d, ShowStartedTask), by task, and how many
-        // starts had been asked of Claude when each opened, so a test can tell the window came before the start.
+        // The tasks shown in the panel because the usage reserve's No kept an add box's task unstarted (task b120db86,
+        // ShowHeldTask), by task, and how many starts had been asked of Claude by then. Since task bb7c200c a start that
+        // goes shows nothing, so outside that No this stays empty.
         public List<(Guid Task, int StartsBefore)> TaskWindows { get; } = [];
         // The usage reserve's question (task 7b445bda, GoPastReserve): each act asked about, and Petre's answer (yes by
         // default, as outside the reserve).
@@ -141,7 +142,7 @@ public class ClaudeTaskActionsTests
                 MissingTools = () => Missing,
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
-                ShowStartedTask = id => TaskWindows.Add((id, Starts.Count)),
+                ShowHeldTask = id => TaskWindows.Add((id, Starts.Count)),
                 GoPastReserve = (_, work) =>
                 {
                     ReserveAsked.Add(work);
@@ -1082,11 +1083,11 @@ public class ClaudeTaskActionsTests
     // Task 7b17a573 (Petre: "only start a task and don't open a terminal. ... don't even take me away from my current
     // thread"): the add boxes' Enter and play button start through OfferInBackground. The session starts in the task's
     // one folder, but no terminal is attached and the desktop stays where it was, and nothing is told or asked. Since
-    // Deskbar task 2d3ccb8d ("open its window separately, even if it's going to hold due to limits") the task's own
-    // window opens instead of the old "Claude started" card, and it opens BEFORE the start is asked of Claude, so it
-    // shows a start that waits as much as one that goes.
+    // Deskbar task 2d3ccb8d the task's own window opened here, before the start. Since task bb7c200c (Petre: "starting
+    // a new task shouldn't open a new window immediately. let it start in the bg") nothing opens: the bar's "running ·
+    // pending" chip lists the task, and the start is remembered so the chip's list lights it (LastAddStart).
     [Fact]
-    public void A_background_start_opens_the_task_window_first_and_no_terminal() => StaThread.Run(() =>
+    public void A_background_start_opens_nothing_and_is_remembered_for_the_chip() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
@@ -1097,14 +1098,14 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
-        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
+        Assert.Empty(rig.TaskWindows);
         Assert.Empty(rig.Launches);
         Assert.Empty(rig.Consoles);
         Assert.Empty(rig.BroughtForward);
         Assert.Equal(before, rig.Harness.Desktops.CurrentId);
         Assert.Empty(rig.Told);
         Assert.Empty(rig.Asked);
-
+        Assert.Equal(Maybe.From(task.Id), rig.Actions.LastAddStart);
     });
 
     // Task 4bbdcaf7 (Petre: "starting a task by pressing the play shouldn't open the terminal, just start it"): the
@@ -1130,12 +1131,14 @@ public class ClaudeTaskActionsTests
         Assert.Equal(before, rig.Harness.Desktops.CurrentId);
         Assert.Empty(rig.Told);
         Assert.Empty(rig.Asked);
+        // Not an add box's start: the chip's list lights nothing for it.
+        Assert.False(rig.Actions.LastAddStart.HasValue);
     });
 
     // A background start that fails is told as a clicked start's failure is (task 7b17a573): Petre asked for it, and
-    // nothing runs. The task window had already opened (task 2d3ccb8d), where the thread's failure note shows too.
+    // nothing runs. No window opens for it either (task bb7c200c): the box that tells it is the one thing to see.
     [Fact]
-    public void A_failed_background_start_is_told_and_its_task_window_stays() => StaThread.Run(() =>
+    public void A_failed_background_start_is_told_and_opens_no_window() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
@@ -1146,7 +1149,7 @@ public class ClaudeTaskActionsTests
         rig.Settle();
 
         Assert.Contains("claude exited with code 1.", Assert.Single(rig.Told), StringComparison.Ordinal);
-        Assert.Equal([(task.Id, 0)], rig.TaskWindows);
+        Assert.Empty(rig.TaskWindows);
         Assert.Empty(rig.Launches);
     });
 
@@ -1171,8 +1174,9 @@ public class ClaudeTaskActionsTests
     });
 
     // Deskbar task b120db86 (Petre: "no should still create a task, but not start it"): an add box's start answered No in
-    // the usage reserve keeps the task it added, starts nothing, and shows the task as a start would, so it does not
-    // look dropped. The question is the add box's own, whose wording says No keeps the task.
+    // the usage reserve keeps the task it added, starts nothing, and shows the task in the tasks panel (ShowHeldTask), so
+    // it does not look dropped. The question is the add box's own, whose wording says No keeps the task. Nothing was
+    // started, so the chip's list has no start to light.
     [Fact]
     public void An_add_box_start_refused_at_the_reserve_keeps_and_shows_the_task() => StaThread.Run(() =>
     {
@@ -1189,6 +1193,7 @@ public class ClaudeTaskActionsTests
         Assert.Equal([(task.Id, 0)], rig.TaskWindows);
         Assert.Contains(rig.Tasks.Board.Tasks, t => t.Id == task.Id);
         Assert.Empty(rig.Told);
+        Assert.False(rig.Actions.LastAddStart.HasValue);
     });
 
     // The menu's Start Claude on this, refused at the reserve, still asks the plain start question and opens nothing:
@@ -1542,7 +1547,7 @@ public class ClaudeTaskActionsTests
             Assert.Equal([task.Id], rig.TaskStops);
             Assert.Empty(rig.Stopped);
             Assert.Equal(("Fix the bar", folder), Assert.Single(rig.Starts));
-            // Clear starts in the background too, but it is not an add box: no task window (Deskbar task 2d3ccb8d).
+            // Clear starts in the background too, and like every start that goes it shows nothing (task bb7c200c).
             Assert.Empty(rig.TaskWindows);
         }
         finally
