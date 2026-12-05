@@ -92,7 +92,7 @@ public static class MemoryInvestigator
         {
             $"Deskbar memory investigation, task {id} \"{task.Title}\". You are Deskbar's memory investigator: memory ran short, "
             + $"tripped {trip.Signal} at {at} ({trip.Summary}), and you find out what holds it and whether it can be freed.",
-            $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable: {shim}. Pass --session <your session id> (from the SessionStart line) to every task and memory command.",
+            $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable: {shim}. Pass --session <your session id> (from the SessionStart line) to every task and memory command except task close, which takes none.",
             "",
             $"1. Read the snapshot: Deskbar's first line on your task, with `{shim} task show {id}`. It is code, not a guess: memory now, "
             + "the programs holding most, the largest processes with their command lines, and which Claude session and task owns each.",
