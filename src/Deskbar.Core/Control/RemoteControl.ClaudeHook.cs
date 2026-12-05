@@ -617,12 +617,17 @@ public sealed partial class RemoteControl
     // and nobody noticed for a day; the tests that pin both ways now say why, so a conflict cannot drop them quietly again.
     // The Chat tab no longer folds a reply after an ask (PR 930, Petre: "get rid of folded responses for good"), so these
     // words are the only guard: fight the repeat here or in the briefing, never by hiding a message.
+    //
+    // NO CLOSING LINE AT ALL (Petre, 2026-12-05, on this task): "i don't want a report after a question", "let a question
+    // be the last thing in the chat", and "if it's not a question and it's a report, then it's a report". PR 922 allowed
+    // "at most one short line"; that line is gone, so the question is the last bubble. A turn that asked nothing still
+    // ends with its report as before: this text only reaches a session right after an ask.
     public const string EndTurnText =
         "Your question is on the board, where the user reads and answers it, so this turn needs no report. "
         // "Once ... owe" and not "now": the ask's reply can carry a deployHint or handOverHint that asks for one more
         // command, and the briefing wants a deploy-check after a hand-over (review finding on PR 922).
-        + "Once you have run any task command you still owe (one the ask's reply names, or a deploy-check after a hand-over), end your turn: "
-        + "write no closing reply, or at most one short line, and do not say the question again or sum up your work. "
+        + "Once you have run any task command you still owe (one the ask's reply names, or a deploy-check after a hand-over), end your turn "
+        + "with no closing reply at all: the question is the last thing the user sees, so do not say it again, sum up your work or add a line. "
         + "If the user needs something the question leaves out, ask again with a fuller question, not in a reply.";
 
     ControlReply AskedReply(TaskBoard board, TaskItem task, bool gaveOptions)
