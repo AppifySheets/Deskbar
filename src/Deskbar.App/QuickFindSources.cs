@@ -6,6 +6,7 @@ using Deskbar.Core.Abstractions;
 using Deskbar.Core.Domain;
 using Deskbar.Core.QuickFind;
 using Deskbar.Windows.Control;
+using Deskbar.Windows.Processes;
 
 namespace Deskbar.App;
 
@@ -153,16 +154,47 @@ public static class QuickFindSources
     // it by the same expectation `deskbar.cmd start` uses (StartIn). Switching FIRST is what makes a packaged
     // app land right: its window belongs to ApplicationFrameHost, which nothing can expect, so it simply opens
     // on the desktop in front (probes, decision c). With no workspace (an unnamed desktop) it starts here.
-    public static Result Launch(WorkspaceManager manager, FindResult result)
+    public static Result Launch(WorkspaceManager manager, FindResult result) =>
+        Launch(manager, result, ProgramStarter.Start);
+
+    // The same with the start handed in, so Ctrl+Shift+Enter (GoAsAdmin) lands exactly where Enter would, only elevated.
+    static Result Launch(WorkspaceManager manager, FindResult result, Func<Core.Control.ProgramLaunch, Result<int?>> starter)
     {
         if (result.Launch is not { } target) return Result.Failure("Nothing to start.");
         // A new window of a running program is simply started: it opens where Petre is, which is what its row
         // said, so there is no workspace to switch to and no window to expect.
         var started = result.Kind != FindKind.NewWindow && result.Place.WorkspaceId is { } workspace
             ? (Current(manager) == workspace ? Result.Success() : manager.Switch(workspace))
-                .Bind(() => manager.StartIn(workspace, target, ProgramStarter.Start))
-            : ProgramStarter.Start(target.Launch);
+                .Bind(() => manager.StartIn(workspace, target, starter))
+            : starter(target.Launch);
         return started.IsSuccess ? Result.Success() : Result.Failure(started.Error);
+    }
+
+    // CTRL+SHIFT+ENTER: the row's program, run as administrator (Deskbar task 293be41a). AdminStart decides what is
+    // started; this puts it where Enter would have put it:
+    //   a row that starts something (StartMenu, Remembered, NewWindow) keeps its own destination, so a not-running
+    //   program still switches to the workspace its row names first, and is held there by name as Enter's start is;
+    //   a WINDOW row starts a new elevated copy of the window's program where Petre is, as a new window row does: the
+    //   window he searched for stays where it is.
+    // The UAC prompt comes up on the secure desktop and the start runs off the UI thread
+    // (DetachedLauncher.StartAsAdministrator); its failure goes to the trace, since the box has closed by then.
+    // A row with nothing to run elevated (a tab, a bookmark, Deskbar's own window) answers AdminStart.NotPossible,
+    // which QuickFind shows beside the box rather than dropping the row.
+    public static Result GoAsAdmin(WorkspaceManager manager, IReadOnlyList<StartMenuApp> startMenu, FindResult result)
+    {
+        var known = result is { Kind: FindKind.Window, Window: { } window }
+            ? manager.KnownWindows.FirstOrDefault(w => w.Handle == window)
+            : null;
+        if (AdminStart.Of(result, known?.ProcessPath, startMenu, known?.ProcessName) is not { } launch) return Result.Failure(AdminStart.NotPossible);
+        // NO EXPECTATION for an elevated start (review finding 1): the start answers success before the UAC prompt is
+        // even answered, so a "No" could never withdraw it, and for its 30 s the program's row would vanish from quick
+        // find (AwaitedProcesses) and the next ordinary window of that exe would be claimed. The switch to the row's
+        // workspace has already put Petre where the window should open, so nothing needs holding there.
+        var elevated = result.Kind == FindKind.Window
+            ? result with { Kind = FindKind.NewWindow, Launch = new LaunchTarget(launch, null) }
+            : result with { Launch = new LaunchTarget(launch, null) };
+        return Launch(manager, elevated, start => DetachedLauncher.StartAsAdministrator(start.Program, start.Arguments, start.WorkingDirectory,
+            error => ClickTrace.Write($"quick find: {error}")));
     }
 
     // Whether a roster argument names a file or folder, asked only of LOCAL rooted paths: this runs on the UI

@@ -13,6 +13,7 @@ namespace Deskbar.App;
 //   catalog   every result there is right now (open windows and tabs; launchable programs later)
 //   recent    workspaces by recent use, for ranking ties
 //   go        what Enter does to a result: go to its window, select its tab, or start it
+//   goAsAdmin what Ctrl+Shift+Enter does: start the result's program as administrator (Deskbar task 293be41a)
 //   colourOf  a place's lane colour, the same one the bar draws, or null for a place with none
 //   iconOf    a result's icon
 //
@@ -45,6 +46,7 @@ public sealed class QuickFind : IDisposable
     readonly Func<FindResult, ImageSource?> iconOf;
     readonly Action? refreshSources;
     readonly Action<nint>? bringForward;
+    readonly Func<FindResult, Result>? goAsAdmin;
     // Background priority so a tick queued behind keystrokes lets them through first (see the class comment).
     readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     readonly IDisposable subscriptions;
@@ -85,7 +87,7 @@ public sealed class QuickFind : IDisposable
     //                   would show with no keyboard focus (finding 2)
     public QuickFind(QuickFindWindow window, Func<IReadOnlyList<FindResult>> catalog, Func<IReadOnlyList<Guid>> recent,
         Func<FindResult, Result> go, Func<FindPlace, string?> colourOf, Func<FindResult, ImageSource?> iconOf,
-        Action? refresh = null, Action<nint>? bringForward = null)
+        Action? refresh = null, Action<nint>? bringForward = null, Func<FindResult, Result>? goAsAdmin = null)
     {
         this.window = window;
         this.catalog = catalog;
@@ -95,6 +97,7 @@ public sealed class QuickFind : IDisposable
         this.iconOf = iconOf;
         refreshSources = refresh;
         this.bringForward = bringForward;
+        this.goAsAdmin = goAsAdmin;
 
         timer.Tick += (_, _) => Tick();
         // Up, Down and Enter act on the rows for the text in the box, so a search still waiting runs first.
@@ -106,6 +109,7 @@ public sealed class QuickFind : IDisposable
                 Defer(text, catalogue: false);
             }),
             window.Chosen.Subscribe(Choose),
+            window.ChosenAsAdmin.Subscribe(ChooseAsAdmin),
             window.Dismissed.Subscribe(_ =>
             {
                 timer.Stop();
@@ -236,6 +240,25 @@ public sealed class QuickFind : IDisposable
                 Render(typed: false);
             });
     }
+
+    // Ctrl+Shift+Enter. Unlike Enter, a failure does NOT drop the row: it almost always means the row has nothing to run
+    // as administrator (a tab, a bookmark), which says nothing about whether the row is still there, so the reason goes
+    // in the count's place and the box stays open for a plain Enter. The elevated start itself runs after the UAC
+    // prompt, off this thread, so its own failure never comes back here (DetachedLauncher.StartAsAdministrator).
+    //
+    // On success the box is NOT dismissed here, unlike Enter (review finding 2): the elevation request leaves on a pool
+    // thread a moment later, and UAC puts its prompt on the secure desktop only when the asker is in front. A box that
+    // hid at once would hand the foreground to whatever was behind it first, and the prompt would come up as a flashing
+    // taskbar button instead. So the box stays in front, says it is starting, and closes itself the usual way
+    // (Deactivated) when the prompt, or the elevated program, takes the screen.
+    void ChooseAsAdmin(string key)
+    {
+        if (shown.FirstOrDefault(r => r.Key == key) is not { } result) return;
+        (goAsAdmin?.Invoke(result) ?? Result.Failure(AdminStart.NotPossible)).Match(() => window.ShowNote(Elevating), window.ShowNote);
+    }
+
+    // What the count says while the UAC prompt is on its way.
+    internal const string Elevating = "starting as admin...";
 
     public void Dispose()
     {

@@ -34,6 +34,8 @@ public partial class QuickFindWindow : Window
 
     readonly Subject<string> typed = new();
     readonly Subject<string> chosen = new();
+    // Ctrl+Shift+Enter or Ctrl+Shift+click on a row: start its program as administrator (Deskbar task 293be41a).
+    readonly Subject<string> chosenAsAdmin = new();
     readonly Subject<Unit> dismissed = new();
     readonly Dictionary<string, Border> rowsByKey = [];
     IReadOnlyList<string> pieces = [];
@@ -52,7 +54,7 @@ public partial class QuickFindWindow : Window
     {
         InitializeComponent();
         Query.TextChanged += (_, _) => typed.OnNext(Query.Text);
-        PreviewKeyDown += (_, e) => e.Handled = Press(e.Key);
+        PreviewKeyDown += (_, e) => e.Handled = Press(e.Key, Keyboard.Modifiers);
         // Clicking anywhere else closes it, like the Start menu: a finder left open behind the app you went to
         // would only be in the way.
         Deactivated += (_, _) => Dismiss();
@@ -60,6 +62,7 @@ public partial class QuickFindWindow : Window
 
     public IObservable<string> Typed => typed.AsObservable();
     public IObservable<string> Chosen => chosen.AsObservable();
+    public IObservable<string> ChosenAsAdmin => chosenAsAdmin.AsObservable();
     public IObservable<Unit> Dismissed => dismissed.AsObservable();
 
     // Rows in display order, which is the order Up and Down walk. For the controller and the tests.
@@ -82,6 +85,11 @@ public partial class QuickFindWindow : Window
     public const string SearchingText = "searching...";
 
     public void ShowSearching() => Count.Text = SearchingText;
+
+    // A short word in the count's place, such as AdminStart.NotPossible when Ctrl+Shift+Enter has nothing to run as
+    // administrator. The next redraw for typed text puts the count back; a background refresh that changes nothing
+    // leaves it, and so do Up and Down, so it stays until Petre types or the box closes.
+    public void ShowNote(string text) => Count.Text = text;
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
@@ -158,8 +166,9 @@ public partial class QuickFindWindow : Window
         Highlight(typed ? Keys.FirstOrDefault() : FindHighlight.Keep(Keys, Highlighted), scroll: typed);
     }
 
-    // Keyboard handling, as one method so the tests can drive it without a real key event.
-    public bool Press(Key key)
+    // Keyboard handling, as one method so the tests can drive it without a real key event. Ctrl+Shift with Enter is
+    // Windows' own "run as administrator" chord (the Start menu and the Run box), so it means the same here.
+    public bool Press(Key key, ModifierKeys modifiers = ModifierKeys.None)
     {
         if (key is Key.Enter or Key.Down or Key.Up) Settling();
         switch (key)
@@ -168,7 +177,7 @@ public partial class QuickFindWindow : Window
                 Dismiss();
                 return true;
             case Key.Enter:
-                if (Highlighted is { } key0) chosen.OnNext(key0);
+                if (Highlighted is { } key0) (AsAdmin(modifiers) ? chosenAsAdmin : chosen).OnNext(key0);
                 return true;
             case Key.Down:
                 Highlight(FindHighlight.Move(Keys, Highlighted, +1), scroll: true);
@@ -230,9 +239,14 @@ public partial class QuickFindWindow : Window
         }
 
         var border = new Border { Child = grid, Padding = new Thickness(8, 5, 8, 5), CornerRadius = new CornerRadius(6), Opacity = faded ? 0.55 : 1, Cursor = Cursors.Hand };
-        border.MouseLeftButtonUp += (_, _) => chosen.OnNext(row.Key);
+        border.MouseLeftButtonUp += (_, _) => (AsAdmin(Keyboard.Modifiers) ? chosenAsAdmin : chosen).OnNext(row.Key);
         return border;
     }
+
+    // Both Ctrl and Shift held, as the Start menu asks. (With Alt down as well WPF reports Key.System, not Enter, so a
+    // Ctrl+Shift+Alt+Enter never gets this far.)
+    internal static bool AsAdmin(ModifierKeys modifiers) =>
+        modifiers.HasFlag(ModifierKeys.Control) && modifiers.HasFlag(ModifierKeys.Shift);
 
     // The title with every occurrence of every typed piece in bold, so Petre can see why a row matched (the
     // match can also be in the workspace or the window a tab is in, which the header and detail show).

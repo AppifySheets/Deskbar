@@ -19,6 +19,8 @@ A browser window is listed by its tabs, so you find the page, not the window tha
 
 A program that is already running is offered once more as a new window row, which opens another window of it on the desktop you are on, as a middle click on its taskbar button does. Type the program's name (`code`, `edge`) while it has several windows open and that row comes first, so Enter opens the new window. With one window open, Enter still goes to that window and the new window row sits below it.
 
+To run a program as administrator, press `Ctrl+Shift+Enter` instead of Enter, the same chord the Start menu uses, or hold `Ctrl+Shift` while you click the row. Windows asks for your permission first. It works on a program that is not running, on a new window row, and on an open window, where it starts another copy of that window's program elevated, on the desktop you are on, and leaves the window itself where it is. A browser tab or a bookmark has nothing to run as administrator, so the box says so and stays open.
+
 Workspace bookmarks are in the list as well: programs and apps under "*workspace*, bookmarks", links under "*workspace*, links". Type a few letters of the bookmark's name, the program it starts or the site it opens, and Enter switches to the bookmark's workspace and opens it there, exactly as clicking its chip on the bar does. A program or app bookmark ranks with the open windows, so it comes first when its name starts with what you typed. A program bookmark whose program is already running is left out, as its chip is hidden on the bar, and its window is listed instead. A link ranks just below everything open, so a tab that already shows the page wins and Enter does not open it twice.
 
 ## Settings
