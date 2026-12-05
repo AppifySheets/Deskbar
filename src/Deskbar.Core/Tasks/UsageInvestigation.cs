@@ -135,14 +135,30 @@ public static class UsageInvestigations
         $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}.";
 
     /// <summary>
-    /// The investigation that may send `usage alert` from <paramref name="sessionId"/>: an open one whose session it is and
-    /// that has not alerted yet. The refusal says which of those failed, for the session to read.
+    /// The open investigation whose session is <paramref name="sessionId"/>, alerted or not: what `memory stop` needs, since
+    /// the investigator is resumed to carry out the user's answer after it has sent its one alert. The refusal says which
+    /// of the two failed, for the session to read; <paramref name="verb"/> is the pipe form named in it ("usage alert",
+    /// "memory stop"), and its first word says which investigator the forms are for.
     /// </summary>
-    public static Result<UsageInvestigation> AlertFrom(IReadOnlyList<UsageInvestigation> past, TaskBoard board, string sessionId) =>
+    public static Result<UsageInvestigation> OpenFrom(IReadOnlyList<UsageInvestigation> past, TaskBoard board, string sessionId,
+        string verb = "usage alert") =>
         past.Where(p => p.SessionId is { } own && string.Equals(own, sessionId, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(p => p.At).TryFirst()
-            .ToResult("usage alert is only for Deskbar's usage investigator session, and this session is not one")
-            .Ensure(p => !p.Alerted, "this investigation already sent its usage alert; one is all it gets")
+            .ToResult($"{verb} is only for Deskbar's {verb.Split(' ')[0]} investigator session, and this session is not one")
+            .Ensure(p => board.Tasks.TryFirst(t => t.Id == p.TaskId).Map(IsOpen).GetValueOrDefault(false),
+                $"this investigation's task is done or closed, so {verb} has nothing to act on");
+
+    /// <summary>
+    /// The investigation that may send `usage alert` (or, with <paramref name="verb"/>, `memory alert`) from
+    /// <paramref name="sessionId"/>: an open one whose session it is and that has not alerted yet. The refusal says which of
+    /// those failed, for the session to read. The usage words are unchanged: the default verb is "usage alert".
+    /// </summary>
+    public static Result<UsageInvestigation> AlertFrom(IReadOnlyList<UsageInvestigation> past, TaskBoard board, string sessionId,
+        string verb = "usage alert") =>
+        past.Where(p => p.SessionId is { } own && string.Equals(own, sessionId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(p => p.At).TryFirst()
+            .ToResult($"{verb} is only for Deskbar's {verb.Split(' ')[0]} investigator session, and this session is not one")
+            .Ensure(p => !p.Alerted, $"this investigation already sent its {verb}; one is all it gets")
             .Ensure(p => board.Tasks.TryFirst(t => t.Id == p.TaskId).Map(IsOpen).GetValueOrDefault(false),
                 "this investigation's task is done or closed, so there is nothing to alert about");
 

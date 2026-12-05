@@ -519,6 +519,24 @@ public static class ControlUsage
             new("usage-investigations-per-day", "[<n>]",
                 "how many usage investigations a day may start a session for; past that a trip writes its digest only.\n"
                 + "      4 until set, 0 for digests only; `usage investigate` by hand is not counted against it"),
+            new("memory", "investigate [<note>]",
+                "look into what holds the memory: Deskbar adds a task in the Deskbar workspace with a snapshot of the\n"
+                + "      programs holding most and which Claude session started each, and starts its memory investigator on\n"
+                + "      it, which frees what a session left idle or asks you. While one is open, a line goes on its task instead"),
+            new("memory", "processes [--session <session>]",
+                "the memory snapshot taken now: memory in use, the programs holding most, the largest processes with their\n"
+                + "      command lines and which Claude session and task owns each. --session is accepted and ignored"),
+            new("memory", "stop <pid> [--approved] --session <session>",
+                "for the memory investigator only: end that process and everything under it, if a Claude session started it\n"
+                + "      and it has no window. --approved is for a pid you named in your answer on the task"),
+            new("memory", "alert <text>|- --session <session>",
+                "for the memory investigator only, once per investigation: wake today's manager to put <text> to you (no\n"
+                + "      manager today: the investigation's task is marked urgent instead)"),
+            new("memory-investigator-model", "[<model>]",
+                "the model the memory investigator runs on, an alias (sonnet, haiku, opus) or a full name; sonnet until set"),
+            new("memory-investigations-per-day", "[<n>]",
+                "how many memory investigations a day may start a session for; past that a trip writes its snapshot only.\n"
+                + "      4 until set, 0 for snapshots only; `memory investigate` by hand is not counted against it"),
             new("usage-alarm", "",
                 "the usage alarm's six signals as the last 30-second sum of this computer's transcripts left them: each\n"
                 + "      one's value, what it trips at (or off) and whether it is tripped. A signal that trips hands the last\n"

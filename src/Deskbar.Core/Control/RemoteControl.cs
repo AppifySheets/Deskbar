@@ -256,6 +256,16 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("usage-investigator-model", [var model]) => UsageInvestigatorModel(model),
         ("usage-investigations-per-day", []) => UsageInvestigationsPerDay(Maybe<string>.None),
         ("usage-investigations-per-day", [var perDay]) => UsageInvestigationsPerDay(perDay),
+        // The memory investigator (docs/superpowers/specs/2026-12-05-memory-investigator-design.md, RemoteControl.Memory.cs): a
+        // trip by hand, the snapshot, the guarded stop and the one alert, and its two settings.
+        ("memory", ["investigate", .. var note]) => MemoryInvestigateCommand(note),
+        ("memory", ["processes", .. var extra]) => MemoryProcessesCommand(extra),
+        ("memory", ["stop", .. var words]) => MemoryStopCommand(words),
+        ("memory", ["alert", .. var words]) => MemoryAlertCommand(words),
+        ("memory-investigator-model", []) => MemoryInvestigatorModel(Maybe<string>.None),
+        ("memory-investigator-model", [var model]) => MemoryInvestigatorModel(model),
+        ("memory-investigations-per-day", []) => MemoryInvestigationsPerDay(Maybe<string>.None),
+        ("memory-investigations-per-day", [var perDay]) => MemoryInvestigationsPerDay(perDay),
         // The usage watch's alarm (step 1 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2;
         // RemoteControl.UsageAlarm.cs): its signals now, one's threshold, or a trip by hand for the live check.
         ("usage-alarm", []) => UsageAlarmShow(),

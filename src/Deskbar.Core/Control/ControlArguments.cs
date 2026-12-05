@@ -170,13 +170,18 @@ public static class ControlArguments
     public static IReadOnlyList<string> WithCallerFolder(IReadOnlyList<string> args, string callerFolder) =>
         (args.Count > 0 && AboutTheCaller.Contains(args[0], StringComparer.OrdinalIgnoreCase)
             && (CallerAlwaysLast.Contains(args[0], StringComparer.OrdinalIgnoreCase) || !args.Contains("--from")))
-        || IsUsageAlert(args)
+        || IsInvestigatorForm(args)
             ? [.. args, "--from", callerFolder]
             : args;
 
-    static bool IsUsageAlert(IReadOnlyList<string> args) =>
-        args.Count > 1 && string.Equals(args[0], "usage", StringComparison.OrdinalIgnoreCase)
-        && string.Equals(args[1], "alert", StringComparison.OrdinalIgnoreCase);
+    // The forms only an investigator's own folder may send: `usage alert`, and the memory investigator's `memory stop`
+    // and `memory alert` (RemoteControl.Memory.cs checks the folder first, as RemoteControl.Usage.cs does). `memory
+    // investigate <note>` and `memory processes` stay untouched: a --from after a note would read as part of the note.
+    static bool IsInvestigatorForm(IReadOnlyList<string> args) =>
+        args.Count > 1 && (IsPair(args, "usage", "alert") || IsPair(args, "memory", "stop") || IsPair(args, "memory", "alert"));
+
+    static bool IsPair(IReadOnlyList<string> args, string first, string second) =>
+        string.Equals(args[0], first, StringComparison.OrdinalIgnoreCase) && string.Equals(args[1], second, StringComparison.OrdinalIgnoreCase);
 
     // A THIRD, small one (a comment wakes its session; docs/superpowers/plans/2026-11-24-comment-wakes-session.md):
     // `task comment <id> ...` run from inside a Claude Code session is marked --from-claude, so Deskbar stores it as
@@ -264,10 +269,12 @@ public static class ControlArguments
 
     // `usage alert <text>|-` (usage watch step 2): the investigator's finding is its own words, with numbers, quotes and
     // perhaps a $, so it goes on stdin like a session's question. `usage investigate <note>` is the user's or a script's.
+    // `memory alert` and `memory investigate <note>` (RemoteControl.Memory.cs) are the same two: the investigator's finding
+    // and the user's note, free text that goes on stdin.
     static readonly string[] UsageTextVerbs = ["alert", "investigate"];
 
     static bool IsTextForm(IReadOnlyList<string> args) =>
-        args.Count > 2 && (IsForm(args, "task", TextVerbs) || IsForm(args, "goal", GoalTextVerbs) || IsForm(args, "usage", UsageTextVerbs));
+        args.Count > 2 && (IsForm(args, "task", TextVerbs) || IsForm(args, "goal", GoalTextVerbs) || IsForm(args, "usage", UsageTextVerbs) || IsForm(args, "memory", UsageTextVerbs));
 
     // `report <text>|-` (task c28ed674): a verb with no noun in front, so its text is the first word after it rather than
     // the second. The report is the user's words, or an agent's summary of them, and is exactly the kind of text that
