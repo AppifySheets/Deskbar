@@ -80,27 +80,11 @@ public sealed partial class RemoteControl
     {
         if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
         return InvestigatorCall("memory alert", rest)
-            .Ensure(call => call.Words.Length > 0 && string.Join(' ', call.Words).Trim().Length > 0, ControlUsage.LineFor("memory"))
-            .Match(call => WithSessions(c =>
-            {
-                var text = string.Join(' ', call.Words).Trim();
-                var past = manager.State.MemoryInvestigations ?? [];
-                return UsageInvestigations.AlertFrom(past, service.Board, call.Session, "memory alert")
-                    .Bind(investigation => service.Board.Tasks.TryFirst(t => t.Id == investigation.TaskId)
-                        .ToResult("this investigation's task is gone")
-                        .Map(task => (investigation, task)))
-                    .Map(found =>
-                    {
-                        var told = c.ManagerAlert(ManagerWakes.MemoryAlert(text, found.task));
-                        if (told.IsFailure) service.SetFlag(found.task.Id, TaskFlag.Urgent, true);
-                        manager.SetMemoryInvestigations(
-                            past.Select(p => p == found.investigation ? p with { Alerted = true } : p).ToList(), service.Now);
-                        return told.IsSuccess
-                            ? "Deskbar wakes the manager with your alert. Now stop."
-                            : $"No manager to tell ({told.Error}), so your task is marked urgent for the user instead. Now stop.";
-                    })
-                    .Match(said => Success(new { memory = said }), ControlReply.Fail);
-            }), ControlReply.Fail);
+            .Ensure(call => string.Join(' ', call.Words).Trim().Length > 0, ControlUsage.LineFor("memory"))
+            .Match(call => WithSessions(c => SendInvestigatorAlert(c, service, manager.State.MemoryInvestigations ?? [],
+                    kept => manager.SetMemoryInvestigations(kept, service.Now),
+                    task => ManagerWakes.MemoryAlert(string.Join(' ', call.Words).Trim(), task), "memory alert", call.Session)
+                .Match(said => Success(new { memory = said }), ControlReply.Fail)), ControlReply.Fail);
     }
 
     // The investigator's model (AppState.MemoryInvestigatorModel), read or set like usage-investigator-model.

@@ -307,6 +307,25 @@ public sealed class RemoteControlMemoryTests
         Assert.Empty(stops);
     }
 
+    // The two investigators keep separate records: a session that is only in the USAGE list is no memory investigator's,
+    // whichever folder it runs from, for stop and alert alike.
+    [Fact]
+    public void A_usage_investigations_session_is_refused_by_memory_stop_and_alert()
+    {
+        var manager = Started();
+        var task = tasks.AddNote("Usage alarm 12:00: by hand", manager.State.Workspaces.Single(w => w.Name == "Deskbar").Id).Value;
+        manager.SetUsageInvestigations([new UsageInvestigation(task.Id, UsageTrip.Manual, now) { Started = true, SessionId = Session }], now);
+
+        var stop = FromInvestigator(manager, "stop", "1234", "--session", Session);
+        var alert = FromInvestigator(manager, "alert", "boo", "--session", Session);
+
+        Assert.Contains("only for Deskbar's memory investigator", stop.Output);
+        Assert.Contains("only for Deskbar's memory investigator", alert.Output);
+        Assert.Empty(stops);
+        Assert.Empty(alerts);
+        Assert.False(manager.State.UsageInvestigations!.Single().Alerted);
+    }
+
     // The client tags `memory stop` and `memory alert` with its folder, last, and leaves the other memory forms alone.
     [Fact]
     public void Only_stop_and_alert_are_told_the_callers_folder()
