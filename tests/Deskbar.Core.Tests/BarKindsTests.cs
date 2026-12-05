@@ -18,6 +18,7 @@ public class BarKindsTests
     [InlineData(InboxMark.Working, BarKind.Working)]
     [InlineData(InboxMark.Idle, BarKind.Working)]
     [InlineData(InboxMark.UsageLimit, BarKind.Working)]
+    [InlineData(InboxMark.MachineBusy, BarKind.Working)]
     public void A_mark_maps_to_its_kind(InboxMark mark, BarKind kind) => Assert.Equal(kind, BarKinds.KindOf(mark).Value);
 
     [Theory]
@@ -48,6 +49,8 @@ public class BarKindsTests
     public void A_merge_question_opens_the_question_section_and_working_opens_the_claude_tab()
     {
         Assert.Equal([InboxSection.Merges], BarKinds.SectionsOf(BarKind.ToMerge));
+        // The working button opens the Claude tab's sections, the busy machine's included (task 635f96d2).
+        Assert.Contains(InboxSection.MachineBusy, BarKinds.SectionsOf(BarKind.Working));
         Assert.Equal(InboxTab.Claude, BarKinds.TabOf(BarKind.Working));
         Assert.Equal(InboxTab.NeedsYou, BarKinds.TabOf(BarKind.Questions));
     }
