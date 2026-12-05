@@ -105,9 +105,20 @@ public sealed partial class RemoteControl
     // waiting, so a question still on its page was answered in the terminal. It is taken off and its slot deleted, which
     // ends the hook script without a word (PermissionDesk). Notification is NOT one of these: Claude Code sends the
     // permission prompt's own Notification about six seconds into the wait (the hooks reference).
+    // A prompt counts only when it is the user typing (TheUserTyped, the rule PromptsSettledBy applies to the dialog
+    // question; Deskbar task 72929f75). A subagent's hand-back or a background job's notice can be queued while the
+    // permission prompt still waits, and a subagent's own prompt hook comes under the session's id: none of them means the
+    // prompt was answered. Taking the card off for them left a background session's prompt with nothing to answer it on
+    // (a terminal still shows its own dialog, but the card is where Petre answers a background one).
     void QuestionsSettledBy(ClaudeHookEvent hook)
     {
-        if (hook.Event is "Stop" or "UserPromptSubmit" or "SessionEnd") permissions?.Forget(hook.SessionId);
+        var wentOn = hook.Event switch
+        {
+            "Stop" or "SessionEnd" => true,
+            "UserPromptSubmit" => TheUserTyped(hook),
+            _ => false,
+        };
+        if (wentOn) permissions?.Forget(hook.SessionId);
     }
 
     // The setting (AppState.ClaudePermissions), the remote twin of Manage's box. Like claude-tasks, the reply says
