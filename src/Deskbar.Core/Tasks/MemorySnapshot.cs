@@ -10,7 +10,7 @@ namespace Deskbar.Core.Tasks;
 //
 // Pure, like UsageInvestigation next door: the process list, the command lines, the board and the stop guard all arrive as
 // values or delegates, so every rule here is testable without a process on the machine. Reading the processes (private
-// bytes, parents, WMI command lines) lives in the App layer and runs off the UI thread, once per trip.
+// bytes, parents, command lines) lives in the App layer and runs off the UI thread, once per trip.
 //
 // WHY THE OWNER WALK IS NOT LaunchedBy.BackgroundSession. That walk stops at shells (NotLaunchers), and what holds the
 // memory is rarely a direct child of claude. Measured 2026-12-05, the 6.8 GB holder sat here:
@@ -18,7 +18,7 @@ namespace Deskbar.Core.Tasks;
 //   claude (daemon pty host) <- claude --resume <path>.jsonl <- serena.exe <- python.exe <- python.exe <- cmd.exe <- dotnet.exe
 //
 // so an MCP server's whole tree runs under interpreters and shells, and the owner walk has to go through all of them. It
-// reads the command line only of processes named claude, which keeps it to a handful of WMI reads per snapshot.
+// reads the command line only of processes named claude, which keeps it to one command-line read per claude process per snapshot (ProcessTree.CommandLineOf, a PEB read, memoized in Build).
 
 /// <summary>One process as the snapshot sees it. Name is as System.Diagnostics.Process gives it, usually without ".exe".</summary>
 public sealed record ProcessSample(int ProcessId, string Name, int ParentProcessId, long PrivateBytes, DateTimeOffset? Started, bool OwnsVisibleWindow);
@@ -177,9 +177,14 @@ public static class MemorySnapshots
     // Groups by program, rows by private bytes, sessions by what is under each. `stoppable` is Task 3's guard without
     // approval, so every row says whether `memory stop` would accept it and the session does not have to guess.
     public static MemorySnapshot Build(
-        IReadOnlyList<ProcessSample> processes, Func<int, Maybe<string>> commandLineOf, TaskBoard board,
+        IReadOnlyList<ProcessSample> processes, Func<int, Maybe<string>> readCommandLine, TaskBoard board,
         double memoryPercent, double totalGb, double average, DateTimeOffset at, Func<int, Result> stoppable)
     {
+        // Every owner walk passes through the same claude ancestors, so a read per walk would fetch one command line hundreds
+        // of times. Memoized per pid: one read per process per snapshot.
+        var cache = new Dictionary<int, Maybe<string>>();
+        Maybe<string> commandLineOf(int pid) => cache.TryGetValue(pid, out var cached) ? cached : cache[pid] = readCommandLine(pid);
+
         var byPid = processes.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         Maybe<ClaudeOwner> OwnerOf(ProcessSample p) => ProcessOwners.Of(p.ProcessId, byPid, commandLineOf, board);
 
