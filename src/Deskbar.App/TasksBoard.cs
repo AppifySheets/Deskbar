@@ -2371,6 +2371,7 @@ public sealed partial class TasksBoard : IDisposable
         // its status words, and while the thread is open the links it lists: what it duplicates, its duplicates and its
         // related tasks.
         DuplicateOfTitle = tasks.Board.DuplicateTarget(task).Map(o => (string?)FloatingBar.FirstLine(o.Title)).GetValueOrDefault(),
+        DuplicateOfId = tasks.Board.DuplicateTarget(task).Map(o => (Guid?)o.Id).GetValueOrDefault(),
         Links = expanded.Contains(task.Id) ? LinksOf(task) : [],
     };
 
@@ -2883,6 +2884,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>The first line of the task a closed duplicate names (task links), or null: its status reads "Duplicate".</summary>
     public string? DuplicateOfTitle { get; init; }
+
+    /// <summary>
+    /// The id of the task a closed duplicate names, or null; filled with <see cref="DuplicateOfTitle"/>. Unlike Links it is on
+    /// every row, not only an expanded one, so a task window's page header links the original too (task 3c6918f0).
+    /// </summary>
+    public Guid? DuplicateOfId { get; init; }
 
     /// <summary>The task's links while its thread is open (task links), for the thread's list; empty while closed.</summary>
     public IReadOnlyList<TaskLinkView> Links { get; init; } = [];

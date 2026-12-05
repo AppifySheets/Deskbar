@@ -662,6 +662,18 @@ public partial class TasksWindow
         var words = Text(PageStateWords(row, mark), 12, mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission ? InboxLook.Amber : InboxLook.Ink2,
             FontWeights.SemiBold, new Thickness(0, 0, 10, 4));
         AutomationProperties.SetName(words, "State");
+        // A CLOSED DUPLICATE NAMES ITS ORIGINAL (Deskbar task 3c6918f0, Petre on a duplicate's page that said only "Closed":
+        // "those duplicates aren't mentioned or showing on the issues, should be"). The "Duplicate of" line sat at the very
+        // top of the chat (TasksWindow.Links.cs), and a page opens scrolled to the bottom, so on a long chat it was never
+        // seen. Now the header says "Duplicate of" and the original's title follows as a link (added after the state
+        // below), which shows that task as the chat's link line does (ShowTask). Only while closed: a reopen drops the link
+        // (TaskBoard.Unduplicated), and the chat's "Closed as a duplicate of" line keeps the history (TaskService.MarkDuplicate).
+        // Read from the row's DuplicateOfId and DuplicateOfTitle, which every row has: Links is filled only for an expanded
+        // row, and a task window's row (TasksBoard.DetailOf) is not one, so its header would have kept saying "Closed".
+        var duplicateOf = mark == InboxMark.Closed && row is { DuplicateOfId: { } originalId, DuplicateOfTitle: { } originalTitle }
+            ? new TaskLinkView(originalId, originalTitle, "", false, TaskLinkKind.DuplicateOf)
+            : null;
+        if (duplicateOf is not null) words.Text = $"{TaskViews.DuplicateName} of";
         // Waiting for his deploy (task 1565789d, option A): the steps instead of the words, done ones ticked, his in amber.
         // A deploy its session cannot check (task 485ba96b): the steps too, the last one dashed.
         var state = mark == InboxMark.WaitsForDeploy ? DeployTrack(row)
@@ -679,6 +691,19 @@ public partial class TasksWindow
             second.Children.Add(recheckState);
         }
         else second.Children.Add(state);
+        // The original a closed duplicate names (see duplicateOf above): its title in link blue, cut to one line, the whole
+        // title on hover. It sits right after "Duplicate of", the words' own right margin less the button's padding.
+        if (duplicateOf is not null)
+        {
+            var title = Text(duplicateOf.Title, 12, InboxLook.Blue, FontWeights.SemiBold);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            title.MaxWidth = 420;
+            var original = InboxButton(title, $"{TaskViews.DuplicateName} of {duplicateOf.Title}",
+                () => Actions?.ShowTask?.Invoke(duplicateOf.Id), new Thickness(4, 1, 4, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+            original.ToolTip = $"Show this task: {duplicateOf.Title}";
+            original.Margin = new Thickness(-10, -1, 6, 4);
+            second.Children.Add(original);
+        }
         // The run the words name (task 6467ebcd), one click from its log, drawn as the pull request links beside it are.
         // Only while the words are the run's: an unpicked comment's words take the header and the run is not what they say.
         // A link gh gave that is not a URL draws no button rather than one that throws on the click.

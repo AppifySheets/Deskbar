@@ -645,7 +645,10 @@ hands it to Deskbar, so the browser asks once whether to open Deskbar. Claude se
 of every pull request, issue, mockup and page they make for it. A script gets the link with `deskbar.cmd task link <id>`.
 
 Tasks can be linked. "Duplicate of…" on a task's menu in the tasks panel closes it as a duplicate of another task
-you pick by typing part of its title, and the closed list says "Duplicate of" that task; "Related to…" links two
+you pick by typing part of its title. The closed list and the duplicate's page header say "Duplicate of" that task, and
+the header's title opens it. Both chats get a line at the moment of the close, "Closed as a duplicate of ..." on one and
+"... was folded into this task" on the other, each naming the other task as a link; the lines stay if the duplicate is
+reopened later, which drops the link itself. "Related to…" links two
 tasks, and both threads list the link. A note a Claude session leaves for later is linked to the session's task
 the same way, so you can tell what it follows up. A Claude session looks for the same or related work before it starts, reads
 what the linked tasks' sessions did, and closes its own task as a duplicate when the work is already done elsewhere.
