@@ -636,6 +636,98 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
                 .Map(original => new WatchNudge(original.Id, SessionBriefing.FoldedIn(folded, ExpandImages))))
             .Tap(SendWatchNudge);
 
+    // THE TRIAGE OF NEW TASKS (TaskTriage's header, Deskbar task d425527d). Added announces each task a change created,
+    // after it is saved; the app's ClaudeSessions runs the triage call for the ones TaskTriage.Wanted takes and hands the
+    // answer to ApplyTriage. What was done is kept IN MEMORY ONLY (Triaged), a day's worth at most, for the manager's next
+    // wake (ManagerWakes reads it as it reads RedRuns): a restart loses only what the manager had not been told yet.
+    readonly Subject<Guid> added = new();
+    IReadOnlyList<TriageDecision> triaged = [];
+
+    /// <summary>Each task a change created, announced after the change is saved (the board's load announces none).</summary>
+    public IObservable<Guid> Added => added;
+
+    /// <summary>What the triage of new tasks did lately, a day old at most, the newest 50 (ManagerWakes reads it).</summary>
+    public IReadOnlyList<TriageDecision> Triaged => triaged;
+
+    /// <summary>
+    /// Applies a triage's answer to the task it was asked about, re-checked against the board as it is NOW (the call
+    /// took seconds, and the user or a session may have moved either task meanwhile):
+    ///   * nothing when the answer is "none", or either task is gone, finished or closed, or the task got a parent;
+    ///   * a session joined the task meanwhile: the answer goes to that session as a suggestion and nothing changes;
+    ///   * a duplicate: the task is closed as one (its words reach the other task's session while that task is being
+    ///     built, as a session's own `task duplicate-of` does);
+    ///   * a subtask: the task is put under the other (a related link instead when the other is itself a subtask, since
+    ///     subtasks go one level deep), and the other task's session, if it is building, is told;
+    ///   * related: the two are linked.
+    /// Each change leaves a Deskbar line in both chats. The decision is returned and kept for the manager.
+    /// </summary>
+    public Maybe<TriageDecision> ApplyTriage(Guid taskId, TriageVerdict verdict)
+    {
+        var task = Board.Tasks.TryFirst(t => t.Id == taskId);
+        var target = verdict.Target.Bind(id => Board.Tasks.TryFirst(t => t.Id == id));
+        if (verdict.Kind == TriageKind.None || task.HasNoValue || target.HasNoValue) return Maybe<TriageDecision>.None;
+        var fresh = task.Value;
+        var other = target.Value;
+        if (other.Id == fresh.Id || !TaskTriage.CanTake(other) || !fresh.IsOpen || fresh.Status == TaskStatus.Done
+            || fresh.ParentId.HasValue || fresh.DuplicateOf.HasValue)
+        {
+            trace?.Invoke($"tasks: the triage's answer for {Line(Board, fresh.Id)} is no longer applicable, dropped");
+            return Maybe<TriageDecision>.None;
+        }
+
+        // A subtask goes one level deep (TaskBoard.SetParent): under a task that is a subtask itself it becomes a link.
+        var kind = verdict.Kind == TriageKind.Subtask && other.ParentId.HasValue ? TriageKind.Related : verdict.Kind;
+
+        if (fresh.IsClaudes)
+        {
+            trace?.Invoke($"tasks: a session joined {Line(Board, fresh.Id)} during its triage, the answer goes to it as a suggestion");
+            SendWatchNudge(new WatchNudge(fresh.Id, TaskTriage.Suggestion(fresh, other, verdict with { Kind = kind })));
+            return Keep(new TriageDecision(fresh.Id, kind, other.Id, verdict.Reason, Applied: false, now()));
+        }
+
+        var applied = kind switch
+        {
+            TriageKind.Duplicate => MarkDuplicate(fresh.Id, other.Id).Tap(() => TellTheBuilderOfTriage(fresh.Id)),
+            TriageKind.Subtask => SetParent(fresh.Id, Maybe.From(other.Id)).Tap(() => TellTheParent(fresh, other, verdict.Reason)),
+            _ => Relate(fresh.Id, other.Id),
+        };
+        if (applied.IsFailure)
+        {
+            trace?.Invoke($"tasks: the triage's {kind} for {Line(Board, fresh.Id)} was refused: {applied.Error}");
+            return Maybe<TriageDecision>.None;
+        }
+        trace?.Invoke($"tasks: the triage made {Line(Board, fresh.Id)} {TaskTriage.Phrase(kind)} {Line(Board, other.Id)}");
+        Note(fresh.Id, TaskTriage.NoteOnTask(kind, other, verdict.Reason));
+        Note(other.Id, TaskTriage.NoteOnTarget(kind, fresh, verdict.Reason));
+        return Keep(new TriageDecision(fresh.Id, kind, other.Id, verdict.Reason, Applied: true, now()));
+    }
+
+    // Keeps a decision for the manager: a day's worth at most, the newest 50 (as RedRuns).
+    Maybe<TriageDecision> Keep(TriageDecision decision)
+    {
+        var since = now() - TimeSpan.FromDays(1);
+        triaged = [.. triaged.Append(decision).Where(d => d.At > since).TakeLast(50)];
+        return decision;
+    }
+
+    // TellTheBuilder's twin for a duplicate the triage closed: the same rules (only a task being built is told), with the
+    // text saying who closed it.
+    void TellTheBuilderOfTriage(Guid duplicate) =>
+        Board.Tasks.TryFirst(t => t.Id == duplicate)
+            .Bind(folded => folded.DuplicateOf.Bind(of => Board.Tasks.TryFirst(t => t.Id == of))
+                .Where(Building)
+                .Map(original => new WatchNudge(original.Id, SessionBriefing.FoldedIn(folded, ExpandImages, byTriage: true))))
+            .Tap(SendWatchNudge);
+
+    // A parent being built is told it has a new subtask, since that subtask now holds its done (SubtaskWait).
+    void TellTheParent(TaskItem subtask, TaskItem parent, string reason)
+    {
+        if (Building(parent)) SendWatchNudge(new WatchNudge(parent.Id, TaskTriage.SubtaskAdded(subtask, reason)));
+    }
+
+    // Being built: TellTheBuilder's rule (In progress, with a session, not a recurring task between runs).
+    static bool Building(TaskItem task) => task.Status == TaskStatus.InProgress && task.IsClaudes && !task.IsBetweenRuns;
+
     public Result Relate(Guid id, Guid other) => ApplyIfChanged(Board.Relate(id, other, now()));
 
     public Result Unrelate(Guid id, Guid other) => ApplyIfChanged(Board.Unrelate(id, other, now()));
@@ -1270,6 +1362,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var saved = store.Save(board);
         if (saved.IsFailure) trace?.Invoke($"tasks: save failed: {saved.Error}");
         changed.OnNext(Unit.Default);
+        // A task this change created is announced for the triage of new tasks (Added, TaskTriage). Here, because every
+        // way a task is created (the add boxes, `task add`, `task later`, `task new`, `task subtask`) comes through this
+        // one place; TaskTriage.Wanted then picks the ones it looks at.
+        var known = before.Tasks.Select(t => t.Id).ToHashSet();
+        Board.Tasks.Where(t => !known.Contains(t.Id)).Select(t => t.Id).ToList().ForEach(added.OnNext);
         // THE LAST SUBTASK WAKES ITS PARENT (Deskbar task a23a93e4, SubtaskWait): a parent whose last unfinished subtask
         // turned Done or closed in this change has its session woken to look over the whole and finish it. Here, because
         // every way a subtask finishes (its session's `task done`, Petre's tick, a status set by hand, a deploy recipe's

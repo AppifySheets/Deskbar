@@ -24,7 +24,7 @@ public static class SessionBriefing
     const int TitleLength = 80;
     const int ListLength = 20;
     const int DescriptionLength = 200;
-    const string Shim = "deskbar.cmd";
+    internal const string Shim = "deskbar.cmd";
 
     // The family block's bounds (subtasks spec, "What a session reads"): at most this many siblings or subtasks, this
     // many sessions per task and this many of the parent's comments, and the whole block cut at FamilyLength with a
@@ -568,7 +568,9 @@ public static class SessionBriefing
     /// that new session folding it straight back.
     /// The pictures come after the sentence about the close, since their clause ends in an instruction of its own.
     /// </summary>
-    public static string FoldedIn(TaskItem duplicate, Func<string, string> expand)
+    // `byTriage`: the duplicate was closed by Deskbar's triage of new tasks (TaskTriage, task d425527d), not by its own
+    // session; the rest of the text, and the way back out, are the same.
+    public static string FoldedIn(TaskItem duplicate, Func<string, string> expand, bool byTriage = false)
     {
         var id = duplicate.Id.ToString()[..8];
         var description = TaskImages.Split(duplicate.Description).Text is { Length: > 0 } text
@@ -576,7 +578,7 @@ public static class SessionBriefing
             : "";
         var images = Images(duplicate.Description, expand) is { Length: > 0 } pictures ? $"It has pictures{pictures}. " : "";
         return $"task {id} \"{Cut(duplicate.Title, FoldedDescriptionLength)}\"{description} "
-            + "was closed as a duplicate of yours by its own session, which judged that it is your work or fits into what you are building. "
+            + $"was closed as a duplicate of yours by {(byTriage ? "Deskbar's triage of new tasks" : "its own session")}, which judged that it is your work or fits into what you are building. "
             + images
             + $"Read it ({Shim} task show {id}). Whatever it asks that your work does not do yet, build into your pull request: "
             + "give it a line in the release notes, and name it and what to try for it in your merge question. "

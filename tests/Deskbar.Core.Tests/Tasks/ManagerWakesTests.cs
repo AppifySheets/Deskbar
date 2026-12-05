@@ -68,6 +68,39 @@ public sealed class ManagerWakesTests
         Assert.Equal(new ManagerWake.Nothing(record), Plan(record, Board(Task(id1, "Tasks redesign")), At(29), red: [Red(id1, At(10))]));
     }
 
+    // Deskbar task d425527d: what the triage of new tasks did since the last wake wakes the manager, once per gap.
+    static TriageDecision Sorted(DateTimeOffset at, bool applied = true) =>
+        new(id1, TriageKind.Duplicate, id2, "same symptom", applied, at);
+
+    [Fact]
+    public void TriageWakesTheManager()
+    {
+        var board = Board(Task(id1, "Bar flickers", TaskStatus.Closed), Task(id2, "Bar blinks"));
+        var plan = Assert.IsType<ManagerWake.Wake>(ManagerWakes.Plan(Record(), board, [], today, At(30), triage: [Sorted(At(10))]));
+
+        Assert.Contains("New tasks Deskbar's triage sorted", plan.Message);
+        Assert.Contains("- 11111111 \"Bar flickers\" is now a duplicate of 22222222 \"Bar blinks\": same symptom", plan.Message);
+        Assert.Contains("Undo one only if it is clearly wrong", plan.Message);
+    }
+
+    [Fact]
+    public void A_triage_suggestion_is_reported_as_one()
+    {
+        var board = Board(Task(id1, "Bar flickers"), Task(id2, "Bar blinks"));
+        var plan = Assert.IsType<ManagerWake.Wake>(ManagerWakes.Plan(Record(), board, [], today, At(30), triage: [Sorted(At(10), applied: false)]));
+
+        Assert.Contains("was suggested to its session as a duplicate of", plan.Message);
+    }
+
+    [Fact]
+    public void TriageWaitsForTheGapAndOldOnesWakeNothing()
+    {
+        var board = Board(Task(id1, "Bar flickers"), Task(id2, "Bar blinks"));
+        var record = Record(since: At(20));
+        Assert.Equal(new ManagerWake.Nothing(record), ManagerWakes.Plan(record, board, [], today, At(45), triage: [Sorted(At(25))]));
+        Assert.Equal(new ManagerWake.Nothing(record), ManagerWakes.Plan(record, board, [], today, At(60), triage: [Sorted(At(10))]));
+    }
+
     [Fact]
     public void Yesterdays_manager_is_never_woken()
     {

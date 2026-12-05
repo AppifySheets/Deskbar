@@ -2545,7 +2545,9 @@ public partial class App : Application
             keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName),
             // Usage watch step 2: a usage investigator Deskbar stopped while its question is up is not resumed by the
             // keeper; Petre's answer resumes it (UsageInvestigations.Resting, UsageInvestigationActions' stop).
-            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId))
+            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId),
+            // Task d425527d: each new task is sorted into the open ones by a cheap triage call (ClaudeSessions.Triage.cs).
+            triageNewTasks: true)
         {
             // End and End all sessions (Deskbar-reports #32, ClaudeSessions.End.cs): the Claude processes still running a
             // session the user ended are killed, found by their command lines when the list gives no process id.

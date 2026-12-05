@@ -648,6 +648,9 @@ you pick by typing part of its title, and the closed list says "Duplicate of" th
 tasks, and both threads list the link. A note a Claude session leaves for later is linked to the session's task
 the same way, so you can tell what it follows up. A Claude session looks for the same or related work before it starts, reads
 what the linked tasks' sessions did, and closes its own task as a duplicate when the work is already done elsewhere.
+A task you add with no session on it is sorted by itself: one quick Claude call compares it with the open tasks of its
+workspace, and Deskbar closes it as a duplicate, makes it a subtask or links it as related when one fits, with a line in
+both chats saying why. Undo it as any link. The manager hears what the triage did on its next wake.
 
 A task you cannot do anything about yet can be snoozed. In the tasks panel, the moon beside a line's two toggles
 (or "Snooze" on its menu) hides it for 1 hour, 3 hours, until 09:00 tomorrow or until 09:00 next Monday. A snoozed

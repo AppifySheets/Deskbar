@@ -1,0 +1,292 @@
+using System.Text;
+using System.Text.Json;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// A NEW TASK IS SORTED INTO THE OPEN ONES BY A CHEAP TRIAGE RUN (Deskbar task d425527d, 2026-12-05). Petre: "when adding
+// a task, it should check other tasks and add itself to an existing task if it thinks it could be done with another
+// task", then, weighing who should do it: "maybe have a separate, cheaper agent doing the triage? not necessarily a
+// manager", "a manager should be able to decide instead of waiting on me", and "that agent report to the manager every
+// 30 minutes".
+//
+// WHAT IT IS. Every new top-level task with no Claude session on it yet gets ONE `claude -p` call (Arguments): Sonnet,
+// no tools, no settings, no MCP servers, no transcript, run in the temp folder, given the new task and the open tasks of
+// its workspace (Prompt). It answers with one JSON object (Parse): a duplicate of X, a subtask of X, related to X, or
+// none. Deskbar applies the answer itself (TaskService.ApplyTriage), leaves a line in both tasks' chats, and the manager
+// reads what was done on its next wake (ManagerWakes, "THE THIRD TRIGGER"). Nobody waits on the user.
+//
+// MEASURED on Petre's machine on 2026-12-05 with exactly these Arguments and a two-task list: it answered in 3.2 seconds
+// with {"type":"result","subtype":"success","is_error":false,"result":"{\"verdict\":\"duplicate\",\"task\":\"1a2b3c4d\",
+// \"reason\":\"...\"}"} at $0.011, most of it the cache write of Claude Code's own system prompt; a full list of open
+// tasks adds a few thousand input tokens to that.
+//
+// WHY SONNET AND NOT HAIKU. This call closes tasks on its own. A wrong merge buries the user's words inside another
+// task's chat, which costs more than a duplicate left open (one session start). The prompt is a few thousand tokens and
+// the answer a few dozen, so the better judge costs little; Haiku's guesses at "could be done together" were the worry.
+//
+// WHY ONLY TASKS WITH NO SESSION. A session that starts on a task is already told to look through the task list and
+// close its own task as a duplicate (`task duplicate-of`), so `task new` and an add-box start need no second check. A
+// session that joined WHILE the triage ran is not overruled: it gets the triage's answer as a suggestion
+// (TaskService.ApplyTriage) and decides itself.
+//
+// WHY ONLY THE SAME WORKSPACE. A workspace is in practice one repository, and a task of another repository is never the
+// same work. Leaving the others out also keeps the prompt small and the false matches few.
+//
+// UNDOING IT. Every decision is an ordinary link: a duplicate is reopened, a subtask moved out, a related link removed,
+// from the task's menu as before. The line in each chat says which.
+public static class TaskTriage
+{
+    /// <summary>How long one triage call may take before it is given up (it decides nothing then).</summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
+
+    /// <summary>The most open tasks put in front of the triage, the most recently changed first.</summary>
+    public const int MaxCandidates = 80;
+
+    /// <summary>
+    /// The most characters of task lines in one prompt. The prompt travels as one command-line argument, and Windows caps
+    /// a whole command line at 32,767 characters, so the list stops here whatever MaxCandidates allows.
+    /// </summary>
+    public const int PromptBudget = 20_000;
+
+    const int TitleLength = 120;
+    const int LineLength = 120;
+    const int DescriptionLength = 1500;
+
+    /// <summary>
+    /// Whether a new task is one the triage looks at: open, top-level (a subtask was put under its parent on purpose),
+    /// not recurring, not already a duplicate, and with no Claude session on it (see "WHY ONLY TASKS WITH NO SESSION").
+    /// </summary>
+    public static bool Wanted(TaskItem task) =>
+        task.IsOpen && task.Status != TaskStatus.Done && task.ParentId.HasNoValue && task.Repeat.HasNoValue
+        && task.DuplicateOf.HasNoValue && !task.IsClaudes;
+
+    /// <summary>
+    /// Whether an open task can take a new one: open and not finished (a Done task waits only for the user to close
+    /// it), and not a duplicate itself.
+    /// </summary>
+    public static bool CanTake(TaskItem task) =>
+        task.IsOpen && task.Status != TaskStatus.Done && task.DuplicateOf.HasNoValue;
+
+    /// <summary>
+    /// The open tasks the new one is compared with: those of its workspace (or, with none, those with none) that can take
+    /// it, the most recently changed first, at most <see cref="MaxCandidates"/>.
+    /// </summary>
+    public static IReadOnlyList<TaskItem> Candidates(TaskBoard board, TaskItem fresh) =>
+        board.Tasks
+            .Where(t => t.Id != fresh.Id && CanTake(t) && t.WorkspaceId == fresh.WorkspaceId)
+            .OrderByDescending(t => t.UpdatedAt)
+            .Take(MaxCandidates)
+            .ToList();
+
+    /// <summary>
+    /// The prompt: the new task, the open tasks one per line (each with its 8-character id), the four answers and the
+    /// JSON shape to answer in. The task lines stop at <see cref="PromptBudget"/> characters.
+    /// </summary>
+    public static string Prompt(TaskItem fresh, IReadOnlyList<TaskItem> candidates)
+    {
+        var lines = candidates
+            .Select(Line)
+            .Aggregate((Text: new StringBuilder(), Full: false), (acc, line) =>
+                acc.Full || acc.Text.Length + line.Length > PromptBudget
+                    ? (acc.Text, true)
+                    : (acc.Text.AppendLine(line), false))
+            .Text.ToString().TrimEnd();
+        var description = Description(fresh) is { Length: > 0 } text ? $"\nDescription: {text}" : "";
+        return
+            "You sort a new task into a person's task list. Answer with one JSON object and nothing else.\n\n"
+            + $"The new task:\nTitle: {Cut(fresh.Title, TitleLength * 4)}{description}\n\n"
+            + "The open tasks (id, status, title, then its status line or the start of its description):\n"
+            + lines + "\n\n"
+            + "Choose one verdict:\n"
+            + "- \"duplicate\": the new task asks for the same thing as one open task, or for a small change to what that "
+            + "task is building, so one session doing both is natural.\n"
+            + "- \"subtask\": the new task is a separate piece of work that clearly belongs under one open task, as one of "
+            + "its steps.\n"
+            + "- \"related\": it touches the same feature as one open task but is its own work.\n"
+            + "- \"none\": no open task fits. Choose this whenever you are unsure: a wrong merge hides the person's words.\n\n"
+            + "Answer exactly in this shape, with the open task's 8-character id (empty for none) and one short sentence "
+            + "the person will read:\n"
+            + "{\"verdict\":\"duplicate|subtask|related|none\",\"task\":\"1a2b3c4d\",\"reason\":\"...\"}";
+    }
+
+    /// <summary>
+    /// The call's arguments to `claude`, the same lean one-shot as UsageLimitProbe's (see its header for each flag) with
+    /// Sonnet and one JSON document as output. <paramref name="sessionId"/> is chosen by the caller so the run can be left
+    /// out of the session list while it runs, as the probe is.
+    /// </summary>
+    public static IReadOnlyList<string> Arguments(string prompt, string sessionId) =>
+    [
+        "-p", "--model", "sonnet", "--no-session-persistence", "--session-id", sessionId, "--setting-sources", "",
+        "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--output-format", "json", prompt,
+    ];
+
+    /// <summary>
+    /// Reads the call's output: Claude Code's result document (`--output-format json`), whose `result` is the model's
+    /// text, and in it the JSON object asked for. The task it names must be one of <paramref name="candidates"/> (by a
+    /// unique id prefix), or the verdict is a failure: a guess at a task the triage was never shown is never applied.
+    /// "none" is a success with no target.
+    /// </summary>
+    public static Result<TriageVerdict> Parse(string output, IReadOnlyList<TaskItem> candidates) =>
+        ResultText(output)
+            .Bind(Answer)
+            .Bind(answer => answer.Kind == TriageKind.None
+                ? Result.Success(new TriageVerdict(TriageKind.None, Maybe<Guid>.None, answer.Reason))
+                : Target(answer.Task, candidates).Map(target => new TriageVerdict(answer.Kind, Maybe.From(target), answer.Reason)));
+
+    /// <summary>
+    /// What a session that joined the task while the triage ran reads instead of a change made under it (see "WHY ONLY
+    /// TASKS WITH NO SESSION"): the triage's answer as a suggestion, with the command that would carry it out.
+    /// </summary>
+    public static string Suggestion(TaskItem task, TaskItem target, TriageVerdict verdict) =>
+        $"Deskbar's triage compared your task with the open ones and thinks it is {Phrase(verdict.Kind)} task "
+        + $"{target.Id.ToString()[..8]} \"{Cut(target.Title, TitleLength)}\": {Cut(verdict.Reason, 300)} "
+        + verdict.Kind switch
+        {
+            TriageKind.Duplicate => $"If you agree, close yours with {SessionBriefing.Shim} task duplicate-of {target.Id.ToString()[..8]}; "
+                + "if not, carry on. No reply is needed.",
+            TriageKind.Related => $"If you agree, link them with {SessionBriefing.Shim} task relate {target.Id.ToString()[..8]}. No reply is needed.",
+            _ => "Weigh it with your own look through the task list. No reply is needed.",
+        };
+
+    /// <summary>The line in the new task's chat for a decision that was applied.</summary>
+    public static string NoteOnTask(TriageKind kind, TaskItem target, string reason) =>
+        kind switch
+        {
+            TriageKind.Duplicate => $"Deskbar's triage closed this as a duplicate of \"{Cut(target.Title, TitleLength)}\" "
+                + $"({target.Id.ToString()[..8]}): {Cut(reason, 300)} Reopen it if it is work of its own.",
+            TriageKind.Subtask => $"Deskbar's triage made this a subtask of \"{Cut(target.Title, TitleLength)}\" "
+                + $"({target.Id.ToString()[..8]}): {Cut(reason, 300)} Move it out from its menu if it is work of its own.",
+            _ => $"Deskbar's triage linked this as related to \"{Cut(target.Title, TitleLength)}\" "
+                + $"({target.Id.ToString()[..8]}): {Cut(reason, 300)}",
+        };
+
+    /// <summary>The line in the other task's chat for a decision that was applied.</summary>
+    public static string NoteOnTarget(TriageKind kind, TaskItem task, string reason) =>
+        kind switch
+        {
+            TriageKind.Duplicate => $"Deskbar's triage folded the new task \"{Cut(task.Title, TitleLength)}\" "
+                + $"({task.Id.ToString()[..8]}) into this one: {Cut(reason, 300)}",
+            TriageKind.Subtask => $"Deskbar's triage put the new task \"{Cut(task.Title, TitleLength)}\" "
+                + $"({task.Id.ToString()[..8]}) under this one as a subtask: {Cut(reason, 300)}",
+            _ => $"Deskbar's triage linked the new task \"{Cut(task.Title, TitleLength)}\" "
+                + $"({task.Id.ToString()[..8]}) as related: {Cut(reason, 300)}",
+        };
+
+    /// <summary>
+    /// What the session building a task reads when the triage put a new task under it as a subtask: a parent cannot be
+    /// marked done while a subtask is unfinished (SubtaskWait), so the session must know it has one.
+    /// </summary>
+    public static string SubtaskAdded(TaskItem task, string reason) =>
+        $"Deskbar's triage put the new task {task.Id.ToString()[..8]} \"{Cut(task.Title, TitleLength)}\" under yours as a subtask: "
+        + $"{Cut(reason, 300)} Read it ({SessionBriefing.Shim} task show {task.Id.ToString()[..8]}). Your task cannot be marked "
+        + "done while it is unfinished: do it with your work, or start a session on it, or if it does not belong under yours, "
+        + "say so in its thread so the user can move it out. No reply is needed.";
+
+    /// <summary>How the manager's wake names a decision (ManagerWakes).</summary>
+    public static string Phrase(TriageKind kind) =>
+        kind switch
+        {
+            TriageKind.Duplicate => "a duplicate of",
+            TriageKind.Subtask => "a subtask of",
+            TriageKind.Related => "related to",
+            _ => "unlike",
+        };
+
+    // One task's line in the prompt: id, status, title, then its status line, or failing that the start of its description.
+    static string Line(TaskItem task)
+    {
+        var detail = task.StatusLine.Trim() is { Length: > 0 } status ? status : Description(task);
+        var tail = detail.Length > 0 ? $": {Cut(detail, LineLength)}" : "";
+        return $"- {task.Id.ToString()[..8]} [{Status(task.Status)}] \"{Cut(task.Title, TitleLength)}\"{tail}";
+    }
+
+    static string Status(TaskStatus status) =>
+        status switch
+        {
+            TaskStatus.Backlog => "not started",
+            TaskStatus.InProgress => "in progress",
+            TaskStatus.WaitingOnYou => "waiting on the person",
+            _ => status.ToString().ToLowerInvariant(),
+        };
+
+    // The description's text without its pictures' markdown (TaskImages), cut to DescriptionLength.
+    static string Description(TaskItem task) => Cut(TaskImages.Split(task.Description).Text, DescriptionLength);
+
+    // Claude Code's result document: its `result` string when the run succeeded, a failure naming what it was otherwise.
+    static Result<string> ResultText(string output)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(output.Trim());
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return Result.Failure<string>("the output is not a JSON object");
+            if (root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True)
+                return Result.Failure<string>($"claude reported an error: {Cut(Text(root, "result") ?? "", 200)}");
+            return Text(root, "result") is { } result
+                ? Result.Success(result)
+                : Result.Failure<string>("the output has no result");
+        }
+        catch (JsonException e)
+        {
+            return Result.Failure<string>($"the output is not JSON: {e.Message}");
+        }
+    }
+
+    // The JSON object inside the model's text (it may wrap it in a code fence or a sentence despite being told not to).
+    static Result<(TriageKind Kind, string Task, string Reason)> Answer(string text)
+    {
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        if (start < 0 || end <= start) return Result.Failure<(TriageKind, string, string)>($"no JSON object in the answer: {Cut(text, 200)}");
+        try
+        {
+            using var document = JsonDocument.Parse(text[start..(end + 1)]);
+            var root = document.RootElement;
+            var kind = (Text(root, "verdict") ?? "").Trim().ToLowerInvariant() switch
+            {
+                "duplicate" => Maybe.From(TriageKind.Duplicate),
+                "subtask" => Maybe.From(TriageKind.Subtask),
+                "related" => Maybe.From(TriageKind.Related),
+                "none" => Maybe.From(TriageKind.None),
+                _ => Maybe<TriageKind>.None,
+            };
+            return kind.ToResult($"an unknown verdict in the answer: {Cut(text, 200)}")
+                .Map(k => (k, (Text(root, "task") ?? "").Trim(), (Text(root, "reason") ?? "").Trim()));
+        }
+        catch (JsonException e)
+        {
+            return Result.Failure<(TriageKind, string, string)>($"the answer's JSON does not read: {e.Message}");
+        }
+    }
+
+    // The candidate the answer names, by a unique prefix of its id of at least 6 characters.
+    static Result<Guid> Target(string id, IReadOnlyList<TaskItem> candidates)
+    {
+        var key = id.Trim().ToLowerInvariant();
+        if (key.Length < 6) return Result.Failure<Guid>($"the answer names no task id: \"{key}\"");
+        var matches = candidates.Where(t => t.Id.ToString().StartsWith(key, StringComparison.Ordinal)).Take(2).ToList();
+        return matches.Count == 1
+            ? Result.Success(matches[0].Id)
+            : Result.Failure<Guid>($"the answer's task \"{key}\" is {(matches.Count == 0 ? "none of the open tasks it was shown" : "not unique")}");
+    }
+
+    static string? Text(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    static string Cut(string text, int limit) =>
+        text.ReplaceLineEndings(" ").Trim() is var line && line.Length > limit ? line[..(limit - 1)].TrimEnd() + "…" : line;
+}
+
+/// <summary>The four answers a triage can give (TaskTriage).</summary>
+public enum TriageKind { None, Duplicate, Subtask, Related }
+
+/// <summary>A triage's answer for one new task: what it is to the open task it names, and why, for the user to read.</summary>
+public sealed record TriageVerdict(TriageKind Kind, Maybe<Guid> Target, string Reason);
+
+/// <summary>
+/// What Deskbar did with a triage's answer (TaskService.ApplyTriage), kept in memory for the manager's next wake
+/// (ManagerWakes). <paramref name="Applied"/> false: a session had joined the task meanwhile, so the answer went to it as
+/// a suggestion and nothing was changed.
+/// </summary>
+public sealed record TriageDecision(Guid TaskId, TriageKind Kind, Guid Target, string Reason, bool Applied, DateTimeOffset At);
