@@ -59,7 +59,9 @@ public static class MemoryInvestigator
             "--bg", "--model", model, "--settings", ClaudeStart.RemoteControlOff, $"--name={Name}", "--strict-mcp-config",
             "--permission-mode", "dontAsk",
             "--allowedTools",
-            // PicturesRule gives Read(<posix path>/**); Glob and Grep take the same path form.
+            // PicturesRule gives Read(<posix path>/**). Claude Code matches Glob and Grep against that Read rule; it accepts
+            // Glob(path) and Grep(path) rules but never matches them, so the two extra rules per root are harmless belt and
+            // braces kept from the plan, and the Read rule is what actually lets Glob and Grep search under the root.
             .. readRoots.Append(ownFolder).Select(ManagerSession.PicturesRule)
                 .SelectMany(read => new[] { read, read.Replace("Read(", "Glob("), read.Replace("Read(", "Grep(") }),
             .. Verbs.Select(verb => $"Bash({shim} {verb}:*)"),
@@ -75,7 +77,7 @@ public static class MemoryInvestigator
     /// </summary>
     public static string SessionStartLine(string sessionId) =>
         $"Deskbar: you are Deskbar's memory investigator, and this Claude Code session is {sessionId}. "
-        + $"Pass --session {sessionId} to every task and memory command you run.";
+        + $"Pass --session {sessionId} to every task and memory command you run, except task close, which takes none.";
 
     /// <summary>
     /// The investigator's brief, its first message (section 3): what tripped, how to read the snapshot, how to judge each
@@ -96,7 +98,8 @@ public static class MemoryInvestigator
             + "the programs holding most, the largest processes with their command lines, and which Claude session and task owns each.",
             "2. For each large holder decide: working (a build or test run of a live session) or idle and swollen. Use its command line and "
             + "that program's own logs and cache folders (Read, Glob, Grep: a server's log folder under the user profile, the repository "
-            + "beside it), never a whole large file; read tails and search for what you need.",
+            + "beside it), never a whole large file; read tails and search for what you need. `claude agents --json` lists the live Claude "
+            + "sessions, to tell a running session's process from one whose session is gone.",
             "3. Stop what a session started and left idle: "
             + $"`{shim} memory stop <pid> --session <id>`. It refuses what it must not stop and says why. Then `{shim} memory processes --session <id>` "
             + "to see what came back and what memory is now.",
@@ -104,7 +107,7 @@ public static class MemoryInvestigator
             $"   - Freed it (memory is back under the calm threshold, or the holders you found are stopped): `{shim} task status-line \"<one-line finding>\" --session <id>`, "
             + $"a short `{shim} task comment - --session <id>` naming what you stopped, whose it was (session, task) and what that session lost "
             + $"(its Serena tools until /mcp reconnects, say), then `{shim} memory alert - --session <id>` with one short line on stdin so the manager tells the user, "
-            + $"then `{shim} task done --session <id>`. When the cause will come back (a cache that grows again, a server every new session starts), ask first, as in the next ending.",
+            + $"then `{shim} task done --session <id>`. When the cause will come back (a cache that grows again, a server every new session starts), still stop it, but also ask before task done, as in the next ending.",
             $"   - Needs the user (the holder is their own app, a whole session, or the fix is a change somewhere): `{shim} task ask - --session <id>` "
             + "with, on stdin, what you found in a few lines and at most three numbered options. Always name the pids in any question that proposes a stop. "
             + $"Then `{shim} memory alert - --session <id>` with one short line on stdin. A session with no Deskbar task cannot be closed by these verbs: for it the option is advice, the user closes it.",
@@ -114,7 +117,7 @@ public static class MemoryInvestigator
             "Never stop, resume or message another session, and never edit a file, touch git, change a setting, or change any task but your own. "
             + "When the user answers, do exactly what they chose if it is one of: "
             + $"`{shim} memory stop <pid> --approved --session <id>` for a pid named in your question (use `memory stop <pid> --approved` only for what the user chose), "
-            + $"closing a named session (`{shim} task close <id> --stop-claude --session <id>`), or adding a backlog task with your findings (`{shim} task add - --session <id>`, the title on stdin). "
+            + $"closing a named session's task (`{shim} task close <task id> --stop-claude`, the one command without --session: the pipe refuses close in its --session form), or adding a backlog task with your findings (`{shim} task add - --session <id>`, the title on stdin). "
             + "Anything else, hand back to them with task ask.",
         });
     }
