@@ -15,7 +15,8 @@ public sealed class MemoryStopTests
     const int OwnPid = 99;
     static readonly DateTimeOffset Now = new(2026, 12, 5, 15, 0, 0, TimeSpan.Zero);
 
-    static ProcessSample P(int pid, string name, int parent, long bytes = Gib, bool window = false) => new(pid, name, parent, bytes, null, window);
+    static ProcessSample P(int pid, string name, int parent, long bytes = Gib, bool window = false, bool started = true) =>
+        new(pid, name, parent, bytes, started ? Now.AddHours(-1) : null, window);
 
     static readonly IReadOnlyList<ProcessSample> Processes =
     [
@@ -36,6 +37,10 @@ public sealed class MemoryStopTests
         P(71, "claude", 70),
         P(72, "cmd", 1),                        // a windowless shell that launched Deskbar
         P(73, "Deskbar", 72),
+        P(74, "Deskbar-2.6.169-win-x64", 1),    // the installed copy, named after its version
+        P(80, "mystery", 11, started: false),   // a session's child whose start time could not be read
+        P(81, "wrapper", 11),
+        P(82, "inner", 81, started: false),     // ... and one under a readable parent
     ];
 
     static readonly IReadOnlyDictionary<int, ProcessSample> ByPid = Processes.ToDictionary(p => p.ProcessId);
@@ -60,6 +65,17 @@ public sealed class MemoryStopTests
     [Fact]
     public void Claude_is_refused() =>
         Assert.Equal("that is a Claude Code process: closing a session is task close --stop-claude, the user's choice", Error(Check(11)));
+
+    [Fact]
+    public void Versioned_deskbar_name_is_refused() => Assert.Equal("that is Deskbar itself", Error(Check(74)));
+
+    [Fact]
+    public void Process_without_start_time_is_refused_even_when_approved() =>
+        Assert.Equal("mystery (pid 80) has no readable start time, so it cannot be stopped safely", Error(Check(80, approved: true)));
+
+    [Fact]
+    public void Member_without_start_time_refuses_the_tree() =>
+        Assert.Equal("inner (pid 82) has no readable start time, so it cannot be stopped safely", Error(Check(81)));
 
     [Fact]
     public void System_process_is_refused() => Assert.Equal("lsass is a system process", Error(Check(50)));

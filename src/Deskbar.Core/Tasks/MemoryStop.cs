@@ -12,7 +12,8 @@ namespace Deskbar.Core.Tasks;
 // Two kinds of refusal, in this order, and the order is the words the session reads:
 //
 //   HARD RULES, which nothing lifts, not even `--approved`:
-//     no such process, Deskbar itself, a Claude Code process, a system process, a window anywhere in the tree.
+//     no such process, Deskbar itself, a Claude Code process, a system process, a window anywhere in the tree,
+//     a member whose start time could not be read.
 //   TWO THE USER MAY LIFT, by answering a question that names the pid (Approved reads that answer from the thread):
 //     no Claude session started it, it came back after a stop.
 //
@@ -62,7 +63,8 @@ public static class MemoryStops
         // shell or extension host that merely sits above a claude (or a Deskbar started from a session's shell) must be
         // refused as firmly as the claude itself. The reply names the member found.
         var members = tree.Select(pid => byPid.TryGetValue(pid, out var member) ? member : null).OfType<ProcessSample>().ToArray();
-        bool IsDeskbar(ProcessSample p) => p.ProcessId == ownProcessId || Is(p, "Deskbar");
+        bool IsDeskbar(ProcessSample p) => p.ProcessId == ownProcessId || Bare(p.Name).StartsWith("Deskbar", StringComparison.OrdinalIgnoreCase);
+        // StartsWith, not equality: the installed copy runs as "Deskbar-2.6.169-win-x64", named after its version.
 
         if (members.FirstOrDefault(IsDeskbar) is { } deskbar)
             return Result.Failure<StopPlan>(deskbar.ProcessId == processId ? "that is Deskbar itself" : $"{name} has Deskbar itself under it");
@@ -73,6 +75,12 @@ public static class MemoryStops
         if (SystemNames.Contains(name) || processId <= 4) return Result.Failure<StopPlan>($"{name} is a system process");
         if (members.Any(member => member.OwnsVisibleWindow))
             return Result.Failure<StopPlan>($"{name} (or a process under it) has a window: the user closes their own apps");
+
+        // A member whose start time could not be read cannot be stopped: the adapter ends each process only after matching
+        // its start time against this snapshot (a reused pid must never be ended), and with none to match it always refuses.
+        // Refusing here, as a hard rule, keeps the snapshot from labelling as "needs approval" something no approval can stop.
+        if (members.FirstOrDefault(p => p.Started is null) is { } unread)
+            return Result.Failure<StopPlan>($"{Bare(unread.Name)} (pid {unread.ProcessId}) has no readable start time, so it cannot be stopped safely");
 
         // The two the user may lift. With approval neither is asked.
         if (!approved)

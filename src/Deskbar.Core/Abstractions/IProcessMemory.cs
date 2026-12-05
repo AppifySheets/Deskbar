@@ -15,8 +15,9 @@ public interface IProcessMemory
     // The process's command line, or None when it cannot be read (gone, elevated, protected).
     Maybe<string> CommandLineOf(int processId);
 
-    // Stops processId and everything under it. `tree` is the pids MemoryStop judged stoppable, and processId must be in
-    // it (it is the root). Fails, and kills nothing, when the process now started at a different time than
-    // `expectedStart`: the pid was reused since the snapshot and the process now there is not the one that was judged.
-    Result Stop(IReadOnlyList<int> tree, int processId, DateTimeOffset? expectedStart);
+    // Ends exactly the processes in `judged` (the StopPlan's tree as samples, each with its Started) and no others; processId
+    // must be one of them, the root. Refuses, killing nothing, when a member has no start time or when a live process now
+    // sits under the root that was not judged. Each member is ended only if its start time still matches its sample (a
+    // reused pid is skipped). The text says what was stopped and what was skipped; "stopped partly" when both.
+    Result<string> Stop(IReadOnlyList<ProcessSample> judged, int processId);
 }
