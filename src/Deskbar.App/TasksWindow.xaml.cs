@@ -1830,7 +1830,8 @@ public partial class TasksWindow : Window
     // subtask is closed"). Inside a thread a closed subtask lost only its tick box and read almost like an open sibling.
     // It now has what a line in its undo window has (the title struck through, the rest of the line at 0.45), except
     // that its tick column shows a ticked box where the undo window shows Undo. Only a subtask drawn in a thread
-    // (row.Nested): a top-level closed line, as under the Closed filter where every line is closed, stays as it was.
+    // (row.Nested): a top-level closed line, as under the Closed filter where every line is closed, is not faded, though
+    // since task 36e8f75c its title is struck through like every closed task's.
     // A line still in its undo window is not this: it has its Undo sign and its own look (row.Closing).
     static bool ClosedInThread(TaskRowView row) => row.Nested && row.Status == TaskStatus.Closed && !row.Closing;
 
@@ -1952,9 +1953,12 @@ public partial class TasksWindow : Window
                 FontSize = 12,
                 Foreground = row.Claudes ? ClaudeInk : Ink,
                 TextWrapping = TextWrapping.Wrap,
-                // Struck through in the undo window and, since task a78ce57a, on a closed subtask in its parent's thread. A
-                // decoration on the TextBlock covers the runs the subtask branch below puts in it (breadcrumb, title, count).
-                TextDecorations = row.Closing || ClosedInThread(row) ? TextDecorations.Strikethrough : null,
+                // Struck through in the undo window and on every closed task: task a78ce57a did it for a closed subtask in its
+                // parent's thread, task 36e8f75c (Petre: "strikethrough for done tasks") for a top-level closed line too, as
+                // under the Closed filter. Only the strike reaches a top-level closed line; the 0.45 fade stays with the undo
+                // window and ClosedInThread. A decoration on the TextBlock covers the runs the subtask branch below puts in it
+                // (breadcrumb, title, count).
+                TextDecorations = row.Closing || row.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
             };
             // SUBTASKS (Petre's pick A): the parent's name in front of a subtask's title on a full line, "↳" alone on a slim
             // one, and a parent's open subtasks' count after its title, both in the caption grey so the title stays the
@@ -2797,7 +2801,8 @@ public partial class TasksWindow : Window
         return entry;
     }
 
-    // One subtask in its parent's thread: "↳ title · status · status line", dim when it is done or closed. The whole line
+    // One subtask in its parent's thread: "↳ title · status · status line", dim when it is done or closed, and its title
+    // struck through when it is closed, as on every closed task's title (task 36e8f75c). The whole line
     // is a button that opens the subtask's own thread right under it, in place, and folds it again (task 0eb943d8,
     // Petre: "let subtasks stay where they are, expand their current place"). It used to pick the subtask and show it
     // (TasksBoard.ShowTask), which unfolded it onto a line of its own below the parent's whole thread, two
@@ -2807,7 +2812,11 @@ public partial class TasksWindow : Window
         var text = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var finished = sub.Status is TaskStatus.Done or TaskStatus.Closed;
         text.Inlines.Add(new Run("↳ ") { Foreground = HeaderInk });
-        text.Inlines.Add(new Run(sub.Title) { Foreground = finished ? HeaderInk : Ink });
+        text.Inlines.Add(new Run(sub.Title)
+        {
+            Foreground = finished ? HeaderInk : Ink,
+            TextDecorations = sub.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
+        });
         text.Inlines.Add(new Run($" · {TaskViews.StatusName(sub.Status)}") { Foreground = HeaderInk });
         if (sub.StatusLine.Length > 0) text.Inlines.Add(new Run($" · {sub.StatusLine}") { Foreground = HeaderInk });
         // A subtask with a line of its own elsewhere in this view (a waiting one in the pinned block, a closed one, any in

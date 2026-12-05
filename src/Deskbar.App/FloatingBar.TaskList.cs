@@ -1797,8 +1797,9 @@ public partial class FloatingBar
             // No space on the left with nothing before the title (the tick box is gone, task acd76fbe); Undo keeps it.
             Margin = new Thickness(line.Closing ? 4 : 0, 0, 4, 0),
         };
-        // A closed line in its undo window is struck through.
-        if (line.Closing) text.TextDecorations = TextDecorations.Strikethrough;
+        // A closed line is struck through: in its undo window, and since task 36e8f75c ("strikethrough for done tasks")
+        // on any closed task the bar shows.
+        if (line.Closing || line.Status == TaskStatus.Closed) text.TextDecorations = TextDecorations.Strikethrough;
         var detailInk = line.Status == TaskStatus.WaitingOnYou ? TaskOrange : line.Claudes ? TaskInk : TaskDimInk;
         // Only the title's first line (Ruling 38: titles may hold line breaks, written in the tasks window's editor); the
         // tooltip has the whole title.

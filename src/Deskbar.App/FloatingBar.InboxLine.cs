@@ -206,7 +206,8 @@ public partial class FloatingBar
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             LineHeight = lineHeight,
             MaxHeight = 2 * lineHeight,
-            TextDecorations = line.Closing ? TextDecorations.Strikethrough : null,
+            // Struck through in the undo window and on a closed task (task 36e8f75c).
+            TextDecorations = line.Closing || line.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
         };
         if (line.ParentTitle is not null)
             title.Inlines.Add(new Run(TaskViews.Breadcrumb(line.ParentTitle, full: false)) { Foreground = InboxLook.Ink2, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });

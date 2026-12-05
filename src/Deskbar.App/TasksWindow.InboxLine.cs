@@ -238,7 +238,9 @@ public partial class TasksWindow
             LineHeight = 18,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             MaxHeight = 36,
-            TextDecorations = row.Closing ? TextDecorations.Strikethrough : null,
+            // Struck through in the undo window and on a closed task (task 36e8f75c). A Done task is not: it waits on
+            // Petre to close it, in the Waiting on you block.
+            TextDecorations = row.Closing || row.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
             VerticalAlignment = VerticalAlignment.Top,
         };
         if (row.Nested || row.ParentTitle is not null)

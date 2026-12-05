@@ -289,11 +289,26 @@ public partial class TasksWindow
         return list;
     }
 
+    // A closed task's title is struck through in the lists too (task 36e8f75c), and keeps the strike under the pointer,
+    // where the title also underlines.
+    static readonly TextDecorationCollection StruckAndUnderlined = Frozen(new TextDecorationCollection(
+        TextDecorations.Strikethrough.Concat(TextDecorations.Underline)));
+
+    static TextDecorationCollection Frozen(TextDecorationCollection decorations)
+    {
+        decorations.Freeze();
+        return decorations;
+    }
+
     Button StatsLink(TaskItem task)
     {
+        var closed = task.Status == TaskStatus.Closed;
+        var resting = closed ? TextDecorations.Strikethrough : null;
+        var hovered = closed ? StruckAndUnderlined : TextDecorations.Underline;
         var title = new TextBlock
         {
             Text = task.Title,
+            TextDecorations = resting,
             FontSize = 12,
             Foreground = Ink,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -321,9 +336,9 @@ public partial class TasksWindow
         button.Background = Brushes.Transparent;
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.ToolTip = $"Show this task: {task.Title}";
-        // The title underlines under the pointer, so the line reads as a link.
-        button.MouseEnter += (_, _) => title.TextDecorations = TextDecorations.Underline;
-        button.MouseLeave += (_, _) => title.TextDecorations = null;
+        // The title underlines under the pointer, so the line reads as a link; a closed one's strike stays on.
+        button.MouseEnter += (_, _) => title.TextDecorations = hovered;
+        button.MouseLeave += (_, _) => title.TextDecorations = resting;
         return button;
     }
 }
