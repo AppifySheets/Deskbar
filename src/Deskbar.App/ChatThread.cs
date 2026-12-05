@@ -324,7 +324,12 @@ static class ChatThread
     }
 
     /// <summary>Whether a Deskbar line is short enough to carry its time at its end: one line of text, no pictures.</summary>
-    public static bool TimeFitsInline(string text) => !text.Trim().Contains('\n') && text.Trim().Length is > 0 and <= 80;
+    // Measured as it reads: a markdown link counts by its text, not its address (task 3c6918f0), or a line like "Closed as a
+    // duplicate of [title](https://deskbar.app/task#<id>)" would always miss the limit and put its time on a line below.
+    public static bool TimeFitsInline(string text) =>
+        !text.Trim().Contains('\n') && LinkTargets.Replace(text.Trim(), "$1").Length is > 0 and <= 80;
+
+    static readonly System.Text.RegularExpressions.Regex LinkTargets = new(@"\[([^\]\n]+)\]\([^)\s]+\)");
 
     // The line under a bubble: its author and time ("you · 14:28"). The sign decides what of it shows (Signing.Apply):
     // "you · 21:21" under the last bubble of a run, "21:15" alone under one followed later (task 85218923), and no line

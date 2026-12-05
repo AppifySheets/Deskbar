@@ -166,5 +166,8 @@ public class ChatThreadTests
         Assert.True(ChatThread.TimeFitsInline("Resumed."));
         Assert.False(ChatThread.TimeFitsInline("Set aside while Claude works on your reply:\n> the question"));
         Assert.False(ChatThread.TimeFitsInline(""));
+        // A link counts by its text, not its address (task 3c6918f0): the duplicate lines carry their time inline.
+        Assert.True(ChatThread.TimeFitsInline(
+            "Closed as a duplicate of [Session ended shown while Claude works](https://deskbar.app/task#94b4a204-0000-0000-0000-000000000000)"));
     }
 }

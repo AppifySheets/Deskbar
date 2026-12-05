@@ -2602,3 +2602,13 @@ RW2. Once the runs start, the words name the unfinished ones ("Waits for Build o
 RW3. When every run finishes, Deskbar wakes the session: the page shows "Claude is working", then "Claude is idle" with no run named and no run link.
 RW4. Two pull requests of one task merged together: the words name both. A run that fails ends the wait at once, as the session is told.
 RW5. Restart Deskbar while a merge's runs are followed: the page goes back to "Claude is idle" (the follow lives in memory), and nothing else changes.
+
+## Duplicates show on both task pages
+
+(Deskbar task 3c6918f0.) Two open tasks, A and B, each with a chat long enough to scroll.
+
+DB1. On B's menu pick "Duplicate of…" and choose A. B's page header says "Duplicate of" followed by A's title in blue, where it said "Closed". A click on the title shows A.
+DB2. The bottom of B's chat has a centred Deskbar line "Closed as a duplicate of <A's title> · <time>", and the bottom of A's chat has "<B's title> was folded into this task · <time>". Each title opens the other task.
+DB3. Mark B as a duplicate of A again (`deskbar.cmd task duplicate-of`): no second pair of lines appears.
+DB4. Reopen B: its header no longer says "Duplicate of" and the top link lines go, but both chat lines stay.
+DB5. Let Deskbar's triage close a new note as a duplicate (NT1): each chat has the triage's own line with its reason, and not a second "Closed as a duplicate of" line.

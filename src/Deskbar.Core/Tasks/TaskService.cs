@@ -613,8 +613,35 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Closes a task as a duplicate of another (TaskBoard.MarkDuplicate). `stoppingClaude` is the session's own form: the
     /// session asking is the one working, and it is done.
     /// </summary>
-    public Result MarkDuplicate(Guid id, Guid of, bool stoppingClaude = false) =>
-        ApplyIfChanged(Board.MarkDuplicate(id, of, now(), stoppingClaude)).Tap(() => { if (stoppingClaude) TellTheBuilder(id); });
+    // `lines`: whether the close is said in both chats (WithDuplicateLines). The triage passes false, as it writes its own
+    // pair of lines with its reason (TaskTriage.NoteOnTask, NoteOnTarget), and two pairs would say the same thing twice.
+    public Result MarkDuplicate(Guid id, Guid of, bool stoppingClaude = false, bool lines = true) =>
+        ApplyIfChanged(Board.MarkDuplicate(id, of, now(), stoppingClaude).Map(marked => !lines || ReferenceEquals(marked, Board) ? marked : WithDuplicateLines(marked, id)))
+            .Tap(() => { if (stoppingClaude) TellTheBuilder(id); });
+
+    // THE CLOSE IS SAID IN BOTH CHATS (Deskbar task 3c6918f0, Petre on a duplicate's page: "those duplicates aren't
+    // mentioned or showing on the issues, should be"). The links block sat only at the very top of each chat, out of sight
+    // on a long one, and a reopen drops the link (TaskBoard.Unduplicated), so nothing on either page kept that the close had
+    // happened. Now the close writes a Deskbar line into each chat, at the moment it happens and in the same save:
+    // "Closed as a duplicate of <original>" on the duplicate, "<duplicate> was folded into this task" on the original, each
+    // title a link that opens the other task (TaskLink.Web, which the chat opens in that task's own window, TasksBoard.OpenLink). The lines
+    // are history, so a later reopen leaves them. Deskbar's author: an event line in the chat, no Edit, and a comment no
+    // session is woken by. Only for a change: marking a task that already is a duplicate of the same original writes
+    // nothing (MarkDuplicate returns the same board). The original is read back from the closed task, since MarkDuplicate
+    // follows a chain of duplicates to the task that is not one. Should a line be refused, the close still stands without it.
+    TaskBoard WithDuplicateLines(TaskBoard marked, Guid id)
+    {
+        var at = now();
+        var lined = marked.Find(id.ToString()).Bind(folded => folded.DuplicateOf.ToResult("No original").Bind(of => marked.Find(of.ToString())
+            .Bind(original => marked.Comment(folded.Id, TaskComment.DeskbarAuthor, $"Closed as a duplicate of {LinkTo(original)}", at, makeId())
+                .Bind(board => board.Comment(original.Id, TaskComment.DeskbarAuthor, $"{LinkTo(folded)} was folded into this task", at, makeId())))));
+        return lined.IsSuccess ? lined.Value : marked;
+    }
+
+    // A task as a markdown link in a chat line: its title's first line, with the brackets a link's text cannot hold
+    // (MarkdownBlocks reads text up to the first "]") turned round ones, and its web address behind it.
+    public static string LinkTo(TaskItem task) =>
+        $"[{task.Title.Split('\n')[0].Trim().Replace('[', '(').Replace(']', ')')}]({TaskLink.Web(task.Id)})";
 
     // A NEW TASK FOLDED INTO WORK STILL BEING BUILT (Deskbar task c82d2d6c, design
     // docs/superpowers/specs/2026-11-28-fold-into-design.md, approach B; Petre: "add the new task to that one to avoid
@@ -701,7 +728,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
         var applied = kind switch
         {
-            TriageKind.Duplicate => MarkDuplicate(fresh.Id, other.Id).Tap(() => TellTheBuilderOfTriage(fresh.Id)),
+            TriageKind.Duplicate => MarkDuplicate(fresh.Id, other.Id, lines: false).Tap(() => TellTheBuilderOfTriage(fresh.Id)),
             TriageKind.Subtask => SetParent(fresh.Id, Maybe.From(other.Id)).Tap(() => TellTheParent(fresh, other, verdict.Reason)),
             _ => Relate(fresh.Id, other.Id),
         };
