@@ -2202,6 +2202,9 @@ public class RemoteControlClaudeHookTests
 
         Assert.Equal(RemoteControl.EndTurnText, plain.GetProperty("endTurn").GetString());
         Assert.Contains("no report", RemoteControl.EndTurnText);
+        // Petre, 2026-12-05: "let a question be the last thing in the chat", so not even one short line after it.
+        Assert.Contains("no closing reply at all", RemoteControl.EndTurnText);
+        Assert.DoesNotContain("short line", RemoteControl.EndTurnText);
         Assert.DoesNotContain("endTurn", Said(manager, "s1", Repo, "status-line", "waiting for CI").Output);
         // A refused ask (five options) stores nothing and so ends nothing.
         Assert.DoesNotContain("endTurn", Said(manager, "s1", Repo, "ask", "Merge?\n--options\na\nb\nc\nd\ne").Output);
