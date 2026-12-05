@@ -4938,6 +4938,24 @@ public sealed partial class WorkspaceManager(
             ? Result.Failure($"The investigations a day must be 0 or more, not {perDay}")
             : Result.Success().Tap(() => Persist(State with { UsageInvestigationsPerDay = perDay == 0 ? -1 : perDay }));
 
+    // The memory investigator's model, its sessions a day and its records (AppState.MemoryInvestigator*), mirroring the usage
+    // investigator's three setters above; see them for the 0 / -1 convention. Unchanged values write nothing.
+    public Result SetMemoryInvestigatorModel(string model) =>
+        Tasks.ClaudeStart.Model(model)
+            .Tap(name => { if (State.MemoryInvestigatorModelInEffect != name) Persist(State with { MemoryInvestigatorModel = name }); });
+
+    public Result SetMemoryInvestigationsPerDay(int perDay) =>
+        perDay < 0
+            ? Result.Failure($"The investigations a day must be 0 or more, not {perDay}")
+            : Result.Success().Tap(() =>
+            {
+                var stored = perDay == 0 ? -1 : perDay;
+                if (State.MemoryInvestigationsPerDay != stored) Persist(State with { MemoryInvestigationsPerDay = stored });
+            });
+
+    public void SetMemoryInvestigations(IReadOnlyList<Tasks.UsageInvestigation> investigations, DateTimeOffset now) =>
+        Persist(State with { MemoryInvestigations = Tasks.UsageInvestigations.Kept(investigations, now) });
+
     // One usage alarm threshold (AppState.UsageAlarm; step 1 of the usage watch): `usage-alarm <signal> <value>|off|default`,
     // checked by UsageAlarm.Set (a known signal, a number above 0, early-limit at most 100). Read by the next 30-second check.
     public Result SetUsageAlarm(string signal, string value) =>

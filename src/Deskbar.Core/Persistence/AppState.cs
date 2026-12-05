@@ -414,6 +414,20 @@ public sealed record AppState(
     [JsonIgnore] public int UsageInvestigationsPerDayInEffect =>
         UsageInvestigationsPerDay switch { 0 => Tasks.UsageInvestigations.PerDay, < 0 => 0, var n => n };
 
+    // THE MEMORY INVESTIGATOR (docs/superpowers/specs/2026-12-05-memory-investigator-design.md, MemoryInvestigations in Core):
+    // the same three settings as the usage investigator's, kept apart because it is a second investigator with its own
+    // cooldown and day. Model: null or blank is the default (Sonnet). Per day: 0, in every state.json that predates it, reads
+    // as the default of four, -1 is none set by hand. The records of the last two days. No migration: all load as defaults.
+    public string? MemoryInvestigatorModel { get; init; }
+    public int MemoryInvestigationsPerDay { get; init; }
+    public IReadOnlyList<Tasks.UsageInvestigation>? MemoryInvestigations { get; init; }
+
+    // The model and the day's cap in force. Not stored.
+    [JsonIgnore] public string MemoryInvestigatorModelInEffect =>
+        string.IsNullOrWhiteSpace(MemoryInvestigatorModel) ? Tasks.MemoryInvestigations.DefaultModel : MemoryInvestigatorModel;
+    [JsonIgnore] public int MemoryInvestigationsPerDayInEffect =>
+        MemoryInvestigationsPerDay switch { 0 => Tasks.MemoryInvestigations.PerDay, < 0 => 0, var n => n };
+
     // THE USAGE ALARM (step 1 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2; UsageAlarm in Core):
     // the thresholds Petre set by hand with `usage-alarm <signal> <value>|off|default`, by signal name ("fast-burn"). A
     // signal not named here trips at its default (UsageAlarm.Defaults), one named with null is off. Null in every

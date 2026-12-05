@@ -73,6 +73,18 @@ public sealed class UsageInvestigationTests
         Assert.IsType<InvestigationStep.Start>(Decide(past, board, Trip(26, "pace")));
     }
 
+    [Fact]
+    public void Decide_with_gaps_waits_inside_the_given_gap()
+    {
+        var past = new[] { Record(id1) };
+        var board = Board(Ended(id1, At(10)));
+
+        Assert.IsType<InvestigationStep.Wait>(UsageInvestigations.Decide(past, board, Trip(30), 4, TimeZoneInfo.Utc,
+            TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30)));
+        Assert.IsType<InvestigationStep.Start>(UsageInvestigations.Decide(past, board, Trip(30), 4, TimeZoneInfo.Utc,
+            TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(15)));
+    }
+
     // A trip by hand is Petre's own ask: no gap holds it back.
     [Fact]
     public void A_trip_by_hand_skips_the_gaps() =>
