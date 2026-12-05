@@ -26,7 +26,7 @@ namespace Deskbar.App;
 //      `usage-investigator-model`, dontAsk with the spec's allow list) and the brief as its first message, through
 //      ClaudeSessions.StartInvestigator, which joins it to the task and records usage-investigation in the wake ledger.
 //      An untrusted folder (every machine's first start) gets the trust offer the manager's start gets.
-//   4. THE STOP (Tick, on every sessions poll; the rule is UsageInvestigations.Ticked). Once the investigation's task waits
+//   4. THE STOP (InvestigationKeeper.Tick, on every sessions poll; the rule is UsageInvestigations.Ticked). Once the investigation's task waits
 //      on the user (its `task ask` is up) and its session is listed with a process and idle in every read for a minute
 //      (SessionKeeper.StopAfter, so `usage alert` after the ask is not cut off), Deskbar stops it with `claude stop`: a
 //      question can wait hours, and an idle background session holds a process for nothing. While it rests so, the keeper
@@ -58,14 +58,12 @@ public sealed class UsageInvestigationActions : IDisposable
     readonly string shim;
     readonly string projectsDir;
 
-    // The digests being gathered and the starts in flight, ended on Dispose; the tick's subscription; the stops in flight,
-    // by session id, so a slow `claude stop` is not issued again by the next tick.
+    // The digests being gathered and the starts in flight, ended on Dispose.
     readonly CompositeDisposable running = new();
-    readonly SerialDisposable ticks = new();
-    readonly HashSet<string> stopping = new(StringComparer.OrdinalIgnoreCase);
 
-    // When each listed session was first seen idle in an unbroken run of reads (Tick), for the minute a stop waits.
-    IReadOnlyDictionary<string, DateTimeOffset> idleSince = new Dictionary<string, DateTimeOffset>();
+    // Step 4 of the header: the stop of an investigator whose question is up and the record that follows its session. It is
+    // shared with the memory investigator, so it lives in InvestigationKeeper; it subscribes to the sessions poll itself.
+    readonly InvestigationKeeper keeper;
 
     /// <param name="stateDir">Deskbar's state folder (AppPaths.NewStateDir); the investigator's folder goes under it.</param>
     /// <param name="shimPath">The `deskbar.cmd` ControlCommandLine.WriteShim writes in the state folder.</param>
@@ -88,8 +86,8 @@ public sealed class UsageInvestigationActions : IDisposable
         folder = UsageInvestigator.FolderIn(stateDir);
         shim = ManagerActions.ShimCommand(shimPath, shortPath ?? Deskbar.Windows.Control.ShortPath.Of);
         projectsDir = Path.Combine(claudeHome, "projects");
-        ticks.Disposable = sessions.Live.ObserveOn(scheduler).Subscribe(Tick,
-            error => trace?.Invoke($"usage investigator: ticks stopped by {error.Message}"));
+        keeper = new InvestigationKeeper(() => manager.State.UsageInvestigations ?? [], manager.SetUsageInvestigations, tasks, sessions,
+            scheduler, trace, "usage investigator");
     }
 
     /// <summary>
@@ -212,7 +210,7 @@ public sealed class UsageInvestigationActions : IDisposable
                 // The main transcript first (it names the session's path in the tables), its subagents after it.
                 var ordered = g.OrderBy(f => f.Owner.Value.Subagent).ToList();
                 return (g.Key, ordered[0].Owner.Value.Project, ordered[0].Path,
-                    (IReadOnlyList<string>)ordered.SelectMany(f => LinesOf(f.Path)).ToList());
+                    (IReadOnlyList<string>)ordered.SelectMany(f => keeper.LinesOf(f.Path)).ToList());
             })
             .ToList();
     }
@@ -228,17 +226,6 @@ public sealed class UsageInvestigationActions : IDisposable
             _ => Maybe<(string, string, bool)>.None,
         };
     }
-
-    // A transcript's lines, read while Claude Code may be writing it (shared read and write).
-    IReadOnlyList<string> LinesOf(string path) =>
-        Result.Try(() =>
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                return (IReadOnlyList<string>)reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            })
-            .TapError(e => trace?.Invoke($"usage investigator: {path} not read: {e}"))
-            .GetValueOrDefault([]);
 
     // The session (step 3 of the header), once the digest is on the task. Its id goes on the record when the start finds
     // it; a start that was not listed in time joins its task later through the poll, and Tick takes the id from there.
@@ -259,7 +246,7 @@ public sealed class UsageInvestigationActions : IDisposable
                 sessionId =>
                 {
                     trace?.Invoke($"usage investigator: session {sessionId} started on {task.Id}");
-                    Update(task.Id, record => record with { SessionId = sessionId });
+                    keeper.Update(task.Id, record => record with { SessionId = sessionId });
                 },
                 error => Failed(task, error))));
     }
@@ -272,73 +259,13 @@ public sealed class UsageInvestigationActions : IDisposable
         if (error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
     }
 
-    // One tick of the sessions poll (step 4 of the header). Called on `scheduler`. Core decides (UsageInvestigations.Ticked:
-    // the record's session id, whether a stop is due, when Stopped clears); this keeps the idle clocks and issues the stops.
-    void Tick(IReadOnlyCollection<ClaudeAgent> listed)
-    {
-        var at = scheduler.Now;
-        // Each listed idle session keeps the moment it was first seen idle; one seen busy, or not listed, starts over.
-        idleSince = listed.Where(agent => !agent.Busy).Select(agent => agent.SessionId).Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(id => id, id => idleSince.TryGetValue(id, out var since) ? since : at, StringComparer.OrdinalIgnoreCase);
-        var past = manager.State.UsageInvestigations ?? [];
-        var ticked = past
-            .Select(record => UsageInvestigations.Ticked(record, tasks.Board.Tasks.TryFirst(t => t.Id == record.TaskId), listed,
-                id => idleSince.TryGetValue(id, out var since) ? since : at, at))
-            .ToList();
-        var now = ticked.Select(t => t.Record).ToList();
-        if (!now.SequenceEqual(past)) manager.SetUsageInvestigations(now, at);
-        // A stop already on its way (a slow `claude stop`) is not issued again by this tick.
-        ticked.Where(t => t.Stop.HasValue && stopping.Add(t.Stop.Value.SessionId)).ToList()
-            .ForEach(t => tasks.Board.Tasks.TryFirst(task => task.Id == t.Record.TaskId)
-                .Match(task => Stop(t.Stop.Value, task), () => stopping.Remove(t.Stop.Value.SessionId)));
-    }
-
-    // `claude stop` for an investigator whose question is up, and what it has cost so far in the trace. Stopped goes on the
-    // record only once the stop succeeded (review, nit): a refused stop is tried again at a later tick.
-    void Stop(ClaudeAgent agent, TaskItem task)
-    {
-        trace?.Invoke($"usage investigator: stopping {agent.SessionId}, its question on {task.Id} is up");
-        var session = task.Sessions.TryFirst(s => string.Equals(s.Id, agent.SessionId, StringComparison.OrdinalIgnoreCase))
-            .GetValueOrDefault(new TaskSession(agent.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None));
-        running.Add(Observable.Defer(() => sessions.StopNow(ShortIdOf(agent)).ToObservable(scheduler))
-            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
-            .Subscribe(stopped =>
-            {
-                stopping.Remove(agent.SessionId);
-                stopped.Match(
-                    () => Update(task.Id, record => record with { Stopped = true }),
-                    e => trace?.Invoke($"usage investigator: {agent.SessionId} not stopped: {e}"));
-                TraceCost(session);
-            }));
-    }
-
-    // The run's tokens and dollars at API prices so far, read from its transcript off the UI thread.
-    void TraceCost(TaskSession session)
-    {
-        if (trace is null) return;
-        running.Add(Observable.Start(() => sessions.TranscriptOf(session).Map(path => ClaudeUsage.CallsOf(LinesOf(path))), TaskPoolScheduler.Default)
-            .Subscribe(calls => trace(calls.Match(
-                found => $"usage investigator: {session.Id} has cost {found.Sum(c => c.Tokens):N0} tokens, ${found.Sum(c => c.Dollars):0.00} in {found.Count} calls",
-                () => $"usage investigator: {session.Id}'s transcript not found, its cost unknown")),
-                error => trace($"usage investigator: {session.Id}'s cost not read: {error.Message}")));
-    }
-
-    // The record of `taskId` changed and stored (the rest as they are).
-    void Update(Guid taskId, Func<UsageInvestigation, UsageInvestigation> change) =>
-        manager.SetUsageInvestigations(
-            (manager.State.UsageInvestigations ?? []).Select(p => p.TaskId == taskId ? change(p) : p).ToList(), scheduler.Now);
-
     static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
     static string Short(Guid id) => id.ToString()[..8];
 
-    // A background session's short id is the first eight characters of its id when the list does not give it (measured).
-    static string ShortIdOf(ClaudeAgent agent) =>
-        agent.ShortId.GetValueOrDefault(agent.SessionId[..Math.Min(8, agent.SessionId.Length)]);
-
     public void Dispose()
     {
-        ticks.Dispose();
+        keeper.Dispose();
         running.Dispose();
     }
 }
