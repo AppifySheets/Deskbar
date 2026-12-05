@@ -490,8 +490,10 @@ public sealed partial class TasksBoard : IDisposable
             OpenManagerTerminal = () => ReportManager(OpenManagerTerminal?.Invoke() ?? Result.Failure("The manager is not available."))
                 .Tap(HideManager),
             ManagerMessages = () => manager.State.Manager?.Messages ?? [],
-            StopClaudeAndClose = id => Close(id, stopClaude: true),
-            CloseAnyway = id => Close(id, anyway: true),
+            // The two menus a close can open in its place. A menu that a task window's close opened comes back here, and
+            // closes that window too once the task is closed (AfterWindowMenu, see CLOSE IN A TASK WINDOW).
+            StopClaudeAndClose = id => AfterWindowMenu(id, Close(id, stopClaude: true)),
+            CloseAnyway = id => AfterWindowMenu(id, Close(id, anyway: true)),
             OpenSession = openSession is null ? null : (id, session) => OpenSession(id, session),
             // A session line's Compact and Clear (task 3cd6deba): a refusal (Claude working, a terminal session) shows on
             // the task's line; how it went lands in the thread.
@@ -967,7 +969,8 @@ public sealed partial class TasksBoard : IDisposable
         if (!taskWindows.TryGetValue(id, out var shown))
         {
             shown = NewTaskWindow();
-            shown.Actions = actions;
+            // The board's actions, but a close pressed in this window closes the window too (WindowActions).
+            shown.Actions = WindowActions(id);
             // Each move, resize or close saves the one shared place (a no-op when unchanged); a close also lets go of it.
             // Not while the window is on a tiled workspace (task 4c746a42): the grid chose that rectangle, not Petre, and
             // saving it would make the next task window on an untiled workspace open at a tile's size. Every one also
@@ -983,6 +986,8 @@ public sealed partial class TasksBoard : IDisposable
             {
                 taskWindows.Remove(id);
                 if (lastTaskWindow == id) lastTaskWindow = null;
+                // A close from this window waiting on a menu has no window left to close (see CLOSE IN A TASK WINDOW).
+                if (windowCloseWaitsOnMenu == id) windowCloseWaitsOnMenu = null;
                 // A window Petre closed (or whose task was deleted) is not reopened; RememberOpenWindows does nothing once
                 // the app is shutting down, so the windows closing with it stay listed (see Shutdown).
                 RememberOpenWindows();
@@ -1118,6 +1123,70 @@ public sealed partial class TasksBoard : IDisposable
     // A property, not a static field: ArriveRetry lives in another part of this class, and the order static fields of
     // separate partial files are set in is not defined.
     static TimeSpan RememberAfterPlacing => TimeSpan.FromTicks(ArriveRetry.Ticks * (ArriveTries + 2));
+
+    // CLOSE IN A TASK WINDOW CLOSES THE WINDOW (Deskbar task 35cad1d8, Petre: "when i press close task in a window, close
+    // that window too"). A task window's "Close task" (the page's row and header button, the "⋯" menu's Close, and the old
+    // look's menu item) calls the board's Close like the panel's does, and until then the window stayed up showing the
+    // closed task with Undo. Now, once the task is really closed, the window goes as if Petre had closed it himself, so
+    // it is not reopened at the next start (Leaving). Undo stays on the task's line in the panel and on the bar, for its
+    // six seconds; an Undo there brings the task back but not the window.
+    //
+    // ONLY A CLOSE PRESSED IN THAT WINDOW, FOR THAT WINDOW'S TASK. Each window gets the board's actions with the three
+    // close actions wrapped (WindowActions). A close from the panel or the bar leaves an open window alone (it shows the
+    // closed task and Undo, as before), and so does a close of another task from this window's page (a subtask's line
+    // in the parent's window closes the subtask, not the parent's window).
+    //
+    // A CLOSE THAT OPENS A MENU INSTEAD. On a task Claude still works on, or one that is not finished, Close opens the
+    // panel's stop menu or "Close anyway" menu (TasksBoard.Close) and closes nothing. Those menus' items call the board's
+    // own StopClaudeAndClose and CloseAnyway, not the window's, so the window's close remembers its task here
+    // (windowCloseWaitsOnMenu) and the menu's item, when it closes that task, closes the window (AfterWindowMenu). A menu
+    // dismissed with Esc leaves the mark behind until that window goes (Leaving drops it) or any window's close starts
+    // it afresh; meanwhile a close of the same task from the panel closes the window, which shows a closed task by then.
+    Guid? windowCloseWaitsOnMenu;
+
+    // The board's actions for the window of task `windowTask`: the same, but each close is followed by CloseFromWindow.
+    TasksWindowActions WindowActions(Guid windowTask) => actions with
+    {
+        Close = id => CloseFromWindow(windowTask, id, () => Close(id)),
+        StopClaudeAndClose = id => CloseFromWindow(windowTask, id, () => Close(id, stopClaude: true)),
+        CloseAnyway = id => CloseFromWindow(windowTask, id, () => Close(id, anyway: true)),
+    };
+
+    // One close from a task window: the close itself, then the window, when it was the window's own task and it is now
+    // closed. A close that succeeded with the task still open opened a menu in its place (see A CLOSE THAT OPENS A MENU).
+    Result CloseFromWindow(Guid windowTask, Guid id, Func<Result> close)
+    {
+        windowCloseWaitsOnMenu = null;
+        var result = close();
+        if (id != windowTask) return result;
+        if (IsClosed(id)) CloseTaskWindow(id);
+        else if (result.IsSuccess) windowCloseWaitsOnMenu = id;
+        return result;
+    }
+
+    // A menu's close (the stop menu's or "Close anyway"), which a task window's close may have opened.
+    Result AfterWindowMenu(Guid id, Result result)
+    {
+        if (windowCloseWaitsOnMenu != id) return result;
+        windowCloseWaitsOnMenu = null;
+        if (IsClosed(id)) CloseTaskWindow(id);
+        return result;
+    }
+
+    bool IsClosed(Guid id) => tasks.Board.Tasks.Any(t => t.Id == id && t.Status == TaskStatus.Closed);
+
+    // The window goes once the click that closed the task has finished: a button clicks on the release, and that release
+    // is still being routed through the window's page (whose renderer draws on it, TaskDetailWindow.EnterInboxLook), so
+    // closing the window under it would leave the rest of the route to a window already gone. Input priority, as the panel's menus run their items.
+    void CloseTaskWindow(Guid id)
+    {
+        if (taskWindows.GetValueOrDefault(id) is not { } shown) return;
+        shown.Dispatcher.BeginInvoke(() =>
+        {
+            // Still this task's window and still closed: an Undo in the moment between leaves it up.
+            if (taskWindows.GetValueOrDefault(id) == shown && IsClosed(id)) shown.Close();
+        }, System.Windows.Threading.DispatcherPriority.Input);
+    }
 
     /// <summary>Whether the task has a window open (for the tests and the bar's menu).</summary>
     internal bool HasWindow(Guid id) => taskWindows.ContainsKey(id);

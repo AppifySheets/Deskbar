@@ -352,7 +352,75 @@ public partial class TaskDetailWindowInboxTests
         Assert.Equal(at, box.TranslatePoint(new Point(0, 0), window).Y, 1);
         Assert.Equal(page.InboxPageScroller.ScrollableHeight > 0, true);
     });
-    // The old header's Undo: a close can be undone for its six seconds, from the window's page, which stays up meanwhile.
+    // Runs what the window queued at Background priority and above (Input included), as the dispatcher would once the
+    // click has been handled.
+    static void Pump(Window window) =>
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+    // CLOSE IN A TASK WINDOW CLOSES THE WINDOW (Deskbar task 35cad1d8, TasksBoard's CLOSE IN A TASK WINDOW): the page's
+    // "Close task" closes the task and then the window, once the click has been handled.
+    [Fact]
+    public void Close_task_in_the_window_closes_the_window() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Errand", Maybe<Guid>.None).Value.Id;
+        Assert.True(t.Tasks.SetStatus(id, Deskbar.Core.Tasks.TaskStatus.Done).IsSuccess);
+        var (window, _) = Open(t, id);
+
+        Click(window, TasksWindow.CloseTaskPageText);
+
+        Assert.Equal(Deskbar.Core.Tasks.TaskStatus.Closed, t.Tasks.Board.Find(id.ToString()).Value.Status);
+        Pump(window);
+        Assert.False(window.IsVisible);
+        Assert.False(t.Board.HasWindow(id));
+    });
+
+    // A close that opens the "Close anyway" menu in its place closes nothing, so the window stays; the menu's item closes
+    // the task and then the window it came from.
+    [Fact]
+    public void Close_anyway_after_the_windows_close_closes_the_window() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Errand", Maybe<Guid>.None).Value.Id;
+        Assert.True(t.Tasks.Ask(id, "Which one?").IsSuccess);
+        var (window, _) = Open(t, id);
+
+        window.Actions!.Close(id);
+        Pump(window);
+        Assert.True(window.IsVisible);
+        Assert.NotEqual(Deskbar.Core.Tasks.TaskStatus.Closed, t.Tasks.Board.Find(id.ToString()).Value.Status);
+        Assert.NotNull(t.Panel.OpenedMenu);
+        t.Panel.OpenedMenu!.IsOpen = false;
+
+        // What the menu's "Close anyway" calls: the panel's action, not the window's.
+        Assert.True(t.Panel.Actions!.CloseAnyway!(id).IsSuccess);
+
+        Assert.Equal(Deskbar.Core.Tasks.TaskStatus.Closed, t.Tasks.Board.Find(id.ToString()).Value.Status);
+        Pump(window);
+        Assert.False(window.IsVisible);
+        Assert.False(t.Board.HasWindow(id));
+    });
+
+    // Only the window's own task: a close of another task from this window (a subtask's line in the parent's window)
+    // leaves the window up.
+    [Fact]
+    public void Closing_another_task_from_the_window_leaves_it_up() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Errand", Maybe<Guid>.None).Value.Id;
+        var other = t.Tasks.AddNote("Another errand", Maybe<Guid>.None).Value.Id;
+        var (window, _) = Open(t, id);
+
+        window.Actions!.Close(other);
+        Pump(window);
+
+        Assert.Equal(Deskbar.Core.Tasks.TaskStatus.Closed, t.Tasks.Board.Find(other.ToString()).Value.Status);
+        Assert.True(window.IsVisible);
+        Assert.True(t.Board.HasWindow(id));
+    });
+
+    // The old header's Undo: a close from the panel can be undone for its six seconds from the window's page, which stays
+    // up meanwhile (a close pressed in the window closes the window instead, see above).
     [Fact]
     public void A_close_can_be_undone_from_the_page() => StaThread.Run(() =>
     {
