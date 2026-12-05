@@ -113,6 +113,19 @@ public sealed class MemorySnapshotTests
     }
 
     [Fact]
+    public void Each_command_line_is_read_once_per_process()
+    {
+        var reads = new Dictionary<int, int>();
+        Build(commandLine: pid =>
+        {
+            reads[pid] = reads.GetValueOrDefault(pid) + 1;
+            return CommandLine(pid);
+        });
+        Assert.NotEmpty(reads);
+        Assert.All(reads, r => Assert.Equal(1, r.Value));
+    }
+
+    [Fact]
     public void Tree_is_the_process_and_all_descendants()
     {
         var tree = ProcessOwners.Tree(12, ByPid);
