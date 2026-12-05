@@ -19,7 +19,8 @@ namespace Deskbar.App;
 //
 // WHO DRIVES IT. TasksBoard makes one per task (OpenWindow), hands it the panel's own TasksWindowActions, and calls
 // Present with the task as it is now on every redraw of the board. So a click here is the same TasksBoard method a click
-// in the panel is, and obeys the same rules. The window never looks a task up itself.
+// in the panel is, and obeys the same rules. The window never looks a task up itself. One difference, made by the board:
+// a close of this window's task pressed here closes the window too (TasksBoard's CLOSE IN A TASK WINDOW, task 35cad1d8).
 //
 // WHEN IT REDRAWS. Present draws only what changed since the last draw (a signature of everything shown), and waits while
 // one of its menus is open or one of Petre's comments is being edited in place, then draws the latest view. The comment

@@ -635,7 +635,9 @@ posts a comment. Each task has one window, which opens on the task's own workspa
 opens on the desktop you are on), and every task window opens where you
 last left one, at the size you gave it. Task windows still open when Deskbar closes come back when it starts again,
 each where you left it and on the workspace it was on, without taking the keyboard. On a tiled workspace a task window takes a tile like any other app's window,
-rather than floating over the grid. A script opens one with `deskbar.cmd task open <id>`. To open every task this way
+rather than floating over the grid. Closing the task from its window ("Close task", or Close on its menu) closes the
+window too; Undo stays on the task's line in the tasks panel and on the bar for a few seconds, but it brings back only
+the task, not the window. A script opens one with `deskbar.cmd task open <id>`. To open every task this way
 instead of as a page in the Inbox, tick "Open in windows" in the Inbox's Filter sheet (off until you tick it): a click
 on an Inbox line or a bar line, the "Claude started" notice, a Stats line and "Open parent" then open the task's window.
 
