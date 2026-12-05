@@ -2400,6 +2400,35 @@ public class ClaudeSessionsTests
         if (went == own) Assert.StartsWith(ClaudeSessions.ResumeQueuedLine, rig.Task(second.TaskId).StatusLine);
     }
 
+    // Task f60e7e6f (2026-12-05: the limit was back and two carry-ons still read "Usage limit"): a carry-on the cap keeps
+    // back says so after its own words, the same reason a held resume gives, and loses it again once a slot is free. A
+    // session's own line is never touched.
+    [Fact]
+    public void A_carry_on_the_cap_holds_names_the_cap_and_drops_it_once_a_slot_frees()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var busy = rig.Running("Busy");
+        rig.Cli.Busy.Add(busy.SessionId);
+        var told = rig.Dead("Told to carry on", cutOff: false);
+        Assert.True(rig.Tasks.SetStatusLine(told.TaskId, ReserveStop.CarryOnLine).IsSuccess);
+        var own = rig.Dead("Own line", cutOff: false);
+        Assert.True(rig.Tasks.SetStatusLine(own.TaskId, "watching CI").IsSuccess);
+        rig.Begin();
+
+        rig.RunTo(ClaudeSessions.Poll + Seconds(1));
+        var held = rig.Task(told.TaskId).StatusLine;
+        Assert.Equal(ReserveStop.CarryOnLine + CarryOnWait.Joint + "1 task sessions are running, the most Deskbar runs at once", held);
+        Assert.Equal(Maybe.From(CarryOnHold.Turn), CarryOnWait.HoldOf(held));
+        Assert.Equal("watching CI", rig.Task(own.TaskId).StatusLine);
+
+        // The busy session's turn ends: a slot is free, so nothing holds the carry-on and the line is its own words again.
+        rig.Cli.Busy.Remove(busy.SessionId);
+        rig.Tasks.TurnEnded(busy.SessionId);
+        rig.Run(ClaudeSessions.Poll + Seconds(1));
+        Assert.Equal(ReserveStop.CarryOnLine, rig.Task(told.TaskId).StatusLine);
+    }
+
     // C3: a start nobody clicked for (a subtask's own session, a recurring run, `task start` through the pipe) waits for a
     // free slot, its task's status line says so, and it goes once a slot frees. The user's own click goes at once.
     [Fact]

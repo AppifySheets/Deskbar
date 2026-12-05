@@ -88,6 +88,36 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public int FreeSlotsForMessages() => Math.Max(0, FreeSlots() - queue.Count() - pendingStarts.Count());
 
+    // A CARRY-ON SAYS WHAT HOLDS IT (task f60e7e6f; the reasons and the readers are in Core's CarryOnWait). Once a poll,
+    // after the reserve stop and the machine-busy pause have written their carry-ons: every open task whose line is a
+    // carry-on gets, after the line's own words, what keeps its message back now, or the bare words once nothing does.
+    // CommentWaker holds a carry-on while FreeSlotsForMessages is 0, so that is the test. The words are HeldBecause's,
+    // the same a queued resume's line carries, when the pace or the cap is full; when slots are free and the queued
+    // starts and resumes take them all, those are what it waits behind. Written only when the words change, as
+    // NoteQueuedResumes does, so a long wait costs one save per task, not one per poll. Only a task whose line is still a
+    // carry-on is touched: a session that wrote its own line, or a hold placed meanwhile, is left alone.
+    void NoteCarryOnWaits()
+    {
+        var reason = CarryOnReason();
+        tasks.Board.Tasks
+            .Where(task => task.IsOpen)
+            .Select(task => (Task: task, Line: CarryOnWait.LineFor(task.StatusLine, reason)))
+            .Where(item => item.Line.HasValue && item.Line.Value != item.Task.StatusLine)
+            .ToList()
+            .ForEach(item => tasks.SetStatusLine(item.Task.Id, item.Line.Value)
+                .TapError(e => trace?.Invoke($"claude sessions: no carry-on reason on {item.Task.Id}: {e}")));
+    }
+
+    // What holds Deskbar's own messages now, for NoteCarryOnWaits, or None while one may go.
+    Maybe<string> CarryOnReason() =>
+        FreeSlotsForMessages() > 0 ? Maybe<string>.None
+        : FreeSlots() == 0 ? Maybe.From(HeldBecause("runs"))
+        : Maybe.From(QueuedAhead(queue.Count() + pendingStarts.Count()));
+
+    // The words for starts and resumes that take every free slot ahead of the messages (FreeSlotsForMessages).
+    static string QueuedAhead(int ahead) =>
+        ahead == 1 ? "a start or resume goes first" : $"{ahead} starts and resumes go first";
+
     // The words after "Waits to start: " or "Waits to resume: ", and in the cap's trace: the pace's when it, not the
     // setting, holds the work (section 7), naming what holds it and until when (UsagePace.QueuedReason, task baf83d68),
     // else the plain cap's as before.

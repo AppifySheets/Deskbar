@@ -20,8 +20,10 @@ namespace Deskbar.Core.Tasks;
 //   * "asked to finish its step": told mid-turn to stop after its step (BusyPause's Pause), its turn still running;
 //   * "paused, waits for the calm": its turn ended on the pause, its task carries BusyPause.Line; once calm, "paused, calm
 //     now, its carry-on waits its turn", since carry-ons go one at a time and only while the usage lets work go;
-//   * "told to carry on": the calm came and the carry-on went out (BusyPause.CarryOnLine), and the line stays until the
-//     session works again or the message is delivered, so a task stuck here is a carry-on that did not land;
+//   * "told to carry on, waits for the calm": the calm came and the carry-on went out (BusyPause.CarryOnLine), and the
+//     machine got busy again before it landed, so the reason the poll writes after the line is "machine busy"
+//     (CarryOnWait, task f60e7e6f). A carry-on waiting behind the cap or the usage is not listed: those hold it, not the
+//     machine, and the Inbox puts it under "Waiting for a slot" or "Usage limit";
 //   * "start waits" / "resume waits": a start or resume Deskbar queued while the pace was 0 for the machine, its line
 //     "Waits to start: machine busy" (UsagePace.QueuedReason's PaceMode.Busy words).
 // Everything but the first comes from the tasks' status lines, which are the hold's record; the first lives only in the
@@ -64,7 +66,10 @@ public static class MachineLoadReport
         // After the calm the carry-on goes one at a time, paced, and waits while the usage lets nothing go (BusyPause.Plan's
         // mayCarryOn): "waits for the calm" would then read wrong beside a "not busy" line (task d2952322's question).
         if (Starts(BusyPause.Line)) return busy ? "paused, waits for the calm" : "paused, calm now, its carry-on waits its turn";
-        if (Starts(BusyPause.CarryOnLine)) return "told to carry on";
+        // A carry-on (the machine's or the reserve's) is the machine's only while the reason written after it is the busy
+        // machine (CarryOnWait, task f60e7e6f): once calm, one waiting behind the cap or the usage is held by those.
+        if (CarryOnWait.CarryOnOf(line).HasValue)
+            return CarryOnWait.HeldBy(line, CarryOnHold.Machine) ? "told to carry on, waits for the calm" : Maybe<string>.None;
         // Claude Code stopped its background command for low memory (Deskbar task c8277135): it waits for memory, not the CPU.
         if (Starts(BusyPause.ReapLine)) return "command stopped for low memory, waits for memory";
         if (Starts(UsagePace.StartQueuedLine + BusyReason)) return "start waits";
@@ -79,7 +84,7 @@ public static class MachineLoadReport
     /// </summary>
     /// <param name="readsQueue">Whether Deskbar reads Claude's activity: only then is a queued line taken back once it went.</param>
     // THE SAME LINES How reads above, so the panel and the manager's overview name the same tasks: a pause that landed
-    // (BusyPause.Line), its carry-on not started yet (BusyPause.CarryOnLine), a command stopped for low memory waiting for
+    // (BusyPause.Line), a carry-on the busy machine holds again (CarryOnWait, task f60e7e6f), a command stopped for low memory waiting for
     // room (BusyPause.ReapLine: memory is the machine too), and a start or resume queued with the machine's words. Only the
     // record counts here, never "asked to finish its step": that session's turn still runs, so its line spins as working.
     // The queued half only with a session list (`readsQueue`), for the reason InboxMarks.WaitsForLimit gives: ClaudeSessions'
@@ -88,7 +93,7 @@ public static class MachineLoadReport
     {
         var line = statusLine ?? "";
         bool Starts(string text) => line.StartsWith(text, StringComparison.Ordinal);
-        return Starts(BusyPause.Line) || Starts(BusyPause.CarryOnLine) || Starts(BusyPause.ReapLine)
+        return Starts(BusyPause.Line) || CarryOnWait.HeldBy(line, CarryOnHold.Machine) || Starts(BusyPause.ReapLine)
             || readsQueue && (Starts(UsagePace.StartQueuedLine + BusyReason) || Starts(UsagePace.ResumeQueuedLine + BusyReason));
     }
 
