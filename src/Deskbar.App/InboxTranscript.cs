@@ -17,7 +17,16 @@ namespace Deskbar.App;
 //     never be read again. No second read starts on a reader until its first has ended (readerBusy).
 //   * AN IDLE POLL IS CHEAP: ClaudeChatReader answers at once when the file's length has not changed, and a session that
 //     has ended is read once and then only looked at again for the state to change (a resume makes it live).
-//   * NOTHING FROM A TRANSCRIPT IS WRITTEN ANYWHERE: no cache file, no trace line. The items live in this object's memory
+//     "ONCE" MEANS A READ THAT GOT SOMEWHERE (Deskbar task f5010c42, "i see this every time i restart deskbar in the
+//     manager session"): a read that threw (null) or came back still at the file's start (ClaudeChatReader's answer to
+//     an IOException) is not that once, and the next tick reads again. Right after a start the session list is not in
+//     yet, so even a running manager reads as Ended, and one failed first read left its page with the owner's messages
+//     and none of the replies (CLAUDE.md, "never cache a lookup failure that can succeed later").
+//   * A TRACE, ONLY FOR A PAGE THAT ASKS FOR ONE (the manager's docked page, TasksWindow.FollowTranscript): each source it
+//     is given and each read whose outcome differs from the last (its item count, or nothing), one line each, so the next
+//     "the page shows no replies" names which it was. Written only while tracing is on (ClickTrace).
+//   * NOTHING FROM A TRANSCRIPT IS WRITTEN ANYWHERE: no cache file, no trace line of its words (the trace below names only
+//     the file, the session and how many items a read held). The items live in this object's memory
 //     until Stop, and what the page draws from them is theirs.
 //
 // WHICH SESSION is asked on every tick, on the UI thread, from the board (the thread's own session states and the
@@ -35,6 +44,9 @@ internal sealed class InboxTranscript
     readonly Action<Func<ChatUpdate?>, Action<ChatUpdate?>> run;
     readonly Func<TimeSpan, Action, IDisposable> timer;
     readonly Action changed;
+    readonly Action<string>? trace;
+    // The last read outcome traced (its item count, -1 for a read that got nothing): a line only when it changes.
+    int? tracedOutcome;
     IDisposable? waiting;
     Func<string, ChatUpdate>? reader;
     // Whether a read is running on `reader` right now. It is cleared only by that read's own end, never by Stop, Pause or Resume:
@@ -48,9 +60,12 @@ internal sealed class InboxTranscript
     /// <param name="run">Runs the first off the UI thread and hands its result to the second on the UI thread.</param>
     /// <param name="timer">A one-shot timer on the UI thread.</param>
     /// <param name="changed">Something the page draws has changed: new items, or another source.</param>
+    /// <param name="trace">Where this page's source and read lines go (see the header); none for a page not traced.</param>
     public InboxTranscript(Func<Guid, ChatSource> sourceOf, Func<Func<string, ChatUpdate>> newReader,
-        Action<Func<ChatUpdate?>, Action<ChatUpdate?>> run, Func<TimeSpan, Action, IDisposable> timer, Action changed)
+        Action<Func<ChatUpdate?>, Action<ChatUpdate?>> run, Func<TimeSpan, Action, IDisposable> timer, Action changed,
+        Action<string>? trace = null)
     {
+        this.trace = trace;
         this.sourceOf = sourceOf;
         this.newReader = newReader;
         this.run = run;
@@ -101,6 +116,7 @@ internal sealed class InboxTranscript
         reader = null;
         readerBusy = false;
         readOnce = false;
+        tracedOutcome = null;
     }
 
     /// <summary>The panel is hidden with its page open: no timer, no new read; the items stay for when it shows again.</summary>
@@ -137,8 +153,11 @@ internal sealed class InboxTranscript
                 Latest = null;
                 readOnce = false;
                 readerBusy = false;
+                // The new file's first read gets its own trace line even when its outcome matches the old file's last.
+                tracedOutcome = null;
             }
             Source = source;
+            trace?.Invoke($"page transcript of {task}: follows {source.Kind} session {source.SessionId ?? "none"} at {source.Path ?? "no file"}");
             changed();
         }
         if (source.Path is null || source.Kind == ChatSourceKind.None || source.Kind == ChatSourceKind.Expired || readerBusy
@@ -160,7 +179,10 @@ internal sealed class InboxTranscript
             // A read on a reader that was let go (the page left, another session): nothing to do with what is shown now.
             if (!ReferenceEquals(read, reader)) return;
             readerBusy = false;
-            readOnce = true;
+            // Only a read that got somewhere counts as an ended session's one read (see the header): a throw (null) or an
+            // answer still at the file's start is tried again at the next tick.
+            readOnce = update is { Position: > 0 };
+            TraceRead(task, update);
             if (update is not null)
             {
                 var first = Latest is null;
@@ -169,6 +191,18 @@ internal sealed class InboxTranscript
             }
             Schedule();
         });
+    }
+
+    // One line when a read's outcome differs from the last one traced: the items it holds, or that it got nothing.
+    void TraceRead(Guid task, ChatUpdate? update)
+    {
+        if (trace is null) return;
+        var outcome = update is { Position: > 0 } ? update.Items.Count : -1;
+        if (outcome == tracedOutcome) return;
+        tracedOutcome = outcome;
+        trace(outcome < 0
+            ? $"page transcript of {task}: a read of {Source.Path} got nothing ({(update is null ? "it failed" : "still at the file's start")}), tried again in {Every.TotalSeconds:0} s"
+            : $"page transcript of {task}: read {outcome} items from {Source.Path} ({Source.Kind})");
     }
 
     Func<string, ChatUpdate> MakeReader()

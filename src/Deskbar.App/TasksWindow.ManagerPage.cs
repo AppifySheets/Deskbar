@@ -349,6 +349,10 @@ public partial class TasksWindow
         if (transcript is not { Task: { } followed } poll || followed != ManagerSession.PageId || poll.Source.Kind == ChatSourceKind.None)
         {
             // Nothing to read yet (no manager today, or a copy without transcripts): the messages alone, as a plain chat.
+            if (ManagerOnly)
+                TraceManagerPage(transcript is null ? $"drawn with {views.Count} messages alone: no transcript poll"
+                    : transcript.Task != ManagerSession.PageId ? $"drawn with {views.Count} messages alone: the poll follows {transcript.Task?.ToString() ?? "nothing"}"
+                    : $"drawn with {views.Count} messages alone: the manager's chat has no source (no manager today, or not known yet)");
             ChatThread.WithDays(ChatThread.Grouped(views), view => CommentOf(view, ManagerSession.PageId)).ToList().ForEach(e => body.Children.Add(e));
             return body;
         }
@@ -372,8 +376,24 @@ public partial class TasksWindow
             stream.SetComments(comments, false);
         }
         stream.Apply(poll.Latest?.Items ?? [], NoteOf(poll), poll.Source.Kind == ChatSourceKind.Live, poll.Latest?.Progress);
+        if (ManagerOnly)
+            TraceManagerPage($"drawn with {views.Count} messages in the chat of {poll.Source.Kind} session {poll.Source.SessionId}, "
+                + (poll.Latest is { } latest ? $"{latest.Items.Count} items read so far" : "nothing read yet"));
         body.Children.Add(stream);
         return body;
+    }
+
+    // THE DOCKED PAGE'S TRACE (Deskbar task f5010c42; the owner after a restart: "i see this every time i restart deskbar in
+    // the manager session", a page with his messages and none of the manager's replies). Which way the page was drawn: the
+    // messages alone (and why), or inside the manager's chat with how much of it was read. One line each time that answer
+    // changes, so a page left drawn the wrong way shows as its last line, beside the poll's own lines (InboxTranscript).
+    string? managerPageTraced;
+
+    void TraceManagerPage(string line)
+    {
+        if (line == managerPageTraced) return;
+        managerPageTraced = line;
+        TraceLine("manager page: " + line);
     }
 
     // One page message as the user's comment in the chat (TasksBoard.CommentView's shape, for "you").
