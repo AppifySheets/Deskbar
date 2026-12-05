@@ -919,7 +919,7 @@ public class ManagerActionsTests
     }
 
     // Task d6317e51: a picture pasted on the page is an image line relative to the state folder. The page's record keeps it
-    // so (the bubble draws from it); the manager gets the full path, which its Read rule (PicturesRule) allows.
+    // so (the bubble draws from it); the manager gets the full path, which it reads without asking (ManagerSession.ReadRules).
     [Fact]
     public void Send_with_a_picture_delivers_its_full_path_and_stores_the_relative_line()
     {

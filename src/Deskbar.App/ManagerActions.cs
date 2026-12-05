@@ -106,8 +106,8 @@ public sealed class ManagerActions : IDisposable
     readonly string shim;
 
     // The state folder, for the pictures (task d6317e51): a page message's image lines are stored relative to it and
-    // reach the manager expanded to full paths (Send), and its task-images folder is the one place the manager may Read
-    // (ManagerSession.StartArguments).
+    // reach the manager expanded to full paths (Send), which it may Read like any file (ManagerSession.ReadRules,
+    // task a30c951a).
     readonly string stateDir;
 
     // From a click until its window is attached or its failure told (see the header), and from a wake until it is
@@ -284,7 +284,7 @@ public sealed class ManagerActions : IDisposable
         if (string.IsNullOrWhiteSpace(text)) return Result.Success();
         var words = text.Trim();
         // Pictures pasted on the page (task d6317e51) are stored as image lines relative to the state folder, which is what
-        // the page's bubble draws from; the manager gets them with full paths, which its Read rule allows.
+        // the page's bubble draws from; the manager gets them with full paths, which it reads without asking (ManagerSession.ReadRules).
         var delivered = ManagerSession.PageMessage(TaskImages.Expand(words, stateDir), ManagerSession.OpenTaskLine(Maybe.From(words), openTask));
         var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words);
         // Today's record takes it now. With none (the first message of the day, the page opened before midnight) the
