@@ -89,7 +89,7 @@ public partial class TasksWindow
             Foreground = needsYou ? InboxLook.Amber : InboxLook.Ink3,
             FontWeight = needsYou ? FontWeights.SemiBold : FontWeights.Normal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            ToolTip = $"{InboxMarks.WordsOf(line.Mark)} since {line.Since.ToLocalTime():d MMM, HH:mm}",
+            ToolTip = $"{LineWords(row, line.Mark)} since {line.Since.ToLocalTime():d MMM, HH:mm}",
         };
         inboxTimes[row.Id] = (time, line.Since);
         right.Children.Add(time);
@@ -123,7 +123,7 @@ public partial class TasksWindow
             // click away. The parts inside the line (mark tile, time, chip, small marks) keep their own tips.
         };
         AutomationProperties.SetName(button, row.Title);
-        AutomationProperties.SetItemStatus(button, InboxMarks.WordsOf(line.Mark));
+        AutomationProperties.SetItemStatus(button, LineWords(row, line.Mark));
         inboxLines[row.Id] = (button, tile, buttons, fit);
         button.MouseEnter += (_, _) =>
         {
@@ -164,6 +164,11 @@ public partial class TasksWindow
         return button;
     }
 
+    // A line's state in words, for its tooltips: the mark's words, except that an idle line whose session waits for the
+    // runs Deskbar follows on its merge says what it waits for (task 6467ebcd, RepoWatch.RunWaitOf), as its page does.
+    static string LineWords(TaskRowView row, InboxMark mark) =>
+        mark == InboxMark.Idle && row.WaitsForRuns is { } wait ? wait.Words : InboxMarks.WordsOf(mark);
+
     // The state mark in its rounded square. A note's square is its tick box (Close, with Undo); a line in its undo window
     // has the Undo sign there, as the List's tick column has.
     Border MarkTile(TaskRowView row, InboxLine line)
@@ -175,7 +180,7 @@ public partial class TasksWindow
             Height = 36,
             CornerRadius = new CornerRadius(11),
             Background = InboxLook.Raised,
-            ToolTip = InboxMarks.WordsOf(line.Mark),
+            ToolTip = LineWords(row, line.Mark),
         };
         var icon = InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 18, InboxMarks.InkOf(line.Mark), InboxLook.Raised, turning: line.Mark == InboxMark.Working);
         if (row.Closing)
@@ -208,7 +213,8 @@ public partial class TasksWindow
         else
         {
             var face = Centred(icon);
-            if (RecheckButton(row, face, InboxMarks.WordsOf(line.Mark)) is { } recheck)
+            // The button covers the tile, so its tooltip is the one shown: it takes the line's words (task 6467ebcd).
+            if (RecheckButton(row, face, LineWords(row, line.Mark)) is { } recheck)
             {
                 recheck.Width = 36;
                 recheck.Height = 36;

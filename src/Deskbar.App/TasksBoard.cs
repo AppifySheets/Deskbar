@@ -2270,6 +2270,8 @@ public sealed partial class TasksBoard : IDisposable
         WaitsForMerge = WaitsForMerge(task),
         // A comment of his its session took but started no turn with (task 9174d637): the header says so, not "idle".
         NotPickedUp = tasks.NotPickedUpWords(task.Id).GetValueOrDefault(),
+        // Deskbar follows the runs on its merge (task 6467ebcd): the header names the run its session waits for, not "idle".
+        WaitsForRuns = tasks.RunWait(task.Id).GetValueOrDefault(),
         Important = task.Important,
         Urgent = task.Urgent,
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
@@ -2658,6 +2660,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// no turn (task 9174d637, TaskService.NotPickedUpWords); null when none.
     /// </summary>
     public string? NotPickedUp { get; init; }
+
+    /// <summary>
+    /// What its session waits for while Deskbar follows the runs on one of its merges (task 6467ebcd, RepoWatch.RunWaitOf):
+    /// the page's header and the Inbox line's tooltip say it in place of "Claude is idle"; null when no merge is followed.
+    /// </summary>
+    public RunWait? WaitsForRuns { get; init; }
 
     /// <summary>The task's two flags (Task 12), drawn as the line's toggles.</summary>
     public bool Important { get; init; }
