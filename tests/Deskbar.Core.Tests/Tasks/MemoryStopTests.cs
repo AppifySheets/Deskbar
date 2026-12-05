@@ -206,6 +206,19 @@ public sealed class MemoryStopTests
     public void A_user_comment_before_a_settled_question_is_no_approval() =>
         Assert.False(Approved(4242, Comment("user", 0, "yes"), Comment("claude", 1, "Stop 4242?", asks: true, settled: true)));
 
+    // The user answers on the phone through the manager, which relays his words ("The user says: ...").
+    [Fact]
+    public void A_reply_the_manager_relays_for_the_user_approves() =>
+        Assert.True(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("manager", 1, "The user says: yes, stop 4242")));
+
+    [Fact]
+    public void A_plain_manager_comment_is_not_the_users_reply()
+    {
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("manager", 1, "I think 4242 can go")));
+        // a relay posted BEFORE the question is no answer to it
+        Assert.False(Approved(4242, Comment("manager", 0, "The user says: yes"), Comment("claude", 1, "Stop 4242?", asks: true)));
+    }
+
     [Fact]
     public void The_investigators_session_id_matches_by_prefix_either_way() =>
         Assert.True(MemoryStops.Approved(

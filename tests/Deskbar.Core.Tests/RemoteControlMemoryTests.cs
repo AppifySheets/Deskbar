@@ -28,6 +28,7 @@ public sealed class RemoteControlMemoryTests
     readonly List<(int Pid, bool Approved, string Session)> stops = [];
     readonly List<string> investigated = [];
     readonly List<string> alerts = [];
+    readonly List<WakeReason> alertReasons = [];
     int processed;
 
     sealed class MemoryTaskStore : ITaskStore
@@ -54,7 +55,7 @@ public sealed class RemoteControlMemoryTests
                     MemoryInvestigate = note => { investigated.Add(note); return Result.Success("Task 1234 holds the investigation"); },
                     MemoryProcesses = () => { processed++; return Result.Success("memory 96% in use"); },
                     MemoryStop = (pid, approved, session) => { stops.Add((pid, approved, session)); return Result.Success($"stopped {pid}"); },
-                    ManagerAlert = text => { if (!managerToday) return Result.Failure("there is no manager session today"); alerts.Add(text); return Result.Success(); },
+                    ManagerAlert = (text, reason) => { alertReasons.Add(reason); if (!managerToday) return Result.Failure("there is no manager session today"); alerts.Add(text); return Result.Success(); },
                 })
             .Execute(args);
 
@@ -78,6 +79,50 @@ public sealed class RemoteControlMemoryTests
         var task = tasks.AddNote("Memory 12:00: 96% in use", manager.State.Workspaces.Single(w => w.Name == "Deskbar").Id).Value;
         manager.SetMemoryInvestigations([new UsageInvestigation(task.Id, UsageTrip.Manual, now) { Started = true, SessionId = Session, Alerted = alerted }], now);
         return task;
+    }
+
+    // --- the investigator cannot forge the user's approval ---
+
+    // `task comment <id> "yes 1234" --from x` once slipped past the client's --from-claude marker and was stored as the
+    // user's own words, which MemoryStops.Approved reads as an approval. Both sides now catch it: the client marks it
+    // (the typed pair is taken out first), and the server marks anything an investigator's folder sends by id.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_comment_the_investigator_types_a_from_on_is_never_the_users(bool throughTheClient)
+    {
+        var manager = Started();
+        var task = Investigating(manager);
+        string[] typed = ["task", "comment", task.Id.ToString()[..8], "yes 1234", "--from", "x"];
+        var sent = throughTheClient ? ControlArguments.WithCaller(typed, "1") : typed;
+
+        var reply = Run(manager, [.. ControlArguments.WithCallerFolder(sent, MemoryDir)]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        var comment = Assert.Single(tasks.Board.Tasks.Single().Comments);
+        Assert.True(comment.FromClaude);
+        Assert.True(comment.SessionId.HasNoValue);
+    }
+
+    [Fact]
+    public void An_ordinary_comment_is_stored_as_the_users()
+    {
+        var manager = Started();
+        var task = Investigating(manager);
+
+        var reply = Run(manager, [.. ControlArguments.WithCallerFolder(["task", "comment", task.Id.ToString()[..8], "yes 1234"], @"C:\somewhere")]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.False(Assert.Single(tasks.Board.Tasks.Single().Comments).FromClaude);
+    }
+
+    [Fact]
+    public void WithCaller_marks_a_comment_with_a_typed_from()
+    {
+        Assert.Equal(["task", "comment", "3f2a", "yes", "--from-claude"],
+            ControlArguments.WithCaller(["task", "comment", "3f2a", "yes", "--from", "x"], "1"));
+        Assert.Equal(["task", "comment", "3f2a", "yes", "--from", "x"],
+            ControlArguments.WithCaller(["task", "comment", "3f2a", "yes", "--from", "x"], null));
     }
 
     // --- memory investigate and processes ---
@@ -138,6 +183,8 @@ public sealed class RemoteControlMemoryTests
         var wake = Assert.Single(alerts);
         Assert.StartsWith($"{ManagerWakes.Prefix} Memory alert: freed 3 GB from a Serena server", wake);
         Assert.Contains(task.Id.ToString()[..8], wake);
+        // Filed under its own wake reason, not as a usage alert.
+        Assert.Equal(WakeReason.MemoryAlert, Assert.Single(alertReasons));
         Assert.True(manager.State.MemoryInvestigations!.Single().Alerted);
         Assert.False(tasks.Board.Tasks.Single().Urgent);
 

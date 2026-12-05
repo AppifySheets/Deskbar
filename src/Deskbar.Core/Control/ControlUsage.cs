@@ -546,7 +546,7 @@ public static class ControlUsage
                 + "      command lines and which Claude session and task owns each. --session is accepted and ignored"),
             new("memory", "stop <pid> [--approved] --session <session>",
                 "for the memory investigator only: end that process and everything under it, if a Claude session started it\n"
-                + "      and it has no window. --approved is for a pid you named in your answer on the task"),
+                + "      and it has no window. --approved is for a pid named in the investigator's question that the user replied to"),
             new("memory", "alert <text>|- --session <session>",
                 "for the memory investigator only, once per investigation: wake today's manager to put <text> to you (no\n"
                 + "      manager today: the investigation's task is marked urgent instead)"),

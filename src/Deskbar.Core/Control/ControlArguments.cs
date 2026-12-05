@@ -190,10 +190,23 @@ public static class ControlArguments
     // --session, already says who wrote it.
     public const string FromClaude = "--from-claude";
 
-    public static IReadOnlyList<string> WithCaller(IReadOnlyList<string> args, string? claudeCode) =>
-        !string.IsNullOrEmpty(claudeCode) && args is ["task", "comment", _, _] && !args.Contains("--session")
-            ? [.. args, FromClaude]
+    // The shape is tested AFTER taking out every typed `--from <x>` pair: `task comment <id> "yes 1234" --from x` is still a
+    // comment from inside a session, and without this it slipped past the marker and was stored as the user's own words,
+    // which MemoryStops.Approved reads as an approval. The typed pair is dropped from what is sent (the server drops it too,
+    // and the caller's folder is appended after this, ControlArguments.WithCallerFolder).
+    public static IReadOnlyList<string> WithCaller(IReadOnlyList<string> args, string? claudeCode)
+    {
+        var shaped = WithoutFromPairs(args);
+        return !string.IsNullOrEmpty(claudeCode) && shaped is ["task", "comment", _, _] && !shaped.Contains("--session")
+            ? [.. shaped, FromClaude]
             : args;
+    }
+
+    static IReadOnlyList<string> WithoutFromPairs(IReadOnlyList<string> args) =>
+        args.Select((word, i) => (word, i))
+            .Where(x => x.word != "--from" && !(x.i > 0 && args[x.i - 1] == "--from"))
+            .Select(x => x.word)
+            .ToList();
 
     // --- stdin: the second thing the client adds ---------------------------------------------------
     //

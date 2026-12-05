@@ -987,8 +987,9 @@ idle with `deskbar.cmd memory stop`. It refuses a process that has a window (or 
 process, Deskbar itself, and one whose parent chain has no Claude session. Each stop is checked again just before it
 runs, so it also refuses when something new started under the process, or a window opened, since the check. A server a
 session restarts within 30 minutes is not stopped twice: the investigator asks you instead. Anything else, such as your
-own app or a whole session, it asks you about with up to three choices and has the manager tell you. Name the pids in
-your answer and it may then stop them with `--approved`; a window or a session is never stopped that way, so you close
+own app or a whole session, it asks you about with up to three choices and has the manager tell you. It may then
+stop with `--approved` a pid named in the investigator's question that you replied to (on the task, or through the
+manager); a window or a session is never stopped that way, so you close
 those. One investigation is open at a time, with 30 minutes of quiet after it closes, and four a day at most
 (`memory-investigations-per-day`). Past the four, a trip still writes its snapshot on a task but starts no session; at
 0 a trip starts nothing at all. `memory investigate [<note>]` starts one by hand, skipping the cap and the quiet gap

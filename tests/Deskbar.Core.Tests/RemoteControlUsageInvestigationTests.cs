@@ -28,6 +28,7 @@ public sealed class RemoteControlUsageInvestigationTests
     // What the fakes were handed: the notes `usage investigate` passed on, and the wakes ManagerAlert was asked for.
     readonly List<string> investigated = [];
     readonly List<string> alerts = [];
+    readonly List<WakeReason> alertReasons = [];
 
     sealed class MemoryTaskStore : ITaskStore
     {
@@ -51,7 +52,7 @@ public sealed class RemoteControlUsageInvestigationTests
                 {
                     InvestigatorFolder = InvestigatorDir,
                     UsageInvestigate = note => { investigated.Add(note); return Result.Success("Task 1234 holds the investigation"); },
-                    ManagerAlert = text => { if (!managerToday) return Result.Failure("there is no manager session today"); alerts.Add(text); return Result.Success(); },
+                    ManagerAlert = (text, reason) => { alertReasons.Add(reason); if (!managerToday) return Result.Failure("there is no manager session today"); alerts.Add(text); return Result.Success(); },
                 })
             .Execute(args);
 

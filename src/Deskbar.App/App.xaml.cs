@@ -2311,7 +2311,7 @@ public partial class App : Application
                 MemoryInvestigate = note => memoryInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 MemoryProcesses = () => memoryInvestigations?.Processes() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 MemoryStop = (pid, approved, session) => memoryInvestigations?.Stop(pid, approved, session) ?? Result.Failure<string>(ClaudeActionsNotReady),
-                ManagerAlert = message => managerActions?.Alert(message) ?? Result.Failure(ClaudeActionsNotReady),
+                ManagerAlert = (message, reason) => managerActions?.Alert(message, reason) ?? Result.Failure(ClaudeActionsNotReady),
                 // The usage alarm (usage watch step 1, ClaudeSessions.Alarm.cs): `usage-alarm` shows its latest check, and
                 // `usage-alarm test <signal>` hands a trip made now to the investigator, as a real trip goes.
                 UsageAlarmChecks = () => claudeSessions?.AlarmChecks ?? [],
