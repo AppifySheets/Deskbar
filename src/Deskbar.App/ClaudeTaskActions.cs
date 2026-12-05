@@ -652,9 +652,11 @@ public sealed class ClaudeTaskActions : IDisposable
     //   2. trust it for Claude Code (seams.TrustFolder, ClaudeTrust): picking the folder for this purpose is Petre
     //      answering the trust prompt, and without the yes a background session there cannot start at all. Off the UI
     //      thread, since the file is a few hundred kilobytes and may be busy;
-    //   3. then, back on the UI thread, open a terminal running `claude` there, on that workspace, the window the trust
-    //      offer opens: Claude is running in the folder at once, and should the trust not have been written (the file
-    //      busy, a drive's root, the home folder), its own prompt asks him there, which is what Deskbar did before.
+    //   3. ONLY when the trust could not be written (the file busy or missing, the home folder, or the write threw), open
+    //      a terminal running plain `claude` there, on that workspace, the window the trust offer opens, so Claude Code's
+    //      own prompt asks him there, which is what Deskbar did before. A trust that WAS written opens nothing (task
+    //      e143f762): that terminal was a session with no task, a plain `claude` nobody asked for, left open on every
+    //      pick. The folder is stored and trusted, so the next task started on the workspace runs there by itself.
     // A trust that fails is not told on its own: the terminal is the fallback and says it better. Only a terminal that
     // cannot open is told, since then nothing else would show. With Claude tasks off, the menu item says so and does
     // nothing, as "Start Claude on this" does; a folder from the dialog is stored as before and nothing more happens.
@@ -713,8 +715,9 @@ public sealed class ClaudeTaskActions : IDisposable
     Maybe<Guid> FolderHome(TaskItem task) => task.WorkspaceId.Or(manager.CurrentWorkspaceId);
 
     /// <summary>
-    /// Trusts <paramref name="folder"/> for Claude Code in the background, then opens a terminal running `claude` in it on
-    /// the workspace; a terminal that cannot open is told. Nothing while Claude tasks are off.
+    /// Trusts <paramref name="folder"/> for Claude Code in the background; only when that trust could not be written does it
+    /// open a terminal running plain `claude` in the folder on the workspace, where Claude Code asks for the trust itself.
+    /// A terminal that cannot open is told. Nothing while Claude tasks are off.
     /// </summary>
     public void SetUpFolder(Guid workspaceId, string folder)
     {
@@ -722,13 +725,23 @@ public sealed class ClaudeTaskActions : IDisposable
         Observable.Start(() => seams.TrustFolder(folder), seams.Background)
             .ObserveOn(scheduler)
             .Subscribe(
-                trusted =>
+                // Written: done, nothing opens (task e143f762). Not written: the terminal is the fallback.
+                trusted => trusted.TapError(e =>
                 {
-                    trusted.TapError(e => trace?.Invoke($"workspace folder: trust of {folder} not written: {e}"));
-                    TrustTerminal(folder, workspaceId).TapError(seams.Tell);
-                },
-                error => seams.Tell($"Deskbar could not set up {folder} for Claude:\n\n{error.Message}"));
+                    trace?.Invoke($"workspace folder: trust of {folder} not written: {e}");
+                    UntrustedFolderTerminal(workspaceId, folder);
+                }),
+                // A write that threw wrote nothing either, so it gets the same fallback rather than a dead-end message.
+                error =>
+                {
+                    trace?.Invoke($"workspace folder: trust of {folder} failed: {error.Message}");
+                    UntrustedFolderTerminal(workspaceId, folder);
+                });
     }
+
+    // The fallback of a trust that was not written (SetUpFolder): plain `claude` in the folder, whose own prompt asks for
+    // the trust. Plain, with no first message, because no task is behind a folder pick. Only a failure to open is told.
+    void UntrustedFolderTerminal(Guid workspaceId, string folder) => TrustTerminal(folder, workspaceId).TapError(seams.Tell);
 
     // A TASK TITLED WITH A SKILL STARTS WHERE THAT SKILL IS (task 3a872301). "/refresh-pr 245" is a project's skill, and
     // a session started in another of the workspace's repos would not have it. So the folders Claude Code is known NOT

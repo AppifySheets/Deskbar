@@ -3170,8 +3170,8 @@ public partial class App : Application
                 StartClaudeInBackgroundAndOpen = (id, opened) => claudeActions?.OfferInBackgroundAndOpen(id, opened),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
-                // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store, trust, and a
-                // terminal running claude there.
+                // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store and trust, and a
+                // terminal running claude there only when the trust could not be written (task e143f762).
                 ChooseClaudeFolder = id => claudeActions?.ChooseWorkspaceFolder(id),
                 // The row menu's Folders submenu (Deskbar task fe32c1a1): the folders a task there could be offered, and
                 // "Always start here", which stores one as the workspace's folder and trusts it.

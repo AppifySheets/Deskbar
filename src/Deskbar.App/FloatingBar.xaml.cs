@@ -8256,7 +8256,8 @@ public partial class FloatingBar : Window
             // off the pulse that creating it sent.
             .Tap(fresh => Report(manager.InsertWorkspace(fresh.Name, index, groupId, fresh.Folder)
                 // A folder given here is the same choice as the row menu's "Folder…" (task 50b61120): once the
-                // workspace exists, the folder is trusted for Claude Code and a terminal runs claude in it.
+                // workspace exists, the folder is trusted for Claude Code, and only a trust that could not be written opens
+                // a terminal running claude in it (task e143f762).
                 .Tap(created => Maybe.From(created.Folder).Tap(folder => FolderChosen?.Invoke(created.Id, folder)))));
 
     string ReposFolder() =>
