@@ -79,7 +79,7 @@ namespace Deskbar.Core.Tasks;
 /// <summary>Why the pace is what it is.</summary>
 public enum PaceMode
 {
-    /// <summary>Pacing is turned off (Manage, `usage-pace off`): the setting is the cap.</summary>
+    /// <summary>Pacing is turned off (Manage, `usage-pace off`): the setting is the cap, outside the reserves (Target).</summary>
     Off,
     /// <summary>No five-hour reading has ever arrived: the setting is the cap (the fallback).</summary>
     NoReading,
@@ -261,7 +261,19 @@ public static class UsagePace
 
         if (input.Hold is { HasValue: true } hold) return Decide(0, PaceMode.Held, hold.Value);
         if (input.Busy is { HasValue: true } busy) return Decide(0, PaceMode.Busy, busy.Value);
-        if (!settings.On) return Decide(max, PaceMode.Off, "pacing is off, so the cap is the setting");
+        // PACING OFF STILL KEEPS THE RESERVE (Deskbar task dafcfa83). Off used to give the setting even inside the reserve,
+        // so every gate that reads the pace (the queued starts, the keeper's resumes, the manager's event wakes and every
+        // message of Deskbar's in CommentWaker, the pull request watch's "merged" and "runs finished" nudges among them)
+        // let work through at 99%, and the reserve stop, which already held at 85% either way (Reserve, below), stopped
+        // that very turn a poll later. Measured 2026-12-05 at 15:03:27: three merge nudges woke three sessions at 99%, one
+        // stopped 12 s later. Petre: "even this should wait for the limit". So with pacing off the reserve, the week's
+        // included, is 0 as it is with pacing on, and only the even sum and the week's line are switched off. His own
+        // starts, comments and Reevaluate presses are not capped by the pace at all (ReserveAsk asks him), so nothing of
+        // his waits for this. The hold and the busy machine were checked above, so the inner Target sees neither.
+        if (!settings.On)
+            return Target(input with { Settings = settings with { On = true } }) is { Mode: PaceMode.Reserve or PaceMode.WeekReserve } inside
+                ? inside
+                : Decide(max, PaceMode.Off, "pacing is off, so the cap is the setting");
         if (input.Reading?.FiveHour is not { } five)
             return Decide(max, PaceMode.NoReading, "no usage reading has arrived yet, so the cap is the setting");
 

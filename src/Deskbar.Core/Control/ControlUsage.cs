@@ -478,8 +478,9 @@ public static class ControlUsage
                 + "      Deskbar's own work may keep busy now so the window lasts until it resets, and why"),
             new("usage-pace", "on|off",
                 "Manage's \"Pace sessions to the usage limit\": Deskbar's own resumes, starts and messages are held to what\n"
-                + "      the five-hour window can afford until it resets, under claude-max-sessions (on by default). Your own\n"
-                + "      clicks, comments and messages to the manager are never held"),
+                + "      the five-hour window can afford until it resets, under claude-max-sessions (on by default). Off, they\n"
+                + "      go up to claude-max-sessions, but still wait while usage is inside the reserves. Your own clicks,\n"
+                + "      comments and messages to the manager are never held"),
             new("usage-reserve", "[<percent>]",
                 "the share of the five-hour window Deskbar's own work never spends, kept for you; 15 until set, 0 to 90.\n"
                 + "      It shrinks to 5 over the last two hours before the reset, since what is left then is lost anyway.\n"
