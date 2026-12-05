@@ -33,7 +33,10 @@ public class MachineLoadReportTests
     public void Held_names_each_way_the_hold_keeps_a_task_back()
     {
         var paused = WithLine("Paused", BusyPause.Line);
-        var told = WithLine("Told", BusyPause.CarryOnLine);
+        var told = WithLine("Told", BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy");
+        // A carry-on the cap or the usage holds is theirs, not the machine's (task f60e7e6f), and so is a bare one.
+        WithLine("Told, capped", BusyPause.CarryOnLine + CarryOnWait.Joint + "10 task sessions are running, the most Deskbar runs at once");
+        WithLine("Told, bare", BusyPause.CarryOnLine);
         var start = WithLine("Start", UsagePace.StartQueuedLine + "machine busy");
         var resume = WithLine("Resume", UsagePace.ResumeQueuedLine + "machine busy");
         var asked = WithLine("Asked", "Running the tests");
@@ -45,7 +48,7 @@ public class MachineLoadReportTests
         Assert.Equal(new Dictionary<Guid, string>
         {
             [paused] = "paused, waits for the calm",
-            [told] = "told to carry on",
+            [told] = "told to carry on, waits for the calm",
             [start] = "start waits",
             [resume] = "resume waits",
             [asked] = "asked to finish its step",
@@ -57,7 +60,10 @@ public class MachineLoadReportTests
     // usage's queued words, the cap's, or a line a session wrote.
     [Theory]
     [InlineData(BusyPause.Line, false, true)]
-    [InlineData(BusyPause.CarryOnLine, false, true)]
+    [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy", false, true)]
+    [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "machine busy", false, true)]
+    [InlineData(BusyPause.CarryOnLine, false, false)]
+    [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "10 task sessions are running, the most Deskbar runs at once", true, false)]
     [InlineData(BusyPause.ReapLine, false, true)]
     [InlineData(UsagePace.StartQueuedLine + "machine busy", true, true)]
     [InlineData(UsagePace.ResumeQueuedLine + "machine busy", true, true)]

@@ -128,7 +128,12 @@ public partial class TasksBoardTests
     [Theory]
     [InlineData(ReserveStop.Line + "Tue 18:00", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ReserveStop.LimitsHeldLine + " (since Mon 19:20)", InboxSection.UsageLimit, InboxMark.UsageLimit)]
-    [InlineData(ReserveStop.CarryOnLine, InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    // A carry-on is filed by what holds it now (task f60e7e6f, CarryOnWait): the usage again, the cap, or nothing but
+    // its turn in line, which is a wait for a slot and no longer one for the limit.
+    [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "usage pace allows 1 session now, 6 at most", InboxSection.UsageLimit, InboxMark.UsageLimit)]
+    [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(ReserveStop.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(ClaudeSessions.ResumeQueuedLine + "usage reserve until the 18:00 reset", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ClaudeSessions.StartQueuedLine + "usage held (fast-burn) until 20:36", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ClaudeSessions.ResumeQueuedLine + "usage pace allows 1 session now, 6 at most", InboxSection.UsageLimit, InboxMark.UsageLimit)]
@@ -136,7 +141,9 @@ public partial class TasksBoardTests
     // The busy machine's holds have their own section and chip since task 635f96d2, apart from both the limit and the cap.
     [InlineData(ClaudeSessions.ResumeQueuedLine + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(BusyPause.Line, InboxSection.MachineBusy, InboxMark.MachineBusy)]
-    [InlineData(BusyPause.CarryOnLine, InboxSection.MachineBusy, InboxMark.MachineBusy)]
+    [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
+    [InlineData(BusyPause.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "usage reserve until the 18:00 reset", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ReserveStop.HeldSince + "Mon 19:20: Start anyway or a comment carries on", InboxSection.Idle, InboxMark.Idle)]
     public void A_wait_for_the_usage_is_under_usage_limit_and_others_are_not(string statusLine, InboxSection section, InboxMark mark) => StaThread.Run(() =>
     {

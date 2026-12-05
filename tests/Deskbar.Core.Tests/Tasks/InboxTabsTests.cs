@@ -287,7 +287,7 @@ public class InboxTabsTests
         var paused = Claudes("Paused for the machine", "s7");
         Change(b => b.SetStatusLine(paused, BusyPause.Line, clock));
         var told = Claudes("Told to carry on", "s8");
-        Change(b => b.SetStatusLine(told, BusyPause.CarryOnLine, clock));
+        Change(b => b.SetStatusLine(told, BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy", clock));
         var capped = Claudes("Resume held by the cap", "s9");
         Change(b => b.SetStatusLine(capped, UsagePace.ResumeQueuedLine + "10 task sessions are running", clock));
         var queued = Note("Start held by the machine");

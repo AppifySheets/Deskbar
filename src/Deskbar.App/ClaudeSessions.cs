@@ -1939,6 +1939,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // Task c454d19a: while the machine is busy, working background sessions are asked once to finish their step and
         // wait, and told to carry on, paced, once it calms down (ClaudeSessions.MachineBusy.cs).
         BusyPauseTick(listed, now);
+        // Task f60e7e6f: a carry-on either of the two above wrote, or one from earlier, says what holds it now, so the Inbox
+        // files it by that and not by the hold that ended (ClaudeSessions.Pace.cs, Core's CarryOnWait).
+        NoteCarryOnWaits();
         // Task 3206e543: the usage log's waits and goes, read from the lines every road above has written by now, and the
         // starts past the pace brought up to date (ClaudeSessions.UsageLog.cs).
         NoteUsageLogTick(now);

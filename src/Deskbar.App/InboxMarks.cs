@@ -166,7 +166,11 @@ internal static class InboxMarks
     //   * ReserveStop.StoppedForLimits: stopped at the usage reserve (ReserveStop.Line), or held by hand until the limits
     //     are back (ReserveStop.LimitsHeldLine). Not a plain hold (ReserveStop.IsHeld), which is about the owner's wish,
     //     not the usage, and keeps the idle look.
-    //   * ReserveStop.CarryOnLine: the reserve is over and the carry-on waits for a slot under the pace, still not running.
+    //   * ReserveStop.CarryOnLine or BusyPause.CarryOnLine, only while the reason the poll writes after it is a usage one
+    //     (CarryOnWait.HoldOf, task f60e7e6f). Until then every reserve carry-on counted here by its opening words, so
+    //     once the limit was back a carry-on that only waited behind ten running sessions still read "Usage limit". A
+    //     carry-on the cap or the one-at-a-time line holds waits for a slot instead (WaitsForSlot below), one the busy
+    //     machine holds waits for the machine (MachineLoadReport.WaitsForMachine).
     //   * "Waits to start: " or "Waits to resume: " with a usage reason (UsagePace.IsUsageReason): the usage alarm, the
     //     reserve, the week reserve or the pace's own sum holds the start back. With the cap's reason, the busy machine's
     //     or the reload spread's it is a wait for a slot instead (WaitsForSlot), which InboxTabs.SectionOf asks after this.
@@ -177,7 +181,7 @@ internal static class InboxMarks
     internal static Func<TaskItem, bool> WaitsForLimit(bool readsQueue) => task =>
         task.StatusLine.StartsWith(ClaudeSessions.LimitLine, StringComparison.Ordinal)
         || ReserveStop.StoppedForLimits(task.StatusLine)
-        || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
+        || CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Usage)
         || readsQueue && QueuedReason(task.StatusLine).Map(UsagePace.IsUsageReason).GetValueOrDefault(false);
 
     // What follows "Waits to start: " or "Waits to resume: " on a waiting task's line, or None on any other line.
@@ -200,9 +204,12 @@ internal static class InboxMarks
     /// limit line, only Deskbar's own wording is read, never a session's. The Inbox puts such a task under "Waiting for a
     /// slot" instead of among the working and idle lines, since it runs nothing yet.
     /// </summary>
+    // A carry-on waiting its turn counts too (task f60e7e6f, CarryOnWait): the reserve or the busy machine is over, and
+    // what holds it now is the cap, starts and resumes ahead of it, or CommentWaker's one-at-a-time line.
     internal static bool WaitsForSlot(TaskItem task) =>
         task.StatusLine.StartsWith(ClaudeSessions.ResumeQueuedLine, StringComparison.Ordinal)
-        || task.StatusLine.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal);
+        || task.StatusLine.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal)
+        || CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Turn);
 
     /// <summary>The mockup's icon for a state mark (its glyph(), r2-data.js).</summary>
     internal static string IconOf(InboxMark mark) => mark switch

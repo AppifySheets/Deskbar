@@ -2623,3 +2623,13 @@ MV3. From that task's Claude session (in a scratch folder), ask it to run `pytho
 MV4. Open Notepad from that same task session and run `memory stop <its pid> --session <investigator id>`: refused, because the process owns a window. Notepad stays open. The same goes for a process with a Notepad window somewhere under it, and for a `claude.exe` pid.
 MV5. Run `memory stop <pid> --approved --session <investigator id>` on a throwaway process no Claude session started (a `python` you started in your own terminal): refused before you have replied, because the pid is not in a question you have answered. Have the investigator ask a question naming that pid (or add a question by hand on the task with `task ask <text> --session <investigator id>`), reply on the task, and run it again: accepted. A window's process is still refused with `--approved`.
 MV6. Run `deskbar.cmd memory alert "test" --session <investigator id>` with a manager running: the manager is woken once, by a line starting "Deskbar wake. Memory alert:" that links the investigation's task. A second `memory alert` from the same session is refused. With no manager today nothing starts, and the task is marked urgent on the bar instead. Run `deskbar.cmd memory-investigations-per-day 0`: a trip starts nothing, while `memory investigate` by hand still starts a session.
+
+## A carry-on says what holds it once the limit is back
+
+(Deskbar task f60e7e6f.) Some sessions stopped at the usage reserve, or for the busy machine, and the hold now over.
+
+CW1. Let the reserve end while the cap is full (as many task sessions running as Manage's limit allows): within a poll each stopped task's line reads "Told to carry on after the usage reserve, waits: 10 task sessions are running, the most Deskbar runs at once" (the number is the cap), and the Inbox lists it under "Waiting for a slot", not "Usage limit".
+CW2. A session ends its turn so a slot frees: within a poll the line is back to "Told to carry on after the usage reserve", and the carry-on goes out; the task stays under "Waiting for a slot" until its session works.
+CW3. While a carry-on waits, let the usage pace drop to 0 again (the reserve, or `usage-hold`): its line ends ", waits: usage reserve ..." (or "usage held ..."), and the Inbox puts it back under "Usage limit" with the red ceiling.
+CW4. While a carry-on waits, let the machine get busy: its line ends ", waits: machine busy", and the Inbox moves it to "Machine busy" with the chip. The same holds for "Told to carry on after the machine calmed down".
+CW5. `deskbar.cmd task overview` lists a carry-on among the tasks held for the machine only while its line names the busy machine.
