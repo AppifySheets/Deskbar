@@ -361,13 +361,23 @@ public static class ManagerSession
     //  * --allowedTools: only the shim's `task` verbs and its `report` (task c28ed674; two rules after one flag, which
     //    takes a list), by its FULL path with forward slashes. The short `deskbar.cmd`
     //    form matches but is not on Git Bash's PATH, and a `$APPDATA` spelling hits a permission prompt.
-    //  * a third --allowedTools rule, Read on Deskbar's task-images folder and nothing else (task d6317e51, the owner:
-    //    "i can't paste images in manager's chat"). A picture pasted on the manager's page is saved there and reaches the
-    //    manager as an image line with its full path (ManagerActions.Send expands it), so the manager can Read what the
-    //    user showed it, and task screenshots too. Read is therefore NOT in --disallowedTools: a deny rule beats every
-    //    allow rule, so a disallowed Read could never be scoped. Under dontAsk (the mode until task 1e8c8b98; it asks now,
-    //    see above) a Read of any other path had no allow rule and was refused without a prompt (measured 2026-11-29 with `claude -p`: a picture inside the ruled folder read, a
-    //    text file beside it refused). The rule's path is PicturesRule's form, the one Claude Code matches on Windows.
+    //  * THE READS, after those two (ReadRules; task a30c951a, the user: "i want you to be able to read those figures and
+    //    pretty much anything else as well ... but this session should never do the work, not because it can't, but
+    //    because it shouldn't"). On 2026-11-30 and 2026-12-01 the user asked the manager why there was no usage pace and
+    //    why usage reached 95%, and it could answer only from the board's status lines: `deskbar.cmd usage` had no allow
+    //    rule and was refused. So the manager now reads without asking:
+    //      - Read, Grep and Glob on ANY file, as bare rules (transcripts, the trace log, state.json, a repo's code). This
+    //        replaced the one Read rule on the task-images folder (task d6317e51, still how a pasted picture reaches it).
+    //        Read, Grep and Glob are therefore NOT in --disallowedTools: a deny rule beats every allow rule.
+    //      - the shim's verbs that only read (ReadVerbs): usage and its log, the settings read back with no value, the
+    //        machine-busy status, the window and workspace lists. Each is an EXACT rule, never a prefix, wherever the same
+    //        verb with a value changes something: measured 2026-12-05 with `claude -p --permission-mode dontAsk` and a fake
+    //        shim, `Bash(<shim> usage)` ran `usage` and refused `usage-pace off` and `usage investigate`, `Bash(<shim>
+    //        machine-busy)` refused `machine-busy off`, `Bash(<shim> usage log:*)` ran `usage log --since 1d`, and
+    //        `<shim> usage; <shim> task delete x` was refused whole. Bare Read, Grep and Glob rules read a file outside
+    //        the session's folder in the same probe.
+    //    "Never do the work" stays a rule in the briefing, not something enforced by taking reading away (the user's
+    //    words above): Edit and Write are still off its list, and every other command still asks.
     //  * --disallowedTools: no file, web, agent or timer tools; PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
     //    RemoteTrigger) and Workflow because nothing of the manager's runs on a timer or in the background; EnterWorktree
@@ -385,8 +395,7 @@ public static class ManagerSession
     // is the form ManagerActions.ShimCommand chose, so a path with a space arrives as its 8.3 short form, or quoted.
     // `firstMessage`: the first prompt; FirstMessage (the overview) unless the start came from a message the user wrote on
     // the manager's page (task 6c4c067f), which then is the first prompt, since the user asked something of their own.
-    // `picturesDir`: the state folder's task-images folder (TaskImages.Folder), the one place the manager may Read.
-    public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string picturesDir, string? firstMessage = null,
+    public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string? firstMessage = null,
         bool asks = true) =>
     [
         // A quarter of a task session's auto-compaction window (AutoCompactWindow, below). A wake's bare resume keeps it,
@@ -395,13 +404,37 @@ public static class ManagerSession
         "--permission-mode", asks ? "default" : "dontAsk",
         "--append-system-prompt-file", briefingPath,
         "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)",
-        PicturesRule(picturesDir),
+        .. ReadRules(shimPath),
         "--disallowedTools", .. DisallowedTools,
         "--", firstMessage ?? FirstMessage
     ];
 
     /// <summary>
-    /// The allow rule that lets the manager Read the pictures under <paramref name="picturesDir"/> and nothing else. Claude
+    /// The shim's verbs that only read, as the text after the shim in an allow rule (StartArguments has the probe). A verb
+    /// that changes something when given a value is listed bare, so its rule is exact; only a verb whose every form reads
+    /// ends in ":*", which takes its flags. `task` is not here: its own rule covers all of it.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ReadVerbs =
+    [
+        // The usage figures the user asked for first: the window and the week, the pace and why, and the log of each
+        // reading, hold and wake. `usage investigate` and `usage alert` act, so `usage` is exact and only `usage log` takes flags.
+        "usage", "usage log:*", "usage-alarm", "usage-reserve", "usage-reserve-week",
+        // The machine's load and what the machine-busy hold keeps back (the overview's first two lines carry the gist).
+        "machine-busy", "machine-busy status",
+        // Settings read back: each sets the value when given one, so each is exact.
+        "claude-max-sessions", "claude-model", "keep-warm status", "question-sound status",
+        // The lists: workspaces, windows and desktops as JSON, the running build, the goals, the kept-clear screens and the help.
+        "workspaces", "windows", "desktops", "version", "goal list:*", "bookmark list:*", "keep-clear", "help",
+    ];
+
+    /// <summary>The manager's read rules: one Bash rule per ReadVerbs entry on the shim's full path, then Read, Grep and Glob anywhere.</summary>
+    public static IReadOnlyList<string> ReadRules(string shimPath) =>
+        [.. ReadVerbs.Select(verb => $"Bash({shimPath.Replace('\\', '/')} {verb})"), "Read", "Grep", "Glob"];
+
+    /// <summary>
+    /// A Read allow rule for everything under <paramref name="picturesDir"/>, any folder despite the name: the usage investigator
+    /// reads the transcripts with it and the user-wide settings let every session read task pictures (ClaudeHooks.ImagesRule).
+    /// The manager was started with it on task-images until task a30c951a gave it Read everywhere (ReadRules). Claude
     /// Code matches a Windows path in its POSIX form, and an absolute rule path starts with "//": C:\a\b becomes
     /// Read(//c/a/b/**), the drive letter lower case (the form the 2026-11-29 probe allowed). A path with no drive letter
     /// keeps its own text with forward slashes after the "//".
@@ -415,7 +448,7 @@ public static class ManagerSession
         return $"Read(/{posix}/**)";
     }
 
-    /// <summary>The tools the manager is started without (StartArguments has the reasons; Read is scoped instead).</summary>
+    /// <summary>The tools the manager is started without (StartArguments has the reasons; Read, Grep and Glob are allowed instead, ReadRules).</summary>
     public static readonly IReadOnlyList<string> DisallowedTools =
     [
         "Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
@@ -524,12 +557,23 @@ public static class ManagerSession
         "  on stdin, in the user's words, then what you saw. It sends at once with a debug dump; a window on their screen shows the result.",
         // Task fcdf47f1: the two lines below were one pair before, joined to make room for the "current task" line under
         // the 40 line cap. The user's message carries OpenTaskLine when a task's page was open in the Inbox.
-        // Task d6317e51: the manager may Read pictures and nothing else (StartArguments' PicturesRule). A pasted picture
-        // reaches it as an image line with a full path (ManagerActions.Send). A task made from that message gets the line on
-        // a line of its own in its description, so the task's session can Read the screenshot too. The panel shows such a
-        // full-path line as text, not a thumbnail, until a full path is mapped back to the stored relative form.
-        "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups, subagents or transcript reading.",
-        "A line ![image](<path>) is a picture the user pasted: Read it (pictures read without asking; any other file waits for the user's yes). A task made from it gets that line, on its own line, in its description.",
+        // Task a30c951a (the user: "i want you to be able to read those figures and pretty much anything else as well ...
+        // but this session should never do the work, not because it can't, but because it shouldn't"): the manager reads
+        // any file and the shim's read verbs without asking (StartArguments, ReadRules), and "transcript reading" left the
+        // never-use list. What keeps it off the work is the sentence here, as the user wanted, not a missing tool. A whole
+        // transcript runs to megabytes on a model whose context compacts at 100K, so it greps first and reads a slice. The
+        // verbs named are the useful ones, not all of ReadVerbs, to keep the line short. Joined onto the line that was
+        // here, under the 40 line cap.
+        "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups or subagents. "
+            + "Reading runs without asking: Read, Grep and Glob on any file (a session's transcript under ~/.claude/projects, %TEMP%/deskbar-trace.log, a repo's code), "
+            + $"and {shim} usage (the five-hour window, the week and the pace, with why), {shim} usage log [--since 2h] [--task <id>], {shim} usage-alarm, {shim} machine-busy status, {shim} workspaces, {shim} windows. "
+            + "Read to answer the user and to see how tasks bear on each other, never to do a task's work: what needs fixing or a deeper look becomes a task, or a comment on its task. "
+            + "Grep a transcript before you Read it, then Read only the lines you need (offset and limit).",
+        // Task d6317e51: a pasted picture reaches the manager as an image line with a full path (ManagerActions.Send). A
+        // task made from that message gets the line on a line of its own in its description, so the task's session can
+        // Read the screenshot too. The panel shows such a full-path line as text, not a thumbnail, until a full path is
+        // mapped back to the stored relative form.
+        "A line ![image](<path>) is a picture the user pasted: Read it. A task made from it gets that line, on its own line, in its description.",
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
         "On a Deskbar wake:",

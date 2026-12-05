@@ -710,6 +710,13 @@ task that is waiting on you. When you tell it to, it closes tasks that are alrea
 It cannot delete or finish a task, or close one that is not done, and only what you say after "The user
 says:" counts as you. The next day a click ends yesterday's and starts a new one.
 
+The manager can also read without asking: any file (a session's transcript, the trace log, a repo's code) and the
+`deskbar.cmd` commands that only report, such as `usage`, `usage log`, `usage-alarm`, `machine-busy status`,
+`workspaces` and `windows`. So when you ask it why usage climbed or why a session waits, it answers from the figures,
+not only from the board's status lines. Reading never makes the work its own: anything that needs fixing or a closer
+look becomes a task with its own session, and the manager still has no way to edit files. A command that changes a
+setting, such as `usage-pace off`, is not one of the reads.
+
 When the manager wants to run anything beyond those commands, it asks you first, as long as "Answer Claude's
 permission questions in Deskbar" is ticked and the tasks panel uses the Inbox view (otherwise it is refused, as before). The question shows as a card at the
 foot of the manager's panel, with the same choices Claude Code's own dialog offers, except switching to auto mode, and

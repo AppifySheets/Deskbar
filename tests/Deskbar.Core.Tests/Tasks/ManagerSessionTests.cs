@@ -168,7 +168,7 @@ public class ManagerSessionTests
     [Fact]
     public void StartArguments_run_fable_in_the_background_with_the_briefing()
     {
-        var args = ManagerSession.StartArguments(@"C:\state\manager-briefing.md", @"C:\Users\me\AppData\Roaming\Deskbar\deskbar.cmd", "C:/state/task-images").ToList();
+        var args = ManagerSession.StartArguments(@"C:\state\manager-briefing.md", @"C:\Users\me\AppData\Roaming\Deskbar\deskbar.cmd").ToList();
 
         Assert.Equal("--bg", args[0]);
         Assert.Equal("fable", args[args.IndexOf("--model") + 1]);
@@ -178,7 +178,7 @@ public class ManagerSessionTests
         // Task 1e8c8b98: a command off the allow list asks the user (a card on the manager's page) instead of being refused.
         Assert.Equal("default", args[args.IndexOf("--permission-mode") + 1]);
         // ...but only where Deskbar can show the question; otherwise refused as before, rather than waiting for good.
-        var quiet = ManagerSession.StartArguments(@"C:\b.md", "C:/shim.cmd", @"C:\pics", asks: false).ToList();
+        var quiet = ManagerSession.StartArguments(@"C:\b.md", "C:/shim.cmd", asks: false).ToList();
         Assert.Equal("dontAsk", quiet[quiet.IndexOf("--permission-mode") + 1]);
         Assert.Equal(@"C:\state\manager-briefing.md", args[args.IndexOf("--append-system-prompt-file") + 1]);
         // The allow rule carries the shim's path with forward slashes, the one form measured to match.
@@ -199,7 +199,7 @@ public class ManagerSessionTests
     [Fact]
     public void StartArguments_disallow_every_tool_the_manager_must_not_use()
     {
-        var args = ManagerSession.StartArguments("b.md", Shim, "C:/state/task-images").ToList();
+        var args = ManagerSession.StartArguments("b.md", Shim).ToList();
         var from = args.IndexOf("--disallowedTools") + 1;
         var disallowed = args.Skip(from).Take(args.IndexOf("--") - from).ToList();
 
@@ -209,16 +209,39 @@ public class ManagerSessionTests
             disallowed);
     }
 
-    // Task d6317e51: the manager may Read its task-images folder and nothing else. The rule is the third allow rule, in
-    // the POSIX form Claude Code matches on Windows, and Read is not disallowed (a deny would beat the scoped allow).
+    // Task a30c951a: after the task and report rules come the read rules, one exact Bash rule per read verb on the shim's
+    // forward-slash path, then Read, Grep and Glob bare, so any file reads without asking. None of the three is disallowed,
+    // since a deny rule beats every allow rule.
     [Fact]
-    public void StartArguments_allow_Read_on_the_pictures_folder_only()
+    public void StartArguments_allow_the_read_verbs_and_reading_any_file()
     {
-        var args = ManagerSession.StartArguments("b.md", Shim, @"C:\Users\me\AppData\Roaming\Deskbar\task-images").ToList();
+        var args = ManagerSession.StartArguments("b.md", @"C:\Users\me\AppData\Roaming\Deskbar\deskbar.cmd").ToList();
+        var from = args.IndexOf("--allowedTools") + 1;
+        var allowed = args.Skip(from).Take(args.IndexOf("--disallowedTools") - from).ToList();
 
-        Assert.Equal("Read(//c/Users/me/AppData/Roaming/Deskbar/task-images/**)", args[args.IndexOf("--allowedTools") + 3]);
-        Assert.Equal("--disallowedTools", args[args.IndexOf("--allowedTools") + 4]);
-        Assert.DoesNotContain("Read", args);
+        Assert.Equal(
+            [$"Bash({Shim} task:*)", $"Bash({Shim} report:*)", .. ManagerSession.ReadVerbs.Select(verb => $"Bash({Shim} {verb})"), "Read", "Grep", "Glob"],
+            allowed);
+        Assert.Contains($"Bash({Shim} usage)", allowed);
+        Assert.Contains($"Bash({Shim} usage log:*)", allowed);
+        var from2 = args.IndexOf("--disallowedTools") + 1;
+        var disallowed = args.Skip(from2).Take(args.IndexOf("--") - from2).ToList();
+        Assert.DoesNotContain("Read", disallowed);
+        Assert.DoesNotContain("Grep", disallowed);
+        Assert.DoesNotContain("Glob", disallowed);
+    }
+
+    // The probe (StartArguments' comment) measured that a bare rule is exact while ":*" takes anything after it. So a verb
+    // that changes something when given a value must never carry ":*": `usage:*` would let the manager run
+    // `usage investigate` (which starts a session) and `usage-alarm fast-burn off`. Only verbs that read in every form may.
+    [Fact]
+    public void ReadVerbs_that_take_a_value_to_change_something_are_exact()
+    {
+        var prefixed = ManagerSession.ReadVerbs.Where(verb => verb.EndsWith(":*")).ToList();
+
+        Assert.Equal(["usage log:*", "goal list:*", "bookmark list:*"], prefixed);
+        Assert.Contains("usage", ManagerSession.ReadVerbs);
+        Assert.DoesNotContain(ManagerSession.ReadVerbs, verb => verb.StartsWith("task") || verb.StartsWith("usage investigate") || verb.StartsWith("usage alert"));
     }
 
     [Theory]
@@ -233,8 +256,26 @@ public class ManagerSessionTests
     {
         var text = ManagerSession.Briefing(Shim);
 
-        Assert.Contains("![image](<path>) is a picture the user pasted: Read it (pictures read without asking; any other file waits for the user's yes)", text);
+        Assert.Contains("![image](<path>) is a picture the user pasted: Read it.", text);
         Assert.DoesNotContain("file reading", text);
+        Assert.True(text.Split('\n').Length < 40);
+    }
+
+    // Task a30c951a: the manager is told it reads without asking, which usage verbs give it the figures, that reading
+    // never makes the work its own, and to grep a transcript before reading a slice of it. Transcript reading left the
+    // never-use list.
+    [Fact]
+    public void Briefing_lets_the_manager_read_but_never_do_the_work()
+    {
+        var text = ManagerSession.Briefing(Shim);
+
+        Assert.Contains("Reading runs without asking: Read, Grep and Glob on any file", text);
+        Assert.Contains($"{Shim} usage (the five-hour window, the week and the pace, with why)", text);
+        Assert.Contains($"{Shim} usage log [--since 2h]", text);
+        Assert.Contains($"{Shim} machine-busy status", text);
+        Assert.Contains("never to do a task's work", text);
+        Assert.Contains("Grep a transcript before you Read it", text);
+        Assert.DoesNotContain("transcript reading", text);
         Assert.True(text.Split('\n').Length < 40);
     }
 
