@@ -232,9 +232,42 @@ public class UsagePaceTests
     [Fact]
     public void Off_or_never_read_the_cap_is_the_setting()
     {
-        Assert.Equal((5, PaceMode.Off), Shape(UsagePace.Target(Input(Read(85), settings: Five with { On = false }))));
+        Assert.Equal((5, PaceMode.Off), Shape(UsagePace.Target(Input(Read(84), settings: Five with { On = false }))));
         Assert.Equal((5, PaceMode.NoReading), Shape(UsagePace.Target(Input(null))));
         Assert.Equal((5, PaceMode.NoReading), Shape(UsagePace.Target(Input(new UsageReading(null, null)))));
+    }
+
+    // Pacing off still keeps the reserve (Deskbar task dafcfa83): on 2026-12-05 at 99% with pacing off, the pull request
+    // watch's "merged" nudges woke three sessions, and the reserve stop cut one off 12 s later. Off switches off the even sum
+    // and the week's line, never the reserves: at 85% four hours before the reset, and at 99% in the last hour (where the
+    // reserve has shrunk to 5), the pace is the reserve's 0 with its words; a week inside its reserve is 0 too.
+    [Fact]
+    public void Pacing_off_still_keeps_the_reserve()
+    {
+        var off = Five with { On = false };
+        var at85 = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(85), settings: off));
+        Assert.Equal((0, PaceMode.Reserve), Shape(at85));
+        Assert.True(at85.Stops);
+        Assert.EndsWith("inside the 15% kept for you", at85.Why);
+
+        var late = Reset.AddMinutes(-17);
+        Assert.Equal((0, PaceMode.Reserve), Shape(UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(99, at: late), settings: off, now: late))));
+        Assert.Equal((0, PaceMode.WeekReserve), Shape(UsagePace.Target(Input(Read(0, weekPercent: 91), settings: off))));
+        // Off does not take up the pacing's own sum: high in the window but outside the reserve, and above the week's
+        // line, it is still the setting.
+        Assert.Equal((5, PaceMode.Off), Shape(UsagePace.Target(Input(Read(80, weekPercent: 35), Reckoned(null, 20), settings: off))));
+    }
+
+    // Once the window resets, pacing off gives the setting back at once, so what waited goes.
+    [Fact]
+    public void Pacing_off_gives_the_setting_back_when_the_reserve_ends()
+    {
+        var off = Five with { On = false };
+        var inside = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(90), settings: off));
+        var after = UsagePace.Next(inside, Input(Read(90), Reckoned(2, 5, Reset.AddMinutes(1)), settings: off, now: Reset.AddMinutes(1)));
+
+        Assert.Equal((0, PaceMode.Reserve), Shape(inside));
+        Assert.Equal((5, PaceMode.Off), Shape(after));
     }
 
     // The usage watch's hold (ClaudeSessions.PaceHold) wins over everything, pacing off included.
