@@ -24,7 +24,7 @@ namespace Deskbar.Core.Control;
 // THE REPLY'S OUTPUT IS WHAT THE SESSION READS: Claude Code adds a SessionStart or UserPromptSubmit hook's stdout to the
 // session's context. So it is plain text (SessionBriefing), not the JSON every other command answers, and it is EMPTY
 // unless there is something for the session to know. A PostToolUse hook's plain stdout reaches no model, so the one
-// PostToolUse answer (PullRequestsOpened) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
+// PostToolUse answer (ToolRan: PullRequestsOpened, AskEndsTurn) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
 // nothing on stdout): the script turns every exit into 0 anyway, because a Stop hook that exits 2 tells Claude to keep
 // going.
 //
@@ -42,7 +42,7 @@ namespace Deskbar.Core.Control;
 //                        runs `task join <id>` if the message gives it more work. Then one line reminding the session of
 //                        its task, its open question, that it is done, or that the user closed it (SessionBriefing.Prompt).
 //   SessionEnd           the session is marked ended; its task stays open ("no live session"). Nothing to read.
-//   PostToolUse          only for a Bash or PowerShell command matching `gh pr create*` (the entries' `if` filter,
+//   PostToolUse          only for a Bash or PowerShell command matching `gh pr create*` or `*task ask*` (the entries' `if` filter,
 //                        ClaudeHooks): the pull request it opened goes on the session's own task (task e7aa49b1,
 //                        TaskPullRequests). When that task is in flight, the hook's JSON additionalContext tells the
 //                        session Deskbar watches it (task 17239085, SessionBriefing.Opened); otherwise nothing to
@@ -358,17 +358,28 @@ public sealed partial class RemoteControl
     // whatever the command did with its output (measured for `gh pr create`, task 17239085), so the same words come
     // this way too.
     //
-    // Said when the command runs `task ask` (TaskAsks.In checks again, since the hook's filter is best effort) AND the
-    // session's own task is waiting on the user with a question: so an ask Deskbar refused (five options, say), which
-    // stores nothing, says nothing, as its reply carries no `endTurn`. A subagent's ask carries the parent's session id but
-    // runs in the helper's context, where "end your turn" would stop the helper, not the session the user talks to, so
-    // it says nothing there (the parent read the briefing's rule and decides). The manager's `task ask` puts its question
-    // on its own line, not on a task (ManagerAsked), and the manager holds no task, so it hears nothing.
+    // Said only right after a REAL ask (review of the branch). "The command mentions task ask" and "the task waits on the
+    // user" are not enough together: a session that asked Q1 and kept working, then had Q2 refused (five options), or that
+    // runs `grep -rn "task ask" src` or `git commit -m "... task ask ..."` while Q1 stands, would be told to stop mid-work
+    // over the old question. So the question must also be FRESH: asked within AskJustNow of the hook (TaskAsks.Fresh). An
+    // ask moves Raised to its time and writes its question bubble then (TaskBoard.Ask), and the hook runs the moment the
+    // command ends, so a real ask is seconds old; a refused one changed nothing and its question is as old as before.
+    // `task ask --again` puts a set-aside question back without moving either, so it hears nothing here; its reply still
+    // carries `endTurn`.
+    //
+    // The ask's reply can carry a deployHint or handOverHint (one more command the session owes); a session that dropped
+    // the reply would never see it, so the hook says them too, after the end-turn words.
+    //
+    // A subagent's ask carries the parent's session id but runs in the helper's context, where "end your turn" would stop
+    // the helper, not the session the user talks to, so it says nothing there (the parent read the briefing's rule and
+    // decides). The manager's `task ask` puts its question on its own line, not on a task (ManagerAsked), and the manager
+    // holds no task, so it hears nothing.
     static Maybe<string> AskEndsTurn(TaskService service, ClaudeHookEvent hook) =>
         !hook.FromSubagent && TaskAsks.In(hook.ToolCommand)
             ? service.Board.TaskOf(hook.SessionId)
-                .Where(t => t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue)
-                .Map(_ => EndTurnText)
+                .Where(t => t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue && TaskAsks.Fresh(t, service.Now))
+                .Map(t => string.Join("\n\n", new[] { Maybe.From(EndTurnText), DeployHint(service.Board, t), HandOverHint(t) }
+                    .Where(text => text.HasValue).Select(text => text.Value)))
             : Maybe<string>.None;
 
     // A prompt reached the manager (see TaskEvent): when it is the user's message to the stored manager, its question and
@@ -628,7 +639,10 @@ public sealed partial class RemoteControl
         // command, and the briefing wants a deploy-check after a hand-over (review finding on PR 922).
         + "Once you have run any task command you still owe (one the ask's reply names, or a deploy-check after a hand-over), end your turn "
         + "with no closing reply at all: the question is the last thing the user sees, so do not say it again, sum up your work or add a line. "
-        + "If the user needs something the question leaves out, ask again with a fuller question, not in a reply.";
+        + "If the user needs something the question leaves out, ask again with a fuller question, not in a reply. "
+        // A comment the mail hook hands over after the same tool call arrives beside these words (review of the branch):
+        // it must not be dropped because the turn was told to end.
+        + "A message from the user that arrives with this comes first: answer it before you end the turn.";
 
     ControlReply AskedReply(TaskBoard board, TaskItem task, bool gaveOptions)
     {
