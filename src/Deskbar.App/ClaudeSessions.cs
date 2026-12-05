@@ -150,6 +150,8 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // Tasks the keeper's resumes leave alone (the constructor's `leaveAlone`): a usage investigator resting after its stop.
     readonly Func<Guid, bool> leaveAlone;
+    // Where a Closed task's repos are announced for the worktree sweep (ClaudeSessions.Worktrees.cs); left out, nothing is.
+    readonly Action<string> repoClosed;
     // THE WAKE LEDGER (WakeLog in the App; Deskbar task ec5efb52, section 1 of
     // docs/superpowers/specs/2026-11-29-usage-watch-design.md). The roads this class owns record here once their call went
     // out: the keeper's resume (limit-resume or keeper-resume), a click's or the pipe's resume (user-open, pipe-go), a
@@ -441,9 +443,10 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
-        Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false)
+        Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null)
     {
         this.leaveAlone = leaveAlone ?? (_ => false);
+        this.repoClosed = repoClosed ?? (_ => { });
         this.recordWake = recordWake ?? (_ => { });
         // Where keep-warm's state is kept across a restart (KeepWarmSaved); none keeps it in memory only.
         this.keepWarmFile = keepWarmFile;
@@ -1828,6 +1831,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 .Select(id => KeyValuePair.Create(id, now)))
             .ToImmutableDictionary();
         lastLive = listed;
+        // Deskbar task f3a15645: a task newly seen Closed has its repos swept (ClaudeSessions.Worktrees.cs).
+        SweepNewlyClosed();
         // Each listed session keeps the moment it was first seen; one that left the list is forgotten.
         firstSeen = listed.Select(agent => agent.SessionId).Distinct()
             .ToImmutableDictionary(id => id, id => firstSeen.TryGetValue(id, out var seen) ? seen : now);
@@ -2000,6 +2005,8 @@ public sealed partial class ClaudeSessions : IDisposable
                     {
                         // A stood-down session's stop (Deskbar task dc117467) is only traced: its task is not finished.
                         if (!stop.BetweenRuns && !stop.StoodDown) Say(stop.TaskId, "Stopped, since the task is finished. Open the task to resume it.");
+                        // Deskbar task f3a15645: a Closed task's worktree is free of its session now, so its repos are swept.
+                        if (!stop.BetweenRuns && !stop.StoodDown) SweepAfterStop(stop.TaskId);
                     })
                     .TapError(e => trace?.Invoke($"claude sessions: stop of {sessionId} failed: {e}")),
                 error => trace?.Invoke($"claude sessions: stop of {sessionId} threw: {error.Message}"));
