@@ -465,6 +465,15 @@ public sealed record AppState(
     public int? MachineBusyMemory { get; init; }
     public int? MachineBusyMinutes { get; init; }
 
+    // CLOSED TASKS' WORKTREES ARE REMOVED BY DEFAULT (Deskbar task f3a15645, WorktreeSweep in Core, the spec
+    // docs/superpowers/specs/2026-12-05-done-task-cleanup-design.md). Stored as "off" so every state.json that predates it reads
+    // as on, as MachineBusyOff does. Only `worktree-cleanup on|off` sets it: the spec gives it no Manage box. A deliberate
+    // `cleanup` still runs with it off.
+    public bool NoWorktreeCleanup { get; init; }
+
+    // Whether Deskbar sweeps by itself. Not stored.
+    [JsonIgnore] public bool WorktreeCleanup => !NoWorktreeCleanup;
+
     // What the machine-busy hold reads of the settings. Not stored.
     [JsonIgnore] public Tasks.BusySettings BusySettings =>
         new(!MachineBusyOff, MachineBusyCpu ?? Tasks.MachineLoad.DefaultCpu, MachineBusyMemory ?? Tasks.MachineLoad.DefaultMemory,

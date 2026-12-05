@@ -1163,6 +1163,64 @@ public class RemoteControlTaskTests
         Assert.Equal(held, holding);
     }
 
+    // Deskbar task f3a15645 (WorktreeCleanup, RemoteControl.Cleanup.cs): `worktree-cleanup off` persists, `cleanup --dry-run`
+    // asks the app's sweep to only say and relays its text (awaited through ExecuteAsync, off the UI thread), and
+    // `task overview` carries the kept-worktrees line only when there is one.
+    [Fact]
+    public void Worktree_cleanup_off_persists_and_replies_off()
+    {
+        var manager = Started();
+        Assert.True(manager.State.WorktreeCleanup);
+
+        var reply = Run(manager, "worktree-cleanup", "off");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("off", Json(reply).GetProperty("worktreeCleanup").GetString());
+        Assert.True(manager.State.NoWorktreeCleanup);
+        Assert.Equal("on", Json(Run(manager, "worktree-cleanup", "on")).GetProperty("worktreeCleanup").GetString());
+        Assert.Equal(ControlReply.Failed, Run(manager, "worktree-cleanup", "maybe").ExitCode);
+    }
+
+    [Fact]
+    public async Task Cleanup_dry_run_passes_true_and_replies_the_report()
+    {
+        var manager = Started();
+        var asked = new List<bool>();
+        var control = new RemoteControl(manager, tasks: tasks, goals: goals,
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                WorktreeCleanupRun = dryRun => { asked.Add(dryRun); return Task.FromResult(Result.Success("kept x: not on main")); },
+            });
+
+        Assert.True(RemoteControl.IsAsync(["CLEANUP", "--dry-run"]));
+        var dry = await control.ExecuteAsync(["cleanup", "--dry-run"]);
+        var real = await control.ExecuteAsync(["cleanup"]);
+        var wrong = await control.ExecuteAsync(["cleanup", "--now"]);
+
+        Assert.Equal(ControlReply.Ok, dry.ExitCode);
+        Assert.Equal("kept x: not on main", dry.Output);
+        Assert.Equal(ControlReply.Ok, real.ExitCode);
+        Assert.Equal([true, false], asked);
+        Assert.Equal(ControlReply.Failed, wrong.ExitCode);
+    }
+
+    [Fact]
+    public void Overview_names_kept_worktrees_only_when_there_are_some()
+    {
+        var manager = Started();
+        Added(manager, "A task");
+        TaskSessionCommands With(Func<Maybe<string>> kept) =>
+            new(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success()) { WorktreeKeptLine = kept };
+        var line = "2 worktrees kept for you to judge (deskbar.cmd cleanup --dry-run lists them)";
+
+        var without = new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: With(() => Maybe<string>.None)).Execute(["task", "overview"]).Output;
+        var with = new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: With(() => line)).Execute(["task", "overview"]).Output;
+
+        Assert.DoesNotContain("kept for you", without);
+        Assert.Contains(line + "\n", with);
+        Assert.Equal(without, with.Replace(line + "\n", ""));
+    }
+
     // `show` answers what `list` prints for the one task, thread text included.
     [Fact]
     public void Show_prints_one_task_as_list_describes_it()

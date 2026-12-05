@@ -503,6 +503,12 @@ public static class ControlUsage
             new("machine-busy-minutes", "[<n>]",
                 "the window the machine-busy averages are taken over, in minutes; 2 until set, 1 to 30. Without a number\n"
                 + "      it says what is set"),
+            new("cleanup", "[--dry-run]",
+                "removes the worktrees closed tasks left behind, now, and says what it removed and what it kept and why;\n"
+                + "      --dry-run only says. It runs with worktree-cleanup off too"),
+            new("worktree-cleanup", "[on|off|status]",
+                "whether Deskbar removes closed tasks' worktrees by itself (on by default): after a closed task's session\n"
+                + "      stops and every 6 hours"),
             new("usage", "investigate [<note>]",
                 "look into the last half hour's token use: Deskbar adds a task in the Deskbar workspace with a digest of\n"
                 + "      who spent what, and starts its usage investigator on it, which says whether it was waste and, if so,\n"
