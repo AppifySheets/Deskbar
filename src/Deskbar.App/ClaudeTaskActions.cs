@@ -1126,9 +1126,25 @@ public sealed class ClaudeTaskActions : IDisposable
             // as dropped: the tasks panel shows it (ShowHeldTask), with no session on it. It was the task's own window
             // until task bb7c200c; a start that goes opens nothing now, and a No is an answer to a box Petre is looking
             // at, so the panel coming forward is expected, where a window of its own was one more thing to close.
+            //
+            // NO QUEUES IT (Deskbar task 6ea4e6fb; Petre: "when i add new tasks and deskbar tells me not to start them
+            // because of the limit and i say no, they should be added to the tasks that will be picked up automatically
+            // and should show under the limited tasks which will start as soon as limits lift"). Since task b120db86 an add
+            // box's No left a plain task that nothing would ever start, so every task added past the line had to be found
+            // and started again by hand once the window reset. Now No hands it to the capped start "Start when there's
+            // room" uses (OfferWhenRoom, the same folder): inside the reserve the pace is 0, so it joins the start queue
+            // under "Waits to start: usage reserve until the HH:mm reset", which the Inbox files under Usage limit and the
+            // Claude card counts with the ceiling mark (InboxMarks.WaitsForLimit), and ReleaseStarts starts it once the
+            // usage lets work go. Yes still goes now, as his wake past the reserve. "Start Claude on this" from a menu keeps
+            // its No: there the task already sits on the board, and starting nothing is what that box promised.
             if (!seams.GoPastReserve(now, fromAddBox ? OwnWork.AddAndStart : OwnWork.Start))
             {
-                if (fromAddBox) seams.ShowHeldTask(task.Id);
+                if (!fromAddBox) return;
+                trace?.Invoke($"claude actions: task {task.Id} added past the reserve, the user said no, so it waits for the usage in {folder}");
+                Told(Start(now, folder, quiet: true, failed: error => QueuedStartFailed(task.Id, folder, error), trust: picked));
+                // The panel still comes forward on it (task b120db86): an answer to a box he is looking at, and the task's
+                // line there now shows its "Waits to start" reason.
+                seams.ShowHeldTask(task.Id);
                 return;
             }
             // Asked only when a process runs one of its sessions (task 6ce93d20, review of the branch). A row Claude Code
@@ -1207,7 +1223,7 @@ public sealed class ClaudeTaskActions : IDisposable
         return PickFolder(task, (folder, picked) =>
         {
             trace?.Invoke($"claude actions: task {task.Id} starts in {folder} when there is room");
-            Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, failed: error => StartFailed(task.Id, folder, error),
+            Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, failed: error => QueuedStartFailed(task.Id, folder, error),
                 trust: picked));
         });
     }
@@ -1439,6 +1455,20 @@ public sealed class ClaudeTaskActions : IDisposable
     // own session (task f77ad68c), so what he types there after the trust is about the task. Any other failure
     // (`claude` missing from the PATH, say) is also told to him at once (final review, item 12): Start answered
     // "under way" a moment ago, and a failure that only reaches the thread looks like nothing happened.
+    // A start that waited in the queue and then failed (OfferWhenRoom, the add box's No at the reserve): told the loud way
+    // as StartFailed does, unless the task was closed, deleted or held while it waited (second review of task 6ea4e6fb).
+    // Those answers come when the queue lets the start go, hours later inside the reserve, and a "could not start" box then
+    // would be about a task Petre ticked off or held himself, so it says nothing: the task shows what happened to it.
+    void QueuedStartFailed(Guid taskId, string folder, string error)
+    {
+        if (Current(taskId) is not { HasValue: true } task || !task.Value.IsOpen || ReserveStop.IsHeld(task.Value.StatusLine))
+        {
+            trace?.Invoke($"claude actions: the waiting start of task {taskId} ended unsaid, its task was closed, deleted or held: {error}");
+            return;
+        }
+        StartFailed(taskId, folder, error);
+    }
+
     void StartFailed(Guid taskId, string folder, string error)
     {
         if (!seams.ClaudeInstalled())

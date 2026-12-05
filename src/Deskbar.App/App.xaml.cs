@@ -2566,6 +2566,8 @@ public partial class App : Application
             inbox: commentInbox,
             // Its state across a restart (KeepWarmSaved), beside state.json, so DESKBAR_APPDATA moves it too.
             keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName),
+            // The waiting starts' folders across a restart (WaitingStartsSaved, task 6ea4e6fb), beside state.json too.
+            waitingStartsFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.WaitingStartsSaved.FileName),
             // Usage watch step 2: a usage investigator Deskbar stopped while its question is up is not resumed by the
             // keeper; Petre's answer resumes it (UsageInvestigations.Resting, InvestigationKeeper's stop). The memory
             // investigator rests the same way over its own records.
@@ -2777,7 +2779,8 @@ public partial class App : Application
                 // Task eb28fb28: Git and GitHub CLI are looked for too, so a clicked start can offer the setup window.
                 MissingTools = Deskbar.Windows.Claude.ToolLocator.Missing,
                 Tell = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
-                // An add box's task the usage reserve's No kept unstarted (task b120db86): the tasks panel on it
+                // An add box's task the usage reserve's No kept unstarted (task b120db86; since task 6ea4e6fb its start
+                // waits in the queue until the usage allows): the tasks panel on it
                 // (TasksBoard.ShowAddedTask). A start that goes opens nothing since task bb7c200c: the bar's "running ·
                 // pending" chip lists it.
                 ShowHeldTask = id => (tasksBoard?.ShowAddedTask(id) ?? Result.Failure("the tasks board is not ready"))

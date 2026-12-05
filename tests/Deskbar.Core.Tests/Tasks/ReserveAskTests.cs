@@ -55,14 +55,15 @@ public sealed class ReserveAskTests
         Assert.Contains(choice, ReserveAsk.Question(At(0.90), Claudes, work).Value);
 
     // An add box's start (Deskbar task b120db86): the task is already added when this is asked, so the box says No keeps it,
-    // where a start on an existing task still says No starts nothing.
+    // where a start on an existing task still says No starts nothing. Since task 6ea4e6fb No also queues its start until the
+    // usage allows, and the box says that too.
     [Fact]
     public void An_add_box_start_says_no_keeps_the_task()
     {
         var question = ReserveAsk.Question(At(0.94), Plain, OwnWork.AddAndStart).Value;
 
         Assert.Contains("Starting Claude on \"Fix the login page\" spends from that reserve.", question);
-        Assert.EndsWith("Start anyway? No adds the task without starting Claude.", question);
+        Assert.EndsWith("Start anyway? No adds the task and starts Claude on it once the usage allows.", question);
         Assert.DoesNotContain("No starts nothing", question);
     }
 }

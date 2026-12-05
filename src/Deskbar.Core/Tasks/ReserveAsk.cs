@@ -23,7 +23,9 @@ namespace Deskbar.Core.Tasks;
 // not go, the comment stays in its box unsent. An add box's No keeps the task it added, as a plain note that nothing
 // starts (Deskbar task b120db86; Petre: "no should still create a task, but not start it"): the add has already
 // happened by the time the question is put, and the box said "No starts nothing", which read as if No dropped the task
-// too. The question names where usage stands (the pace's own words for the reserve, PaceDecision.Why) and what the act
+// too. Since task 6ea4e6fb (Petre: "they should be added to the tasks that will be picked up automatically and should show
+// under the limited tasks") that No also queues the task's start, capped, so it waits under Usage limit and goes once the
+// usage allows (ClaudeTaskActions.Offer). The question names where usage stands (the pace's own words for the reserve, PaceDecision.Why) and what the act
 // would wake.
 //
 // NOT ASKED: Start anyway (the line menu, `task start --anyway`), which is the explicit way past every hold and was
@@ -48,7 +50,7 @@ public enum OwnWork
     RunNow,
     /// <summary>
     /// An add box's start on the task it has just added (Deskbar task b120db86): asked as Start is, but No keeps the
-    /// task, so the question says so.
+    /// task and queues its start until the usage allows (task 6ea4e6fb), so the question says so.
     /// </summary>
     AddAndStart,
 }
@@ -86,8 +88,9 @@ public static class ReserveAsk
     {
         OwnWork.Comment => "Send it anyway? No keeps your comment in the box, unsent.",
         OwnWork.Reevaluate => "Reevaluate anyway? No leaves the session as it is.",
-        // The add has already happened when this is asked, so No keeps the task and only the start does not go.
-        OwnWork.AddAndStart => "Start anyway? No adds the task without starting Claude.",
+        // The add has already happened when this is asked, so No keeps the task, and its start waits in the queue until
+        // the usage allows it (task 6ea4e6fb, ClaudeTaskActions.Offer).
+        OwnWork.AddAndStart => "Start anyway? No adds the task and starts Claude on it once the usage allows.",
         _ => "Start anyway? No starts nothing.",
     };
 }

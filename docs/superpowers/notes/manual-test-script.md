@@ -1743,8 +1743,8 @@ AS3a. (Task bb7c200c.) Click the chip: a list drops from it, "Pending" first, th
      Click a task: its own window opens. Esc, or a click elsewhere, closes the list.
 AS3b. While usage is past the hold (the bar's meter red, or "Waits to start" lines on other tasks), add a note with
      Enter, Enter and answer Yes: the chip counts it as pending, and its line in the list says "usage limit" or
-     "waiting for a slot". Answer No instead: the note is kept, nothing starts, the chip does not count it, and the
-     tasks panel comes forward on the note (task b120db86).
+     "waiting for a slot". Answer No instead: the task is kept and the tasks panel comes forward on it (task b120db86);
+     nothing starts now, and its line says "Waits to start: usage reserve until" the reset (task 6ea4e6fb, see RA4a).
 AS3c. Make a start fail (a workspace whose one folder is untrusted): Enter still tells you at once, with the trust
      offer, no window opens, and the chip drops the task once the start has given up.
 AS3d. Manage, Settings: under "Claude Code sessions keep their tasks in the task list" there is no "Open a started
@@ -2419,7 +2419,7 @@ RA1. With usage past the line, Start Claude on this on a task with no session: a
 RA2. A comment on a task with a session, past the line: the same box, "Send it anyway?". No: the comment is not posted and the words are still in the box. Yes: it posts and wakes the session. A comment on a task no Claude works on posts without a box.
 RA3. Reevaluate (panel and bar menus), Wake now on a recurring task, and a session line's Clear each ask first; No leaves things as they were (Clear stops nothing).
 RA4. Under the line none of these ask. Start anyway and Open Claude never ask.
-RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board as a note with no session, and the tasks panel comes forward on it (task bb7c200c; until then its own window opened); nothing starts and no Waits-to-start line. The same from the panel's add box. Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
+RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board with no session, and the tasks panel comes forward on it (task bb7c200c; until then its own window opened); nothing starts now. Since [Deskbar task 6ea4e6fb](https://deskbar.app/task#6ea4e6fb-8ef4-4602-bdae-9dc1a0cbd4bb) the box ends "Start anyway? No adds the task and starts Claude on it once the usage allows." and on No the task's line says "Waits to start: usage reserve until the HH:mm reset", it is listed under Usage limit on the Claude tab with the ceiling mark, and the Claude card's red count includes it. Once the window resets (or usage falls out of the reserve) it starts by itself in the background, with no terminal. Start anyway on its menu starts it at once. The same from the panel's add box. Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
 RA5. Hold a task, then have the manager pass on your words to it ("The user says: ..."): the task stays held, its thread says the manager's comment has not reached the session because the task is held by you, and the trace has "waits, the task is held by the user". Choose Start anyway (or comment yourself): the hold ends and the relayed comment goes on the next list.
 
 
