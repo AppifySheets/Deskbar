@@ -238,7 +238,7 @@ public static class ManagerSession
 
     // THE ECHO (task fa99f981, "that deskbar in the terminal should be the comment i made, why is it just Deskbar?"). A
     // page message that reaches a running manager through its comment waiter (CommentInbox) wakes it as an asyncRewake
-    // hook, and Claude Code shows the user only that hook's one-line label, ClaudeHooks.WakeSummary ("Deskbar"); the
+    // hook, and Claude Code shows the user only that hook's one-line label, ClaudeHooks.WakeSummary (WakeEcho.Label); the
     // message itself goes to the model alone. Measured in Claude Code 2.1.332: the label comes from the hook's settings
     // entry, read when the hook starts at Stop, so it cannot carry a message that arrives later, and a per-wake label from
     // the hook's own output (`{"rewakeSummary": ...}` on stdout) is honoured only for plugins from Anthropic's own
@@ -262,7 +262,7 @@ public static class ManagerSession
 
     /// <summary>What the waiter's copy of a page message adds, asking the manager to repeat the user's words first.</summary>
     public static readonly string EchoRequest =
-        "Deskbar's hook brought you this, so your terminal shows the user only \"Deskbar\", not their words, until you write "
+        $"Deskbar's hook brought you this, so your terminal shows the user only \"{WakeEcho.Label}\", not their words, until you write "
         + "them. So write them before anything else, before your first tool call too: one line, "
         + $"\"{EchoMarker} \" followed by their words copied unchanged on that one line (their lines joined with \" / \", cut "
         + "with … after 200 characters). Then do what the message needs and answer; if your answer comes right after that "
