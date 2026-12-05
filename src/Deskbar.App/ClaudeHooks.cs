@@ -7,7 +7,7 @@ namespace Deskbar.App;
 
 // Deskbar's entries in Claude Code's ~/.claude/settings.json (see ClaudeSkill for why they exist): two that ask for the
 // user (Notification, Stop) while "Teach Claude Code about Deskbar" is on, and four more (SessionStart,
-// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create` and `gh issue create` only, see CreatingCommands, and PreToolUse plus PostToolUse
+// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create` and `task ask` only, see CreatingCommands, and PreToolUse plus PostToolUse
 // for the AskUserQuestion dialog, see DialogEntry) while Claude Code sessions also keep their tasks (AppState.ClaudeTasksInEffect; design
 // docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). Each runs a script that hands the event's
 // JSON to `claude-hook`; the event's name is in the JSON.
@@ -188,7 +188,14 @@ static class ClaudeHooks
     // The commands whose output the PostToolUse handler reads, each filtered the same way: `gh pr create` puts the pull
     // request on the task (TaskPullRequests.Created), and `gh issue create` (task 4c1efc97) puts the issue on it as the
     // side that filed it, so Deskbar watches it for the other side's comments (TaskIssues.Created, IssueWatchPoll).
-    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*"];
+    // `*task ask*` (task 283c3505): a command that asked the user hears, right after it, that the turn needs no closing
+    // report (RemoteControl.AskEndsTurn), because half the sessions send the ask's own reply to /dev/null. Unlike the two
+    // above it is not a prefix, since sessions call the shim by many paths and variables ("$D" task ask ...). Measured
+    // 2026-12-05 on Claude Code 2.1.337 with headless probes: the leading and middle `*` are accepted without a warning;
+    // the filter fired for a heredoc ask, the 83101afc shape (shim in a variable, heredoc, `>/dev/null`, then a second
+    // command), a piped ask, `task ask --again`, and PowerShell's `& .\deskbar.cmd task ask ...` with and without
+    // `| Out-Null`; it did not fire for `echo hello` or `task answered`; and the additionalContext reached the model.
+    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*", "*task ask*"];
 
     static JsonObject ToolEntry(string tool, string created, string command) =>
         new()

@@ -326,6 +326,7 @@ public class RemoteControlTaskTests
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
         // The options hint belongs to a session's ask only (RemoteControl.AskedReply), never the manager's.
         Assert.DoesNotContain("hint", reply.Output);
+        Assert.DoesNotContain("endTurn", reply.Output);
         Assert.Equal("Which comes first?", manager.State.Manager!.Question);
         Assert.Equal(clock, manager.State.Manager.AskedAt);
         Assert.Equal("mgr", manager.State.Manager.SessionId);

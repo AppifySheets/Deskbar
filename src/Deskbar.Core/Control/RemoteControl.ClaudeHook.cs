@@ -46,7 +46,9 @@ namespace Deskbar.Core.Control;
 //                        ClaudeHooks): the pull request it opened goes on the session's own task (task e7aa49b1,
 //                        TaskPullRequests). When that task is in flight, the hook's JSON additionalContext tells the
 //                        session Deskbar watches it (task 17239085, SessionBriefing.Opened); otherwise nothing to
-//                        read. `gh issue create` the same way. Also for AskUserQuestion (DialogAnswered, below).
+//                        read. `gh issue create` the same way. A command matching `*task ask*` that left the session's
+//                        task waiting on the user hears EndTurnText (task 283c3505, AskEndsTurn). Also for
+//                        AskUserQuestion (DialogAnswered, below).
 //   PreToolUse           only for AskUserQuestion, Claude Code's multiple-choice dialog: its questions become the task's
 //                        question, as `task ask` would make them (task 493b7ba9, DialogQuestion). Nothing to read.
 //
@@ -241,7 +243,7 @@ public sealed partial class RemoteControl
         "SessionEnd" => Ended(service, hook),
         "PreToolUse" => DialogAsked(service, hook, folder),
         "PostToolUse" when hook.ToolName == DialogQuestion.Tool => DialogAnswered(service, hook),
-        "PostToolUse" => PullRequestsOpened(service, hook),
+        "PostToolUse" => ToolRan(service, hook),
         _ => Quiet,
     };
 
@@ -324,11 +326,11 @@ public sealed partial class RemoteControl
     // on (LastTaskOf, never the session's own live task), is not said to be watched, so the session hears nothing, as
     // before. A subagent's `gh pr create` carries its parent's session id, so the note reaches the subagent, not the
     // parent; the parent still gets WatchedHint on its next prompt line.
-    static ControlReply PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
+    static Maybe<string> PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
     {
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
         var issues = TaskIssues.Created(hook.ToolCommand, hook.ToolOutput);
-        if (links.Count == 0 && issues.Count == 0) return Quiet;
+        if (links.Count == 0 && issues.Count == 0) return Maybe<string>.None;
         var own = service.Board.TaskOf(hook.SessionId);
         own.Or(() => service.Board.LastTaskOf(hook.SessionId))
             .Tap(task =>
@@ -336,10 +338,38 @@ public sealed partial class RemoteControl
                 links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
                 issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
             });
-        return own.Where(RepoWatch.Flying)
-            .Map(_ => SessionBriefing.Opened(links, issues))
-            .Match(text => Said(MailContext(hook.Event, text)), () => Quiet);
+        return own.Where(RepoWatch.Flying).Map(_ => SessionBriefing.Opened(links, issues));
     }
+
+    // POSTTOOLUSE FOR A SHELL COMMAND (the entries' `if` filters, ClaudeHooks): what a `gh pr create` or `gh issue create`
+    // opened (PullRequestsOpened) and whether the command asked the user (AskEndsTurn), said together as one
+    // additionalContext when one command did both, and nothing at all when it did neither.
+    static ControlReply ToolRan(TaskService service, ClaudeHookEvent hook) =>
+        new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook) }
+            .Where(text => text.HasValue)
+            .Select(text => text.Value)
+            .ToArray() is { Length: > 0 } texts
+            ? Said(MailContext(hook.Event, string.Join("\n\n", texts)))
+            : Quiet;
+
+    // THE ASK ENDS THE TURN, SAID BY THE HOOK (task 283c3505; EndTurnText has the story and the counts). Half the sessions
+    // send `task ask`'s reply to /dev/null, so they never read its `endTurn` field and went on to write the report that
+    // says the question again. The PostToolUse hook's additionalContext reaches the model right after the tool's result
+    // whatever the command did with its output (measured for `gh pr create`, task 17239085), so the same words come
+    // this way too.
+    //
+    // Said when the command runs `task ask` (TaskAsks.In checks again, since the hook's filter is best effort) AND the
+    // session's own task is waiting on the user with a question: so an ask Deskbar refused (five options, say), which
+    // stores nothing, says nothing, as its reply carries no `endTurn`. A subagent's ask carries the parent's session id but
+    // runs in the helper's context, where "end your turn" would stop the helper, not the session the user talks to, so
+    // it says nothing there (the parent read the briefing's rule and decides). The manager's `task ask` puts its question
+    // on its own line, not on a task (ManagerAsked), and the manager holds no task, so it hears nothing.
+    static Maybe<string> AskEndsTurn(TaskService service, ClaudeHookEvent hook) =>
+        !hook.FromSubagent && TaskAsks.In(hook.ToolCommand)
+            ? service.Board.TaskOf(hook.SessionId)
+                .Where(t => t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue)
+                .Map(_ => EndTurnText)
+            : Maybe<string>.None;
 
     // A prompt reached the manager (see TaskEvent): when it is the user's message to the stored manager, its question and
     // any unread answer are cleared and the turn is marked as a reply to the user (task 2c5de076, ManagerStopped reads
@@ -557,8 +587,8 @@ public sealed partial class RemoteControl
 
     // THE ASK'S REPLY TEACHES THE OPTIONS (the briefing has no room for them: SessionBriefingTests holds it under 10,000
     // characters). A session meets the feature at the moment it asks: an ask that gave no options answers with the task
-    // as every form does plus one `hint` field, and an ask that gave some answers with the plain task, since it has
-    // learned. Only the session form: the manager's own ask answers through ManagerAsked and carries none.
+    // as every form does plus one `hint` field, and an ask that gave some carries no `hint`, since it has learned (it still
+    // carries `endTurn`, below). Only the session form: the manager's own ask answers through ManagerAsked and carries none.
     public const string OptionsHint = "A short question can offer up to 4 one-click answers: end the text with a line --options, then one answer per line (40 characters each).";
 
     /// <summary>Why `task ask --again` did nothing: the session's task has no question Deskbar set aside.</summary>
@@ -569,12 +599,38 @@ public sealed partial class RemoteControl
     public const string AgainTakesNoText =
         "task ask --again takes no text: it puts back, word for word, the question Deskbar set aside. To ask something new, run task ask - without --again.";
 
+    // THE ASK ENDS THE TURN WITHOUT A REPORT (task 102045ed, restored by task 283c3505). Claude Code's own prompt for a
+    // background session says "End the job with a report the user can act on", so a session that has just put its question
+    // on the board used to write a closing reply saying the question again, and the Chat tab drew both. Petre, 2026-12-04:
+    // end with a report "unless there's a question that's already being asked". The briefing's rules against repeating
+    // lost to that system-prompt line, because they sit far above the turn's end. This text is the last thing the session
+    // reads before it writes its closing reply, so it lands where the choice is made, and it reaches every session, the
+    // ones Deskbar starts and the ones opened by hand alike. Every session ask carries it, options or not, deploy hand-over
+    // or not, --again or not: each one is the user's turn. The manager's ask (ManagerAsked) does not.
+    //
+    // It travels TWO ways, because one was not enough:
+    //   * as the `endTurn` field of the ask's reply (AskedReply), as PR 922 first shipped it;
+    //   * as the PostToolUse hook's additionalContext right after the command that asked (AskEndsTurn), because half the
+    //     sessions never read the reply: of 883 asks in the transcripts of 2026-12-02..05, 427 sent it to /dev/null,
+    //     Out-Null or $null, and one of those (task 83101afc, 2026-12-05) wrote the very report this text forbids.
+    // PR 922's field was lost a few hours after it merged, in the conflict of PR 923 (task ask --again), with its tests,
+    // and nobody noticed for a day; the tests that pin both ways now say why, so a conflict cannot drop them quietly again.
+    // The Chat tab no longer folds a reply after an ask (PR 930, Petre: "get rid of folded responses for good"), so these
+    // words are the only guard: fight the repeat here or in the briefing, never by hiding a message.
+    public const string EndTurnText =
+        "Your question is on the board, where the user reads and answers it, so this turn needs no report. "
+        // "Once ... owe" and not "now": the ask's reply can carry a deployHint or handOverHint that asks for one more
+        // command, and the briefing wants a deploy-check after a hand-over (review finding on PR 922).
+        + "Once you have run any task command you still owe (one the ask's reply names, or a deploy-check after a hand-over), end your turn: "
+        + "write no closing reply, or at most one short line, and do not say the question again or sum up your work. "
+        + "If the user needs something the question leaves out, ask again with a fuller question, not in a reply.";
+
     ControlReply AskedReply(TaskBoard board, TaskItem task, bool gaveOptions)
     {
         var deploy = DeployHint(board, task);
         var handOver = HandOverHint(task);
-        if (gaveOptions && deploy.HasNoValue && handOver.HasNoValue) return Success(Describe(task));
         var json = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject();
+        json["endTurn"] = EndTurnText;
         if (!gaveOptions) json["hint"] = OptionsHint;
         if (deploy.HasValue) json["deployHint"] = deploy.Value;
         if (handOver.HasValue) json["handOverHint"] = handOver.Value;
@@ -925,7 +981,8 @@ public sealed partial class RemoteControl
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
             // The text may end in a `--options` line and the options, one per line (AnswerOptions): split here, checked before
             // the task is looked up, so a bad list refuses the whole ask and stores nothing.
-            // The reply is the task as every form answers, plus a `hint` field when the ask gave no options (AskedReply).
+            // The reply is the task as every form answers, plus `endTurn` always and a `hint` field when the ask gave no
+            // options (AskedReply).
             // `--deploy` (task a87891ca): the ask is a deploy hand-over, merged and built with only the user's deploy left,
             // drawn as the merged ring rather than a question (TaskItem.QuestionIsDeploy). Either order of `-` and the flag.
             // `task ask --deploy` with no text (the `-` forgotten) would otherwise store "--deploy" as a plain question.
