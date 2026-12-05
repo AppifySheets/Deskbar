@@ -6,7 +6,8 @@ Deskbar task f3a15645, 2026-12-05.
 
 Petre: "when a task is done, let it clean up after itself", then "it should also clean up any previous work that's
 already merged and may have been left behind", "like worktrees and started processes", "maybe a single cleanup for all
-tasks, you tell me". He picked approach A below.
+tasks, you tell me". He picked approach A below, then narrowed it: "i think only closed tasks should be cleared".
+So a Done task keeps its worktree until Petre closes it, since Done is where he tries the change.
 
 Every task's session makes a git worktree under `<repo>\.claude\worktrees\<topic>` and nothing ever removes it. Each
 one carries its own bin, obj and node_modules, so C: fills every few days and Petre asks for a hand cleanup (10-26,
@@ -55,8 +56,9 @@ to be removed.
 
 ### When it runs
 
-- After a finished task's session stop succeeds (`ClaudeSessions.Stop`, the "Stopped, since the task is finished"
-  path), for that task's repos.
+- When a task is closed, for that task's repos.
+- After a Closed task's session stop succeeds (`ClaudeSessions.Stop`, the "Stopped, since the task is finished"
+  path), for that task's repos. A task closed while its session still runs keeps the worktree until that stop.
 - Every 6 hours, and once 10 minutes after Deskbar starts, for every known repo.
 - `deskbar.cmd cleanup` runs one now and prints what it did. `deskbar.cmd cleanup --dry-run` prints what it would do.
 - One sweep at a time, off the UI thread. A trigger that comes in while one runs is folded into a single follow-up
@@ -91,8 +93,9 @@ after it changes. A worktree in no transcript of any task has no owner.
 
 All of these must hold, and each check that fails becomes the reason it is kept:
 
-1. No owning task is open. Done and Closed count as finished, like `SessionKeeper.Finished`. A recurring task between
-   runs keeps its worktree.
+1. Every owning task is Closed (Petre: "only closed tasks should be cleared"). A Done task keeps its worktree until he
+   closes it, and so does a recurring task, which is never closed between runs. Below, "finished owner" means a Closed
+   one.
 2. Nobody else is at it. No session that `claude agents --json` lists WITH a process has its `cwd` there (a listed
    row without a process is a stopped or finished session and does not count, my call). And for the last 12 hours,
    no transcript in its project folder (`ClaudeTranscript.Encode` of the path) was written except by its finished
@@ -128,8 +131,8 @@ folder is gone.
 ### What Petre sees
 
 - Each owning task gets one line in its chat: "Removed its worktree `topic` and branch `topic` (3.1 GB)." Said on the
-  UI thread through `ClaudeSessions.Say`. Only for a task that finished within the last 7 days (its last move to Done
-  or Closed in `StatusLog`). Older ones are traced only, so the first sweeps after this ships do not post into dozens
+  UI thread through `ClaudeSessions.Say`. Only for a task closed within the last 7 days (its last move to Closed in
+  `StatusLog`). Older ones are traced only, so the first sweeps after this ships do not post into dozens
   of old threads at once (my call).
 - A worktree with no owner is removed with a trace line only.
 - Kept worktrees that are not plainly in use, meaning older than 7 days with no open owner, are what "lists them for
@@ -141,7 +144,7 @@ folder is gone.
 
 ### After a removal
 
-If the task comes back to life (a comment on a Done task resumes its session), `ClaudeSessions.Resumable` checks the
+If the task comes back to life (a comment on a closed task resumes its session and reopens it), `ClaudeSessions.Resumable` checks the
 session's joined folder, and `TranscriptOf` finds the transcript in any project folder. Usually that folder is the
 repo root. When it is the removed worktree (a session started inside it), the sweep first rewrites the session's
 recorded folder to the repo root, so Resumable stays true and a comment still resumes it rather than starting afresh
