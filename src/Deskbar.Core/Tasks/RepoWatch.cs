@@ -323,8 +323,11 @@ public static class RepoWatch
         // No runs after ten minutes: a repository without workflows on its main branch is normal, so this is information.
         if (runs.Count == 0 && now - merge.Since >= NoRunsAfter)
             return Ends($"{label} merged and no workflow runs started on its merge commit; carry on as the briefing says.");
-        // Runs that never finish must not be followed forever.
-        return GiveUp(state, merge, now);
+        // Runs that never finish must not be followed forever. A follow that goes on keeps the runs this look saw
+        // (RunsSeen, task 6467ebcd), so the task's page can name the run its session waits for (RunWaitOf).
+        // Only for a merge still followed, so a look applied after its follow ended leaves no entry behind.
+        return GiveUp(state.Following.Contains(merge) ? state with { RunsSeen = Updated(state.RunsSeen, [KeyValuePair.Create(SeenKey(merge), runs)]) } : state,
+            merge, now);
     }
 
     // The end of a follow: the merge leaves Following and the session gets one nudge (and the red runs, if any).
@@ -332,7 +335,53 @@ public static class RepoWatch
         new(Unfollowed(state, merge), [new WatchNudge(merge.TaskId, text)], red);
 
     static RepoWatchState Unfollowed(RepoWatchState state, FollowedMerge merge) =>
-        state with { Following = state.Following.Where(m => m != merge).ToArray() };
+        state with
+        {
+            Following = state.Following.Where(m => m != merge).ToArray(),
+            // The runs last seen go with the follow (task 6467ebcd): nothing waits on them once it ends.
+            RunsSeen = state.RunsSeen.Where(kv => kv.Key != SeenKey(merge)).ToDictionary(),
+        };
+
+    // The key of a followed merge in RepoWatchState.RunsSeen: its task and its pull request, as Following tells them apart.
+    static string SeenKey(FollowedMerge merge) => $"{merge.TaskId:N}|{merge.Link.Key}";
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // WHAT THE SESSION WAITS FOR (task 6467ebcd, RunWaitOf)
+    // ------------------------------------------------------------------------------------------------------------------
+
+    // Petre, on a page whose header said "Claude is idle" while its session waited for main's Build run: "i think idle is
+    // a wrong status; maybe something like waiting for build run". He picked option A: while Deskbar follows a merge's
+    // runs, the page names the run instead of "idle". The follow is exactly that wait: the session was told not to wait
+    // on the runs in a loop, and Deskbar wakes it when they finish (Follow), so a merge in Following IS the session
+    // waiting on CI, and the follow's end is the session's wake. Nothing is guessed from the status line.
+
+    /// <summary>
+    /// What the task's session waits for while Deskbar follows the runs on one of its merges (task 6467ebcd): the words for
+    /// the page's header in place of "Claude is idle", and the run to link when a look has seen one still running. None
+    /// when no merge of the task is followed. Before any run is seen (they take a minute or two to appear, or the first
+    /// look has not come yet) the words say CI; once runs are seen they name the unfinished ones.
+    /// </summary>
+    public static Maybe<RunWait> RunWaitOf(RepoWatchState state, Guid taskId)
+    {
+        var merges = state.Following.Where(m => m.TaskId == taskId).ToArray();
+        if (merges.Length == 0) return Maybe<RunWait>.None;
+        var running = merges
+            .SelectMany(m => state.RunsSeen.GetValueOrDefault(SeenKey(m), []).Where(r => !r.Finished).Select(r => (Merge: m, Run: r)))
+            .ToArray();
+        var names = running.Select(x => x.Run.Name).Where(n => n.Length > 0).Distinct().ToArray();
+        return running.Length == 0
+            ? new RunWait($"Waits for CI on the merge of {LabelsOf(merges)}", Maybe<RunFacts>.None)
+            : new RunWait($"Waits for {(names.Length == 0 ? "CI" : Joined(names))} on the merge of {LabelsOf(running.Select(x => x.Merge))}",
+                // The run to link is a named one, so its button never reads " run"; an unnamed one is linked only if alone.
+                Maybe.From(running.Select(x => x.Run).FirstOrDefault(r => r.Name.Length > 0) ?? running[0].Run));
+    }
+
+    // The pull requests of the followed merges, once each, in a sentence.
+    static string LabelsOf(IEnumerable<FollowedMerge> merges) => Joined(merges.Select(m => m.Link.Label).Distinct().ToArray());
+
+    // "A", "A and B", "A, B and C": names in a sentence.
+    static string Joined(IReadOnlyList<string> names) =>
+        names.Count <= 1 ? string.Concat(names) : $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}";
 
     /// <summary>
     /// The three-hour limit of a follow: after it the follow ends with the nudge that tells the session to check the runs
@@ -486,6 +535,12 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 /// <summary>One workflow run on a merge commit; <see cref="Conclusion"/> is lower case and "" while it runs.</summary>
 public sealed record RunFacts(string Name, string Url, bool Finished, string Conclusion);
 
+/// <summary>
+/// What a task's session waits for while Deskbar follows its merge's runs (RepoWatch.RunWaitOf, task 6467ebcd): the words
+/// the page's header shows, and the run to link, if a look has seen one still running.
+/// </summary>
+public sealed record RunWait(string Words, Maybe<RunFacts> Run);
+
 /// <summary>A message for the session of a task; Deskbar's watch sent it, so it leaves no line in the task's thread.</summary>
 public sealed record WatchNudge(Guid TaskId, string Text)
 {
@@ -561,6 +616,12 @@ public sealed record RepoWatchState(
     IReadOnlyList<FollowedMerge> Following,
     IReadOnlyDictionary<string, DateTimeOffset> LastSuccess)
 {
+    /// <summary>
+    /// The runs the last look saw on each followed merge (task 6467ebcd), keyed by its task and pull request: what
+    /// RepoWatch.RunWaitOf names on the task's page. An entry leaves with its follow.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<RunFacts>> RunsSeen { get; init; } = new Dictionary<string, IReadOnlyList<RunFacts>>();
+
     public static readonly RepoWatchState Empty = new(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
 }

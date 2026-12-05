@@ -486,7 +486,10 @@ public partial class TasksWindow
         InboxMark.Working => "Claude is working",
         // A comment of his the session took but started no turn with (task 9174d637, CommentWaker.NotPickedUp) says so and
         // what Deskbar does about it, rather than a bare "Claude is idle" over an answered question.
-        InboxMark.Idle => row.NotPickedUp ?? (row.LiveCount > 0 ? "Claude is idle" : "No live session"),
+        // A session waiting for the runs on its merge, which Deskbar follows and will wake it for (task 6467ebcd,
+        // RepoWatch.RunWaitOf), is waiting, not idle: the words name the run. An unpicked comment of his comes first, as
+        // that is the thing to fix.
+        InboxMark.Idle => row.NotPickedUp ?? row.WaitsForRuns?.Words ?? (row.LiveCount > 0 ? "Claude is idle" : "No live session"),
         InboxMark.WaitsForMerge => "Waits for merge",
         InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.MachineBusy => "Waits for the machine to calm down",
@@ -605,14 +608,15 @@ public partial class TasksWindow
         var tile = new Border
         {
             Tag = InboxMarkTag, Width = 28, Height = 28, CornerRadius = new CornerRadius(9), Background = InboxLook.Raised,
-            Margin = new Thickness(4, 1, 10, 0), VerticalAlignment = VerticalAlignment.Top, ToolTip = InboxMarks.WordsOf(mark),
+            Margin = new Thickness(4, 1, 10, 0), VerticalAlignment = VerticalAlignment.Top, ToolTip = LineWords(row, mark),
             Child = Centred(InboxMarks.Icon(InboxMarks.IconOf(mark), 16, InboxMarks.InkOf(mark), InboxLook.Raised, turning: mark == InboxMark.Working)),
         };
         // The tile asks the session to recheck the state on a click (task c980f8c0, RecheckButton), as a line's does.
         // The icon leaves the tile first: an element has one parent, and the button is about to take it as its content.
         var tileIcon = tile.Child;
         tile.Child = null;
-        if (RecheckButton(row, tileIcon, InboxMarks.WordsOf(mark)) is not { } recheckTile) tile.Child = tileIcon;
+        // Its words are the line's (task 6467ebcd): a session waiting on its merge's runs is not called "Idle" here either.
+        if (RecheckButton(row, tileIcon, LineWords(row, mark)) is not { } recheckTile) tile.Child = tileIcon;
         else
         {
             recheckTile.Width = 28;
@@ -674,6 +678,20 @@ public partial class TasksWindow
             second.Children.Add(recheckState);
         }
         else second.Children.Add(state);
+        // The run the words name (task 6467ebcd), one click from its log, drawn as the pull request links beside it are.
+        // Only while the words are the run's: an unpicked comment's words take the header and the run is not what they say.
+        // A link gh gave that is not a URL draws no button rather than one that throws on the click.
+        if (mark == InboxMark.Idle && row.NotPickedUp is null && row.WaitsForRuns?.Run is { HasValue: true } seenRun
+            && Uri.TryCreate(seenRun.Value.Url, UriKind.Absolute, out var runUri))
+        {
+            var run = seenRun.Value;
+            var runLabel = $"{(run.Name.Length > 0 ? run.Name : "CI")} run";
+            var runLink = InboxButton(Text(runLabel, 12, InboxLook.Blue), runLabel,
+                () => Actions?.OpenLink?.Invoke(row.Id, runUri), new Thickness(4, 1, 4, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+            runLink.ToolTip = run.Url;
+            runLink.Margin = new Thickness(0, 0, 6, 4);
+            second.Children.Add(runLink);
+        }
         if (InboxChip(row) is FrameworkElement chip)
         {
             chip.Margin = new Thickness(0, 0, 10, 4);

@@ -2585,3 +2585,13 @@ NT7. On a day the manager is open, after NT1 wait for its next wake (at most 30 
 NT8. With the usage pace stopping automatic work (Claude card says held for the limit), add a note that duplicates another: the trace says "no triage ... the usage pace stops automatic work", and the note stays open.
 NT9. Add a note and type its description within the first 45 seconds: the triage waits until 45 seconds after the last edit, and judges the description too.
 NT10. Repeat NT1 while the other task waits on you with a merge question: the new note is linked as related and stays open; nothing is sent to the other task's session.
+
+## A session waiting on its merge's runs says so, not "idle"
+
+(Deskbar task 6467ebcd.) A Claude task in a repository with workflows on main, a pull request of its own that Deskbar watches (the `gh pr create` hook said so), and gh signed in.
+
+RW1. Merge the pull request. Within a minute or two the task's page says "Waits for CI on the merge of <repo> #<n>" where it said "Claude is idle", and the Inbox line's tooltip says the same.
+RW2. Once the runs start, the words name the unfinished ones ("Waits for Build on the merge of <repo> #<n>"), and a blue "Build run" link beside them opens the run in the browser.
+RW3. When every run finishes, Deskbar wakes the session: the page shows "Claude is working", then "Claude is idle" with no run named and no run link.
+RW4. Two pull requests of one task merged together: the words name both. A run that fails ends the wait at once, as the session is told.
+RW5. Restart Deskbar while a merge's runs are followed: the page goes back to "Claude is idle" (the follow lives in memory), and nothing else changes.

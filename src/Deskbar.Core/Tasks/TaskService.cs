@@ -1161,7 +1161,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Takes one repository's poll: stores the new memory, then announces each nudge (after the state is stored).</summary>
     public void Watched(RepoWatchStep step)
     {
-        watch = step.State;
+        StoreWatch(step.State);
         // The deploy pull requests whose merge or close this step tells (task 1565789d) are kept on their tasks first, and
         // saved, so neither the next poll nor a restart tells the session the same thing again.
         CommitIfChanged(step.DeployEnded
@@ -1173,11 +1173,33 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Takes one look at a followed merge: stores the memory, keeps any red run (50 at most, a day old at most) and announces the nudges.</summary>
     public void Followed(FollowStep step)
     {
-        watch = step.State;
+        StoreWatch(step.State);
         var since = now() - TimeSpan.FromDays(1);
         redRuns = [.. redRuns.Concat(step.Red).Where(r => r.At > since).TakeLast(50)];
         step.Nudges.ToList().ForEach(watchNudges.OnNext);
     }
+
+    // A TASK'S PAGE NAMES THE RUN ITS SESSION WAITS FOR (task 6467ebcd, RepoWatch.RunWaitOf) in place of "Claude is idle".
+    // The words come from the watch's memory, which is not the board, so a change to them pulses Changed here and an open
+    // page redraws its header. Only a change in what some task's page would say: the watch answers every minute and
+    // rebuilds its memory each time, so comparing the memory itself would redraw every page once a minute for nothing.
+    void StoreWatch(RepoWatchState next)
+    {
+        var before = watch;
+        watch = next;
+        var changedWait = before.Following.Concat(next.Following)
+            .Select(m => m.TaskId)
+            .Distinct()
+            .Any(id => RunWaitOf(before, id) != RunWaitOf(next, id));
+        if (changedWait) changed.OnNext(Unit.Default);
+    }
+
+    // What a task's page says it waits for, as one comparable string (the words and the run's link), or null for none.
+    static string? RunWaitOf(RepoWatchState state, Guid id) =>
+        RepoWatch.RunWaitOf(state, id).Map(w => $"{w.Words}|{w.Run.Map(r => r.Url).GetValueOrDefault()}").GetValueOrDefault();
+
+    /// <summary>What the task's session waits for while Deskbar follows its merge's runs (task 6467ebcd, RepoWatch.RunWaitOf).</summary>
+    public Maybe<RunWait> RunWait(Guid id) => RepoWatch.RunWaitOf(watch, id);
 
     /// <summary>Whether Deskbar watches this task's pull request now (RepoWatch.Watched): the prompt line says so to the session.</summary>
     public bool IsWatched(TaskItem task) => RepoWatch.Watched(watch, task, now());
