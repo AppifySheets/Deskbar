@@ -407,6 +407,22 @@ public class TaskBoardTests
         Assert.Equal(clock, task.UpdatedAt);
     }
 
+    // Task f60e7e6f: Deskbar's own rewording of a carry-on's reason leaves UpdatedAt and Raised where they were, so the
+    // held wakes' order (SessionKeeper.QueueOrder ends with UpdatedAt) does not move; the same words again change nothing.
+    [Fact]
+    public void Rewording_a_status_line_keeps_updated_at()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws).SetStatusLine(id1, ReserveStop.CarryOnLine, clock).Value;
+        var before = Get(board, id1);
+        Later(10);
+
+        var reworded = board.RewordStatusLine(id1, ReserveStop.CarryOnLine + CarryOnWait.Joint + "machine busy").Value;
+
+        Assert.Equal(ReserveStop.CarryOnLine + ", waits: machine busy", Get(reworded, id1).StatusLine);
+        Assert.Equal((before.UpdatedAt, before.Raised), (Get(reworded, id1).UpdatedAt, Get(reworded, id1).Raised));
+        Assert.Same(reworded, reworded.RewordStatusLine(id1, ReserveStop.CarryOnLine + ", waits: machine busy").Value);
+    }
+
     [Fact]
     public void Setting_a_status_by_hand_takes_any_open_status_and_leaves_closing_to_close()
     {
