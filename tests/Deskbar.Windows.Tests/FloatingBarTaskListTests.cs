@@ -116,7 +116,8 @@ public partial class FloatingBarTaskListTests
         Func<Maybe<Deskbar.Core.Tasks.UsageLine>>? usageLine = null, Func<Maybe<ClaudeSlots>>? sessionSlots = null,
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
-        Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null)
+        Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
+        Func<Guid, ContextMenu?>? startClaudeAndOpen = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -164,6 +165,7 @@ public partial class FloatingBarTaskListTests
             GoalChanges = goalChanges,
             StartClaude = startClaude,
             StartClaudeInBackground = startClaudeInBackground,
+            StartClaudeInBackgroundAndOpen = startClaudeAndOpen,
             OpensClaudeSession = opensClaudeSession,
             OpenParentTask = openParent,
             // The camera never captures a real window in a test (task 494d34ee); without a probe it refuses.
@@ -3816,6 +3818,93 @@ public partial class FloatingBarTaskListTests
         Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartClaudeButton!.Visibility);
     });
 
+    // Task 567c28f9 (Petre: "two more buttons for adding a note and adding a task AND opening its window"). The note
+    // button adds the typed note for Petre and starts nothing, as Ctrl+Enter does, even on a bar that can start Claude;
+    // the keyboard goes back to the editor at once, as after a plain add. It is shown on a bar with no Claude too.
+    [Fact]
+    public void The_add_rows_note_button_adds_without_starting_Claude() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        var handedBack = new List<nint>();
+        using var t = Build(handedBack: handedBack,
+            startClaude: id =>
+            {
+                started.Add(id);
+                return null;
+            },
+            startClaudeInBackground: id =>
+            {
+                started.Add(id);
+                return null;
+            });
+        var note = t.Bar.TaskAddNoteButton!;
+        Assert.Equal(Visibility.Visible, note.Visibility);
+        Assert.Equal(FloatingBar.AddAsNoteText, AutomationProperties.GetName(note));
+        // Between the camera and the play glyph, before the open-in-window button.
+        var row = Assert.IsType<WrapPanel>(note.Parent);
+        Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddStartOpenButton!) - 1, row.Children.IndexOf(note));
+        Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddStartClaudeButton!) - 1, row.Children.IndexOf(t.Bar.TaskAddStartOpenButton!));
+
+        // An idle, empty box: nothing added.
+        Click(note);
+        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Empty(t.Tasks.Board.Tasks);
+
+        ClickBox(t);
+        t.Box.Text = "Call the bank";
+        Click(note);
+        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        var task = Assert.Single(t.Tasks.Board.Tasks);
+        Assert.Equal("Call the bank", task.Title);
+        Assert.Equal("", t.Box.Text);
+        Assert.Empty(started);
+        Assert.Equal([Editor], handedBack);
+
+        using var plain = Build();
+        Assert.Equal(Visibility.Visible, plain.Bar.TaskAddNoteButton!.Visibility);
+    });
+
+    // Task 567c28f9: the open-in-window button adds the note and starts Claude through the start that opens the task's
+    // window (StartClaudeInBackgroundAndOpen), never the plain background start. That window takes the keyboard, so the
+    // bar hands nothing back to the editor. Hidden while the App wired no such start, or no Claude at all.
+    [Fact]
+    public void The_add_rows_open_button_starts_Claude_and_leaves_the_keyboard_to_the_window() => StaThread.Run(() =>
+    {
+        var background = new List<Guid>();
+        var opened = new List<Guid>();
+        var handedBack = new List<nint>();
+        using var t = Build(handedBack: handedBack,
+            startClaude: _ => null,
+            startClaudeInBackground: id =>
+            {
+                background.Add(id);
+                return null;
+            },
+            startClaudeAndOpen: id =>
+            {
+                opened.Add(id);
+                return null;
+            });
+        var open = t.Bar.TaskAddStartOpenButton!;
+        Assert.Equal(Visibility.Visible, open.Visibility);
+        Assert.Equal(FloatingBar.AddStartAndOpenText, AutomationProperties.GetName(open));
+
+        ClickBox(t);
+        t.Box.Text = "Fix the build";
+        Click(open);
+        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        var task = Assert.Single(t.Tasks.Board.Tasks);
+        Assert.Equal("Fix the build", task.Title);
+        Assert.Equal([task.Id], opened);
+        Assert.Empty(background);
+        Assert.Empty(handedBack);
+
+        using var noOpen = Build(startClaude: _ => null, startClaudeInBackground: _ => null);
+        Assert.Equal(Visibility.Collapsed, noOpen.Bar.TaskAddStartOpenButton!.Visibility);
+        using var plain = Build(startClaudeAndOpen: _ => null);
+        Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartOpenButton!.Visibility);
+    });
+
     // A picture of a window, made of four black pixels, for the camera's tests (task 494d34ee).
     internal static WindowShot.Shot FakeShot(string caption) =>
         new(TaskImageFiles.FromBitmap(System.Windows.Media.Imaging.BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgr32, null, new byte[16], 8)).Value, caption);
@@ -3849,9 +3938,10 @@ public partial class FloatingBarTaskListTests
             var camera = t.Bar.TaskAddFromWindowButton!;
             Assert.Equal(Visibility.Visible, camera.Visibility);
             Assert.Equal(FloatingBar.AddFromWindowText, AutomationProperties.GetName(camera));
-            // Beside the toggles: right after Urgent, before the play glyph.
+            // Beside the toggles: right after Urgent, before the note button (task 567c28f9) and the play glyph.
             var row = Assert.IsType<WrapPanel>(camera.Parent);
-            Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddStartClaudeButton!) - 1, row.Children.IndexOf(camera));
+            Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddNoteButton!) - 1, row.Children.IndexOf(camera));
+            Assert.True(row.Children.IndexOf(camera) < row.Children.IndexOf(t.Bar.TaskAddStartClaudeButton!));
 
             // On the idle, empty box: the editor's picture, a "Picture" task in the workspace in front, started.
             Click(camera);

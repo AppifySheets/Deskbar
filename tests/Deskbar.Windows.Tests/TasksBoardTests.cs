@@ -100,6 +100,7 @@ public partial class TasksBoardTests
         Func<string, Maybe<string>>? askRepeat = null, Func<string, bool>? folderExists = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null, Action<Guid>? startClaudeInBackground = null,
+        Action<Guid>? startClaudeAndOpen = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null,
         Func<string, Maybe<TaskItem>, Result>? sendToManager = null, Func<Result>? openManagerTerminal = null,
         Func<ChatSource>? managerChat = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
@@ -143,7 +144,7 @@ public partial class TasksBoardTests
         }, undoTimer: timers.Start, now: () => Start.AddHours(1), selection: selection,
             sessionsOf: sessionsOf, startClaude: startClaude, openSession: openSession, sessionsChanged: sessionsChanged,
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
-            taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, shootWindow: shootWindow,
+            taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, startClaudeAndOpen: startClaudeAndOpen, shootWindow: shootWindow,
             enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom)
         {
@@ -5412,6 +5413,41 @@ public partial class TasksBoardTests
         Assert.False(HasButtonNamed(plain.Window, TasksWindow.AddAndStartClaudeText));
         Assert.True(plain.Window.TypeNote("Errand", Key.Enter));
         Assert.Single(plain.Tasks.Board.Tasks);
+    });
+
+    // Task 567c28f9 (Petre: "two more buttons for adding a note and adding a task AND opening its window"). The note
+    // button adds and starts nothing, as Ctrl+Enter does; the open-in-window button adds and hands the task to the start
+    // that opens its window (`startClaudeAndOpen`), never to the plain one. Without that seam the open button is not
+    // drawn; the note button always is.
+    [Fact]
+    public void The_add_box_note_and_open_buttons_add_and_start_as_named() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        var opened = new List<Guid>();
+        using var t = Build(startClaude: started.Add, startClaudeInBackground: started.Add, startClaudeAndOpen: opened.Add);
+        t.Controller.Show();
+
+        Click(ButtonNamed(t.Window, "Add"));
+        t.Window.AddBox.Text = "Call the bank";
+        Click(ButtonNamed(t.Window, TasksWindow.AddAsNoteText));
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Equal("Call the bank", Assert.Single(t.Tasks.Board.Tasks).Title);
+        Assert.False(t.Window.AddBoxShown);
+        Assert.Empty(started);
+        Assert.Empty(opened);
+
+        Click(ButtonNamed(t.Window, "Add"));
+        t.Window.AddBox.Text = "Fix the build";
+        Click(ButtonNamed(t.Window, TasksWindow.AddStartAndOpenText));
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Equal([t.Tasks.Board.Tasks.Single(x => x.Title == "Fix the build").Id], opened);
+        Assert.Empty(started);
+
+        using var plain = Build(startClaude: _ => { });
+        plain.Controller.Show();
+        Click(ButtonNamed(plain.Window, "Add"));
+        Assert.False(HasButtonNamed(plain.Window, TasksWindow.AddStartAndOpenText));
+        Assert.True(HasButtonNamed(plain.Window, TasksWindow.AddAsNoteText));
     });
 
     // Task 64c9eb8f: Enter starts Claude only where the App's rule says so (sessions on, Claude Code installed, a folder

@@ -876,11 +876,15 @@ public partial class FloatingBar
         // A TASK FROM THE WINDOW ON SCREEN (task 494d34ee): the camera right after the two toggles, before the play glyph,
         // since Petre asked for it "near the urgent/important buttons" (FloatingBar.TaskFromWindow.cs).
         taskAddFromWindow = AddFromWindowButton();
+        // THE NOTE AND THE OPEN-IN-WINDOW BUTTONS (task 567c28f9), after the camera and before the play glyph:
+        // AddAsNoteButton and AddStartAndOpenButton say what they do.
+        taskAddNote = AddAsNoteButton();
+        taskAddStartOpen = AddStartAndOpenButton();
         taskAddChips = new WrapPanel
         {
             Tag = "task-add-chips",
             Margin = new Thickness(0, 3, 0, 0),
-            Children = { taskAddChip.Button, ParentChipButton(), taskAddImportant.Button, taskAddUrgent.Button, taskAddFromWindow, taskAddStartClaude },
+            Children = { taskAddChip.Button, ParentChipButton(), taskAddImportant.Button, taskAddUrgent.Button, taskAddFromWindow, taskAddNote, taskAddStartOpen, taskAddStartClaude },
         };
         PaintAddFlags();
         // RULING 50 (Petre: "move all tasks to the top to save vertical space, next to workspace selection"). "All tasks" /
@@ -2407,7 +2411,9 @@ public partial class FloatingBar
     // Claude button, task 3c40dec9, or Enter since task 64c9eb8f) the note is then handed to Claude (StartAddedTask). A `shot` (the
     // camera button, task 494d34ee) is one more picture after the pasted ones, with the line naming its window under the
     // typed words; it counts as a picture for the title, so a shot with nothing typed is a "Picture" task.
-    void CommitTaskNote(bool startClaude = false, WindowShot.Shot? shot = null)
+    // `openWindow` (the open-in-window button, task 567c28f9) starts Claude through StartClaudeInBackgroundAndOpen instead,
+    // which opens the task's own window once the session has started.
+    void CommitTaskNote(bool startClaude = false, WindowShot.Shot? shot = null, bool openWindow = false)
     {
         if (taskService is null || taskAddBox is null) return;
         var (title, body) = TaskNote.Split(taskAddBox.Text, taskAddImages.Count + (shot is null ? 0 : 1));
@@ -2426,7 +2432,7 @@ public partial class FloatingBar
                 // from my current thread"): the selection is shared with the tasks panel, and moving it would scroll the
                 // panel off the thread he has open. The bar's "running · pending" chip says where it went instead (task
                 // bb7c200c; from task 2d3ccb8d until then the task's own window opened).
-                if (starts) StartAddedTask(task.Id);
+                if (starts) StartAddedTask(task.Id, openWindow);
                 else ShowAddedTask(task.Id);
             })
             .TapError(err => ClickTrace.Write($"task list: note not added: {err}"));
@@ -2447,29 +2453,72 @@ public partial class FloatingBar
 
     Button AddAndStartClaudeButton()
     {
+        var button = AddRowButton(AddAndStartClaudeText, "", () => CommitTaskNote(startClaude: true),
+            "Add and start Claude (Enter): adds the task and starts a Claude session on it");
+        button.Visibility = Visibility.Collapsed;
+        return button;
+    }
+
+    // One of the add row's add buttons (the play glyph, and since task 567c28f9 the note and the open-in-window buttons):
+    // a glyph in the second ink, whose press runs `commit`. Pressed on an idle box (a draft left in it), it takes the
+    // keyboard first, as a chip or a flag toggle does, so the add hands it back to the window noted now (BeginTyping)
+    // and not to one noted long ago. On an idle, empty box (a stray press, or the second press of a double-click after
+    // the first added the note) there is nothing to add, so the press does nothing rather than take the keyboard for an
+    // empty box.
+    Button AddRowButton(string name, string glyphText, Action commit, string tooltip)
+    {
         var glyph = new TextBlock
         {
-            Text = "",
+            Text = glyphText,
             FontFamily = IconFont,
             FontSize = Text(8.5),
             Foreground = TaskDimInk,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 1, 2, 1),
         };
-        // Pressed on an idle box (a draft left in it), it takes the keyboard first, as a chip or a flag toggle does, so
-        // the add hands it back to the window noted now (BeginTyping) and not to one noted long ago.
-        // On an idle, empty box (a stray press, or the second press of a double-click after the first added the note)
-        // there is nothing to add, so the press does nothing rather than take the keyboard for an empty box.
-        var button = TaskButton(AddAndStartClaudeText, glyph, () =>
+        return TaskButton(name, glyph, () =>
             {
                 if (!taskTyping && taskAddBox?.Text.Length is null or 0 && taskAddImages.Count == 0) return;
                 if (!taskTyping) BeginTyping();
-                CommitTaskNote(startClaude: true);
+                commit();
             },
-            "Add and start Claude (Enter): adds the task and starts a Claude session on it");
+            tooltip);
+    }
+
+    // TWO MORE WAYS TO ADD (Deskbar task 567c28f9; Petre: "two more buttons for adding a note and adding a task AND
+    // opening its window"). Enter adds and starts Claude in the background and nothing opens (task bb7c200c), so the row
+    // had a button for that and none for the other two things a new task can be:
+    //   Add as a note   the note glyph (Segoe's "QuickNote", U+E70B): added and left for Petre, no Claude, exactly what
+    //                   Ctrl+Enter does. Shown always, since a note needs no Claude.
+    //   Add and open    the open-in-window glyph (Segoe's "OpenInNewWindow", U+E8A7): added, Claude started as the play
+    //                   button starts it, and once the session has started the task's own window opens in front
+    //                   (StartClaudeInBackgroundAndOpen, the App's ClaudeTaskActions.OfferInBackgroundAndOpen), for a
+    //                   task Petre wants to watch from its first message. What every add-box start did from task
+    //                   2d3ccb8d until task bb7c200c, now only when asked. Shown with the play button.
+    // Neither goes through Enter's workspace menu, as the play button does not: the chip beside them says where it goes.
+    Button? taskAddNote;
+    Button? taskAddStartOpen;
+
+    internal const string AddAsNoteText = "Add as a note";
+    internal const string AddStartAndOpenText = "Add, start Claude and open its window";
+    const string AddAsNoteGlyph = "";
+    const string AddStartAndOpenGlyph = "";
+
+    Button AddAsNoteButton() =>
+        AddRowButton(AddAsNoteText, AddAsNoteGlyph, () => CommitTaskNote(),
+            "Add as a note (Ctrl+Enter): adds the task for you, without starting Claude");
+
+    Button AddStartAndOpenButton()
+    {
+        var button = AddRowButton(AddStartAndOpenText, AddStartAndOpenGlyph, () => CommitTaskNote(startClaude: true, openWindow: true),
+            "Add, start Claude and open its window: adds the task, starts a Claude session on it and opens the task in a window of its own");
         button.Visibility = Visibility.Collapsed;
         return button;
     }
+
+    // For the tests: the add row's note and open-in-window buttons.
+    internal Button? TaskAddNoteButton => taskAddNote;
+    internal Button? TaskAddStartOpenButton => taskAddStartOpen;
 
     // "Start Claude on this" on the note just added, run once the add's own work has settled (the paint, the selection),
     // as the line menu's item runs once its menu has closed. The keyboard is still the bar's (CommitTaskNote kept it):
@@ -2482,9 +2531,16 @@ public partial class FloatingBar
     // ClaudeTaskActions.OfferInBackground): no Claude terminal opens, so with one folder the keyboard goes straight back to
     // where Petre was. Since task bb7c200c no window opens either (from task 2d3ccb8d the task's own window did): the
     // "running · pending" chip counts the task, and is repainted once the start has gone (RepaintAfterStart).
-    void StartAddedTask(Guid id)
+    //
+    // `openWindow` (the open-in-window button, task 567c28f9): the start that opens the task's own window once it has gone
+    // (StartClaudeInBackgroundAndOpen). That window takes the front and the keyboard, so nothing is handed back to where
+    // Petre was typing: a hand-back made after it opened would pull the keyboard out of the window he asked for. Without
+    // that start wired (the tests) it is the plain start.
+    void StartAddedTask(Guid id, bool openWindow = false)
     {
-        if (AddedTaskStarter is not { } start) return;
+        var opens = openWindow && StartClaudeInBackgroundAndOpen is not null;
+        if ((opens ? StartClaudeInBackgroundAndOpen : AddedTaskStarter) is not { } start) return;
+        if (opens) taskReturnTo = 0;
         Dispatcher.BeginInvoke(() =>
         {
             if (start(id) is { } pick)
@@ -2495,13 +2551,13 @@ public partial class FloatingBar
                 // there. Once the list has closed and whatever its item opened has had its turn (Background priority),
                 // the keyboard goes back, but only while the bar itself still has it: "Choose a folder…" or a refusal's
                 // message box in front keeps it.
-                if (StartClaudeInBackground is not null)
+                if (StartClaudeInBackground is not null && !opens)
                     pick.Closed += (_, _) => Dispatcher.BeginInvoke(() => HandBackAfterPick(PickBoxWaits), DispatcherPriority.Background);
                 pick.Closed += (_, _) => RepaintAfterStart();
             }
             else
             {
-                GiveTaskKeyboardBack();
+                if (!opens) GiveTaskKeyboardBack();
                 RepaintAfterStart();
             }
         }, DispatcherPriority.Input);
@@ -2689,6 +2745,9 @@ public partial class FloatingBar
         // The camera too: it adds and starts Claude in one press, so it needs what the play button needs (task 494d34ee).
         if (taskAddFromWindow is not null)
             taskAddFromWindow.Visibility = StartClaude is null ? Visibility.Collapsed : Visibility.Visible;
+        // The open-in-window button (task 567c28f9) needs its own start as well as the play button's.
+        if (taskAddStartOpen is not null)
+            taskAddStartOpen.Visibility = StartClaude is null || StartClaudeInBackgroundAndOpen is null ? Visibility.Collapsed : Visibility.Visible;
         PaintParentChip();
         PaintPlaceholder();
         PaintInboxAdd(); // the Inbox look's add row (FloatingBar.InboxAdd.cs)

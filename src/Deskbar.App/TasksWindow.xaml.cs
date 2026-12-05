@@ -4082,6 +4082,10 @@ public partial class TasksWindow : Window
         // Then Start Claude (task 3c40dec9), while the controller can start one: AddAndStartClaudeButton.
         // The camera (task 494d34ee) before it, beside the toggles as Petre asked: AddFromWindowButton.
         if (AddFromWindowButton() is { } fromWindow) AddEnd.Children.Add(fromWindow);
+        // The note and the open-in-window buttons (task 567c28f9) just before the play button: AddAsNoteButton and
+        // AddStartAndOpenButton.
+        if (AddAsNoteButton() is { } note) AddEnd.Children.Add(note);
+        if (AddStartAndOpenButton() is { } startOpen) AddEnd.Children.Add(startOpen);
         if (AddAndStartClaudeButton() is { } start) AddEnd.Children.Add(start);
         var target = addChosen ?? latest?.AddTarget;
         if (target is null) return;
@@ -4177,7 +4181,9 @@ public partial class TasksWindow : Window
     // With `startClaude` (the Start Claude button, or Enter since task 64c9eb8f) the note is then handed to Claude through the
     // controller's AddNoteAndStartClaude; with none wired, it is only added. A `shot` (the camera, task
     // 494d34ee) is one more picture after the pending ones, with the line naming its window under the typed lines.
-    bool AddFromBox(bool startClaude, WindowShot.Shot? shot = null)
+    // `openWindow` (the open-in-window button, task 567c28f9) starts Claude through AddNoteStartClaudeAndOpen instead, which
+    // opens the task's own window once the start has gone.
+    bool AddFromBox(bool startClaude, WindowShot.Shot? shot = null, bool openWindow = false)
     {
         var target = addChosen ?? latest?.AddTarget;
         // The first line is the title and the lines after it the description (TaskNote.Split, task 98420dbc). Pasted
@@ -4185,7 +4191,9 @@ public partial class TasksWindow : Window
         // the task is called "Picture".
         var (title, body) = TaskNote.Split(AddBox.Text, AddBoxImages.Count + (shot is null ? 0 : 1));
         var describe = AddDescription(body, shot);
-        var add = startClaude && Actions?.AddNoteAndStartClaude is { } andStart ? andStart : Actions?.AddNote;
+        var add = openWindow && Actions?.AddNoteStartClaudeAndOpen is { } andOpen ? andOpen
+            : startClaude && Actions?.AddNoteAndStartClaude is { } andStart ? andStart
+            : Actions?.AddNote;
         var added = add is not null && target is not null && add(title, target.Workspace, AddQuadrant, describe);
         if (!added) return false;
         HideAdd();
@@ -4210,6 +4218,45 @@ public partial class TasksWindow : Window
             }, new Thickness(5, 2, 5, 2));
         button.Background = Brushes.Transparent;
         button.ToolTip = "Add and start Claude (Enter): adds the task and starts a Claude session on it";
+        button.Margin = new Thickness(4, 0, 0, 0);
+        return button;
+    }
+
+    // TWO MORE WAYS TO ADD (Deskbar task 567c28f9; Petre: "two more buttons for adding a note and adding a task AND opening
+    // its window"). Enter adds and starts Claude, so the row had a button for that and none for the other two:
+    //   Add as a note     added and left for Petre, no Claude: what Ctrl+Enter does. Segoe's "QuickNote" (U+E70B).
+    //   Add and open      added, Claude started as the play button starts it, and then the task's own window opened in
+    //                     front (TasksBoard.AddNoteStartClaudeAndOpen), for a task Petre wants to watch from its first
+    //                     message. Segoe's "OpenInNewWindow" (U+E8A7). None while the controller cannot start Claude.
+    // Both are Flat (unfocusable), as the play button, so a refused add leaves the keyboard in the box. The bar's add row
+    // has the same two (FloatingBar.TaskList.cs, AddAsNoteButton).
+    internal const string AddAsNoteText = "Add as a note";
+    internal const string AddStartAndOpenText = "Add, start Claude and open its window";
+
+    Button? AddAsNoteButton()
+    {
+        if (Actions?.AddNote is null) return null;
+        var button = Flat(new TextBlock { Text = "\uE70B", FontFamily = IconFont, FontSize = 12, Foreground = DimInk },
+            AddAsNoteText, () =>
+            {
+                if (!AddFromBox(startClaude: false) && AddBoxShown) AddBox.Focus();
+            }, new Thickness(5, 2, 5, 2));
+        button.Background = Brushes.Transparent;
+        button.ToolTip = "Add as a note (Ctrl+Enter): adds the task for you, without starting Claude";
+        button.Margin = new Thickness(4, 0, 0, 0);
+        return button;
+    }
+
+    Button? AddStartAndOpenButton()
+    {
+        if (Actions?.AddNoteStartClaudeAndOpen is null) return null;
+        var button = Flat(new TextBlock { Text = "\uE8A7", FontFamily = IconFont, FontSize = 12, Foreground = DimInk },
+            AddStartAndOpenText, () =>
+            {
+                if (!AddFromBox(startClaude: true, openWindow: true) && AddBoxShown) AddBox.Focus();
+            }, new Thickness(5, 2, 5, 2));
+        button.Background = Brushes.Transparent;
+        button.ToolTip = "Add, start Claude and open its window: adds the task, starts a Claude session on it and opens the task in a window of its own";
         button.Margin = new Thickness(4, 0, 0, 0);
         return button;
     }

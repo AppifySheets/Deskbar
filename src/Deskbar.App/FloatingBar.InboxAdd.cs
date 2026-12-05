@@ -23,6 +23,8 @@ namespace Deskbar.App;
 //   Important ("!")         and Urgent (the clock): the flags of the note about to be added. Their two shapes stay.
 //                           Off: the glyph in the second ink on nothing; on: a light filled pill with the glyph dark on
 //                           it, so on and off differ by fill, not by colour alone. Their tooltips say the state;
+//   Add as a note           and "Add, start Claude and open its window" (task 567c28f9): their glyphs drawn as the
+//                           camera's, an "off" toggle's shape, among the chips before the play glyph;
 //   Add and start Claude    the play glyph, at the row's right end, in a quiet round button. Shown when the App wired
 //                           StartClaude, as today.
 // The row stays always shown, as it is today (Ruling 12: a row that came and went with the keyboard made the list jump).
@@ -43,6 +45,10 @@ public partial class FloatingBar
     object? oldStartContent;
     object? oldFromWindowContent;
     TextBlock? inboxFromWindowGlyph;
+    object? oldNoteContent;
+    object? oldStartOpenContent;
+    TextBlock? inboxNoteGlyph;
+    TextBlock? inboxStartOpenGlyph;
     Border? inboxChipFace;
     System.Windows.Shapes.Ellipse? inboxChipDot;
     TextBlock? inboxChipName;
@@ -107,6 +113,17 @@ public partial class FloatingBar
                     oldFromWindowContent = taskAddFromWindow.Content;
                     taskAddFromWindow.Content = InboxFromWindowFace();
                 }
+                // The note and open-in-window buttons (task 567c28f9) stay among the chips too, drawn as the camera is.
+                if (taskAddNote is not null)
+                {
+                    oldNoteContent = taskAddNote.Content;
+                    taskAddNote.Content = InboxQuietFace(AddAsNoteGlyph, out inboxNoteGlyph);
+                }
+                if (taskAddStartOpen is not null)
+                {
+                    oldStartOpenContent = taskAddStartOpen.Content;
+                    taskAddStartOpen.Content = InboxQuietFace(AddStartAndOpenGlyph, out inboxStartOpenGlyph);
+                }
                 // The play button at the row's right end: out of the wrapping chips, into the row's own right-hand
                 // column (the one the panel button used, which the Inbox look leaves empty).
                 if (taskAddChips?.Parent is Grid addRow && taskAddStartClaude.Parent is Panel chips)
@@ -127,6 +144,8 @@ public partial class FloatingBar
                 taskAddUrgent.Button.Content = oldUrgentContent;
                 taskAddStartClaude.Content = oldStartContent;
                 if (taskAddFromWindow is not null) taskAddFromWindow.Content = oldFromWindowContent;
+                if (taskAddNote is not null) taskAddNote.Content = oldNoteContent;
+                if (taskAddStartOpen is not null) taskAddStartOpen.Content = oldStartOpenContent;
                 // Back to its place, last of the chips, as BuildTaskList put it.
                 if (taskAddStartClaude.Parent is Grid addRow && taskAddChips is not null)
                 {
@@ -159,18 +178,25 @@ public partial class FloatingBar
         }
         if (inboxStartGlyph is not null) inboxStartGlyph.FontSize = Text(8.5);
         if (inboxFromWindowGlyph is not null) inboxFromWindowGlyph.FontSize = Text(8.5);
+        if (inboxNoteGlyph is not null) inboxNoteGlyph.FontSize = Text(8.5);
+        if (inboxStartOpenGlyph is not null) inboxStartOpenGlyph.FontSize = Text(8.5);
     }
 
     // The camera's face (task 494d34ee, FloatingBar.TaskFromWindow.cs): its glyph on nothing in the second ink, the shape
     // of an "off" toggle beside it, since it sits with the toggles and is a quiet one-press action like them.
-    Border InboxFromWindowFace()
+    Border InboxFromWindowFace() => InboxQuietFace(AddFromWindowGlyph, out inboxFromWindowGlyph);
+
+    // A quiet one-press button's face in this look (the camera, and the note and open-in-window buttons of task
+    // 567c28f9): the glyph on nothing in the second ink, in the shape of an "off" toggle. `glyph` is the TextBlock, so
+    // the paint can follow the text size.
+    Border InboxQuietFace(string text, out TextBlock glyph)
     {
-        inboxFromWindowGlyph = new TextBlock
+        glyph = new TextBlock
         {
-            Text = AddFromWindowGlyph, FontFamily = IconFont, Foreground = InboxLook.Ink2, FontSize = Text(8.5),
+            Text = text, FontFamily = IconFont, Foreground = InboxLook.Ink2, FontSize = Text(8.5),
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
         };
-        return new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(6, 2, 6, 2), Child = inboxFromWindowGlyph, Margin = new Thickness(2, 0, 0, 0) };
+        return new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(6, 2, 6, 2), Child = glyph, Margin = new Thickness(2, 0, 0, 0) };
     }
 
     // Once: the box's edge follows the keyboard, and each toggle's face follows the "on" or "off" PaintAddFlags sets.

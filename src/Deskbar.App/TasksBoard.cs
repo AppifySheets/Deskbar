@@ -367,6 +367,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskMentions = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
+        Action<Guid>? startClaudeAndOpen = null,
         Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
@@ -471,6 +472,11 @@ public sealed partial class TasksBoard : IDisposable
             // when the App gives that; the tests give only `startClaude`.
             AddNoteAndStartClaude = (startClaudeInBackground ?? startClaude) is { } start
                 ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(start, title, workspace, quadrant, describe)
+                : null,
+            // The add box's open-in-window button (task 567c28f9): the same add and start, and the task's own window once
+            // the start has gone (`startClaudeAndOpen`, the App's ClaudeTaskActions.OfferInBackgroundAndOpen). None, no button.
+            AddNoteStartClaudeAndOpen = startClaudeAndOpen is { } startOpen
+                ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(startOpen, title, workspace, quadrant, describe)
                 : null,
             // A plain Enter in the add box starts Claude where this says so (task 64c9eb8f); none, Enter only adds.
             EnterStartsClaude = enterStartsClaude,
@@ -3165,6 +3171,12 @@ internal sealed partial record TasksWindowActions(
     /// only adds, as Ctrl+Enter does.
     /// </summary>
     public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool>? AddNoteAndStartClaude { get; init; }
+
+    /// <summary>
+    /// The add box's open-in-window button (Deskbar task 567c28f9): <see cref="AddNoteAndStartClaude"/>, and once the
+    /// session has started, the task's own window opened in front. None, the button is not shown.
+    /// </summary>
+    public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool>? AddNoteStartClaudeAndOpen { get; init; }
 
     /// <summary>
     /// Whether a plain Enter in the add box starts Claude on a note for this workspace (task 64c9eb8f; Petre: "switch
