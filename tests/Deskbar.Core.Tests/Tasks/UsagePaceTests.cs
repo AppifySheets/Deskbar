@@ -258,16 +258,46 @@ public class UsagePaceTests
         Assert.Equal((5, PaceMode.Off), Shape(UsagePace.Target(Input(Read(80, weekPercent: 35), Reckoned(null, 20), settings: off))));
     }
 
-    // Once the window resets, pacing off gives the setting back at once, so what waited goes.
+    // Out of the reserve, pacing off climbs back to the setting one a minute, as out of a busy spell and as pacing on's rise
+    // guard does (review of the branch): straight to the setting, every held wake and queued resume went in one poll, right
+    // at the line, where the reserve stop could cut them again.
     [Fact]
-    public void Pacing_off_gives_the_setting_back_when_the_reserve_ends()
+    public void Pacing_off_climbs_out_of_the_reserve_one_a_minute()
     {
         var off = Five with { On = false };
         var inside = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(90), settings: off));
-        var after = UsagePace.Next(inside, Input(Read(90), Reckoned(2, 5, Reset.AddMinutes(1)), settings: off, now: Reset.AddMinutes(1)));
+        PaceInput After(double minutes) =>
+            Input(Read(90), Reckoned(2, 5, Reset.AddMinutes(minutes)), settings: off, now: Reset.AddMinutes(minutes));
+        var first = UsagePace.Next(inside, After(1));
+        var sameMinute = UsagePace.Next(first, After(1.5));
+        var second = UsagePace.Next(sameMinute, After(2));
+        var climbed = Enumerable.Range(3, 3).Aggregate(second, (d, m) => UsagePace.Next(d, After(m)));
 
         Assert.Equal((0, PaceMode.Reserve), Shape(inside));
-        Assert.Equal((5, PaceMode.Off), Shape(after));
+        Assert.Equal((1, PaceMode.Off), Shape(first));
+        Assert.EndsWith("rising to it by one a minute after the usage reserve", first.Why);
+        Assert.Equal(1, sameMinute.Pace);
+        Assert.Equal(2, second.Pace);
+        Assert.EndsWith("after the usage reserve", second.Why);
+        Assert.Equal((5, PaceMode.Off), Shape(climbed));
+        Assert.Equal("pacing is off, so the cap is the setting", climbed.Why);
+    }
+
+    // Outside the reserve the Off decision carries the window's room to the line (Left), so the carry-on margin
+    // (ReserveStop.MayCarryOn) holds with pacing off too: just under the line no carry-on goes, with the margin it does.
+    [Fact]
+    public void Pacing_off_keeps_the_carry_on_margin()
+    {
+        var off = Five with { On = false };
+        var justUnder = UsagePace.Target(Input(Read(83), settings: off));
+        var clear = UsagePace.Target(Input(Read(70), settings: off));
+
+        Assert.Equal((5, PaceMode.Off), Shape(justUnder));
+        Assert.Equal(2, justUnder.Left!.Value, 3);
+        Assert.False(ReserveStop.MayCarryOn(justUnder.Pace, justUnder.Left));
+        Assert.True(ReserveStop.MayCarryOn(clear.Pace, clear.Left));
+        // No reading at all: no numbers, and the margin does not bind, as before.
+        Assert.Null(UsagePace.Target(Input(null, settings: off)).Left);
     }
 
     // The usage watch's hold (ClaudeSessions.PaceHold) wins over everything, pacing off included.
