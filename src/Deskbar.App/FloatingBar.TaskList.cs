@@ -2412,7 +2412,7 @@ public partial class FloatingBar
     // camera button, task 494d34ee) is one more picture after the pasted ones, with the line naming its window under the
     // typed words; it counts as a picture for the title, so a shot with nothing typed is a "Picture" task.
     // `openWindow` (the open-in-window button, task 567c28f9) starts Claude through StartClaudeInBackgroundAndOpen instead,
-    // which opens the task's own window once the session has started.
+    // which opens the task's own window once the start has gone off.
     void CommitTaskNote(bool startClaude = false, WindowShot.Shot? shot = null, bool openWindow = false)
     {
         if (taskService is null || taskAddBox is null) return;
@@ -2491,7 +2491,7 @@ public partial class FloatingBar
     //   Add as a note   the note glyph (Segoe's "QuickNote", U+E70B): added and left for Petre, no Claude, exactly what
     //                   Ctrl+Enter does. Shown always, since a note needs no Claude.
     //   Add and open    the open-in-window glyph (Segoe's "OpenInNewWindow", U+E8A7): added, Claude started as the play
-    //                   button starts it, and once the session has started the task's own window opens in front
+    //                   button starts it, and once the start has gone off the task's own window opens in front
     //                   (StartClaudeInBackgroundAndOpen, the App's ClaudeTaskActions.OfferInBackgroundAndOpen), for a
     //                   task Petre wants to watch from its first message. What every add-box start did from task
     //                   2d3ccb8d until task bb7c200c, now only when asked. Shown with the play button.
@@ -2533,17 +2533,25 @@ public partial class FloatingBar
     // "running · pending" chip counts the task, and is repainted once the start has gone (RepaintAfterStart).
     //
     // `openWindow` (the open-in-window button, task 567c28f9): the start that opens the task's own window once it has gone
-    // (StartClaudeInBackgroundAndOpen). That window takes the front and the keyboard, so nothing is handed back to where
-    // Petre was typing: a hand-back made after it opened would pull the keyboard out of the window he asked for. Without
-    // that start wired (the tests) it is the plain start.
+    // off (StartClaudeInBackgroundAndOpen). That window takes the front and the keyboard, so once it opens nothing is
+    // handed back to where Petre was typing: a hand-back after it would pull the keyboard out of the window he asked for.
+    // The start says so through its `opened` callback, run just before the window opens. When no window opens (the pick
+    // list dismissed, the reserve's No, a refusal, the Git/gh setup offered instead) the keyboard goes back exactly as
+    // after the play button (review of task 567c28f9: it was left in the bar's idle box). Without that start wired (the
+    // tests) it is the plain start.
     void StartAddedTask(Guid id, bool openWindow = false)
     {
-        var opens = openWindow && StartClaudeInBackgroundAndOpen is not null;
-        if ((opens ? StartClaudeInBackgroundAndOpen : AddedTaskStarter) is not { } start) return;
-        if (opens) taskReturnTo = 0;
+        var opener = openWindow ? StartClaudeInBackgroundAndOpen : null;
+        if (opener is null && AddedTaskStarter is null) return;
+        var windowOpened = false;
+        void Opened()
+        {
+            windowOpened = true;
+            taskReturnTo = 0;
+        }
         Dispatcher.BeginInvoke(() =>
         {
-            if (start(id) is { } pick)
+            if ((opener is not null ? opener(id, Opened) : AddedTaskStarter!(id)) is { } pick)
             {
                 HoldFadeWhileOpen(pick);
                 // In the background no Claude window comes to the front after the pick (review of task 7b17a573), so
@@ -2551,13 +2559,13 @@ public partial class FloatingBar
                 // there. Once the list has closed and whatever its item opened has had its turn (Background priority),
                 // the keyboard goes back, but only while the bar itself still has it: "Choose a folder…" or a refusal's
                 // message box in front keeps it.
-                if (StartClaudeInBackground is not null && !opens)
-                    pick.Closed += (_, _) => Dispatcher.BeginInvoke(() => HandBackAfterPick(PickBoxWaits), DispatcherPriority.Background);
+                if (StartClaudeInBackground is not null || opener is not null)
+                    pick.Closed += (_, _) => Dispatcher.BeginInvoke(() => HandBackAfterPick(PickBoxWaits, () => windowOpened), DispatcherPriority.Background);
                 pick.Closed += (_, _) => RepaintAfterStart();
             }
             else
             {
-                if (!opens) GiveTaskKeyboardBack();
+                if (!windowOpened) GiveTaskKeyboardBack();
                 RepaintAfterStart();
             }
         }, DispatcherPriority.Input);
@@ -2581,12 +2589,15 @@ public partial class FloatingBar
     // the box closed the bar was in front again with the keyboard still in its idle box. So while a dialog of Deskbar's
     // own (#32770: a message box, Windows' folder picker) is in front this looks again a little later, and hands back
     // once the bar is in front once more. Any other window in front means Petre went elsewhere: nothing is taken from it.
-    void HandBackAfterPick(int waitsLeft)
+    // `windowOpened` (the open-in-window start, task 567c28f9) is asked first on every look: once the task's window is
+    // opening, the keyboard is its, even while the bar is still in front because the shell has not placed it yet.
+    void HandBackAfterPick(int waitsLeft, Func<bool>? windowOpened = null)
     {
+        if (windowOpened?.Invoke() == true) return;
         var front = ForegroundWindow();
         if (front == new System.Windows.Interop.WindowInteropHelper(this).Handle) GiveTaskKeyboardBack();
         else if (waitsLeft > 0 && IsOwnWindow(front) && WindowClassOf(front) == "#32770")
-            DispatcherUndoTimer(PickBoxWait, () => HandBackAfterPick(waitsLeft - 1));
+            DispatcherUndoTimer(PickBoxWait, () => HandBackAfterPick(waitsLeft - 1, windowOpened));
     }
 
     // How often, and for how long (600 x 200 ms: two minutes), a box opened by the pick is waited on before the hand-back
