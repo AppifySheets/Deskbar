@@ -3174,7 +3174,7 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>
     /// The add box's open-in-window button (Deskbar task 567c28f9): <see cref="AddNoteAndStartClaude"/>, and once the
-    /// session has started, the task's own window opened in front. None, the button is not shown.
+    /// start has gone off, the task's own window opened in front. None, the button is not shown.
     /// </summary>
     public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool>? AddNoteStartClaudeAndOpen { get; init; }
 

@@ -3164,7 +3164,7 @@ public partial class App : Application
                 // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
                 StartClaudeInBackground = id => claudeActions?.OfferInBackground(id),
                 // The add row's open-in-window button (task 567c28f9): the same start, then the task's own window.
-                StartClaudeInBackgroundAndOpen = id => claudeActions?.OfferInBackgroundAndOpen(id),
+                StartClaudeInBackgroundAndOpen = (id, opened) => claudeActions?.OfferInBackgroundAndOpen(id, opened),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
                 // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store, trust, and a

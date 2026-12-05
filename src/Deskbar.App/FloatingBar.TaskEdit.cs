@@ -68,10 +68,11 @@ public partial class FloatingBar
 
     /// <summary>
     /// The add row's open-in-window button (Deskbar task 567c28f9): the App's ClaudeTaskActions.OfferInBackgroundAndOpen,
-    /// <see cref="StartClaudeInBackground"/>'s start, then the task's own window opened in front once the session has
-    /// started. Unset (the tests), the button is not shown.
+    /// <see cref="StartClaudeInBackground"/>'s start, then the task's own window opened in front once the start has gone
+    /// off. The action is run just before that window opens, and not at all when none does, so the add row knows whether
+    /// to hand the keyboard back. Unset (the tests), the button is not shown.
     /// </summary>
-    internal Func<Guid, ContextMenu?>? StartClaudeInBackgroundAndOpen { get; init; }
+    internal Func<Guid, Action, ContextMenu?>? StartClaudeInBackgroundAndOpen { get; init; }
 
     /// <summary>
     /// Whether a plain Enter in the add box starts Claude on the note it adds (task 64c9eb8f; Petre: "switch enter vs

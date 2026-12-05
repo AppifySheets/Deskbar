@@ -1153,19 +1153,22 @@ public class ClaudeTaskActionsTests
 
     // Task 567c28f9 (Petre: "two more buttons for adding a note and adding a task AND opening its window"): the add rows'
     // open-in-window button starts through OfferInBackgroundAndOpen. The start is the background one (no terminal, the
-    // desktop left alone, remembered for the chip), and the task's own window opens after it, once the start has gone.
+    // desktop left alone, remembered for the chip), and the task's own window opens after it, once the start has gone
+    // off. The add row's `opened` is told just before the window opens, so it never hands the keyboard back over it.
     [Fact]
     public void An_open_in_window_start_opens_the_tasks_window_after_the_start() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
         rig.Listed();
+        var windowsWhenOpened = new List<int>();
 
-        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
+        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id, () => windowsWhenOpened.Add(rig.OpenedWindows.Count)));
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
         Assert.Equal([(task.Id, 1)], rig.OpenedWindows);
+        Assert.Equal([0], windowsWhenOpened);
         Assert.Empty(rig.TaskWindows);
         Assert.Empty(rig.Launches);
         Assert.Empty(rig.Consoles);
@@ -1173,9 +1176,10 @@ public class ClaudeTaskActionsTests
         Assert.Equal(Maybe.From(task.Id), rig.Actions.LastAddStart);
     });
 
-    // A failed open-in-window start is told, and opens no window (task 567c28f9): nothing runs to look at.
+    // The window opens when the start goes off, not when Claude answers (task 567c28f9; review: Start's Result says only
+    // that it went off). So a start Claude then fails still has its window, and the failure is told as any start's is.
     [Fact]
-    public void A_failed_open_in_window_start_is_told_and_opens_nothing() => StaThread.Run(() =>
+    public void A_failed_open_in_window_start_keeps_its_window_and_is_told() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         var task = rig.ClaudeTask();
@@ -1185,8 +1189,26 @@ public class ClaudeTaskActionsTests
         Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
         rig.Settle();
 
-        Assert.Single(rig.Told);
+        Assert.Contains("claude exited with code 1.", Assert.Single(rig.Told), StringComparison.Ordinal);
+        Assert.Equal([(task.Id, 1)], rig.OpenedWindows);
+    });
+
+    // A refused open-in-window start (the task is closed) opens no window and never tells the add row a window opened.
+    [Fact]
+    public void A_refused_open_in_window_start_opens_nothing() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        Assert.True(rig.Tasks.Close(task.Id, stoppingClaude: true, anyway: true).IsSuccess);
+        var opened = 0;
+
+        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id, () => opened++));
+        rig.Settle();
+
+        Assert.Empty(rig.Starts);
         Assert.Empty(rig.OpenedWindows);
+        Assert.Equal(0, opened);
     });
 
     // An open-in-window start answered No at the usage reserve is held as any add box's start is: the task is kept and

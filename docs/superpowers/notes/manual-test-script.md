@@ -2598,9 +2598,10 @@ NT10. Repeat NT1 while the other task waits on you with a merge question: the ne
 (Deskbar task 567c28f9.) Claude sessions on, a workspace with one folder in front.
 
 AN1. In the bar's add box type "Call the bank" and press the note button (just before the play button): the task is added for you, selected and glowing, no session starts and the running · pending chip does not count it. The keyboard goes back to the window you were in.
-AN2. Type "Fix the build" and press the window button (between the note and the play button): the task is added, the chip shows it pending, and once the session has started the task's own window opens in front with the keyboard in it. No terminal opens.
-AN3. Repeat AN2 on a workspace with two folders: the folder pick list opens first and keeps the keyboard; pick one and the window opens after. Esc on the list starts nothing and opens no window; the task stays as a note.
+AN2. Type "Fix the build" and press the window button (between the note and the play button): the task is added, the chip shows it pending, and the task's own window opens in front at once, showing Claude starting, with the keyboard in it. No terminal opens.
+AN3. Repeat AN2 on a workspace with two folders: the folder pick list opens first and keeps the keyboard; pick one and the window opens after. Esc on the list starts nothing and opens no window; the task stays as a note, and the keyboard goes back to the window you were in.
 AN4. Inside the usage reserve, press the window button and answer No: the task is kept and shown in the tasks panel, and no window of its own opens.
+AN4a. When a window button start fails once `claude --bg` has run (Claude Code exits with an error), the window is already open and the failure is told in a box.
 AN5. In the tasks panel, + Add: the same two buttons sit before the play button and do the same.
 AN6. With the panel on the Inbox, the bar's add row draws both buttons like the camera, quiet glyphs among the chips.
 

@@ -117,7 +117,7 @@ public partial class FloatingBarTaskListTests
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
         Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
-        Func<Guid, ContextMenu?>? startClaudeAndOpen = null)
+        Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -3865,8 +3865,10 @@ public partial class FloatingBarTaskListTests
     });
 
     // Task 567c28f9: the open-in-window button adds the note and starts Claude through the start that opens the task's
-    // window (StartClaudeInBackgroundAndOpen), never the plain background start. That window takes the keyboard, so the
-    // bar hands nothing back to the editor. Hidden while the App wired no such start, or no Claude at all.
+    // window (StartClaudeInBackgroundAndOpen), never the plain background start. When that start says the window opens,
+    // the window takes the keyboard and the bar hands nothing back to the editor; when it opens none (a refusal, the
+    // reserve's No), the keyboard goes back as after the play button. Hidden while the App wired no such start, or no
+    // Claude at all.
     [Fact]
     public void The_add_rows_open_button_starts_Claude_and_leaves_the_keyboard_to_the_window() => StaThread.Run(() =>
     {
@@ -3880,9 +3882,11 @@ public partial class FloatingBarTaskListTests
                 background.Add(id);
                 return null;
             },
-            startClaudeAndOpen: id =>
+            startClaudeAndOpen: (id, windowOpens) =>
             {
                 opened.Add(id);
+                // The second task's start is refused: no window opens.
+                if (opened.Count == 1) windowOpens();
                 return null;
             });
         var open = t.Bar.TaskAddStartOpenButton!;
@@ -3899,9 +3903,17 @@ public partial class FloatingBarTaskListTests
         Assert.Empty(background);
         Assert.Empty(handedBack);
 
+        // No window opened: the keyboard goes back to the editor.
+        ClickBox(t);
+        t.Box.Text = "Refused one";
+        Click(open);
+        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(2, opened.Count);
+        Assert.Equal([Editor], handedBack);
+
         using var noOpen = Build(startClaude: _ => null, startClaudeInBackground: _ => null);
         Assert.Equal(Visibility.Collapsed, noOpen.Bar.TaskAddStartOpenButton!.Visibility);
-        using var plain = Build(startClaudeAndOpen: _ => null);
+        using var plain = Build(startClaudeAndOpen: (_, _) => null);
         Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartOpenButton!.Visibility);
     });
 
