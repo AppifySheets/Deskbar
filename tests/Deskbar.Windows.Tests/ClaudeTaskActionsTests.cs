@@ -1057,6 +1057,44 @@ public class ClaudeTaskActionsTests
         Assert.Single(rig.Told);
     }
 
+    // A session Claude Code listed late (LateListing; the start's wait ended before `claude agents` showed it) did start,
+    // and its claim joins it to the task when it shows up. So no message box ("Deskbar could not start a Claude session"
+    // over a body saying it started was the report), and the thread keeps the line as it is, with no "Could not start".
+    [Fact]
+    public void A_late_listed_start_is_said_in_the_thread_only()
+    {
+        using var rig = new Rig { Installs = true };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        var line = LateListing.Line("4643b31d", Folder, 12);
+        rig.StartAnswer = _ => Result.Failure<string>(line);
+
+        rig.Actions.Start(task, Folder);
+        rig.Settle();
+
+        Assert.Empty(rig.Told);
+        Assert.Empty(rig.Asked);
+        Assert.Empty(rig.Launches);
+        Assert.Equal(line, Assert.Single(rig.TaskOf(task.Id).Comments).Markdown);
+    }
+
+    // The same start nobody clicked for (a subtask's own session, `task start` through the pipe) says the line as it is too.
+    [Fact]
+    public void A_late_listed_quiet_start_says_the_line_without_could_not_start()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        var line = LateListing.Line("4643b31d", Folder, 12);
+        rig.StartAnswer = _ => Result.Failure<string>(line);
+
+        rig.Actions.Start(task, Folder, quiet: true);
+        rig.Settle();
+
+        Assert.Empty(rig.Told);
+        Assert.Equal(line, Assert.Single(rig.TaskOf(task.Id).Comments).Markdown);
+    }
+
     // A recurring task's scheduled run (task 0b78269e, spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md,
     // "A run starts"): nobody clicked, so a failure is the caller's (RecurringRunner notes it and asks its own question).
     // Nothing is said in the thread from here, no message box, no install or trust offer, and no window.

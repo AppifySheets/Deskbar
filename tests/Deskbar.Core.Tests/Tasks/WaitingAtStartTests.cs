@@ -133,6 +133,21 @@ public sealed class WaitingAtStartTests
         Assert.True(WaitingAtStart.Says(WaitingAtStart.ManagerLine("aaaaaaaa", Folder)));
         Assert.True(WaitingAtStart.Says(WaitingAtStart.CommentLine("aaaaaaaa-1")));
         Assert.False(WaitingAtStart.Says("Claude started session aaaaaaaa, but did not list it within 12 seconds. It joins the task when it appears."));
+        Assert.False(WaitingAtStart.Says(LateListing.Line("aaaaaaaa", Folder, 12)));
+    }
+
+    // A late listing (LateListing) is a different case: the session is not listed yet and needs nothing, while a waiting
+    // one is listed and needs the user. Each caller's check must know its own lines and not the other's.
+    [Fact]
+    public void LateListing_says_its_own_line_only()
+    {
+        var line = LateListing.Line("aaaaaaaa", Folder, 12);
+        Assert.True(LateListing.Says(line));
+        Assert.Contains("12 seconds", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not", line, StringComparison.OrdinalIgnoreCase);
+        Assert.False(LateListing.Says(WaitingAtStart.StartedLine("aaaaaaaa", Folder)));
+        Assert.False(LateListing.Says(WaitingAtStart.ManagerLine("aaaaaaaa", Folder)));
+        Assert.False(LateListing.Says("claude exited with code 1."));
     }
 
     // The roads that would start or resume another session on such a task are pinned beside their own tests:

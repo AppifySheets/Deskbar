@@ -3506,8 +3506,10 @@ public sealed partial class ClaudeSessions : IDisposable
     // failure then says that (WaitingAtStart.StartedLine), and the claim stays, so the poll still joins it to the task
     // (Claim matches a listed row with or without a process), as before.
     IObservable<Result<string>> Find(string shortId, string folder) =>
+        // Not listed in time is no failure (LateListing): the claim joins the session when the list shows it, so the
+        // line's marker tells ClaudeTaskActions to say it in the thread only, with no message box.
         Found(shortId, folder, FindAttempts,
-                $"Claude started session {shortId}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds. It joins the task when it appears.",
+                LateListing.Line(shortId, folder, FindAttempts * FindPause.TotalSeconds),
                 WaitingAtStart.StartedLine(shortId, folder))
             .Select(found => found.Bind(agent => JoinStarted(shortId, agent)));
 

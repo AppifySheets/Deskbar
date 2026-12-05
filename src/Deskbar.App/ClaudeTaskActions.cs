@@ -1342,8 +1342,9 @@ public sealed class ClaudeTaskActions : IDisposable
         void Failed(string error)
         {
             if (quiet && failed is not null) failed(error);
-            // A session waiting on a question at its start was started (Deskbar-reports #32): its line says so by itself.
-            else if (quiet) Say(task.Id, WaitingAtStart.Says(error) ? error : $"Could not start a Claude session in {folder}:\n\n{error}");
+            // A session waiting on a question at its start was started (Deskbar-reports #32), and so was one Claude Code
+            // listed late (LateListing): each line says so by itself.
+            else if (quiet) Say(task.Id, WaitingAtStart.Says(error) || LateListing.Says(error) ? error : $"Could not start a Claude session in {folder}:\n\n{error}");
             else StartFailed(task.Id, folder, error);
         }
         // A picked folder is trusted first (see the header, task f77ad68c), off the UI thread like every other write of
@@ -1420,6 +1421,13 @@ public sealed class ClaudeTaskActions : IDisposable
         {
             Say(taskId, error);
             seams.Tell(error);
+            return;
+        }
+        // The session started and Claude Code only listed it late (LateListing): its claim joins it to the task when it
+        // shows up, so nothing needs Petre and no message box interrupts him. The thread keeps the line, as it is.
+        if (LateListing.Says(error))
+        {
+            Say(taskId, error);
             return;
         }
         Say(taskId, $"Could not start a Claude session in {folder}:\n\n{error}");
