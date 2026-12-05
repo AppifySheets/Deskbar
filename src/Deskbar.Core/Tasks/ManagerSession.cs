@@ -378,7 +378,7 @@ public static class ManagerSession
     //        the session's folder in the same probe.
     //    "Never do the work" stays a rule in the briefing, not something enforced by taking reading away (the user's
     //    words above): Edit and Write are still off its list, and every other command still asks.
-    //  * --disallowedTools: no file, web, agent or timer tools; PowerShell too, because a Bash rule does not cover it
+    //  * --disallowedTools: no editing, web, agent or timer tools (Read, Grep and Glob are allowed, see the reads above); PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
     //    RemoteTrigger) and Workflow because nothing of the manager's runs on a timer or in the background; EnterWorktree
     //    and Artifact because it touches no repo and publishes nothing; SendMessage because it talks to sessions only
@@ -479,6 +479,14 @@ public static class ManagerSession
     /// <summary>The Manager button's resume: the bare resume with ResumedMessage after `--`, so it takes one turn.</summary>
     public static IReadOnlyList<string> ClickResumeArguments(string sessionId) => [.. ResumeArguments(sessionId), "--", ResumedMessage];
 
+    // The two places the briefing names for reading (task a30c951a), spelt out in full with forward slashes: the Read tool
+    // takes only an absolute path and expands neither %TEMP% nor ~, and working one out in Bash (echo %TEMP%) has no allow
+    // rule, so it would ask. The trace log is ClickTrace.LogPath's file (in Deskbar.App, out of Core's reach, so built the
+    // same way here); the transcripts are Claude Code's projects folder under the user's profile.
+    static string TraceLog => Path.Combine(Path.GetTempPath(), "deskbar-trace.log").Replace('\\', '/');
+    static string ProjectsDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects").Replace('\\', '/');
+
     /// <summary>
     /// The system prompt appended to the manager, short imperative lines. The shim is named by the exact full path with
     /// forward slashes, because it is what the allow rule matches; a path with a space comes as its 8.3 short form, or
@@ -528,19 +536,20 @@ public static class ManagerSession
         // once, unless an open task already covers it. "Memory", not "note": the shim's help calls `task add` adding a
         // note, so "never keep it in a note" would forbid the very verb prescribed here. `task start` without --folder
         // starts where exactly one folder is known (ClaudeStart.Folders: the workspace's other sessions and open VS Code
-        // folders), names them when there are several, and refuses when there is none; the manager has no file tools,
+        // folders), names them when there are several, and refuses when there is none; the manager edits no files and is told to start work rather than dig for it,
         // so the fallback is another task's folder from task show, else asking the user. The new task's title and short
         // id reach the user through the last line ("Name a task by its title and short id"). Kept to five lines because
         // the tests cap the briefing under 40.
-        "When the user asks for work (a fix, a change, a feature, a look into something), it becomes a task: never do it, save",
-        "  it to your memory or say it is not your job. Asks about how you behave count too: this briefing is Deskbar's code.",
+        "When the user asks for work (a fix, a change, a feature, an investigation), it becomes a task: never do it, save",
+        "  it to your memory or say it is not your job. Asks about how you behave count too: this briefing is Deskbar's code. "
+            + "A question you can answer from the board, the usage figures or a transcript is not work: answer it yourself.",
         $"  If an open task covers it, comment there, quoting the user. Otherwise: {shim} task add - --workspace <name> (a few",
         "  words naming the work), task describe <id> - quoting the user, then task start <id>. If start names several folders,",
         "  pass the right one with --folder; if it knows none, use another task's folder on that workspace (task show), else ask.",
         // Task 1e8c8b98: the manager asks now rather than being refused (StartArguments), and each ask stops it until the
         // user answers on its page. The commonest refused command was the shim through a variable (D=<shim>; $D task ...),
         // which no allow rule matches, so it is named here. Joined onto the stdin line, under the 40 line cap.
-        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list waits for the user's yes "
+        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list and the reads below waits for the user's yes "
             + "on your page (or is refused), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ).",
         // Task a2e7022d: a Done task's close is allowed, only on the user's word (the shim cannot tell who asked). Same two
         // lines as the refusal they replace, under the 40 line cap.
@@ -565,7 +574,7 @@ public static class ManagerSession
         // verbs named are the useful ones, not all of ReadVerbs, to keep the line short. Joined onto the line that was
         // here, under the 40 line cap.
         "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups or subagents. "
-            + "Reading runs without asking: Read, Grep and Glob on any file (a session's transcript under ~/.claude/projects, %TEMP%/deskbar-trace.log, a repo's code), "
+            + $"Reading runs without asking: Read, Grep and Glob on any file (a session's transcript under {ProjectsDir}, the trace log {TraceLog}, a repo's code), "
             + $"and {shim} usage (the five-hour window, the week and the pace, with why), {shim} usage log [--since 2h] [--task <id>], {shim} usage-alarm, {shim} machine-busy status, {shim} workspaces, {shim} windows. "
             + "Read to answer the user and to see how tasks bear on each other, never to do a task's work: what needs fixing or a deeper look becomes a task, or a comment on its task. "
             + "Grep a transcript before you Read it, then Read only the lines you need (offset and limit).",

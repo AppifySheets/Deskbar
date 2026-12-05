@@ -276,6 +276,13 @@ public class ManagerSessionTests
         Assert.Contains("never to do a task's work", text);
         Assert.Contains("Grep a transcript before you Read it", text);
         Assert.DoesNotContain("transcript reading", text);
+        // The review of task a30c951a: Read takes only absolute paths, so the trace log and the transcripts are spelt out.
+        Assert.Contains(Path.Combine(Path.GetTempPath(), "deskbar-trace.log").Replace('\\', '/'), text);
+        Assert.DoesNotContain("%TEMP%", text);
+        Assert.DoesNotContain("~/.claude", text);
+        // ...and a question the figures answer is not work to hand off, though "an investigation" still is.
+        Assert.Contains("A question you can answer from the board, the usage figures or a transcript is not work: answer it yourself.", text);
+        Assert.DoesNotContain("a look into something", text);
         Assert.True(text.Split('\n').Length < 40);
     }
 
