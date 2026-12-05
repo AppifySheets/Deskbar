@@ -11,15 +11,17 @@ namespace Deskbar.App;
 // short and as whole as it can be: the new text goes to a file beside it and is MOVED over it, which is what Claude Code
 // does itself (its own .claude.json.tmp.* files show it), so nothing ever reads half a file. A folder already trusted is
 // not written at all. A read that fails, or text that does not parse (a session halfway through its own write), is
-// tried again a few times a moment apart and then given up: the caller opens a terminal running `claude` in the folder
-// next, whose own prompt asks for the trust when this did not write it.
+// tried again a few times a moment apart and then given up: the caller then opens a terminal running `claude` in the
+// folder, whose own prompt asks for the trust this did not write.
 //
 // Refused outright, so the terminal's prompt decides instead: a missing file (Claude Code not set up yet, or kept
 // somewhere this does not know: a stub here would be one it never reads), and the home folder itself, which would
 // trust everything under it (ClaudeTrust refuses a drive's root for the same reason).
 //
 // What cannot be prevented from here: a session that read the file before this write and writes its own copy after
-// it would drop the yes. That is why the terminal follows, and why nothing here claims the folder is trusted for good.
+// it would drop the yes. Nothing here claims the folder is trusted for good. A write that succeeded opens no terminal
+// since task e143f762 (that plain `claude` was a session with no task), so a yes dropped this way is caught later: the
+// next background start there fails as untrusted, and Start's own failure offers the trust terminal for the task.
 // Runs off the UI thread (ClaudeTaskActions.SetUpFolder and KeepWorkspaceFolder, and Start before a picked folder's start,
 // task f77ad68c): the file is a few hundred kilobytes, parsed twice.
 public static class ClaudeTrustFile

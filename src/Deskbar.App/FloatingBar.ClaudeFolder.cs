@@ -20,7 +20,8 @@ namespace Deskbar.App;
 //     folder from now on, trusted in the background) and "Don't offer this" (WorkspaceManager.HideWorkspaceFolder: gone
 //     from the guesses for good). The set folder has "Clear folder" in place of both, since it is the user's own choice;
 //   * "Choose a folder…": Windows' folder picker, and a pick goes to ClaudeTaskActions.ChooseWorkspaceFolder, which stores
-//     it, trusts it for Claude Code and opens a terminal running `claude` there (task 50b61120's item, unchanged);
+//     it and trusts it for Claude Code, opening a terminal running `claude` there only when the trust could not be
+//     written (task 50b61120's item; the terminal only as a fallback since task e143f762);
 //   * "Offer hidden folders again", while "Don't offer this" has hidden any.
 // The same two choices are on a right-click of a folder in the pick list itself (ClaudeTaskActions.PickList).
 //
@@ -51,7 +52,8 @@ public partial class FloatingBar
 
     /// <summary>
     /// A folder chosen in the New workspace dialog, once the workspace exists (Deskbar task 50b61120): the App's
-    /// ClaudeTaskActions.SetUpFolder, which trusts it for Claude Code and opens a terminal running `claude` there. Unset,
+    /// ClaudeTaskActions.SetUpFolder, which trusts it for Claude Code and opens a terminal running `claude` there only when
+    /// that trust could not be written. Unset,
     /// nothing more happens than storing it.
     /// </summary>
     internal Action<Guid, string>? FolderChosen { get; init; }

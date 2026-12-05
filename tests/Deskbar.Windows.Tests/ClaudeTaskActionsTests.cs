@@ -822,6 +822,44 @@ public class ClaudeTaskActionsTests
         Assert.Equal([$"start {Folder}"], rig.Order);
     }
 
+    // Task e143f762: the row menu's "Folder…" and the New workspace dialog's folder (SetUpFolder) trust the folder, and a
+    // trust that was written opens nothing. The plain `claude` terminal it used to open every time was a session with no
+    // task behind it.
+    [Fact]
+    public void A_set_up_folder_whose_trust_is_written_opens_no_terminal()
+    {
+        using var rig = new Rig();
+
+        rig.Actions.SetUpFolder(rig.Sparrow, Folder);
+        rig.Settle();
+
+        Assert.Equal([$"trust {Folder}"], rig.Order);
+        Assert.Empty(rig.Launches);
+        Assert.Empty(rig.Consoles);
+        Assert.Empty(rig.Told);
+    }
+
+    // Task e143f762: only a trust that could not be written (the file busy, the home folder) or whose write threw opens the
+    // plain `claude` terminal, so Claude Code's own prompt asks for the trust there. Plain: no task's join line.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_set_up_folder_whose_trust_fails_opens_the_plain_claude_terminal(bool throws)
+    {
+        using var rig = new Rig
+        {
+            TrustAnswer = _ => throws ? throw new System.IO.IOException("busy") : Result.Failure("the file is busy"),
+        };
+
+        rig.Actions.SetUpFolder(rig.Sparrow, Folder);
+        // The fallback waits for the UI scheduler, the failure path as much as the success one.
+        Assert.Empty(rig.Launches);
+        rig.Settle();
+
+        Assert.Equal(ClaudeStart.TrustWindow(Folder, "claude", null), Assert.Single(rig.Launches), LaunchComparer.Instance);
+        Assert.Empty(rig.Told);
+    }
+
     // Review of task f77ad68c: the trust is written on a background thread, but the start that follows touches state that
     // lives on the UI thread alone (ClaudeSessions' launching set, the board), so it waits for the UI scheduler.
     [Fact]
