@@ -2418,6 +2418,7 @@ public class ClaudeSessionsTests
 
         rig.RunTo(ClaudeSessions.Poll + Seconds(1));
         var held = rig.Task(told.TaskId).StatusLine;
+        var touched = rig.Task(told.TaskId).UpdatedAt;
         Assert.Equal(ReserveStop.CarryOnLine + CarryOnWait.Joint + "1 task sessions are running, the most Deskbar runs at once", held);
         Assert.Equal(Maybe.From(CarryOnHold.Turn), CarryOnWait.HoldOf(held));
         Assert.Equal("watching CI", rig.Task(own.TaskId).StatusLine);
@@ -2427,6 +2428,8 @@ public class ClaudeSessionsTests
         rig.Tasks.TurnEnded(busy.SessionId);
         rig.Run(ClaudeSessions.Poll + Seconds(1));
         Assert.Equal(ReserveStop.CarryOnLine, rig.Task(told.TaskId).StatusLine);
+        // Reworded in place (review of the branch): the task does not count as touched, so held wakes keep their order.
+        Assert.Equal(touched, rig.Task(told.TaskId).UpdatedAt);
     }
 
     // C3: a start nobody clicked for (a subtask's own session, a recurring run, `task start` through the pipe) waits for a

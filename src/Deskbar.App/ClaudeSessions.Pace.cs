@@ -94,8 +94,10 @@ public sealed partial class ClaudeSessions
     // CommentWaker holds a carry-on while FreeSlotsForMessages is 0, so that is the test. The words are HeldBecause's,
     // the same a queued resume's line carries, when the pace or the cap is full; when slots are free and the queued
     // starts and resumes take them all, those are what it waits behind. Written only when the words change, as
-    // NoteQueuedResumes does, so a long wait costs one save per task, not one per poll. Only a task whose line is still a
-    // carry-on is touched: a session that wrote its own line, or a hold placed meanwhile, is left alone.
+    // NoteQueuedResumes does, so a long wait costs one save per task, not one per poll, and reworded in place
+    // (RewordStatusLine): the task's UpdatedAt stays, so the order held wakes go in when a slot frees, which ends with
+    // UpdatedAt, does not move a carry-on ahead each time its reason changes (review of the branch). Only a task whose
+    // line is still a carry-on is touched: a session that wrote its own line, or a hold placed meanwhile, is left alone.
     void NoteCarryOnWaits()
     {
         var reason = CarryOnReason();
@@ -104,7 +106,7 @@ public sealed partial class ClaudeSessions
             .Select(task => (Task: task, Line: CarryOnWait.LineFor(task.StatusLine, reason)))
             .Where(item => item.Line.HasValue && item.Line.Value != item.Task.StatusLine)
             .ToList()
-            .ForEach(item => tasks.SetStatusLine(item.Task.Id, item.Line.Value)
+            .ForEach(item => tasks.RewordStatusLine(item.Task.Id, item.Line.Value)
                 .TapError(e => trace?.Invoke($"claude sessions: no carry-on reason on {item.Task.Id}: {e}")));
     }
 

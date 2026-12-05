@@ -239,6 +239,18 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : ChangeOpen(id, t => t with { StatusLine = line, UpdatedAt = now });
 
     /// <summary>
+    /// A status line Deskbar rewords in place without the task counting as touched (task f60e7e6f, the reason a carry-on
+    /// line carries, ClaudeSessions.NoteCarryOnWaits): UpdatedAt does not move. The order held wakes go in when a slot
+    /// frees ends with UpdatedAt (SessionKeeper.QueueOrder), as do the Inbox line's age and the run chip's order, so a
+    /// reason that changes whenever the pace or the queue does would otherwise move the task ahead of others that waited
+    /// longer (review of the branch). The same line again returns this same board, as <see cref="SetStatusLine"/> does.
+    /// </summary>
+    public Result<TaskBoard> RewordStatusLine(Guid id, string text) =>
+        (text ?? "").Trim() is var line && Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } task && task.StatusLine == line
+            ? this
+            : ChangeOpen(id, t => t with { StatusLine = line });
+
+    /// <summary>
     /// A pull request a session opened for this task (task e7aa49b1, TaskItem.PullRequests): appended once, so the same
     /// link again (any spelling of it, PullRequestLink.Key) returns this same board and saves nothing. Only the list and
     /// UpdatedAt change: the line keeps its place and status, and Raised does not move, since opening a pull request asks

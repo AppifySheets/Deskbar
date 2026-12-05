@@ -211,6 +211,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         ApplyIfChanged(Board.SetStatusLine(id, text, now()))
             .Tap(() => ImmutableInterlocked.Update(ref statusLinesHeard, heard => heard.SetItem(id, now())));
 
+    // Deskbar's own rewording of a line, which neither moves UpdatedAt (TaskBoard.RewordStatusLine) nor counts as the
+    // session being heard (statusLinesHeard is a session's answer to Deskbar's ask, and Deskbar's words are not one).
+    public Result RewordStatusLine(Guid id, string text) => ApplyIfChanged(Board.RewordStatusLine(id, text));
+
     // `by`: who asked, a session's id or TaskComment.DeskbarAuthor; named, the question goes into the thread too (task
     // 968c2216, TaskBoard.Ask). Not announced on Commented: a question is not a comment of Petre's that wakes a session.
     // `options`: the answers offered with the question (AnswerOptions), checked by the board; a bad list refuses the ask.
