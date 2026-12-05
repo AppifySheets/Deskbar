@@ -255,6 +255,64 @@ public sealed class TaskTriageTests
         Assert.Empty(s.Triaged);
     }
 
+    // Review of this change: a follow-up a session left (`task later`) is Claude's from birth and made on purpose.
+    [Fact]
+    public void A_task_assigned_to_claude_is_not_triaged()
+    {
+        var s = NewService();
+        var source = s.Create("Tasks redesign", ws, Session("s1", clock)).Value;
+        var later = s.AddNoteFrom("s1", "Follow-up: the add box", ws).Value;
+
+        Assert.False(TaskTriage.Wanted(s.Board.Tasks.Single(t => t.Id == later.Id)));
+        Assert.True(s.ApplyTriage(later.Id, new TriageVerdict(TriageKind.Duplicate, Maybe.From(source.Id), "same")).HasNoValue);
+    }
+
+    // Review of this change: an answer about a task changed while the call ran (its description typed in) is dropped.
+    [Fact]
+    public void An_answer_about_a_task_changed_since_the_prompt_is_dropped()
+    {
+        var s = NewService();
+        var target = s.AddNote("Bar blinks on switch", ws).Value;
+        var fresh = s.AddNote("Bar", ws).Value;
+        var seen = s.Board.Tasks.Single(t => t.Id == fresh.Id).UpdatedAt;
+        clock = clock.AddSeconds(5);
+        s.SetStatusLine(fresh.Id, "actually about the quick find box");
+
+        Assert.True(s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Duplicate, Maybe.From(target.Id), "same"), seen).HasNoValue);
+        Assert.True(s.Board.Tasks.Single(t => t.Id == fresh.Id).IsOpen);
+    }
+
+    // Review of this change: a task waiting on the user (its session not building) would bury a duplicate's words.
+    [Fact]
+    public void A_duplicate_of_a_task_waiting_on_the_user_becomes_a_link()
+    {
+        var s = NewService();
+        var target = s.Create("Bar blinks on switch", ws, Session("s1", clock)).Value;
+        s.Ask(target.Id, "Merge PR 512?");
+        var fresh = s.AddNote("Bar flickers", ws).Value;
+
+        var decision = s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Duplicate, Maybe.From(target.Id), "same symptom"));
+
+        Assert.Equal(TriageKind.Related, decision.Value.Kind);
+        Assert.True(s.Board.Tasks.Single(t => t.Id == fresh.Id).IsOpen);
+        Assert.Contains(target.Id, s.Board.Tasks.Single(t => t.Id == fresh.Id).Related);
+    }
+
+    // Review of this change: a link that is already there writes no lines and tells the manager nothing.
+    [Fact]
+    public void Related_to_a_task_already_related_does_nothing()
+    {
+        var s = NewService();
+        var target = s.AddNote("Quick find lag", ws).Value;
+        var fresh = s.AddNote("Quick find ranks badly", ws).Value;
+        s.Relate(target.Id, fresh.Id);
+        var before = s.Board;
+
+        Assert.True(s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Related, Maybe.From(target.Id), "same feature")).HasNoValue);
+        Assert.Same(before, s.Board);
+        Assert.Empty(s.Triaged);
+    }
+
     [Fact]
     public void None_changes_nothing_and_is_not_kept()
     {

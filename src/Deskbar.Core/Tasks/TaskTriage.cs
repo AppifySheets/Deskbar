@@ -30,6 +30,22 @@ namespace Deskbar.Core.Tasks;
 // session that joined WHILE the triage ran is not overruled: it gets the triage's answer as a suggestion
 // (TaskService.ApplyTriage) and decides itself.
 //
+// ONLY THE USER'S OWN TASKS (review of this change). A follow-up a session left with `task later`, or a task Deskbar made
+// for its own work (the usage investigator), is assigned to Claude from birth and was made on purpose: folding a deferred
+// follow-up back into its source would undo the deferral, and closing an investigator's task would strand its start.
+//
+// IT WAITS FOR THE TASK TO SETTLE (review of this change). The call is not made the instant the task is added: the user
+// may be typing its description, and "Add and start Claude" queues its start a moment after the add, so a call made at
+// once would judge a bare title and could close the task under a session about to start. The app waits until the task
+// has gone untouched for Settle and has no start in flight or queued; ApplyTriage then drops an answer about a task that
+// changed while the call ran (its UpdatedAt moved).
+//
+// A TASK BEING WAITED ON IS LINKED, NOT FOLDED (review of this change). A duplicate's words reach the other task's session
+// only while that task is being built (TellTheBuilder's rule): a task waiting on the user's merge would bury them. So
+// when the other task has had Claude sessions but is not being built now, a duplicate or a subtask becomes a related link
+// and the new task stays open. A task no session has touched yet takes both: its first session reads its links and its
+// family at the start.
+//
 // WHY ONLY THE SAME WORKSPACE. A workspace is in practice one repository, and a task of another repository is never the
 // same work. Leaving the others out also keeps the prompt small and the false matches few.
 //
@@ -55,11 +71,18 @@ public static class TaskTriage
 
     /// <summary>
     /// Whether a new task is one the triage looks at: open, top-level (a subtask was put under its parent on purpose),
-    /// not recurring, not already a duplicate, and with no Claude session on it (see "WHY ONLY TASKS WITH NO SESSION").
+    /// not recurring, not already a duplicate, with no Claude session on it (see "WHY ONLY TASKS WITH NO SESSION"), and
+    /// the user's own (see "ONLY THE USER'S OWN TASKS").
     /// </summary>
     public static bool Wanted(TaskItem task) =>
         task.IsOpen && task.Status != TaskStatus.Done && task.ParentId.HasNoValue && task.Repeat.HasNoValue
-        && task.DuplicateOf.HasNoValue && !task.IsClaudes;
+        && task.DuplicateOf.HasNoValue && !task.IsClaudes && task.Assignee.IsMe;
+
+    /// <summary>
+    /// How long a new task must sit untouched before its triage runs (see "IT WAITS FOR THE TASK TO SETTLE"). Each change
+    /// to the task (its description typed in, a flag, a start) starts the wait again.
+    /// </summary>
+    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(45);
 
     /// <summary>
     /// Whether an open task can take a new one: open and not finished (a Done task waits only for the user to close

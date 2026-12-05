@@ -661,7 +661,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     ///   * related: the two are linked.
     /// Each change leaves a Deskbar line in both chats. The decision is returned and kept for the manager.
     /// </summary>
-    public Maybe<TriageDecision> ApplyTriage(Guid taskId, TriageVerdict verdict)
+    // `seen`: the task's UpdatedAt when the prompt was built. A task changed since (a description typed in, a flag set)
+    // was judged on what it no longer says, so the answer is dropped (TaskTriage, "IT WAITS FOR THE TASK TO SETTLE").
+    public Maybe<TriageDecision> ApplyTriage(Guid taskId, TriageVerdict verdict, DateTimeOffset? seen = null)
     {
         var task = Board.Tasks.TryFirst(t => t.Id == taskId);
         var target = verdict.Target.Bind(id => Board.Tasks.TryFirst(t => t.Id == id));
@@ -669,14 +671,26 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var fresh = task.Value;
         var other = target.Value;
         if (other.Id == fresh.Id || !TaskTriage.CanTake(other) || !fresh.IsOpen || fresh.Status == TaskStatus.Done
-            || fresh.ParentId.HasValue || fresh.DuplicateOf.HasValue)
+            || fresh.ParentId.HasValue || fresh.DuplicateOf.HasValue
+            // A session's join makes the task Claude's and moves UpdatedAt, but that case is not dropped: its session gets
+            // the answer as a suggestion below. Without a session, a task handed to Claude or changed since is dropped.
+            || (!fresh.IsClaudes && (!fresh.Assignee.IsMe || (seen is { } at && fresh.UpdatedAt != at))))
         {
             trace?.Invoke($"tasks: the triage's answer for {Line(Board, fresh.Id)} is no longer applicable, dropped");
             return Maybe<TriageDecision>.None;
         }
 
-        // A subtask goes one level deep (TaskBoard.SetParent): under a task that is a subtask itself it becomes a link.
-        var kind = verdict.Kind == TriageKind.Subtask && other.ParentId.HasValue ? TriageKind.Related : verdict.Kind;
+        // A subtask goes one level deep (TaskBoard.SetParent): under a task that is a subtask itself it becomes a link. And
+        // a task that has had sessions but is not being built now gets a link, never the new task's words, which nobody
+        // would read (TaskTriage, "A TASK BEING WAITED ON IS LINKED, NOT FOLDED").
+        var kind = verdict.Kind switch
+        {
+            TriageKind.Subtask when other.ParentId.HasValue => TriageKind.Related,
+            TriageKind.Duplicate or TriageKind.Subtask when other.IsClaudes && !Building(other) => TriageKind.Related,
+            var k => k,
+        };
+        // Already related, either way: nothing to do, no lines, nothing for the manager.
+        if (kind == TriageKind.Related && Board.RelatedOf(fresh.Id).Any(t => t.Id == other.Id)) return Maybe<TriageDecision>.None;
 
         if (fresh.IsClaudes)
         {
