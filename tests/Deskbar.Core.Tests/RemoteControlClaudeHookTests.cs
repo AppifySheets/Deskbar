@@ -1886,6 +1886,80 @@ public class RemoteControlClaudeHookTests
     public void An_in_process_or_unknown_start_keeps_the_live_waiter(string source) =>
         Assert.True(WaiterSurvives(source));
 
+    // --- the waiter at a session's start (task 9884f7ec) ---------------------------------------------------------------
+    //
+    // A click resumed task 4a2aae40's session in a terminal with no message on 2026-12-05; no turn ran, so no waiter
+    // started, and the user's Reevaluate and comments sat in its inbox. The waiter now registers on SessionStart too, and
+    // the same start's task hook, which retires an old process's waiter, may reach Deskbar before or after it.
+
+    // The start's two hooks, in the order given, for one session; true when the session has a live waiter afterwards.
+    bool StartLeavesAWaiter(string? source, bool waiterFirst)
+    {
+        try
+        {
+            var inbox = new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow);
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: inbox);
+            // The old process's waiter, from its last turn's Stop.
+            control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null)]);
+            ControlReply Wait() =>
+                control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", "s1", source)]);
+            ControlReply Hook() =>
+                control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", "s1", source)]);
+            if (waiterFirst) { Wait(); Hook(); }
+            else { Hook(); Wait(); }
+            return !inbox.Lapsed("s1");
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // Either order leaves the new process its waiter: retired first, the registration after it writes a new one; registered
+    // first, the task hook leaves the fresh one alone.
+    [Theory]
+    [InlineData("resume", true)]
+    [InlineData("resume", false)]
+    [InlineData("startup", true)]
+    [InlineData("startup", false)]
+    [InlineData(null, true)]
+    public void A_start_leaves_the_new_process_a_waiter(string? source, bool waiterFirst) =>
+        Assert.True(StartLeavesAWaiter(source, waiterFirst));
+
+    // The start waiter answers the script as a Stop's does, for a new process and a new session id in a running one.
+    [Theory]
+    [InlineData("startup")]
+    [InlineData("resume")]
+    [InlineData("clear")]
+    [InlineData("fork")]
+    public void Claude_wait_registers_on_a_start(string source)
+    {
+        try
+        {
+            var reply = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow))
+                .Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", "s1", source)]);
+
+            Assert.StartsWith("s1 ", reply.Output);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
+    // A compaction runs inside a turn, where a waiter would hand the inbox over mid-turn; an unknown source is not assumed
+    // to be a start. Neither registers, so the waiter of the turn's Stop is still the one that counts.
+    [Theory]
+    [InlineData("compact")]
+    [InlineData("something-new")]
+    public void Claude_wait_does_not_register_on_a_compaction(string source)
+    {
+        try
+        {
+            var inbox = new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow);
+            var reply = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: inbox)
+                .Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", "s1", source)]);
+
+            Assert.Equal(string.Empty, reply.Output.Trim());
+            Assert.True(inbox.Lapsed("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // A headless resume (`claude -p --resume`, Deskbar's cold compaction among them) never takes the waiter away.
     [Fact]
     public void A_headless_resume_keeps_the_waiter() =>

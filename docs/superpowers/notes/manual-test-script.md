@@ -1208,6 +1208,13 @@ CW4. Comment while the session is busy with a long command: the comment arrives 
 CW5. A VS Code session idle on its task: comment. Note whether it wakes; if not, it should get the
      comment with your next message to it. Record the result here.
 CW6. A comment on one of your plain notes (no session): nothing happens and no Deskbar line appears.
+CW7. (Task 9884f7ec.) With Claude Code 2.1.337 or newer, SessionStart in ~/.claude/settings.json holds the
+     task entry and then the same claude-wait-hook.cmd entry. Open an idle task's session from the task page so
+     it resumes in a terminal with no message, wait for the window, then press Reevaluate. Within a few seconds
+     the terminal shows "● Deskbar" and the session takes a turn.
+CW8. A terminal session started before CW7's build (or with Deskbar exited at its start), idle: comment on its
+     task. The thread says once that the session cannot be woken from here and to type in its window; a second
+     comment within ten minutes adds no second line. Type anything in the window: Claude reads both comments.
 CW7. Restart Deskbar while a session sits idle, then comment: it still wakes.
 
 ## Windows a hidden session opens

@@ -19,4 +19,14 @@ public class ClaudeVersionTests
     [InlineData("claude: command not found", false)]
     public void Only_a_build_known_to_have_async_rewake_supports_the_waiter(string versionOutput, bool supports) =>
         Assert.Equal(supports, ClaudeVersion.SupportsAsyncRewake(versionOutput));
+
+    // Task 9884f7ec: the waiter on SessionStart was measured on 2.1.337, so only that build and newer get it.
+    [Theory]
+    [InlineData("2.1.337 (Claude Code)", true)]
+    [InlineData("2.1.400 (Claude Code)", true)]
+    [InlineData("2.1.336 (Claude Code)", false)]
+    [InlineData("2.1.331 (Claude Code)", false)]
+    [InlineData("", false)]
+    public void Only_a_build_measured_with_it_gets_the_start_waiter(string versionOutput, bool supports) =>
+        Assert.Equal(supports, ClaudeVersion.SupportsStartWaiter(versionOutput));
 }

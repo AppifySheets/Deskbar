@@ -1330,6 +1330,41 @@ public sealed class CommentWakerTests : IDisposable
         Assert.DoesNotContain("run it now with your Skill tool", InboxText("aaaaaaaa-1"));
     }
 
+    // Task 9884f7ec: an idle session in a terminal window with no waiter (resumed by a click with no message, before the
+    // start waiter) cannot be woken from outside. The comment waits in its inbox, and the thread says to type in the window
+    // once, not once per comment.
+    [Fact]
+    public void A_comment_to_a_window_with_no_waiter_says_to_type_there_once()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false)]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "check again");
+        tasks.Comment(id, Maybe<string>.None, "and reevaluate");
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("check again", InboxText("aaaaaaaa-1"));
+        Assert.Contains("and reevaluate", InboxText("aaaaaaaa-1"));
+        Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.UnwakeableLine);
+    }
+
+    // The same window WITH a live waiter (the start waiter registered) is woken by it: nothing to say.
+    [Fact]
+    public void A_comment_to_a_window_with_a_waiter_says_nothing_more()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false)]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "check again");
+
+        Assert.Contains("check again", InboxText("aaaaaaaa-1"));
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.UnwakeableLine);
+    }
+
     // Task 29bdd158: a comment opening with a skill Claude Code lists in the session's folder asks the session to run it.
     [Fact]
     public void A_comment_opening_with_a_known_skill_asks_for_it()

@@ -129,6 +129,23 @@ public sealed class RemoteControlKeepWarmTests : IDisposable
         Assert.StartsWith("s2 ", Waited("s2"));
     }
 
+    // Task 9884f7ec, review of the branch: the waiter also registers on SessionStart now, which comes BEFORE the round's
+    // marked prompt, so the round's start must hold it back by itself, and its fork's too, or the start waiter would hand
+    // the round the inbox's held work. Another session's start still gets its waiter.
+    [Fact]
+    public void A_resumed_rounds_start_gets_no_waiter()
+    {
+        var task = InProgress();
+        Resumed(task);
+        string StartWaited(string session, string source) =>
+            Control().Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", session, source)]).Output;
+
+        Assert.Equal("", StartWaited("s1", "resume").Trim());
+        Assert.Equal("", StartWaited("fork-id", "fork").Trim());
+        Assert.False(File.Exists(Path.Combine(inboxFolder, "s1.gen")));
+        Assert.StartsWith("s2 ", StartWaited("s2", "resume"));
+    }
+
     [Fact]
     public void A_copy_under_a_new_id_joins_its_task_quietly_and_is_the_rounds()
     {

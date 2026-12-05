@@ -85,11 +85,13 @@ static class ClaudeSkill
     // waiter's Stop entry is written only then, since a build without it would hold its sessions after every turn.
     // `permissions` is AppState.ClaudePermissions AND a Claude Code known to run PermissionRequest hooks as measured
     // (ClaudeVersion.SupportsPermissionHook): the permission entry, which only counts while `tasks` does.
-    public static void Sync(bool on, bool tasks, bool waiter, bool permissions = false) =>
-        Sync(on, tasks, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), AppPaths.NewStateDir, waiter, permissions);
+    // `startWaiter` (task 9884f7ec) adds the waiter's entry on SessionStart as well, for a Claude Code measured to run it
+    // there (ClaudeVersion.SupportsStartWaiter); it only counts with `waiter` (ClaudeHooks.Sync says why).
+    public static void Sync(bool on, bool tasks, bool waiter, bool permissions = false, bool startWaiter = false) =>
+        Sync(on, tasks, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), AppPaths.NewStateDir, waiter, permissions, startWaiter);
 
     // `home` and `deskbarFolder` (where deskbar.cmd lives) are parameters so a test can point them at scratch folders.
-    internal static void Sync(bool on, bool tasks, string home, string deskbarFolder, bool waiter = true, bool permissions = false)
+    internal static void Sync(bool on, bool tasks, string home, string deskbarFolder, bool waiter = true, bool permissions = false, bool startWaiter = false)
     {
         try
         {
@@ -107,7 +109,7 @@ static class ClaudeSkill
                 // The hooks first: the skill tells a session whether they ask for the user, so it must know.
                 // An entry written by an older Deskbar (`cmd.exe /c ...`) still names the script, so Sync sees it as
                 // Deskbar's own, finds its command differs, and replaces it with this one.
-                var hooksInstalled = InstallHooks(scripts, settings, tasks, ClaudeHooks.ImagesRule(deskbarFolder), waiter, permissions);
+                var hooksInstalled = InstallHooks(scripts, settings, tasks, ClaudeHooks.ImagesRule(deskbarFolder), waiter, permissions, startWaiter);
                 Write(folder, file, hooksInstalled, tasks);
             }
             else
@@ -138,7 +140,7 @@ static class ClaudeSkill
     // stop the skill from being written, so it is traced and counts as "not installed".
     // The task script is there exactly while its entries are: written before they are added, taken away once they
     // are removed (and not while a file Sync left alone may still hold them), so no entry points at a missing file.
-    static bool InstallHooks(HookScripts scripts, string settings, bool tasks, string imagesRule, bool waiter, bool permissions)
+    static bool InstallHooks(HookScripts scripts, string settings, bool tasks, string imagesRule, bool waiter, bool permissions, bool startWaiter = false)
     {
         try
         {
@@ -152,7 +154,8 @@ static class ClaudeSkill
             // Without the waiter (an older Claude Code) its entry is not wanted, so Sync takes out one written before.
             // The same for the permission entry while its setting is off.
             var installed = ClaudeHooks.Sync(true, tasks, settings, HookCommand(scripts.Ask), HookCommand(scripts.Task), imagesRule,
-                waiter ? HookCommand(scripts.Wait) : null, permissions ? HookCommand(scripts.Permission) : null, HookCommand(scripts.Mail));
+                waiter ? HookCommand(scripts.Wait) : null, permissions ? HookCommand(scripts.Permission) : null, HookCommand(scripts.Mail),
+                startWaiter);
             if (!tasks && installed) RemoveTaskScript(scripts.Task);
             if (!(tasks && waiter) && installed) RemoveTaskScript(scripts.Wait);
             if (!(tasks && permissions) && installed) RemoveTaskScript(scripts.Permission);
@@ -217,7 +220,9 @@ static class ClaudeSkill
 
     // THE COMMENT WAITER (a comment wakes its session; plan 2026-11-24-comment-wakes-session, Task 4). Claude Code runs it
     // after every turn with "asyncRewake", so it keeps running while the session sits idle, and when it exits 2 its stderr
-    // becomes a new message to the session (measured 2026-11-24: in under 2 seconds). What it does:
+    // becomes a new message to the session (measured 2026-11-24: in under 2 seconds). Since task 9884f7ec it also runs
+    // when a session starts (ClaudeHooks.Sync's `startWaiter`), so a session resumed with nothing to do has one before its
+    // first turn; the script is the same, and RemoteControl.ClaudeWait decides which starts register. What it does:
     //
     //   1. Asks Deskbar ONCE, `deskbar.cmd claude-wait` with the hook's JSON on stdin (passed through, as for the other
     //      scripts), and reads its one-line answer, "<session id> <generation>" (CommentInbox), with `for /f`, which

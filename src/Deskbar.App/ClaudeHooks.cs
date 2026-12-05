@@ -80,8 +80,18 @@ static class ClaudeHooks
     // `mailCommand` runs claude-mail-hook.cmd: one more PostToolUse entry, with NO matcher, so it runs after every tool call
     // and hands a working session a comment that arrived while it works (task 7bd78518, ClaudeSkill.MailScript). On the
     // task events' terms. Null leaves it out (the tests that predate it).
+    //
+    // `startWaiter` puts the SAME waiter entry on SessionStart too, after the task script's (Deskbar task 9884f7ec). A
+    // waiter used to start only when a turn ended, so a session that started or resumed with nothing to do had none: a
+    // click that opens a task's session in a terminal resumes it with no message, it sits idle at its prompt, and the
+    // user's Reevaluate and comments seconds later went into an inbox nothing read (measured on 2026-12-05, task 4a2aae40's
+    // session 9fcaeab3: resumed 11:13:49, Reevaluate 11:14:18 and two comments at 11:16, no turn). A terminal or VS Code
+    // session cannot be restarted from outside, so nothing else could reach it. With a waiter from its start, it wakes
+    // with the first message like any idle session. Only with `waitCommand`, for a Claude Code measured to run it there
+    // (ClaudeVersion.SupportsStartWaiter); RemoteControl.ClaudeWait registers it only for a start that means a new process
+    // or a cleared conversation, never a compaction inside a turn.
     internal static bool Sync(bool on, bool tasks, string settingsPath, string askCommand, string taskCommand, string? imagesRule = null,
-        string? waitCommand = null, string? permissionCommand = null, string? mailCommand = null)
+        string? waitCommand = null, string? permissionCommand = null, string? mailCommand = null, bool startWaiter = false)
     {
         JsonObject root;
         string? original = null;
@@ -110,7 +120,7 @@ static class ClaudeHooks
             return false;
         }
 
-        var (hooksChanged, hooksComplete) = Apply(root, Wanted(on, tasks, askCommand, taskCommand, waitCommand, permissionCommand, mailCommand));
+        var (hooksChanged, hooksComplete) = Apply(root, Wanted(on, tasks, askCommand, taskCommand, waitCommand, permissionCommand, mailCommand, startWaiter));
         var (ruleChanged, ruleComplete) = imagesRule is null ? (false, true) : ApplyRule(root, on && tasks, imagesRule);
         var (changed, complete) = (hooksChanged || ruleChanged, hooksComplete && ruleComplete);
         if (!changed) return complete;
@@ -128,13 +138,16 @@ static class ClaudeHooks
     }
 
     // Every event Deskbar may hold an entry on, and the entries it should hold there now, in order (none: take ours out).
-    // Stop holds two while the task events are on: the ask entry, then the comment waiter (see Sync).
+    // Stop holds two while the task events are on: the ask entry, then the comment waiter (see Sync). SessionStart holds
+    // the task entry and, with `startWaiter`, the waiter after it (task 9884f7ec).
     static IReadOnlyList<(string Name, IReadOnlyList<JsonObject> Entries)> Wanted(bool on, bool tasks, string askCommand, string taskCommand, string? waitCommand,
-        string? permissionCommand, string? mailCommand) =>
+        string? permissionCommand, string? mailCommand, bool startWaiter = false) =>
     [
         ("Notification", on ? [Entry(askCommand)] : []),
         ("Stop", on ? [Entry(askCommand), .. tasks && waitCommand is not null ? [WaitEntry(waitCommand)] : Array.Empty<JsonObject>()] : []),
-        .. TaskEvents.Select(name => (name, (IReadOnlyList<JsonObject>)(on && tasks ? [Entry(taskCommand)] : []))),
+        .. TaskEvents.Select(name => (name, (IReadOnlyList<JsonObject>)(on && tasks
+            ? [Entry(taskCommand), .. name == "SessionStart" && startWaiter && waitCommand is not null ? [WaitEntry(waitCommand)] : Array.Empty<JsonObject>()]
+            : []))),
         ("PreToolUse", on && tasks ? [DialogEntry(taskCommand)] : []),
         // The mail entry last (task 7bd78518): it is the only one that prints for the session, and the order does not change
         // what each entry does.
