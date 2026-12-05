@@ -3515,7 +3515,10 @@ public partial class App : Application
                 },
                 // A `deskbar find` from a terminal has no foreground right; the activator's path gets the box
                 // focus anyway, the same one the bar's icons use to bring a window forward.
-                bringForward: hwnd => findActivator.Activate(new WindowHandle(hwnd)));
+                bringForward: hwnd => findActivator.Activate(new WindowHandle(hwnd)),
+                // Ctrl+Shift+Enter (Deskbar task 293be41a): the row's program run as administrator, found through the same
+                // Start menu list the launch rows come from.
+                goAsAdmin: result => QuickFindSources.GoAsAdmin(manager, startMenu.Apps, result));
             monitor.Ignore(quickFind.EnsureHandle());
             boundQuickFind = Chord.Parse(manager.QuickFindShortcut).Value;
 

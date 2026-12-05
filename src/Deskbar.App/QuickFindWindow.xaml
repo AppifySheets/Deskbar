@@ -39,7 +39,7 @@
                                FontSize="11" Foreground="White" Opacity="0.5" IsHitTestVisible="False"/>
                 </Grid>
             </Border>
-            <TextBlock DockPanel.Dock="Bottom" Text="Enter go    Esc close    Up/Down move" FontSize="11"
+            <TextBlock DockPanel.Dock="Bottom" Text="Enter go    Ctrl+Shift+Enter as admin    Esc close    Up/Down move" FontSize="11"
                        Foreground="White" Opacity="0.45" Margin="8,6,8,0"/>
             <!-- Rows built in code-behind, like every other list in this app, so each header can carry its
                  workspace's own colour. Bounded height: past it the list scrolls rather than growing off the

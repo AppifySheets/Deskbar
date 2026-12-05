@@ -52,6 +52,48 @@ public class QuickFindWindowTests
         Assert.Single(went);
     });
 
+    // Ctrl+Shift+Enter runs the highlighted row as administrator (Deskbar task 293be41a), and plain Enter never does.
+    [Fact]
+    public void Ctrl_shift_enter_runs_as_admin_and_plain_enter_does_not() => StaThread.Run(() =>
+    {
+        var window = new QuickFindWindow();
+        var (went, elevated) = (new List<string>(), new List<string>());
+        using var find = new QuickFind(window, () => [Window("w:1", "Invoice a", 1)], () => [Accounting],
+            r => { went.Add(r.Key); return Result.Success(); }, _ => null, _ => null,
+            goAsAdmin: r => { elevated.Add(r.Key); return Result.Success(); });
+
+        find.Show("inv");
+        window.Press(Key.Enter, ModifierKeys.Control | ModifierKeys.Shift);
+        Assert.Equal(["w:1"], elevated);
+        Assert.Empty(went);
+        // The box stays in front until the UAC prompt takes the screen (it closes on Deactivated), saying so.
+        Assert.True(window.IsOpen);
+        Assert.Equal(QuickFind.Elevating, window.Count.Text);
+        window.Dismiss();
+
+        find.Show("inv");
+        window.Press(Key.Enter, ModifierKeys.Shift);
+        Assert.Equal(["w:1"], went);
+        Assert.Single(elevated);
+    });
+
+    // A row with nothing to run elevated keeps its place, unlike a failed Enter, and the count says why.
+    [Fact]
+    public void Ctrl_shift_enter_on_a_row_it_cannot_elevate_keeps_the_row_and_says_so() => StaThread.Run(() =>
+    {
+        var window = new QuickFindWindow();
+        using var find = new QuickFind(window, () => [Window("w:1", "Invoice a", 1)], () => [Accounting],
+            _ => Result.Success(), _ => null, _ => null, goAsAdmin: _ => Result.Failure(AdminStart.NotPossible));
+
+        find.Show("inv");
+        window.Press(Key.Enter, ModifierKeys.Control | ModifierKeys.Shift);
+
+        Assert.True(window.IsOpen);
+        Assert.Equal(["w:1"], window.Keys);
+        Assert.Equal(AdminStart.NotPossible, window.Count.Text);
+        window.Dismiss();
+    });
+
     // The plan's Review Focus, item 1: the window closed between the search and Enter.
     [Fact]
     public void Going_to_a_closed_window_fails_without_switching() => StaThread.Run(() =>

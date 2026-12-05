@@ -65,6 +65,46 @@ public static class DetachedLauncher
             ? StartBrokenAway(CommandLineQuoting.ForCmdStartVerbatim(program, arguments, workingDirectory))
             : StartThroughShell(program, workingDirectory, info => info.Arguments = arguments);
 
+    // STARTS A PROGRAM AS ADMINISTRATOR, for quick find's Ctrl+Shift+Enter (Deskbar task 293be41a, AdminStart decides
+    // what). The shell's "runas" verb, which brings up the UAC prompt: `program` is an exe or a shell item such as
+    // `shell:AppsFolder\<parsing name>`, whose own "Run as administrator" verb the shell then invokes.
+    //
+    // OFF THE UI THREAD, and not waited for: ShellExecuteEx with "runas" returns only once the UAC prompt is answered,
+    // and the caller is the app's one UI thread, which the bar and every hook call share. So this answers success at
+    // once (with no process id, which every caller already reads as "expect it by name only") and the start runs on
+    // the pool. .NET runs the shell call itself on an STA thread of its own when the calling thread is not one.
+    // `failed` hears why it failed, for the trace; a "No" on the UAC prompt (ERROR_CANCELLED) is Petre's answer, not
+    // a failure, and is not reported.
+    //
+    // No package switch: the elevated process is created by Windows' AppInfo service after consent, not as a child
+    // that inherits the caller's package, so the cmd breakaway hop has nothing to break away from, and cmd's `start`
+    // has no way to ask for elevation anyway. Not yet measured under the Store copy.
+    // docs/superpowers/specs/2026-10-24-deskbar-store-packaging-design.md
+    public static Result<int?> StartAsAdministrator(string program, IReadOnlyList<string> arguments, string? workingDirectory, Action<string> failed)
+    {
+        Task.Run(() =>
+        {
+            try
+            {
+                var info = new ProcessStartInfo(program) { UseShellExecute = true, Verb = "runas", WorkingDirectory = workingDirectory ?? "" };
+                arguments.ToList().ForEach(info.ArgumentList.Add);
+                using var started = Process.Start(info);
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == ErrorCancelled)
+            {
+                // Petre said No on the UAC prompt: nothing to report.
+            }
+            catch (Exception e)
+            {
+                failed($"Could not run {program} as administrator: {e.Message}");
+            }
+        });
+        return Result.Success<int?>(null);
+    }
+
+    // The UAC prompt's "No", as ShellExecuteEx reports it.
+    const int ErrorCancelled = 1223;
+
     // The shell's start, as every call site did it before the package. `withArguments` puts the arguments in,
     // one by one (ArgumentList, quoted by .NET for the C runtime) or as one verbatim string (Arguments).
     static Result<int?> StartThroughShell(string program, string? workingDirectory, Action<ProcessStartInfo> withArguments) =>
