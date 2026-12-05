@@ -69,7 +69,17 @@ public sealed class ProcessMemory : IProcessMemory
         if (unread.Length > 0)
             return Result.Failure<string>($"no start time was read for {string.Join(", ", unread.Select(m => m.ProcessId))}, so it cannot be stopped safely");
 
-        var unjudged = LiveDescendants(processId, Sample())
+        // ONE fresh sample serves both guards below. A judged member (matched by pid AND start time, so a reused pid is not
+        // counted) that owns a visible window NOW opened it after MemoryStops.Check passed, which refuses any tree with a
+        // window; ending it would close a window the user is looking at, so the whole stop is refused, killing nothing.
+        var fresh = Sample();
+        var windowed = fresh
+            .Where(live => live.OwnsVisibleWindow && judged.Any(m => m.ProcessId == live.ProcessId && m.Started == live.Started))
+            .ToArray();
+        if (windowed.Length > 0)
+            return Result.Failure<string>($"{string.Join(", ", windowed.Select(p => $"{p.Name} {p.ProcessId}"))} opened a window since the check; the user closes their own apps");
+
+        var unjudged = LiveDescendants(processId, fresh)
             .Where(live => !judged.Any(m => m.ProcessId == live.ProcessId && m.Started == live.Started))
             .ToArray();
         if (unjudged.Length > 0)

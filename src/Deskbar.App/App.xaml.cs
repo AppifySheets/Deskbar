@@ -116,6 +116,11 @@ public partial class App : Application
     // Built right after managerActions, disposed with it.
     UsageInvestigationActions? usageInvestigations;
 
+    // The memory investigator (docs/superpowers/specs/2026-12-05-memory-investigator-design.md): a memory trip opens an
+    // investigation, a process snapshot and a session on a task, and `memory stop` ends what the guard allows. Built beside
+    // usageInvestigations, disposed with it.
+    MemoryInvestigationActions? memoryInvestigations;
+
     // A comment wakes its session (plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md): the per-session inbox
     // files under the state folder, which `claude-wait` registers waiters on, and the waker that delivers Petre's comments.
     // The process tree tells it whether a waiter's Claude process still runs (task adccefa9, CommentInbox.Orphans).
@@ -2300,6 +2305,12 @@ public partial class App : Application
                 // pipe's `usage investigate` and `usage alert`, read when the command arrives like the actions above.
                 InvestigatorFolder = Core.Tasks.UsageInvestigator.FolderIn(AppPaths.NewStateDir),
                 UsageInvestigate = note => usageInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                // The memory investigator's folder (its SessionStart line, and the gate of `memory stop` and `memory alert`)
+                // and the pipe's `memory investigate`, `memory processes` and `memory stop`.
+                MemoryInvestigatorFolder = Core.Tasks.MemoryInvestigator.FolderIn(AppPaths.NewStateDir),
+                MemoryInvestigate = note => memoryInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                MemoryProcesses = () => memoryInvestigations?.Processes() ?? Result.Failure<string>(ClaudeActionsNotReady),
+                MemoryStop = (pid, approved, session) => memoryInvestigations?.Stop(pid, approved, session) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 ManagerAlert = message => managerActions?.Alert(message) ?? Result.Failure(ClaudeActionsNotReady),
                 // The usage alarm (usage watch step 1, ClaudeSessions.Alarm.cs): `usage-alarm` shows its latest check, and
                 // `usage-alarm test <signal>` hands a trip made now to the investigator, as a real trip goes.
@@ -2549,8 +2560,10 @@ public partial class App : Application
             // Its state across a restart (KeepWarmSaved), beside state.json, so DESKBAR_APPDATA moves it too.
             keepWarmFile: Path.Combine(AppPaths.NewStateDir, Core.Tasks.KeepWarmSaved.FileName),
             // Usage watch step 2: a usage investigator Deskbar stopped while its question is up is not resumed by the
-            // keeper; Petre's answer resumes it (UsageInvestigations.Resting, UsageInvestigationActions' stop).
-            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId),
+            // keeper; Petre's answer resumes it (UsageInvestigations.Resting, InvestigationKeeper's stop). The memory
+            // investigator rests the same way over its own records.
+            leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId)
+                || Core.Tasks.UsageInvestigations.Resting(manager.State.MemoryInvestigations ?? [], tasks!.Board, taskId),
             // Task d425527d: each new task is sorted into the open ones by a cheap triage call (ClaudeSessions.Triage.cs).
             triageNewTasks: true)
         {
@@ -2825,6 +2838,22 @@ public partial class App : Application
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName), claudeHome, () => wakes!.Entries,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null);
+
+        // ...and the memory investigator (MemoryInvestigationActions), the same way: its own folder under the state folder, the
+        // same shim, and the OS adapter that reads and stops processes (Deskbar.Windows ProcessMemory). Its trips come from
+        // ClaudeSessions.MemoryTrips (the memory average, a command Claude Code stopped for memory); ObserveOn posts the
+        // hand-off to the dispatcher so a session never starts from inside the load reading's own callback.
+        var uiScheduler = new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher));
+        memoryInvestigations = new MemoryInvestigationActions(manager, tasks!, claudeSessions, claudeActions,
+            new Deskbar.Windows.Monitoring.ProcessMemory(), AppPaths.NewStateDir,
+            Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), uiScheduler,
+            trace: ClickTrace.On ? ClickTrace.Write : null);
+        claudeSessions.MemoryTrips
+            .ObserveOn(uiScheduler)
+            .Subscribe(trip => memoryInvestigations?.Trip(trip).Match(
+                said => ClickTrace.Write($"memory trip: {trip.Signal} handed to the investigator: {said}"),
+                refused => ClickTrace.Write($"memory trip: {trip.Signal} not handed to the investigator: {refused}")));
 
         // The usage alarm (ClaudeSessions.Alarm.cs; docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2):
         // its check ties calls to wakes through the same wake ledger, and each trip goes to the investigator, which owns
@@ -3879,6 +3908,7 @@ public partial class App : Application
             managerActions?.Dispose();
             screenLock?.Dispose();
             usageInvestigations?.Dispose();
+            memoryInvestigations?.Dispose();
             claudeActions?.Dispose();
             commentWaker?.Dispose();
             // Every permission question released: its hook script ends printing nothing, and the terminal asks.
@@ -4414,6 +4444,7 @@ public partial class App : Application
         managerActions?.Dispose();
         screenLock?.Dispose();
         usageInvestigations?.Dispose();
+        memoryInvestigations?.Dispose();
         claudeActions?.Dispose();
         commentWaker?.Dispose();
         // Every permission question left (none after a restart's handover, at the top) released: its hook script ends

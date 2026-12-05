@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -20,6 +22,11 @@ namespace Deskbar.App;
 //     WakeReason.MachineBusyResume and writes CarryOnLine, ClearLine takes the line back. While a task carries either line,
 //     ReserveMarked counts it: the keeper leaves its session alone, the stalled rules leave the task with Claude, and
 //     keep-warm keeps its cache warm within its own budget, oldest first as always.
+//   * THE MEMORY TRIPS (the memory investigator, spec 2026-12-05-memory-investigator-design.md, section 1): ObserveLoad also feeds
+//     MemoryWatch.Next, a second reader of the same samples that trips once per spell when the memory average reaches the
+//     threshold, whether or not the hold is on; BusyPauseTick raises a trip once per stop the first time ReapWaiting answers
+//     for a session (Claude Code stopped its background command for low memory). Both go out on MemoryTrips, on the UI
+//     thread, and the App hands each to MemoryInvestigationActions.Trip, which owns the cooldown and the day's cap.
 //   * THE MEASUREMENT (the task: "Measure whether CPU actually falls after the message"): the CPU average when the first
 //     pause of a spell went out, and two and five minutes later, is traced and kept for `machine-busy status`.
 public sealed partial class ClaudeSessions
@@ -40,6 +47,19 @@ public sealed partial class ClaudeSessions
     // (BusyPause.Unanswered, Deskbar task d2952322). Once per run, at the first poll that sees the ledger.
     bool busyToldRecovered;
 
+    // The memory watch's state (MemoryWatch: the samples of the last window and whether the average is over the threshold).
+    MemoryWatchState memoryWatch = MemoryWatchState.Empty;
+
+    // The memory trips (the header): a Subject written on the UI thread by ObserveLoad and BusyPauseTick.
+    readonly Subject<UsageTrip> memoryTrips = new();
+
+    /// <summary>The memory investigator's trips: signal `memory` (the average reached the threshold) and `low-memory-stop` (a command Claude Code stopped for memory).</summary>
+    public IObservable<UsageTrip> MemoryTrips => memoryTrips.AsObservable();
+
+    // The stop each session has already raised a trip for (its moment), so one stop trips once, not once a poll. Memory only:
+    // after a restart a stop still waiting trips again, which the investigation's cooldown absorbs as a line on the open one.
+    ImmutableDictionary<string, DateTimeOffset> reapTripped = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
     // What the last spell's pause did to the CPU (see the header).
     PauseProbe? pauseProbe;
 
@@ -57,6 +77,11 @@ public sealed partial class ClaudeSessions
         var next = MachineLoad.Next(load, new LoadSample(scheduler.Now, cpu, memory), settings);
         if (next.Busy != load.Busy) trace?.Invoke(MachineLoad.TraceLine(next, settings));
         load = next;
+        // The memory watch reads the same sample with the same settings but ignores settings.On (MemoryWatch's header).
+        var (watch, tripped) = MemoryWatch.Next(memoryWatch, new LoadSample(scheduler.Now, cpu, memory), settings);
+        memoryWatch = watch;
+        if (tripped)
+            memoryTrips.OnNext(new UsageTrip(scheduler.Now, MemoryInvestigations.BusySignal, Inv($"{MemoryWatch.Average(watch):0}% in use")));
     }
 
     // The pace's Busy input (PaceInputNow).
@@ -138,7 +163,7 @@ public sealed partial class ClaudeSessions
                     // (MemoryReap, Deskbar task c8277135); read from the transcript's tail, cached per file state. A stop
                     // this run already sent back is not waiting (reapSent): the ledger calls the carry-on delivered before
                     // the transcript holds its words, and in between the stop would read as untold (review of the branch).
-                    ReapWaiting(item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at));
+                    ReapWaitingTripping(item.Task, item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at));
             })
             .ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
@@ -164,6 +189,23 @@ public sealed partial class ClaudeSessions
             .ToImmutableDictionary();
         // Kept while its session is an open task's latest: the stop it names is in that transcript until a newer one.
         reapSent = reapSent.Where(pair => LatestOfOpenTask(pair.Key).HasValue).ToImmutableDictionary();
+        reapTripped = reapTripped.Where(pair => LatestOfOpenTask(pair.Key).HasValue).ToImmutableDictionary();
+    }
+
+    // ReapWaiting for a candidate, and the memory investigator's `low-memory-stop` trip the FIRST time it answers with a
+    // stop's moment for this session (the stop is the signal: memory was short enough for Claude Code to end a command).
+    // The summary names the task, since the title of such an investigation is fixed words. Once per stop: reapTripped holds
+    // the moment already raised.
+    Maybe<DateTimeOffset> ReapWaitingTripping(TaskItem task, TaskSession session, DateTimeOffset now)
+    {
+        var at = ReapWaiting(session, now);
+        if (at.HasValue && !(reapTripped.TryGetValue(session.Id, out var raised) && raised == at.Value))
+        {
+            reapTripped = reapTripped.SetItem(session.Id, at.Value);
+            memoryTrips.OnNext(new UsageTrip(now, MemoryInvestigations.ReapSignal,
+                $"Claude Code stopped a command of task {task.Id.ToString()[..8]} \"{task.Title}\" for low memory"));
+        }
+        return at;
     }
 
     // A RESTART BEFORE THE MARK (Deskbar task d2952322, BusyPause.Unanswered has the story): the pauses an earlier run sent

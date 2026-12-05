@@ -1,0 +1,323 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.IO;
+using System.Reactive.Concurrency;
+using System.Reactive.Disposables;
+using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
+using CSharpFunctionalExtensions;
+using Deskbar.Core;
+using Deskbar.Core.Abstractions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// THE MEMORY INVESTIGATOR, THE APP'S HALF (Task 7 of the plan for
+// docs/superpowers/specs/2026-12-05-memory-investigator-design.md, sections 1 to 6). A sibling of UsageInvestigationActions,
+// built the same way. Core holds the rules (MemoryWatch and MemoryInvestigations: the trip and the cooldown's gap;
+// MemorySnapshots: the snapshot; MemoryStops: what may be stopped; MemoryInvestigator: the folder, the start arguments and
+// the brief); the usage investigator's types carry the records (UsageInvestigation, UsageInvestigations.Decide). This class
+// joins them to the pieces that act:
+//
+//   1. A TRIP. Automatic ones arrive from ClaudeSessions.MemoryTrips (the memory average reached the threshold; Claude Code
+//      stopped a command for low memory); `memory investigate [<note>]` makes one by hand. Trip decides by the cooldown
+//      (UsageInvestigations.Decide with MemoryInvestigations.Gap for BOTH gaps): a Deskbar line on the open investigation, a
+//      new investigation (with a session, or past the day's cap with the snapshot alone), or nothing. While the setting
+//      `memory-investigations-per-day` is 0, automatic trips are skipped altogether (the setting's off switch); a trip by
+//      hand is the user's own ask and follows the cooldown's rule for it.
+//   2. A NEW INVESTIGATION. Its task is added at once in the "Deskbar" workspace (none when none is called that), assigned to
+//      Claude and titled after the signal, its record stored in state.json (AppState.MemoryInvestigations). Then, OFF the UI
+//      thread, the process list is sampled (several hundred processes, command lines read from their PEBs), the snapshot built
+//      and its Markdown written as Deskbar's FIRST line on the task. Only then does the session start, so its first
+//      `task show` finds it, through ClaudeSessions.StartInvestigator (which joins it to the task). Its read roots are the
+//      user profile plus the working folder of every Claude session that owns a holder in the snapshot, known at the trip.
+//   3. THE STOP of an idle investigator whose question is up, and the record following its session id, are
+//      InvestigationKeeper's, shared with the usage investigator (leaveAlone in App.xaml.cs asks both).
+//   4. `memory processes` and `memory stop` arrive on the pipe (RemoteControl.Memory.cs). Stop is the only thing in Deskbar
+//      that ends a process on the user's machine, so it is the most guarded code here (see Stop).
+//
+// REUSED WAKE REASON. The session is recorded in the wake ledger as WakeReason.UsageInvestigation, as the usage investigator
+// is: the ledger only tells Deskbar's own starts apart from the user's, and ReserveStop.Exempt lets that reason through the
+// reserve, which an investigation must not wait behind either.
+//
+// THREADS. Trip, Investigate, Stop and the keeper's tick run on the UI thread (the pipe's requests run there); the snapshot is
+// taken on the task pool and the answer brought back with ObserveOn. Processes() takes its snapshot on the calling (UI) thread,
+// because the pipe's handler is synchronous; it is the pipe's thread being held for the length of one snapshot.
+public sealed class MemoryInvestigationActions : IDisposable
+{
+    /// <summary>The workspace an investigation's task is added in, by name (the usage investigator's: both live in "Deskbar").</summary>
+    public const string WorkspaceName = UsageInvestigationActions.WorkspaceName;
+
+    const double GiB = 1024d * 1024 * 1024;
+
+    readonly WorkspaceManager manager;
+    readonly TaskService tasks;
+    readonly ClaudeSessions sessions;
+    readonly ClaudeTaskActions actions;
+    readonly IProcessMemory processes;
+    readonly IScheduler scheduler;
+    readonly Action<string>? trace;
+    readonly TimeZoneInfo zone;
+    readonly int ownProcessId;
+
+    // The investigator's own folder, the shim as its allow rules and brief name it, and the user profile (a read root).
+    readonly string folder;
+    readonly string shim;
+    readonly string userProfile;
+
+    // The shared keeper (the stop of an idle investigator, the record following its session) and the snapshots and starts in
+    // flight, ended on Dispose.
+    readonly InvestigationKeeper keeper;
+    readonly CompositeDisposable running = new();
+
+    // The stops Deskbar made this run (MemoryStops.CameBackWithin reads them): memory only, a restart forgets them.
+    IReadOnlyList<StopRecord> stops = [];
+
+    /// <param name="stateDir">Deskbar's state folder (AppPaths.NewStateDir); the investigator's folder goes under it.</param>
+    /// <param name="shimPath">The `deskbar.cmd` ControlCommandLine.WriteShim writes in the state folder.</param>
+    /// <param name="userProfile">The user profile, the first read root (Environment.SpecialFolder.UserProfile).</param>
+    /// <param name="scheduler">Where answers land and the tick runs: the UI thread in the app.</param>
+    /// <param name="shortPath">The 8.3 short form of a path (ShortPath.Of), for a shim path with a space.</param>
+    /// <param name="ownProcessId">Deskbar's own process id (the stop guard refuses it); the running process's by default.</param>
+    public MemoryInvestigationActions(WorkspaceManager manager, TaskService tasks, ClaudeSessions sessions, ClaudeTaskActions actions,
+        IProcessMemory processes, string stateDir, string shimPath, string userProfile, IScheduler scheduler,
+        Action<string>? trace = null, Func<string, string>? shortPath = null, TimeZoneInfo? zone = null, int? ownProcessId = null)
+    {
+        this.manager = manager;
+        this.tasks = tasks;
+        this.sessions = sessions;
+        this.actions = actions;
+        this.processes = processes;
+        this.scheduler = scheduler;
+        this.trace = trace;
+        this.zone = zone ?? TimeZoneInfo.Local;
+        this.ownProcessId = ownProcessId ?? Environment.ProcessId;
+        this.userProfile = userProfile;
+        folder = MemoryInvestigator.FolderIn(stateDir);
+        shim = ManagerActions.ShimCommand(shimPath, shortPath ?? Deskbar.Windows.Control.ShortPath.Of);
+        keeper = new InvestigationKeeper(() => manager.State.MemoryInvestigations ?? [], manager.SetMemoryInvestigations, tasks, sessions,
+            scheduler, trace, "memory investigator");
+    }
+
+    /// <summary>
+    /// `memory investigate [<note>]`: a trip by hand (UsageTrip.Manual, the note as its summary, "started by hand" without
+    /// one so the title never ends at a bare colon), decided by the cooldown and answered at once. Called on the UI thread.
+    /// </summary>
+    public Result<string> Investigate(string note) =>
+        Trip(new UsageTrip(scheduler.Now, UsageTrip.Manual, note.Length > 0 ? note : "started by hand"));
+
+    /// <summary>
+    /// Any trip, decided by the cooldown and carried out (the header, item 1). The answer says what Deskbar did, in a line.
+    /// Called on the UI thread.
+    /// </summary>
+    public Result<string> Trip(UsageTrip trip)
+    {
+        var perDay = manager.State.MemoryInvestigationsPerDayInEffect;
+        if (perDay == 0 && trip.Signal != UsageTrip.Manual)
+            return Result.Success("Nothing started: memory-investigations-per-day is 0, so automatic memory trips are skipped.");
+        var past = UsageInvestigations.Kept(manager.State.MemoryInvestigations ?? [], trip.At);
+        return UsageInvestigations.Decide(past, tasks.Board, trip, perDay, zone, MemoryInvestigations.Gap, MemoryInvestigations.Gap) switch
+        {
+            // One investigation at a time: the open one hears about the new trip (with a fresh look at memory), nothing starts.
+            InvestigationStep.AddLine add => FurtherLine(add.TaskId, trip)
+                .Map(() => $"An investigation is open already (task {Short(add.TaskId)}): the trip is a line on it, and no second session starts."),
+            InvestigationStep.Wait wait => Result.Success($"Nothing started: {wait.Why}."),
+            // A session needs Claude sessions on (the hooks that join it and carry its `task ask`); with them off the trip
+            // still gets its task and snapshot.
+            InvestigationStep.Start when manager.State.ClaudeTasksInEffect => Opened(trip, past, start: true),
+            InvestigationStep.Start or InvestigationStep.DigestOnly => Opened(trip, past, start: false),
+            var step => Result.Failure<string>($"Unknown investigation step {step}"),
+        };
+    }
+
+    /// <summary>
+    /// `memory processes`: the snapshot taken now, as the Markdown the investigator reads on its task. On the calling thread
+    /// (the pipe's handler is synchronous), so the UI thread is held for one sample.
+    /// </summary>
+    public Result<string> Processes() =>
+        Result.Try(() => Snapshot(scheduler.Now, tasks.Board, stops, Average()).Markdown(zone));
+
+    /// <summary>
+    /// `memory stop <pid> [--approved] --session <id>`, the only way Deskbar ends a process (spec section 4). EVERYTHING is
+    /// checked again here, on this machine's state NOW, whatever the pipe or the snapshot said:
+    ///   * the session must be the open memory investigation's (UsageInvestigations.OpenFrom);
+    ///   * `--approved` is only a claim. It counts when MemoryStops.Approved holds on the investigation's own thread: the
+    ///     latest question there is the investigator's, names the pid, and the user replied after it. A claim that does not
+    ///     hold is run as no approval, so the two refusals the user may lift stay in force;
+    ///   * the process list is sampled FRESH (never the trip's snapshot, which may be minutes old) and MemoryStops.Check runs
+    ///     on it immediately before the stop;
+    ///   * the plan's tree goes to IProcessMemory.Stop as the very samples that were judged, and the adapter ends exactly
+    ///     those, each by handle with its start time matched, refusing when something new sits under the root or a judged
+    ///     process has opened a window since.
+    /// A success is kept as a StopRecord (so the same program coming back is not stopped again without the user), written as
+    /// a Deskbar line on the investigation's task, traced, and answered in the same words. Called on the UI thread.
+    /// </summary>
+    public Result<string> Stop(int pid, bool approved, string sessionId)
+    {
+        var board = tasks.Board;
+        return UsageInvestigations.OpenFrom(manager.State.MemoryInvestigations ?? [], board, sessionId, "memory stop")
+            .Bind(record => board.Tasks.TryFirst(t => t.Id == record.TaskId).ToResult("the investigation's task is gone")
+                .Bind(task => StopChecked(pid, approved, sessionId, task, record.SessionId ?? sessionId)));
+    }
+
+    // The fresh sample, the guard and the stop (see Stop).
+    Result<string> StopChecked(int pid, bool approved, string sessionId, TaskItem task, string recordSession)
+    {
+        var now = scheduler.Now;
+        var samples = processes.Sample();
+        var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
+        var earned = approved && MemoryStops.Approved(task, pid, recordSession);
+        return MemoryStops.Check(pid, byPid, Memoized(processes.CommandLineOf), tasks.Board, ownProcessId, earned, stops, now)
+            // A claimed approval that is not on the thread must not read as a plain "ask the user" the session already did.
+            .MapError(error => approved && !earned
+                ? $"{error} (--approved was claimed, but no question of yours that names pid {pid} has a reply from the user after it on this task)"
+                : error)
+            .Bind(plan => processes.Stop(plan.Tree.Where(byPid.ContainsKey).Select(id => byPid[id]).ToList(), pid)
+                .Map(detail => Stopped(task, plan, byPid[pid], detail, now)));
+    }
+
+    // A stop that went: kept, written on the task, traced, and the words handed back as the reply.
+    string Stopped(TaskItem task, StopPlan plan, ProcessSample process, string detail, DateTimeOffset now)
+    {
+        var owner = plan.Owner.Map(o => o.SessionId).GetValueOrDefault("");
+        // Kept for CameBackWithin only (and a little longer than that), so the list does not grow for the run's whole life.
+        stops = [.. stops.Where(s => now - s.At <= MemoryStops.CameBackWithin * 2), new StopRecord(owner, process.Name, now)];
+        var under = plan.Owner.Match(
+            o => o.Task.Match(t => $"session {o.SessionId} of task {Short(t.Id)} \"{t.Title}\"", () => $"session {o.SessionId} (no Deskbar task)"),
+            () => "no Claude session");
+        var words = $"Stopped {process.Name} (pid {process.ProcessId}, {Gb(plan.Bytes)}) under {under} ({detail})";
+        tasks.Note(task.Id, words).TapError(e => trace?.Invoke($"memory investigator: stop not written on {task.Id}: {e}"));
+        trace?.Invoke($"memory investigator: {words}");
+        return words;
+    }
+
+    // A further trip on the open investigation: a fresh look at memory off the UI thread, then the line on its task.
+    Result FurtherLine(Guid taskId, UsageTrip trip)
+    {
+        var (board, recent, average) = (tasks.Board, stops, Average());
+        running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average)), TaskPoolScheduler.Default)
+            .ObserveOn(scheduler)
+            .Subscribe(snapshot => tasks.Note(taskId, snapshot.Match(
+                    s => MemoryInvestigator.FurtherTrip(trip, s, zone),
+                    error => $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}. Memory could not be read: {error}"))
+                .TapError(e => trace?.Invoke($"memory investigator: further trip not written on {taskId}: {e}"))));
+        return Result.Success();
+    }
+
+    // A new investigation: its task and record now, the snapshot and the session after.
+    Result<string> Opened(UsageTrip trip, IReadOnlyList<UsageInvestigation> past, bool start)
+    {
+        var workspace = manager.State.Workspaces
+            .TryFirst(w => string.Equals(w.Name, WorkspaceName, StringComparison.OrdinalIgnoreCase))
+            .Map(w => w.Id);
+        return tasks.AddNote(MemoryInvestigator.Title(trip, zone), workspace)
+            .Check(task => tasks.Assign(task.Id, Assignee.Claude))
+            .Tap(task =>
+            {
+                manager.SetMemoryInvestigations([.. past, new UsageInvestigation(task.Id, trip.Signal, trip.At) { Started = start }], scheduler.Now);
+                trace?.Invoke($"memory investigator: {trip.Signal} at {trip.At:O} opened task {task.Id}, {(start ? "with" : "without")} a session");
+                Gather(task, trip, start);
+            })
+            .Map(task => start
+                ? $"Task {Short(task.Id)} \"{task.Title}\" holds the investigation: Deskbar writes the snapshot on it, then starts the investigator on {manager.State.MemoryInvestigatorModelInEffect}."
+                : $"Task {Short(task.Id)} \"{task.Title}\" holds the snapshot. No investigator starts ({(manager.State.ClaudeTasksInEffect ? "the day's investigator sessions are used" : "Claude sessions are off")}).");
+    }
+
+    // The snapshot off the UI thread, written on the task back on it, then the session when there is to be one. What the
+    // snapshot needs from the UI thread (the board, the stops, the load average) is taken here, before the work leaves it.
+    void Gather(TaskItem task, UsageTrip trip, bool start)
+    {
+        var (board, recent, average) = (tasks.Board, stops, Average());
+        running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average)), TaskPoolScheduler.Default)
+            .ObserveOn(scheduler)
+            .Subscribe(snapshot =>
+            {
+                snapshot.Match(
+                    s => tasks.Note(task.Id, s.Markdown(zone)).TapError(e => trace?.Invoke($"memory investigator: snapshot not written on {task.Id}: {e}")),
+                    error => tasks.Note(task.Id, $"Deskbar could not build the memory snapshot: {error}"));
+                if (start) Start(task, trip, snapshot.Match(ReadRootsOf, _ => [userProfile]));
+            }));
+    }
+
+    // The memory average over the load window (the bar's readings), 0 before the first; the snapshot's "two-minute average".
+    double Average() => sessions.MachineLoadNow().Map(load => load.Memory).GetValueOrDefault(0);
+
+    // THE SNAPSHOT (MemorySnapshots.Build over a fresh process sample). Off the UI thread for a trip, so it takes the board and
+    // the stops as values. `stoppable` is the stop guard without approval, so every row says whether `memory stop` would
+    // accept it. The percentage in use is the load average (the bar's readings), the total the machine's physical memory.
+    MemorySnapshot Snapshot(DateTimeOffset at, TaskBoard board, IReadOnlyList<StopRecord> recent, double average)
+    {
+        var samples = processes.Sample();
+        var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
+        var commandLineOf = Memoized(processes.CommandLineOf);
+        return MemorySnapshots.Build(samples, commandLineOf, board, average, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / GiB, average, at,
+            id => StoppableWithoutApproval(MemoryStops.Check(id, byPid, commandLineOf, board, ownProcessId, approved: false, recent, at)));
+    }
+
+    // The guard's verdict as the snapshot's plain Result: the plan itself is not needed there.
+    static Result StoppableWithoutApproval(Result<StopPlan> check) => check.IsSuccess ? Result.Success() : Result.Failure(check.Error);
+
+    // One command-line read per process: the snapshot's owner walk and the stop guard pass through the same claude ancestors.
+    static Func<int, Maybe<string>> Memoized(Func<int, Maybe<string>> read)
+    {
+        var cache = new Dictionary<int, Maybe<string>>();
+        return pid => cache.TryGetValue(pid, out var known) ? known : cache[pid] = read(pid);
+    }
+
+    // The session may read the user profile and the working folder of every Claude session that owns a holder in the snapshot
+    // (its repository, its logs), known at the trip. An owner with no Deskbar task has no folder Deskbar knows.
+    IReadOnlyList<string> ReadRootsOf(MemorySnapshot snapshot) =>
+        snapshot.Top.Select(row => row.Owner).Where(owner => owner.HasValue).Select(owner => owner.Value)
+            .Concat(snapshot.Sessions.Select(s => s.Owner))
+            .SelectMany(owner => owner.Task.Match(
+                task => task.Sessions.Where(s => s.Id.Equals(owner.SessionId, StringComparison.OrdinalIgnoreCase)
+                        || s.Id.StartsWith(owner.SessionId, StringComparison.OrdinalIgnoreCase))
+                    .Select(s => s.Folder),
+                () => []))
+            .Where(path => path.Length > 0)
+            .Prepend(userProfile)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    // The session, once the snapshot is on the task. Its id goes on the record when the start finds it; a start that was not
+    // listed in time joins its task later through the poll, and the keeper's tick takes the id from there.
+    void Start(TaskItem task, UsageTrip trip, IReadOnlyList<string> readRoots)
+    {
+        var briefed = tasks.Board.Tasks.TryFirst(t => t.Id == task.Id).GetValueOrDefault(task);
+        var arguments = Result.Try(() => Directory.CreateDirectory(folder))
+            .Map(_ => MemoryInvestigator.StartArguments(manager.State.MemoryInvestigatorModelInEffect, shim, readRoots, folder,
+                MemoryInvestigator.Brief(briefed, trip, shim, zone)));
+        if (arguments.IsFailure)
+        {
+            Failed(task, $"its folder {folder} could not be made: {arguments.Error}");
+            return;
+        }
+        running.Add(Observable.Defer(() => sessions.StartInvestigator(task, folder, arguments.Value).ToObservable(scheduler))
+            .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
+            .Subscribe(found => found.Match(
+                sessionId =>
+                {
+                    trace?.Invoke($"memory investigator: session {sessionId} started on {task.Id}");
+                    keeper.Update(task.Id, record => record with { SessionId = sessionId });
+                },
+                error => Failed(task, error))));
+    }
+
+    // A start that failed: said on the task, where the user looks, and an untrusted folder offered for trust as the manager's is.
+    void Failed(TaskItem task, string error)
+    {
+        trace?.Invoke($"memory investigator: not started on {task.Id}: {error}");
+        tasks.Note(task.Id, $"The memory investigator did not start: {error}");
+        if (error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
+    }
+
+    static string Short(Guid id) => id.ToString()[..8];
+
+    static string Gb(long bytes) => (bytes / GiB).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+
+    public void Dispose()
+    {
+        keeper.Dispose();
+        running.Dispose();
+    }
+}
