@@ -32,6 +32,10 @@ public sealed class MemoryStopTests
         P(50, "lsass", 1),
         P(OwnPid, "Deskbar", 1),
         P(60, "python", 11),                    // another python under the same session
+        P(70, "pwsh", 1),                       // a windowless shell that launched a claude
+        P(71, "claude", 70),
+        P(72, "cmd", 1),                        // a windowless shell that launched Deskbar
+        P(73, "Deskbar", 72),
     ];
 
     static readonly IReadOnlyDictionary<int, ProcessSample> ByPid = Processes.ToDictionary(p => p.ProcessId);
@@ -80,6 +84,14 @@ public sealed class MemoryStopTests
         Assert.Equal($"python came back after a stop at {at.ToLocalTime():HH:mm}: ask the user, then use --approved", error);
     }
 
+    // The plan ends the whole tree, so claude and Deskbar are refused wherever they sit in it, approved or not.
+    [Fact]
+    public void A_windowless_parent_of_claude_or_deskbar_is_refused_even_approved()
+    {
+        Assert.Equal("pwsh has a Claude Code process under it: closing a session is task close --stop-claude, the user's choice", Error(Check(70, approved: true)));
+        Assert.Equal("cmd has Deskbar itself under it", Error(Check(72, approved: true)));
+    }
+
     [Fact]
     public void Approved_lifts_no_claude_ancestor_and_came_back_only()
     {
@@ -113,27 +125,69 @@ public sealed class MemoryStopTests
         Assert.Equal(SessionId, plan.Owner.Value.SessionId);
     }
 
-    static TaskComment Comment(bool byClaude, int minute, string text, bool asks = false) =>
-        new(Guid.NewGuid(), byClaude ? Maybe<string>.From(SessionId) : Maybe<string>.None, Now.AddMinutes(minute), text) { Asks = asks };
+    // author: the investigator's own session, the user, another session, Deskbar, the manager, or a session's
+    // `task comment --from-claude` (stored with no session id, marked FromClaude).
+    static TaskComment Comment(string author, int minute, string text, bool asks = false, bool settled = false) =>
+        new(Guid.NewGuid(), author switch
+        {
+            "claude" => Maybe<string>.From(SessionId),
+            "other" => Maybe<string>.From("99999999-0000-0000-0000-000000000000"),
+            "deskbar" => Maybe<string>.From(TaskComment.DeskbarAuthor),
+            "manager" => Maybe<string>.From(TaskComment.ManagerAuthor),
+            _ => Maybe<string>.None,
+        }, Now.AddMinutes(minute), text)
+        {
+            Asks = asks,
+            FromClaude = author == "fromclaude",
+            Settled = settled ? Now.AddMinutes(minute + 1) : Maybe<DateTimeOffset>.None,
+        };
 
     static TaskItem Investigation(params TaskComment[] comments) =>
         new(Guid.NewGuid(), "Memory", Maybe<Guid>.None, TaskStatus.InProgress, "", Maybe<string>.None, Now, Now, Now, [], comments);
 
+    static bool Approved(int pid, params TaskComment[] comments) => MemoryStops.Approved(Investigation(comments), pid, SessionId);
+
     [Fact]
     public void Approved_needs_the_pid_in_the_latest_question_and_a_later_user_reply()
     {
-        // the pid in the latest question, then a user reply
-        Assert.True(MemoryStops.Approved(Investigation(Comment(true, 0, "Stop 4242?", asks: true), Comment(false, 1, "yes")), 4242));
+        Assert.True(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("user", 1, "yes")));
         // the pid only in an older question
-        Assert.False(MemoryStops.Approved(Investigation(
-            Comment(true, 0, "Stop 4242?", asks: true), Comment(true, 1, "Stop 5000?", asks: true), Comment(false, 2, "yes")), 4242));
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("claude", 1, "Stop 5000?", asks: true), Comment("user", 2, "yes")));
         // no reply
-        Assert.False(MemoryStops.Approved(Investigation(Comment(true, 0, "Stop 4242?", asks: true)), 4242));
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true)));
         // reply before the question
-        Assert.False(MemoryStops.Approved(Investigation(Comment(false, 0, "yes"), Comment(true, 1, "Stop 4242?", asks: true)), 4242));
+        Assert.False(Approved(4242, Comment("user", 0, "yes"), Comment("claude", 1, "Stop 4242?", asks: true)));
         // a pid that only contains the number is not a whole word
-        Assert.False(MemoryStops.Approved(Investigation(Comment(true, 0, "Stop 42421?", asks: true), Comment(false, 1, "yes")), 4242));
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 42421?", asks: true), Comment("user", 1, "yes")));
         // a comment that does not ask is no question
-        Assert.False(MemoryStops.Approved(Investigation(Comment(true, 0, "Stop 4242?"), Comment(false, 1, "yes")), 4242));
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?"), Comment("user", 1, "yes")));
     }
+
+    [Fact]
+    public void A_comment_run_from_inside_a_claude_session_is_not_the_users_reply() =>
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("fromclaude", 1, "yes")));
+
+    [Fact]
+    public void A_later_ask_by_deskbar_or_the_manager_supersedes_the_investigators_question()
+    {
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("deskbar", 1, "Something else?", asks: true), Comment("user", 2, "yes")));
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true), Comment("manager", 1, "Stop 4242?", asks: true), Comment("user", 2, "yes")));
+    }
+
+    [Fact]
+    public void A_question_by_another_session_or_the_manager_is_not_the_investigators()
+    {
+        Assert.False(Approved(4242, Comment("other", 0, "Stop 4242?", asks: true), Comment("user", 1, "yes")));
+        Assert.False(Approved(4242, Comment("manager", 0, "Stop 4242?", asks: true), Comment("user", 1, "yes")));
+    }
+
+    [Fact]
+    public void A_settled_question_is_no_question() =>
+        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true, settled: true), Comment("user", 2, "yes")));
+
+    [Fact]
+    public void The_investigators_session_id_matches_by_prefix_either_way() =>
+        Assert.True(MemoryStops.Approved(
+            Investigation(Comment("claude", 0, "Stop 4242?", asks: true), Comment("user", 1, "yes")), 4242, SessionId[..8].ToUpperInvariant()));
 }
+

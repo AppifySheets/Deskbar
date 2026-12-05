@@ -58,11 +58,20 @@ public static class MemoryStops
         var owner = ProcessOwners.Of(processId, byPid, commandLineOf, board);
 
         // Hard rules first: whatever `approved` says, these hold.
-        if (processId == ownProcessId || Is(process, "Deskbar")) return Result.Failure<StopPlan>("that is Deskbar itself");
-        if (Is(process, "claude"))
-            return Result.Failure<StopPlan>("that is a Claude Code process: closing a session is task close --stop-claude, the user's choice");
+        // Deskbar and claude are checked over the WHOLE tree, like the window: the plan ends every member, so a windowless
+        // shell or extension host that merely sits above a claude (or a Deskbar started from a session's shell) must be
+        // refused as firmly as the claude itself. The reply names the member found.
+        var members = tree.Select(pid => byPid.TryGetValue(pid, out var member) ? member : null).OfType<ProcessSample>().ToArray();
+        bool IsDeskbar(ProcessSample p) => p.ProcessId == ownProcessId || Is(p, "Deskbar");
+
+        if (members.FirstOrDefault(IsDeskbar) is { } deskbar)
+            return Result.Failure<StopPlan>(deskbar.ProcessId == processId ? "that is Deskbar itself" : $"{name} has Deskbar itself under it");
+        if (members.FirstOrDefault(p => Is(p, "claude")) is { } claude)
+            return Result.Failure<StopPlan>(claude.ProcessId == processId
+                ? "that is a Claude Code process: closing a session is task close --stop-claude, the user's choice"
+                : $"{name} has a Claude Code process under it: closing a session is task close --stop-claude, the user's choice");
         if (SystemNames.Contains(name) || processId <= 4) return Result.Failure<StopPlan>($"{name} is a system process");
-        if (tree.Any(pid => byPid.TryGetValue(pid, out var member) && member.OwnsVisibleWindow))
+        if (members.Any(member => member.OwnsVisibleWindow))
             return Result.Failure<StopPlan>($"{name} (or a process under it) has a window: the user closes their own apps");
 
         // The two the user may lift. With approval neither is asked.
@@ -84,15 +93,21 @@ public static class MemoryStops
     }
 
     /// <summary>
-    /// True when the investigation task's latest question by Claude names the pid as a whole word and the user wrote a later
-    /// entry. Only the latest asking entry counts, so an old question that named the pid cannot approve a new stop, and a
-    /// reply written before the question is no answer.
+    /// True when the latest question on the investigation task, whoever asked, is the investigator's own (a comment by
+    /// <paramref name="investigatorSessionId"/>), is not settled, names the pid as a whole word, and the USER wrote a later
+    /// comment. Taking the latest asking comment of any author means a later ask by Deskbar or the manager supersedes the
+    /// investigator's, so an answer to that one is no approval. The user's comment has no session id and is neither
+    /// Deskbar's, the manager's nor marked FromClaude: `task comment` run inside a session is stored with no session id too,
+    /// and without that mark the investigator could approve its own stop.
     /// </summary>
-    public static bool Approved(TaskItem investigation, int processId)
+    public static bool Approved(TaskItem investigation, int processId, string investigatorSessionId)
     {
-        var latestAsk = investigation.Comments.Where(c => c.Asks && c.SessionId.HasValue && !c.ByDeskbar).OrderBy(c => c.At).LastOrDefault();
+        var latestAsk = investigation.Comments.Where(c => c.Asks).OrderBy(c => c.At).LastOrDefault();
         return latestAsk is not null
+            && latestAsk.BySession
+            && SameSession(latestAsk.SessionId.Value, investigatorSessionId)
+            && latestAsk.Settled.HasNoValue
             && Regex.IsMatch(latestAsk.Markdown, $@"\b{processId}\b")
-            && investigation.Comments.Any(c => c.SessionId.HasNoValue && c.At > latestAsk.At);
+            && investigation.Comments.Any(c => c.SessionId.HasNoValue && !c.FromClaude && c.At > latestAsk.At);
     }
 }

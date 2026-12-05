@@ -282,6 +282,8 @@ public class RemoteControlTaskTests
 
         Assert.Equal(["from Petre"], heard);
         Assert.Equal(["from Petre", "from a session"], Only.Comments.Select(c => c.Markdown));
+        // A session's comment carries no session id, so the mark is the only thing telling it from his (MemoryStops.Approved).
+        Assert.Equal([false, true], Only.Comments.Select(c => c.FromClaude));
     }
 
     // The manager session (docs/superpowers/specs/2026-11-25-manager-session-design.md) is told by --from its own folder.
