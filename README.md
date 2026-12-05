@@ -978,6 +978,21 @@ read-only Sonnet session on it. It either marks the task done with what it found
 choices, and has the manager alert you (with no manager today, the task is marked urgent). Deskbar stops it once its
 question is up, and your answer brings it back. One is open at a time, four a day at most
 (`usage-investigations-per-day`, `usage-investigator-model`).
+When memory runs out, Deskbar starts a second investigator the same way. Two things trip it: the two-minute memory
+average going over the busy threshold (whether or not Deskbar holds its work for it), and Claude Code stopping a
+session's command for low memory. CPU alone trips nothing. Deskbar adds a task with a snapshot of the programs holding
+most, the largest processes and which Claude session and task started each, and starts a small Sonnet session on it with
+no MCP servers of its own. It looks at logs and command lines for why, and ends what a Claude session started and left
+idle with `deskbar.cmd memory stop`. It refuses a process that has a window (or has one under it), a `claude.exe`
+process, Deskbar itself, and one whose parent chain has no Claude session. Each stop is checked again just before it
+runs, so it also refuses when something new started under the process, or a window opened, since the check. A server a
+session restarts within 30 minutes is not stopped twice: the investigator asks you instead. Anything else, such as your
+own app or a whole session, it asks you about with up to three choices and has the manager tell you. Name the pids in
+your answer and it may then stop them with `--approved`; a window or a session is never stopped that way, so you close
+those. One investigation is open at a time, with 30 minutes of quiet after it closes, and four a day at most
+(`memory-investigations-per-day`; at 0 a trip starts nothing). `memory investigate [<note>]` starts one by hand and
+does not count against the cap, and `memory processes` prints the snapshot now. `memory-investigator-model` picks the
+model.
 
 Deskbar paces its own work to that meter. **Pace sessions to the usage limit**, under the max sessions box in Manage
 (on by default, `deskbar.cmd usage-pace on|off`), works out how many sessions the five-hour window can afford to keep
