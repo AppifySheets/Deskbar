@@ -191,6 +191,10 @@ public sealed class ReserveStopTests
         Assert.Equal(Now, ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UsageInvestigation)], "s1", Now).Value);
 
     [Fact]
+    public void The_memory_investigator_is_exempt() =>
+        Assert.Equal(Now, ReserveStop.ExemptWakeAt([Wake(10, WakeReason.MemoryInvestigation)], "s1", Now).Value);
+
+    [Fact]
     public void A_session_with_no_wake_is_not_exempt() =>
         Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserComment, "s2")], "s1", Now).HasNoValue);
 

@@ -36,13 +36,14 @@ namespace Deskbar.App;
 //   4. `memory processes` and `memory stop` arrive on the pipe (RemoteControl.Memory.cs). Stop is the only thing in Deskbar
 //      that ends a process on the user's machine, so it is the most guarded code here (see Stop).
 //
-// REUSED WAKE REASON. The session is recorded in the wake ledger as WakeReason.UsageInvestigation, as the usage investigator
-// is: the ledger only tells Deskbar's own starts apart from the user's, and ReserveStop.Exempt lets that reason through the
-// reserve, which an investigation must not wait behind either.
+// OWN WAKE REASON. The session is recorded in the wake ledger as WakeReason.MemoryInvestigation (memory-investigation), apart
+// from the usage investigator's, so the usage digest does not file its spend as usage investigation. ReserveStop treats it
+// as it does the usage one (exempt, counted as now): an investigation must not wait behind the reserve either.
 //
 // THREADS. Trip, Investigate, Stop and the keeper's tick run on the UI thread (the pipe's requests run there); the snapshot is
-// taken on the task pool and the answer brought back with ObserveOn. Processes() takes its snapshot on the calling (UI) thread,
-// because the pipe's handler is synchronous; it is the pipe's thread being held for the length of one snapshot.
+// taken on the task pool and the answer brought back with ObserveOn. The pipe dispatches each request through
+// Dispatcher.InvokeAsync (App.xaml.cs), and its handlers are synchronous, so Processes() takes its snapshot and Stop its fresh
+// sample(s) ON the UI thread: each holds it for one or two samples (about 44 ms each, measured).
 public sealed class MemoryInvestigationActions : IDisposable
 {
     /// <summary>The workspace an investigation's task is added in, by name (the usage investigator's: both live in "Deskbar").</summary>
@@ -132,7 +133,7 @@ public sealed class MemoryInvestigationActions : IDisposable
 
     /// <summary>
     /// `memory processes`: the snapshot taken now, as the Markdown the investigator reads on its task. On the calling thread
-    /// (the pipe's handler is synchronous), so the UI thread is held for one sample.
+    /// (the pipe dispatches through Dispatcher.InvokeAsync and its handler is synchronous), so the UI thread is held for one sample, about 44 ms.
     /// </summary>
     public Result<string> Processes() =>
         Result.Try(() => Snapshot(scheduler.Now, tasks.Board, stops, Average()).Markdown(zone));
@@ -179,9 +180,12 @@ public sealed class MemoryInvestigationActions : IDisposable
     // A stop that went: kept, written on the task, traced, and the words handed back as the reply.
     string Stopped(TaskItem task, StopPlan plan, ProcessSample process, string detail, DateTimeOffset now)
     {
-        var owner = plan.Owner.Map(o => o.SessionId).GetValueOrDefault("");
-        // Kept for CameBackWithin only (and a little longer than that), so the list does not grow for the run's whole life.
-        stops = [.. stops.Where(s => now - s.At <= MemoryStops.CameBackWithin * 2), new StopRecord(owner, process.Name, now)];
+        // A stop with no owning Claude session is NOT recorded: MemoryStops.SameSession treats an empty id as the prefix of any
+        // session, so a "" record would make every same-named process read as "came back" for 30 minutes. (Such a stop was
+        // approved by the user anyway, and the came-back rule only guards stops without approval.) The list is also pruned to
+        // a little over CameBackWithin, so it does not grow for the run's whole life.
+        var kept = stops.Where(s => now - s.At <= MemoryStops.CameBackWithin * 2);
+        stops = plan.Owner.HasValue ? [.. kept, new StopRecord(plan.Owner.Value.SessionId, process.Name, now)] : [.. kept];
         var under = plan.Owner.Match(
             o => o.Task.Match(t => $"session {o.SessionId} of task {Short(t.Id)} \"{t.Title}\"", () => $"session {o.SessionId} (no Deskbar task)"),
             () => "no Claude session");
@@ -292,7 +296,7 @@ public sealed class MemoryInvestigationActions : IDisposable
             Failed(task, $"its folder {folder} could not be made: {arguments.Error}");
             return;
         }
-        running.Add(Observable.Defer(() => sessions.StartInvestigator(task, folder, arguments.Value).ToObservable(scheduler))
+        running.Add(Observable.Defer(() => sessions.StartInvestigator(task, folder, arguments.Value, WakeReason.MemoryInvestigation).ToObservable(scheduler))
             .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
             .Subscribe(found => found.Match(
                 sessionId =>

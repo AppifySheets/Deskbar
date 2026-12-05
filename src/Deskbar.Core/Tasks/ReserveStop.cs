@@ -259,7 +259,7 @@ public static class ReserveStop
     /// The wakes whose turns the reserve leaves running: Petre's own, and the usage investigator's (task 5037cb22), which is
     /// started on purpose exactly when usage spikes and must be able to finish looking.
     /// </summary>
-    public static readonly ImmutableHashSet<WakeReason> Exempt = OwnReasons.Add(WakeReason.UsageInvestigation);
+    public static readonly ImmutableHashSet<WakeReason> Exempt = OwnReasons.Add(WakeReason.UsageInvestigation).Add(WakeReason.MemoryInvestigation);
 
     /// <summary>
     /// When the session's LATEST recorded wake happened, if that wake was an exempt one; none when its latest wake was
@@ -275,7 +275,7 @@ public static class ReserveStop
             .OrderByDescending(entry => entry.At)
             .TryFirst()
             .Where(entry => Exempt.Contains(entry.Reason))
-            .Map(entry => entry.Reason == WakeReason.UsageInvestigation ? now : entry.At);
+            .Map(entry => entry.Reason is WakeReason.UsageInvestigation or WakeReason.MemoryInvestigation ? now : entry.At);
 
     /// <summary>
     /// The steps for this poll.
