@@ -40,7 +40,7 @@ public static class ClaudeTranscript
             .Prepend(first);
     }
 
-    static string Encode(string folder) =>
+    public static string Encode(string folder) =>
         new(folder.Select(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' ? c : '-').ToArray());
 
     // True when the transcript stops in the middle of a turn, as it does when Claude Code is killed mid-reply.

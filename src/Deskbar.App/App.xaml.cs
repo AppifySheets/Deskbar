@@ -93,6 +93,8 @@ public partial class App : Application
     // Claude Code's live sessions kept in step with the tasks (ClaudeSessions): the `claude agents --json` poll, adoption,
     // the automatic resume and starting a session from a task. Built after the state is loaded; disposed on every way out.
     ClaudeSessions? claudeSessions;
+    // Removes the worktrees closed tasks left behind (task f3a15645); built just after claudeSessions.
+    WorktreeCleanup? worktreeCleanup;
     // What a click on a task does with its Claude sessions (ClaudeTaskActions, Task 9): going to its session's window,
     // "Start Claude on this", the thread's session list and the pipe's `task go|start|open-session`. Built right after
     // claudeSessions, whose list and starts it uses; disposed with it.
@@ -2330,6 +2332,10 @@ public partial class App : Application
                 UsageHoldOff = () => claudeSessions?.ReleaseHold() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // `machine-busy status` (task c454d19a): the hold now in words.
                 MachineBusyNow = () => claudeSessions?.MachineBusyNow() ?? Maybe<string>.None,
+                // `cleanup [--dry-run]` and the overview's kept-worktrees line (task f3a15645, WorktreeCleanup.cs).
+                WorktreeCleanupRun = dry => worktreeCleanup?.Run(dry)
+                    ?? System.Threading.Tasks.Task.FromResult(Result.Failure<string>(ClaudeActionsNotReady)),
+                WorktreeKeptLine = () => worktreeCleanup?.KeptLine() ?? Maybe<string>.None,
                 // The load and the tasks asked to pause, for `task overview`'s opening lines and `machine-busy status`'s
                 // holding list (task 42c36ad7, MachineLoadReport).
                 MachineLoadNow = () => claudeSessions?.MachineLoadNow() ?? Maybe<Core.Tasks.MachineLoadNow>.None,
@@ -2567,12 +2573,23 @@ public partial class App : Application
             leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId)
                 || Core.Tasks.UsageInvestigations.Resting(manager.State.MemoryInvestigations ?? [], tasks!.Board, taskId),
             // Task d425527d: each new task is sorted into the open ones by a cheap triage call (ClaudeSessions.Triage.cs).
-            triageNewTasks: true)
+            triageNewTasks: true,
+            // Task f3a15645: a Closed task's repos are swept for worktrees it left behind (worktreeCleanup is built just below).
+            repoClosed: repo => worktreeCleanup?.Trigger(repo))
         {
             // End and End all sessions (Deskbar-reports #32, ClaudeSessions.End.cs): the Claude processes still running a
             // session the user ended are killed, found by their command lines when the list gives no process id.
             EndProcesses = SessionProcesses.End,
         };
+
+        // DESKBAR REMOVES THE WORKTREES CLOSED TASKS LEFT BEHIND (Deskbar task f3a15645, WorktreeCleanup.cs): a sweep 10
+        // minutes after start, every 6 hours, and whenever ClaudeSessions announces a Closed task's repos (repoClosed above),
+        // unless `deskbar.cmd worktree-cleanup off`. Built here because it reads the sessions' transcripts and the latest agent
+        // list from claudeSessions; `cleanup` and `task overview` reach it through the TaskSessionCommands lambdas.
+        worktreeCleanup = new WorktreeCleanup(tasks!, () => manager.State.WorktreeCleanup, new Deskbar.Windows.Claude.GitCli(),
+            claudeSessions.TranscriptOf, () => claudeSessions.LiveAgents,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            claudeHome, ClickTrace.On ? ClickTrace.Write : null);
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -3922,6 +3939,7 @@ public partial class App : Application
             deployRecipeWatch?.Dispose();
             repoWatchPoll?.Dispose();
             issueWatchPoll?.Dispose();
+            worktreeCleanup?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
             // it): saved open if it was, so it opens again at the next sign-in, and its strip given back. Without
