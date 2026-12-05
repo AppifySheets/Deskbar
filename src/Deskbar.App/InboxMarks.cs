@@ -91,6 +91,11 @@ internal static class InboxMarks
         // the pause sign beside it; the owner asked for "something related to the limit, not wait". No ring, so it is
         // told in grey from every circled mark (idle, done, the working arc), and from "pin" by its arrow head.
         ["ceiling"] = [S("M2.5 2.5h11"), S("M8 14V5.5"), S("M4.9 8.4L8 5.3l3.1 3.1")],
+        // Held by the busy machine (InboxMark.MachineBusy; task 635f96d2, the owner's pick A of the "held tasks" mockup,
+        // https://claude.ai/artifact/SWinDJCFWKNyuA1dSb7Zd8): a processor chip, a rounded square with two pins on each side,
+        // so it reads as the PC rather than the usage. No ring and no arrow, so it is told in grey from the ceiling beside
+        // it and from every circled Claude mark.
+        ["chip"] = [Box(4.5, 4.5, 7, 7, 1.5), S("M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14")],
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
         ["bolt"] = [S("M9 1.8L3.5 9h4l-.5 5.2L12.5 7h-4z")],
         ["open"] = [S("M9.5 2.5h4v4"), S("M13.5 2.5l-6 6"), S("M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3")],
@@ -182,6 +187,14 @@ internal static class InboxMarks
             .Map(start => line[start.Length..]);
 
     /// <summary>
+    /// Held by the busy machine (task 635f96d2): the machine-busy hold's own status lines (MachineLoadReport.WaitsForMachine),
+    /// the queued ones only with a session list, as <see cref="WaitsForLimit"/>. The panel's Inbox, the bar's lines and a
+    /// page's subtask tiles all read it here, so their marks agree.
+    /// </summary>
+    internal static Func<TaskItem, bool> WaitsForMachine(bool readsQueue) => task =>
+        MachineLoadReport.WaitsForMachine(task.StatusLine, readsQueue);
+
+    /// <summary>
     /// Waiting for a slot under the cap on running sessions (task f9b7a6cc): the status line ClaudeSessions writes on a task
     /// whose resume (ResumeQueuedLine) or start (StartQueuedLine) it holds back, and takes back once it has gone. Like the
     /// limit line, only Deskbar's own wording is read, never a session's. The Inbox puts such a task under "Waiting for a
@@ -207,6 +220,7 @@ internal static class InboxMarks
         InboxMark.Working => "working",
         InboxMark.Idle => "idle",
         InboxMark.UsageLimit => "ceiling",
+        InboxMark.MachineBusy => "chip",
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
@@ -229,6 +243,7 @@ internal static class InboxMarks
         InboxMark.Working => "Claude is working",
         InboxMark.Idle => "Idle",
         InboxMark.UsageLimit => "Waits for the usage limit",
+        InboxMark.MachineBusy => "Waits for the machine",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Asks permission",
@@ -247,6 +262,9 @@ internal static class InboxMarks
         // The usage line's red (task ff885580, the owner: "but of a different color"): the bar's usage figure turns this red
         // from 85%, where the reserve stop starts, so the mark and the meter agree. No other mark is red.
         InboxMark.UsageLimit => InboxLook.UsageRed,
+        // The machine's teal (task 635f96d2): a hold like the limit's, so not quiet grey, but not red either, since nothing
+        // about the usage is wrong and it clears by itself when the load drops. No other mark is teal.
+        InboxMark.MachineBusy => InboxLook.MachineTeal,
         _ => InboxLook.Ink3,
     };
 
@@ -330,6 +348,8 @@ internal static class InboxLook
     // and red from 85%.
     internal static readonly Brush UsageYellow = Frozen(0xF5, 0xD0, 0x4C);
     internal static readonly Brush UsageRed = Frozen(0xFF, 0x6B, 0x6B);
+    // The machine-busy hold's mark and count (task 635f96d2, the mockup's #6FCFC2).
+    internal static readonly Brush MachineTeal = Frozen(0x6F, 0xCF, 0xC2);
     internal static readonly Brush Blue = Frozen(0x8A, 0xB4, 0xFF);
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).

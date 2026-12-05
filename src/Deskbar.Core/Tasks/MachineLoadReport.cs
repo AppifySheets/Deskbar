@@ -74,6 +74,25 @@ public static class MachineLoadReport
     }
 
     /// <summary>
+    /// Whether a task's status line is the machine-busy hold's record (task 635f96d2): the Inbox gives such a task the
+    /// machine's chip and its "Machine busy" section, and the Claude card counts it apart from the usage limit.
+    /// </summary>
+    /// <param name="readsQueue">Whether Deskbar reads Claude's activity: only then is a queued line taken back once it went.</param>
+    // THE SAME LINES How reads above, so the panel and the manager's overview name the same tasks: a pause that landed
+    // (BusyPause.Line), its carry-on not started yet (BusyPause.CarryOnLine), a command stopped for low memory waiting for
+    // room (BusyPause.ReapLine: memory is the machine too), and a start or resume queued with the machine's words. Only the
+    // record counts here, never "asked to finish its step": that session's turn still runs, so its line spins as working.
+    // The queued half only with a session list (`readsQueue`), for the reason InboxMarks.WaitsForLimit gives: ClaudeSessions'
+    // poll takes those lines back, and without it a leftover line would keep the mark for good.
+    public static bool WaitsForMachine(string? statusLine, bool readsQueue)
+    {
+        var line = statusLine ?? "";
+        bool Starts(string text) => line.StartsWith(text, StringComparison.Ordinal);
+        return Starts(BusyPause.Line) || Starts(BusyPause.CarryOnLine) || Starts(BusyPause.ReapLine)
+            || readsQueue && (Starts(UsagePace.StartQueuedLine + BusyReason) || Starts(UsagePace.ResumeQueuedLine + BusyReason));
+    }
+
+    /// <summary>
     /// The two lines `task overview` opens with (see the header): the load against the thresholds, then the tasks held.
     /// </summary>
     /// <param name="settings">Petre's machine-busy settings (AppState.BusySettings).</param>

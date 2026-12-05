@@ -39,7 +39,7 @@ public static class BarKinds
         InboxMark.ReadyToMerge => BarKind.ToMerge,
         InboxMark.WaitsForDeploy => BarKind.ToDeploy,
         InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked => BarKind.Finished,
-        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit => BarKind.Working,
+        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit or InboxMark.MachineBusy => BarKind.Working,
         _ => Maybe<BarKind>.None,
     };
 
