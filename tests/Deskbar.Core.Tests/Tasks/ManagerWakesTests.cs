@@ -89,7 +89,8 @@ public sealed class ManagerWakesTests
         var board = Board(Task(id1, "Bar flickers"), Task(id2, "Bar blinks"));
         var plan = Assert.IsType<ManagerWake.Wake>(ManagerWakes.Plan(Record(), board, [], today, At(30), triage: [Sorted(At(10), applied: false)]));
 
-        Assert.Contains("was suggested to its session as a duplicate of", plan.Message);
+        Assert.Contains("- 11111111 \"Bar flickers\" looks a duplicate of 22222222 \"Bar blinks\": same symptom", plan.Message);
+        Assert.DoesNotContain("Undo one only", plan.Message);
     }
 
     [Fact]

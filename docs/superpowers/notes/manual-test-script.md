@@ -2574,7 +2574,7 @@ QS9. With `CLAUDE_CONFIG_DIR` set to another folder for Deskbar's environment, Q
 
 (Task d425527d.) Needs Claude sessions on and trace on (`%APPDATA%\Deskbar\trace.on`). Use throwaway tasks in one workspace.
 
-NT1. Add a note "Bar flickers when I switch windows" while an open task "Bar blinks on window switch" exists in the same workspace. Within a few seconds the trace has "triage of new task" and "answered Duplicate"; the note closes as a duplicate, its chat says "Deskbar's triage closed this as a duplicate of ..." with a reason, and the other task's chat says the triage folded the new task in. Reopen the note: it is a plain task again and stays open.
+NT1. Add a note "Bar flickers when I switch windows" while an open task "Bar blinks on window switch" exists in the same workspace, and leave it alone. About 45 seconds later the trace has "triage of new task" and "answered Duplicate"; the note closes as a duplicate, its chat says "Deskbar's triage closed this as a duplicate of ..." with a reason, and the other task's chat says the triage folded the new task in. Reopen the note: it is a plain task again and stays open.
 NT2. Repeat NT1 while the other task's Claude session is building it (in progress, a live session): that session gets a message saying the triage closed the new task as a duplicate of its task, with the new task's words.
 NT3. Add a note that is plainly one step of a bigger open task (for example "Redesign the add box" under an open "Tasks panel redesign"): it becomes a subtask of it, both chats say so, and a building session on the bigger task is told it has a subtask that holds its done.
 NT4. Add a note about something no open task touches: the trace says "answered None", and nothing changes on any task.
@@ -2582,3 +2582,5 @@ NT5. Add a task with "Add and start Claude": the trace shows no triage for it (a
 NT6. Add a subtask with "Add subtask...": no triage. Add a task in a workspace with no other open task: no triage call.
 NT7. On a day the manager is open, after NT1 wait for its next wake (at most 30 minutes): it lists "New tasks Deskbar's triage sorted" with the duplicate, and says nothing more unless it finds one wrong.
 NT8. With the usage pace stopping automatic work (Claude card says held for the limit), add a note that duplicates another: the trace says "no triage ... the usage pace stops automatic work", and the note stays open.
+NT9. Add a note and type its description within the first 45 seconds: the triage waits until 45 seconds after the last edit, and judges the description too.
+NT10. Repeat NT1 while the other task waits on you with a merge question: the new note is linked as related and stays open; nothing is sent to the other task's session.

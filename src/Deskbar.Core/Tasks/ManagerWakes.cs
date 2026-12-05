@@ -254,11 +254,14 @@ public static class ManagerWakes
                     ? new[] { "Tell the user in one line only if several tasks are blocked by it; the task's session was nudged." }
                     : [],
                 Section("New tasks Deskbar's triage sorted (already done, nobody waited on the user):",
-                    sorted.Select(d => $"{TaskName(board, d.TaskId)} {(d.Applied ? "is now" : "was suggested to its session as")} "
+                    sorted.Where(d => d.Applied).Select(d => $"{TaskName(board, d.TaskId)} is now "
                         + $"{TaskTriage.Phrase(d.Kind)} {TaskName(board, d.Target)}: {Cut(d.Reason, 160)}")),
-                sorted.Count > 0
+                sorted.Any(d => d.Applied)
                     ? new[] { "Undo one only if it is clearly wrong (reopen the task, or move it out), and then tell the user in one line." }
                     : [],
+                Section("New tasks whose session got the triage's answer as a suggestion (the session decides; nothing for you):",
+                    sorted.Where(d => !d.Applied).Select(d => $"{TaskName(board, d.TaskId)} looks "
+                        + $"{TaskTriage.Phrase(d.Kind)} {TaskName(board, d.Target)}: {Cut(d.Reason, 160)}")),
                 new[] { "Handle it as your briefing says for a Deskbar wake, then stop." },
             }.SelectMany(lines => lines));
 
