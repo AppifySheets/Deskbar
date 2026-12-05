@@ -197,9 +197,14 @@ public sealed class MemoryStopTests
         Assert.False(Approved(4242, Comment("manager", 0, "Stop 4242?", asks: true), Comment("user", 1, "yes")));
     }
 
+    // `task answered` settles the question once the reply is read; the investigator then runs the approved stop.
     [Fact]
-    public void A_settled_question_is_no_question() =>
-        Assert.False(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true, settled: true), Comment("user", 2, "yes")));
+    public void An_approval_holds_after_the_question_was_settled() =>
+        Assert.True(Approved(4242, Comment("claude", 0, "Stop 4242?", asks: true, settled: true), Comment("user", 2, "yes")));
+
+    [Fact]
+    public void A_user_comment_before_a_settled_question_is_no_approval() =>
+        Assert.False(Approved(4242, Comment("user", 0, "yes"), Comment("claude", 1, "Stop 4242?", asks: true, settled: true)));
 
     [Fact]
     public void The_investigators_session_id_matches_by_prefix_either_way() =>

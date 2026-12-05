@@ -95,7 +95,7 @@ public sealed partial class RemoteControl
     object DescribeMemoryInvestigatorModel() => new { memoryInvestigatorModel = manager.State.MemoryInvestigatorModelInEffect };
 
     // How many investigator sessions a local day's trips may start (AppState.MemoryInvestigationsPerDay), read or set like
-    // usage-investigations-per-day; 0 is allowed here (every trip then gets its snapshot and no session).
+    // usage-investigations-per-day; 0 is allowed here and turns automatic memory trips off (MemoryInvestigationActions.Trip); a trip by hand still runs.
     ControlReply MemoryInvestigationsPerDay(Maybe<string> perDay) =>
         perDay.Match(
             text => int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)

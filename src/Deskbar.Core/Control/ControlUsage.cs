@@ -554,7 +554,8 @@ public static class ControlUsage
                 "the model the memory investigator runs on, an alias (sonnet, haiku, opus) or a full name; sonnet until set"),
             new("memory-investigations-per-day", "[<n>]",
                 "how many memory investigations a day may start a session for; past that a trip writes its snapshot only.\n"
-                + "      4 until set, 0 for snapshots only; `memory investigate` by hand is not counted against it"),
+                + "      4 until set; 0 turns automatic memory trips off. `memory investigate` by hand skips the cap and the quiet gap\n"
+                + "      (never the one-open-at-a-time rule), starts a session even at 0, and counts toward the day's four for later trips"),
             new("focus-ring", "on|off",
                 "Outline the focused window in its workspace's colour, and the window in front on each other screen in dim white"),
             new("see-through", "on|off",

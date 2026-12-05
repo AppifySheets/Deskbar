@@ -76,6 +76,8 @@ public enum WakeReason
     UserMessage,
     /// <summary>Added in step 2: Deskbar started its usage investigator on a burst (UsageInvestigations).</summary>
     UsageInvestigation,
+    /// <summary>Added with the memory investigator: Deskbar started its memory investigator on a trip (kept apart so the usage digest does not count its spend as usage investigation).</summary>
+    MemoryInvestigation,
     /// <summary>Added in step 2: the manager woken by the usage investigator's `usage alert` (ManagerWakes.UsageAlert).</summary>
     UsageAlert,
     /// <summary>Added for the reserve stop (task 543e147b): a session stopped at the usage reserve told to carry on after it.</summary>
@@ -141,6 +143,7 @@ public static class WakeLedger
         [WakeReason.UserOpen] = "user-open",
         [WakeReason.UserMessage] = "user-message",
         [WakeReason.UsageInvestigation] = "usage-investigation",
+        [WakeReason.MemoryInvestigation] = "memory-investigation",
         [WakeReason.UsageAlert] = "usage-alert",
         [WakeReason.ReserveResume] = "reserve-resume",
         [WakeReason.ManagerRelay] = "manager-relay",

@@ -102,8 +102,9 @@ public static class MemoryStops
 
     /// <summary>
     /// True when the latest question on the investigation task, whoever asked, is the investigator's own (a comment by
-    /// <paramref name="investigatorSessionId"/>), is not settled, names the pid as a whole word, and the USER wrote a later
-    /// comment. Taking the latest asking comment of any author means a later ask by Deskbar or the manager supersedes the
+    /// <paramref name="investigatorSessionId"/>), names the pid as a whole word, and the USER wrote a later comment. Settled
+    /// or not does not matter: the wake guidance has a session run `task answered` once a reply settles its question, and an
+    /// investigator that answers first and stops second must still be approved. Taking the latest asking comment of any author means a later ask by Deskbar or the manager supersedes the
     /// investigator's, so an answer to that one is no approval. The user's comment has no session id and is neither
     /// Deskbar's, the manager's nor marked FromClaude: `task comment` run inside a session is stored with no session id too,
     /// and without that mark the investigator could approve its own stop.
@@ -114,7 +115,6 @@ public static class MemoryStops
         return latestAsk is not null
             && latestAsk.BySession
             && SameSession(latestAsk.SessionId.Value, investigatorSessionId)
-            && latestAsk.Settled.HasNoValue
             && Regex.IsMatch(latestAsk.Markdown, $@"\b{processId}\b")
             && investigation.Comments.Any(c => c.SessionId.HasNoValue && !c.FromClaude && c.At > latestAsk.At);
     }

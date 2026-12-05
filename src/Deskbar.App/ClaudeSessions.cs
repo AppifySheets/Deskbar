@@ -725,17 +725,18 @@ public sealed partial class ClaudeSessions : IDisposable
     /// <paramref name="folder"/>, then found and joined to its <paramref name="task"/> as Start's sessions are, so it is
     /// that task's session from then on (its hooks, its comments, the keeper). Uncapped (section 4 of the design: the
     /// investigation is about the spend, so it must not wait behind the sessions it looks into), and recorded in the wake
-    /// ledger as usage-investigation, so its own cost is told apart in the next digest. Called on the UI thread; the
+    /// ledger as <paramref name="reason"/> (usage-investigation, or memory-investigation for the memory investigator), so its own cost is told apart in the next digest. Called on the UI thread; the
     /// returned task completes there with the session id.
     /// </summary>
-    public Task<Result<string>> StartInvestigator(TaskItem task, string folder, IReadOnlyList<string> arguments) =>
+    public Task<Result<string>> StartInvestigator(TaskItem task, string folder, IReadOnlyList<string> arguments,
+        WakeReason reason = WakeReason.UsageInvestigation) =>
         Observable.Defer(() =>
             {
                 Woke(StartKey(task.Id));
                 return Observable.Return(scheduler.Now);
             })
             .SelectMany(issued => OffThread(() => cli.Run(arguments, folder, LaunchTimeout)).Select(launched => (Launched: launched, Issued: issued)))
-            .SelectMany(started => Launched(task, folder, started.Launched, (started.Issued, WakeReason.UsageInvestigation)))
+            .SelectMany(started => Launched(task, folder, started.Launched, (started.Issued, reason)))
             .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."))
