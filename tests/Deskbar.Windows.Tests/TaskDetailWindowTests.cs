@@ -259,6 +259,24 @@ public class TaskDetailWindowTests
         Assert.False(t.Board.HasWindow(id));
     });
 
+    // Task 36e8f75c (Petre: "strikethrough for done tasks"): the header said "Closed" beside a title that read like an open
+    // one. A closed task's title is struck through in its window, and an open one's is not; reopening takes the strike off.
+    [Fact]
+    public void A_closed_tasks_window_strikes_its_title_through() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Confirm symptoms still present", Maybe<Guid>.None).Value.Id;
+        Assert.True(t.Board.OpenWindow(id).IsSuccess);
+        var window = t.Board.WindowOf(id)!;
+        Assert.Null(window.TitleText.TextDecorations);
+
+        Assert.True(t.Tasks.Close(id).IsSuccess);
+        Assert.Equal(TextDecorations.Strikethrough, window.TitleText.TextDecorations);
+
+        Assert.True(t.Tasks.Reopen(id).IsSuccess);
+        Assert.Null(window.TitleText.TextDecorations);
+    });
+
     // Edit in the window (Petre's pick): the title and the description saved together through the panel's own Edit.
     [Fact]
     public void Editing_in_the_window_saves_the_title_and_description() => StaThread.Run(() =>

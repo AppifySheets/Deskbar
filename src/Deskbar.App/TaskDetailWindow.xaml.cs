@@ -421,7 +421,9 @@ public partial class TaskDetailWindow : Window
         Title = $"{FloatingBar.FirstLine(row.Title)} · Deskbar";
         TitleText.Text = row.Title;
         TitleText.Foreground = row.Claudes ? ClaudeInk : Ink;
-        TitleText.TextDecorations = row.Closing ? TextDecorations.Strikethrough : null;
+        // Struck through in the undo window and, since task 36e8f75c (Petre: "strikethrough for done tasks"), on every
+        // closed task: the header said "Closed" beside a title that read like an open one.
+        TitleText.TextDecorations = row.Closing || row.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null;
         DrawHeaderEnd(row);
         DrawMeta(view);
         DrawDetail(row);
@@ -880,12 +882,14 @@ public partial class TaskDetailWindow : Window
         return button;
     }
 
-    // A subtask: its title and status, a button that opens the subtask in a window of its own.
+    // A subtask: its title and status, a button that opens the subtask in a window of its own. A closed one's title is dim
+    // and struck through, as the inbox page's subtask shelf draws it (task 36e8f75c).
     UIElement SubtaskEntry(SubtaskView sub)
     {
         var text = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        var closed = sub.Status == TaskStatus.Closed;
         text.Inlines.Add(new Run("↳ ") { Foreground = HeaderInk });
-        text.Inlines.Add(new Run(sub.Title) { Foreground = sub.Status == TaskStatus.Closed ? HeaderInk : Ink });
+        text.Inlines.Add(new Run(sub.Title) { Foreground = closed ? HeaderInk : Ink, TextDecorations = closed ? TextDecorations.Strikethrough : null });
         text.Inlines.Add(new Run($" · {TaskViews.StatusName(sub.Status)}") { Foreground = HeaderInk });
         var button = Flat(text, sub.Title, () => Actions?.OpenWindow?.Invoke(sub.Id), new Thickness(8, 4, 8, 4), tip: "Open this subtask in its own window");
         button.Background = TileFill;

@@ -7090,8 +7090,8 @@ public partial class TasksBoardTests
 
     // Task a78ce57a ("i can't really tell the subtask is closed"). In its parent's thread a closed
     // subtask shows a ticked box where the tick box was, its title struck through, and the rest of its line at 0.45, as a
-    // line in its undo window is, with the ticked box in the tick column instead of Undo. An open sibling beside it, and a
-    // closed line at the top (the Closed filter), look as they did.
+    // line in its undo window is, with the ticked box in the tick column instead of Undo. An open sibling beside it looks as
+    // it did; a closed line at the top (the Closed filter) is struck through but not faded (task 36e8f75c).
     static TextBlock TitleBlockOf(Button line) => Inside(line).OfType<TextBlock>().First(b => Equals(b.Tag, "task-title"));
 
     static bool Struck(TextBlock title) => title.TextDecorations?.Contains(TextDecorations.Strikethrough[0]) == true;
@@ -7168,9 +7168,10 @@ public partial class TasksBoardTests
         Assert.Single(ClosedBoxesIn(t.Window));
     });
 
-    // A closed line at the top level, as under the Closed filter where every line is closed, stays as it was.
+    // A closed line at the top level, as under the Closed filter where every line is closed, gets no ticked box and no fade.
+    // Its title is struck through all the same, since task 36e8f75c (Petre: "strikethrough for done tasks").
     [Fact]
-    public void A_closed_task_at_the_top_level_has_no_ticked_box_no_strike_and_no_fade() => StaThread.Run(() =>
+    public void A_closed_task_at_the_top_level_is_struck_through_with_no_ticked_box_and_no_fade() => StaThread.Run(() =>
     {
         using var t = Build();
         var id = t.Tasks.AddNote("Dishwasher tablets", t.Gepha).Value.Id;
@@ -7182,7 +7183,7 @@ public partial class TasksBoardTests
 
         var line = LineOf(t.Window, id);
         Assert.Empty(ClosedBoxesIn(line));
-        Assert.False(Struck(TitleBlockOf(line)));
+        Assert.True(Struck(TitleBlockOf(line)));
         Assert.Equal(1, TitleCellOf(line).Opacity);
     });
 

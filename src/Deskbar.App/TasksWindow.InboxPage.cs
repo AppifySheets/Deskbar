@@ -561,7 +561,7 @@ public partial class TasksWindow
         return track;
     }
 
-    // The page's title block: bold when important, italic when urgent, struck through while closing, folded to two lines
+    // The page's title block: bold when important, italic when urgent, struck through while closing or closed, folded to two lines
     // unless its task is in unfoldedTitles (task e487e2e6, see PageTop).
     PageTitleBlock TitleBlock(TaskRowView row)
     {
@@ -578,7 +578,8 @@ public partial class TasksWindow
             Foreground = InboxLook.Ink,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            TextDecorations = row.Closing ? TextDecorations.Strikethrough : null,
+            // A closed task's title is struck through, not only one in its undo window (task 36e8f75c).
+            TextDecorations = row.Closing || row.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
         };
         var title = new PageTitleBlock(text)
         {
