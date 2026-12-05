@@ -219,17 +219,29 @@ public static class UsagePace
 
     // Out of a busy spell, with pacing off or no reading, the setting is reached one a minute (see the header): the pace
     // before was Busy's 0, or this mode's own pace still under its setting. Anything else gives the setting at once.
+    // OUT OF THE RESERVE TOO (Deskbar task dafcfa83, review of the branch): with pacing off the reserve is 0 now (Target),
+    // and leaving it straight to the setting released every held wake and queued resume in one poll, right at the line,
+    // where the reserve stop could cut them again as the reckoning crept back over it. With pacing on the rise guard climbs
+    // one a minute there; pacing off climbs the same way, out of the reserve as out of a busy spell.
     static PaceDecision RampAfterBusy(Maybe<PaceDecision> before, PaceDecision target, DateTimeOffset now)
     {
         var climbing = before.HasValue && before.Value.Pace < target.Pace
-            && (before.Value.Mode == PaceMode.Busy || (before.Value.Mode == target.Mode && before.Value.Pace < before.Value.Target));
+            && (before.Value.Mode is PaceMode.Busy or PaceMode.Reserve or PaceMode.WeekReserve
+                || (before.Value.Mode == target.Mode && before.Value.Pace < before.Value.Target));
         if (!climbing) return target with { Target = target.Pace };
         var pace = now - before.Value.ChangedAt >= RiseEvery ? before.Value.Pace + 1 : before.Value.Pace;
+        // What it climbs out of, in words: named on the first step, then carried from the decision before.
+        var after = before.Value.Mode switch
+        {
+            PaceMode.Busy => " after the machine was busy",
+            PaceMode.Reserve or PaceMode.WeekReserve => " after the usage reserve",
+            _ => before.Value.Why.EndsWith(" after the usage reserve", StringComparison.Ordinal) ? " after the usage reserve" : " after the machine was busy",
+        };
         return target with
         {
             Pace = pace,
             Target = target.Pace,
-            Why = pace == target.Pace ? target.Why : $"{target.Why}; rising to it by one a minute after the machine was busy",
+            Why = pace == target.Pace ? target.Why : $"{target.Why}; rising to it by one a minute{after}",
         };
     }
 
@@ -270,10 +282,17 @@ public static class UsagePace
         // included, is 0 as it is with pacing on, and only the even sum and the week's line are switched off. His own
         // starts, comments and Reevaluate presses are not capped by the pace at all (ReserveAsk asks him), so nothing of
         // his waits for this. The hold and the busy machine were checked above, so the inner Target sees neither.
+        // Outside the reserves the Off decision still carries the window's numbers (Used, Left), so the reserve stop's and
+        // the hold's carry-on margin (ReserveStop.MayCarryOn) applies with pacing off too: without Left it let carry-ons go
+        // at 84.9%, and the stop, carry-on, stop again the margin is there for came back (review of the branch).
         if (!settings.On)
-            return Target(input with { Settings = settings with { On = true } }) is { Mode: PaceMode.Reserve or PaceMode.WeekReserve } inside
-                ? inside
-                : Decide(max, PaceMode.Off, "pacing is off, so the cap is the setting");
+        {
+            var paced = Target(input with { Settings = settings with { On = true } });
+            return paced.Mode is PaceMode.Reserve or PaceMode.WeekReserve
+                ? paced
+                : Decide(max, PaceMode.Off, "pacing is off, so the cap is the setting",
+                    paced.Used, paced.Left, paced.Hours, paced.PerBusy, paced.RunsOutAt);
+        }
         if (input.Reading?.FiveHour is not { } five)
             return Decide(max, PaceMode.NoReading, "no usage reading has arrived yet, so the cap is the setting");
 
