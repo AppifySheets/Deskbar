@@ -104,10 +104,11 @@ public static class MemoryStops
     /// True when the latest question on the investigation task, whoever asked, is the investigator's own (a comment by
     /// <paramref name="investigatorSessionId"/>), names the pid as a whole word, and the USER wrote a later comment. Settled
     /// or not does not matter: the wake guidance has a session run `task answered` once a reply settles its question, and an
-    /// investigator that answers first and stops second must still be approved. Taking the latest asking comment of any author means a later ask by Deskbar or the manager supersedes the
-    /// investigator's, so an answer to that one is no approval. The user's comment has no session id and is neither
-    /// Deskbar's, the manager's nor marked FromClaude: `task comment` run inside a session is stored with no session id too,
-    /// and without that mark the investigator could approve its own stop.
+    /// investigator that answers first and stops second must still be approved. Taking the latest asking comment of any
+    /// author means a later ask by Deskbar or the manager supersedes the investigator's, so an answer to that one is no
+    /// approval. The user's comment has no session id and is not marked FromClaude (`task comment` run inside a session is
+    /// stored with no session id too, and without that mark the investigator could approve its own stop), or it is a reply
+    /// the manager relayed (<see cref="IsUsersReply"/>).
     /// </summary>
     public static bool Approved(TaskItem investigation, int processId, string investigatorSessionId)
     {
@@ -116,6 +117,15 @@ public static class MemoryStops
             && latestAsk.BySession
             && SameSession(latestAsk.SessionId.Value, investigatorSessionId)
             && Regex.IsMatch(latestAsk.Markdown, $@"\b{processId}\b")
-            && investigation.Comments.Any(c => c.SessionId.HasNoValue && !c.FromClaude && c.At > latestAsk.At);
+            && investigation.Comments.Any(c => c.At > latestAsk.At && IsUsersReply(c));
     }
+
+    // The user's reply: a comment with no session id that is not marked FromClaude (the investigator's own `task comment` is
+    // marked, whatever flags it types: ControlArguments.WithCaller and RemoteControl's by-id comment arm), or one the MANAGER
+    // relayed for him (ManagerSession.RelaysUser: "The user says: ..."), since the user answers on the phone through the
+    // manager and asked for exactly that road. A plain manager comment, one that does not open with the relay marker, is the
+    // manager's own words and counts for nothing. The investigator cannot write as the manager: that author is the manager
+    // folder's alone (RemoteControl.Tasks).
+    static bool IsUsersReply(TaskComment comment) =>
+        (comment.SessionId.HasNoValue && !comment.FromClaude) || (comment.ByManager && ManagerSession.RelaysUser(comment.Markdown));
 }

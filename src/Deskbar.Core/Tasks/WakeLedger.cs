@@ -80,6 +80,8 @@ public enum WakeReason
     MemoryInvestigation,
     /// <summary>Added in step 2: the manager woken by the usage investigator's `usage alert` (ManagerWakes.UsageAlert).</summary>
     UsageAlert,
+    /// <summary>Added with the memory investigator: the manager woken by its `memory alert` (ManagerWakes.MemoryAlert), kept apart from usage-alert in the usage log.</summary>
+    MemoryAlert,
     /// <summary>Added for the reserve stop (task 543e147b): a session stopped at the usage reserve told to carry on after it.</summary>
     ReserveResume,
     /// <summary>
@@ -145,6 +147,7 @@ public static class WakeLedger
         [WakeReason.UsageInvestigation] = "usage-investigation",
         [WakeReason.MemoryInvestigation] = "memory-investigation",
         [WakeReason.UsageAlert] = "usage-alert",
+        [WakeReason.MemoryAlert] = "memory-alert",
         [WakeReason.ReserveResume] = "reserve-resume",
         [WakeReason.ManagerRelay] = "manager-relay",
         [WakeReason.MachineBusyPause] = "machine-busy-pause",

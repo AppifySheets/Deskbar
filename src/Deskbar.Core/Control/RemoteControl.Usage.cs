@@ -41,7 +41,7 @@ public sealed partial class RemoteControl
         if (string.IsNullOrWhiteSpace(session) || text.Length == 0) return ControlReply.Fail(ControlUsage.LineFor("usage"));
         return WithSessions(c => SendInvestigatorAlert(c, service, manager.State.UsageInvestigations ?? [],
                 kept => manager.SetUsageInvestigations(kept, service.Now),
-                task => ManagerWakes.UsageAlert(text, task), "usage alert", session.Trim())
+                task => ManagerWakes.UsageAlert(text, task), WakeReason.UsageAlert, "usage alert", session.Trim())
             .Match(said => Success(new { usage = said }), ControlReply.Fail));
     }
 
@@ -51,14 +51,14 @@ public sealed partial class RemoteControl
     // Alerted, through <save>, whichever way it went: the alert reached the user once, through the manager or the flag.
     // Each caller has already checked the folder and keeps its own record list, reply key and wake wording.
     Result<string> SendInvestigatorAlert(TaskSessionCommands c, TaskService service, IReadOnlyList<UsageInvestigation> past,
-        Action<IReadOnlyList<UsageInvestigation>> save, Func<TaskItem, string> wake, string verb, string session) =>
+        Action<IReadOnlyList<UsageInvestigation>> save, Func<TaskItem, string> wake, WakeReason reason, string verb, string session) =>
         UsageInvestigations.AlertFrom(past, service.Board, session, verb)
             .Bind(investigation => service.Board.Tasks.TryFirst(t => t.Id == investigation.TaskId)
                 .ToResult("this investigation's task is gone")
                 .Map(task => (investigation, task)))
             .Map(found =>
             {
-                var told = c.ManagerAlert(wake(found.task));
+                var told = c.ManagerAlert(wake(found.task), reason);
                 if (told.IsFailure) service.SetFlag(found.task.Id, TaskFlag.Urgent, true);
                 save(past.Select(p => p == found.investigation ? p with { Alerted = true } : p).ToList());
                 return told.IsSuccess

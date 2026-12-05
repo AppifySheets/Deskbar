@@ -206,6 +206,11 @@ public sealed partial class RemoteControl
             // CLAUDECODE), never stored as the user's.
             ["comment", var id, var markdown] when byManager =>
                 TaskChange(service, id, t => service.Comment(t.Id, TaskComment.ManagerAuthor, markdown)),
+            // From an investigator's own folder a by-id comment is never the user's, whatever flags the client did or did not
+            // mark it with (a typed `--from x` once hid it from the client's --from-claude marker): it is stored FromClaude, so
+            // MemoryStops.Approved cannot read it as the user's reply. The caller's folder is the client-appended last pair.
+            ["comment", var id, var markdown] when FromAnInvestigator(from) =>
+                TaskChange(service, id, t => service.Comment(t.Id, Maybe<string>.None, markdown, wakes: false)),
             ["comment", var id, var markdown] => TaskChange(service, id, t => service.Comment(t.Id, Maybe<string>.None, markdown)),
             // The same command from inside a Claude session (ControlArguments.WithCaller): stored as usual, wakes no one.
             // From the manager's folder it is the manager's own comment, stored under its author and woken on, even though
@@ -435,6 +440,9 @@ public sealed partial class RemoteControl
     // Nothing legitimate types --from on a `task` call; the hooks pass it to claude-hook and claude-wait only.
     static (string[] Args, string? From) SplitFrom(string[] rest) =>
         rest is [.. var words, "--from", var folder] ? (WithoutFrom(words), folder) : (rest, null);
+
+    // Whether the caller's folder is the usage or the memory investigator's.
+    bool FromAnInvestigator(string? from) => IsInvestigatorFolder(Folder(from)) || IsMemoryInvestigatorFolder(Folder(from));
 
     static string[] WithoutFrom(string[] words) => words switch
     {
@@ -1126,12 +1134,13 @@ public sealed record TaskSessionCommands(
     public Func<int, bool, string, Result<string>> MemoryStop { get; init; } = (_, _, _) => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
 
     /// <summary>
-    /// Wakes today's manager with a usage alert's text (ManagerWakes.UsageAlert; ManagerActions.Alert in the app), at the next
+    /// Wakes today's manager with an investigator alert's text and the wake's reason (WakeReason.UsageAlert or MemoryAlert, so
+    /// the usage log files each under its own name; ManagerWakes.UsageAlert, ManagerActions.Alert in the app), at the next
     /// sessions poll and outside the event wakes' gap. Fails when there is no manager today, and then RemoteControl marks the
     /// investigation's task urgent instead; nothing starts a manager for an alert. An init property for the same reason as
     /// Transcript; the default has no manager.
     /// </summary>
-    public Func<string, Result> ManagerAlert { get; init; } = _ => Result.Failure("there is no manager session today");
+    public Func<string, WakeReason, Result> ManagerAlert { get; init; } = (_, _) => Result.Failure("there is no manager session today");
 
     /// <summary>
     /// The usage alarm's latest check (UsageAlarm.Check, ClaudeSessions.AlarmChecks in the app; step 1 of

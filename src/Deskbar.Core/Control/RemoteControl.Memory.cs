@@ -13,7 +13,7 @@ namespace Deskbar.Core.Control;
 //   memory stop <pid> [--approved] --session <id> end a process tree the guard allows (MemoryStops.Check)
 //   memory alert <text>|- --session <id>          the investigator's one alert, which wakes the manager to put it to the user
 //   memory-investigator-model [<model>]           the investigator's model (sonnet until set)
-//   memory-investigations-per-day [<n>]           the sessions a day's trips may start (4 until set, 0 for snapshots only)
+//   memory-investigations-per-day [<n>]           the sessions a day's trips may start (4 until set, 0 turns automatic trips off)
 //
 // `memory stop` and `memory alert` are the two that act, so both check, in this order: the caller's folder (the client
 // appends it last, ControlArguments.WithCallerFolder; only the memory investigator's own folder may send them, so a session
@@ -83,7 +83,7 @@ public sealed partial class RemoteControl
             .Ensure(call => string.Join(' ', call.Words).Trim().Length > 0, ControlUsage.LineFor("memory"))
             .Match(call => WithSessions(c => SendInvestigatorAlert(c, service, manager.State.MemoryInvestigations ?? [],
                     kept => manager.SetMemoryInvestigations(kept, service.Now),
-                    task => ManagerWakes.MemoryAlert(string.Join(' ', call.Words).Trim(), task), "memory alert", call.Session)
+                    task => ManagerWakes.MemoryAlert(string.Join(' ', call.Words).Trim(), task), WakeReason.MemoryAlert, "memory alert", call.Session)
                 .Match(said => Success(new { memory = said }), ControlReply.Fail)), ControlReply.Fail);
     }
 

@@ -129,7 +129,10 @@ public sealed class ManagerActions : IDisposable
 
     // A usage alert waiting for the next tick (Alert; usage watch step 2). Set from the pipe's thread, taken on `scheduler`,
     // so it is swapped with Interlocked rather than guarded by `pending`. One at a time: an investigation alerts once.
-    string? alert;
+    QueuedAlert? alert;
+
+    // An alert and the wake reason it is recorded under (UsageAlert or MemoryAlert).
+    sealed record QueuedAlert(string Message, WakeReason Reason);
     // An event wake held by the usage pace was traced (Tick), so a hold of an hour writes one line, not one a poll.
     bool wakeHeldTraced;
     bool openAfterWakeAttaches;
@@ -481,11 +484,11 @@ public sealed class ManagerActions : IDisposable
     /// and then the caller marks the investigation's task urgent: nothing starts a manager for an alert. Safe from any
     /// thread (the pipe calls it).
     /// </summary>
-    public Result Alert(string message)
+    public Result Alert(string message, WakeReason reason = WakeReason.UsageAlert)
     {
         if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("there is no manager session today");
-        Interlocked.Exchange(ref alert, message);
-        trace?.Invoke($"manager: usage alert queued for {record.SessionId}");
+        Interlocked.Exchange(ref alert, new QueuedAlert(message, reason));
+        trace?.Invoke($"manager: {WakeLedger.Name(reason)} queued for {record.SessionId}");
         return Result.Success();
     }
 
@@ -502,7 +505,7 @@ public sealed class ManagerActions : IDisposable
         // drops it; that manager is not today's any more.
         if (Interlocked.Exchange(ref alert, null) is { } waiting)
         {
-            if (record.Day == today()) Wake(record, waiting, record, listed, WakeReason.UsageAlert);
+            if (record.Day == today()) Wake(record, waiting.Message, record, listed, waiting.Reason);
             else trace?.Invoke("manager: usage alert dropped, the manager is yesterday's");
             return;
         }
