@@ -357,6 +357,22 @@ public sealed record AppState(
     // task, so it needs sessions to keep their tasks. The choice above is kept, so turning the tasks back on brings it back.
     [JsonIgnore] public bool ClaudePermissionsInEffect => ClaudeTasksInEffect && ClaudePermissions;
 
+    // Whether a session that writes a plan picks for itself how to carry it out, subagent-driven or native, instead of
+    // asking the user (task 1d9b2ce5; PlanExecution in Core, RemoteControl.ToolRan). The superpowers writing-plans skill
+    // ends every plan with that question, and most users cannot tell which to pick, so Petre asked (2026-11-28) for the
+    // session to decide and for the choice to be a setting that is ON by default. Stored as its NEGATION for the reason
+    // NoClaudeResume is: every existing state.json lacks the key and reads false. Manage's box and
+    // `claude-plan-choice on|off`.
+    public bool NoClaudePlanChoice { get; init; }
+
+    // The stored choice. Not stored.
+    [JsonIgnore] public bool ClaudePlanChoice => !NoClaudePlanChoice;
+
+    // What actually happens: the line reaches a session through the task hooks (a PostToolUse entry on the Skill tool,
+    // ClaudeHooks.SkillEntry), so it needs sessions to keep their tasks. The choice above is kept, so turning the tasks
+    // back on brings it back as it was.
+    [JsonIgnore] public bool ClaudePlanChoiceInEffect => ClaudeTasksInEffect && ClaudePlanChoice;
+
     // Whether Deskbar plays Windows' notification sound when a task starts waiting on the user (Deskbar-reports #12,
     // QuestionChime in Core, QuestionChimes in the App): Manage's "Play a sound when a task asks you something" and
     // `question-sound on|off`. OFF by default, as the report asked for a mild beep for those who want one, and stored as it

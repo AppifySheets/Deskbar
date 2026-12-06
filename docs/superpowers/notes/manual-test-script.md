@@ -2676,3 +2676,13 @@ ST2. The same with a first line of 81 characters or more: refused, the message s
 ST3. `task later -` and `task add - --session <id>` behave as ST1 and ST2. A one-line text gives a task with no description, as before.
 ST4. `task add -` with no `--session`, a 100-character first line and a brief: added, with the long title and the brief as its description.
 ST5. Type a two-line note in the panel's add box (Shift+Enter): it keeps both lines in its title, as before.
+
+## A session picks how its plan runs
+
+([Deskbar task 1d9b2ce5](https://deskbar.app/task#1d9b2ce5-7dc3-40fe-9006-2f12a02ab0f3).) Sessions keep their tasks, the superpowers plugin installed, a throwaway note joined by a `claude` session in a scratch folder.
+
+PC1. Manage → Settings shows "Let sessions choose how to carry out a plan" ticked under the tasks box, with its note under it. `deskbar.cmd claude-plan-choice on` replies on and in effect. `~/.claude/settings.json` has a PostToolUse entry with matcher `Skill` on claude-task-hook.cmd.
+PC2. Ask the session to write a short plan for a small change with the writing-plans skill. When the plan is saved, it names Subagent-driven or Native in one sentence with a reason and asks only whether the plan captures what you want. It does not ask which approach to use.
+PC3. Untick the box (or `claude-plan-choice off`) and repeat PC2 in a new session: the plan ends with the skill's usual question, Subagent-driven or Native. settings.json did not change.
+PC4. Untick "Claude Code sessions keep their tasks": the plan box greys and unticks, and the Skill entry leaves settings.json with the other task hooks. Tick it again: the plan box comes back as it was.
+PC5. In a new session type `/superpowers:writing-plans` followed by a small change: the plan ends the same way as in PC2, with the pick named and no question about the approach (the typed command loads the skill without the Skill tool, so the prompt hook says the line).

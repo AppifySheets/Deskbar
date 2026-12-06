@@ -478,6 +478,10 @@ public static class ControlUsage
                 "Manage's \"Answer Claude's permission questions in Deskbar\" setting: put a background session's\n"
                 + "      permission questions on its task's page with Allow and Deny, beside the terminal's own dialog\n"
                 + "      (off by default; off while claude-tasks is off; shown only in the Inbox look)"),
+            new("claude-plan-choice", "on|off",
+                "Manage's \"Let sessions choose how to carry out a plan\" setting: a session that writes a plan picks\n"
+                + "      Subagent-driven or Native itself and says why, instead of asking you (on by default; off while\n"
+                + "      claude-tasks is off)"),
             new("claude-model", "[<model>]",
                 "the model every Claude session started on a task runs on, an alias (opus, sonnet, fable) or a model's\n"
                 + "      full name; opus until set. Without a name it says what is set. A running session keeps its own"),
