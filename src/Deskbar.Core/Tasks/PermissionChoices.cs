@@ -49,19 +49,20 @@ public static class PermissionChoices
     static readonly string[] ShellTools = ["Bash", "PowerShell"];
 
     // The modes the terminal offered auto mode from. A session already in auto (or bypassing permissions, or planning) is
-    // not offered a switch.
-    static readonly string[] AutoFrom = ["default", "acceptEdits"];
+    // not offered a switch. "manual" is Claude Code 2.1.200's alias for default (its CLI reference); listed in case a
+    // hook ever reports it under that name.
+    static readonly string[] AutoFrom = ["default", "manual", "acceptEdits"];
 
     /// <summary>The card's buttons for a tool permission, in the terminal's order.</summary>
-    // `manager`: the question is the manager session's (task 1e8c8b98), which never gets "switch to auto mode": auto runs
-    // everything, and the manager asks precisely so that the user decides what it runs beyond its allow rules.
-    public static IReadOnlyList<PermissionChoice> Of(PermissionRequest request, bool manager = false) =>
+    // The manager's card offers the same, auto mode included (task 01e576f8: the manager runs in auto mode, and the switch
+    // is how a manager resumed in manual mode gets back to it). Task 1e8c8b98 had kept auto mode off the manager's card.
+    public static IReadOnlyList<PermissionChoice> Of(PermissionRequest request) =>
     [
         new(YesText, PermissionDecision.Allow, Primary: true),
         .. request.Suggestions.Select((s, i) => (Words: WordsFor(s), Index: i))
             .Where(s => s.Words is not null)
             .Select(s => new PermissionChoice(s.Words!, PermissionDecision.Allow, s.Index)),
-        .. !manager && OffersAuto(request) ? [new PermissionChoice(AutoText, PermissionDecision.AllowAuto)] : Array.Empty<PermissionChoice>(),
+        .. OffersAuto(request) ? [new PermissionChoice(AutoText, PermissionDecision.AllowAuto)] : Array.Empty<PermissionChoice>(),
         new(NoText, PermissionDecision.Deny),
     ];
 

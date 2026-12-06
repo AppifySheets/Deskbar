@@ -129,8 +129,8 @@ public partial class TasksWindow
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
         // The terminal's choices (PermissionChoices), then the card's own way back to the terminal. The manager's question
-        // never offers auto mode (task 1e8c8b98).
-        PermissionChoices.Of(question.Request, question.Manager)
+        // offers the same, auto mode included (task 01e576f8).
+        PermissionChoices.Of(question.Request)
             .Append(TerminalChoice)
             .ToList()
             .ForEach(choice => buttons.Children.Add(PermissionButton(task, question, choice)));

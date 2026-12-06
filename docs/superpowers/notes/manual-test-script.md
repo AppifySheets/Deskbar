@@ -2329,7 +2329,7 @@ KW8. A session left without a waiter (task 81f679fe): after Claude Code updates 
 
 [Deskbar task 1e8c8b98](https://deskbar.app/task#1e8c8b98-9613-4e51-84a3-0acddd72c4fe). "Answer Claude's permission questions in Deskbar" ticked, the Inbox view on. Start a fresh manager (Clear on its page, or the first click of the day), since one started before this change keeps dontAsk.
 
-MA1. Ask the manager to run `gh pr list --repo AppifySheets/Deskbar --state open`. A card appears at the foot of the manager's panel, above the box: "It wants to run this (Bash):" with the command, then Yes, any "Yes, and don't ask again for: ..." Claude Code suggested, No and Answer in the terminal. There is no "Yes, and switch to auto mode".
+MA1. Ask the manager to run `gh pr list --repo AppifySheets/Deskbar --state open`. A card appears at the foot of the manager's panel, above the box: "It wants to run this (Bash):" with the command, then Yes, any "Yes, and don't ask again for: ..." Claude Code suggested, "Yes, and switch to auto mode" while the manager is in manual mode, No and Answer in the terminal (task 01e576f8: a manager started since then is in auto mode, and asks only after auto mode pauses).
 MA2. With the manager's panel closed, the bar's violet manager line reads "Manager: Asks permission to run: gh pr list ...". Click it: the panel opens on the card.
 MA3. Click **Yes**: the card goes, the manager runs the command and answers. The violet line goes back to the manager's own question, or away.
 MA4. Repeat with **No**: the manager says the user denied it, and does not try another way round.

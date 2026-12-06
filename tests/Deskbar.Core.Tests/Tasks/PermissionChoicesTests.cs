@@ -29,12 +29,12 @@ public sealed class PermissionChoicesTests : IDisposable
     public void A_command_with_a_variable_offers_yes_auto_mode_and_no() =>
         Assert.Equal(["Yes", "Yes, and switch to auto mode", "No"], Words(Parsed(Hook("Bash", "echo \"$APPDATA\" > out.txt", "[]"))));
 
-    // Task 1e8c8b98: the manager asks the user rather than being refused, and auto mode would undo that, so its card never
-    // offers the switch. A suggested rule is still offered.
+    // Task 01e576f8: Claude Code 2.1.200 calls the default mode "manual"; a question reported under that name is offered
+    // the switch to auto mode as one in "default" is. That is also how a manager resumed in manual mode gets back to auto.
     [Fact]
-    public void The_manager_is_never_offered_auto_mode() =>
-        Assert.Equal(["Yes", "Yes, and don't ask again for: git init *", "No"],
-            PermissionChoices.Of(Parsed(Hook("Bash", "git init", GitInitRule)), manager: true).Select(c => c.Words).ToList());
+    public void A_session_in_manual_mode_is_offered_auto_mode() =>
+        Assert.Equal(["Yes", "Yes, and don't ask again for: git init *", PermissionChoices.AutoText, "No"],
+            PermissionChoices.Of(Parsed(Hook("Bash", "git init", GitInitRule, mode: "manual"))).Select(c => c.Words).ToList());
 
     // The manager line's words for its permission question (task 1e8c8b98, PermissionDisplay.AskLine): a shell command in
     // full, on one line; another tool by name.
