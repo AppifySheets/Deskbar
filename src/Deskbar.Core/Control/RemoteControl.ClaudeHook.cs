@@ -178,7 +178,9 @@ public sealed partial class RemoteControl
                     && !RoundStarting(found.hook, found.request.From)
                     // The waiter's Claude process (task adccefa9) goes into its .claude file, so the waiter is retired once
                     // that process is gone (CommentInbox.Orphans) instead of polling for as long as the machine runs.
-                    ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude)
+                    // A start's own waiter is never the replaced process's (atStart, task 26b050e2), so a retire by the same
+                    // start's task hook, which can reach the pipe first, does not refuse it.
+                    ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude, atStart: found.hook.Event == "SessionStart")
                         .Tap(_ => { if (found.hook.Event == "SessionStart") startWaiters = startWaiters.SetItem(found.hook.SessionId, HookNow); })
                         .Match(
                             waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),

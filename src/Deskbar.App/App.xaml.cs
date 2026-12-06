@@ -2428,10 +2428,12 @@ public partial class App : Application
         // is retired ON it, where `claude-wait` registers: so a session resumed in a new process between the look and the
         // delete keeps its fresh waiter (RetireOrphan compares the file first). A retired waiter exits at its next look,
         // within 2 seconds, and stops starting a ping.exe every 2 seconds for as long as the machine runs.
+        // The same tick prunes the marks retires leave (task 26b050e2, CommentInbox.PruneRetired) once they are older than any
+        // late ask can be, on the UI thread with the registrations that read them.
         orphanSweep = Observable.Timer(TimeSpan.FromSeconds(10), Core.Tasks.CommentInbox.OrphanSweep, System.Reactive.Concurrency.TaskPoolScheduler.Default)
             .Select(_ => commentInbox.Orphans())
-            .Where(orphans => orphans.Count > 0)
             .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+            .Do(_ => commentInbox.PruneRetired())
             .Subscribe(orphans => orphans.Where(commentInbox.RetireOrphan).ToList()
                 .ForEach(orphan => ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone")));
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,

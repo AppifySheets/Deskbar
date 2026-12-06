@@ -7,7 +7,7 @@ using Xunit;
 namespace Deskbar.Core.Tests;
 
 // Task adccefa9: a comment waiter ends with its Claude process. The waiter's client names the Claude process above it
-// (ClaudeProcess.Above), CommentInbox keeps it on the gen file's second line, and the app's sweep retires the waiter of a
+// (ClaudeProcess.Above), CommentInbox keeps it in the session's .claude file, and the app's sweep retires the waiter of a
 // process that has gone (CommentInbox.Orphans, RetireOrphan).
 public sealed class ClaudeProcessTests : IDisposable
 {
@@ -212,6 +212,120 @@ public sealed class ClaudeProcessTests : IDisposable
 
         Assert.True(inbox.Waiting("s1"));
         Assert.Equal("the user's comment", inbox.Take("s1").Value.Trim());
+    }
+
+    // Task 26b050e2: a Stop's registration that reaches a busy pipe only after the session's waiter was retired (the new
+    // process's SessionStart, a Deskbar resume) comes from the process being replaced. Retire deleted the gen file, so it
+    // used to be taken, and with its Claude already gone its client recorded no process: an orphan alive for a month.
+    static long Ms(DateTimeOffset at) => at.ToUnixTimeMilliseconds();
+
+    string Retired(string session) => Path.Combine(folder, session + ".retired");
+
+    [Fact]
+    public void A_late_ask_from_before_a_retire_with_no_process_is_refused()
+    {
+        var inbox = Inbox();
+        inbox.Register("s1", asked: Ms(Morning.AddMinutes(-5)));
+        inbox.Retire("s1");
+
+        var late = inbox.Register("s1", asked: Ms(Morning.AddSeconds(-3)));
+
+        Assert.True(late.IsFailure);
+        Assert.False(File.Exists(Gen("s1")));
+        Assert.True(inbox.Lapsed("s1"));
+    }
+
+    [Fact]
+    public void A_late_ask_naming_a_gone_process_is_refused()
+    {
+        var inbox = Inbox();
+        inbox.Retire("s1");
+
+        Assert.True(inbox.Register("s1", asked: Ms(Morning.AddSeconds(-3)), process: new ClaudeProcess(14, 1)).IsFailure);
+        Assert.False(File.Exists(Gen("s1")));
+    }
+
+    // A process that still runs is a real waiter (a retire Deskbar misjudged): kept, and the process check retires it later.
+    [Fact]
+    public void A_late_ask_naming_a_live_process_is_kept()
+    {
+        tree.Processes[14] = new ProcessFacts(14, "claude", 0, Morning.AddHours(-1));
+        var inbox = Inbox();
+        inbox.Retire("s1");
+
+        var late = inbox.Register("s1", asked: Ms(Morning.AddSeconds(-3)), process: new ClaudeProcess(14, Ms(Morning.AddHours(-1))));
+
+        Assert.True(late.IsSuccess);
+        Assert.False(inbox.Lapsed("s1"));
+    }
+
+    // The next turn's Stop asks after the retire: taken, and the retire's file goes with it.
+    [Fact]
+    public void An_ask_after_the_retire_registers_and_clears_it()
+    {
+        var inbox = Inbox();
+        inbox.Retire("s1");
+        Assert.True(File.Exists(Retired("s1")));
+
+        Assert.True(inbox.Register("s1", asked: Ms(Morning)).IsSuccess);
+        Assert.False(File.Exists(Retired("s1")));
+        Assert.False(inbox.Lapsed("s1"));
+    }
+
+    // The waiter a SessionStart registers races the same start's retire, but always belongs to the new process.
+    [Fact]
+    public void A_start_waiter_is_never_refused_by_the_retire()
+    {
+        var inbox = Inbox();
+        inbox.Retire("s1");
+
+        Assert.True(inbox.Register("s1", asked: Ms(Morning.AddMilliseconds(-40)), atStart: true).IsSuccess);
+    }
+
+    // A registration with no ask time (a hand-run claude-wait) is taken as before.
+    [Fact]
+    public void A_registration_without_an_ask_time_is_taken_after_a_retire()
+    {
+        var inbox = Inbox();
+        inbox.Retire("s1");
+
+        Assert.True(inbox.Register("s1").IsSuccess);
+    }
+
+    // The sweep's retire leaves the same mark: the gone process's own late ask records no process and is refused.
+    [Fact]
+    public void A_late_ask_after_the_orphan_sweep_is_refused()
+    {
+        var inbox = Inbox();
+        inbox.Register("s1", asked: Ms(Morning.AddMinutes(-5)), process: new ClaudeProcess(14, 1));
+        Assert.True(inbox.RetireOrphan(Assert.Single(inbox.Orphans())));
+
+        Assert.True(inbox.Register("s1", asked: Ms(Morning.AddSeconds(-30))).IsFailure);
+        Assert.False(File.Exists(Gen("s1")));
+    }
+
+    // A mark outlives any late ask by far after RetiredKept, so the sweep's prune takes it; a fresh one stays.
+    [Fact]
+    public void Old_retire_marks_are_pruned_and_fresh_ones_kept()
+    {
+        new CommentInbox(folder, () => Morning - CommentInbox.RetiredKept - TimeSpan.FromMinutes(1), tree).Retire("old");
+        Inbox().Retire("fresh");
+
+        Inbox().PruneRetired();
+
+        Assert.False(File.Exists(Retired("old")));
+        Assert.True(File.Exists(Retired("fresh")));
+    }
+
+    [Fact]
+    public void Forget_takes_the_retire_mark_too()
+    {
+        var inbox = Inbox();
+        inbox.Retire("s1");
+
+        inbox.Forget("s1");
+
+        Assert.False(File.Exists(Retired("s1")));
     }
 
     // Without a process tree (the inbox before this existed, and tests that do not need it) nothing is ever an orphan.
