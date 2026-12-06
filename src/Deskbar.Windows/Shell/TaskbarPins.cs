@@ -210,11 +210,53 @@ public sealed class ShellTaskbarPins : ITaskbarPins
     // An installed app by its AppUserModelID, through shell:AppsFolder the way Start does it. Pulled out of
     // Launch so a workspace bookmark of kind App starts the same way a pinned installed app does. `name` is only
     // for the failure message.
+    //
+    // AN APP THAT IS NO LONGER INSTALLED IS REFUSED HERE, not handed to Explorer (Deskbar task 034342b8: "opening
+    // outlook in personal opens documents folder"). Explorer given a shell:AppsFolder id it cannot resolve does not
+    // fail: it opens the Documents folder, and the start "succeeds". Measured on Petre's machine on 2026-12-06: the
+    // Personal workspace's "Outlook (PWA)" bookmark kept the app id of an Edge-installed Outlook PWA
+    // (outlook.cloud.microsoft-6A7975FB_3y1e9vxbwqkga!App) whose package had since been removed, and every click
+    // opened an Explorer window on Documents (the trace shows the explorer window arriving where the app was awaited).
+    // So the id is looked up first (IsGoneApp) and the caller gets a failure it can show.
     public static Result LaunchApp(string appId, string name) =>
-        Result.Try(() =>
+        IsGoneApp(appId)
+            ? Result.Failure($"{name} is not installed on this PC any more (Windows no longer knows its app id {appId})")
+            : Result.Try(() =>
+            {
+                using var started = Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{appId}") { UseShellExecute = true });
+            }, e => $"Could not start {name}: {e.Message}");
+
+    // Whether the shell has NO app by this id: SHCreateItemFromParsingName on shell:AppsFolder\<id> answers "file not
+    // found" (0x80070002) for an id nothing installed carries. Measured 2026-12-06: the removed Outlook PWA and a
+    // made-up id both gave 0x80070002, while all 497 ids of the Start menu's app list (packaged apps, desktop
+    // shortcuts' AppUserModelIDs and known-folder paths alike) resolved with S_OK.
+    //
+    // NOT A STALE LIST in a process that has been running for days: measured the same day in one warm process (the app
+    // list already enumerated and the id already looked up and missing), a Start menu shortcut carrying a new id
+    // resolved 2.8 s after it was written and was "not found" again 3.1 s after it was deleted. So an app installed
+    // while Deskbar runs is refused for at most those few seconds.
+    //
+    // DELIBERATELY NARROW: only "not found" counts as gone. Any other failure, or an exception, says nothing about the
+    // app, so the start goes ahead as it always did rather than turning away an app that may well be there. One
+    // in-process shell lookup, made on the caller's thread the same way NameOfApp and ImageOfApp are.
+    internal static bool IsGoneApp(string appId)
+    {
+        try
         {
-            using var started = Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{appId}") { UseShellExecute = true });
-        }, e => $"Could not start {name}: {e.Message}");
+            var iid = typeof(IShellItem2).GUID;
+            var result = SHCreateItemFromParsingName($@"shell:AppsFolder\{appId}", 0, ref iid, out var item);
+            if (item is not null) Marshal.ReleaseComObject(item);
+            return result is FileNotFound or PathNotFound;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) and HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND).
+    const int FileNotFound = unchecked((int)0x80070002);
+    const int PathNotFound = unchecked((int)0x80070003);
 
     static Result StartDetached(TaskbarPin pin, string program, IReadOnlyList<string> arguments, string? workingDirectory) =>
         DetachedLauncher.Start(program, arguments, workingDirectory).MapError(e => $"Could not start {pin.Name}: {e}");
