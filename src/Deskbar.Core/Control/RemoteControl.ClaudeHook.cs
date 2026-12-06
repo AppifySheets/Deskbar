@@ -699,12 +699,28 @@ public sealed partial class RemoteControl
     // be the last thing in the chat", and "if it's not a question and it's a report, then it's a report". PR 922 allowed
     // "at most one short line"; that line is gone, so the question is the last bubble. A turn that asked nothing still
     // ends with its report as before: this text only reaches a session right after an ask.
+    //
+    // THE SESSION IS TOLD WHERE THE USER IS (task 0bcd325a, 2026-12-06). The rule above did not hold: since PR 947, of 49
+    // turns that ended right after an ask, none ended silent. 29 sessions read this text and still wrote a line, and 20
+    // ended silent only for Claude Code to add "[Your previous response had no visible output. Please continue and produce
+    // a user-visible response.]", a nudge built into Claude Code with no setting. The forced line then pointed at the
+    // question ("I've put the question on the task board: which computer you mean, and why now"), written for someone
+    // reading the terminal. Petre reads it on the task board, right under the question it points at: "the session doesn't
+    // know it's being worked with from within the task board", "tell the session that it's being worked with from the task
+    // board, so it doesn't have to say it". Hiding the line on the page was offered and turned down. So the text opens with
+    // where the user is, says the replies land under the question, and says what a reply Claude Code insists on may hold.
+    // "Task board" is Petre's own word for it.
     public const string EndTurnText =
-        "Your question is on the board, where the user reads and answers it, so this turn needs no report. "
+        "The user works with you from Deskbar's task board, not from this terminal: your question is on their task there, where they read and answer it, "
+        + "and your replies show on that task too, right under the question. So this turn needs no report and nothing about the question: "
+        + "not that you asked it, where it is or what it says. "
         // "Once ... owe" and not "now": the ask's reply can carry a deployHint or handOverHint that asks for one more
         // command, and the briefing wants a deploy-check after a hand-over (review finding on PR 922).
         + "Once you have run any task command you still owe (one the ask's reply names, or a deploy-check after a hand-over), end your turn "
-        + "with no closing reply at all: the question is the last thing the user sees, so do not say it again, sum up your work or add a line. "
+        + "with no closing reply at all: the question is the last thing the user sees, so do not sum up your work or add a line. "
+        // Claude Code's own nudge after a silent turn (see above): the session cannot refuse it, so it is told what to write.
+        + "If Claude Code then asks you for a visible response anyway, the user reads that on the task board under the question too: "
+        + "keep it to a few words and leave the question out of it. "
         + "If the user needs something the question leaves out, ask again with a fuller question, not in a reply. "
         // A comment the mail hook hands over after the same tool call arrives beside these words (review of the branch):
         // it must not be dropped because the turn was told to end.
