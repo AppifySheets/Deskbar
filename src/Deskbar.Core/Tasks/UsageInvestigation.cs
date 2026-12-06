@@ -303,7 +303,7 @@ public static class UsageInvestigator
             "",
             "Never stop, resume or message another session, change a setting, edit a file, touch git, or change any task but your own. When the "
             + $"user answers, do exactly what they chose if it is one of: stop the named session (`{shim} task close <id> --stop-claude`) or "
-            + $"add a backlog task with your findings (`{shim} task add - --session <id>`, the title on stdin), or let go of the hold "
+            + $"add a backlog task with your findings (`{shim} task add - --session <id>`, a short title on stdin and the findings below a blank line), or let go of the hold "
             + $"(`{shim} usage-hold off`). Anything else, hand back to them with task ask.",
         });
     }
