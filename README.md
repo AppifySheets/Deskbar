@@ -712,7 +712,7 @@ session spent since the window began, costliest first, with the task it worked o
 as the manager and your own. `deskbar.cmd task costs --since 13:18` does the same from a time of your choosing (also
 `--since 2h`, or a date and time). The window's start comes from the last usage reading; when that reading has reset,
 Deskbar works the start out from the calls and says so. The figures come from the calls Deskbar reads every 30 seconds
-while sessions run, which go back to the window's start, so a time much earlier than that is refused.
+while sessions run, which go back to the window's start (or an hour, in a window younger than that), so an earlier time is refused.
 
 The Manager button on the bar opens one background Claude session a day, on the Fable model, that looks after the
 whole board. It reads `deskbar.cmd task overview`, which prints the machine's load and the tasks held for it, then one

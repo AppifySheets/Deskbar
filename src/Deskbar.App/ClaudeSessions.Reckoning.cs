@@ -173,17 +173,33 @@ public sealed partial class ClaudeSessions
         // Only what the next sum needs stays in memory: the files still written within the look-back, and their calls
         // since it.
         // What `task costs --window` reads: the alarm's grouping again, each call once (the session in two project folders
-        // lists a call in both), with the folder of the session's first transcript to say where it ran.
+        // lists a call in both), with the folder of the session's first transcript to say where it ran, and when its
+        // oldest transcript was made, which tells a fork's copied calls from its parent's (SpentSinceCosts.Parts).
         var held = perTranscript
             .Where(transcript => transcript.Calls.Length > 0)
             .GroupBy(transcript => Path.GetFileNameWithoutExtension(transcript.Path), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key,
                 group => new SessionCalls(Path.GetFileName(Path.GetDirectoryName(group.First().Path)) ?? "",
+                    group.Select(transcript => CreatedAt(transcript.Path)).Min(),
                     group.SelectMany(transcript => transcript.Calls).DistinctBy(call => call.Key).ToArray()),
                 StringComparer.OrdinalIgnoreCase);
         reckoner.Retain(transcripts.ToHashSet(StringComparer.OrdinalIgnoreCase));
         reckoner.ForgetBefore(lookBack);
         return (new UsageLedger(calls), sessions, turns, held);
+    }
+
+    // When the file was made. File.GetCreationTimeUtc does not throw for a file deleted since it was listed (it answers
+    // 1601), which only sorts that session first among copies; a refused read is the same.
+    static DateTimeOffset CreatedAt(string path)
+    {
+        try
+        {
+            return new DateTimeOffset(File.GetCreationTimeUtc(path), TimeSpan.Zero);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return DateTimeOffset.MinValue;
+        }
     }
 
     // The latest sum's calls per session, the look-back they start at and when the sum began (ReckonIfDue), for
