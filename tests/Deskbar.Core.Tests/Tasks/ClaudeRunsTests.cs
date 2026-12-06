@@ -51,6 +51,18 @@ public class ClaudeRunsTests
         Assert.Equal(RunPhase.Pending, Entry(limited, InboxMark.UsageLimit).Value.Phase);
     }
 
+    // The machine hold is pending, live session or not, and says so (task e543e92e): a paused session is not "running,
+    // idle", and a carry-on the machine keeps back is not "waiting for a slot" though CommentWaker holds it for one.
+    [Fact]
+    public void A_task_the_busy_machine_holds_is_pending_and_says_machine_busy()
+    {
+        var paused = Task("Bar blink on window switch");
+        var carryOn = Task("Quick find typing lag", live: false);
+
+        Assert.Equal((RunPhase.Pending, "machine busy"), Entry(paused, InboxMark.MachineBusy).Map(e => (e.Phase, e.Words)).Value);
+        Assert.Equal((RunPhase.Pending, "machine busy"), Entry(carryOn, InboxMark.MachineBusy, slot: true).Map(e => (e.Phase, e.Words)).Value);
+    }
+
     // Anything waiting on Petre already has its kind button, so the chip leaves it out, live session or not.
     [Theory]
     [InlineData(InboxMark.Asks)]
