@@ -142,9 +142,10 @@ public sealed partial class ClaudeSessions : IDisposable
     // counted in flight that never fired. `claude stop <short id>` answered "stopped" with exit 0 and changed nothing, so
     // every retry looked like a success: the finished task got "Stopped, since the task is finished" every ten minutes
     // (926 lines on one task in a week) and its repos were swept again each time. Such a row costs nothing, since a row
-    // with no process takes no slot from the cap (ClaudeRunning.Working needs HasProcess). So a session still listed after
-    // this many stops is traced once and not stopped again while it stays listed; one that leaves the list and comes back
-    // (resumed) starts from nothing.
+    // with no process takes no slot from the cap (ClaudeRunning.Working needs HasProcess). So a row with no process still
+    // listed after this many stops is traced once and not stopped again (GiveUpStopping). Its record goes, and it starts
+    // from nothing, once it leaves the list, gains a process or is woken (StopRecordStands). A row with a process is
+    // retried every StopRetry for as long as it is listed, as before.
     const int StopTries = 2;
 
     readonly TaskService tasks;
@@ -2087,7 +2088,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToImmutableDictionary(id => id, id => idleSince.TryGetValue(id, out var since) ? since : now);
         turnOverSince = listed.Where(agent => agent.TurnOver).Select(agent => agent.SessionId).Distinct()
             .ToImmutableDictionary(id => id, id => turnOverSince.TryGetValue(id, out var since) ? since : now);
-        stopSent = stopSent.Where(pair => listedIds.Contains(pair.Key)).ToImmutableDictionary();
+        stopSent = stopSent.Where(pair => StopRecordStands(pair, listed)).ToImmutableDictionary();
         SessionKeeper.Stops(tasks.Board, keeperView,
                 id => idleSince.TryGetValue(id, out var since) ? since : now,
                 id => turnOverSince.TryGetValue(id, out var since) ? since : now,
@@ -2116,46 +2117,62 @@ public sealed partial class ClaudeSessions : IDisposable
         var sessionId = stop.Agent.SessionId;
         var shortId = stop.Agent.ShortId.GetValueOrDefault(sessionId[..Math.Min(8, sessionId.Length)]);
         var at = scheduler.Now;
-        var sent = stopSent.TryGetValue(sessionId, out var before) ? before with { At = at, Tries = before.Tries + 1 } : new StopsSent(at, 1);
+        var sent = stopSent.TryGetValue(sessionId, out var before)
+            ? before with { At = at, Tries = before.Tries + 1 }
+            : new StopsSent(at, 1, stop.Agent.HasProcess);
         stopSent = stopSent.SetItem(sessionId, sent);
-        trace?.Invoke($"claude sessions: stopping {sessionId}, its task {stop.TaskId} is {(stop.StoodDown ? "held by the session it stood down for" : stop.BetweenRuns ? "between runs" : "finished")}{(sent.Tries > 1 ? $" (stop {sent.Tries} of {StopTries})" : "")}");
+        trace?.Invoke($"claude sessions: stopping {sessionId}, its task {stop.TaskId} is {(stop.StoodDown ? "held by the session it stood down for" : stop.BetweenRuns ? "between runs" : "finished")}{(sent.Tries > 1 ? $" (stop {sent.Tries})" : "")}");
         OffThread(() => cli.Run(["stop", shortId], null, LaunchTimeout))
             .TakeUntil(stopping)
             .Subscribe(
                 result => result
                     .Tap(() =>
                     {
-                        // Deskbar task 63f7757d: said and swept once per listed session. A stop Claude Code answers with
-                        // success may leave the session listed (see StopTries), and its retry is no second event.
-                        // Gone from the record means the list no longer shows it (pruned each poll): said as usual.
+                        // A stood-down session's stop (Deskbar task dc117467) and a recurring task's stop between runs are
+                        // only traced: the task is not finished. They mark nothing, so a later stop of the same listed
+                        // session as a finished task's still says so.
+                        if (stop.BetweenRuns || stop.StoodDown) return;
+                        // Deskbar task 63f7757d: said and swept once per record. A stop Claude Code answers with success
+                        // may leave the session listed (see StopTries), and its retry is no second event. No record means
+                        // the list no longer shows the session (pruned each poll): said as usual.
                         var current = stopSent.TryGetValue(sessionId, out var record) ? Maybe<StopsSent>.From(record) : Maybe<StopsSent>.None;
                         if (current.Map(r => r.Said).GetValueOrDefault(false)) return;
-                        current.Tap(r =>stopSent = stopSent.SetItem(sessionId, r with { Said = true }));
-                        // A stood-down session's stop (Deskbar task dc117467) is only traced: its task is not finished.
-                        if (!stop.BetweenRuns && !stop.StoodDown) Say(stop.TaskId, "Stopped, since the task is finished. Open the task to resume it.");
+                        current.Tap(r => stopSent = stopSent.SetItem(sessionId, r with { Said = true }));
+                        Say(stop.TaskId, "Stopped, since the task is finished. Open the task to resume it.");
                         // Deskbar task f3a15645: a Closed task's worktree is free of its session now, so its repos are swept.
-                        if (!stop.BetweenRuns && !stop.StoodDown) SweepAfterStop(stop.TaskId);
+                        SweepAfterStop(stop.TaskId);
                     })
                     .TapError(e => trace?.Invoke($"claude sessions: stop of {sessionId} failed: {e}")),
                 error => trace?.Invoke($"claude sessions: stop of {sessionId} threw: {error.Message}"));
     }
 
-    // Deskbar task 63f7757d: true once the session has had StopTries stops and is due another (the list still shows it a
-    // StopRetry after the last). The first time, the give-up is recorded and traced, once; the caller's filter keeps it
-    // from coming here again while it stays listed.
+    // Deskbar task 63f7757d: true once a row with no process has had StopTries stops and is due another (the list still
+    // shows it a StopRetry after the last). The first time, the give-up is recorded and traced, once; the caller's filter
+    // keeps it from coming here again while the record stands. A row WITH a process is never given up on: it holds memory
+    // and may take a slot from the cap, so its stop goes on being retried every StopRetry, as before this task, and only
+    // its thread line is kept to one (Said).
     bool GiveUpStopping(KeeperStep.Stop stop, DateTimeOffset now)
     {
         var sessionId = stop.Agent.SessionId;
-        if (!stopSent.TryGetValue(sessionId, out var sent) || sent.Tries < StopTries) return false;
+        if (stop.Agent.HasProcess || !stopSent.TryGetValue(sessionId, out var sent) || sent.Tries < StopTries) return false;
         stopSent = stopSent.SetItem(sessionId, sent with { GaveUp = true });
-        trace?.Invoke($"claude sessions: gave up stopping {sessionId} (task {stop.TaskId}): `claude agents` still lists it "
-            + $"{(stop.Agent.HasProcess ? "with a process" : "with no process")} after {sent.Tries} stops, the last at {sent.At:HH:mm:ss}; "
-            + "not stopped again while it stays listed");
+        trace?.Invoke($"claude sessions: gave up stopping {sessionId} (task {stop.TaskId}): `claude agents` still lists it with no "
+            + $"process after {sent.Tries} stops, the last at {sent.At:HH:mm:ss}; not stopped again until it leaves the list, gains a "
+            + "process or is woken");
         return true;
     }
 
-    // One listed session's stops (see the field stopSent and StopTries).
-    sealed record StopsSent(DateTimeOffset At, int Tries, bool Said = false, bool GaveUp = false);
+    // Deskbar task 63f7757d: a session's stop record stands while the list shows it as it was when the first stop went: the
+    // same session, with or without a process as then, and not woken by Deskbar since the last stop. A ghost row resumed
+    // in place keeps its session id and only gains a process (the test rig's Woken, task 7e59e27c), so without the last
+    // two checks a given-up ghost brought back to life would never be stopped again once its task was finished again.
+    bool StopRecordStands(KeyValuePair<string, StopsSent> pair, IReadOnlyCollection<ClaudeAgent> listed) =>
+        listed.Any(agent => agent.SessionId == pair.Key && agent.HasProcess == pair.Value.HadProcess)
+        && !(wokenAt.TryGetValue(pair.Key, out var woken) && woken > pair.Value.At);
+
+    // One listed session's stops (see the field stopSent, StopTries and StopRecordStands). HadProcess is the row's
+    // ClaudeAgent.HasProcess at the first stop.
+    sealed record StopsSent(DateTimeOffset At, int Tries, bool HadProcess, bool Said = false, bool GaveUp = false);
 
     void Take(KeeperStep step, bool resuming)
     {

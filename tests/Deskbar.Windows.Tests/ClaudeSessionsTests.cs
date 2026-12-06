@@ -1863,21 +1863,25 @@ public class ClaudeSessionsTests
         rig.RunTo(TimeSpan.FromMinutes(11) + Seconds(15));
         Assert.Equal(2, rig.Cli.Stops.Count);
 
-        // Deskbar task 63f7757d: after the second, Deskbar gives up on it and says so once in the trace.
-        rig.RunTo(TimeSpan.FromMinutes(60));
-        Assert.Equal(2, rig.Cli.Stops.Count);
-        Assert.Single(rig.Traces, t => t.Contains("gave up stopping"));
+        // Deskbar task 63f7757d: a row with a process is never given up on, since it holds memory; the retries go on.
+        rig.RunTo(TimeSpan.FromMinutes(22));
+        Assert.Equal(3, rig.Cli.Stops.Count);
+        Assert.DoesNotContain(rig.Traces, t => t.Contains("gave up stopping"));
     }
 
     // Deskbar task 63f7757d, seen 2026-11-29 to 2026-12-06: `claude stop` answered "stopped" with exit 0 for a session
-    // `claude agents` went on listing as working (no process, a scheduled wakeup left in flight in the daemon's record).
-    // Every retry looked like a success, and the finished task got "Stopped, since the task is finished" every ten minutes.
-    // Now the thread says it once, the stop is tried twice, and then the session is left alone with one trace line.
+    // `claude agents` went on listing as working with no process (a scheduled wakeup left in flight in the daemon's
+    // record). Every retry looked like a success, and the finished task got "Stopped, since the task is finished" every
+    // ten minutes. Now the thread says it once, the stop is tried twice, and then the row is left alone with one trace line.
+    // Resumed in place (the same session id, now with a process), it is a new session to stop: its record is gone, so
+    // once its task is finished again it is stopped and said again.
     [Fact]
-    public void A_stop_that_answers_stopped_but_leaves_the_session_listed_is_said_once_and_given_up_after_two()
+    public void A_ghost_row_the_stop_leaves_listed_is_said_once_given_up_after_two_and_stopped_again_once_resumed()
     {
         using var rig = new Rig();
         var (taskId, sessionId) = rig.Running("Ghost");
+        rig.Cli.Listed.RemoveAll(row => row.SessionId == sessionId);
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "Ghost", Process: false));
         Assert.True(rig.Tasks.SetStatus(taskId, TaskStatus.Done).IsSuccess);
         rig.Cli.Stop = shortId => Result.Success($"stopped {shortId}");
         rig.Begin();
@@ -1888,12 +1892,19 @@ public class ClaudeSessionsTests
 
         rig.RunTo(TimeSpan.FromMinutes(12));
         Assert.Equal(2, rig.Cli.Stops.Count);
-        Assert.Contains(rig.Traces, t => t.Contains(sessionId) && t.Contains("(stop 2 of 2)"));
+        Assert.Contains(rig.Traces, t => t.Contains(sessionId) && t.Contains("(stop 2)"));
 
         rig.RunTo(TimeSpan.FromHours(2));
         Assert.Equal(2, rig.Cli.Stops.Count);
         Assert.Single(rig.Task(taskId).Comments, c => c.Markdown.StartsWith("Stopped, since the task is finished"));
         Assert.Single(rig.Traces, t => t.Contains($"gave up stopping {sessionId}"));
+
+        // Resumed in place: the same row now has a process. Still finished and idle, it is stopped and said once more.
+        rig.Cli.Listed.RemoveAll(row => row.SessionId == sessionId);
+        rig.Cli.Listed.Add(new Row(sessionId, @"E:\repos\Work", "Ghost"));
+        rig.RunTo(TimeSpan.FromHours(2) + TimeSpan.FromMinutes(5));
+        Assert.Equal(3, rig.Cli.Stops.Count);
+        Assert.Equal(2, rig.Task(taskId).Comments.Count(c => c.Markdown.StartsWith("Stopped, since the task is finished")));
     }
 
     // TASK daeaa26c, session 152ba85d: its turn died on the weekly limit and it stayed listed, idle, in the background,
