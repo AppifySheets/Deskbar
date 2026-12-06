@@ -2184,7 +2184,9 @@ public partial class App : Application
                 // No working folder means the exe's own folder, as a pin or Explorer would start it, not Deskbar's.
                 Program: (exe, arguments, folder) => Deskbar.Windows.Processes.DetachedLauncher.StartVerbatim(exe, arguments, folder ?? Path.GetDirectoryName(exe))
                     .MapError(error => $"Could not start {Path.GetFileName(exe)}: {error}"),
-                App: appId => Deskbar.Windows.Shell.ShellTaskbarPins.LaunchApp(appId, appId),
+                // "the app" because the opener puts the bookmark's own name in front of any failure (BookmarkOpener.Named),
+                // so a removed app reads "Outlook (PWA): the app is not installed on this PC any more (...)".
+                App: appId => Deskbar.Windows.Shell.ShellTaskbarPins.LaunchApp(appId, "the app"),
                 Link: url => ProgramStarter.Start(new ProgramLaunch(url, [], null)),
                 // A link whose workspace has no browser window opens in a new window of the default browser, placed
                 // in that workspace (BookmarkOpener.StartLink, Deskbar-reports #9).
