@@ -168,6 +168,45 @@ public sealed class SessionFamilyBriefingTests
         Assert.True(text.IndexOf("FAMILY BLOCK", StringComparison.Ordinal) < text.IndexOf("Free text", StringComparison.Ordinal));
     }
 
+    // Task 8985ca7e: each block is bounded at 4,000 characters on its own, but the briefing carries the family AND the
+    // linked tasks (RemoteControl.AroundOf joins them), after the own task and the commands. A subtask in a large family
+    // with many related tasks came to well over Claude Code's 10,000 characters for a hook's context, and nothing tested
+    // the whole. Worst case here: every text at its cap, twenty siblings and twenty related tasks of five sessions each.
+    [Fact]
+    public void The_start_briefing_of_a_task_in_a_large_family_stays_under_10000_characters()
+    {
+        var sessions = Enumerable.Range(0, 5).Select(i => Live($"{i}{new string('a', 7)}-0000-0000-0000-00000000000{i}", minutes: i)).ToArray();
+        var parent = Parent with { Sessions = sessions, Title = new string('p', 300), Description = new string('d', 1000) };
+        TaskItem Big(char c) => Task(new string(c, 300), TaskStatus.WaitingOnYou, sessions)
+            with { ParentId = parent.Id, Description = new string('d', 1000), Question = new string('q', 300) };
+        var siblings = Enumerable.Range(0, 20).Select(_ => Big('s')).ToArray();
+        var own = Big('o') with { StatusLine = new string('l', 300) };
+        var related = Enumerable.Range(0, 20).Select(_ => Big('r') with { ParentId = Maybe<Guid>.None }).ToArray();
+        var family = SessionBriefing.Family(new TaskFamily(own, parent, siblings, []), TranscriptOf);
+        var links = SessionBriefing.Links(new TaskLinks(own, related[0], related[1..10], related[10..]), TranscriptOf);
+
+        var text = SessionBriefing.Start(Start(), own, [], family: family + "\n" + links);
+
+        Assert.True(text.Length < 10_000, $"{text.Length} characters");
+        // What was cut is one command away, named once, and the commands after the block are all there.
+        var pointer = $"The rest: deskbar.cmd task family {own.Id.ToString()[..8]}";
+        Assert.Single(text.Split('\n'), l => l == pointer);
+        Assert.Contains("This task is a subtask of", text);
+        Assert.Contains(SessionBriefing.Start(Start(), own, []).Split('\n')[^2], text);
+    }
+
+    // A family that fits is carried whole, without the pointer.
+    [Fact]
+    public void A_small_family_is_carried_whole_in_the_start_briefing()
+    {
+        var family = SessionBriefing.Family(new TaskFamily(Child, Parent, [Sibling], []), TranscriptOf);
+
+        var text = SessionBriefing.Start(Start(), Child, [], family: family);
+
+        Assert.Contains(family + "\n", text);
+        Assert.DoesNotContain("The rest:", text);
+    }
+
     [Fact]
     public void The_start_briefing_without_a_family_is_unchanged() =>
         Assert.Equal(SessionBriefing.Start(Start(), Child, []), SessionBriefing.Start(Start(), Child, [], family: ""));
