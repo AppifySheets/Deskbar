@@ -36,6 +36,10 @@ public abstract record ManagerKeepStep
 //     opt-in ManagerWakes keys on: record.Day == today); the first click of the day no longer ran the overview; and the
 //     unattended stop of yesterday's manager, decided on a poll up to fifteen seconds old, could cut off a turn the phone
 //     had just started or throw away a permission question waiting on the user.
+//   * An older record (two days or more): nothing. The cold compaction shrinks only today's manager
+//     (ManagerCompaction.Plan), so a manager kept for days would grow, and every phone message to it would rewrite its
+//     whole context into the cache cold (review of this change). Yesterday's covers the night; past that, the next
+//     click starts a fresh one.
 //   * No transcript on disk: nothing to resume; the next click starts a new manager, as it would have.
 //   * Something already runs in the manager folder (the stored one, or one whose id was never stored): nothing. Claiming
 //     an unknown one stays the click's (ManagerSession.Next, Claim).
@@ -63,17 +67,18 @@ public static class ManagerKeeper
     public const double MemoryCeiling = 90;
 
     /// <summary>
-    /// The keeper's step for this tick (see above). `stored` is the manager's record of any day, `listed` the poll's rows,
+    /// The keeper's step for this tick (see above). `stored` is the manager's record, `today` the local day, `listed` the rows,
     /// `transcriptExists` whether a session's transcript is on disk, `inManagerFolder` whether a listed row runs in the
     /// manager's folder (ManagerSession.IsManager), `lastTried` when the keeper last resumed the manager, and `memoryInUse`
     /// the machine's averaged memory in use, none before the first sample.
     /// </summary>
-    public static ManagerKeepStep Plan(ManagerRecord stored, IReadOnlyCollection<ClaudeAgent> listed,
+    public static ManagerKeepStep Plan(ManagerRecord stored, DateOnly today, IReadOnlyCollection<ClaudeAgent> listed,
         Func<string, bool> transcriptExists, Func<ClaudeAgent, bool> inManagerFolder, DateTimeOffset now,
         Maybe<DateTimeOffset> lastTried, Maybe<double> memoryInUse) =>
         // Only rows a process runs (task 7e59e27c): an ended background session stays listed with no pid and runs nothing.
         listed.Any(agent => agent.HasProcess && (agent.SessionId == stored.SessionId || agent.Background && inManagerFolder(agent)))
             ? new ManagerKeepStep.Nothing("a manager runs")
+            : stored.Day < today.AddDays(-1) ? new ManagerKeepStep.Nothing("its manager is older than yesterday's; the next click starts one")
             : !transcriptExists(stored.SessionId) ? new ManagerKeepStep.Nothing("its conversation is gone; the next click starts one")
             : lastTried.HasValue && now - lastTried.Value < Retry ? new ManagerKeepStep.Nothing("resumed less than ten minutes ago")
             : memoryInUse.HasValue && memoryInUse.Value >= MemoryCeiling ? new ManagerKeepStep.Nothing("memory is short")
