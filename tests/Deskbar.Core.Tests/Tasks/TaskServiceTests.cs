@@ -549,6 +549,32 @@ public sealed class TaskServiceTests
         Assert.Equal("![image](task-images/t/1.png)", NewService().ExpandImages("![image](task-images/t/1.png)"));
     }
 
+    // Task 98f5441f: a description, comment, comment edit or question written with the absolute picture path a session
+    // was handed is stored relative, so the panel shows it as a thumbnail (TaskService.CompactImages).
+    [Fact]
+    public void Text_coming_in_stores_absolute_picture_paths_relative()
+    {
+        var s = new TaskService(store, () => clock, filesRoot: @"C:\S");
+        var note = s.AddNote("Look", ws).Value;
+        const string written = "See this\n\n" + @"![image](<C:\S\task-images\t\1.png>)";
+        const string stored = "See this\n\n![image](task-images/t/1.png)";
+
+        Assert.True(s.Describe(note.Id, written).IsSuccess);
+        Assert.True(s.Comment(note.Id, TaskComment.ManagerAuthor, written).IsSuccess);
+        // Only the user's own comments can be edited, so the edit goes on one of theirs.
+        Assert.True(s.Comment(note.Id, Maybe<string>.None, "first").IsSuccess);
+        var comment = s.Board.Tasks.Single(t => t.Id == note.Id).Comments.Last();
+        Assert.True(s.EditComment(comment.Id, written + " ").IsSuccess);
+        Assert.True(s.Ask(note.Id, written).IsSuccess);
+
+        var task = s.Board.Tasks.Single(t => t.Id == note.Id);
+        Assert.Equal(stored, task.Description);
+        Assert.Equal(stored, task.Question.Value);
+        Assert.All(task.Comments.Where(c => c.Markdown.Contains("![image]")), c => Assert.Equal(stored, c.Markdown.TrimEnd()));
+        // With no files root the text is stored as written.
+        Assert.Equal(written, NewService().CompactImages(written));
+    }
+
     // A comment wakes its session (plan 2026-11-24-comment-wakes-session, Task 2): only Petre's own new comments are
     // announced. A session's comment, Deskbar's own line, an edit and a comment marked not to wake are not.
     [Fact]
