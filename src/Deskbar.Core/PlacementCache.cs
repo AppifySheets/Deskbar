@@ -72,6 +72,10 @@ public sealed class PlacementCache(
     DateTimeOffset listAt;
     long generation;
     bool refreshing;
+    // Every question to Windows takes the next number, and an answer is kept only if no LATER question's answer
+    // was kept already: a slow refresh landing after a quicker GetDesktopsNow cannot put the older list back.
+    long asked;
+    long kept;
     readonly System.Reactive.Subjects.Subject<System.Reactive.Unit> desktopsChanged = new();
 
     public Result Initialize() => os.Initialize();
@@ -96,28 +100,33 @@ public sealed class PlacementCache(
     // above): the old list stays, still due for a refresh.
     public Result<IReadOnlyList<DesktopInfo>> GetDesktopsNow()
     {
-        long at;
-        lock (listGate) at = generation;
+        var question = Ask();
         var answer = os.GetDesktops();
-        if (answer.IsSuccess) Keep(answer.Value, at);
+        if (answer.IsSuccess) Keep(answer.Value, question);
         return answer;
     }
 
     public IObservable<System.Reactive.Unit> DesktopsChanged => desktopsChanged.AsObservable();
 
     // A desktop this app made is on the list from now on, at the end, where Windows puts a new one.
+    //
+    // Each change below moves the generation on BEFORE Windows is asked to make it (Changing), so no answer to a
+    // question asked before the change began can land, and again after (Rewrite). A refresh can still land in
+    // between, while the change is half made (VirtualDesktopService.Create is two COM calls: make, then name),
+    // with the new desktop already on it and maybe still unnamed. So the rewrite replaces, never adds twice:
+    // one id twice in the list makes OverviewBuilder's dictionary throw on every rebuild (code review, round 1).
     public Result<DesktopInfo> Create(string name) =>
-        os.Create(name).Tap(made => Rewrite(known => [.. known, made]));
+        Changing(() => os.Create(name)).Tap(made => Rewrite(known => [.. known.Where(d => d.Id != made.Id), made]));
 
     public Result Rename(Guid desktopId, string name) =>
-        os.Rename(desktopId, name).Tap(() => Rewrite(known => [.. known.Select(d => d.Id == desktopId ? d with { Name = name } : d)]));
+        Changing(() => os.Rename(desktopId, name)).Tap(() => Rewrite(known => [.. known.Select(d => d.Id == desktopId ? d with { Name = name } : d)]));
 
     // A switch that succeeded has changed the current desktop, whether or not the OS has said so yet.
     public Result Switch(Guid desktopId) => os.Switch(desktopId).Tap(() => current = (desktopId, now()));
 
     // Removing a desktop moves its windows to another one and may change the current desktop, so everything
     // about where windows are is up for asking again.
-    public Result Remove(Guid desktopId) => os.Remove(desktopId).Tap(() =>
+    public Result Remove(Guid desktopId) => Changing(() => os.Remove(desktopId)).Tap(() =>
     {
         desktops.Clear();
         current = null;
@@ -125,7 +134,7 @@ public sealed class PlacementCache(
     });
 
     // The same for a removal that names where to land: the windows moved and the current desktop changed.
-    public Result Remove(Guid desktopId, Guid fallbackDesktopId) => os.Remove(desktopId, fallbackDesktopId).Tap(() =>
+    public Result Remove(Guid desktopId, Guid fallbackDesktopId) => Changing(() => os.Remove(desktopId, fallbackDesktopId)).Tap(() =>
     {
         desktops.Clear();
         current = null;
@@ -163,7 +172,13 @@ public sealed class PlacementCache(
         lock (listGate)
         {
             unknown = list is not null && list.All(d => d.Id != id);
-            if (unknown) listAt = DateTimeOffset.MinValue;
+            // The generation moves on, so a refresh already under way (asked, perhaps, before the desktop existed)
+            // is dropped when it lands instead of keeping the old list and stamping it fresh (code review, round 1).
+            if (unknown)
+            {
+                generation++;
+                listAt = DateTimeOffset.MinValue;
+            }
         }
         if (unknown) StartRefresh();
     });
@@ -180,6 +195,19 @@ public sealed class PlacementCache(
 
     // Changes the remembered list the way this app (or Windows' own notice) just changed the real one. The
     // generation moves on, so a refresh already under way cannot land the list from before the change.
+    // Moves the generation on before a change is made, then makes it.
+    T Changing<T>(Func<T> change)
+    {
+        lock (listGate) generation++;
+        return change();
+    }
+
+    // The generation and number of a question about to be put to Windows.
+    (long Generation, long Number) Ask()
+    {
+        lock (listGate) return (generation, ++asked);
+    }
+
     void Rewrite(Func<IReadOnlyList<DesktopInfo>, IReadOnlyList<DesktopInfo>> change)
     {
         lock (listGate)
@@ -193,19 +221,23 @@ public sealed class PlacementCache(
     // predate that change): then the answer is dropped and the list is marked for another refresh. A list that
     // differs from the one handed out pulses DesktopsChanged, from the background runner, so a subscriber that
     // redraws never runs in the middle of the caller's own work.
-    void Keep(IReadOnlyList<DesktopInfo> answer, long askedAt)
+    // An answer to a question older than one already kept is dropped as well, without the mark: the list kept is
+    // newer than it.
+    void Keep(IReadOnlyList<DesktopInfo> answer, (long Generation, long Number) question)
     {
         bool changed;
         lock (listGate)
         {
-            if (askedAt != generation)
+            if (question.Generation != generation)
             {
                 listAt = DateTimeOffset.MinValue;
                 return;
             }
+            if (question.Number < kept) return;
             changed = list is not null && !list.SequenceEqual(answer);
             list = answer;
             listAt = now();
+            kept = question.Number;
         }
         if (changed) runInBackground(() => desktopsChanged.OnNext(System.Reactive.Unit.Default));
     }
@@ -213,19 +245,19 @@ public sealed class PlacementCache(
     // One refresh at a time, run by the background runner; its answer goes through Keep.
     void StartRefresh()
     {
-        long askedAt;
+        (long Generation, long Number) question;
         lock (listGate)
         {
             if (refreshing) return;
             refreshing = true;
-            askedAt = generation;
+            question = (generation, ++asked);
         }
         runInBackground(() =>
         {
             try
             {
                 var answer = os.GetDesktops();
-                if (answer.IsSuccess) Keep(answer.Value, askedAt);
+                if (answer.IsSuccess) Keep(answer.Value, question);
             }
             finally
             {
