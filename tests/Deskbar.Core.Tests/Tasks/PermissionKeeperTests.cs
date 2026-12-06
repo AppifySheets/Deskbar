@@ -73,6 +73,22 @@ public sealed class PermissionKeeperTests : IDisposable
         Assert.Equal("s2", desk.All.Single().Request.SessionId);
     }
 
+    // Deskbar task 9c9dcdb0: a session whose process ended is still listed with its last state and no pid, so "blocked"
+    // there is nobody asking and its question goes, while a running blocked session keeps its own.
+    [Fact]
+    public void A_blocked_row_with_no_process_takes_its_question_off()
+    {
+        Asked("s1", "req-1-1");
+        Asked("s2", "req-2-2");
+        Advance(PermissionKeeper.ListLag + TimeSpan.FromSeconds(1));
+
+        lists.OnNext([Agent("s1", PermissionKeeper.Blocked) with { HasProcess = false }, Agent("s2", PermissionKeeper.Blocked)]);
+        Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.Equal("s2", desk.All.Single().Request.SessionId);
+        Assert.False(Directory.Exists(Path.Combine(box, "req-1-1")));
+    }
+
     // A list read just before a question arrived cannot show it, so a fresh question survives it.
     [Fact]
     public void A_fresh_question_survives_a_list_that_cannot_show_it_yet()

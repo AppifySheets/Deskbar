@@ -836,4 +836,29 @@ public sealed class PermissionDeskTests : IDisposable
         Assert.Empty(PermissionHandover.Read("garbage", clock));
         Assert.Empty(PermissionHandover.Read("null", clock));
     }
+
+    // HOW LONG A CARD STAYS (Deskbar task 9c9dcdb0): a day when the session list or a transcript can say the question was
+    // answered elsewhere, an hour when nothing can (no listing, no mark), since then only the session's next Stop or
+    // prompt takes it off. Expire takes the unwatched one off at its hour and leaves the watched ones.
+    [Fact]
+    public void A_watched_question_stays_a_day_and_an_unwatched_one_an_hour()
+    {
+        var desk = Desk();
+        Directory.CreateDirectory(box);
+        var transcript = Path.Combine(box, "t.jsonl");
+        File.WriteAllText(transcript, "{\"type\":\"user\"}\n");
+        desk.Register(Slot("req-1-1"), Request("terminal"), listed: false, mark: TranscriptMark.Take(transcript).Value);
+        desk.Register(Slot("req-2-2"), Request("background"));
+        desk.Register(Slot("req-3-3"), Request("subagent"), listed: false, mark: null);
+
+        Assert.Equal([clock + PermissionDesk.HeldFor, clock + PermissionDesk.HeldFor, clock + PermissionDesk.UnwatchedHeldFor],
+            desk.All.Select(p => p.Until));
+        Assert.True(PermissionDesk.UnwatchedHeldFor < PermissionDesk.HeldFor);
+
+        clock += PermissionDesk.UnwatchedHeldFor;
+        Assert.True(desk.Expire());
+
+        Assert.Equal(["terminal", "background"], desk.All.Select(p => p.Request.SessionId));
+        Assert.False(Directory.Exists(Path.Combine(box, "req-3-3")));
+    }
 }

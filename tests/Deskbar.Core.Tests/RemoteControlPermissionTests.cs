@@ -507,6 +507,26 @@ public sealed class RemoteControlPermissionTests : IDisposable
         Assert.Equal(!settles, Directory.Exists(Path.Combine(box, slot)));
     }
 
+    // Deskbar task 9c9dcdb0: a resumed session's process is not the one that asked, and it never asks the old question
+    // again, so its card goes. A compact does not end a dialog (a background subagent's can still wait), and the other
+    // sources start a session id with no questions, so they leave it.
+    [Theory]
+    [InlineData("resume", true)]
+    [InlineData("compact", false)]
+    [InlineData("startup", false)]
+    public void A_resumed_session_takes_its_old_question_off(string source, bool settles)
+    {
+        var manager = Ready();
+        var slot = Slot();
+        Registered(manager, Call(slot, Hook()));
+
+        Control(manager).Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", Job, "--from", Repo,
+            "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"SessionStart","source":"{{source}}"}"""]);
+
+        Assert.Equal(!settles, desk.Asks(Session));
+        Assert.Equal(!settles, Directory.Exists(Path.Combine(box, slot)));
+    }
+
     // Deskbar task 72929f75: a prompt that is not the user typing (a subagent's hand-back queued while the permission prompt
     // waits, a background job's notice, a subagent's own prompt hook under the session's id) does not mean the prompt was
     // answered, so the card stays. It used to come off on every UserPromptSubmit.
