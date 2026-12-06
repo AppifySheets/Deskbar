@@ -44,15 +44,39 @@ namespace Deskbar.Core.Tasks;
 /// hash of its question). A question's ask time moves without a new question (a session re-asking the same words, a
 /// set-aside question restored), so the time alone would send the same question to the phone again; null for none.</item>
 /// </list>
-/// A new manager (StartNew, Claim) is a new record, so a new day's manager starts without yesterday's question (or messages:
-/// a new session is a new chat).
+/// And the one manager job a new day reuses (task b0a3537d, ManagerStep.Reuse), optional for the same reason:
+/// <list type="bullet">
+/// <item><paramref name="ResumeId"/>: the full id the manager's background job is resumed by, the id its first
+/// conversation had. After a /clear the conversation (SessionId) has a new id while the job keeps this one; null means
+/// it is SessionId (a record from before this, or a job never cleared). See <see cref="JobId"/>.</item>
+/// <item><paramref name="StartedWith"/>: the flags the job was started with (ManagerSession.StartFlags), which a resume
+/// keeps for good. A new day reuses the job only while they are what this Deskbar would start with; null, unknown, so a
+/// record from before this starts one new manager first.</item>
+/// </list>
+/// A new day's record is a new record, so it starts without yesterday's question (or messages: a cleared or new session is
+/// a new chat), whether its manager is new (StartNew, Claim) or yesterday's job cleared (Reuse).
 /// </summary>
 public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffset? Since = null, bool Unread = false,
     IReadOnlyList<Guid>? HandedBack = null, string? Question = null, DateTimeOffset? AskedAt = null,
     bool Replying = false, string? Answer = null, DateTimeOffset? AnsweredAt = null,
     IReadOnlyList<ManagerMessage>? Messages = null, DateTimeOffset? RelayedThrough = null,
-    IReadOnlyList<string>? RelayedQuestions = null)
+    IReadOnlyList<string>? RelayedQuestions = null, string? ResumeId = null, string? StartedWith = null)
 {
+    /// <summary>
+    /// The id every resume, stop and find of the manager's background job goes by: ResumeId, else SessionId. The
+    /// conversation's own id (SessionId) is what the hooks, the comment waiter and the transcript go by.
+    /// </summary>
+    // TWO IDS SINCE THE /CLEAR (task b0a3537d, measured 2026-12-06 on claude 2.1.337 with a background probe):
+    // `claude --bg --resume <job id> -- /clear` clears the conversation in the same job: the new conversation gets a new
+    // id and a new transcript file, `claude agents --json` lists the row with the SAME short "id" and the new
+    // "sessionId", and the job's state.json records the new one as resumeSessionId. A later bare resume by the JOB's id
+    // continues the cleared conversation with the job's saved options. A resume by the NEW id instead starts a separate
+    // job WITHOUT those options (the probe's saved haiku came back as the default model), so a resume must never use it.
+    public string JobId => ResumeId ?? SessionId;
+
+    /// <summary>The job's short id, as `claude agents --json` lists it in "id" and `claude stop` takes it.</summary>
+    public string JobShortId => JobId[..Math.Min(8, JobId.Length)];
+
     // A record compares by its list's CONTENTS, not the list's reference, so a record loaded from state.json equals the
     // one saved, and ManagerWaker can tell a changed record from the same one to skip a needless save.
     public bool Equals(ManagerRecord? other) =>
@@ -63,11 +87,14 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
         // The page messages (task 6c4c067f) by content too, for the same reason as HandedBack.
         && (Messages ?? []).SequenceEqual(other.Messages ?? [])
         // Task 7290502b: the relay's mark, so a relay wake's record is saved.
-        && RelayedThrough == other.RelayedThrough && (RelayedQuestions ?? []).SequenceEqual(other.RelayedQuestions ?? []);
+        && RelayedThrough == other.RelayedThrough && (RelayedQuestions ?? []).SequenceEqual(other.RelayedQuestions ?? [])
+        // Task b0a3537d: the job a new day reuses, so a cleared manager's record is saved.
+        && ResumeId == other.ResumeId && StartedWith == other.StartedWith;
 
     public override int GetHashCode() =>
         HashCode.Combine(HashCode.Combine(SessionId, Day, Since, Unread, (HandedBack ?? []).Count, Question, AskedAt),
-            Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough, (RelayedQuestions ?? []).Count);
+            Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough, (RelayedQuestions ?? []).Count,
+            HashCode.Combine(ResumeId, StartedWith));
 }
 
 /// <summary>
@@ -89,6 +116,15 @@ public abstract record ManagerStep
 
     /// <summary>Start a fresh manager; stop the named stale one first, when there is one.</summary>
     public sealed record StartNew(Maybe<ClaudeAgent> StopFirst) : ManagerStep;
+
+    /// <summary>
+    /// A new day's manager made from yesterday's job (task b0a3537d): stop it when it runs (<paramref name="StopFirst"/>),
+    /// resume it by <paramref name="JobId"/> with /clear, then give the cleared conversation its first turn.
+    /// <paramref name="Conversation"/> is the job's conversation before the clear, as the list shows it, and
+    /// <paramref name="StartedWith"/> the flags the job was started with, which the cleared record keeps: the job runs
+    /// with them whatever the settings say by the time the clear is done.
+    /// </summary>
+    public sealed record Reuse(string JobId, string Conversation, Maybe<ClaudeAgent> StopFirst, string StartedWith) : ManagerStep;
 
     /// <summary>
     /// A manager runs in the manager folder that is not the stored one (a start whose session was not listed in time
@@ -413,6 +449,19 @@ public static class ManagerSession
     ];
 
     /// <summary>
+    /// The start's flags without its first message (StartArguments up to the "--"), one per line: what a new day's reuse
+    /// of the job compares (ManagerRecord.StartedWith, Next), since a resume keeps the flags the job was started with.
+    /// </summary>
+    // A NEW DAY KEEPS THE JOB ONLY WHILE ITS FLAGS ARE TODAY'S (task b0a3537d). Before it every day started a new manager,
+    // so a Deskbar that changed the flags (an allow rule, a disallowed tool, the permission mode the setting picks) reached
+    // the manager by the next morning at the latest. A reused job keeps its saved flags for good, so the day's first open
+    // starts a new manager when they differ, which is one more entry in the phone app's list on the day Deskbar changed
+    // them, and none on the other days. The briefing is not a flag: its text is rewritten before every resume (Briefed),
+    // and only its path is compared.
+    public static string StartFlags(string briefingPath, string shimPath, bool asks = true) =>
+        string.Join("\n", StartArguments(briefingPath, shimPath, "", asks).TakeWhile(argument => argument != "--"));
+
+    /// <summary>
     /// The shim's verbs that only read, as the text after the shim in an allow rule (StartArguments has the probe). A verb
     /// that changes something when given a value is listed bare, so its rule is exact; only a verb whose every form reads
     /// ends in ":*", which takes its flags. `task` is not here: its own rule covers all of it.
@@ -469,6 +518,21 @@ public static class ManagerSession
     // A BARE resume and nothing else: it keeps every saved option (measured), while any flag on a resume starts a
     // forked copy under a new id. The full session id is needed for the same reason; a short one forks too.
     public static IReadOnlyList<string> ResumeArguments(string sessionId) => ["--bg", "--resume", sessionId];
+
+    // THE NEW DAY'S CLEAR (task b0a3537d; the user: "for the manager session, prefer to resume the same session so i don't
+    // have a bunch of sessions accumulating in the mobile app with a resume, then clear"). Every new manager session is a
+    // new entry in the Claude phone app's list (its Remote Control session, one per job: the transcript's
+    // "bridge-session" line and the job's bridgeSessionId), while a resume reattaches the same one. Measured 2026-12-06,
+    // claude 2.1.337, a background probe started with --remote-control: the bare resume with "/clear" as its prompt ran
+    // Claude Code's own /clear (a local command, no model turn), the conversation went on under a new id, and the
+    // bridge_status line before and after the clear, and after two later resumes by the job's id, named the same
+    // claude.ai session URL. A second /clear did the same. So the manager keeps one entry for good.
+    // Started from Deskbar the prompt reaches claude as written; only Git Bash rewrote "/clear" into a Windows path in the
+    // probe (MSYS path conversion), which is why the probe needed MSYS_NO_PATHCONV=1.
+    public const string ClearPrompt = "/clear";
+
+    /// <summary>The job resumed with Claude Code's /clear: a bare resume by the job's id with ClearPrompt after `--`.</summary>
+    public static IReadOnlyList<string> ClearArguments(string jobId) => [.. ResumeArguments(jobId), "--", ClearPrompt];
 
     // THE PROMPT A CLICK'S RESUME CARRIES (task fdfa49d9). A resume with no prompt starts the process and takes no turn
     // (measured 2026-11-28: SessionStart, then nothing), so no Stop hook runs and the manager has no comment waiter until
@@ -613,20 +677,35 @@ public static class ManagerSession
     /// What a click does, in this order. The stored manager not listed (or nothing stored) while a background session
     /// runs in the manager folder: claim that one (the busy one first, else the newest). Otherwise: nothing stored,
     /// start. Stored today and listed, attach. Stored today, not listed, with its transcript on disk, resume. Stored
-    /// today, transcript gone, start. Stored earlier and listed busy, attach (never stop work in progress). Stored earlier
-    /// and listed idle, start and stop the old one first. Stored earlier and not listed, start.
+    /// today, transcript gone, start. Stored earlier and listed busy, attach (never stop work in progress). Stored earlier,
+    /// started with today's flags (<paramref name="startFlags"/>) and its job still listed, running or not: reuse the job
+    /// (stop it first when it runs, then /clear; task b0a3537d). Stored earlier otherwise: start, stopping the old one first
+    /// when it runs.
     /// </summary>
+    /// <param name="startFlags">
+    /// ManagerSession.StartFlags as this Deskbar would start the manager now. None (the default, and every caller from
+    /// before task b0a3537d) never reuses, so a new day starts a new manager as it did.
+    /// </param>
     /// <param name="inManagerFolder">
     /// Whether a listed session's folder is the manager folder (IsManager). The folder is the manager's identity (design,
     /// "Who counts as the manager"), so a manager whose id was never stored is still found by it.
     /// </param>
     public static ManagerStep Next(Maybe<ManagerRecord> stored, DateOnly today, IReadOnlyCollection<ClaudeAgent> listed,
-        Func<string, bool> transcriptExists, Func<ClaudeAgent, bool> inManagerFolder)
+        Func<string, bool> transcriptExists, Func<ClaudeAgent, bool> inManagerFolder, string? startFlags = null)
     {
         // Only rows a process runs (task 7e59e27c): Claude Code goes on listing an ended background session with no pid,
         // and attaching a window to that row makes `claude attach` wake the session itself, beside any wake of Deskbar's.
         // Such a manager counts as not listed, so it is resumed (today's, transcript on disk) or replaced.
         var agent = stored.Bind(record => listed.TryFirst(a => a.SessionId == record.SessionId && a.HasProcess));
+
+        // A NEW DAY'S JOB RUNNING UNDER A CONVERSATION THE RECORD DOES NOT KNOW (review of task b0a3537d): a /clear typed in
+        // the manager's terminal or sent from the phone gave the job a new conversation, so `agent` finds nothing, and the
+        // Claim below would carry yesterday's conversation into today with no clear. The job is reused instead, unless it
+        // is busy: then it is claimed and attached, as a busy job of yesterday's always is (never stop work in progress).
+        if (agent.HasNoValue && stored.HasValue && stored.Value.Day != today
+            && Reusable(stored.Value, listed, inManagerFolder, startFlags) is { HasValue: true } moved
+            && moved.Value.HasProcess && !moved.Value.Busy)
+            return new ManagerStep.Reuse(stored.Value.JobId, moved.Value.SessionId, moved, stored.Value.StartedWith!);
         // Task review, Important: a start whose session Claude Code did not list within the search stored nothing, yet
         // runs on. Starting again would put a second Fable manager beside it that nothing ever stops (the keeper leaves
         // the manager folder alone), so a manager found in the folder is today's. Only background sessions: the trust
@@ -647,6 +726,26 @@ public static class ManagerSession
                 : transcriptExists(record.SessionId) ? new ManagerStep.Resume(record.SessionId)
                 : new ManagerStep.StartNew(Maybe<ClaudeAgent>.None)
             : agent.HasValue && agent.Value.Busy ? new ManagerStep.Attach(agent.Value)
+            : Reusable(record, listed, inManagerFolder, startFlags) is { HasValue: true } job
+                ? new ManagerStep.Reuse(record.JobId, job.Value.SessionId, job.Value.HasProcess ? job : Maybe<ClaudeAgent>.None, record.StartedWith!)
             : new ManagerStep.StartNew(agent);
     }
+
+    /// <summary>
+    /// The listed row of the record's job when a new day may reuse it (task b0a3537d): the record was started with the
+    /// flags this Deskbar would use (<paramref name="startFlags"/>), and Claude Code still lists the job, with a process or
+    /// without (an ended background session stays listed). A job no longer listed was removed (`claude rm`), and a resume
+    /// by its id would then reopen its FIRST conversation, not the last one, so it is not reused.
+    /// </summary>
+    // The row is found by the job's short id ("id" in the list), never the conversation id: after a /clear typed in the
+    // manager's own terminal the list shows a conversation the record never heard of, and the job is still the same.
+    public static Maybe<ClaudeAgent> Reusable(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed,
+        Func<ClaudeAgent, bool> inManagerFolder, string? startFlags) =>
+        startFlags is not null && record.StartedWith == startFlags
+            // The running row first, should the list ever show an ended row of the job beside it: reusing the ended one
+            // would stop nothing, and the /clear's resume would then fork the running job.
+            ? listed.Where(a => a.Background && inManagerFolder(a) && a.ShortId.GetValueOrDefault("") == record.JobShortId)
+                .OrderByDescending(a => a.HasProcess)
+                .TryFirst()
+            : Maybe<ClaudeAgent>.None;
 }
