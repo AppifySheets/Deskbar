@@ -15,24 +15,32 @@ namespace Deskbar.Core.Tasks;
 // on it hands the whole set of answers to TaskService.Arrived, which pulses the views only when something changed.
 //
 // TWO KINDS OF LOOK. A pull request of this build's repository is asked with the running commit, and the look answers
-// whether that commit holds the merge (`gh pr view`, then GitHub's compare). One of another repository is asked with
-// none (Maybe.None): there is no running commit of that app to compare with, so the look is `gh pr view` alone and says
+// whether that commit holds the merge (the pull request over REST, AskedPullRequests.RestJq, then GitHub's compare). One of another repository is asked with
+// none (Maybe.None): there is no running commit of that app to compare with, so the look is the pull request alone and says
 // only open, merged or closed. Whether it runs is the session's report (TaskItem.Deployed), which arrives on the board.
 //
 // THE PACE. Most answers are asked once per Deskbar start: a merged or closed pull request is settled for the life of
 // the process (PullRequestArrival.Settled), since the running commit cannot change without a restart. Only an open one
 // (a session that marked its task Done before the merge) is asked again every Poll. A minute is soon enough for a task
-// that just turned Done to get its ring, and a look is one or two gh calls of about a second each (`gh pr view`, then
+// that just turned Done to get its ring, and a look is one or two gh calls of about a second each (the pull request, then
 // GitHub's compare for this build's repository; measured 2026-11-25). The pull requests of one look are asked ONE AFTER ANOTHER, not all at once: Petre's
 // board held 13 links on 9 Done tasks on 2026-11-26, and 26 gh processes at once is a burst for nothing. A look still
 // out when the next tick comes makes that tick skip, so a slow or hung gh never piles calls up.
 //
 // A failure (gh missing, signed out, offline, a local commit GitHub has never seen) leaves that pull request unknown,
 // and a failed one draws the full tick as before, where one not asked yet draws the Checking ring (RunningChanges'
-// header; the failed keys go to TaskService with every answer). A failed one is asked again only after
-// FailureBackoff, not every minute: a Debug build from a commit that was never pushed fails every compare for its whole
-// life (GitHub answers 404), and retrying each minute would spend gh calls, and GitHub's hourly limit that the
-// sessions share, on an answer that cannot come. The trace says why, once per run of failures.
+// header; the failed keys go to TaskService with every answer). A pull request that keeps failing is asked again only
+// after FailureBackoff, not every minute: a Debug build from a commit that was never pushed fails every compare for its
+// whole life (GitHub answers 404), and retrying each minute would spend gh calls, and GitHub's hourly limit that the
+// sessions share, on an answer that cannot come. The trace says why, once per pull request per run of failures.
+//
+// BUT ONE FAILURE IS NOT "KEEPS FAILING" (task 5edf0e00, 2026-12-06). Petre, with a screenshot of a task page reading
+// "Waits for merge" right above its own thread line "Question settled: Deskbar #987 was merged": the chip is drawn from
+// this watch's answers (InboxTabs.HasOpenPullRequest), and a failed look keeps the last answer, here "open". The trace
+// showed Deskbar #999's look timing out at 20 s once, 38 s after its merge; with the backoff starting at the first
+// failure, that one timeout kept the chip on "Waits for merge" for half an hour. So the backoff starts only once
+// FailuresBeforeBackoff looks in a row have failed: a timeout or a refused call is tried again at the next Poll, and
+// the never-pushed commit still costs only a few calls before it waits.
 //
 // Threads: `scheduler` is where the board is read and TaskService is told (the UI thread in the app, a TestScheduler in
 // the tests), `background` is where `look` is started (the thread pool unless a test says otherwise), as PullRequestWatch
@@ -42,8 +50,14 @@ public sealed class RunningChangeWatch : IDisposable
     /// <summary>How often the board is read for pull requests without a settled answer.</summary>
     public static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
 
-    /// <summary>How long a pull request whose look failed waits before it is asked again.</summary>
+    /// <summary>How long a pull request that keeps failing (<see cref="FailuresBeforeBackoff"/>) waits before it is asked again.</summary>
     public static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// How many looks in a row must fail before a pull request waits <see cref="FailureBackoff"/>; until then a failed one
+    /// is asked again at the next <see cref="Poll"/> (see the header, task 5edf0e00).
+    /// </summary>
+    public const int FailuresBeforeBackoff = 3;
 
     readonly TaskService tasks;
     readonly RunningBuild build;
@@ -58,15 +72,15 @@ public sealed class RunningChangeWatch : IDisposable
     // Done and comes back finds its pull requests already known.
     ImmutableDictionary<string, PullRequestArrival> known = ImmutableDictionary<string, PullRequestArrival>.Empty;
 
-    // When each pull request's last look failed, keyed by PullRequestLink.Key: it is not asked again until FailureBackoff
-    // has passed. A success takes it out.
+    // When each pull request's last look failed, keyed by PullRequestLink.Key. Once FailuresBeforeBackoff looks in a row
+    // have failed (failuresInARow), it is not asked again until FailureBackoff has passed. A success takes it out.
     ImmutableDictionary<string, DateTimeOffset> failedAt = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    // How many looks in a row failed for each pull request, keyed by PullRequestLink.Key. A success takes it out.
+    ImmutableDictionary<string, int> failuresInARow = ImmutableDictionary<string, int>.Empty;
 
     // Whether a look is out: a tick that comes meanwhile skips.
     bool looking;
-
-    // Whether the last look had a failure, so the trace line is written on the first of a run only.
-    bool failing;
 
     // Whether the last finished look failed for every pull request it asked (task 8db4c78e): the machine cannot ask
     // GitHub, and TaskService keeps unasked ones on the full disc (RunningChanges.Of's `blind`).
@@ -95,8 +109,10 @@ public sealed class RunningChangeWatch : IDisposable
         if (looking) return;
         var now = scheduler.Now;
         var links = RunningChanges.ToLook(tasks.Board, build, known)
-            .Where(l => !failedAt.TryGetValue(l.Key, out var at) || now - at >= FailureBackoff)
+            .Where(l => !BackingOff(l, now))
             .ToArray();
+        // The pull requests already failing before this look: the trace names only the ones that start failing in it.
+        var wasFailing = failedAt.Keys.ToImmutableHashSet();
         // The views learn which build runs before anything is asked (a no-op once they know), so a Done task whose pull
         // requests are still to be asked draws the Checking ring now, not the full disc until the answers land (task
         // 8db4c78e, RunningChanges' header). A task decided by deploy reports alone needs no look, and this gives it its
@@ -128,7 +144,7 @@ public sealed class RunningChangeWatch : IDisposable
                 () =>
                 {
                     looking = false;
-                    Traced(failures);
+                    Traced(failures, wasFailing);
                     // Every pull request asked failed: this machine cannot ask GitHub (gh missing, signed out, offline),
                     // so a task that turns Done keeps the full disc rather than a ring until its own look fails too
                     // (RunningChanges' header). The next look with any answer clears it.
@@ -144,17 +160,28 @@ public sealed class RunningChangeWatch : IDisposable
     // success is known and clears the failure, and the views get the whole set.
     void Heard((PullRequestLink Link, Result<PullRequestArrival> Arrival) answer)
     {
-        failedAt = answer.Arrival.IsFailure ? failedAt.SetItem(answer.Link.Key, scheduler.Now) : failedAt.Remove(answer.Link.Key);
-        if (answer.Arrival.IsSuccess) known = known.SetItem(answer.Link.Key, answer.Arrival.Value);
+        var key = answer.Link.Key;
+        failedAt = answer.Arrival.IsFailure ? failedAt.SetItem(key, scheduler.Now) : failedAt.Remove(key);
+        failuresInARow = answer.Arrival.IsFailure ? failuresInARow.SetItem(key, failuresInARow.GetValueOrDefault(key) + 1) : failuresInARow.Remove(key);
+        if (answer.Arrival.IsSuccess) known = known.SetItem(key, answer.Arrival.Value);
         tasks.Arrived(build, known, failedAt.Keys, blind);
     }
 
-    // The trace line for a look's failures, on the first look of a run of failing ones only.
-    void Traced(IReadOnlyList<(PullRequestLink Link, Result<PullRequestArrival> Arrival)> failures)
+    // Whether a pull request waits out the backoff: it failed FailuresBeforeBackoff looks in a row, the last of them less
+    // than FailureBackoff ago. One or two failures in a row are asked again at the next Poll (the header, task 5edf0e00).
+    bool BackingOff(PullRequestLink link, DateTimeOffset now) =>
+        failedAt.TryGetValue(link.Key, out var at)
+        && failuresInARow.GetValueOrDefault(link.Key) >= FailuresBeforeBackoff
+        && now - at < FailureBackoff;
+
+    // The trace line for a look's failures, naming only the pull requests that were not failing before it, so each one's
+    // run of failures is traced once. Before task 5edf0e00 one flag stood for the whole watch: while any pull request kept
+    // failing, a newly failing one was never traced, and Deskbar #987's stuck "open" left no line to find.
+    void Traced(IReadOnlyList<(PullRequestLink Link, Result<PullRequestArrival> Arrival)> failures, ImmutableHashSet<string> wasFailing)
     {
-        if (failures.Count > 0 && !failing)
-            trace?.Invoke($"running changes: could not look at {string.Join(", ", failures.Select(f => $"{f.Link.Key} ({f.Arrival.Error})"))}");
-        failing = failures.Count > 0;
+        var fresh = failures.Where(f => !wasFailing.Contains(f.Link.Key)).ToArray();
+        if (fresh.Length > 0)
+            trace?.Invoke($"running changes: could not look at {string.Join(", ", fresh.Select(f => $"{f.Link.Key} ({f.Arrival.Error})"))}");
     }
 
     public void Dispose() => subscriptions.Dispose();

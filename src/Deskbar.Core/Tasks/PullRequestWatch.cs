@@ -13,7 +13,7 @@ namespace Deskbar.Core.Tasks;
 // question that was read).
 //
 // Half a minute between looks: Petre merges and then glances at the bar, and a minute of a task still sitting there as
-// waiting on him is the thing being fixed. A look is one `gh pr view` per linked pull request, a second or so each
+// waiting on him is the thing being fixed. A look is one `gh api repos/o/r/pulls/n` per linked pull request (REST, not GraphQL, task 5edf0e00: AskedPullRequests.RestJq), a second or so each
 // (measured 2026-11-25), and a look still out when the next tick comes makes that tick skip, so a slow or hung gh never
 // piles calls up. GitHub's rate limit (5000 an hour for a signed-in gh) is far away: one pull request watched all hour
 // is 120.

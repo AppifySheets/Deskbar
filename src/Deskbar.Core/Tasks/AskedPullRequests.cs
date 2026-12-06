@@ -233,6 +233,27 @@ public static class AskedPullRequests
     }
 
     /// <summary>
+    /// The REST path of one pull request, <c>repos/o/r/pulls/n</c>, which <c>gh api</c> asks with <see cref="RestJq"/>.
+    /// </summary>
+    public static string RestPath(PullRequestLink link) => $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}";
+
+    /// <summary>
+    /// The jq that turns GitHub's REST answer for a pull request (<see cref="RestPath"/>) into what `gh pr view --json
+    /// state,closedAt,mergeCommit` prints, so <see cref="Parse"/> and RunningChanges.ParseMerge read either.
+    /// </summary>
+    // WHY REST AND NOT `gh pr view` (task 5edf0e00, measured 2026-12-06 21:02Z). `gh pr view` asks GitHub's GraphQL API,
+    // and on Petre's machine, with a dozen sessions polling their pull requests, every GraphQL pull request query was
+    // refused for minutes on end ("API rate limit already exceeded for user ID ...", even while the rateLimit query itself
+    // still answered), while `gh api repos/o/r/pulls/n` answered in a second. A refused look keeps the last answer, so a
+    // pull request merged in that time stayed "open" under Deskbar's chips. The two APIs draw on separate budgets.
+    // REST's state is only "open" or "closed", with `merged` saying which kind of closed. Its merge_commit_sha is set on
+    // an OPEN pull request too (GitHub's test merge), so it is passed on only when merged, as gh's mergeCommit is.
+    // Measured to print the same JSON as `gh pr view` for a merged, an open and a closed-unmerged pull request (Deskbar
+    // #987, #992 and #823).
+    public const string RestJq =
+        """{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end), closedAt: .closed_at, mergeCommit: (if .merged then {oid: .merge_commit_sha} else null end)}""";
+
+    /// <summary>
     /// What `gh pr view &lt;url&gt; --json state,closedAt` printed, read: the state and when it closed. Measured on
     /// 2026-11-25: <c>{"closedAt":"2026-11-25T07:06:18Z","state":"MERGED"}</c>, and an open one has <c>"closedAt":null</c>.
     /// Anything else is a failure, never a guess.
