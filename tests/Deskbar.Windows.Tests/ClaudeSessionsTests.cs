@@ -2500,6 +2500,134 @@ public class ClaudeSessionsTests
         Assert.Equal(1, starts);
     }
 
+    // Deskbar task fedb7f9c (2026-11-29, task a7604100): a start waited behind the cap, a session began work on the task
+    // meanwhile, and when the start's turn came it launched a second session on it. Now the waiting start leaves the queue
+    // as soon as a running session holds its task, launches nothing, takes its "Waits to start" line back and answers its
+    // caller with the session already there. It does so without waiting for a slot: here the cap stays full throughout.
+    [Fact]
+    public async Task A_waiting_start_whose_task_gained_a_running_session_launches_nothing()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var note = rig.Tasks.AddNote("Start me", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"7{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var waiting = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(20));
+        Assert.False(waiting.IsCompleted);
+        Assert.StartsWith(ClaudeSessions.StartQueuedLine, rig.Task(note.Id).StatusLine);
+
+        // A session joins the task by itself (a terminal, `task join`), and the list shows it with a process.
+        var joined = Guid.NewGuid().ToString();
+        rig.Cli.Listed.Add(new Row(joined, @"E:\repos\Work", "joined", Kind: "interactive"));
+        Assert.True(rig.Tasks.Join(note.Id, rig.Tasks.NewSession(joined, @"E:\repos\Work")).IsSuccess);
+        rig.RunTo(Seconds(40));
+
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal(joined, (await waiting).Value);
+        Assert.Equal(0, starts);
+        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The thread says why the start never came, naming the session.
+        Assert.Contains(rig.Task(note.Id).Comments, entry => entry.ByDeskbar && entry.Markdown.Contains(joined[..8]) && entry.Markdown.Contains("launched nothing"));
+
+        // The slot frees later: nothing is left in the queue to launch.
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+        Assert.Equal(0, starts);
+    }
+
+    // Task fedb7f9c: a capped start with a slot free goes at once, but not onto a task a running session already holds:
+    // the caller gets that session back and nothing launches. His click (uncapped) asked first and still goes.
+    [Fact]
+    public async Task A_capped_start_on_a_task_a_running_session_holds_launches_nothing_and_a_click_still_does()
+    {
+        using var rig = new Rig();
+        var (taskId, holder) = rig.Running("Held by a session");
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"8{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var capped = sessions.Start(rig.Task(taskId), @"E:\repos\Work");
+        Assert.True(capped.IsCompleted);
+        Assert.Equal(holder, (await capped).Value);
+        rig.RunTo(Seconds(20));
+        Assert.Equal(0, starts);
+
+        var clicked = sessions.Start(rig.Task(taskId), @"E:\repos\Work", capped: false);
+        rig.RunTo(Seconds(40));
+        Assert.True((await clicked).IsSuccess);
+        Assert.Equal(1, starts);
+    }
+
+    // Task fedb7f9c: a session Claude Code still lists WITHOUT a process (a finished background session) takes no turn
+    // until something resumes it, so it holds nothing: the capped start goes, as before.
+    [Fact]
+    public void A_session_listed_without_a_process_does_not_keep_a_capped_start_back()
+    {
+        using var rig = new Rig();
+        var (taskId, ended) = rig.Running("Ended in the background");
+        rig.Cli.Listed.RemoveAll(row => row.SessionId == ended);
+        rig.Cli.Listed.Add(new Row(ended, @"E:\repos\Work", "ended", Process: false));
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"9{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(20));
+        // Still live on the board (Reconcile keeps a listed row live, process or not), so it is the missing process alone
+        // that lets the start through.
+        Assert.True(rig.Task(taskId).HasLiveSession);
+
+        sessions.Start(rig.Task(taskId), @"E:\repos\Work");
+        rig.RunTo(Seconds(40));
+        Assert.Equal(1, starts);
+    }
+
+    // Task fedb7f9c: a session that joined since the last poll is not in the list yet, and keeps the board's word, as the
+    // pipe's `task start` has it: a capped start asked before the next poll launches nothing.
+    [Fact]
+    public async Task A_session_joined_since_the_last_poll_keeps_a_capped_start_back()
+    {
+        using var rig = new Rig();
+        var note = rig.Tasks.AddNote("Joined just now", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"a{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var joined = Guid.NewGuid().ToString();
+        Assert.True(rig.Tasks.Join(note.Id, rig.Tasks.NewSession(joined, @"E:\repos\Work")).IsSuccess);
+        var capped = sessions.Start(rig.Task(note.Id), @"E:\repos\Work");
+
+        Assert.True(capped.IsCompleted);
+        Assert.Equal(joined, (await capped).Value);
+        Assert.Equal(0, starts);
+    }
+
     // Review of the fix: a "Waits to start" line no waiting start stands behind (one held before a Deskbar restart) is
     // taken back at the first good poll. Since task baf83d68 (item 8) only when no single folder is known to start it in
     // (FoldersOf, none in the rig by default); the thread then says the start was dropped.

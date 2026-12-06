@@ -226,8 +226,9 @@ public sealed partial class ClaudeSessions : IDisposable
     ImmutableDictionary<string, IObservable<Result<ClaudeAgent>>> looking =
         ImmutableDictionary<string, IObservable<Result<ClaudeAgent>>>.Empty;
 
-    // The latest list that could be read. Empty until the first good read; only used to re-check a queued resume, and
-    // the queue is empty until a good read has filled it.
+    // The latest list that could be read. Empty until the first good read; used to re-check a queued resume (the queue is
+    // empty until a good read has filled it), to count what runs, and by RunningHolder, where a session it does not show
+    // keeps the board's word, so before the first read a capped start goes by the board as the pipe's `task start` does.
     IReadOnlyCollection<ClaudeAgent> lastLive = [];
 
     // Whether a list read is in flight: a tick that comes while one is skips, so a hung CLI never piles reads up.
@@ -620,6 +621,10 @@ public sealed partial class ClaudeSessions : IDisposable
         // still going gets that one's session, here before the queue as much as in Launch, so a capped start cannot wait
         // its turn and launch a second session once the first is found.
         if (launching.TryGetValue(task.Id, out var going)) return AlreadyStarting(task.Id, going, reason);
+        // A TASK A RUNNING SESSION HOLDS GETS NO SECOND ONE (task fedb7f9c, see RunningHolder): a start nobody clicked for
+        // answers with the session already on it, whether a slot is free or not. His click (uncapped) asked first
+        // (ClaudeTaskActions.AnotherSessionQuestion) and goes on.
+        if (capped && RunningHolder(task.Id) is { HasValue: true } holder) return AlreadyHeld(task.Id, holder.Value, reason);
         // A TASK HE HELD STARTS NOTHING OF DESKBAR'S (task baf83d68, review of PR 2): a capped start is a start nobody
         // clicked for (a recurring run, a subtask's session, the manager's or a session's plain `task start`), and the
         // hold says "not now" to all of them. Without this one launched at once on a free slot, or wrote "Waits to start"
@@ -692,6 +697,33 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         trace?.Invoke($"claude sessions: task {taskId} is already starting a session, so this start ({reason}) gets that one");
         return going;
+    }
+
+    // A START ON A TASK A RUNNING SESSION ALREADY HOLDS (Deskbar task fedb7f9c). Measured on 2026-11-29: the manager's
+    // `task start a7604100` waited behind the cap, a session (52f88929) began work on the task meanwhile, and at 06:24 the
+    // waiting start's turn came and launched a second session (44d73f70) on a task whose first one was live and busy. The
+    // newcomer noticed and stopped itself, but only after paying its whole start-up. The pipe's `task start` refuses a held
+    // task (RemoteControl.TaskStart, Deskbar-reports #29), yet only at the moment it is asked; a start that queued before any
+    // session was on the task was never asked again when its turn came. So Start asks for a capped start, and ReleaseStarts
+    // asks again as each waiting start's turn comes.
+    //
+    // The holder is TaskBoard.Holder's: the earliest-joined live session on the open task that a process runs. A session
+    // the list shows WITHOUT a process (a finished background session Claude Code still lists, ClaudeAgent.HasProcess)
+    // takes no turn until something resumes it, so it holds nothing and the start goes, as before. One the list does not
+    // show keeps the board's word, as ClaudeTaskActions.Running has it: the list is a poll old, and in ReleaseStarts the
+    // same poll's Reconcile has just ended every board session the list leaves out.
+    Maybe<TaskSession> RunningHolder(Guid taskId) =>
+        tasks.Board.Holder(taskId, "", session =>
+            lastLive.TryFirst(agent => agent.SessionId == session.Id).Map(agent => agent.HasProcess).GetValueOrDefault(true));
+
+    // Answered as AlreadyStarting answers a start in flight: with the session that is already on the task, so a caller
+    // that awaits the start (the pipe's quiet start, RecurringRunner, Start when there's room, a start back after a
+    // restart) hears success and says nothing. Told in the trace only: the task shows its session, and a thread line for
+    // a start that was not needed would only be noise.
+    Task<Result<string>> AlreadyHeld(Guid taskId, TaskSession holder, WakeReason reason)
+    {
+        trace?.Invoke($"claude sessions: task {taskId} already has a running session ({holder.Id}), so this start ({reason}) launches nothing");
+        return Task.FromResult(Result.Success(holder.Id));
     }
 
     // The start's own end (see Launch): it leaves `launching`, only if the entry is still its own, the windows hear it,
@@ -874,6 +906,25 @@ public sealed partial class ClaudeSessions : IDisposable
             pending.Done.TrySetResult(Result.Failure<string>(Deskbar.Core.Control.RemoteControl.ClosedTaskRefusal));
         });
         if (gone.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => !gone.Contains(pending)));
+        // A session began work on the task while its start waited (task fedb7f9c, RunningHolder): the start leaves the
+        // queue now and launches nothing, its "Waits to start" line goes, and its caller gets that session. Every poll, not
+        // only when a slot frees: inside the reserve none frees for hours, and the line would sit meanwhile on a task a
+        // session works on. Taken out before StartOrder and the loop below, so it never takes a slot from the next start.
+        var held = pendingStarts
+            .Select(pending => (Pending: pending, Holder: RunningHolder(pending.TaskId)))
+            .Where(pair => pair.Holder.HasValue)
+            .ToList();
+        // ONE THREAD LINE SAYS SO (review of the branch): the holder may be a terminal left at its prompt, not working, and
+        // if it then closes nothing starts the task. Its caller heard "under way" long ago, so the thread is the only place
+        // that can tell why the start never came. Start's own immediate answer (AlreadyHeld) needs none: its caller is
+        // still listening.
+        held.ForEach(pair =>
+        {
+            Current(pair.Pending.TaskId).Tap(ClearStartLine);
+            Say(pair.Pending.TaskId, $"The start that waited for a slot launched nothing: session {pair.Holder.Value.Id[..Math.Min(8, pair.Holder.Value.Id.Length)]} is already running on this task. Start it again if that session ends without the work done.");
+            pair.Pending.Done.TrySetResult(AlreadyHeld(pair.Pending.TaskId, pair.Holder.Value, pair.Pending.Reason).Result);
+        });
+        if (held.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => held.All(pair => pair.Pending != pending)));
         pendingStarts = ImmutableQueue.CreateRange(StartOrder.Of(pendingStarts, pending => Current(pending.TaskId), pending => pending.Asked));
         while (!pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts())
         {
