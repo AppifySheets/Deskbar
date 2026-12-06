@@ -20,6 +20,10 @@ namespace Deskbar.Core.Tasks;
 //                     (Orphans), so its loop does not outlive it. A file of its own rather than a second line in the gen
 //                     file, because every Deskbar built before it parses the whole gen file as one number (review of
 //                     the branch: a test build beside a release would have read every live waiter as lapsed).
+//   <session id>.retired  when the session's waiter was last retired (Retire, RetireOrphan), in milliseconds since 1970,
+//                     until the next waiter registers (task 26b050e2): a Stop's registration asked before that moment is
+//                     refused unless its Claude process still runs, so a late one from the replaced process cannot bring
+//                     the retired waiter back.
 //
 // And, for a session in the middle of a turn (task 7bd78518), a third:
 //
@@ -68,10 +72,28 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
     // .claude file, so the waiter is retired once that process is gone (Orphans). Without one that file goes, so a process
     // recorded for an earlier waiter never speaks for this one. Written BEFORE the gen file, and both on the UI thread,
     // where RetireOrphan reads them, so the two always describe the same waiter when it looks.
-    public Result<(string InboxPath, string GenPath, long Generation)> Register(string sessionId, long? asked = null, ClaudeProcess? process = null) =>
+    //
+    // A RETIRED SESSION refuses an ask from before the retire as well (task 26b050e2, review finding 2 of task 36c683c2).
+    // Retire deletes the gen file, so the check above saw no generation at all and let a late ask through: an old process's
+    // Stop that reached a busy pipe only after the new process's SessionStart retired the waiter brought the orphan back.
+    // With a live process recorded that was mended by the process check (Lapsed, Orphans), but a client whose Claude had
+    // already ended found nothing above it (ProcessTree ends the walk at a parent that is gone), recorded no process, and
+    // its waiter then counted as alive for a month, claiming the session's next message for nobody. So Retire leaves the
+    // moment it ran in a .retired file, and an ask from before it is refused unless it names a Claude process that still
+    // runs: that one is a real waiter (a retire Deskbar misjudged, such as a session listed without its pid), the process
+    // check retires it once its process goes, and refusing it would only send its next message the long way round.
+    //
+    // `atStart` exempts the waiter a SessionStart registers (task 9884f7ec): the same start runs the task hook that retires
+    // the old waiter (RemoteControl.OrphanedWaiterRetired) side by side with it, so its ask can be a moment older than that
+    // retire, yet it always belongs to the NEW process. Only a Stop's waiter can come from the process being replaced.
+    public Result<(string InboxPath, string GenPath, long Generation)> Register(string sessionId, long? asked = null, ClaudeProcess? process = null,
+        bool atStart = false) =>
         Named(sessionId)
             .Ensure(name => asked is not { } since || GenerationOf(GenPath(name)).GetValueOrDefault(0) < since,
                 "A newer waiter registered after this one asked.")
+            .Ensure(name => atStart || asked is not { } since || GenerationOf(RetiredPath(name)).GetValueOrDefault(0) <= since
+                    || (process is not null && processes is { } tree && process.RunsIn(tree)),
+                "The session's waiter was retired after this one asked, and its Claude process is gone.")
             .Bind(name => Result.Try(() =>
         {
             Directory.CreateDirectory(folder);
@@ -80,6 +102,11 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
             if (process is null) File.Delete(ProcessPath(name));
             else File.WriteAllText(ProcessPath(name), process.Text);
             File.WriteAllText(gen, generation.ToString());
+            // The retire is answered: any ask older than it is also older than this generation, so the check above
+            // refuses it from here on, and the session's folder keeps no file it no longer needs. A delete that fails
+            // (the file held) must not fail a registration that has already taken effect (review of the branch): a
+            // leftover mark only refuses asks older than this waiter, which the gen check refuses anyway.
+            Result.Try(() => File.Delete(RetiredPath(name)));
             // The turn has ended: a claim a killed mail script left behind, then whatever still waits for a mid-turn
             // hand-over, go into the inbox (oldest first), so this waiter hands them over. After the gen file is written,
             // so a waiter before this one (an orphan of an ended process among them) has already lost its claim to them.
@@ -144,9 +171,29 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
                 if (!File.Exists(gen) || File.ReadAllText(gen) != orphan.GenText || !Gone(ProcessOf(name))) return false;
                 File.Delete(gen);
                 File.Delete(ProcessPath(name));
+                // As Retire does (task 26b050e2): a late ask from the gone process, which finds no Claude above it any
+                // more and so records none, must not bring the waiter back. Its own Try (review of the branch): the waiter
+                // is retired by now whatever the mark does, and the answer must say so.
+                Result.Try(() => File.WriteAllText(RetiredPath(name), now().ToUnixTimeMilliseconds().ToString()));
                 return true;
             }).GetValueOrDefault(false))
         .GetValueOrDefault(false);
+
+    /// <summary>How long a retire's mark is kept for a session that registers no waiter after it (task 26b050e2). The mark
+    /// only has to outlast a late ask, and a waiter's client gives up asking after a minute (ControlClient.WaiterPatience),
+    /// so ten minutes is ample and an ended session that is never resumed does not leave a file behind for ever.</summary>
+    public static readonly TimeSpan RetiredKept = TimeSpan.FromMinutes(10);
+
+    /// <summary>The marks of retires older than <see cref="RetiredKept"/> deleted (review of task 26b050e2's branch). Run
+    /// where registrations run (the UI thread), as the orphan sweep's retires are.</summary>
+    public void PruneRetired() =>
+        Result.Try(() => Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*" + RetiredExtension)
+                .Where(path => GenerationOf(path).Map(at => now() - DateTimeOffset.FromUnixTimeMilliseconds(at) > RetiredKept).GetValueOrDefault(true))
+                .ToList()
+            : [])
+            .GetValueOrDefault([])
+            .ForEach(path => Result.Try(() => File.Delete(path)));
 
     // A recorded process that no longer runs. No process recorded, or no way to look, is not gone.
     bool Gone(Maybe<ClaudeProcess> process) =>
@@ -382,12 +429,19 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
     /// comment meant for the resumed session during its first turn, before that turn's Stop starts a waiter of its own.
     /// Until then the session counts as having no waiter (Lapsed), which is true.
     /// </summary>
-    // The waiter's process file goes with it (task adccefa9): no waiter is left for it to describe.
+    // The waiter's process file goes with it (task adccefa9): no waiter is left for it to describe. The moment of the
+    // retire stays behind in the .retired file (task 26b050e2), so a registration asked before it, arriving late from the
+    // process being replaced, cannot bring the retired waiter back (Register).
     public void Retire(string sessionId) =>
         Named(sessionId).Tap(name =>
         {
             Result.Try(() => File.Delete(GenPath(name)));
             Result.Try(() => File.Delete(ProcessPath(name)));
+            Result.Try(() =>
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(RetiredPath(name), now().ToUnixTimeMilliseconds().ToString());
+            });
         });
 
     /// <summary>A session that ended: its inbox, mid-turn file, gen file, process file and any mail claims go. A file that
@@ -399,6 +453,7 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
             Result.Try(() => File.Delete(NowPath(name)));
             Result.Try(() => File.Delete(GenPath(name)));
             Result.Try(() => File.Delete(ProcessPath(name)));
+            Result.Try(() => File.Delete(RetiredPath(name)));
             Result.Try(() => Directory.EnumerateDirectories(folder, name + ".mail-*")
                 .Where(path => ClaimName.IsMatch(Path.GetFileName(path)))
                 .ToList()
@@ -415,6 +470,12 @@ public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProce
     const string ProcessExtension = ".claude";
 
     string ProcessPath(string name) => Path.Combine(folder, name + ProcessExtension);
+
+    // When the session's waiter was last retired, in milliseconds since 1970 (task 26b050e2): kept until the next waiter
+    // registers, so a late ask from before the retire is refused (Register).
+    const string RetiredExtension = ".retired";
+
+    string RetiredPath(string name) => Path.Combine(folder, name + RetiredExtension);
 
     Maybe<ClaudeProcess> ProcessOf(string name) =>
         Result.Try(() => File.Exists(ProcessPath(name)) ? File.ReadAllText(ProcessPath(name)) : null)

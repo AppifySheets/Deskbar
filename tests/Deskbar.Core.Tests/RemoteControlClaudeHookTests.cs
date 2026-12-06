@@ -2073,6 +2073,32 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
+    // Task 26b050e2 (review finding 2 of task 36c683c2): the old process's last Stop reached a busy pipe only after the new
+    // process's start retired its waiter. That late ask, its Claude already gone and so no process recorded, used to bring
+    // the orphan back. It is refused now, while the start's own waiter, asked a moment before the retire, still registers.
+    [Fact]
+    public void A_late_stop_from_the_replaced_process_does_not_revive_its_waiter()
+    {
+        try
+        {
+            var inbox = new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow);
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: inbox);
+            var asked = DateTimeOffset.UtcNow.AddSeconds(-2).ToUnixTimeMilliseconds().ToString();
+            ControlReply Wait(string hookEvent, string? source) =>
+                control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf(hookEvent, "s1", source), "--asked", asked]);
+
+            control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("SessionStart", "s1", "resume")]);
+            var late = Wait("Stop", null);
+
+            Assert.Equal(string.Empty, late.Output.Trim());
+            Assert.True(inbox.Lapsed("s1"));
+
+            Assert.StartsWith("s1 ", Wait("SessionStart", "resume").Output);
+            Assert.False(inbox.Lapsed("s1"));
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // --- claude-mail: a comment reaches a working session at its next step (task 7bd78518) ----------------------------
     //
     // The mail script claims the session's mid-turn file by moving it into a folder of its own (ClaudeSkill.MailScript)
