@@ -112,7 +112,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// (Settle); null for a background session, and for one whose transcript could not be found, whose question then goes
     /// only with its session's next event, a newer question or its expiry.
     /// <c>Manager</c>: the question is the manager session's (task 1e8c8b98). The manager has no task, so its card goes on
-    /// the manager's page instead of a task's (OfManager), and its answers can never switch it to auto mode (Answer).
+    /// the manager's page instead of a task's (OfManager); its answers are a task's answers, auto mode included (task 01e576f8).
     /// </summary>
     public sealed record Pending(string Slot, PermissionRequest Request, DateTimeOffset Arrived, DateTimeOffset Until,
         bool Listed = true, TranscriptMark? Mark = null, bool Manager = false);
@@ -175,11 +175,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         // and its script would print nothing for them anyway (PermissionAnswer.LineFor).
         held.Any(h => h.Pending.Slot == slot && h.Pending.Request.IsDialog) && decision != PermissionDecision.Pass
             ? Result.Failure("This question takes its answers, not Allow or Deny.")
-            // The manager is never switched to auto mode (task 1e8c8b98): auto runs everything, which would undo the one
-            // reason it asks at all. Its card does not offer the choice (PermissionChoices.Of with manager set); this
-            // refuses it should anything else ever pass it.
-            : held.Any(h => h.Pending.Slot == slot && h.Pending.Manager) && decision == PermissionDecision.AllowAuto
-                ? Result.Failure("The manager is not switched to auto mode. Answer Yes or No.")
+            // The manager may be switched to auto mode like any session (task 01e576f8 lifted task 1e8c8b98's refusal: the
+            // manager starts in auto mode now, so the switch only brings a manager resumed in manual mode back to it).
             : Handed(slot, (path, code) => Write(path, AnswerFile, $"{code} {PermissionAnswer.WordOf(decision)}\n"));
 
     /// <summary>
