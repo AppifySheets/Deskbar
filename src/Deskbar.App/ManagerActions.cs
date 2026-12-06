@@ -791,7 +791,7 @@ public sealed class ManagerActions : IDisposable
 
     // KEEPING THE MANAGER RUNNING FOR THE PHONE (task 21fa2d8a; why, what it costs and what holds it are in Core's
     // ManagerKeeper). On a tick nothing else holds (`pending`), with the setting on (AppState.KeepManagerRunningInEffect),
-    // the STORED manager, of whatever day, gets a BARE resume once a fresh list says it is gone (as Restored: resuming a
+    // the STORED manager (today's or yesterday's) gets a BARE resume once a fresh list says nothing runs (resuming a
     // session that is still listed forks a copy, and the poll's list can be fifteen seconds old), its comment waiter
     // retired first as before every resume (ResumeRetiringWaiter). No prompt, so no turn: the next page message or wake
     // finds no waiter and takes the stop-and-resume road (CommentWake.PlanFor), as after the cold compaction's restore.
@@ -800,21 +800,25 @@ public sealed class ManagerActions : IDisposable
     void KeepRunning(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
     {
         if (pending || !manager.State.KeepManagerRunningInEffect) return;
-        if (ManagerKeeper.Plan(record, listed, TranscriptExists, agent => ManagerSession.IsManager(agent.Folder, folder, longPath),
-                scheduler.Now, keepTried, sessions.MachineLoadNow().Map(load => load.Memory)) is not ManagerKeepStep.Resume resume)
-            return;
+        if (Kept(record, listed, keepTried) is not ManagerKeepStep.Resume resume) return;
         keepTried = scheduler.Now;
         pending = keeping = true;
         trace?.Invoke($"manager: keeping {resume.SessionId} running, resuming it");
-        keepingUp.Disposable = Gone(resume.SessionId, ResumeChecks)
-            .SelectMany(gone => gone
-                ? Observable.Defer(() =>
-                    {
-                        WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
-                        return OnScheduler(() => ResumeRetiringWaiter(resume.SessionId, ManagerSession.ResumeArguments(resume.SessionId)));
-                    })
-                    .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not resumed: {found.Error}"))
-                : Observable.Return(Result.Failure("still listed, so not resumed (a resume would fork it)")))
+        // The rule again on a FRESH list (review of task 21fa2d8a): the poll's can be fifteen seconds old, and a click's
+        // start that Claude Code had not listed in time runs on unrecorded in the manager folder; resuming the stored one
+        // beside it would leave two managers, and nothing would ever stop the unrecorded one. Anything running there, the
+        // stored one included, and nothing is resumed. The retry spacing is past already, so it is not asked again.
+        keepingUp.Disposable = OnScheduler(sessions.ListNow)
+            .SelectMany(fresh => fresh.IsFailure
+                ? Observable.Return(Result.Failure($"the list could not be read: {fresh.Error}"))
+                : Kept(record, fresh.Value, Maybe<DateTimeOffset>.None) is ManagerKeepStep.Nothing nothing
+                    ? Observable.Return(Result.Failure($"not resumed on a fresh list: {nothing.Why}"))
+                    : Observable.Defer(() =>
+                        {
+                            WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
+                            return OnScheduler(() => ResumeRetiringWaiter(resume.SessionId, ManagerSession.ResumeArguments(resume.SessionId)));
+                        })
+                        .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not resumed: {found.Error}")))
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(done =>
             {
@@ -823,6 +827,11 @@ public sealed class ManagerActions : IDisposable
                 Settled();
             });
     }
+
+    // ManagerKeeper.Plan over a list, with this machine's folder, day, transcripts and memory reading.
+    ManagerKeepStep Kept(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed, Maybe<DateTimeOffset> tried) =>
+        ManagerKeeper.Plan(record, today(), listed, TranscriptExists, agent => ManagerSession.IsManager(agent.Folder, folder, longPath),
+            scheduler.Now, tried, sessions.MachineLoadNow().Map(load => load.Memory));
 
     // --- the page's Compact and Clear buttons (task 3cd6deba) --------------------------------------------------------
     //
