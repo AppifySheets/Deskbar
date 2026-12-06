@@ -223,7 +223,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // HAND-OVER THAT RACED THE UPDATE): GitHub's answers about this build are usually in by then, so Arrived, which
     // settles on a changed answer only, would never look at it.
     public Result Ask(Guid id, string question, Maybe<string> by = default, IReadOnlyList<string>? options = null, bool deploy = false) =>
-        Apply(Board.Ask(id, question, now(), by.Map(asker => (asker, makeId())), options, deploy))
+        Apply(Board.Ask(id, CompactImages(question), now(), by.Map(asker => (asker, makeId())), options, deploy))
             .Tap(SettleRunningQuestions);
 
     // The open question reworded in place (task 28fd8550, TaskBoard.RewordQuestion): no new ask, so no new bubble, no move
@@ -460,9 +460,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result Rename(Guid id, string title) => Apply(Board.Rename(id, title, now()));
 
     // Ruling 58: Petre's description and his own comments. The same text saves and pulses nothing.
-    public Result Describe(Guid id, string markdown) => ApplyIfChanged(Board.Describe(id, markdown, now()));
+    // Absolute picture paths a session or the manager wrote are stored relative again (CompactImages, task 98f5441f).
+    public Result Describe(Guid id, string markdown) => ApplyIfChanged(Board.Describe(id, CompactImages(markdown), now()));
 
-    public Result EditComment(Guid commentId, string markdown) => ApplyIfChanged(Board.EditComment(commentId, markdown, now()));
+    public Result EditComment(Guid commentId, string markdown) => ApplyIfChanged(Board.EditComment(commentId, CompactImages(markdown), now()));
 
     // Ruling 62: a session settles its own comment (bySession), Petre any (null). The state it has saves and pulses nothing.
     public Result SettleComment(Guid commentId, bool settle, string? bySession = null) => ApplyIfChanged(Board.SettleComment(commentId, settle, bySession, now()));
@@ -791,6 +792,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public string ExpandImages(string markdown) => filesRoot is null ? markdown : TaskImages.Expand(markdown, filesRoot);
 
+    /// <summary>
+    /// ExpandImages run backwards (task 98f5441f): a picture line written with the absolute path a session was given,
+    /// inside the state folder's task-images, is stored in the relative form, so the panel shows it as a thumbnail and
+    /// the stored text stays right under another state folder (TaskImages.Compact). Applied to every description,
+    /// comment, comment edit and question that comes in, whoever wrote it: the panel's own pastes are relative already
+    /// and pass through unchanged. As given when there is no state folder.
+    /// </summary>
+    public string CompactImages(string markdown) => filesRoot is null ? markdown : TaskImages.Compact(markdown, filesRoot);
+
     /// <summary>Undo on a line just closed: back exactly as it was, status, question and place (TaskBoard.UndoClose).</summary>
     // `carried`: what CarriedSubtasks answered just before the close (task a718f630), so Undo brings those back too.
     public Result UndoClose(Guid id, TaskStatus was, Maybe<string> question, IReadOnlyList<TaskItem>? carried = null) =>
@@ -845,7 +855,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var commentId = makeId();
         // `wakes` false is the --from-claude form: a session wrote it, so it is not his reply (TaskBoard.RepliedDown).
-        return Apply(Board.Comment(id, sessionId, markdown, now(), commentId, reply: wakes))
+        return Apply(Board.Comment(id, sessionId, CompactImages(markdown), now(), commentId, reply: wakes))
             .Tap(() =>
             {
                 if ((sessionId.HasValue && sessionId.Value != TaskComment.ManagerAuthor) || !wakes) return;

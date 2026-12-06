@@ -98,6 +98,44 @@ public static class TaskImages
                 ? $"![{m.Groups["alt"].Value}](<{path.Value}>)"
                 : line));
 
+    // A whole line that is only an image, for Compact: like ImageLine, but a path in angle brackets may hold spaces,
+    // because an absolute Windows path can (C:\Users\Jane Doe\...). Either alternative fills the one "path" group.
+    static readonly Regex AnyImageLine = new(
+        @"^\s*!\[(?<alt>[^\]\n]*)\]\(\s*(?:<(?<path>[^<>\n]+)>|(?<path>[^)<>\s]+))\s*\)\s*$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Expand run backwards, for markdown a Claude session or the manager writes (task 98f5441f): every image line whose
+    /// path is an absolute one inside the state folder's task-images (as `task list` and the briefing hand them out, in
+    /// angle brackets or bare, with either slash, or as a file:/// URL) is stored in the relative form again, so it shows
+    /// as a thumbnail like a pasted picture instead of a line of text. The manager quoting a picture the user pasted on
+    /// its page into a new task's description is the case that asked for it (task dafcfa83's description). Anything
+    /// else, a path outside task-images, one climbing out with "..", another drive, a URL, stays the text it was written
+    /// as, and markdown with nothing to change comes back exactly as given (its line ends included).
+    /// </summary>
+    public static string Compact(string markdown, string stateDir)
+    {
+        var lines = Lines(markdown);
+        var compacted = lines.Select(line =>
+            AnyImageLine.Match(line) is { Success: true } m && RelativeOf(m.Groups["path"].Value, stateDir) is { HasValue: true } relative
+                ? $"![{m.Groups["alt"].Value}]({relative.Value})"
+                : line).ToArray();
+        return compacted.SequenceEqual(lines) ? markdown ?? "" : string.Join("\n", compacted);
+    }
+
+    // The relative path of ours an absolute path names, or none. Both sides go through GetFullPath, so "." and ".."
+    // segments are folded before the comparison, and GetRelativePath compares the way Windows does (no case). A path
+    // that is not under the state folder comes back climbing out ("..\") or absolute (another drive), and IsOurs refuses
+    // both, as it refuses anything outside task-images or that is not a picture. A malformed path or URL is simply not ours.
+    static Maybe<string> RelativeOf(string path, string stateDir) =>
+        Result.Try(() =>
+            {
+                var local = path.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(path).LocalPath : path;
+                if (!Path.IsPathFullyQualified(local)) return Maybe<string>.None;
+                var relative = Path.GetRelativePath(Path.GetFullPath(stateDir), Path.GetFullPath(local)).Replace('\\', '/');
+                return IsOurs(relative) ? relative : Maybe<string>.None;
+            })
+            .GetValueOrDefault(Maybe<string>.None);
+
     static string[] Lines(string markdown) => (markdown ?? "").Replace("\r\n", "\n").Split('\n');
 
     // The relative path of an image line of ours, or none for any other line.
