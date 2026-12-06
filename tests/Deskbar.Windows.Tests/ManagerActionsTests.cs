@@ -98,9 +98,14 @@ public class ManagerActionsTests
             return Woken(id, folder);
         }
 
+        // Resumes of a job that was still running: the real claude starts a forked copy then (probe notes), which no
+        // test may cause (review of task b0a3537d).
+        public List<string> Forks { get; } = [];
+
         // A resume by a job's id runs its current conversation (the cleared one, once cleared).
         Result<string> Woken(string id, string? folder)
         {
+            if (Listed.Any(row => (row.Job ?? row.SessionId) == id)) Forks.Add(id);
             Listed.Add(new Row(Conversations.GetValueOrDefault(id, id), folder ?? "", Busy: false, Job: id));
             return Result.Success($"note: woke session {id[..8]} with its saved options (-n, --model).");
         }
@@ -503,6 +508,7 @@ public class ManagerActionsTests
         Assert.Equal(Earlier, stored.JobId);
         Assert.Equal(RigFlags(rig), stored.StartedWith);
         Assert.Equal(Today, stored.Day);
+        Assert.Empty(rig.Cli.Forks);
     }
 
     [Fact]
@@ -596,6 +602,29 @@ public class ManagerActionsTests
         Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[2].Arguments);
         Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), rig.Cli.Acts[3].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
+        Assert.Empty(rig.Cli.Forks);
+    }
+
+    // A /clear sent from the phone: the job runs under a conversation the record never heard of, with no waiter. A page
+    // message claims it keeping the job, stops it by the job's short id and resumes it by the job's id, never forking it.
+    [Fact]
+    public void A_message_to_a_job_cleared_outside_Deskbar_resumes_it_by_the_job_id()
+    {
+        using var rig = new Rig(wakes: true);
+        const string Phone = "9b0e0000-1111-4222-8333-944455556666";
+        StoreJob(rig, rig.Cli.ClearedId, Today);
+        rig.Cli.Conversations[Earlier] = Phone;
+        rig.WriteTranscript(Phone);
+        rig.Cli.Listed.Add(new Row(Phone, rig.Folder, Busy: false, Job: Earlier));
+
+        Assert.True(rig.Manager.Send("what is stuck?", Maybe<TaskItem>.None).IsSuccess);
+        SettleLong(rig);
+
+        Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
+        Assert.Equal(["--bg", "--resume", Earlier, "--", ManagerSession.PageMessage("what is stuck?", Maybe<string>.None)], rig.Cli.Acts[1].Arguments);
+        Assert.Equal(Earlier, rig.Harness.Manager.State.Manager!.JobId);
+        Assert.Equal(Phone, rig.Harness.Manager.State.Manager!.SessionId);
+        Assert.Empty(rig.Cli.Forks);
     }
 
     // Task 3cd6deba, the manager page's Compact on a running idle manager: stop, compaction in the manager folder, then a

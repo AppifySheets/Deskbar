@@ -148,14 +148,14 @@ public class ManagerSessionTests
     public void Next_reuses_yesterdays_idle_job_and_stops_it_first()
     {
         var row = Agent(Id);
-        Assert.Equal(new ManagerStep.Reuse(Id, Id, row), ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags));
+        Assert.Equal(new ManagerStep.Reuse(Id, Id, row, Flags), ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags));
     }
 
     [Fact]
     public void Next_reuses_an_ended_job_that_is_still_listed_without_stopping_it()
     {
         var row = Agent(Id) with { HasProcess = false };
-        Assert.Equal(new ManagerStep.Reuse(Id, Id, Maybe<ClaudeAgent>.None),
+        Assert.Equal(new ManagerStep.Reuse(Id, Id, Maybe<ClaudeAgent>.None, Flags),
             ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags));
     }
 
@@ -164,8 +164,31 @@ public class ManagerSessionTests
     public void Next_reuses_a_cleared_job_by_its_short_id_and_names_its_current_conversation()
     {
         var row = JobRow(Other, running: false);
-        Assert.Equal(new ManagerStep.Reuse(Id, Other, Maybe<ClaudeAgent>.None),
+        Assert.Equal(new ManagerStep.Reuse(Id, Other, Maybe<ClaudeAgent>.None, Flags),
             ManagerSession.Next(Yesterday(Other), today, [row], _ => true, InFolder, Flags));
+    }
+
+    // A /clear typed in the manager or sent from the phone: the job runs under a conversation the record never heard of.
+    // A new day clears it rather than claiming it into today; a busy one is still claimed, never stopped mid-turn.
+    [Fact]
+    public void Next_reuses_a_running_job_under_an_unknown_conversation_on_a_new_day_unless_busy()
+    {
+        var idle = JobRow(Third);
+        Assert.Equal(new ManagerStep.Reuse(Id, Third, idle, Flags), ManagerSession.Next(Yesterday(Other), today, [idle], _ => true, InFolder, Flags));
+        var busy = JobRow(Third, busy: true);
+        Assert.Equal(new ManagerStep.Claim(busy), ManagerSession.Next(Yesterday(Other), today, [busy], _ => true, InFolder, Flags));
+        // Today's record is not cleared: the click claims the job as before.
+        Assert.Equal(new ManagerStep.Claim(idle),
+            ManagerSession.Next(new ManagerRecord(Other, today) { ResumeId = Id, StartedWith = Flags }, today, [idle], _ => true, InFolder, Flags));
+    }
+
+    // Should the list ever show an ended row of the job beside its running one, the running one is the one stopped.
+    [Fact]
+    public void Reusable_prefers_the_jobs_running_row()
+    {
+        var ended = JobRow(Other, running: false);
+        var running = JobRow(Third);
+        Assert.Equal(running, ManagerSession.Reusable(Yesterday().Value, [ended, running], InFolder, Flags).Value);
     }
 
     [Fact]
