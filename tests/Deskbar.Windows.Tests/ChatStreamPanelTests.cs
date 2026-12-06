@@ -9,12 +9,13 @@ using System.Windows.Media;
 using CSharpFunctionalExtensions;
 using Deskbar.App;
 using Deskbar.Core.Tasks;
+using Xunit.Abstractions;
 
 namespace Deskbar.Windows.Tests;
 
 // The page's chat (ChatStreamPanel, ChatStepsView): Claude's messages and steps drawn among the comments, and updated in
 // place. All text is made up. The panel is tested on its own, with a rig of the three things the window gives it.
-public class ChatStreamPanelTests
+public class ChatStreamPanelTests(ITestOutputHelper output)
 {
     static readonly DateTimeOffset Now = new(2026, 11, 26, 15, 0, 0, TimeSpan.Zero);
 
@@ -558,8 +559,17 @@ public class ChatStreamPanelTests
 
     // THE MEASURED DRAW OF 60 MARKDOWN BUBBLES (the plan's open question): the first Apply of a full window of Claude's
     // messages, each a few paragraphs with a list, a code span and bold, then a Measure and Arrange of the stream at a
-    // panel's width. The number is written to the temp folder for the report and bounded loosely here, so a regression
-    // that doubles it fails. Made-up text only.
+    // panel's width. The numbers are written to the test log and the temp folder for the report. Made-up text only.
+    //
+    // WHAT IS ASSERTED IS THE FASTEST OF THREE WARM DRAWS, NEVER THE FIRST DRAW. The first draw in a test process also
+    // pays for the JIT, the first FlowDocument and the font cache. It usually takes a few hundred milliseconds (the whole
+    // test ran in under 500 ms on CI), but once a shared windows-latest runner took 8 s over it, on a commit that changed
+    // only docs, and the rerun passed (task 27324ed7). The machine stalled there, not the code, and the old bound of 5 s on
+    // that cold draw turned the stall into a red build. A stall lands on one draw, while a regression in the drawing
+    // lands on every draw, so the best of three moves with a regression and not with a stall. A healthy warm draw took
+    // 230 to 300 ms on a busy developer machine (2026-12-06, Release, cold 440 ms), so the 1500 ms budget is about five
+    // times that: loose enough for a slow runner, and still tripped by a regression that makes drawing many times dearer
+    // (bubbles re-parsed on every pass, say). The 60-message cap has its own test above: this one always draws exactly 60.
     [Fact]
     public void Drawing_sixty_markdown_bubbles_costs_what_the_plan_expected() => StaThread.Run(() =>
     {
@@ -579,13 +589,17 @@ public class ChatStreamPanelTests
         panel.UpdateLayout();
         var laidOut = watch.ElapsedMilliseconds;
 
-        // A second, warm run: the same window drawn again by a fresh panel.
-        var again = Panel();
-        watch.Restart();
-        again.Apply(items);
-        again.Measure(new Size(500, double.PositiveInfinity));
-        again.Arrange(new Rect(0, 0, 500, again.DesiredSize.Height));
-        var warm = watch.ElapsedMilliseconds;
+        // Warm runs: the same window drawn again, three times, each by a fresh panel. Their fastest is the one asserted.
+        var warmDraws = Enumerable.Range(0, 3).Select(_ =>
+        {
+            var again = Panel();
+            var draw = Stopwatch.StartNew();
+            again.Apply(items);
+            again.Measure(new Size(500, double.PositiveInfinity));
+            again.Arrange(new Rect(0, 0, 500, again.DesiredSize.Height));
+            return draw.ElapsedMilliseconds;
+        }).ToArray();
+        var warm = warmDraws.Min();
         // The page is rebuilt (a new comment): the same panel moves into the new page and is applied again.
         var newPage = new StackPanel();
         ((ScrollViewer)host.Content).Content = null;
@@ -601,9 +615,10 @@ public class ChatStreamPanelTests
         reHost.Close();
         host.Close();
 
-        File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "deskbar-chat-draw-cost.txt"),
-            $"60 markdown bubbles: first draw {built} ms built, {laidOut} ms with layout; second panel {warm} ms with layout; the same panel moved into a rebuilt page {reused} ms");
+        var report = $"60 markdown bubbles: first draw {built} ms built, {laidOut} ms with layout; fresh panels {string.Join(", ", warmDraws)} ms with layout; the same panel moved into a rebuilt page {reused} ms";
+        output.WriteLine(report);
+        File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "deskbar-chat-draw-cost.txt"), report);
         Assert.Equal(ClaudeChatStream.MaxDrawn, panel.Keys.Count);
-        Assert.InRange(laidOut, 0, 5000);
+        Assert.True(warm <= 1500, $"the fastest warm draw took {warm} ms, over the 1500 ms budget. {report}");
     });
 }
