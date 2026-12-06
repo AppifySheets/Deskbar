@@ -2461,11 +2461,12 @@ RW3a. ([Deskbar task 6664f5e3](https://deskbar.app/task#6664f5e3-125e-4264-997c-
 ([Deskbar task 36df8809](https://deskbar.app/task#36df8809-104f-4036-9ffc-94f3379b6cbf).) The panel in the Inbox look, a Claude task with an idle session and no subtasks.
 
 PB1. Open the task's page with the panel at its default width: the top row ends with icon buttons and then the ⋯. From the ⋯ leftwards: tick (Close task), moon (Snooze), pin (Pin to top), plus (Add subtask), arrow out of a box (Open in window), pencil (Edit), chain (Copy link). Each one's tooltip names it. Six or seven show, depending on the panel's width.
-PB2. Drag the panel to its narrowest: the buttons furthest from the ⋯ go first, the tick and the moon stay, and the title wraps instead of shrinking to a sliver. Scroll the chat to its top: the row of buttons above the first comment has Open in window and Add subtask, whichever the top row lost. Widen the panel again: they leave that row and the row goes.
+PB2. Drag the panel to its narrowest: the buttons furthest from the ⋯ go first, the tick stays (the moon too before PB7's ×), and the title wraps instead of shrinking to a sliver. Scroll the chat to its top: the row of buttons above the first comment has Open in window and Add subtask, whichever the top row lost. Widen the panel again: they leave that row and the row goes.
 PB3. Click the pin: the task goes under Pinned on the list, and the button turns into Unpin. Click the moon: the snooze lengths open under it. Click the pencil: the title becomes its editor, as F2 does. Click the chain, paste somewhere: a markdown link to the task.
 PB4. Click the plus on a long chat: the page scrolls up to the subtask box, which has the keyboard. Add a subtask: the tick on the top row is dimmed, and pointing at it says the subtasks must be closed first.
 PB5. While Claude works on the task in the background, the Reevaluate arrow stands right after Open Claude at the comment box's left, and not in the row at the top of the thread. Stop is inside the box, a grey disc with a white square just left of send (task e58a63c4). A note's page has neither.
-PB6. Open the task in its own window: the same buttons on its top row, without Open in window.
+PB6. Open the task in its own window: the same buttons on its top row, without Open in window, and no × after the ⋯ (the window's title bar closes it).
+PB7. ([Deskbar task 180e68c0](https://deskbar.app/task#180e68c0-e1de-4acf-b64e-dffaa0daf9e9).) Back in the panel, the page's top row ends with the ⋯ and then an ×, at the same top right corner where the list's header has its ×. Its tooltip says "Close the tasks panel". Drag the panel to its narrowest: the ⋯ and the × stay, and of the buttons before them only the tick does (the × took the moon's place). Click the ×: the panel closes, as the list's × does.
 
 ## A long title flows around the page's buttons
 

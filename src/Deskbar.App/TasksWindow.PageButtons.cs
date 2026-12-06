@@ -16,7 +16,8 @@ namespace Deskbar.App;
 // That is also the order they are kept in as the page narrows: the strip is a mirrored FitStrip, so the button nearest
 // "⋯" goes last. The title's first line keeps PageTitleFloor DIP whatever the strip would like (PageHeadFlow), so a long
 // title never starts in a sliver; its later lines run at full width under the strip (task 5046fbdb). Measured on the test board: two buttons at the narrowest panel, six at the default
-// 460 DIP, all seven a little wider. "⋯" keeps every item, for the buttons left off and for what has no button here:
+// 460 DIP, all seven a little wider. Since the panel's × joined "⋯" at the strip's end (task 180e68c0, below) each width
+// shows one button fewer: one at the narrowest panel. "⋯" keeps every item, for the buttons left off and for what has no button here:
 // Status, Repeat, Assign to, Move to (the workspace chip under the title is the same move), Duplicate of, Related to,
 // Goal, Mark deployed and Delete. A button whose action does not apply is left out (no gaps: unlike the List's lines,
 // one page has no column for a button to keep its x in).
@@ -46,10 +47,28 @@ public partial class TasksWindow
     // before PageBody draws the thread.
     FitStrip? pageButtons;
 
-    // The strip: the actions that apply, in the order they are kept, then "⋯".
+    // THE PANEL'S × ON A TASK'S PAGE TOO (task 180e68c0; Petre, on a screenshot of a page's header: "add close to this as
+    // well as the list"). The Inbox list's header ends with the × that closes the tasks panel (InboxHeaderOf), but a page
+    // takes the header's place, so with a page open the panel could only be closed by going back to the list first, or
+    // by Alt+F4. The page's strip now ends "⋯" then the same ×, at the top right corner where the list has it. It is a
+    // trailing child of the strip (FitStrip.Tail), so it is never given up as the page narrows; the leading buttons give
+    // up one slot for it. A task window's page has no × here: the window has its own title bar, and its own close.
+    // The tick before it is a different close: it closes the task, this one closes the panel.
+    /// <summary>The name of the × that closes the tasks panel, on the Inbox list's header and on a docked task page.</summary>
+    internal const string ClosePanelText = "Close the panel";
+
+    // The × itself, as the list's header makes it.
+    Button ClosePanelButton()
+    {
+        var close = GlyphButton("x", ClosePanelText, () => Actions?.ClosePanel(), "Close the tasks panel");
+        close.VerticalAlignment = VerticalAlignment.Top;
+        return close;
+    }
+
+    // The strip: the actions that apply, in the order they are kept, then "⋯", then the panel's × when there is one.
     // `finishedRow`: the page ends with its own "Close task" (FinishedRow), so the header leaves its Close out rather than
     // offering the same click twice under one name (the review of this change).
-    FitStrip PageButtons(TaskRowView row, Button more, bool finishedRow)
+    FitStrip PageButtons(TaskRowView row, Button more, bool finishedRow, Button? closePanel)
     {
         var open = row.Status != TaskStatus.Closed && !row.Closing;
         // One button, built by GlyphButton as the page's other icon buttons are. The press gets the button, the anchor of
@@ -110,9 +129,14 @@ public partial class TasksWindow
         if (!row.Closing)
             buttons.Add(Make("link", TaskLinkClipboard.CopyLinkText, "Copy link: a markdown link that opens this task in Deskbar", _ => TaskLinkClipboard.Copy(row.Id)));
 
-        var strip = new FitStrip(PageButtonSlot) { Tag = PageButtonsTag, FromRight = true, VerticalAlignment = VerticalAlignment.Top };
+        // "⋯" and the panel's × always show (Tail); the buttons before them fit in what is left.
+        var strip = new FitStrip(PageButtonSlot)
+        {
+            Tag = PageButtonsTag, FromRight = true, VerticalAlignment = VerticalAlignment.Top, Tail = closePanel is null ? 1 : 2,
+        };
         buttons.ForEach(button => strip.Children.Add(button));
         strip.Children.Add(more);
+        if (closePanel is not null) strip.Children.Add(closePanel);
         pageButtons = strip;
         return strip;
     }

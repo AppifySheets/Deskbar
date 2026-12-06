@@ -388,6 +388,16 @@ internal sealed class FitStrip : Panel
     public int Lead { get; init; }
 
     /// <summary>
+    /// How many children at the end always show, after the leading ones that fit (task 180e68c0): 1, "⋯", on a line and in
+    /// a task window; 2 on a task page in the docked panel, "⋯" then the panel's ×. The trailing children are never given
+    /// up as the strip narrows; they stand in their order right after the last leading child shown.
+    /// </summary>
+    public int Tail { get; init; } = 1;
+
+    // The trailing children there are: Tail, or fewer on a strip with fewer children (a closing task's page: the × alone).
+    int Tails => Math.Min(Tail, Children.Count);
+
+    /// <summary>
     /// Mirrored (task 36df8809, the task page's header): the first child stands right next to the last one and the rest
     /// follow it leftwards, so the children given up as the strip narrows are the ones furthest from the last child.
     /// </summary>
@@ -407,7 +417,7 @@ internal sealed class FitStrip : Panel
     // on nearly every line left every full line a blank slot before "⋯").
     int SlotsIn(double width)
     {
-        var fit = double.IsInfinity(width) ? Children.Count - 1 : Math.Clamp((int)Math.Floor((width + 1) / slot) - 1, 0, Math.Max(0, Children.Count - 1));
+        var fit = double.IsInfinity(width) ? Children.Count - Tails : Math.Clamp((int)Math.Floor((width + 1) / slot) - Tails, 0, Math.Max(0, Children.Count - Tails));
         return Enumerable.Range(0, fit).LastOrDefault(i => !IsGap(Children[i]), -1) + 1;
     }
 
@@ -425,18 +435,18 @@ internal sealed class FitStrip : Panel
             child.Measure(new Size(slot, available.Height));
             return child.DesiredSize.Height;
         }).DefaultIfEmpty(0).Max();
-        return new Size((SlotsIn(available.Width) + 1) * slot, height);
+        return new Size((SlotsIn(available.Width) + Tails) * slot, height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
         var shown = SlotsIn(finalSize.Width);
-        var last = Children.Count - 1;
-        // Shown: one slot each from the left (mirrored: from the last child leftwards, the first child nearest it). The last
-        // child: the slot after them. The rest: past the edge, clipped.
+        var firstTail = Children.Count - Tails;
+        // Shown: one slot each from the left (mirrored: from the last leading child leftwards, the first child nearest it).
+        // The trailing children ("⋯", and a docked page's ×): the slots after them, in order. The rest: past the edge, clipped.
         double ShownAt(int i) => FromRight ? (shown - 1 - i) * slot : i * slot;
         Children.OfType<UIElement>().Select((child, i) => (child, i)).ToList().ForEach(c => c.child.Arrange(new Rect(
-            c.i == last ? shown * slot : c.i < shown ? ShownAt(c.i) : finalSize.Width + (c.i + 1) * slot, 0, slot, finalSize.Height)));
+            c.i >= firstTail ? (shown + c.i - firstTail) * slot : c.i < shown ? ShownAt(c.i) : finalSize.Width + (c.i + 1) * slot, 0, slot, finalSize.Height)));
         if (shown != fitted.Value) fitted.OnNext(shown);
         return finalSize;
     }
