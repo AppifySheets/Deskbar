@@ -328,9 +328,13 @@ public sealed partial class RemoteControl
         && hook.DialogQuestionOnPage.HasValue;
 
     // A dialog question either lead may have put on the task: the page's, or the terminal's (placed so, or reworded to it).
-    static bool IsDialogQuestion(TaskItem task, ClaudeHookEvent hook) =>
+    // The hook carries the text as the session wrote it, and the board stores a question with any absolute picture path
+    // made relative again (TaskService.CompactImages, task 98f5441f), so the hook's text is compacted the same way before
+    // the comparison, or a question with a picture line would never match.
+    static bool IsDialogQuestion(TaskService service, TaskItem task, ClaudeHookEvent hook) =>
         task.Question.HasValue
-        && (hook.DialogQuestion == task.Question || hook.DialogQuestionOnPage == task.Question);
+        && (hook.DialogQuestion.Map(service.CompactImages) == task.Question
+            || hook.DialogQuestionOnPage.Map(service.CompactImages) == task.Question);
 
     // POSTTOOLUSE for AskUserQuestion: the dialog returned, so Petre answered it in the terminal, and the task goes back
     // to In progress as `task answered` takes it (Resolve). ONLY when the task still waits on the very question the
@@ -349,7 +353,7 @@ public sealed partial class RemoteControl
         hook.DialogAnswers.Tap(summary => service.Board.TaskOf(hook.SessionId)
             .Tap(task => service.Note(task.Id, DialogAsk.ThreadLine(summary))));
         service.Board.TaskOf(hook.SessionId)
-            .Where(t => t.Status == TaskStatus.WaitingOnYou && IsDialogQuestion(t, hook))
+            .Where(t => t.Status == TaskStatus.WaitingOnYou && IsDialogQuestion(service, t, hook))
             .Tap(t => Resolve(service, t, hook.SessionId));
         return Quiet;
     }
