@@ -708,6 +708,68 @@ public class RemoteControlClaudeHookTests
         Assert.False(tasks.TurnsEnded.ContainsKey("s1"));
     }
 
+    // --- the Stop hook catches a question asked only in the chat (Deskbar task 3255bcf5, ClosingQuestion) ---
+
+    const string Asks = ",\"last_assistant_message\":\"The plan is being written.\\n\\nShould I add the clipboard item? It is easy to slip in.\"";
+    const string Background = ",\"background_tasks\":[{\"type\":\"agent\"}]";
+
+    // The miss that started it: a subagent still ran, which excuses the parked nudge but not this one.
+    [Fact]
+    public void Stop_on_a_closing_question_with_background_work_asks_for_task_ask()
+    {
+        var output = Hooked(WithTask(), "Stop", extra: Asks + Background);
+
+        Assert.Equal("block", Json(output).GetProperty("decision").GetString());
+        Assert.Equal(SessionBriefing.QuestionNudge, Json(output).GetProperty("reason").GetString());
+    }
+
+    // Where the parked nudge would fire, the question nudge takes its place: one nudge, the sharper one.
+    [Fact]
+    public void A_closing_question_takes_the_parked_nudges_place() =>
+        Assert.Equal(SessionBriefing.QuestionNudge, Json(Hooked(WithTask(), "Stop", extra: Asks)).GetProperty("reason").GetString());
+
+    [Fact]
+    public void A_closing_question_is_recorded_in_the_wake_ledger()
+    {
+        var manager = WithTask();
+        var wakes = new List<WakeEntry>();
+        var control = new RemoteControl(manager, tasks: tasks, longPath: LongPath, recordWake: wakes.Add);
+
+        control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null, Asks + Background)]);
+
+        Assert.Equal(("s1", WakeReason.ClosingQuestion), (Assert.Single(wakes).SessionId, Assert.Single(wakes).Reason));
+    }
+
+    // A task already waiting on its question: the reply is restating it, the commonest closing question measured.
+    [Fact]
+    public void A_closing_question_on_a_task_with_its_question_open_lets_the_session_stop()
+    {
+        var manager = WithTask();
+        Said(manager, "s1", Repo, "ask", "Add the clipboard item?");
+
+        Assert.Equal("", Hooked(manager, "Stop", extra: Asks + Background));
+    }
+
+    // A Done task already shows under Waiting on you, and `task ask` would move it out of Done (review of the branch).
+    [Fact]
+    public void A_closing_question_on_a_done_task_lets_the_session_stop()
+    {
+        var manager = WithTask();
+        Said(manager, "s1", Repo, "done");
+
+        Assert.Equal("", Hooked(manager, "Stop", extra: Asks + Background));
+    }
+
+    // Once per turn: the stop after a block carries stop_hook_active, and the session may stop quietly.
+    [Fact]
+    public void A_closing_question_after_a_nudge_lets_the_session_stop() =>
+        Assert.Equal("", Hooked(WithTask(), "Stop", extra: Asks + Background + ",\"stop_hook_active\":true"));
+
+    // A reply with no closing question and background work still goes through, as before.
+    [Fact]
+    public void A_reply_without_a_closing_question_and_background_work_lets_the_session_stop() =>
+        Assert.Equal("", Hooked(WithTask(), "Stop", extra: Reply + Background));
+
     [Fact]
     public void Stop_on_a_task_waiting_on_Petre_lets_the_session_stop()
     {

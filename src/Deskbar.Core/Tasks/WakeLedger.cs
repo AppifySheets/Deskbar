@@ -107,6 +107,11 @@ public enum WakeReason
     /// to look over the whole and finish it (SubtaskWait).
     /// </summary>
     SubtasksFinished,
+    /// <summary>
+    /// Added for Deskbar task 3255bcf5: the Stop hook's nudge to a session whose reply closed on a question to the user
+    /// while its task had no open question (ClosingQuestion, SessionBriefing.QuestionNudge).
+    /// </summary>
+    ClosingQuestion,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -154,6 +159,7 @@ public static class WakeLedger
         [WakeReason.MachineBusyResume] = "machine-busy-resume",
         [WakeReason.QuestionRelay] = "question-relay",
         [WakeReason.SubtasksFinished] = "subtasks-finished",
+        [WakeReason.ClosingQuestion] = "closing-question",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

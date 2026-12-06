@@ -249,10 +249,13 @@ public sealed partial class RemoteControl
         // Stop blinks exactly as before, then may ask a parked session to say so (Parked, below).
         // A question Deskbar set aside while the session worked (SetAside, below) is asked about first, since it names the
         // question; otherwise a parked session is asked to say so (Parked).
+        // A reply that closes on a question to the user while the task has none open (AskedInChat, task 3255bcf5) comes
+        // next: it names the miss, so it goes before the parked nudge and takes that nudge's place.
         // Whatever the reply, the turn's end is noted for the cap on running sessions unless the reply blocks it (TurnOver).
         "Stop" => TurnOver(hook, Quietly(Attention(Folder(from), SessionTitle.Read(hook.Transcript.GetValueOrDefault()))) is var blinked
             && SetAside(hook) is { HasValue: true } setAside ? Nudge(hook, SessionBriefing.SetAsideNudge(setAside.Value,
                 tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked, WakeReason.SetAside)
+            : AskedInChat(hook) ? Nudge(hook, SessionBriefing.QuestionNudge, blinked, WakeReason.ClosingQuestion)
             : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked, WakeReason.Parked) : blinked),
         _ => tasks is { } service && !hook.Headless && manager.State.ClaudeTasksInEffect
             ? TaskEvent(service, hook, Folder(from) ?? Folder(hook.Folder))
@@ -529,6 +532,35 @@ public sealed partial class RemoteControl
                 .Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress })
                 .Bind(t => t.QuestionSetAside)
             : Maybe<string>.None;
+
+    // STOP ON A QUESTION ASKED ONLY IN THE CHAT (Deskbar task 3255bcf5, ClosingQuestion has the measurements). A session that
+    // ends its turn asking the user something without `task ask` leaves its task off Waiting on you, and the user never
+    // learns it waits on them. This nudges once, with SessionBriefing.QuestionNudge, when ALL hold:
+    //   * sessions keep their tasks, there is a task service, the session is attended, stop_hook_active is false and the
+    //     turn did not begin with a nudge, as for Parked and SetAside. The last two are the loop guard: a session that
+    //     answers the nudge by stopping quietly may leave the same last message behind, and must not be nudged again;
+    //   * the turn's last assistant message closes on a question (ClosingQuestion.AsksUser);
+    //   * the session's task is open, In progress and has no open question. An ask already put it under Waiting on you (a
+    //     session restating that question in its reply is the commonest closing question measured). A Done task already
+    //     shows under Waiting on you, and `task ask` would move it out of Done (review of the branch); a backlog task
+    //     has not started.
+    // UNLIKE Parked, background work does not excuse it, nor does the assignee, nor a parent waiting for its subtasks
+    // (SubtaskWait): the miss that started this was a session whose subagent was still writing a plan, the one case the
+    // parked nudge stands down for, and a question the session wrote itself is a real one whatever it waits on.
+    // KNOWN GAP, accepted: a turn that answers a subagent's hand-back after a nudged turn keeps the nudge's mark
+    // (TaskService.NudgedTurn), so its closing question goes unnudged. StalledTasks asks such a quiet task after 15
+    // minutes. Guarding on "same text as last nudged" instead would close it, but a session that keeps asking in the chat
+    // in new words would then be nudged without end.
+    bool AskedInChat(ClaudeHookEvent hook) =>
+        tasks is { } service
+        && manager.State.ClaudeTasksInEffect
+        && !hook.Headless
+        && !hook.StopHookActive
+        && !service.TurnFromNudge(hook.SessionId)
+        && ClosingQuestion.AsksUser(hook.LastMessage.GetValueOrDefault())
+        && service.Board.TaskOf(hook.SessionId)
+            .Map(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Question.HasNoValue)
+            .GetValueOrDefault(false);
 
     // HOW A STOP NUDGE REACHES THE SESSION (task 8710ac09). Two roads, the quiet one first:
     //   * INBOX: the session has a waiter that can still be alive (CommentInbox.Lapsed is false; this very Stop also
