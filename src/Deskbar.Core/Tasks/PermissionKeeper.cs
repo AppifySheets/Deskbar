@@ -15,7 +15,8 @@ namespace Deskbar.Core.Tasks;
 //     "state":"blocked", with a process: a row with no pid is a session that ended, task 9c9dcdb0): the user answered in
 //     the terminal, or the session went. Only questions older than the read
 //     count (ListLag), because a list read before a question arrived cannot show it. That list holds background sessions only, so it judges only their questions (PermissionDesk.Pending.Listed);
-//   * every `expireEvery` the questions held past PermissionDesk.HeldFor go, and so do those of terminal and VS Code
+//   * every `expireEvery` the questions held past their hold go (PermissionDesk.HeldFor, or UnwatchedHeldFor for a dialog
+//     nothing can watch), and so do those of terminal and VS Code
 //     sessions whose transcript went on past the question (PermissionDesk.Settle, TranscriptMark): the user answered in
 //     the session's own dialog. That look costs a file-size check per question while nothing has been written;
 //   * on the same tick, the questions whose hook script stopped touching its heartbeat file (PermissionDesk.Quiet): the

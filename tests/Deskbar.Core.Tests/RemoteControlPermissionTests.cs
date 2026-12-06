@@ -527,6 +527,22 @@ public sealed class RemoteControlPermissionTests : IDisposable
         Assert.Equal(!settles, Directory.Exists(Path.Combine(box, slot)));
     }
 
+    // A headless `claude -p --resume <id>` can run beside a live process of the same session whose dialog still waits, so
+    // its SessionStart leaves the card (the review of Deskbar task 9c9dcdb0).
+    [Fact]
+    public void A_headless_resume_leaves_the_card()
+    {
+        var manager = Ready();
+        var slot = Slot();
+        Registered(manager, Call(slot, Hook()));
+
+        Control(manager).Execute(["claude-hook", "--entry", "sdk-cli", "--attended", "0", "--job", "", "--from", Repo,
+            "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"SessionStart","source":"resume"}"""]);
+
+        Assert.True(desk.Asks(Session));
+        Assert.True(Directory.Exists(Path.Combine(box, slot)));
+    }
+
     // Deskbar task 72929f75: a prompt that is not the user typing (a subagent's hand-back queued while the permission prompt
     // waits, a background job's notice, a subagent's own prompt hook under the session's id) does not mean the prompt was
     // answered, so the card stays. It used to come off on every UserPromptSubmit.
