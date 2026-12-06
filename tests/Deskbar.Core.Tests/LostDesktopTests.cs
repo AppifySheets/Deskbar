@@ -164,6 +164,100 @@ public class LostDesktopTests
         Assert.Equal(work, Named(manager, "Work").DesktopId);
     }
 
+    // --- through PlacementCache, as the app runs it (Deskbar task d8fce360) --------------------------------
+    // The desktop list comes from memory and is refreshed in the background, so the re-bind must not take the
+    // remembered list's word for an ABSENCE: it asks Windows again before it creates anything.
+
+    readonly List<Action> background = [];
+    DateTimeOffset now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+    WorkspaceManager StartedThroughCache(PlacementCache cache, params (string Name, Guid? Desktop)[] workspaces)
+    {
+        store.Stored = AppState.Empty with
+        {
+            Workspaces = workspaces.Select(w => new Workspace(Guid.NewGuid(), w.Name, w.Desktop ?? Guid.NewGuid())).ToList(),
+        };
+        var manager = new WorkspaceManager(cache, monitor, titles, store);
+        Assert.True(manager.Start().IsSuccess);
+        return manager;
+    }
+
+    PlacementCache Cache() => new(desktops, TimeSpan.FromSeconds(2), () => now, background.Add);
+
+    [Fact]
+    public void Through_the_cache_a_click_on_a_workspace_with_a_live_desktop_does_not_ask_windows_for_the_list()
+    {
+        var work = Live("Work");
+        var manager = StartedThroughCache(Cache(), ("Work", work));
+        var asked = desktops.GetDesktopsCalls;
+
+        Assert.True(manager.Switch(Named(manager, "Work").Id).IsSuccess);
+
+        Assert.Equal(asked, desktops.GetDesktopsCalls);
+        Assert.Equal([work], desktops.Switches);
+    }
+
+    [Fact]
+    public void Through_the_cache_a_desktop_the_remembered_list_lacks_is_checked_with_windows_before_anything_is_made()
+    {
+        var work = Live("Work");
+        var cache = Cache();
+        var manager = StartedThroughCache(cache, ("Work", work));
+        // The remembered list loses the desktop while Windows still has it: a close notice that was wrong,
+        // heard only by the cache (the manager's own handler is what this test leaves out).
+        desktops.Desktops.RemoveAll(d => d.Id == work);
+        cache.GetDesktopsNow(); // the cache now remembers a list without Work
+        desktops.Desktops.Add(new DesktopInfo(work, "Work")); // and Windows has it after all
+
+        Assert.True(manager.Switch(Named(manager, "Work").Id).IsSuccess);
+
+        Assert.Equal([work], desktops.Desktops.Select(d => d.Id));
+        Assert.Equal(work, Named(manager, "Work").DesktopId);
+    }
+
+    [Fact]
+    public void Through_the_cache_a_wrong_close_notice_keeps_the_workspace_and_makes_no_desktop()
+    {
+        var work = Live("Work");
+        var manager = StartedThroughCache(Cache(), ("Work", work));
+
+        desktops.DestroyedSubject.OnNext(work);
+        Assert.True(manager.Switch(Named(manager, "Work").Id).IsSuccess);
+
+        Assert.Equal(work, Named(manager, "Work").DesktopId);
+        Assert.Equal([work], desktops.Desktops.Select(d => d.Id));
+    }
+
+    [Fact]
+    public void Through_the_cache_a_closed_desktop_heard_of_still_takes_its_workspace()
+    {
+        var work = Live("Work");
+        _ = Live("Other");
+        var manager = StartedThroughCache(Cache(), ("Work", work));
+
+        desktops.Desktops.RemoveAll(d => d.Id == work);
+        desktops.DestroyedSubject.OnNext(work);
+
+        Assert.Empty(manager.State.Workspaces);
+    }
+
+    [Fact]
+    public void Through_the_cache_a_refresh_that_finds_a_new_desktop_pulses_state_changed()
+    {
+        _ = Live("Work");
+        var cache = Cache();
+        var manager = StartedThroughCache(cache, ("Work", null));
+        var pulses = 0;
+        using var heard = manager.StateChanged.Subscribe(_ => pulses++);
+
+        _ = Live("Made in Task View");
+        now += TimeSpan.FromSeconds(2);
+        cache.GetDesktops();
+        while (background.Count > 0) { var next = background[0]; background.RemoveAt(0); next(); }
+
+        Assert.Equal(1, pulses);
+    }
+
     [Fact]
     public void Switching_to_a_workspace_with_a_live_desktop_writes_nothing_and_creates_nothing()
     {
