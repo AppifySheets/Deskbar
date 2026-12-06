@@ -34,22 +34,26 @@ public static partial class ClosingQuestion
         !string.IsNullOrWhiteSpace(message) && Closing(Plain(message)) is var closing
         && (EndsAQuestion().IsMatch(closing) || AsksForTheirSay().IsMatch(closing));
 
-    // The text with what is not prose taken out: fenced code, inline code, a markdown link's target (its words stay) and
-    // bare web addresses.
+    // The text with what is not prose taken out: fenced code, inline code, headings (a "## What changed?" heading is
+    // answered by what follows it), a markdown link's target (its words stay) and bare web addresses (whose trailing
+    // punctuation stays, so "is it live at https://deskbar.app?" keeps its question mark).
     static string Plain(string message) =>
-        BareAddress().Replace(LinkTarget().Replace(InlineCode().Replace(FencedCode().Replace(message, ""), ""), "]"), "");
+        BareAddress().Replace(LinkTarget().Replace(Heading().Replace(InlineCode().Replace(FencedCode().Replace(message, ""), ""), ""), "]"), "");
 
-    // The last paragraph, or the last two when the last one is a list, so "Which one?" followed by its bullets counts.
+    // The closing part of the reply. Trailing paragraphs that are only links ("Should I merge it?" then the pull request's
+    // link on its own line) are passed over. When the reply then ends on a list, loose or tight, bulleted, numbered,
+    // lettered (A. / B)) or bold-lettered (**A**), the whole run of list paragraphs is the close, with the paragraph
+    // before it when that one leads into it (ends in a question mark or a colon), so "Which one?" over its options
+    // counts and "Why did it fail? Because X. The fix:" over a list of changes is read as the list only. Otherwise the
+    // last paragraph.
     static string Closing(string text)
     {
-        var paragraphs = Paragraphs().Split(text.Trim()).Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
-        return paragraphs.Count switch
-        {
-            0 => "",
-            1 => paragraphs[0],
-            _ when ListItem().IsMatch(paragraphs[^1]) => paragraphs[^2] + "\n\n" + paragraphs[^1],
-            _ => paragraphs[^1],
-        };
+        var paragraphs = Paragraphs().Split(text.Trim()).Select(p => p.Trim()).Where(p => p.Length > 0)
+            .Reverse().SkipWhile(p => LinksOnly().IsMatch(p)).Reverse().ToList();
+        var list = paragraphs.AsEnumerable().Reverse().TakeWhile(p => ListItem().IsMatch(p)).Reverse().ToList();
+        var lead = paragraphs.Count > list.Count ? paragraphs[^(list.Count + 1)] : "";
+        return list.Count == 0 ? lead
+            : string.Join("\n\n", (lead.EndsWith('?') || lead.EndsWith(':') ? [lead] : Array.Empty<string>()).Concat(list));
     }
 
     [GeneratedRegex(@"```.*?```", RegexOptions.Singleline)]
@@ -61,24 +65,33 @@ public static partial class ClosingQuestion
     [GeneratedRegex(@"\]\([^)\s]*\)")]
     private static partial Regex LinkTarget();
 
-    [GeneratedRegex(@"https?://\S+")]
+    // Ends on a character that is not sentence punctuation, so a question mark or full stop after the address stays.
+    [GeneratedRegex(@"https?://\S*[^\s?.!,;:)]")]
     private static partial Regex BareAddress();
+
+    [GeneratedRegex(@"^\s{0,3}#{1,6}\s.*$", RegexOptions.Multiline)]
+    private static partial Regex Heading();
 
     [GeneratedRegex(@"\n\s*\n")]
     private static partial Regex Paragraphs();
 
-    [GeneratedRegex(@"^\s*([-*]|\d+[.)])\s")]
+    // A paragraph that starts as a list item: "- ", "* ", "1. ", "2) ", "A. ", "b) ", "**A**" or "**B.**".
+    [GeneratedRegex(@"^\s*([-*]\s|\d+[.)]\s|[A-Za-z][.)]\s|\*\*[A-Z][.):]?\*\*)")]
     private static partial Regex ListItem();
+
+    // A paragraph of nothing but links (their targets already removed by Plain, so "[words]" pieces) and separators.
+    [GeneratedRegex(@"^(\s*\[[^\]]*\][\s,;·|-]*)+$")]
+    private static partial Regex LinksOnly();
 
     // A question mark that ends a sentence: then whitespace, the end, or markdown emphasis (**Which one?**). Not one
     // followed by a quote or a bracket, which closes quoted words.
     [GeneratedRegex(@"\?(?=\s|$|\*|_)")]
     private static partial Regex EndsAQuestion();
 
-    // "tell me", "let me know" and "say" count only as the user's imperative: at a sentence's or clause's start, never right
-    // after a word ("Deskbar will tell me if CI fails", "will let me know when it finishes", both measured, report what
-    // someone else will do).
-    [GeneratedRegex(@"\b(should I|shall I|do you want|would you like|would you rather|want me to|yes or no|your call)\b|(?<!\w[ ])\b(let me know|tell me (if|whether|which|what)|say (so|if|yes|which|whether))\b",
+    // "tell me", "let me know" and "say" count only as the user's imperative ("Please let me know which", "Just tell me
+    // which"), never after an auxiliary or "to", which report what someone else will do ("Deskbar will tell me if CI
+    // fails", "will let me know when it finishes", both measured; "it'll tell me").
+    [GeneratedRegex(@"\b(should I|shall I|do you want|would you like|would you rather|want me to|yes or no|your call)\b|(?<!\b(will|would|can|could|to|should|may|might|shall|must)\s|'ll\s)\b(let me know|tell me (if|whether|which|what)|say (so|if|yes|which|whether))\b",
         RegexOptions.IgnoreCase)]
     private static partial Regex AsksForTheirSay();
 }
