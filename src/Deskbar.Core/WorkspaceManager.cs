@@ -1389,8 +1389,27 @@ public sealed partial class WorkspaceManager(
     // second per hop at best, and the trace of him doing exactly that showed 400-600ms.
     static readonly TimeSpan BounceWindow = TimeSpan.FromMilliseconds(900);
 
-    // Long enough to outlast the loop and short enough that a false positive costs one dulled switch.
+    // How long the desktop must go with no arrival before focus restore resumes (see Bouncing: each arrival
+    // during the cool-down starts it again). Short enough that a false positive costs about one dulled switch.
     static readonly TimeSpan BounceCooldown = TimeSpan.FromSeconds(2);
+
+    // The second shape: a RING. Petre: "my edge browsers are dancing, opening and closing". Measured on
+    // 2026-12-06, after Edge updated itself and restored its session, one Edge window on each of six
+    // workspaces: the desktop went Personal -> Services -> ecom -> contabo -> HRIS -> Deskbar -> Personal
+    // and round again, 150-350ms a hop, for 75 seconds (about 180 arrivals). On every hop the focus restore
+    // activated that desktop's Edge window, and 50-400ms later the desktop moved on to the next one. No
+    // desktop ever came back two hops later, so the A -> B -> A test above never fired and the app kept
+    // feeding the ring the whole time.
+    //
+    // So any run of RingArrivals arrivals inside RingWindow counts too, whatever desktops they name. Four in
+    // one second is an average hop under 333ms; the same trace that set BounceWindow had Petre's own fastest
+    // deliberate hops at 400-600ms, which puts at most three arrivals in that second. Tapping or holding
+    // Win+Ctrl+arrow can go faster, and the cost is real but small: the first three desktops passed still
+    // get their focus restore, while the desktop you stop on, and any switch until two seconds pass with
+    // no arrival, gets none and keeps focus wherever Windows put it. That is the same deal the A -> B -> A
+    // rule already accepts.
+    static readonly TimeSpan RingWindow = TimeSpan.FromSeconds(1);
+    const int RingArrivals = 4;
 
     // True while the desktop is ping-ponging, or during the cool-down after it was.
     bool Bouncing(Guid arriving)
@@ -1398,12 +1417,16 @@ public sealed partial class WorkspaceManager(
         var at = now();
 
         arrivals.Add((arriving, at));
-        // Three is all the test below reads; a few more costs nothing and keeps the list honest if the rule
-        // is ever widened.
+        // The back-and-forth test reads three and the ring test RingArrivals; six covers both with room.
         if (arrivals.Count > 6) arrivals.RemoveAt(0);
 
         if (at < settledAt)
         {
+            // Settled means BounceCooldown with no arrival at all, so every arrival during the cool-down
+            // pushes its end out. A fixed end let a ring back in whenever it slowed: the trace's hops ran up
+            // to 350ms, three of those span more than RingWindow, and the restore that then ran fed the ring
+            // again. A detected loop now stays ignored until it has actually stopped.
+            settledAt = at + BounceCooldown;
             trace?.Invoke($"  bounce: still cooling down, {NameOfDesktop(arriving)} left alone");
             return true;
         }
@@ -1412,11 +1435,16 @@ public sealed partial class WorkspaceManager(
         var alternating = recent.Count >= 3
                           && recent[^1].Desktop == recent[^3].Desktop
                           && recent[^2].Desktop != recent[^1].Desktop;
-        if (!alternating) return false;
+        // A ring of any size (see RingWindow), counted whatever desktops the arrivals name.
+        var ring = arrivals.Where(a => at - a.At <= RingWindow).ToList();
+        var circling = ring.Count >= RingArrivals;
+        if (!alternating && !circling) return false;
 
         settledAt = at + BounceCooldown;
-        trace?.Invoke($"  BOUNCE DETECTED at {NameOfDesktop(arriving)}: " +
-                      $"{string.Join(" -> ", recent.Select(a => NameOfDesktop(a.Desktop)))}. " +
+        var seen = alternating ? recent : ring;
+        trace?.Invoke($"  BOUNCE DETECTED ({(alternating ? "back and forth" : $"{ring.Count} arrivals in {RingWindow.TotalSeconds:F0}s")}) " +
+                      $"at {NameOfDesktop(arriving)}: " +
+                      $"{string.Join(" -> ", seen.Select(a => NameOfDesktop(a.Desktop)))}. " +
                       $"Focus restore suspended for {BounceCooldown.TotalSeconds:F0}s.");
         return true;
     }
