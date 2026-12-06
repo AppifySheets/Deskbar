@@ -2646,3 +2646,13 @@ CW2. A session ends its turn so a slot frees: within a poll the line is back to 
 CW3. While a carry-on waits, let the usage pace drop to 0 again (the reserve, or `usage-hold`): its line ends ", waits: usage reserve ..." (or "usage held ..."), and the Inbox puts it back under "Usage limit" with the red ceiling.
 CW4. While a carry-on waits, let the machine get busy: its line ends ", waits: machine busy", and the Inbox moves it to "Machine busy" with the chip. The same holds for "Told to carry on after the machine calmed down".
 CW5. `deskbar.cmd task overview` lists a carry-on among the tasks held for the machine only while its line names the busy machine.
+
+## What each session spent in the limit window
+
+(Deskbar task 57d6d241.) A few sessions have worked since the five-hour window began, at least one of them on no task (the manager, or your own Claude in a terminal).
+
+CC1. Run `deskbar.cmd task costs --window`: JSON with `window: true`, `since` five hours before the reading's reset (compare `deskbar.cmd usage`), `estimatedStart: false`, the reading's `percent`, and `bySession` costliest first. Each task session's row names its task's id and title; the manager's and your own rows have `task: null` and a `project` naming the folder they ran in. The totals are the rows' sums.
+CC2. In a window more than two hours old, run `deskbar.cmd task costs --since 2h`, then `--since` with a clock time an hour ago (`--since 13:18`): `window: false`, `since` at that moment, and fewer calls than CC1. A clock time still to come today counts from yesterday's, which is refused as earlier than the calls held (except just after midnight, when yesterday's is still within reach).
+CC3. Run `deskbar.cmd task costs --since lunch` and `--since 2030-01-01T00:00`: both refused with what the command takes, or that the time is after now. `--since 10h` is refused: the calls held reach back to the window's start, not ten hours.
+CC4. Right after Deskbar starts, before its first 30-second sum, `task costs --window` is refused with "ask again in half a minute"; half a minute later it answers.
+CC5. Ask the manager "why am I at N% already?": it runs `task costs --window` and names the sessions that spent the most.
