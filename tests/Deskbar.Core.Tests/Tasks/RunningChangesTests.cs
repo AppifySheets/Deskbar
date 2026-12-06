@@ -172,6 +172,130 @@ public sealed class RunningChangesTests
         Assert.Equal(DeliveryStage.Running, RunningChanges.Of(back with { Status = TaskStatus.Done }, Build, Facts((Pr573, Running))).Stage);
     }
 
+    // --- back at work after the deploy (task b6c34eb5) ----------------------------------------------------------------
+
+    // A task not Done whose pull requests were reported deployed at Made + 1h, as #662 was on task 78d5481a.
+    static TaskItem DeployedNotDone(TaskStatus status, params PullRequestLink[] links)
+    {
+        var (board, id) = Board(status, links);
+        return board.MarkDeployed(id, Portal, Made.AddHours(1)).Value.Tasks.Single(t => t.Id == id);
+    }
+
+    static TaskComment Line(Maybe<string> author, DateTimeOffset at, string markdown) => new(Guid.NewGuid(), author, at, markdown);
+
+    // 78d5481a's trace of Petre's yes: Deskbar set the question aside while Claude worked on his reply, at 09:20.
+    static readonly TaskComment SetAside = Line(TaskComment.DeskbarAuthor, Made.AddHours(1).AddMinutes(6), $"{RepliedTasks.NoteOpening}  > Decide whether CI splits");
+
+    [Fact]
+    public void The_deployed_disc_goes_once_Petre_replies_after_the_report()
+    {
+        var task = DeployedNotDone(TaskStatus.InProgress, Elsewhere);
+        var facts = Facts((Elsewhere, MergedElsewhere));
+        var typed = task with { Comments = [SetAside] };
+        var written = task with { Comments = [Line(Maybe<string>.None, Made.AddHours(2), "also split the CI")] };
+        var relayed = task with { Comments = [Line(TaskComment.ManagerAuthor, Made.AddHours(2), $"{ManagerSession.QuoteMarker} also split the CI")] };
+
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task, Build, facts).Stage);
+        Assert.All(new[] { typed, written, relayed }, t => Assert.Equal(TaskDelivery.None, RunningChanges.Of(t, Build, facts)));
+        // Done again, the disc is back.
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(typed with { Status = TaskStatus.Done }, Build, facts).Stage);
+    }
+
+    [Fact]
+    public void Lines_that_are_not_Petres_keep_the_disc()
+    {
+        var task = DeployedNotDone(TaskStatus.InProgress, Elsewhere);
+        var after = Made.AddHours(2);
+        var notices = new[]
+        {
+            Line(TaskComment.DeskbarAuthor, after, "Resumed by Deskbar at 09:20."),
+            Line(TaskComment.ManagerAuthor, after, "From the manager: a deploy was reported."),
+            Line("s1", after, "Reported."),
+            // A session's `task comment` by id: stored with no author, marked FromClaude (review finding).
+            Line(Maybe<string>.None, after, "deployed 2.6.170, try the chip") with { FromClaude = true },
+        };
+
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task with { Comments = notices }, Build, Facts((Elsewhere, MergedElsewhere))).Stage);
+    }
+
+    [Fact]
+    public void A_reply_before_the_report_or_a_status_change_after_it_keeps_the_disc()
+    {
+        // The briefing's deploy flow: Petre says "redeployed" (before the report), the session runs `task deployed`, then
+        // `task answered`, which moves Waiting to In progress after the report. Neither is new work (review finding).
+        var task = DeployedNotDone(TaskStatus.InProgress, Elsewhere) with
+        {
+            Comments = [Line(Maybe<string>.None, Made.AddMinutes(50), "redeployed")],
+            StatusLog = [new StatusChange(Made.AddHours(1).AddSeconds(20), TaskStatus.WaitingOnYou, TaskStatus.InProgress)],
+        };
+
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task, Build, Facts((Elsewhere, MergedElsewhere))).Stage);
+    }
+
+    [Fact]
+    public void The_next_changes_report_brings_the_disc_back()
+    {
+        // Petre replied at Made + 2h; the second change was reported deployed at Made + 3h, past his words.
+        var (board, id) = Board(TaskStatus.InProgress, Elsewhere);
+        var second = new PullRequestLink("AppifySheets", "iam.ge", 540);
+        var reply = Line(Maybe<string>.None, Made.AddHours(2), "also do the second");
+        var first = board.MarkDeployed(id, Portal, Made.AddHours(1)).Value;
+        var facts = Facts((Elsewhere, MergedElsewhere), (second, MergedElsewhere));
+
+        // After his reply, the disc is off (the first report is older than his words).
+        Assert.Equal(TaskDelivery.None, RunningChanges.Of(first.Tasks.Single(t => t.Id == id) with { Comments = [reply] }, Build, facts));
+
+        var task = first.AddPullRequest(id, second, Made.AddHours(2)).Value
+            .MarkDeployed(id, Portal, Made.AddHours(3)).Value.Tasks.Single(t => t.Id == id)
+            with { Comments = [reply] };
+
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task, Build, facts).Stage);
+    }
+
+    [Fact]
+    public void A_set_aside_line_written_late_for_a_comment_before_the_report_keeps_the_disc()
+    {
+        // He answered by comment at Made + 50m; the report landed at Made + 1h (a recipe's match); the session was resumed
+        // later and Deskbar wrote the set-aside line at Made + 2h. His words came before the report (second review's finding).
+        var task = DeployedNotDone(TaskStatus.InProgress, Elsewhere) with
+        {
+            Comments =
+            [
+                Line("s1", Made.AddMinutes(40), "Is the redeploy done?") with { Asks = true },
+                Line(Maybe<string>.None, Made.AddMinutes(50), "redeployed"),
+                Line(TaskComment.DeskbarAuthor, Made.AddHours(2), $"{RepliedTasks.NoteOpening}  > Is the redeploy done?"),
+            ],
+        };
+
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task, Build, Facts((Elsewhere, MergedElsewhere))).Stage);
+    }
+
+    [Fact]
+    public void A_disc_with_an_unreported_pull_request_has_no_time_and_stays()
+    {
+        // Pr573 runs in this build but was never reported, so Deskbar cannot tell when it arrived: the disc stays as before.
+        var (board, id) = Board(TaskStatus.InProgress, Elsewhere);
+        var task = board.MarkDeployed(id, Portal, Made.AddHours(1)).Value.AddPullRequest(id, Pr573, Made.AddHours(1)).Value.Tasks.Single(t => t.Id == id)
+            with { Comments = [Line(Maybe<string>.None, Made.AddHours(2), "and another thing")] };
+
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task, Build, Facts((Elsewhere, MergedElsewhere), (Pr573, Running))).Stage);
+    }
+
+    [Fact]
+    public void A_reply_hides_only_the_disc_and_Arrived_still_says_it_runs()
+    {
+        // The merged ring of a second change stays: the ring says it is not running yet, which is true.
+        var (board, id) = Board(TaskStatus.InProgress, Elsewhere);
+        var ringed = board.MarkDeployed(id, Portal, Made.AddHours(1)).Value.AddPullRequest(id, Pr573, Made.AddHours(2)).Value.Tasks.Single(t => t.Id == id)
+            with { Comments = [SetAside] };
+        Assert.Equal(DeliveryStage.Merged, RunningChanges.Of(ringed, Build, Facts((Elsewhere, MergedElsewhere), (Pr573, MergedNotHere))).Stage);
+
+        // RunningQuestions settles an update question by whether the change runs, not by the line's mark (review finding).
+        var replied = DeployedNotDone(TaskStatus.WaitingOnYou, Elsewhere) with { Comments = [SetAside] };
+        Assert.Equal(TaskDelivery.None, RunningChanges.Of(replied, Build, Facts((Elsewhere, MergedElsewhere))));
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Arrived(replied, Build, Facts((Elsewhere, MergedElsewhere))).Stage);
+    }
+
     [Fact]
     public void A_closed_task_shows_nothing()
     {
