@@ -1064,7 +1064,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // A recurring task leaving Closed resumes its repeat from now and sleeps (Resumed, SleepUntilNextRun); a task
             // that was already open is left as it is, so a status set by hand never puts a running one to sleep.
             .Bind(board => board.WithParentReopened(id, now, zone))
-            .Map(board => Tasks.First(t => t.Id == id).IsOpen ? board : board.SleepUntilNextRun(id, now));
+            .Map(board => Tasks.First(t => t.Id == id).IsOpen ? board : board.SleepUntilNextRun(id, now))
+            // A batch the user sets Done finishes its subtasks as its session's Done does (TaskItem.Batch, task efab8102).
+            .Bind(board => status == TaskStatus.Done ? board.WithBatchSubtasksDone(id, now) : Result.Success(board));
 
     // --- the flags and the order (Task 12; TaskOrder.cs) -------------------------------------------
 
@@ -1565,6 +1567,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : parent.HasValue && parent.Value == id ? Result.Failure<TaskBoard>("A task cannot be its own subtask")
             : parent.HasValue && Tasks.Any(t => t.ParentId == id)
                 ? Result.Failure<TaskBoard>($"Task {Short(id)} has subtasks of its own, so it cannot become one")
+            // A batch builds subtasks of its own (TaskItem.Batch, task efab8102), so even one with none yet is no subtask.
+            : parent.HasValue && task.Batch
+                ? Result.Failure<TaskBoard>($"Task {Short(id)} is a batch, so it cannot become a subtask; task batch {Short(id)} --off first")
             : ParentFor(parent).Map((Maybe<TaskItem> _) => Replaced(task with { ParentId = parent, UpdatedAt = now, Adopted = false }))
                 .Bind(board => board.WithParentReopened(id, now))
                 // Under a batch the task's sessions stand down for the batch's session (TaskItem.Batch, task efab8102).
@@ -1629,14 +1634,16 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     public static string BatchSubtaskRefusal(Guid id, TaskItem batch) =>
         $"Task {Short(id)} is a subtask of batch {Short(batch.Id)} \"{batch.Title}\", whose own session builds it, so it takes no session of its own. "
-        + $"Work on it in that session, or move it out of the batch first (task parent {Short(id)} none).";
+        + (batch.Sessions.Count > 0 ? "Work on it in that session" : "Start a session on the batch")
+        + $", or move it out of the batch first (task parent {Short(id)} none).";
 
-    // Every open subtask of the batch `parent` with sessions hands them over (see the header): out of Sessions, into
-    // HandedOver, each ended now if it was not already, so no reader of Sessions picks one again. This same board when
-    // `parent` is not a batch or no subtask has a session.
+    // Every subtask of the batch `parent` with sessions hands them over (see the header): out of Sessions, into
+    // HandedOver, each ended now if it was not already, so no reader of Sessions picks one again. A CLOSED subtask too
+    // (review of the branch, finding 2): kept, its sessions would come back with it on a reopen, which nothing stands
+    // down. This same board when `parent` is not a batch or no subtask has a session.
     TaskBoard WithBatchSessionsStoodDown(Guid parent, DateTimeOffset now) =>
-        Tasks.Any(t => t.Id == parent && t.Batch) && Tasks.Any(t => t.ParentId == parent && t.IsOpen && t.Sessions.Count > 0)
-            ? new TaskBoard(Tasks.Select(t => t.ParentId == parent && t.IsOpen && t.Sessions.Count > 0 ? StoodDownForBatch(t, now) : t).ToArray())
+        Tasks.Any(t => t.Id == parent && t.Batch) && Tasks.Any(t => t.ParentId == parent && t.Sessions.Count > 0)
+            ? new TaskBoard(Tasks.Select(t => t.ParentId == parent && t.Sessions.Count > 0 ? StoodDownForBatch(t, now) : t).ToArray())
             : this;
 
     static TaskItem StoodDownForBatch(TaskItem task, DateTimeOffset now) =>
@@ -1649,11 +1656,13 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             UpdatedAt = now,
         };
 
-    // A batch's open subtasks that are not Done yet turn Done with it (MarkDone), as their own session's Done would make
-    // them, question and waiting mark gone. A recurring subtask is left alone: its Done ends a run, not the work.
+    // A batch's open subtasks that are not Done yet turn Done with it (MarkDone, and SetStatus when the user sets it Done),
+    // as their own session's Done would make them, waiting mark gone. Two are left alone: a recurring subtask, whose Done
+    // ends a run, not the work; and one waiting on the user, whose question the batch's Done does not answer (review of
+    // the branch), so it stays for the user, and holds the batch's close until it is settled (CloseHeldBy).
     Result<TaskBoard> WithBatchSubtasksDone(Guid id, DateTimeOffset now) =>
         Tasks.Any(t => t.Id == id && t.Batch)
-            ? Tasks.Where(t => t.ParentId == id && t.IsOpen && t.Status != TaskStatus.Done && t.Repeat.HasNoValue)
+            ? Tasks.Where(t => t.ParentId == id && t.IsOpen && t.Status is not (TaskStatus.Done or TaskStatus.WaitingOnYou) && t.Repeat.HasNoValue)
                 .Select(t => t.Id)
                 .ToArray()
                 .Aggregate(Result.Success(this), (board, child) => board.Bind(b => b.ChangeOpen(child, t =>
@@ -1960,7 +1969,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// ever be offered it.
     /// </summary>
     public IReadOnlyList<TaskItem> Offered(Maybe<Guid> workspace) =>
-        Pile().Where(t => t.WorkspaceId.HasValue
+        // A subtask of a batch is never offered: its batch's session builds it, and no other may join it (TaskItem.Batch).
+        Pile().Where(t => BatchOf(t.Id).HasNoValue).Where(t => t.WorkspaceId.HasValue
             ? workspace.HasValue && t.WorkspaceId.Value == workspace.Value && t.Assignee.IsClaude
             : t.Assignee.IsClaude && (t.IsClaudes || ParentOf(t).Map(p => p.IsClaudes).GetValueOrDefault(false))).ToArray();
 
