@@ -175,8 +175,8 @@ public class ManagerSessionTests
         // Task 1dd62279: the manager compacts at 100K, the least claude takes; task sessions run to 400K (task bb2edec8).
         Assert.Equal("100000", args[args.IndexOf("--autocompact") + 1]);
         Assert.Contains("--strict-mcp-config", args);
-        // Task 1e8c8b98: a command off the allow list asks the user (a card on the manager's page) instead of being refused.
-        Assert.Equal("default", args[args.IndexOf("--permission-mode") + 1]);
+        // Task 01e576f8: auto mode, whose paused-auto question reaches the manager's page (task 1e8c8b98's card).
+        Assert.Equal("auto", args[args.IndexOf("--permission-mode") + 1]);
         // ...but only where Deskbar can show the question; otherwise refused as before, rather than waiting for good.
         var quiet = ManagerSession.StartArguments(@"C:\b.md", "C:/shim.cmd", asks: false).ToList();
         Assert.Equal("dontAsk", quiet[quiet.IndexOf("--permission-mode") + 1]);

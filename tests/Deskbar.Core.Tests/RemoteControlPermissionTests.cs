@@ -421,9 +421,10 @@ public sealed class RemoteControlPermissionTests : IDisposable
         Assert.False(Assert.Single(desk.All).Manager);
     }
 
-    // The manager is never switched to auto mode: the desk refuses the answer and leaves the question on show.
+    // Task 01e576f8: the manager runs in auto mode, so its question takes "switch to auto mode" like any session's (task
+    // 1e8c8b98 had refused it). The answer file carries the auto word and the question leaves the manager's page.
     [Fact]
-    public void The_managers_question_refuses_auto_mode_and_takes_yes()
+    public void The_managers_question_takes_auto_mode()
     {
         var manager = Ready(task: false);
         var slot = Slot();
@@ -431,12 +432,9 @@ public sealed class RemoteControlPermissionTests : IDisposable
         call[Array.IndexOf(call, "--from") + 1] = ManagerDir;
         Assert.NotEqual("", ManagerAware(manager).Execute(call).Output);
 
-        Assert.True(desk.Answer(slot, PermissionDecision.AllowAuto).IsFailure);
-        Assert.Single(desk.OfManager);
-        Assert.False(File.Exists(Path.Combine(box, slot, PermissionDesk.AnswerFile)));
-
-        Assert.True(desk.Answer(slot, PermissionDecision.Allow).IsSuccess);
+        Assert.True(desk.Answer(slot, PermissionDecision.AllowAuto).IsSuccess);
         Assert.Empty(desk.OfManager);
+        Assert.EndsWith(" auto\n", File.ReadAllText(Path.Combine(box, slot, PermissionDesk.AnswerFile)));
     }
 
     // The task closed: its session has no open task, so the question stays in the terminal.

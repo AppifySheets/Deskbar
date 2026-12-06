@@ -366,11 +366,11 @@ public class ManagerActionsTests
     // Spec, "Where it runs": nothing stored, so the click starts Fable in the manager's own folder with the measured flags
     // (the briefing by its path in that folder, the shim by its full path with forward slashes), writes the briefing
     // there first, stores the new session's full id with today, and opens its window on the workspace in front.
-    // Task 1e8c8b98: the manager asks for what its allow rules do not cover only where Deskbar can show the question (the
+    // Task 1e8c8b98, then task 01e576f8: the manager runs in auto mode only where Deskbar can show the question a paused auto mode asks (the
     // permission setting on, the Inbox look, the default for a profile with no panel state); the rig's profile has the
     // setting off, so the starts below are dontAsk, and this one turns it on.
     [Fact]
-    public void A_manager_started_with_permission_cards_on_asks_instead_of_being_refused()
+    public void A_manager_started_with_permission_cards_on_runs_in_auto_mode()
     {
         using var rig = new Rig();
         // The card needs the skill, the task hooks and the permission setting (AppState.ClaudePermissionsInEffect).
@@ -385,7 +385,7 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts).Arguments.ToList();
-        Assert.Equal("default", start[start.IndexOf("--permission-mode") + 1]);
+        Assert.Equal("auto", start[start.IndexOf("--permission-mode") + 1]);
     }
 
     [Fact]

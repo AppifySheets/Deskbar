@@ -722,12 +722,15 @@ not only from the board's status lines. Reading never makes the work its own: an
 look becomes a task with its own session, and the manager still has no way to edit files. A command that changes a
 setting, such as `usage-pace off`, is not one of the reads.
 
-When the manager wants to run anything beyond those commands, it asks you first, as long as "Answer Claude's
-permission questions in Deskbar" is ticked and the tasks panel uses the Inbox view (otherwise it is refused, as before). The question shows as a card at the
-foot of the manager's panel, with the same choices Claude Code's own dialog offers, except switching to auto mode, and
-as the violet manager line on the bar ("Manager: Asks permission to run: ..."), which opens the panel when clicked.
-The manager waits until you answer. Messages you send it meanwhile are kept and reach it when its turn ends. A
-manager started before this change keeps refusing such commands until the next day's manager, or until you use Clear.
+Anything beyond those commands goes to Claude Code's auto mode, as long as "Answer Claude's permission questions in
+Deskbar" is ticked and the tasks panel uses the Inbox view (otherwise it is refused, as before). Auto mode runs what its
+checker judges safe and blocks the rest; the manager then tells you in a line what was blocked. After three blocks in a
+row, auto mode pauses and asks you instead. The question shows as a card at the foot of the manager's panel, with the
+same choices Claude Code's own dialog offers, and as the violet manager line on the bar ("Manager: Asks permission to
+run: ..."), which opens the panel when clicked. The manager waits until you answer. Messages you send it meanwhile are
+kept and reach it when its turn ends. A manager started before this change stays in manual mode, asking about every
+such command, until the next day's manager, until you use Clear, or until you pick "Yes, and switch to auto mode" on
+its card.
 
 The manager opens in a panel of its own, docked just inside the tasks panel (just inside the bar while the tasks panel
 is closed), so your tasks stay where they were. It lies over the windows on that side of the screen, which keep their

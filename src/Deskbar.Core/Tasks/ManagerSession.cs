@@ -346,21 +346,26 @@ public static class ManagerSession
         listed.Where(agent => !IsManager(agent.Folder, managerFolder, longPath)).ToList();
 
     // The start command's arguments, in the order and forms the probe notes measured:
-    //  * --permission-mode default: a session defaults to auto mode, which runs everything. Under default a command with
-    //    no allow rule ASKS: Deskbar's permission hook puts the question on the manager's page as a card (task 1e8c8b98,
-    //    RemoteControl.Permission.cs) and the Claude app shows it too, through the remote control below. This was dontAsk
-    //    until task 1e8c8b98, which refused such a command without a prompt: 103 refusals in the manager's transcripts
-    //    from 25 November to 4 December, some for commands the user wanted run, and nobody could say yes. Petre: "when
-    //    auto blocks a permission, change the session to manual or whatever else is needed for the user to get the
-    //    permission request and approve". The allow rules still decide what runs without asking, and the disallowed tools
-    //    are still off the session's list, so they never ask. The card never offers "switch to auto mode" for the manager
-    //    (PermissionChoices.Of). A saved session keeps its mode through a resume, so a manager started before this keeps
-    //    dontAsk until the next new one (the next day's, or after the page's Clear).
+    //  * --permission-mode auto (task 01e576f8, the user: "manager started in manual mode; should have in auto"). Auto
+    //    mode's classifier runs what it judges safe and blocks the rest; a block goes back to the manager with the reason
+    //    and does not prompt. After 3 blocks in a row or 20 in a session, Claude Code pauses auto mode and ASKS instead
+    //    (code.claude.com/docs/en/permission-modes, read 2026-12-06), and that question reaches Deskbar's permission hook,
+    //    which puts it on the manager's page as a card (RemoteControl.Permission.cs); the Claude app shows it too, through
+    //    the remote control below. Approving it resumes auto mode.
+    //    History: dontAsk until task 1e8c8b98 refused every command off the allow list without a prompt (103 refusals
+    //    from 25 November to 4 December); that task then started it in the default mode, which Claude Code 2.1.200+
+    //    calls "manual", so every such command asked. The user wanted auto from the start: Petre's words in task 1e8c8b98
+    //    were "when auto blocks a permission, change the session to manual or whatever else is needed for the user to get
+    //    the permission request and approve". The allow rules still run without the classifier, and the disallowed tools
+    //    are still off the session's list (Edit and Write among them), so auto mode cannot make the manager edit files.
+    //    A saved session keeps its mode through a resume, so a manager started in manual keeps it until the next new one
+    //    (the next day's, or after the page's Clear), or until the user picks "Yes, and switch to auto mode" on its card.
     //    ONLY WHERE THE QUESTION CAN SHOW (`asks`, the review of task 1e8c8b98): the card needs "Answer Claude's permission
     //    questions in Deskbar" and the Inbox look (AppState.ClaudePermissionsInEffect, TasksInbox), the hook's own rule in
     //    RemoteControl.Permission.cs. Without them nobody sees the prompt, and a manager that asked would wait on it for
     //    good, its inbox filling behind it; so it starts in dontAsk as before and is refused instead. The mode is chosen
-    //    at the start: turning the setting off later leaves the day's manager asking, in the terminal and the phone app.
+    //    at the start: turning the setting off later leaves the day's manager in auto mode, whose paused-auto question then shows only in
+    //    the terminal and the phone app.
     //  * --allowedTools: only the shim's `task` verbs and its `report` (task c28ed674; two rules after one flag, which
     //    takes a list), by its FULL path with forward slashes. The short `deskbar.cmd`
     //    form matches but is not on Git Bash's PATH, and a `$APPDATA` spelling hits a permission prompt.
@@ -380,7 +385,7 @@ public static class ManagerSession
     //        `<shim> usage; <shim> task delete x` was refused whole. Bare Read, Grep and Glob rules read a file outside
     //        the session's folder in the same probe.
     //    "Never do the work" stays a rule in the briefing, not something enforced by taking reading away (the user's
-    //    words above): Edit and Write are still off its list, and every other command still asks.
+    //    words above): Edit and Write are still off its list, and every other command goes to auto mode's checker (task 01e576f8).
     //  * --disallowedTools: no editing, web, agent or timer tools (Read, Grep and Glob are allowed, see the reads above); PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
     //    RemoteTrigger) and Workflow because nothing of the manager's runs on a timer or in the background; EnterWorktree
@@ -404,7 +409,8 @@ public static class ManagerSession
         // A quarter of a task session's auto-compaction window (AutoCompactWindow, below). A wake's bare resume keeps it,
         // since the daemon saved it with the start.
         "--bg", "--model", "fable", "--autocompact", AutoCompactWindow, "-n", Name, "--remote-control", Name, "--strict-mcp-config",
-        "--permission-mode", asks ? "default" : "dontAsk",
+        // Auto where a paused auto mode's question can show (see above), dontAsk where nobody would see it.
+        "--permission-mode", asks ? "auto" : "dontAsk",
         "--append-system-prompt-file", briefingPath,
         "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)",
         .. ReadRules(shimPath),
@@ -549,11 +555,15 @@ public static class ManagerSession
         $"  If an open task covers it, comment there, quoting the user. Otherwise: {shim} task add - --workspace <name> (a few",
         "  words naming the work), task describe <id> - quoting the user, then task start <id>. If start names several folders,",
         "  pass the right one with --folder; if it knows none, use another task's folder on that workspace (task show), else ask.",
-        // Task 1e8c8b98: the manager asks now rather than being refused (StartArguments), and each ask stops it until the
-        // user answers on its page. The commonest refused command was the shim through a variable (D=<shim>; $D task ...),
+        // Task 1e8c8b98: a question the manager asks stops it until the user answers on its page. The commonest refused command was the shim through a variable (D=<shim>; $D task ...),
         // which no allow rule matches, so it is named here. Joined onto the stdin line, under the 40 line cap.
-        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list and the reads below waits for the user's yes "
-            + "on your page (or is refused), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ).",
+        // Task 01e576f8: the manager runs in auto mode where its page can show a question, so a command off the list is
+        // judged by auto mode's checker, not asked; only repeated blocks turn into a question on the page. Where the page
+        // cannot show one it runs in dontAsk and such a command is refused. The wording covers both, since the briefing
+        // is written without knowing the mode.
+        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list and the reads below may be blocked "
+            + "(or wait for the user's yes on your page), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ). "
+            + "If a block or refusal stops something the user asked for, tell them in one line what was blocked and why; never rephrase the command to get past it.",
         // Task a2e7022d: a Done task's close is allowed, only on the user's word (the shim cannot tell who asked). Same two
         // lines as the refusal they replace, under the 40 line cap.
         $"Only when the user tells you to: {shim} task close <id> closes a task that is Done (one call per task). Not one still at work, nor a recurring one.",
