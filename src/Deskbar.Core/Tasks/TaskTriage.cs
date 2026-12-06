@@ -200,11 +200,16 @@ public static class TaskTriage
     /// What the session building a task reads when the triage put a new task under it as a subtask: a parent cannot be
     /// marked done while a subtask is unfinished (SubtaskWait), so the session must know it has one.
     /// </summary>
-    public static string SubtaskAdded(TaskItem task, string reason) =>
+    // Under a batch (TaskItem.Batch, Deskbar task efab8102) the subtask gets no session of its own, so the batch's session
+    // is told to build it into its own work, and that its Done finishes the subtask too.
+    public static string SubtaskAdded(TaskItem task, string reason, bool batch = false) =>
         $"Deskbar's triage put the new task {task.Id.ToString()[..8]} \"{Cut(task.Title, TitleLength)}\" under yours as a subtask: "
-        + $"{Cut(reason, 300)} Read it ({SessionBriefing.Shim} task show {task.Id.ToString()[..8]}). Your task cannot be marked "
-        + "done while it is unfinished: do it with your work, or start a session on it, or if it does not belong under yours, "
-        + "say so in its thread so the user can move it out. No reply is needed.";
+        + $"{Cut(reason, 300)} Read it ({SessionBriefing.Shim} task show {task.Id.ToString()[..8]}). "
+        + (batch
+            ? "Your task is a batch, so no session starts on it: build it into your own work and pull request, and your task done finishes it too; "
+              + "if it does not belong in the batch, say so in its thread so the user can move it out. No reply is needed."
+            : "Your task cannot be marked done while it is unfinished: do it with your work, or start a session on it, or if it does not belong under yours, "
+              + "say so in its thread so the user can move it out. No reply is needed.");
 
     /// <summary>How the manager's wake names a decision (ManagerWakes).</summary>
     public static string Phrase(TriageKind kind) =>

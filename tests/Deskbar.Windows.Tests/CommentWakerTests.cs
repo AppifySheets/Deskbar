@@ -170,6 +170,27 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains("your merge's runs finished", resumed[1].Message);
     }
 
+    // Deskbar task efab8102: a subtask of a batch (TaskItem.Batch) has no session of its own, so the user's comment on it
+    // goes to the batch's session, still naming the subtask, and no new session is started for it.
+    [Fact]
+    public void A_comment_on_a_batch_subtask_goes_to_the_batchs_session_and_starts_none_of_its_own()
+    {
+        var batch = ClaudeTask("aaaaaaaa-1");
+        Assert.True(tasks.SetBatch(batch, on: true).IsSuccess);
+        var child = tasks.AddNote("card colour", Maybe<Guid>.None, parent: batch).Value.Id;
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.Comment(child, Maybe<string>.None, "make it darker");
+
+        var (task, session, message) = Assert.Single(resumed);
+        Assert.Equal((batch, "aaaaaaaa-1"), (task, session));
+        Assert.Contains("make it darker", message);
+        Assert.Contains(child.ToString()[..8], message);
+        Assert.Empty(startedNew);
+    }
+
     // Task 7b445bda (2026-11-30 23:20: a relay two seconds after `task hold` lifted it): the manager's relay of the user's
     // words on a held task waits and says so, and the hold stands. Once the hold is gone (here his Start anyway, which takes
     // the line), the relay goes on the next list even at the cap, since a relay skips the pace.

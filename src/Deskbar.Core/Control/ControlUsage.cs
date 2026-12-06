@@ -212,7 +212,13 @@ public static class ControlUsage
                 "a Claude session splits its work: a subtask of its own task, assigned to Claude, and a background\n"
                 + "      session starts on it at once in the caller's repo, with no window (--model picks its model);\n"
                 + "      --no-start leaves it in the backlog for the next session instead. When its own task is already a\n"
-                + "      subtask, a sibling under the same parent"),
+                + "      subtask, a sibling under the same parent. Under a batch (task batch) none starts: you build it"),
+            // Deskbar task efab8102: a batch's own session builds its subtasks (TaskItem.Batch).
+            new("task", "batch [--off] --session <session>",
+                "make the session's own task a batch: its subtasks (gathered with task parent <id> <your task>, or added\n"
+                + "      with task subtask) get no session of their own. Their sessions hand over to you and stop, nothing\n"
+                + "      starts, resumes or wakes one, the user's comments on them come to you, and your task done finishes\n"
+                + "      them. Build them all in your one pull request; --off makes it a plain parent again"),
             new("task", "pr <url> --session <session>",
                 "a pull request the session opened, on its own task, so the tasks panel's search finds the task by its\n"
                 + "      number. A `gh pr create` is recorded by itself; this is for one opened another way"),
@@ -273,7 +279,10 @@ public static class ControlUsage
                 "rewrite one of your own comments (ids are in task list's thread); a comment a session wrote is refused"),
             new("task", "parent <id> <parent-id>|none",
                 "make a task a subtask of another, or a plain task again (none). One level: a subtask cannot have\n"
-                + "      subtasks, and a task with subtasks cannot become one"),
+                + "      subtasks, and a task with subtasks cannot become one. Under a batch its sessions hand over to the batch's (task batch)"),
+            new("task", "batch <id> [--off]",
+                "make a task a batch: its own session builds its subtasks, which hand their sessions over to it and get\n"
+                + "      none of their own; --off makes it a plain parent again. A subtask cannot be one"),
             new("task", "family <id>",
                 "what a Claude session on the task reads about the tasks around it: the parent, the siblings or its\n"
                 + "      subtasks, the tasks it duplicates or is related to, and their sessions with transcript files; plain text"),

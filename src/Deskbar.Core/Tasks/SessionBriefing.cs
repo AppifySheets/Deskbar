@@ -799,7 +799,7 @@ public static class SessionBriefing
         var more = $"{Shim} task family {family.Task.Id.ToString()[..8]}";
         var lines = family.Parent.HasValue
             ? SubtaskLines(family.Parent.Value, family.Siblings, AnyLive(family), transcript, more)
-            : ParentLines(family.Subtasks, AnyLive(family), transcript, more);
+            : ParentLines(family.Task, family.Subtasks, AnyLive(family), transcript, more);
         return Bounded(lines.ToArray(), more);
     }
 
@@ -844,14 +844,18 @@ public static class SessionBriefing
         .. siblings.Count > 0 ? ["Its other subtasks:", .. Listed(siblings, transcript, more)] : Array.Empty<string>(),
     ];
 
-    static IEnumerable<string> ParentLines(IReadOnlyList<TaskItem> subtasks, bool anyLive, Func<TaskSession, Maybe<string>> transcript, string more) =>
+    static IEnumerable<string> ParentLines(TaskItem parent, IReadOnlyList<TaskItem> subtasks, bool anyLive, Func<TaskSession, Maybe<string>> transcript, string more) =>
     [
         "Before you start, look at its subtasks below so you do not redo or collide with their work.",
         .. anyLive ? [Messaging] : Array.Empty<string>(),
         "This task has subtasks:",
         .. Listed(subtasks, transcript, more),
-        // Deskbar task a23a93e4 (SubtaskWait): said up front, so the session does not learn it from a refused `task done`.
-        "This task cannot be marked done while one of its subtasks is unfinished (neither done nor closed). Deskbar wakes you once the last one is.",
+        parent.Batch
+            // A batch (TaskItem.Batch, Deskbar task efab8102): its subtasks have no sessions, so this session is told it
+            // builds them, and that its Done finishes them (TaskBoard.MarkDone) instead of waiting for them.
+            ? "This task is a batch: you build every subtask in your own work and pull request. None has a session of its own, the user's comments on them come to you, and your task done finishes them."
+            // Deskbar task a23a93e4 (SubtaskWait): said up front, so the session does not learn it from a refused `task done`.
+            : "This task cannot be marked done while one of its subtasks is unfinished (neither done nor closed). Deskbar wakes you once the last one is.",
     ];
 
     // Siblings or subtasks: each one's line, the user's description and its sessions, at most FamilyList of them.

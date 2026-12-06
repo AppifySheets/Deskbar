@@ -270,7 +270,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // TaskItem.HandedOver (Deskbar task dc117467): the sessions that stood down for the task's holder, written like
         // Sessions and left out of the file while there are none. Still version 2: an older build drops them on its next
         // save, and then could adopt such a session as a task of its own if it still runs.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionDto>? HandedOver = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionDto>? HandedOver = null,
+        // TaskItem.Batch (Deskbar task efab8102): the task's own session builds its subtasks. Written only when true and
+        // read tolerantly like the other flags. Still version 2: an older build drops it on its next save, and its
+        // subtasks are then plain subtasks again (their handed-over sessions stay handed over).
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? Batch = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -429,7 +434,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
                 ? t.HandedOver.Select(s => new SessionDto(s.Id, s.Folder, s.Joined.ToUniversalTime(), s.Ended.HasValue ? s.Ended.Value.ToUniversalTime() : null)).ToArray()
-                : null);
+                : null,
+            t.Batch ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -555,6 +561,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 .Select(s => new TaskSession(s.Id!, s.Folder ?? "", s.Joined.ToUniversalTime(),
                     s.Ended is { } ended ? ended.ToUniversalTime() : Maybe<DateTimeOffset>.None))
                 .DistinctBy(s => s.Id).ToArray(),
+            // Deskbar task efab8102: absent, or anything but true, reads as no batch.
+            Batch = d.Batch == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

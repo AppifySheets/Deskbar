@@ -146,7 +146,8 @@ public sealed partial class RemoteControl
                 "task deployed <reason> --unknown is a session's form and needs --session <id>; for a task by its id it is task deployed <id> <reason>|- --unknown"),
             // A session's form typed without its --session: it cannot know whose task is meant.
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
-                or ["issue", _] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _] =>
+                or ["issue", _] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
+                or ["batch"] or ["batch", "--off"] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
             // In the bar's order, the Done tasks' full discs before their hollow rings (task a1debf34, TaskBoard.Pinned).
             ["list"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping).Select(Listed).ToArray()),
@@ -271,6 +272,11 @@ public sealed partial class RemoteControl
             // Subtasks (docs/superpowers/specs/2026-11-24-subtasks-design.md): put a task under another or free it, and read
             // the family text a session on it would read.
             ["parent", var id, var parent] => TaskParent(service, id, parent),
+            // A batch (TaskItem.Batch, Deskbar task efab8102): the task's own session builds its subtasks, which hand their
+            // sessions over to it and get none of their own. --off makes it a plain parent again; the session form is
+            // `task batch [--off] --session <id>`, for its own task.
+            ["batch", var id] => TaskChange(service, id, t => service.SetBatch(t.Id, on: true)),
+            ["batch", var id, "--off"] => TaskChange(service, id, t => service.SetBatch(t.Id, on: false)),
             ["family", var id] => service.Board.Find(id).Match(t => Said(AroundOf(service, t).GetValueOrDefault(NoFamily)), ControlReply.Fail),
             // Task links (docs/superpowers/specs/2026-11-25-task-links-design.md): both ids are looked up before anything
             // changes. `duplicate` closes under close's rules, so Claude still working refuses here too.
@@ -593,6 +599,8 @@ public sealed partial class RemoteControl
         // task's own subtasks, open and closed.
         parent = tasks?.Board.Family(task.Id).Bind(f => f.Parent).Map(p => (object?)new { id = p.Id, title = p.Title }).GetValueOrDefault(),
         subtasks = tasks?.Board.Tasks.Where(t => t.ParentId == task.Id).Select(t => t.Id).ToArray() ?? [],
+        // A batch (TaskItem.Batch, Deskbar task efab8102): its own session builds its subtasks, which have none of their own.
+        batch = task.Batch,
         // Snoozing (task 6da8d7eb): when a snoozed task comes back, or null while it is awake. `list` keeps listing a
         // snoozed task, so a session still sees the work; only the bar and the tasks panel hide it.
         snoozedUntil = task.SnoozedUntil.HasValue ? (DateTimeOffset?)task.SnoozedUntil.Value : null,

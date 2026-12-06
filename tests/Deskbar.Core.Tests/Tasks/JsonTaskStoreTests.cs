@@ -477,6 +477,22 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"handedOver\""));
     }
 
+    // Deskbar task efab8102: a batch stays a batch across a restart, so its subtasks still get no session of their own; a
+    // plain task writes no field.
+    [Fact]
+    public void A_batch_round_trips_and_others_write_nothing()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = new TaskBoard(Sample().Tasks.Select((t, i) => i == 1 ? t with { Batch = true } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.True(loaded.Tasks[1].Batch);
+        Assert.False(loaded.Tasks[0].Batch);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"batch\""));
+    }
+
     // Ruling 19: a session /clear replaced keeps the mark across a restart, so the keeper still leaves it alone after a
     // reboot. A session without it writes no field, and a file written before it existed reads as not replaced.
     [Fact]

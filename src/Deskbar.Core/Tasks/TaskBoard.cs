@@ -130,6 +130,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// then joined as any other: the session carries on with the work the user closed, instead of making a duplicate.
     /// </summary>
     public Result<TaskBoard> Join(Guid id, TaskSession session, DateTimeOffset now) =>
+        // A subtask of a batch takes no session of its own (TaskItem.Batch, Deskbar task efab8102): its batch's session builds
+        // it. TaskService.JoinOrHandOver hands such a join to that session first; this refuses what reaches the board anyway.
+        BatchOf(id) is { HasValue: true } batch ? Result.Failure<TaskBoard>(BatchSubtaskRefusal(id, batch.Value)) :
         ReopenedForItsSession(id, session.Id, now).Bind(board => board.ChangeOpen(id, t => t with
         {
             Sessions = WithSession(t.Sessions, session),
@@ -225,6 +228,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// leaves any other open task it was live on, both as Join does.
     /// </summary>
     public Result<TaskBoard> Rejoin(Guid id, TaskSession session, DateTimeOffset now) =>
+        // Nor does a resumed session come back to a subtask of a batch (Join, above).
+        BatchOf(id) is { HasValue: true } batch ? Result.Failure<TaskBoard>(BatchSubtaskRefusal(id, batch.Value)) :
         ChangeOpen(id, t => t with { Sessions = WithSession(t.Sessions, session), UpdatedAt = now })
             .Map(joined => joined.WithoutSessionElsewhere(session.Id, id, now));
 
@@ -846,7 +851,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // puts the waiting line on the task, and the last subtask to finish wakes the parent's session.
             : SubtaskWait.HoldsDone(this, id)
                 ? Result.Failure<TaskBoard>(SubtaskWait.Refusal(SubtaskWait.Unfinished(this, id)))
-                : ChangeOpen(id, t => BecameDone(t, now) with { Question = Maybe<string>.None, UpdatedAt = now, Assignee = Assignee.Me, WaitsForSubtasks = false });
+                : ChangeOpen(id, t => BecameDone(t, now) with { Question = Maybe<string>.None, UpdatedAt = now, Assignee = Assignee.Me, WaitsForSubtasks = false })
+                    // A BATCH FINISHES ITS SUBTASKS WITH IT (TaskItem.Batch, task efab8102): they were built in its session,
+                    // so they turn Done with it in the same step (SubtaskWait.HoldsDone lets a batch through for this).
+                    .Bind(board => board.WithBatchSubtasksDone(id, now));
 
     /// <summary>
     /// The task's Done was refused for an unfinished subtask (Deskbar task a23a93e4, SubtaskWait): it is marked as waiting
@@ -1558,7 +1566,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : parent.HasValue && Tasks.Any(t => t.ParentId == id)
                 ? Result.Failure<TaskBoard>($"Task {Short(id)} has subtasks of its own, so it cannot become one")
             : ParentFor(parent).Map((Maybe<TaskItem> _) => Replaced(task with { ParentId = parent, UpdatedAt = now, Adopted = false }))
-                .Bind(board => board.WithParentReopened(id, now)));
+                .Bind(board => board.WithParentReopened(id, now))
+                // Under a batch the task's sessions stand down for the batch's session (TaskItem.Batch, task efab8102).
+                .Map(board => parent.HasValue ? board.WithBatchSessionsStoodDown(parent.Value, now) : board));
 
     // THE PARENT COMES BACK WITH ITS WORK (task f47b18df, 2026-11-25, Petre: "reopen parent"). Closing a parent is
     // refused while a subtask is open (Close, task 842e1ba4), because the parent stands for the whole piece of work.
@@ -1579,6 +1589,76 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Where(up => !up.IsOpen)
             .Map(up => Change(up.Id, t => Resumed(t, Reopened(t, now), now, zone)).Map(board => board.SleepUntilNextRun(up.Id, now)))
             .GetValueOrDefault(Result.Success(this));
+
+    // --- batches (TaskItem.Batch, Deskbar task efab8102) ---------------------------------------------------------------
+    //
+    // ONE SESSION FOR A BATCH OF CHANGES. On 2026-11-28 a session gathered a set of visual changes as subtasks of one task
+    // and built them together, as Petre asked; but each subtask kept the session it already had, and Deskbar went on
+    // resuming them (one paused on a usage limit came back on its own after the reset, free to open a pull request of its
+    // own beside the batch's). Petre: "children shouldn't get their sessions", "so one session is attached to multiple
+    // changes". A batch is a parent whose own session builds every subtask, and the rules below keep its subtasks
+    // sessionless: their sessions STAND DOWN for the batch the way a newcomer stands down for a task's holder (HandOver,
+    // Deskbar task dc117467), into TaskItem.HandedOver, which no resume, restart, keep-warm or wake reads and whose idle
+    // background sessions the keeper stops (SessionKeeper.StoodDownStops), the conversation kept. Their transcripts stay
+    // on disk; only the task no longer points at them as its own. Plain subtasks (`task subtask`, the add box under a
+    // line) keep a session each, as they always have: a batch is asked for, never assumed.
+
+    /// <summary>
+    /// The batch <paramref name="id"/> is a subtask of: its parent, when that parent exists and is a batch. None for a task
+    /// that is not a subtask, or whose parent is a plain one.
+    /// </summary>
+    public Maybe<TaskItem> BatchOf(Guid id) =>
+        Tasks.TryFirst(t => t.Id == id).Bind(t => t.ParentId).Bind(parent => Tasks.TryFirst(t => t.Id == parent && t.Batch));
+
+    /// <summary>
+    /// Makes the task a batch or a plain parent again (`task batch`). Made one, its open subtasks' sessions stand down for it
+    /// at once (see the header). A subtask cannot be a batch, since a family is one level deep, and a closed task refuses;
+    /// taking the mark off a closed one is let through, so a stale mark can still come off. The same value again returns
+    /// this same board.
+    /// </summary>
+    public Result<TaskBoard> SetBatch(Guid id, bool on, DateTimeOffset now) =>
+        Lookup(id).Bind(task =>
+            task.Batch == on ? Result.Success(this)
+            : on && task.ParentId.HasValue ? Result.Failure<TaskBoard>($"Task {Short(id)} is a subtask itself, so it cannot be a batch: subtasks go one level deep")
+            : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : Result.Success(Replaced(task with { Batch = on, UpdatedAt = now }).WithBatchSessionsStoodDown(id, now)));
+
+    /// <summary>
+    /// What a start, a join or `task subtask`'s session on a subtask of a batch is refused with: which batch builds it, and
+    /// where to take the work instead.
+    /// </summary>
+    public static string BatchSubtaskRefusal(Guid id, TaskItem batch) =>
+        $"Task {Short(id)} is a subtask of batch {Short(batch.Id)} \"{batch.Title}\", whose own session builds it, so it takes no session of its own. "
+        + $"Work on it in that session, or move it out of the batch first (task parent {Short(id)} none).";
+
+    // Every open subtask of the batch `parent` with sessions hands them over (see the header): out of Sessions, into
+    // HandedOver, each ended now if it was not already, so no reader of Sessions picks one again. This same board when
+    // `parent` is not a batch or no subtask has a session.
+    TaskBoard WithBatchSessionsStoodDown(Guid parent, DateTimeOffset now) =>
+        Tasks.Any(t => t.Id == parent && t.Batch) && Tasks.Any(t => t.ParentId == parent && t.IsOpen && t.Sessions.Count > 0)
+            ? new TaskBoard(Tasks.Select(t => t.ParentId == parent && t.IsOpen && t.Sessions.Count > 0 ? StoodDownForBatch(t, now) : t).ToArray())
+            : this;
+
+    static TaskItem StoodDownForBatch(TaskItem task, DateTimeOffset now) =>
+        task with
+        {
+            HandedOver = task.HandedOver.Where(h => task.Sessions.All(s => s.Id != h.Id))
+                .Concat(task.Sessions.Select(s => s.Ended.HasValue ? s : s with { Ended = now }))
+                .ToArray(),
+            Sessions = [],
+            UpdatedAt = now,
+        };
+
+    // A batch's open subtasks that are not Done yet turn Done with it (MarkDone), as their own session's Done would make
+    // them, question and waiting mark gone. A recurring subtask is left alone: its Done ends a run, not the work.
+    Result<TaskBoard> WithBatchSubtasksDone(Guid id, DateTimeOffset now) =>
+        Tasks.Any(t => t.Id == id && t.Batch)
+            ? Tasks.Where(t => t.ParentId == id && t.IsOpen && t.Status != TaskStatus.Done && t.Repeat.HasNoValue)
+                .Select(t => t.Id)
+                .ToArray()
+                .Aggregate(Result.Success(this), (board, child) => board.Bind(b => b.ChangeOpen(child, t =>
+                    BecameDone(t, now) with { Question = Maybe<string>.None, UpdatedAt = now, Assignee = Assignee.Me, WaitsForSubtasks = false })))
+            : Result.Success(this);
 
     /// <summary>
     /// The task with its parent, siblings and subtasks (<see cref="TaskFamily"/>), or none for an unknown task and for
