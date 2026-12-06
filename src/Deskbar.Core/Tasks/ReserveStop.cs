@@ -77,6 +77,28 @@ namespace Deskbar.Core.Tasks;
 // Deskbar terminal attached to the session
 // and the usage investigator still count as "now" (ExemptWakeAt), so neither is ever stopped.
 //
+// NOTHING TO CARRY ON (Deskbar task ebe5e4c6, "Limit resume: skip sessions whose task waits on the user or has nothing
+// left, resume the rest one by one"). A carry-on wakes a session that sat idle through the reserve, so its prompt cache is
+// gone and its first call writes the whole conversation again: 100K to 500K tokens a wake. Seen in wakes.log and the
+// transcripts on 2026-12-06: between 15:51 and 15:58 the carry-ons went to five tasks waiting on Petre, two of them on his
+// redeploy, each of which only answered that the portal still ran the old build and needed him to redeploy it; a Done
+// task (9c9dcdb0) was told to carry on at 14:44. So a stopped task that waits on Petre (any question: a merge, a deploy, a choice) or is done gets no carry-on
+// (ReserveCandidate.Rests, ReserveStep.LetRest): its line is taken back and the thread says why. What it waits for wakes
+// it anyway: his answer or comment goes on the comment road, which restarts a stopped session (CommentWaker), and the merge
+// and deploy watches nudge on their own. The cost is a turn the stop cut short that waits for that wake: a session that
+// asked and went on working (a review restarted after the stop, say) picks it up only then. A task whose last word is
+// Petre's reply is carried on as before (Rests, NOT ONCE HE HAS REPLIED).
+//
+// ONLY THE RESERVE'S CARRY-ON, NOT THE KEEPER'S RESUME AFTER ANTHROPIC'S LIMIT. The note was written on 2026-11-29 about
+// that resume (21 of them in six minutes cost 40% of a window), and the same rule was built for it first, then taken out
+// in review. Since the reserve stop came in that resume has nearly stopped happening (wakes.log: 40 on 11-29, 2 on 12-01,
+// none since, against 358 carry-ons from 11-30 to 12-06). And it is the one road that reads what waited in a session's
+// inbox during the limit (CommentWaker's A5: Deskbar's messages and the manager's relay of Petre's words go there), so
+// skipping it would strand those, and a Reevaluate press, behind a question that looks unanswered. "One by one" was
+// already true: a carry-on is Deskbar's own delivery, which CommentWaker holds until the pace gives it a slot and sends
+// one after another (usage pacing step 3), and the keeper's resumes go one at a time, Spacing apart, cheapest reload
+// first (pacing step 4).
+//
 // A PURE CLASS: the pace's verdict, the window and the candidates in, the steps out. ClaudeSessions.ReserveStop.cs takes
 // the steps on the UI thread.
 
@@ -94,8 +116,13 @@ namespace Deskbar.Core.Tasks;
 /// its own turn over or not: background subagents go on spending after the turn that handed them out has ended. See WORK
 /// THAT OUTLIVES THE TURN in ReserveStop's header.
 /// </param>
+/// <param name="Rests">
+/// Whether the task waits on Petre or is done (ReserveStop.Rests), so a carry-on would only reload the session for
+/// nothing. See NOTHING TO CARRY ON in ReserveStop's header.
+/// </param>
 public sealed record ReserveCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
-    Maybe<DateTimeOffset> OwnWakeAt, bool CarryOnSent = false, bool CarryOnDelivered = false, bool SubagentsWorking = false);
+    Maybe<DateTimeOffset> OwnWakeAt, bool CarryOnSent = false, bool CarryOnDelivered = false, bool SubagentsWorking = false,
+    bool Rests = false);
 
 /// <summary>What the reserve stop does to one task this poll.</summary>
 public abstract record ReserveStep(Guid TaskId, string SessionId)
@@ -108,6 +135,12 @@ public abstract record ReserveStep(Guid TaskId, string SessionId)
 
     /// <summary>The session works again: take Line back, so the session's own status line shows.</summary>
     public sealed record ClearLine(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
+
+    /// <summary>
+    /// The reserve is over, but the task waits on Petre or is done (ReserveCandidate.Rests): take Line back and say why
+    /// the session is not told to carry on. See NOTHING TO CARRY ON in ReserveStop's header.
+    /// </summary>
+    public sealed record LetRest(Guid TaskId, string SessionId) : ReserveStep(TaskId, SessionId);
 }
 
 public static class ReserveStop
@@ -177,6 +210,19 @@ public static class ReserveStop
     /// " (since Mon 19:20)". A record in tasks.json like Line, so it must not change between releases.
     /// </summary>
     public const string LimitsHeldLine = "Held by you until the usage limits are back";
+
+    /// <summary>
+    /// Whether a task stopped for the limits has nothing to carry on: it waits on Petre (any question: a merge, a deploy, a
+    /// choice) with the last word not his, or it is done. Its carry-on would only reload a cold conversation to find
+    /// nothing to do, so it gets a LetRest instead (ReserveCandidate.Rests; NOTHING TO CARRY ON in the header).
+    /// </summary>
+    // NOT ONCE HE HAS REPLIED (review of this change): a task stays Waiting on you after his reply until its session settles
+    // the question (`task answered`, Ruling 49), so a waiting task whose last word is his own comment
+    // (RepliedTasks.LastWordIsYours, from the thread alone) is carried on as before. A session working on his reply has its
+    // question set aside and its task In progress anyway (RepliedTasks.SetAside), so this is the rarer case.
+    public static bool Rests(TaskItem task) =>
+        task.Status == TaskStatus.Done
+        || task.Status == TaskStatus.WaitingOnYou && !RepliedTasks.LastWordIsYours(task, ImmutableDictionary<string, DateTimeOffset>.Empty);
 
     /// <summary>
     /// Whether a status line says the session is stopped until the limits allow it again: stopped at the reserve (Line),
@@ -313,8 +359,10 @@ public static class ReserveStop
         if ((stopped || told || held) && c.InTurn) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
         if (told && c.CarryOnSent && c.CarryOnDelivered) return new ReserveStep.ClearLine(c.TaskId, c.SessionId);
         // Stopped and idle, and the reserve is over: told to carry on, the pace pacing the delivery. A CarryOnLine this run
-        // of Deskbar did not send (a restart in between) is sent again.
-        if ((stopped || (told && !c.CarryOnSent)) && !inReserve && mayResume) return new ReserveStep.CarryOn(c.TaskId, c.SessionId);
+        // of Deskbar did not send (a restart in between) is sent again. Unless the task waits on Petre or is done: then
+        // the line is only taken back (NOTHING TO CARRY ON in the header).
+        if ((stopped || (told && !c.CarryOnSent)) && !inReserve && mayResume)
+            return c.Rests ? new ReserveStep.LetRest(c.TaskId, c.SessionId) : new ReserveStep.CarryOn(c.TaskId, c.SessionId);
         return Maybe<ReserveStep>.None;
     }
 
