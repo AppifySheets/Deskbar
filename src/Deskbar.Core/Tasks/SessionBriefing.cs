@@ -903,7 +903,7 @@ public static class SessionBriefing
     static IEnumerable<string> Intro(string sessionId) =>
     [
         $"Deskbar keeps the user's task list, and this Claude Code session is {sessionId}.",
-        $"Run every command below from your working folder, through {Shim} (%APPDATA%\\Deskbar\\deskbar.cmd; in Git Bash \"$APPDATA/Deskbar/deskbar.cmd\").",
+        $"Run every command below in your working folder through {Shim} (%APPDATA%\\Deskbar\\deskbar.cmd; in Git Bash \"$APPDATA/Deskbar/deskbar.cmd\").",
     ];
 
     static IEnumerable<string> Choice(string sessionId, IReadOnlyList<TaskItem> offered) =>
@@ -913,7 +913,7 @@ public static class SessionBriefing
                 $"  {Shim} task new - --session {sessionId}   (the title on stdin, as below)",
               ]
             : [
-                "This session has no task yet. Once you know what it is working on, join the task it continues, or create one if none fits. Open tasks:",
+                "This session has no task yet. Once you know its work, join the task it continues, or create one if none fits. Open tasks:",
                 .. offered.Take(ListLength).Select(t => $"  {Describe(t)}"),
                 .. offered.Count > ListLength ? [$"  and {offered.Count - ListLength} more: {Shim} task list"] : Array.Empty<string>(),
                 $"Join one: {Shim} task join <id> --session {sessionId}",
@@ -957,13 +957,13 @@ public static class SessionBriefing
     // rule says to give one for the pull request, published page or anything else the user must open.
     static IEnumerable<string> Commands(string sessionId) =>
     [
-        "Free text (title, status line, question, comment) always goes on stdin: - in its place, the text as a heredoc:",
+        "Free text (title, status line, question, comment) goes on stdin: - in its place, the text as a heredoc:",
         $"  {Shim} task ask - --session {sessionId} <<'EOF'",
         "  Merge [PR 512](https://github.com/owner/repo/pull/512): CI is green",
         "  EOF",
         "Never put free text with quotes or & | < > on the command line.",
         "While you work on it:",
-        $"  {Shim} task status-line - --session {sessionId}   (keep it current, one short line)",
+        $"  {Shim} task status-line - --session {sessionId}   (keep it current)",
         // NEVER "IN THE TERMINAL" (task 28fd8550): sessions copied the dialog question's old lead into their asks ("Pick in
         // the session's terminal: ..."), sending Petre to a terminal for a question the task's page answers. The ask line says
         // where the answer goes, so the session has no reason to name a place.
@@ -986,7 +986,7 @@ public static class SessionBriefing
         // back, short; AnswerOptions.Lettered makes buttons of lettered choices for a session that still forgets. The room
         // came from the same line, whose `task answered` follow-up is now the short form (the full command is listed
         // below), and from the `task later` line's wording.
-        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, never in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4). Then end your turn: build nothing it decides. Once they have done it, run task answered)",
+        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, not in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4). Then end your turn: build nothing it decides. Once they have done it, run task answered)",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
@@ -1069,14 +1069,14 @@ public static class SessionBriefing
         // only when GitHub cannot": it conflicts, or it is BEHIND where the repository requires it up to date (a repository
         // without that rule reports CLEAN however far behind, measured). "If the base moves again while CI runs" went with
         // it, and the state is checked right before the rebase and the push, since the user may merge in between.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. A quick build may precede the push, a test run never: CI tests what you pushed; test locally only if CI fails. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
-        $"  {Shim} task answered --session {sessionId}   (when the user's reply or you settle your question; run it straight away; it also settles, that is folds away, your comments written since you asked)",
+        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. A quick build may come first, a test run never: CI tests what you pushed; test locally only if CI fails. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
+        $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
-        "A message from the user never resolves your question by itself: you do, with task answered. Never leave a question open once it is resolved.",
+        "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
-        $"  {Shim} task later - --session {sessionId}   (a follow-up for Claude on your workspace, its title on stdin, linked as related)",
+        $"  {Shim} task later - --session {sessionId}   (a follow-up for Claude on your workspace, title on stdin, linked as related)",
         // SESSIONS REPORT DESKBAR'S OWN BUGS (Deskbar task 97354d8c, Petre: "whenever a bug or inconsistency in deskbar is
         // identified by a task, file a bug report in deskbar. tell sessions to look for inconsistencies and file bugs
         // automatically, without user's involvement, let them know if they want to know"). Every task session drives
@@ -1091,12 +1091,12 @@ public static class SessionBriefing
         $"  {Shim} report - --session {sessionId}   (a Deskbar bug or inconsistency: report it unasked, once)",
         // Task 5016d533: the link for a pull request or issue, for a session that joined after its start briefing.
         // Task ba216ac9: and never in what shows in the task's own chat (LinkLine's comment).
-        $"  {Shim} task link <id>   (your task's link as markdown, for the top of each pull request, issue, mockup or document; never in the task's own chat)",
+        $"  {Shim} task link <id>   (your task's link as markdown, atop each pull request, issue, mockup or document; never in the task's own chat)",
         // Subtasks spec: a session splitting its work makes a subtask, which the next session picks up with this one's
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
         // Task fa056b2f: the subtask starts its own Claude session at once, so the briefing says so and names the opt-out.
-        $"  {Shim} task subtask - --session {sessionId}   (split off a piece of your work; a session starts on it at once, unless --no-start)",
+        $"  {Shim} task subtask - --session {sessionId}   (split off part of your work; a session starts on it at once unless --no-start)",
         // Task e52e33cb (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md). A week of Petre's
         // transcripts, measured: the usage is in the long sessions, and about two thirds of it is the conversation
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
@@ -1104,11 +1104,28 @@ public static class SessionBriefing
         // model is named, because which ones a person has depends on their plan.
         // Task 97354d8c: "and take back only the outcome. Keep the design, decisions and the code that needs judgement for
         // yourself" became the shorter form below, for the `report` line's room.
-        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, taking back only the outcome; keep design, decisions and code needing judgement yourself.",
+        // A BIG SUBAGENT HANDS LONG BUILDS OVER (Deskbar task 5b027a58, from the measurement in task f11d8c0e). Claude
+        // Code writes a subagent's prompt cache for 5 minutes and the main conversation's for an hour. Four days of
+        // transcripts (25 to 29 November, 16,788 subagent calls) had 44 rewrites after a 5 to 60 minute gap, 4.8% of
+        // all subagent cache writes, and every one was a subagent with a long conversation sitting through a build or
+        // test run of over 5 minutes, then paying to write its whole context again. Giving subagents the 1-hour cache
+        // would have cost about ten times what it saved (1-hour writes weigh ~1.6x on the meter), so the cure is this
+        // sentence instead: such a wait belongs to the main session, whose cache outlives it, or to a fresh small
+        // subagent, whose rewrite is cheap. The briefing reaches only the main session (subagents get no SessionStart
+        // hook), so it is told to say so in the subagent's prompt; "reads a lot" is the size a subagent can be judged
+        // by before it starts. Four minutes leaves a minute of margin for the turn around the wait.
+        // Paid for, at 9,999 of the 10,000 characters in the worst case, by tightening other lines with every rule
+        // kept: "always", "its", "one short line" on the status-line command (the lean line's "one phrase, under about 60
+        // characters" says it), "the work needed" on the review line, and shorter words on the intro, answered, link,
+        // subtask, later, relate, duplicate-of, "Before you start", pull request, ask, lean and "Never close" lines and
+        // the no-task "Open tasks" line. "By itself" stays on the resolves line: without it, that line contradicts the
+        // answered line's "when the user replies or you settle your question" (review). The 4 keeps its "minutes", or it
+        // reads as a count of builds.
+        "Keep your conversation short: give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours, taking back only the outcome; keep design, decisions and code needing judgement yourself. Subagent caches last 5 minutes: have one that reads a lot leave builds and tests over 4 minutes to you or a fresh small one.",
         // Petre: "can we also add a review step at the end by a smarter model?". A review reads the diff, not the
         // session, so it costs a fraction of the work it checks. It finds faults in the change; it does not rescue
         // a wrong approach, which is why a plan gets the same look before the code is written.
-        "Before you open a pull request, have a subagent on the strongest model you can use review the diff for bugs, and fix what it confirms. Have it read any plan the work needed before you write the code.",
+        "Before you open a pull request, have a subagent on the strongest model you can use review the diff for bugs; fix what it confirms. Have it read any plan before you write the code.",
         // TASK LINKS (docs/superpowers/specs/2026-11-25-task-links-design.md; Petre: "when working on a task, claude should
         // examine what's related to it"). Task 64cb52ab asked for a button that a merged PR had shipped that morning; the
         // session only found out because Petre said "see if something like this has already been done". So every session
@@ -1120,11 +1137,11 @@ public static class SessionBriefing
         // it (TaskService.TellTheBuilder). The rule for judging the fit is long, so it lives in the skill's related-tasks
         // section (ClaudeSkill), which has no cap; this line only had room for the words it gained.
         // Task 97354d8c: the second "deskbar.cmd" went, for the `report` line's room.
-        $"Before you start, look through {Shim} task list and task list --closed for the same or related work, and read what their sessions did. Link it:",
-        $"  {Shim} task relate <id> --session {sessionId}   (sessions on both tasks see it; task unrelate <id> removes it)",
-        $"  {Shim} task duplicate-of <id> --session {sessionId}   (the same work as <id>, or a small change to what <id> still builds: your task closes as its duplicate, <id>'s session is told)",
-        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
-        "Never close or delete a task, and leave the user's own notes alone unless they ask.",
+        $"Before you start, check {Shim} task list and task list --closed for the same or related work and read what their sessions did. Link it:",
+        $"  {Shim} task relate <id> --session {sessionId}   (both tasks' sessions see it; task unrelate <id> undoes it)",
+        $"  {Shim} task duplicate-of <id> --session {sessionId}   (the same work as <id>, or a small change to what <id> still builds: yours closes as its duplicate, <id>'s session is told)",
+        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know; no progress logs, measurements, spike notes or findings dumps.",
+        "Never close or delete a task; leave the user's own notes alone unless they ask.",
     ];
 
     // A task as one line: id prefix, title, status, and the status line or question when there is one. `expand` is given

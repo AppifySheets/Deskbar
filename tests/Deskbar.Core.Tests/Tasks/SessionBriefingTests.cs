@@ -250,6 +250,16 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("sonnet", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Task 5b027a58: a subagent's cache lasts 5 minutes, so one with a long conversation that sits through a long build
+    // writes its whole context again; the session is told to have such a subagent leave the wait to it or a small one.
+    [Fact]
+    public void A_big_subagent_leaves_long_builds_to_the_session_or_a_small_subagent()
+    {
+        var text = SessionBriefing.Start(Start(), Task("Tasks board"), []);
+
+        Assert.Contains("Subagent caches last 5 minutes: have one that reads a lot leave builds and tests over 4 minutes to you or a fresh small one.", text);
+    }
+
     // Deskbar task 97354d8c (Petre: "whenever a bug or inconsistency in deskbar is identified by a task, file a bug
     // report in deskbar ... without user's involvement"): every session, with a task or still choosing one, is told to
     // report Deskbar's own bugs through `report --session` with its own id, unasked.
