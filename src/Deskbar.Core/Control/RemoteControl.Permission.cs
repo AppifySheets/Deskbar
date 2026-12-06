@@ -116,13 +116,14 @@ public sealed partial class RemoteControl
     // undecided question again, so with a day's hold the old card would stay with buttons that reach nothing. Its hook
     // script can outlive the process and keep beating, so Quiet does not cover it. Only "resume": a "compact" can come
     // while a background subagent's dialog still waits (the main thread compacts on its own), and "startup", "clear" and
-    // "fork" start a session id that has no questions yet.
+    // "fork" start a session id that has no questions yet. Not a headless one: a `claude -p --resume <id>` can run beside
+    // a live process of the same id whose dialog still waits (the rule OrphanedWaiterRetired keeps for the same reason).
     void QuestionsSettledBy(ClaudeHookEvent hook)
     {
         var wentOn = hook.Event switch
         {
             "Stop" or "SessionEnd" => true,
-            "SessionStart" => hook.Source.Map(source => source == "resume").GetValueOrDefault(false),
+            "SessionStart" => !hook.Headless && hook.Source.Map(source => source == "resume").GetValueOrDefault(false),
             "UserPromptSubmit" => TheUserTyped(hook),
             _ => false,
         };
