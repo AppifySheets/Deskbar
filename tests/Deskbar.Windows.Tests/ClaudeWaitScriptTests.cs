@@ -44,8 +44,16 @@ public sealed class ClaudeWaitScriptTests : IDisposable
             CreateNoWindow = true,
         };
         var process = Process.Start(start)!;
-        process.StandardInput.Write("""{"session_id":"s1","hook_event_name":"Stop"}""");
-        process.StandardInput.Close();
+        // The stub shim never reads stdin, and a waiter with nothing to wait for (a forgotten session, no answer) ends in a
+        // few milliseconds, sometimes before this write: its stdin is then closed and the write throws "The pipe is being
+        // closed" (CI run 45999893496, A_forgotten_session_ends_its_waiter). Claude Code does not mind a hook that leaves
+        // its input unread, and what the tests check is what the script did, so a closed stdin is not a failure. As in
+        // ClaudePermissionScriptTests and ClaudeMailScriptTests: the bytes go to the base stream, so the writer holds
+        // nothing for Close to flush, and Close gets its own guard all the same.
+        try { process.StandardInput.BaseStream.Write(Encoding.UTF8.GetBytes("""{"session_id":"s1","hook_event_name":"Stop"}""")); }
+        catch (IOException) { }
+        try { process.StandardInput.Close(); }
+        catch (IOException) { }
         return process;
     }
 

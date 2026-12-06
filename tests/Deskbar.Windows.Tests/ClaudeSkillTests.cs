@@ -142,8 +142,13 @@ public sealed class ClaudeSkillTests : IDisposable
         using var hook = System.Diagnostics.Process.Start(start)!;
         var stdout = hook.StandardOutput.ReadToEndAsync();
         var stderr = hook.StandardError.ReadToEndAsync();
-        hook.StandardInput.Write(stdin);
-        hook.StandardInput.Close();
+        // A hook that has nothing to do can end before it reads its input, and the write then throws "The pipe is being
+        // closed" (seen in ClaudeWaitScriptTests, CI run 45999893496). Claude Code does not mind that, and the tests check
+        // what the hook did, so a closed stdin is not a failure: the bytes go to the base stream and both steps are guarded.
+        try { hook.StandardInput.BaseStream.Write(System.Text.Encoding.UTF8.GetBytes(stdin)); }
+        catch (IOException) { }
+        try { hook.StandardInput.Close(); }
+        catch (IOException) { }
         if (!hook.WaitForExit(30_000))
         {
             hook.Kill(entireProcessTree: true);
