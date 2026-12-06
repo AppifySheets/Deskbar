@@ -11,7 +11,8 @@ namespace Deskbar.Core.Tasks;
 //
 //   * Start (SessionStart) is the long one, and it is bounded: a title is cut at 80 characters and the offered list at
 //     20 tasks, with a pointer at `task list` for the rest, which keeps it far under Claude Code's 10,000 characters
-//     for a hook's context (the test builds fifty tasks with 300-character titles).
+//     for a hook's context (the test builds fifty tasks with 300-character titles). A session on a task reads its family
+//     and linked tasks instead, cut together to what is left under StartLength (task 8985ca7e, see Start).
 //   * Prompt (UserPromptSubmit, on every prompt) is ONE line.
 //
 // Ids are shown by their first 8 characters, which `task join` and every other form accept as a prefix (TaskBoard.Find
@@ -28,9 +29,15 @@ public static class SessionBriefing
 
     // The family block's bounds (subtasks spec, "What a session reads"): at most this many siblings or subtasks, this
     // many sessions per task and this many of the parent's comments, and the whole block cut at FamilyLength with a
-    // pointer at `task family`. Twenty subtasks of five sessions each with 300-character titles stay under it (test), so
-    // a SessionStart briefing that carries it stays far under Claude Code's 10,000 characters for a hook's context.
+    // pointer at `task family`. Twenty subtasks of five sessions each with 300-character titles stay under it (test).
+    // That alone did NOT keep the SessionStart briefing under Claude Code's 10,000 characters for a hook's context: it
+    // carries the family and the linked tasks, both up to this length, beside the own task and the commands (task
+    // 8985ca7e). So Start also cuts the two blocks together to what is left of StartLength.
     const int FamilyLength = 4000;
+    // The whole SessionStart briefing of a session on a task, at most (Start). Claude Code takes 10,000 characters of a
+    // hook's context; the 200 below it are headroom, so a sentence added to the commands later does not tip a briefing
+    // that sits at the bound over the real limit before the test (The_start_briefing_of_a_task_in_a_large_family...) runs.
+    const int StartLength = 9_800;
     const int FamilyList = 10;
     const int SessionsShown = 3;
     const int CommentsShown = 3;
@@ -645,15 +652,31 @@ public static class SessionBriefing
     /// the limit-resume fix): it is told it continues that session's work and must not create a task (Continued).
     /// </remarks>
     public static string Start(ClaudeHookEvent e, Maybe<TaskItem> own, IReadOnlyList<TaskItem> offered, Func<string, string>? expand = null,
-        string family = "", bool reopened = false, bool continued = false) =>
-        string.Join("\n", Intro(e.SessionId)
+        string family = "", bool reopened = false, bool continued = false)
+    {
+        var head = Intro(e.SessionId)
             .Concat(own.HasValue
                 ? [$"{(reopened ? "The user had closed your task; resuming this session reopened it. " : "")}Your task is {Describe(own.Value, expand ?? Same)}. Keep working on it.",
                    LinkLine(own.Value)]
                 : continued ? Continued(e.SessionId, offered) : Choice(e.SessionId, offered))
-            .Concat(family.Length > 0 ? [family] : Array.Empty<string>())
-            .Append("")
-            .Concat(Commands(e.SessionId))) + "\n";
+            .ToArray();
+        string[] tail = ["", .. Commands(e.SessionId)];
+        // THE WHOLE BRIEFING IS BOUNDED, not only its blocks (task 8985ca7e). The family and the linked tasks are each cut
+        // at FamilyLength, but the briefing carries both (RemoteControl.AroundOf) after the own task and before the
+        // commands, so a subtask in a large family with many related tasks came to well over Claude Code's 10,000
+        // characters for a hook's context (the family alone at its cap gave about 10,600). What is left of StartLength once
+        // the rest is written is the around block's budget: whole lines up to it, then the pointer at `task family`,
+        // which prints both blocks whole. The rest is never cut: the own task and the commands are what the session must
+        // have, and the around block is the one part that already has a command to read it in full.
+        var room = StartLength - Joined([.. head, .. tail]).Length - 1;
+        var around = own.HasValue && family.Length > room
+            ? Bounded(family.Split('\n'), $"{Shim} task family {own.Value.Id.ToString()[..8]}", room)
+            : family;
+        return Joined([.. head, .. around.Length > 0 ? [around] : Array.Empty<string>(), .. tail]);
+    }
+
+    // The briefing's lines as Claude Code reads them: one per line, ending with a newline.
+    static string Joined(IEnumerable<string> lines) => string.Join("\n", lines) + "\n";
 
     /// <summary>
     /// What Deskbar's manager session reads when it starts: two short lines. Its real briefing is the system prompt
@@ -774,6 +797,8 @@ public static class SessionBriefing
     // briefing of a session on a task is the larger worst case: with its family block at FamilyLength it was already
     // over the limit before this sentence (measured 2026-11-30, about 10,440 characters), so every character here moves
     // the point where it overflows. The first wording was a line of its own, 288 characters; this one is about 140.
+    // Since task 8985ca7e, Start cuts the family and linked-tasks blocks to what is left under StartLength, so a longer
+    // line here no longer overflows the briefing, but it still shortens the family a session reads.
     const string SayOnce =
         "Say each thing once there: run task commands before your closing reply, and do not repeat in it what you already wrote, asked or commented.";
 
@@ -878,15 +903,18 @@ public static class SessionBriefing
     static bool AnyLive(TaskFamily family) =>
         family.Parent.ToList().Concat(family.Siblings).Concat(family.Subtasks).Any(t => t.HasLiveSession);
 
-    // Whole lines up to FamilyLength, then the pointer at `task family` for the rest.
-    static string Bounded(IReadOnlyList<string> lines, string more)
+    // Whole lines up to the limit (FamilyLength for one block, what the start briefing has left for both, see Start), then
+    // the pointer at `task family` for the rest. A pointer already among the lines (a block cut on its own, the family
+    // before the links) is dropped, so the text names the command once, at its end.
+    static string Bounded(IReadOnlyList<string> lines, string more, int limit = FamilyLength)
     {
         var text = string.Join("\n", lines);
-        if (text.Length <= FamilyLength) return text;
+        if (text.Length <= limit) return text;
         var tail = $"The rest: {more}";
-        var kept = lines
-            .Select((line, i) => (Line: line, End: lines.Take(i + 1).Sum(l => l.Length + 1)))
-            .TakeWhile(x => x.End + tail.Length <= FamilyLength)
+        var rest = lines.Where(line => line != tail).ToArray();
+        var kept = rest
+            .Select((line, i) => (Line: line, End: rest.Take(i + 1).Sum(l => l.Length + 1)))
+            .TakeWhile(x => x.End + tail.Length <= limit)
             .Select(x => x.Line);
         return string.Join("\n", kept.Append(tail));
     }
