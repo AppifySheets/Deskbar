@@ -18,7 +18,7 @@ public class ManagerKeeperTests
 
     static ManagerKeepStep Plan(IReadOnlyCollection<ClaudeAgent> listed, DateOnly? day = null, bool transcript = true,
         Maybe<DateTimeOffset> lastTried = default, Maybe<double> memory = default) =>
-        ManagerKeeper.Plan(new ManagerRecord(Id, day ?? today), listed, _ => transcript, InFolder, now, lastTried, memory);
+        ManagerKeeper.Plan(new ManagerRecord(Id, day ?? today), today, listed, _ => transcript, InFolder, now, lastTried, memory);
 
     [Fact]
     public void Plan_leaves_a_running_manager_alone()
@@ -35,6 +35,11 @@ public class ManagerKeeperTests
     [Fact]
     public void Plan_resumes_yesterdays_manager_rather_than_starting_one() =>
         Assert.Equal(new ManagerKeepStep.Resume(Id), Plan([], day: today.AddDays(-1)));
+
+    // Kept past yesterday it would grow uncompacted (ManagerCompaction covers today's only): the next click starts one.
+    [Fact]
+    public void Plan_leaves_a_manager_older_than_yesterdays_alone() =>
+        Assert.IsType<ManagerKeepStep.Nothing>(Plan([], day: today.AddDays(-2)));
 
     // Claude Code lists an ended background session with no process (task 7e59e27c): that runs nothing, so it is resumed.
     [Fact]

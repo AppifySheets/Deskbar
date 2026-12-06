@@ -446,6 +446,20 @@ public class ManagerActionsTests
         Assert.Empty(rig.Cli.Acts);
     }
 
+    // A click's start Claude Code had not listed in time runs on, unrecorded, in the manager folder; the poll did not show
+    // it yet, a fresh read does. Resuming the stored manager beside it would leave two managers, so nothing is resumed.
+    [Fact]
+    public void The_keeper_resumes_nothing_beside_an_unrecorded_manager_a_fresh_list_shows()
+    {
+        using var rig = KeeperRig(Today);
+        rig.Cli.Listed.Add(new Row(rig.Cli.NextId, rig.Folder, Busy: false));
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        Assert.Empty(rig.Cli.Acts);
+    }
+
     // A click during the keeper's resume waits for it (two resumes fork a copy), then finds the manager listed and attaches.
     [Fact]
     public void A_click_during_the_keepers_resume_runs_after_it()
