@@ -207,4 +207,52 @@ public class BatchSubtasksTests
         Assert.Equal("s2", Assert.Single(Titled("Card colour").Sessions).Id);
         Assert.Equal(Maybe<TaskItem>.None, tasks.Board.BatchOf(Titled("Card colour").Id));
     }
+
+    // Review of the branch, finding 1: the batch's own session running `task join` on one of its subtasks must not hand
+    // itself over and leave the batch with no session.
+    [Fact]
+    public void The_batchs_own_session_joining_a_subtask_is_refused_and_stays_on_the_batch()
+    {
+        var manager = TwoTasks();
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "batch").ExitCode);
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "parent", Titled("Card colour").Id.ToString(), Titled("Visual batch").Id.ToString()).ExitCode);
+
+        var reply = Said(manager, "s1", "join", Titled("Card colour").Id.ToString());
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("Visual batch", tasks.Board.TaskOf("s1").Value.Title);
+        Assert.True(Assert.Single(Titled("Visual batch").Sessions).IsLive);
+        Assert.DoesNotContain(Titled("Card colour").HandedOver, s => s.Id == "s1");
+    }
+
+    // Review of the branch, finding 2: a closed subtask's sessions stand down too, so a reopen does not bring them back.
+    [Fact]
+    public void A_closed_subtask_hands_its_sessions_over_too_and_a_reopen_brings_none_back()
+    {
+        var manager = TwoTasks();
+        var child = Titled("Card colour").Id;
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "parent", child.ToString(), Titled("Visual batch").Id.ToString()).ExitCode);
+        Assert.True(tasks.Close(child, stoppingClaude: true, anyway: true).IsSuccess);
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "batch").ExitCode);
+
+        Assert.True(tasks.Reopen(child).IsSuccess);
+
+        Assert.Empty(Titled("Card colour").Sessions);
+        Assert.Equal("s2", Assert.Single(Titled("Card colour").HandedOver).Id);
+    }
+
+    [Fact]
+    public void A_batch_cannot_become_a_subtask_and_the_users_done_finishes_its_subtasks()
+    {
+        var manager = TwoTasks();
+        Assert.Equal(ControlReply.Ok, Said(manager, "s2", "batch").ExitCode);
+        Assert.NotEqual(ControlReply.Ok, Ran(manager, "task", "parent", Titled("Card colour").Id.ToString(), Titled("Visual batch").Id.ToString()).ExitCode);
+        Assert.Equal(Maybe<Guid>.None, Titled("Card colour").ParentId);
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "batch").ExitCode);
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "subtask", "Spacing", "--no-start").ExitCode);
+        Assert.True(tasks.SetStatus(Titled("Visual batch").Id, TaskStatus.Done).IsSuccess);
+
+        Assert.Equal(TaskStatus.Done, Titled("Spacing").Status);
+    }
 }

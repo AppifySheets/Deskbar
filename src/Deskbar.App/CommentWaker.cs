@@ -647,6 +647,10 @@ sealed class CommentWaker : IDisposable
         finally { Delivered(delivery); }
     }
 
+    // The thread line for a comment on a subtask of a batch that has no session yet (DeliverOnce, task efab8102).
+    internal const string BatchHasNoSessionLine =
+        "This subtask belongs to a batch, whose own session builds it, and the batch has no session yet, so nothing read your comment. Start Claude on the batch, or move this task out of it.";
+
     async Task<System.Reactive.Unit> DeliverOnce(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
     {
         var taskId = delivery.TaskId;
@@ -660,6 +664,14 @@ sealed class CommentWaker : IDisposable
         if (delivery.CommentId.HasValue && tasks.Board.BatchOf(taskId) is { HasValue: true } batch
             && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } subtask)
         {
+            // A batch with no session yet has nobody to take it (review of the branch, finding 4): said on the subtask, not
+            // lost in silence, since the subtask cannot get a session of its own either.
+            if (batch.Value.Sessions.Count == 0 && !batch.Value.IsBetweenRuns)
+            {
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, its batch {batch.Value.Id} has no session");
+                if (!delivery.Quiet) tasks.Note(taskId, BatchHasNoSessionLine);
+                return System.Reactive.Unit.Default;
+            }
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} goes to its batch {batch.Value.Id}");
             var composeForSubtask = delivery.Compose;
             return await DeliverOnce(delivery with

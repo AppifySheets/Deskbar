@@ -1051,7 +1051,7 @@ public sealed partial class RemoteControl
             // A BATCH (TaskItem.Batch, Deskbar task efab8102): the session makes its own task one, so the subtasks it gathers
             // under it (`task parent <id> <its task>`) or adds (`task subtask`) hand their sessions over to it and get none
             // of their own; --off makes it a plain parent again. Own task only, as `repeat`; `task batch <id>` is the by-id twin.
-            ["batch"] => Changed(Own().Bind(t => service.SetBatch(t.Id, on: true).Map(() => t))),
+            ["batch"] => Changed(Own().Bind(t => BatchOn(service, t).Map(() => t))),
             ["batch", "--off"] => Changed(Own().Bind(t => service.SetBatch(t.Id, on: false).Map(() => t))),
             // A session makes its own task recurring (recurring tasks spec, task 0b78269e): `task repeat <schedule>|off
             // [--model <m>] [--folder <p>]`. Own task only, there is no id to point at another. The folder defaults to the

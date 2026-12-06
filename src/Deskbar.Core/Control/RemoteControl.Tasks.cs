@@ -275,7 +275,7 @@ public sealed partial class RemoteControl
             // A batch (TaskItem.Batch, Deskbar task efab8102): the task's own session builds its subtasks, which hand their
             // sessions over to it and get none of their own. --off makes it a plain parent again; the session form is
             // `task batch [--off] --session <id>`, for its own task.
-            ["batch", var id] => TaskChange(service, id, t => service.SetBatch(t.Id, on: true)),
+            ["batch", var id] => TaskChange(service, id, t => BatchOn(service, t)),
             ["batch", var id, "--off"] => TaskChange(service, id, t => service.SetBatch(t.Id, on: false)),
             ["family", var id] => service.Board.Find(id).Match(t => Said(AroundOf(service, t).GetValueOrDefault(NoFamily)), ControlReply.Fail),
             // Task links (docs/superpowers/specs/2026-11-25-task-links-design.md): both ids are looked up before anything
@@ -709,7 +709,33 @@ public sealed partial class RemoteControl
         (parent.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)
             ? Result.Success(Maybe<Guid>.None)
             : service.Board.Find(parent).Map(p => Maybe.From(p.Id)))
-        .Match(p => TaskChange(service, id, t => service.SetParent(t.Id, p)), ControlReply.Fail);
+        .Match(p => TaskChange(service, id, t =>
+        {
+            // Under a batch the task's sessions stand down (TaskItem.Batch, task efab8102); one in a turn is stopped first.
+            if (p.HasValue && service.Board.Tasks.Any(b => b.Id == p.Value && b.Batch)) StopTurnsForBatch(service, [t.Id]);
+            return service.SetParent(t.Id, p);
+        }), ControlReply.Fail);
+
+    // A SUBTASK'S SESSION BUSY IN A TURN WHEN IT JOINS A BATCH (TaskItem.Batch, Deskbar task efab8102; review of the branch,
+    // finding 3). Standing down takes the session off the task, but a turn already running goes on to its end, free to
+    // open a pull request of its own beside the batch's, which is what went wrong on 2026-11-28; the keeper only stops it
+    // once idle (SessionKeeper.StoodDownStops). So each such background session's turn is stopped first, as the Stop
+    // button does (Esc: the conversation stays, the session goes idle), and the keeper then stops the idle session. Called
+    // before the stand-down, while the board still names the sessions. A task with nothing working, or with a session in
+    // a terminal or VS Code window, which Deskbar cannot stop, is left as it is (the refusal is the Stop button's).
+    void StopTurnsForBatch(TaskService service, IEnumerable<Guid> subtasks) =>
+        subtasks.Select(id => service.Board.Tasks.FirstOrDefault(t => t.Id == id))
+            .OfType<TaskItem>()
+            .Where(t => t.IsOpen && t.Sessions.Any(s => s.IsLive))
+            .ToList()
+            .ForEach(t => _ = taskSessions?.StopTurn(t));
+
+    // `task batch` on: its subtasks' running turns are stopped (StopTurnsForBatch), then their sessions stand down.
+    internal Result BatchOn(TaskService service, TaskItem task)
+    {
+        if (!task.Batch) StopTurnsForBatch(service, service.Board.Tasks.Where(t => t.ParentId == task.Id).Select(t => t.Id));
+        return service.SetBatch(task.Id, on: true);
+    }
 
     string? WorkspaceNameOf(Maybe<Guid> id) =>
         id.Bind(w => manager.State.Workspaces.TryFirst(x => x.Id == w)).Map(w => w.Name).GetValueOrDefault();

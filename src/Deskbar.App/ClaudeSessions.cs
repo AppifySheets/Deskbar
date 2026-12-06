@@ -3658,6 +3658,13 @@ public sealed partial class ClaudeSessions : IDisposable
             trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: it stood down for the task's holder");
             return agent.SessionId;
         }
+        // The task went under a batch while its start was on the way (TaskItem.Batch, task efab8102; review of the branch,
+        // finding 5): the board refuses the join, and a session no task knows would be adopted as a task of its own. It
+        // stands down for the batch's session instead, as a join onto the subtask would (TaskService.JoinOrHandOver).
+        if (tasks.Board.BatchOf(claim.TaskId).HasValue)
+            return tasks.JoinOrHandOver(claim.TaskId, session)
+                .Map((Maybe<TaskService.HandedOver> _) => agent.SessionId)
+                .TapError(e => trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: {e}"));
         return (claim.Copy ? tasks.Rejoin(claim.TaskId, session) : tasks.Join(claim.TaskId, session))
             .Map(() => agent.SessionId)
             .TapError(e => trace?.Invoke($"claude sessions: started session {agent.SessionId} not joined: {e}"));

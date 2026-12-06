@@ -133,10 +133,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A SUBTASK OF A BATCH (TaskItem.Batch, Deskbar task efab8102) is held by its batch's session, whichever session that
     // is and whether or not it runs now: a session joining one stands down for it the same way, and the user's words it
     // was given go into the subtask's thread, which CommentWaker hands to the batch's session. A batch with no session yet
-    // has no holder, and the board then refuses the join (TaskBoard.Join, BatchSubtaskRefusal).
+    // has no holder, and the board then refuses the join (TaskBoard.Join, BatchSubtaskRefusal). Nor has a join by the
+    // batch's OWN session (review of the branch, finding 1): handed over, it would leave the batch (WithoutSessionElsewhere)
+    // and the batch would lose the very session that builds it; refused, it stays where it is. The holder is a live
+    // session of the batch's when it has one, else its newest.
     public Result<Maybe<HandedOver>> JoinOrHandOver(Guid id, TaskSession session, Func<TaskSession, bool>? runs = null) =>
         (Board.BatchOf(id) is { HasValue: true } batch
-            ? batch.Value.Sessions.Where(s => !s.Replaced && s.Id != session.Id).OrderBy(s => s.Joined).TryLast()
+            ? batch.Value.Sessions.Any(s => s.Id == session.Id)
+                ? Maybe<TaskSession>.None
+                : batch.Value.Sessions.Where(s => !s.Replaced).OrderBy(s => s.IsLive).ThenBy(s => s.Joined).TryLast()
             : Board.Holder(id, session.Id, runs ?? (_ => true))).Match(
             holder => HandOver(id, session, holder).Map(carried => Maybe.From(new HandedOver(holder, carried))),
             () => Join(id, session).Map(() => Maybe<HandedOver>.None));
