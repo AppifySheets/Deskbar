@@ -95,6 +95,21 @@ public sealed class RepoWatchParseTests
         Assert.Equal(new RunFacts("Deploy", "https://x/2", false, ""), runs[1]);
     }
 
+    // The start time and event a cancelled run's successor is found by (Deskbar task 08bafb3c), in gh's own shape.
+    [Fact]
+    public void ParsesRunsStartTimeAndEvent()
+    {
+        const string json = """
+            [{"conclusion":"cancelled","createdAt":"2026-11-29T11:21:13Z","event":"push","name":"Release","status":"completed","url":"https://x/1"}]
+            """;
+
+        var run = Assert.Single(RepoWatch.ParseRuns(json).Value);
+
+        Assert.Equal(new DateTimeOffset(2026, 11, 29, 11, 21, 13, TimeSpan.Zero), run.CreatedAt);
+        Assert.Equal("push", run.Event);
+        Assert.Equal("cancelled", run.Conclusion);
+    }
+
     // Captured from the real gh on 2026-11-27 (Deskbar pull request 646 open, 665 merged; the merge commit's runs), the
     // shapes the rules were written against: an open one has mergeCommit null, a merged one mergeable UNKNOWN.
     [Fact]

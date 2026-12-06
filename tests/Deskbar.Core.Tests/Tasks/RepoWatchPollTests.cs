@@ -30,6 +30,9 @@ public sealed class RepoWatchPollTests
         public List<string> Runs { get; } = [];
         public Func<IReadOnlyList<PullRequestLink>, Result<IReadOnlyList<PullFacts>>> Answer { get; set; } = _ => Result.Failure<IReadOnlyList<PullFacts>>("gh is signed out");
         public Result<IReadOnlyList<RunFacts>> RunAnswer { get; set; } = Result.Failure<IReadOnlyList<RunFacts>>("gh is signed out");
+        // The later runs of a cancelled run's workflow (task 08bafb3c), and what was asked for: "link@base:workflow/event".
+        public Result<IReadOnlyList<RunFacts>> LaterAnswer { get; set; } = Result.Success<IReadOnlyList<RunFacts>>([]);
+        public List<string> Later { get; } = [];
         public List<WatchNudge> Nudges { get; } = [];
         public TaskService Tasks { get; }
         public RepoWatchPoll Watcher { get; }
@@ -64,7 +67,12 @@ public sealed class RepoWatchPollTests
                     Runs.Add($"{link.Key}@{sha}");
                     return System.Threading.Tasks.Task.FromResult(RunAnswer);
                 },
-                Clock, Scheduler.Immediate);
+                Clock, Scheduler.Immediate,
+                lookLater: (link, baseBranch, run) =>
+                {
+                    Later.Add($"{link.Key}@{baseBranch}:{run.Name}/{run.Event}");
+                    return System.Threading.Tasks.Task.FromResult(LaterAnswer);
+                });
         }
 
         public void Dispose() => Watcher.Dispose();
@@ -230,5 +238,61 @@ public sealed class RepoWatchPollTests
         Assert.Contains("merged", poll.Nudges[0].Text);
         Assert.Contains("finished", poll.Nudges[1].Text);
         Assert.Empty(poll.Tasks.Watch.Following);
+        // Nothing was cancelled, so no second look (task 08bafb3c).
+        Assert.Empty(poll.Later);
+    }
+
+    // Deskbar task 08bafb3c: a merge whose Release a newer merge cancelled is followed until the run that took over
+    // finishes. The poll asks for the workflow's later runs on the pull request's base branch, by the cancelled run's event.
+    [Fact]
+    public void ACancelledRunIsFollowedToTheRunThatTookOver()
+    {
+        var merged = false;
+        var pushed = Made.AddSeconds(-30);
+        using var poll = new Poll
+        {
+            Answer = links => merged
+                ? Result.Success<IReadOnlyList<PullFacts>>([new PullFacts(Pr1, PullRequestState.Merged, Mergeable.Unknown, "main", "h2", Maybe.From("merge1"))])
+                : Open(links, "h1"),
+            RunAnswer = Result.Success<IReadOnlyList<RunFacts>>(
+                [new RunFacts("Release", "https://x/1", true, "cancelled") { CreatedAt = pushed, Event = "push" }]),
+        };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        merged = true;
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+
+        // The newer run has not finished yet: no nudge but the merge's, and the follow goes on.
+        Assert.Equal([$"{Pr1.Key}@main:Release/push"], poll.Later);
+        Assert.Single(poll.Nudges);
+        Assert.Single(poll.Tasks.Watch.Following);
+
+        poll.LaterAnswer = Result.Success<IReadOnlyList<RunFacts>>(
+            [new RunFacts("Release", "https://x/2", true, "success") { CreatedAt = pushed.AddMinutes(1), Event = "push" }]);
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+
+        Assert.Equal(2, poll.Nudges.Count);
+        Assert.Contains("The Release run that took over carries this merge's commit and finished: success, https://x/2.", poll.Nudges[1].Text);
+        Assert.Empty(poll.Tasks.Watch.Following);
+    }
+
+    // A failed look for the later runs fails the merge's look: traced, and the follow goes on toward its three hours.
+    [Fact]
+    public void AFailedLookForLaterRunsChangesNothing()
+    {
+        var merged = false;
+        using var poll = new Poll
+        {
+            Answer = links => merged
+                ? Result.Success<IReadOnlyList<PullFacts>>([new PullFacts(Pr1, PullRequestState.Merged, Mergeable.Unknown, "main", "h2", Maybe.From("merge1"))])
+                : Open(links, "h1"),
+            RunAnswer = Result.Success<IReadOnlyList<RunFacts>>([new RunFacts("Release", "https://x/1", true, "cancelled") { Event = "push" }]),
+            LaterAnswer = Result.Failure<IReadOnlyList<RunFacts>>("gh is signed out"),
+        };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        merged = true;
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+
+        Assert.Single(poll.Nudges);
+        Assert.Single(poll.Tasks.Watch.Following);
     }
 }
