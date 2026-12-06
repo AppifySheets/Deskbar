@@ -2656,3 +2656,13 @@ CC2. In a window more than two hours old, run `deskbar.cmd task costs --since 2h
 CC3. Run `deskbar.cmd task costs --since lunch` and `--since 2030-01-01T00:00`: both refused with what the command takes, or that the time is after now. `--since 10h` is refused: the calls held reach back to the window's start, not ten hours.
 CC4. Right after Deskbar starts, before its first 30-second sum, `task costs --window` is refused with "ask again in half a minute"; half a minute later it answers.
 CC5. Ask the manager "why am I at N% already?": it runs `task costs --window` and names the sessions that spent the most.
+
+## The manager keeps running for the phone
+
+([Deskbar task 21fa2d8a](https://deskbar.app/task#21fa2d8a-4941-4cb8-82ac-12c2d7363aa5).) Needs Claude sessions on, a manager used at least once on the machine, and "Keep the manager running for the phone app" ticked in Manage (the default). The trace log on helps (`manager: keeping`).
+
+MK1. With today's manager idle, run `claude stop <its short id>` (as the daemon does after an hour). Within a minute or two `claude agents` lists it again under the same id, the trace says "manager: keeping <id> running, resuming it", and the Claude phone app still shows "Deskbar manager" with the day's conversation. Its transcript gains no new turn.
+MK2. After MK1, send the manager a message from its page: it answers (the stop-and-resume road, since the bare resume left no waiter). Send one from the phone: it answers too.
+MK3. Untick the box (or `deskbar.cmd manager-keep off`) and stop the manager again: it stays stopped. `deskbar.cmd manager-keep` says off; tick it again and it is back within ten minutes (the keeper resumes at most once every ten minutes).
+MK4. Leave the PC on past midnight and stop the manager after 00:00: yesterday's manager comes back (same id), and nothing new starts. Click **Manager** in the morning: yesterday's is stopped and today's starts with the overview, as before.
+MK5. Untick **Claude Code sessions keep their tasks in the task list**: the keeper box greys out and unticks, and a stopped manager stays stopped.

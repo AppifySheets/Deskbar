@@ -191,6 +191,15 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="Windows' notification sound, once, when a task starts waiting on you or asks permission. Several at once ring once."/>
+                        <!-- Keeping today's manager running for the phone app (task 21fa2d8a, AppState.KeepManagerRunning,
+                             ManagerKeeper in Core, ManagerActions.Tick): the stored manager resumed, with no turn, when Claude
+                             Code retires it. On by default; greyed while the tasks are off, as the keep-warm box follows
+                             the resume box. `manager-keep on|off|status` is its twin. -->
+                        <CheckBox x:Name="KeepManagerRunningBox" Margin="40,6,0,0" Checked="OnKeepManagerRunningToggled" Unchecked="OnKeepManagerRunningToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Keep the manager running for the phone app"/>
+                        </CheckBox>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="Once you have used the manager, Deskbar brings it back whenever Claude Code stops it, so it stays in the Claude app on your phone. This spends no usage."/>
                         <!-- "Open a started task in its own window" (task bf20f870) stood here until task bb7c200c: an add
                              box's start now opens nothing, and the bar's "running · pending" chip lists the task. -->
 
