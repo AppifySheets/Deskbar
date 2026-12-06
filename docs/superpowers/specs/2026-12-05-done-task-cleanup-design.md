@@ -111,7 +111,9 @@ All of these must hold, and each check that fails becomes the reason it is kept:
    that are not ignored count as real. Ignored files count too unless they are regenerable: `git status --ignored
    --porcelain=v1` `!!` entries with a `bin`, `obj`, `node_modules`, `.vs`, `TestResults`, `packages`, `artifacts`, `dist`,
    `.serena`, `.claude-flow` or `.playwright-mcp` segment, or the two machine-written `.claude` files, are fine; any other
-   (a `.env`) keeps the worktree, because `worktree remove --force` deletes ignored files.
+   (a `.env`) keeps the worktree, because `worktree remove --force` deletes ignored files. Added after the first dry run
+   (12-06, 0 removed of 272, 156 kept only for it): Claude Code's `.claude/settings.local.json` and WPF's leftover
+   `*_wpftmp.csproj` are fine too, and an empty untracked file (a redirect leftover such as `From`) is not a real change.
 4. Its work is on the default branch. After one `git fetch --quiet origin` per repo per sweep, `git cherry
    origin/<default> HEAD` shows no `+` line (this covers rebase merges and a branch with no commits of its own), or
    `gh pr list --head <branch> --state merged` finds a pull request whose head commit contains the local HEAD (this
