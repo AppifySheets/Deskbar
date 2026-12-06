@@ -208,7 +208,8 @@ public sealed class RepoWatchTests
         var step = Poll(seen, board, Merged(Pr1));
 
         var followed = Assert.Single(step.State.Following);
-        Assert.Equal(new FollowedMerge(ids[0], Pr1, "merge1", Now), followed);
+        // The base branch comes along, where a cancelled run's successor is looked for (task 08bafb3c).
+        Assert.Equal(new FollowedMerge(ids[0], Pr1, "merge1", Now) { Base = "main" }, followed);
         Assert.Contains("merged", step.Nudges.Single().Text);
     }
 

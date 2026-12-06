@@ -37,6 +37,7 @@ public sealed class RepoWatchPoll : IDisposable
     readonly TaskService tasks;
     readonly Func<string, IReadOnlyList<PullRequestLink>, Task<Result<IReadOnlyList<PullFacts>>>> lookRepository;
     readonly Func<PullRequestLink, string, Task<Result<IReadOnlyList<RunFacts>>>> lookRuns;
+    readonly Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>> lookLater;
     readonly IScheduler scheduler;
     readonly IScheduler background;
     readonly Action<string>? trace;
@@ -53,14 +54,21 @@ public sealed class RepoWatchPoll : IDisposable
     /// <param name="lookRepository">What GitHub says about the given pull requests of one "owner/repo" (GitHubCli.Repository).</param>
     /// <param name="lookRuns">The workflow runs on a merge commit of a pull request's repository (GitHubCli.Runs).</param>
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
+    /// <param name="lookLater">
+    /// The later runs of a cancelled run's workflow on a base branch (GitHubCli.LaterRuns, Deskbar task 08bafb3c): asked when
+    /// a newer merge cancelled a run on a followed merge commit (RepoWatch.Superseded), so the follow can wait for the run
+    /// that took over. Without it no later run is ever found, and such a follow ends at its three-hour limit.
+    /// </param>
     public RepoWatchPoll(TaskService tasks,
         Func<string, IReadOnlyList<PullRequestLink>, Task<Result<IReadOnlyList<PullFacts>>>> lookRepository,
         Func<PullRequestLink, string, Task<Result<IReadOnlyList<RunFacts>>>> lookRuns,
-        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null)
+        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null,
+        Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>>? lookLater = null)
     {
         this.tasks = tasks;
         this.lookRepository = lookRepository;
         this.lookRuns = lookRuns;
+        this.lookLater = lookLater ?? ((_, _, _) => Task.FromResult(Result.Success<IReadOnlyList<RunFacts>>([])));
         this.scheduler = scheduler;
         this.background = background ?? TaskPoolScheduler.Default;
         this.trace = trace;
@@ -125,7 +133,7 @@ public sealed class RepoWatchPoll : IDisposable
         {
             Following().Where(m => !IsLive(m.TaskId)).ToList().ForEach(m => tasks.Followed(RepoWatch.Drop(tasks.Watch, m)));
             return Following().ToObservable()
-                .Select(merge => Looked(merge.Link.Key, () => lookRuns(merge.Link, merge.MergeCommit))
+                .Select(merge => Looked(merge.Link.Key, () => LookMerge(merge))
                     .Select(answer => (Merge: merge, Answer: answer)))
                 .Concat()
                 .ObserveOn(scheduler)
@@ -135,8 +143,8 @@ public sealed class RepoWatchPoll : IDisposable
                     {
                         x.Answer
                             // The pages deploy recipes named for this repository before (task 30a1e404), offered in the green nudge.
-                            .Tap(runs => tasks.Followed(RepoWatch.Follow(tasks.Watch, x.Merge, runs, scheduler.Now,
-                                DeployRecipes.UsedBefore(tasks.Board, $"{x.Merge.Link.Owner}/{x.Merge.Link.Repo}"))))
+                            .Tap(look => tasks.Followed(RepoWatch.Follow(tasks.Watch, x.Merge, look.Runs, scheduler.Now,
+                                DeployRecipes.UsedBefore(tasks.Board, $"{x.Merge.Link.Owner}/{x.Merge.Link.Repo}"), look.Later)))
                             .Tap(() => failing.Remove(x.Merge.Link.Key))
                             .TapError(error =>
                             {
@@ -153,6 +161,29 @@ public sealed class RepoWatchPoll : IDisposable
         });
 
     IReadOnlyList<FollowedMerge> Following() => tasks.Watch.Following;
+
+    // One look at a followed merge: the runs on its merge commit, then (Deskbar task 08bafb3c) only when a newer merge
+    // cancelled some of them (RepoWatch.Superseded), the later runs of each cancelled workflow on the merge's base branch,
+    // one workflow after another like every other look here. Later is null when nothing was cancelled, so Follow reads
+    // the commit's runs alone. Either lookup failing fails the whole look, and the poll's failure path (trace, the
+    // three-hour limit) takes it, as for a failed runs look.
+    async Task<Result<MergeLook>> LookMerge(FollowedMerge merge)
+    {
+        var runs = await lookRuns(merge.Link, merge.MergeCommit);
+        if (runs.IsFailure) return Result.Failure<MergeLook>(runs.Error);
+        var cancelled = RepoWatch.Superseded(runs.Value).DistinctBy(r => (r.Name, r.Event)).ToArray();
+        if (cancelled.Length == 0) return new MergeLook(runs.Value, null);
+        var later = await cancelled.Aggregate(
+            Task.FromResult(Result.Success<IReadOnlyList<RunFacts>>([])),
+            async (soFar, run) => await soFar is { IsSuccess: true } found
+                ? (await lookLater(merge.Link, merge.Base, run)).Map(more => (IReadOnlyList<RunFacts>)[.. found.Value, .. more])
+                : await soFar);
+        return later.Map(found => new MergeLook(runs.Value, found));
+    }
+
+    // What one look at a followed merge found: the runs on its commit, and the later runs of the cancelled workflows (null
+    // when none was cancelled).
+    sealed record MergeLook(IReadOnlyList<RunFacts> Runs, IReadOnlyList<RunFacts>? Later);
 
     // Whether the task of a followed merge can still be told anything: it is open and not Done.
     bool IsLive(Guid taskId) =>

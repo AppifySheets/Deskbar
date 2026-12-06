@@ -61,15 +61,141 @@ public sealed class RepoWatchFollowTests
         Assert.Contains("released, deployed, done", nudge.Text);
     }
 
-    // Review focus 1: release.yml cancels an older build when a newer merge lands; that is not a failure.
+    // Review focus 1: release.yml cancels an older build when a newer merge lands; that is not a failure. Since Deskbar
+    // task 08bafb3c it does not end the follow either: the run that took over carries the merge's commit, so the session
+    // is told when THAT run finishes (the tests below).
     [Fact]
     public void CancelledIsNotRed()
     {
         var step = Follow([Done("Release", "cancelled")], TimeSpan.FromMinutes(5));
 
         Assert.Empty(step.Red);
+        Assert.Empty(step.Nudges);
+        Assert.Single(step.State.Following);
+    }
+
+    // A RUN A NEWER MERGE CANCELLED (Deskbar task 08bafb3c, seen on PR 792): the follow goes on to the run that took over.
+
+    static readonly DateTimeOffset Pushed = Since.AddSeconds(-20);
+
+    // A run of one workflow on push, started `after` the merge's own push, with its own link.
+    static RunFacts Release(string id, TimeSpan after, bool finished, string conclusion) =>
+        new("Release", $"https://x/Release/{id}", finished, conclusion) { CreatedAt = Pushed + after, Event = "push" };
+
+    static readonly RunFacts OwnCancelled = Release("own", TimeSpan.Zero, true, "cancelled");
+
+    static readonly RunFacts StoreSkipped = Done("Store submission", "skipped");
+
+    static FollowStep FollowLater(IReadOnlyList<RunFacts> later, TimeSpan after) =>
+        RepoWatch.Follow(Following, Merge, [OwnCancelled, StoreSkipped], Since + after, later: later);
+
+    [Fact]
+    public void SupersededNamesTheCancelledRunsOnceAllFinishedAndNoneFailed()
+    {
+        Assert.Equal([OwnCancelled], RepoWatch.Superseded([OwnCancelled, StoreSkipped]));
+        Assert.Empty(RepoWatch.Superseded([OwnCancelled, Running]));
+        Assert.Empty(RepoWatch.Superseded([OwnCancelled, Done("Build", "failure")]));
+        Assert.Empty(RepoWatch.Superseded([Done("Build", "success")]));
+        Assert.Empty(RepoWatch.Superseded([]));
+    }
+
+    [Fact]
+    public void NoLaterRunYetKeepsFollowing()
+    {
+        var step = FollowLater([OwnCancelled], TimeSpan.FromMinutes(5));
+
+        Assert.Empty(step.Nudges);
+        Assert.Empty(step.Red);
+        Assert.Single(step.State.Following);
+    }
+
+    [Fact]
+    public void ALaterRunStillRunningKeepsFollowingAndIsTheRunWaitedFor()
+    {
+        var newer = Release("newer", TimeSpan.FromMinutes(1), false, "");
+        var step = FollowLater([newer, OwnCancelled], TimeSpan.FromMinutes(5));
+
+        Assert.Empty(step.Nudges);
+        var wait = RepoWatch.RunWaitOf(step.State, TaskId).Value;
+        Assert.Equal("Waits for Release on the merge of Deskbar #7", wait.Words);
+        Assert.Equal(newer.Url, wait.Run.Value.Url);
+    }
+
+    [Fact]
+    public void TheLaterRunFinishingEndsTheFollowWithItsLink()
+    {
+        var newer = Release("newer", TimeSpan.FromMinutes(1), true, "success");
+        var step = FollowLater([newer, OwnCancelled], TimeSpan.FromMinutes(20));
+
         Assert.Empty(step.State.Following);
-        Assert.Contains("Release (cancelled, a newer run took over)",Assert.Single(step.Nudges).Text);
+        Assert.Empty(step.Red);
+        var text = Assert.Single(step.Nudges).Text;
+        Assert.Contains("Release (cancelled, a newer run took over), Store submission (skipped).", text);
+        Assert.Contains("The Release run that took over carries this merge's commit and finished: success, https://x/Release/newer.", text);
+        Assert.Contains("released, deployed, done", text);
+    }
+
+    // A burst of three merges: the second one's run was cancelled too, so the third one's carries this commit.
+    [Fact]
+    public void ALaterRunCancelledInTurnHandsOnToTheNextOne()
+    {
+        var second = Release("second", TimeSpan.FromMinutes(1), true, "cancelled");
+        var third = Release("third", TimeSpan.FromMinutes(2), true, "success");
+        var step = FollowLater([third, second, OwnCancelled], TimeSpan.FromMinutes(20));
+
+        Assert.Contains("https://x/Release/third", Assert.Single(step.Nudges).Text);
+        Assert.DoesNotContain("https://x/Release/second", step.Nudges[0].Text);
+    }
+
+    [Fact]
+    public void ALaterRunThatFailedIsRedForThisMergeToo()
+    {
+        var newer = Release("newer", TimeSpan.FromMinutes(1), true, "failure");
+        var step = FollowLater([newer, OwnCancelled], TimeSpan.FromMinutes(20));
+
+        Assert.Empty(step.State.Following);
+        Assert.Equal(new RedRun(TaskId, "AppifySheets/Deskbar", "Release", newer.Url, Since.AddMinutes(20)), Assert.Single(step.Red));
+        Assert.Contains("was cancelled by a newer merge", Assert.Single(step.Nudges).Text);
+        Assert.Contains(newer.Url, step.Nudges[0].Text);
+    }
+
+    // Only a run started after the cancelled one, by the same event, carries its commit: an older run, a hand-started
+    // one (workflow_dispatch) and another workflow's do not.
+    [Fact]
+    public void OlderRunsOtherEventsAndOtherWorkflowsDoNotCount()
+    {
+        var older = Release("older", TimeSpan.FromMinutes(-5), true, "success");
+        var dispatched = Release("dispatched", TimeSpan.FromMinutes(1), true, "success") with { Event = "workflow_dispatch" };
+        var build = new RunFacts("Build", "https://x/Build/1", true, "success") { CreatedAt = Pushed.AddMinutes(1), Event = "push" };
+        var step = FollowLater([older, dispatched, build, OwnCancelled], TimeSpan.FromMinutes(20));
+
+        Assert.Empty(step.Nudges);
+        Assert.Single(step.State.Following);
+    }
+
+    // Review findings: gh gives whole seconds, so a push in the same second still takes over; a cancelled run with no start
+    // time finds no successor (gh's list holds older runs too, and the oldest of those is no successor).
+    [Fact]
+    public void ARunInTheSameSecondTakesOverAndNoStartTimeFindsNone()
+    {
+        var sameSecond = Release("same", TimeSpan.Zero, true, "success");
+        Assert.Contains(sameSecond.Url, Assert.Single(FollowLater([sameSecond, OwnCancelled], TimeSpan.FromMinutes(20)).Nudges).Text);
+
+        var undated = OwnCancelled with { CreatedAt = null };
+        var step = RepoWatch.Follow(Following, Merge, [undated], Since.AddMinutes(20),
+            later: [Release("older", TimeSpan.FromMinutes(-5), true, "success"), sameSecond]);
+        Assert.Empty(step.Nudges);
+        Assert.Single(step.State.Following);
+    }
+
+    // Three hours still end a follow whose run never got a successor.
+    [Fact]
+    public void AFollowWaitingForALaterRunStillEndsAfterThreeHours()
+    {
+        var step = FollowLater([OwnCancelled], TimeSpan.FromHours(3));
+
+        Assert.Empty(step.State.Following);
+        Assert.Contains("after 3 hours", Assert.Single(step.Nudges).Text);
     }
 
     [Fact]

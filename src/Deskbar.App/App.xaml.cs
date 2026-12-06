@@ -2645,7 +2645,9 @@ public partial class App : Application
         repoWatchPoll = new Core.Tasks.RepoWatchPoll(tasks!, Deskbar.Windows.Claude.GitHubCli.Repository, Deskbar.Windows.Claude.GitHubCli.Runs,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null,
-            enabled: () => manager.State.ClaudeTasksInEffect);
+            enabled: () => manager.State.ClaudeTasksInEffect,
+            // A run a newer merge cancelled is followed to the run that took over (Deskbar task 08bafb3c).
+            lookLater: Deskbar.Windows.Claude.GitHubCli.LaterRuns);
 
         // The issue watch (Deskbar task 4c1efc97): once a minute it asks gh about every open issue on an open task, writes
         // the other side's new comments onto the task and wakes its session through the same WatchNudges CommentWaker

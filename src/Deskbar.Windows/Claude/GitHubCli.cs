@@ -67,13 +67,36 @@ public static class GitHubCli
 
     /// <summary>
     /// The workflow runs on a merge commit (Deskbar task c8e6967d): <c>gh run list --repo o/r --commit &lt;sha&gt; --json
-    /// name,status,conclusion,url</c>, read by RepoWatch.ParseRuns. A failure as for <see cref="Repository"/>.
+    /// name,status,conclusion,url,createdAt,event</c>, read by RepoWatch.ParseRuns. The start time and event are what a run
+    /// a newer merge cancelled finds its successor by (task 08bafb3c). A failure as for <see cref="Repository"/>.
     /// </summary>
     public static Task<Result<IReadOnlyList<RunFacts>>> Runs(PullRequestLink link, string sha) =>
         Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["run", "list", "--repo", $"{link.Owner}/{link.Repo}", "--commit", sha, "--json", "name,status,conclusion,url"], null, Timeout)
+            ? new ClaudeCli(gh.Value).Run(["run", "list", "--repo", $"{link.Owner}/{link.Repo}", "--commit", sha, "--json", RunFields], null, Timeout)
                 .Bind(RepoWatch.ParseRuns)
             : Task.FromResult(Result.Failure<IReadOnlyList<RunFacts>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
+    /// The newest runs of a cancelled run's workflow on a base branch, started by the same event (Deskbar task 08bafb3c):
+    /// <c>gh run list --repo o/r --workflow &lt;name&gt; --branch &lt;base&gt; --event &lt;event&gt; --limit 20 --json ...</c>, read by
+    /// RepoWatch.ParseRuns. RepoWatch.Follow picks from them the run that took over from the cancelled one. An empty base
+    /// or event leaves that filter out. Twenty runs reach well past one burst of merges inside a follow's three hours.
+    /// A failure as for <see cref="Repository"/>.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<RunFacts>>> LaterRuns(PullRequestLink link, string baseBranch, RunFacts cancelled) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(
+                    [
+                        "run", "list", "--repo", $"{link.Owner}/{link.Repo}", "--workflow", cancelled.Name,
+                        .. baseBranch.Length > 0 ? new[] { "--branch", baseBranch } : [],
+                        .. cancelled.Event.Length > 0 ? new[] { "--event", cancelled.Event } : [],
+                        "--limit", "20", "--json", RunFields,
+                    ], null, Timeout)
+                .Bind(RepoWatch.ParseRuns)
+            : Task.FromResult(Result.Failure<IReadOnlyList<RunFacts>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    // The run fields RepoWatch.ParseRuns reads.
+    const string RunFields = "name,status,conclusion,url,createdAt,event";
 
     /// <summary>
     /// One watched issue (Deskbar task 4c1efc97, IssueWatchPoll): its state from <c>gh api repos/o/r/issues/N</c>, then
