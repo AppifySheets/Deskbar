@@ -42,10 +42,13 @@ public partial class TasksBoardTests
 
         Assert.Equal([TasksWindow.CloseTaskText, "Snooze", TasksWindow.PinToTopText, "Add subtask", TasksWindow.OpenInWindowText, "Edit",
             TaskLinkClipboard.CopyLinkText], shown);
-        // "⋯" is the strip's last child, at its right end, and the first button stands right before it.
+        // "⋯" then the panel's × end the strip, at its right end (task 180e68c0), and the first button stands right before "⋯".
         var strip = PageStrip(t);
-        var more = (Button)strip.Children[^1];
+        var more = (Button)strip.Children[^2];
         Assert.Equal("More", AutomationProperties.GetName(more));
+        var closePanel = (Button)strip.Children[^1];
+        Assert.Equal(TasksWindow.ClosePanelText, AutomationProperties.GetName(closePanel));
+        Assert.Equal(PlaceIn(more, strip).X + 30, PlaceIn(closePanel, strip).X, 1);
         var close = (Button)strip.Children[0];
         Assert.Equal(PlaceIn(more, strip).X - 30, PlaceIn(close, strip).X, 1);
         // Every button the thread's row had is now up here or beside the box, so the row is gone.
@@ -67,6 +70,39 @@ public partial class TasksBoardTests
         var row = PageRow(t);
         Assert.Equal(Visibility.Visible, row.Visibility);
         Assert.Equal(Visibility.Visible, ButtonNamed(row, TasksWindow.OpenInWindowText).Visibility);
+    });
+
+    // THE PANEL'S × ON A PAGE (task 180e68c0; Petre: "add close to this as well as the list"). A page takes the list's header
+    // place, and with it the × that closed the panel; now the page's strip ends with the same ×, kept at the narrowest panel,
+    // and it closes the panel as the list's does.
+    [Fact]
+    public void A_page_ends_with_the_panels_close_which_closes_the_panel() => StaThread.Run(() =>
+    {
+        using var t = OpenIdlePage(TasksPanelLayout.MinWidth, out _);
+        var strip = PageStrip(t);
+        var closePanel = (Button)strip.Children[^1];
+        Assert.Equal(TasksWindow.ClosePanelText, AutomationProperties.GetName(closePanel));
+        Assert.True(PlaceIn(closePanel, strip).X + 30 <= strip.ActualWidth + 1);
+        Console.WriteLine($"MEASURED: {strip.Shown} shown beside the dots and the x at the narrowest panel");
+
+        Click(closePanel);
+        Assert.False(t.Controller.IsOpen);
+        Assert.False(t.Window.IsVisible);
+
+        // The tick on a page goes back to the list (measured: the page is gone in the task's undo window), whose header has
+        // the same ×: one way to close the panel either way.
+        using var n = Build(width: Wide);
+        var id = InboxTasks(n).Note;
+        n.Controller.Show();
+        ChooseInbox(n);
+        n.Controller.ShowTask(id);
+        n.Window.UpdateLayout();
+        Click(ButtonNamed(n.Window.InboxPageContent!, TasksWindow.CloseTaskText));
+        n.Window.UpdateLayout();
+        Assert.True(n.Window.IsClosing(id));
+        Assert.Null(n.Window.InboxPageContent);
+        Click(ButtonNamed(n.Window, TasksWindow.ClosePanelText));
+        Assert.False(n.Controller.IsOpen);
     });
 
     [Fact]

@@ -566,7 +566,8 @@ The panel is a full-height strip docked just inside the bar, on every virtual de
 maximized windows aside as the bar does. A window that is not maximized but reaches under the panel when
 it opens or grows is moved out from under it, keeping its size where there is room and narrowed where
 there is not. Click the same button, or the x in the panel's toolbar, to close
-it. Drag its inner edge to change the width (460 to start, 360 at the least, half the screen at the most);
+it. A task's page in the Inbox has the same x at the end of its top row, right after the ..., so the panel closes
+without going back to the list first. Drag its inner edge to change the width (460 to start, 360 at the least, half the screen at the most);
 Deskbar remembers the width and whether the panel was open. A search box (Ctrl+F; Esc or its x clears it) finds
 tasks by every word you type, in titles, status lines, questions, descriptions and comments. Type a task's id, or a
 pull request's number (`523`, `#523`, `PR 523`, `Deskbar #523` or its link), and it finds that task in every

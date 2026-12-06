@@ -293,7 +293,7 @@ public partial class TasksWindow
         var header = new StackPanel();
         // 1. "Tasks", then search, "+ New" and the ×, right to left in the dock.
         var top = new DockPanel { Height = 30, LastChildFill = true };
-        var close = GlyphButton("x", "Close the panel", () => Actions?.ClosePanel(), "Close the tasks panel");
+        var close = GlyphButton("x", ClosePanelText, () => Actions?.ClosePanel(), "Close the tasks panel");
         var add = InboxButton(Row(InboxMarks.Icon("plus", 14, InboxLook.Ink), Text("New", 12.5, InboxLook.Ink, FontWeights.SemiBold)),
             "New", ShowAdd, new Thickness(8, 0, 11, 0), InboxLook.Raised, 9);
         add.Height = 30;

@@ -630,6 +630,14 @@ public partial class TasksWindow
         // first line its floor beside it.
         pageButtons = null;
         FitStrip? strip = null;
+        // The panel's × at the strip's right end, on a page in the docked panel only (task 180e68c0, ClosePanelButton).
+        var closePanel = pageInWindow ? null : ClosePanelButton();
+        // A task in its undo window has no "⋯" and no actions, but the panel still closes: the × alone.
+        if (row.Closing && closePanel is not null)
+        {
+            strip = new FitStrip(PageButtonSlot) { FromRight = true, VerticalAlignment = VerticalAlignment.Top };
+            strip.Children.Add(closePanel);
+        }
         if (!row.Closing)
         {
             var more = GlyphButton("more", "More", () => OpenMenuFor(row.Id), "Edit, status, move, delete");
@@ -642,7 +650,7 @@ public partial class TasksWindow
             // same click up to the header; so the strip leaves it out too, and both come back when the turn ends. The
             // "⋯" menu still has Close for a deliberate one.
             var doneAtWork = row.Status == TaskStatus.Done && mark == InboxMark.Working;
-            strip = PageButtons(row, more, finishedRow || doneAtWork);
+            strip = PageButtons(row, more, finishedRow || doneAtWork, closePanel);
         }
         // THE TITLE SHOWS TWO LINES AT MOST (task e487e2e6; the owner: "this top bar is taking too much space sometimes").
         // People dictate a whole request as a title, and nine lines of it pushed the chat down. A long title is folded to two
