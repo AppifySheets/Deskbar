@@ -733,8 +733,14 @@ public sealed class ManagerActions : IDisposable
     // Steps 2 to 6 above, on a fresh list. `key` (ManagerCompaction.KeyOf) is recorded as tried only once the compaction
     // itself runs (review of task a9ca4329): a pass that stopped earlier, on a busy row or a slow stop, has tried nothing,
     // so the next check may try again.
-    IObservable<Result> Compacted(ManagerRecord record, TaskSession session, string key, IReadOnlyList<ClaudeAgent> fresh)
+    //
+    // `then` is step 6, given whether the manager was running before: by default the bare resume of a manager that ran
+    // (Restored) and nothing for one that did not. A wake that found the manager cold (ColdWake, task dc345fc4) passes a
+    // resume WITH its message instead, so the compaction and the wake's turn come from one stop and one resume.
+    IObservable<Result> Compacted(ManagerRecord record, TaskSession session, string key, IReadOnlyList<ClaudeAgent> fresh,
+        Func<bool, IObservable<Result>>? then = null)
     {
+        var after = then ?? (wasRunning => wasRunning ? Restored(record.SessionId) : Observable.Return(Result.Success()));
         if (manager.State.Manager is not { } current || current.SessionId != record.SessionId)
             return Observable.Return(Result.Failure("another manager is today's now"));
         var row = fresh.TryFirst(agent => agent.SessionId == record.SessionId);
@@ -750,7 +756,7 @@ public sealed class ManagerActions : IDisposable
                 // longer for the list to let go, and resumes only then.
                 ? Observable.Return(Unit.Default)
                     .Do(_ => trace?.Invoke($"manager: {record.SessionId} still listed after its stop, not compacted"))
-                    .SelectMany(_ => Restored(record.SessionId))
+                    .SelectMany(_ => after(true))
                 : Observable.Defer(() =>
                     {
                         compactTried = key;
@@ -764,7 +770,7 @@ public sealed class ManagerActions : IDisposable
                         error => $"manager: compaction of {record.SessionId} failed: {error}")))
                     // The compaction's own outcome is kept beside the restore's (task 3cd6deba): the page's Compact button
                     // tells the user when it failed, where the cold compaction only traced it.
-                    .SelectMany(compacted => (running ? Restored(record.SessionId) : Observable.Return(Result.Success()))
+                    .SelectMany(compacted => after(running)
                         .Select(restored => Result.Combine(
                             compacted.IsSuccess ? Result.Success() : Result.Failure($"the compaction failed: {compacted.Error}"), restored))));
     }
@@ -903,20 +909,13 @@ public sealed class ManagerActions : IDisposable
         // A5 of the limit-resume fix: a manager stopped on a usage limit that has not reset gets the wake in its inbox, not
         // a resume that only hits the limit again; its first turn after the reset reads it there.
         var road = CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit);
-        trace?.Invoke($"manager: waking {record.SessionId} by {road.GetType().Name}");
-        wakingUp.Disposable = (road switch
-            {
-                // Kept to the inbox while the manager is not running (held by the usage limit): its orphaned waiter is
-                // retired first, so the wake waits for the manager's next turn instead of being claimed by nobody.
-                WakePlan.Inbox when !listed.Any(agent => agent.SessionId == record.SessionId && agent.HasProcess) =>
-                    Observable.Return(Result.Success().Tap(() => inbox.Retire(record.SessionId)).Bind(() => inbox.Deliver(record.SessionId, message))),
-                WakePlan.Inbox => Observable.Return(inbox.Deliver(record.SessionId, message)),
-                WakePlan.Resume => ResumedWith(record.SessionId, message),
-                WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == record.SessionId))
-                    .SelectMany(_ => ResumedWith(record.SessionId, message)),
-                WakePlan.Nothing nothing => Observable.Return(Result.Failure(nothing.Why)),
-                _ => Observable.Return(Result.Failure($"Unknown wake road {road}")),
-            })
+        // A manager gone cold with a big conversation is compacted before the wake reaches it (ColdWake, task dc345fc4).
+        // Judged first on the tick's list, so a warm or small manager (nearly every wake) takes its road at once, as before.
+        var cold = ColdStep(record, session, listed);
+        trace?.Invoke(cold.HasValue
+            ? $"manager: waking {record.SessionId}, gone cold at {cold.Value.LastCall.Prompt} tokens, so compacted first and resumed with the wake"
+            : $"manager: waking {record.SessionId} by {road.GetType().Name}");
+        wakingUp.Disposable = (cold.HasValue ? ColdWake(record, session, message) : ByRoad(record, message, road, listed))
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(sent =>
             {
@@ -924,6 +923,64 @@ public sealed class ManagerActions : IDisposable
                 Woken(record, after, sent);
             });
     }
+
+    // The wake delivered by the road CommentWake.PlanFor chose (Wake), with no compaction.
+    IObservable<Result> ByRoad(ManagerRecord record, string message, WakePlan road, IReadOnlyCollection<ClaudeAgent> listed) =>
+        road switch
+            {
+                // Kept to the inbox while the manager is not running (held by the usage limit): its orphaned waiter is
+                // retired first, so the wake waits for the manager's next turn instead of being claimed by nobody.
+                WakePlan.Inbox when !listed.Any(agent => agent.SessionId == record.SessionId && agent.HasProcess) =>
+                    Observable.Return(Result.Success().Tap(() => inbox!.Retire(record.SessionId)).Bind(() => inbox!.Deliver(record.SessionId, message))),
+                WakePlan.Inbox => Observable.Return(inbox!.Deliver(record.SessionId, message)),
+                WakePlan.Resume => ResumedWith(record.SessionId, message),
+                WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == record.SessionId))
+                    .SelectMany(_ => ResumedWith(record.SessionId, message)),
+                WakePlan.Nothing nothing => Observable.Return(Result.Failure(nothing.Why)),
+                _ => Observable.Return(Result.Failure($"Unknown wake road {road}")),
+            };
+
+    // A WAKE THAT FINDS THE MANAGER COLD IS COMPACTED FIRST (task dc345fc4). Measured on 2026-11-29: the manager's last call
+    // was at 19:53; from 20:27 an event wake waited on the usage pace, and while a wake is planned, held or not, Tick never
+    // reaches its quiet branch, so CompactIfCold did not run when the cache expired at 20:53. At 21:20 the pace let the wake
+    // go, the waiter handed it over 86 minutes after the last call, and the manager reloaded 131K on Fable at the 1-hour
+    // write price. The waiter road cannot compact, and the resume road had no compaction for the manager either; a task's
+    // session already gets this (CommentWaker's compactFirst, task 9368d342).
+    //
+    // So a wake asks ManagerCompaction.Plan, the cold compaction's own rule, on the tick's list (ColdStep). When it says
+    // compact, ColdWake reads the list fresh and asks again (the tick's list can be fifteen seconds old); still cold, the
+    // cold compaction's steps run (Compacted: stop, waiter retired, Sonnet compaction) and step 6 resumes the manager WITH
+    // the wake instead of bare. The compaction failing, or a stop slower than the checks, still resumes with the wake: the
+    // manager was stopped and the wake must reach it. On the fresh list no longer cold (busy now, a turn begun, its window
+    // opened), the wake takes the road that list gives, as any wake does. The rule's own guards hold here too: never while
+    // the terminal window is open (the stop would close it), never under a usage limit, never twice for one last call.
+    Maybe<ManagerCompactionStep> ColdStep(ManagerRecord record, TaskSession session, IReadOnlyCollection<ClaudeAgent> listed) =>
+        ManagerCompaction.Plan(record, sessions.TranscriptTail(session), listed, today(), scheduler.Now,
+            manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title)), sessions.HeldByLimit(session),
+            lastResume, compactTried);
+
+    // The cold wake on a fresh list (see above). Runs under the wake's `pending`, so nothing else resumes the manager meanwhile.
+    IObservable<Result> ColdWake(ManagerRecord record, TaskSession session, string message) =>
+        OnScheduler(sessions.ListNow).SelectMany(fresh =>
+        {
+            if (fresh.IsFailure) return Observable.Return(Waits(record.SessionId, message, $"the list could not be read: {fresh.Error}"));
+            var list = fresh.Value;
+            var step = ColdStep(record, session, list);
+            if (step.HasNoValue)
+            {
+                trace?.Invoke($"manager: {record.SessionId} no longer to compact on a fresh list, the wake goes as it is");
+                return ByRoad(record, message,
+                    CommentWake.PlanFor([session], list.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit), list);
+            }
+            // The wake's outcome is the resume's, not the compaction's: a failed compaction still resumed with the wake, so
+            // it was delivered (Compacted traces the compaction's failure). Never reached, the wake was not delivered.
+            // RestoreChecks, not ResumeChecks: Deskbar stopped this manager itself, so it waits longer for the list to let go
+            // before the resume that brings it back with the wake (Restored's reason).
+            var delivered = Result.Failure("the compaction stopped before the manager was resumed with the wake");
+            return Compacted(record, session, ManagerCompaction.KeyOf(step.Value.SessionId, step.Value.LastCall), list,
+                    _ => ResumedWith(record.SessionId, message, RestoreChecks).Do(resumed => delivered = resumed))
+                .Select(done => done.IsSuccess ? done : delivered.TapError(_ => trace?.Invoke($"manager: cold wake: {done.Error}")));
+        });
 
     // A bare resume with the message (the one form that keeps the manager's saved options, step 1 probes). The briefing is
     // written again first, as before any resume. A resume that did not happen leaves the message in the inbox instead.
@@ -934,8 +991,8 @@ public sealed class ManagerActions : IDisposable
     // (measured, probe notes "dontAsk probes"). So the list is read again here, and while the manager is on it the read
     // is repeated, ResumeChecks times ResumePause apart; still listed after that, the message waits in the inbox, where
     // its next turn's waiter finds it.
-    IObservable<Result> ResumedWith(string sessionId, string message) =>
-        Gone(sessionId, ResumeChecks)
+    IObservable<Result> ResumedWith(string sessionId, string message, int checks = ResumeChecks) =>
+        Gone(sessionId, checks)
             .SelectMany(gone => gone
                 ? Observable.Defer(() =>
                     {

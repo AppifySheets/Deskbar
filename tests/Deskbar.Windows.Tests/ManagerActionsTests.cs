@@ -198,11 +198,11 @@ public class ManagerActionsTests
 
         public void Stored(string sessionId, DateOnly day) => Harness.Manager.SetManagerSession(new ManagerRecord(sessionId, day));
 
-        public void WriteTranscript(string sessionId)
+        public void WriteTranscript(string sessionId, params string[] more)
         {
             var path = ClaudeTranscript.PathOf(Home, Folder, sessionId);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllLines(path, ["""{"type":"user","message":{"role":"user","content":"start"}}"""]);
+            File.WriteAllLines(path, ["""{"type":"user","message":{"role":"user","content":"start"}}""", .. more]);
         }
 
         public void Dispose()
@@ -294,6 +294,71 @@ public class ManagerActionsTests
         Assert.Equal(rig.Folder, resume.Folder);
         // A first hand-back: the record moved on (Since), with no dot (task 6a87df67).
         Assert.Equal(Origin, rig.Harness.Manager.State.Manager!.Since);
+    }
+
+    // A billed Fable call `ago` before Origin whose whole prompt was `prompt` tokens, most of it read from the cache: the
+    // line ResumeCompaction.LastCall reads (the shape of ResumeCompactionTests.Call in the Core tests).
+    static string FableCall(TimeSpan ago, long prompt) =>
+        "{\"type\":\"assistant\",\"timestamp\":\"" + (Origin - ago).ToString("O") + "\",\"requestId\":\"req_1\",\"message\":{\"id\":\"msg_1\","
+        + "\"model\":\"claude-fable-5-2\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1000,"
+        + "\"cache_read_input_tokens\":" + (prompt - 1002) + ",\"output_tokens\":300,"
+        + "\"cache_creation\":{\"ephemeral_1h_input_tokens\":1000,\"ephemeral_5m_input_tokens\":0}}}}";
+
+    // Task dc345fc4: on 2026-11-29 the waiter handed a wake to a manager 86 minutes after its last call, and it reloaded
+    // 131K on Fable. Now a wake that finds today's manager running, idle, with a live waiter, but cold and over
+    // ManagerCompaction.BigPrompt, goes the cold compaction's way: stop, Sonnet compaction, then a resume WITH the wake
+    // (not bare, not the waiter), so the wake's turn reads the compacted conversation. Nothing is left in the inbox.
+    [Fact]
+    public void A_wake_to_a_cold_big_running_manager_compacts_it_then_resumes_it_with_the_wake()
+    {
+        using var rig = WakeRig();
+        Assert.True(rig.Inbox.Register(Earlier).IsSuccess);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+        rig.WriteTranscript(Earlier, FableCall(TimeSpan.FromMinutes(86), 131_000));
+
+        rig.Manager.Tick([ListedManager(rig)]);
+        rig.Settle();
+
+        Assert.Equal(3, rig.Cli.Acts.Count);
+        Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
+        Assert.Equal(["-p", "--resume", Earlier, "/compact", "--model", "sonnet"], rig.Cli.Acts[1].Arguments);
+        Assert.Equal(["--bg", "--resume", Earlier, "--"], rig.Cli.Acts[2].Arguments.Take(4));
+        Assert.StartsWith("Deskbar wake.", rig.Cli.Acts[2].Arguments[4]);
+        Assert.False(File.Exists(Path.Combine(rig.InboxFolder, Earlier + ".md")));
+        Assert.Equal(Origin, rig.Harness.Manager.State.Manager!.Since);
+    }
+
+    // The same for a cold big manager that is not running: compacted, then resumed with the wake; nothing to stop.
+    [Fact]
+    public void A_wake_to_a_cold_big_manager_that_is_not_running_compacts_it_then_resumes_it_with_the_wake()
+    {
+        using var rig = WakeRig();
+        rig.WriteTranscript(Earlier, FableCall(TimeSpan.FromMinutes(86), 131_000));
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        Assert.Equal(2, rig.Cli.Acts.Count);
+        Assert.Equal(["-p", "--resume", Earlier, "/compact", "--model", "sonnet"], rig.Cli.Acts[0].Arguments);
+        Assert.Equal(["--bg", "--resume", Earlier, "--"], rig.Cli.Acts[1].Arguments.Take(4));
+        Assert.Equal(Origin, rig.Harness.Manager.State.Manager!.Since);
+    }
+
+    // A manager still in its cache's life (its last call 30 minutes ago) is not compacted, however big: the wake goes into
+    // its inbox, as every warm wake did before.
+    [Fact]
+    public void A_wake_to_a_warm_big_manager_still_goes_to_its_inbox()
+    {
+        using var rig = WakeRig();
+        Assert.True(rig.Inbox.Register(Earlier).IsSuccess);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+        rig.WriteTranscript(Earlier, FableCall(TimeSpan.FromMinutes(30), 131_000));
+
+        rig.Manager.Tick([ListedManager(rig)]);
+        rig.Settle();
+
+        Assert.Empty(rig.Cli.Acts);
+        Assert.StartsWith("Deskbar wake.", File.ReadAllText(Path.Combine(rig.InboxFolder, Earlier + ".md")));
     }
 
     // Post-merge review of #557: the poll's list can be stale (a click resumed the manager after it was read). A fresh read
