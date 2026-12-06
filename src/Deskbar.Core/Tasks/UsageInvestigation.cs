@@ -39,6 +39,21 @@ public sealed record UsageInvestigation(Guid TaskId, string Signal, DateTimeOffs
     /// keeper does not resume it (UsageInvestigations.Resting). Cleared once the session works again or the task stops waiting.
     /// </summary>
     public bool Stopped { get; init; }
+
+    /// <summary>
+    /// The latest start of its session failed (an untrusted folder, a `claude --bg` that exited, no session found), so no
+    /// session works on it. A start Claude Code only listed late (LateListing) is not a failure. Cleared when the session is
+    /// started again (UsageInvestigations.Decide's StartAgain). Nor is a session waiting on a question at its start
+    /// (WaitingAtStart): it joins the task, and the task's line says how to answer it.
+    /// </summary>
+    public bool StartFailed { get; init; }
+
+    /// <summary>How often a further trip started its session again after a failed start (at most UsageInvestigations.Restarts).</summary>
+    public int Restarts { get; init; }
+
+    /// <summary>When its session was last started (the trip, or the restart); null for a digest only and for records kept
+    /// before this existed, which count from <see cref="At"/>.</summary>
+    public DateTimeOffset? StartedAt { get; init; }
 }
 
 /// <summary>What a trip does, by the cooldown (<see cref="UsageInvestigations.Decide"/>).</summary>
@@ -52,6 +67,12 @@ public abstract record InvestigationStep
 
     /// <summary>An investigation is open: add a Deskbar line with the new numbers to its task, start nothing.</summary>
     public sealed record AddLine(Guid TaskId) : InvestigationStep;
+
+    /// <summary>
+    /// An investigation is open but no session ever worked on it (its start failed, or the day's cap left it a digest and
+    /// the cap allows one now): add the line and start its session, on the same task.
+    /// </summary>
+    public sealed record StartAgain(Guid TaskId) : InvestigationStep;
 
     /// <summary>Too soon after the last one closed: nothing, <paramref name="Why"/> goes to the trace.</summary>
     public sealed record Wait(string Why) : InvestigationStep;
@@ -75,6 +96,19 @@ public static class UsageInvestigations
     public const string DefaultModel = "sonnet";
 
     /// <summary>
+    /// How often further trips start a failed investigation's session again (so at most three starts in all): a start that
+    /// fails for a reason no retry cures, such as a folder still untrusted, must not be tried on every trip for the rest of
+    /// the day.
+    /// </summary>
+    public const int Restarts = 2;
+
+    /// <summary>
+    /// How long a start may go without a session before a trip counts it as gone (NoSessionYet). A start waits about 30
+    /// seconds for `claude --bg` and 12 for its listing, and a late-listed one joins its task within a minute or two.
+    /// </summary>
+    public static readonly TimeSpan StartGrace = TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// The cooldown (section 5). One investigation at a time: while one's task is open (not done, not closed, not gone), a
     /// trip of any signal adds a line to it. After it closes, the same signal waits <see cref="SameSignalGap"/> and any
     /// other <see cref="AnyGap"/>. At most <paramref name="perDay"/> sessions a local day; a trip past that gets the digest
@@ -93,8 +127,19 @@ public static class UsageInvestigations
         TimeZoneInfo zone, TimeSpan sameSignalGap, TimeSpan anyGap)
     {
         var tasks = past.Select(p => (Record: p, Task: board.Tasks.TryFirst(t => t.Id == p.TaskId))).ToList();
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(trip.At, zone).DateTime);
+        // Counted on the day the session was started, so a digest only started on a later day counts on that day.
+        var startedToday = past.Count(p => p.Started && DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(p.StartedAt ?? p.At, zone).DateTime) == today);
         var open = tasks.Where(p => p.Task.Map(IsOpen).GetValueOrDefault(false)).OrderByDescending(p => p.Record.At).ToList();
-        if (open.Count > 0) return new InvestigationStep.AddLine(open[0].Record.TaskId);
+        // An open investigation no session ever worked on would otherwise swallow every later trip as a line on a task
+        // nobody reads (2026-11-29: the 15:41 start failed on an untrusted folder, and the 16:25 trips became lines only,
+        // Deskbar task e69d3fcc). So such a trip starts the session again, still on the one open task: one whose start
+        // failed, up to Restarts times, and one the day's cap left a digest once the cap allows a session again.
+        if (open.Count > 0)
+            return open[0] is var (record, task) && NoSessionYet(record, task.Value, trip.At)
+                && (record.Started ? record.Restarts < Restarts : trip.Signal == UsageTrip.Manual || startedToday < perDay)
+                ? new InvestigationStep.StartAgain(record.TaskId)
+                : new InvestigationStep.AddLine(open[0].Record.TaskId);
         if (trip.Signal == UsageTrip.Manual) return new InvestigationStep.Start();
 
         var recent = tasks.Select(p => (p.Record, Closed: ClosedAt(p.Record, p.Task)))
@@ -104,10 +149,20 @@ public static class UsageInvestigations
             return new InvestigationStep.Wait(
                 $"the investigation of {recent[0].Record.Signal} closed at {recent[0].Closed.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC, too recently");
 
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(trip.At, zone).DateTime);
-        var startedToday = past.Count(p => p.Started && DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(p.At, zone).DateTime) == today);
         return startedToday >= perDay ? new InvestigationStep.DigestOnly() : new InvestigationStep.Start();
     }
+
+    // No session has worked on the investigation and none is on its way: the start failed (a start still in flight, or one
+    // Claude Code listed late, is neither failed nor without its Started), or none was started (a digest only), and the task
+    // holds no session and the record names none.
+    //
+    // A start that never reported back counts as gone after StartGrace: the app closed (an update, a crash) before its
+    // session was found, so Failed never ran, or a start listed late died before Claude Code listed it. Without the grace
+    // such a record would read "in flight" for its two days in state.json and swallow every trip again (review of the
+    // branch, finding 1). A record kept before StartedAt existed counts from its trip.
+    static bool NoSessionYet(UsageInvestigation record, TaskItem task, DateTimeOffset now) =>
+        record.SessionId is null && task.Sessions.Count == 0
+        && (!record.Started || record.StartFailed || now - (record.StartedAt ?? record.At) >= StartGrace);
 
     /// <summary>An investigation's task is open while it is neither done nor closed: asked, working, or not yet begun.</summary>
     public static bool IsOpen(TaskItem task) => task.Status is not (TaskStatus.Done or TaskStatus.Closed);
