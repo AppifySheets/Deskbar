@@ -120,9 +120,11 @@ public abstract record ManagerStep
     /// <summary>
     /// A new day's manager made from yesterday's job (task b0a3537d): stop it when it runs (<paramref name="StopFirst"/>),
     /// resume it by <paramref name="JobId"/> with /clear, then give the cleared conversation its first turn.
-    /// <paramref name="Conversation"/> is the job's conversation before the clear, as the list shows it.
+    /// <paramref name="Conversation"/> is the job's conversation before the clear, as the list shows it, and
+    /// <paramref name="StartedWith"/> the flags the job was started with, which the cleared record keeps: the job runs
+    /// with them whatever the settings say by the time the clear is done.
     /// </summary>
-    public sealed record Reuse(string JobId, string Conversation, Maybe<ClaudeAgent> StopFirst) : ManagerStep;
+    public sealed record Reuse(string JobId, string Conversation, Maybe<ClaudeAgent> StopFirst, string StartedWith) : ManagerStep;
 
     /// <summary>
     /// A manager runs in the manager folder that is not the stored one (a start whose session was not listed in time
@@ -695,6 +697,15 @@ public static class ManagerSession
         // and attaching a window to that row makes `claude attach` wake the session itself, beside any wake of Deskbar's.
         // Such a manager counts as not listed, so it is resumed (today's, transcript on disk) or replaced.
         var agent = stored.Bind(record => listed.TryFirst(a => a.SessionId == record.SessionId && a.HasProcess));
+
+        // A NEW DAY'S JOB RUNNING UNDER A CONVERSATION THE RECORD DOES NOT KNOW (review of task b0a3537d): a /clear typed in
+        // the manager's terminal or sent from the phone gave the job a new conversation, so `agent` finds nothing, and the
+        // Claim below would carry yesterday's conversation into today with no clear. The job is reused instead, unless it
+        // is busy: then it is claimed and attached, as a busy job of yesterday's always is (never stop work in progress).
+        if (agent.HasNoValue && stored.HasValue && stored.Value.Day != today
+            && Reusable(stored.Value, listed, inManagerFolder, startFlags) is { HasValue: true } moved
+            && moved.Value.HasProcess && !moved.Value.Busy)
+            return new ManagerStep.Reuse(stored.Value.JobId, moved.Value.SessionId, moved, stored.Value.StartedWith!);
         // Task review, Important: a start whose session Claude Code did not list within the search stored nothing, yet
         // runs on. Starting again would put a second Fable manager beside it that nothing ever stops (the keeper leaves
         // the manager folder alone), so a manager found in the folder is today's. Only background sessions: the trust
@@ -716,7 +727,7 @@ public static class ManagerSession
                 : new ManagerStep.StartNew(Maybe<ClaudeAgent>.None)
             : agent.HasValue && agent.Value.Busy ? new ManagerStep.Attach(agent.Value)
             : Reusable(record, listed, inManagerFolder, startFlags) is { HasValue: true } job
-                ? new ManagerStep.Reuse(record.JobId, job.Value.SessionId, job.Value.HasProcess ? job : Maybe<ClaudeAgent>.None)
+                ? new ManagerStep.Reuse(record.JobId, job.Value.SessionId, job.Value.HasProcess ? job : Maybe<ClaudeAgent>.None, record.StartedWith!)
             : new ManagerStep.StartNew(agent);
     }
 
@@ -731,6 +742,10 @@ public static class ManagerSession
     public static Maybe<ClaudeAgent> Reusable(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed,
         Func<ClaudeAgent, bool> inManagerFolder, string? startFlags) =>
         startFlags is not null && record.StartedWith == startFlags
-            ? listed.TryFirst(a => a.Background && inManagerFolder(a) && a.ShortId.GetValueOrDefault("") == record.JobShortId)
+            // The running row first, should the list ever show an ended row of the job beside it: reusing the ended one
+            // would stop nothing, and the /clear's resume would then fork the running job.
+            ? listed.Where(a => a.Background && inManagerFolder(a) && a.ShortId.GetValueOrDefault("") == record.JobShortId)
+                .OrderByDescending(a => a.HasProcess)
+                .TryFirst()
             : Maybe<ClaudeAgent>.None;
 }

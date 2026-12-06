@@ -363,8 +363,16 @@ public sealed class ManagerActions : IDisposable
             // Yesterday's job cleared (task b0a3537d), the message its first turn, as a start makes it; stored on the record
             // the clear made, as a start's message is.
             ManagerStep.Reuse reuse => Reused(reuse, day, delivered)
-                .Select(found => found.Tap(_ => StoreOnNewRecord(delivered, message)))
-                .Select(found => found.IsSuccess ? Result.Success() : Result.Failure(found.Error)),
+                .Select(found =>
+                {
+                    StoreOnNewRecord(delivered, message);
+                    // Cleared, but its first turn did not start (review of task b0a3537d): the message waits in the cleared
+                    // conversation's inbox, where its next turn's waiter finds it, as a wake's failed resume leaves it.
+                    return found.IsSuccess ? Result.Success()
+                        : manager.State.Manager is { } cleared && cleared.Day == day && cleared.JobId == reuse.JobId && cleared.SessionId != reuse.Conversation
+                            ? Waits(cleared.SessionId, delivered, found.Error)
+                            : Result.Failure(found.Error);
+                }),
             // A message Send could not store (no record for today yet: the page's own Open was still starting the manager)
             // is stored here, on the record that exists by now, so its bubble is drawn and the answer still asks (AfterPrompt).
             ManagerStep.Resume resume => Observable.Defer(() =>
@@ -446,14 +454,20 @@ public sealed class ManagerActions : IDisposable
     // given the conversation a new one, and the flags it started with (StartedWith), which a new day compares before it
     // reuses the job (task b0a3537d).
     IObservable<Result<ClaudeAgent>> Started(DateOnly day, string? firstMessage = null, bool keepMessages = true) =>
-        Briefed(briefing => OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, firstMessage, asks: Asks), folder))
-            // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
-            .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
-            {
-                Messages = keepMessages && manager.State.Manager is { } before && before.Day == day ? before.Messages : null,
-                ResumeId = agent.SessionId,
-                StartedWith = ManagerSession.StartFlags(briefing, shim, Asks),
-            }))));
+        Briefed(briefing =>
+        {
+            // Read once, so the record stores the flags the start was really given, even if the setting changes before
+            // the session is listed (review of task b0a3537d).
+            var asks = Asks;
+            return OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, firstMessage, asks: asks), folder))
+                // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
+                .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
+                {
+                    Messages = keepMessages && manager.State.Manager is { } before && before.Day == day ? before.Messages : null,
+                    ResumeId = agent.SessionId,
+                    StartedWith = ManagerSession.StartFlags(briefing, shim, asks),
+                })));
+        });
 
     // Whether the manager is started asking (permission mode default) rather than refused (dontAsk): StartArguments has why.
     bool Asks => manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true };
@@ -501,21 +515,26 @@ public sealed class ManagerActions : IDisposable
 
     IObservable<Result<ClaudeAgent>> Reused(ManagerStep.Reuse reuse, DateOnly day, string? firstMessage = null) =>
         StopFirst(reuse.StopFirst)
-            .SelectMany(_ => Gone(reuse.Conversation, RestoreChecks))
+            .SelectMany(_ => Gone(reuse.Conversation, RestoreChecks, ShortOf(reuse.JobId)))
             .SelectMany(gone => gone ? ClearedJob(reuse) : Observable.Return(Result.Failure<string>("it was still running after its stop")))
             .SelectMany(cleared => cleared.IsSuccess
-                ? FirstTurn(reuse.JobId, cleared.Value, day, firstMessage)
+                ? FirstTurn(reuse, cleared.Value, day, firstMessage)
                 // Nothing was cleared, or the clear could not be seen: a new manager, as before this change. The job is
                 // stopped once more first, since a clear that ran but was not seen in time left it running, and nothing
-                // would stop it once the record names the new manager. A stop that fails is traced and starts it anyway,
-                // as StopFirst does.
+                // would stop it once the record names the new manager. Still running after that: nothing starts, as the
+                // page's Clear refuses (Cleared), since two managers would then run side by side for good.
                 : Observable.Defer(() =>
                     {
                         trace?.Invoke($"manager: job {reuse.JobId} not reused ({cleared.Error}), starting a new manager");
                         return OnScheduler(() => sessions.StopNow(ShortOf(reuse.JobId)));
                     })
                     .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
-                    .SelectMany(_ => Started(day, firstMessage, keepMessages: false)));
+                    .Do(stopped => stopped.TapError(e => trace?.Invoke($"manager: job {reuse.JobId} not stopped: {e}")))
+                    .SelectMany(_ => Gone(reuse.Conversation, RestoreChecks, ShortOf(reuse.JobId)))
+                    .SelectMany(gone => gone
+                        ? Started(day, firstMessage, keepMessages: false)
+                        : Observable.Return(Result.Failure<ClaudeAgent>(
+                            "The manager could not be cleared, and it is still running after its stop, so no new one was started. Try again in a moment."))));
 
     // Step 2, then step 3's wait: the cleared conversation's id.
     IObservable<Result<string>> ClearedJob(ManagerStep.Reuse reuse) =>
@@ -542,17 +561,19 @@ public sealed class ManagerActions : IDisposable
                 : Observable.Return(Result.Failure<string>("the cleared conversation was not listed in time")));
 
     // Steps 3 and 4: today's record for the cleared conversation, then its first turn by a stop and a resume with the message.
-    IObservable<Result<ClaudeAgent>> FirstTurn(string jobId, string conversation, DateOnly day, string? firstMessage) =>
+    // The record keeps the flags the job runs with (Reuse.StartedWith), not the settings' flags of this moment.
+    IObservable<Result<ClaudeAgent>> FirstTurn(ManagerStep.Reuse reuse, string conversation, DateOnly day, string? firstMessage) =>
         Observable.Defer(() =>
         {
-            manager.SetManagerSession(new ManagerRecord(conversation, day, scheduler.Now) { ResumeId = jobId, StartedWith = StartFlagsNow });
+            var jobId = reuse.JobId;
+            manager.SetManagerSession(new ManagerRecord(conversation, day, scheduler.Now) { ResumeId = jobId, StartedWith = reuse.StartedWith });
             trace?.Invoke($"manager: job {jobId} cleared into conversation {conversation}");
             return OnScheduler(() => sessions.StopNow(ShortOf(jobId)));
         })
         .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
         .SelectMany(_ => Gone(conversation, RestoreChecks))
         .SelectMany(gone => gone
-            ? OnScheduler(() => ResumeRetiringWaiter(conversation, [.. ManagerSession.ResumeArguments(jobId), "--", firstMessage ?? ManagerSession.FirstMessage]))
+            ? OnScheduler(() => ResumeRetiringWaiter(conversation, [.. ManagerSession.ResumeArguments(reuse.JobId), "--", firstMessage ?? ManagerSession.FirstMessage]))
             : Observable.Return(Result.Failure<ClaudeAgent>("The manager was cleared, but it was still running after the stop before its first turn. Open it again in a moment.")));
 
     // Yesterday's idle manager is stopped before today's starts, so two managers never run side by side. `claude stop`
@@ -813,7 +834,7 @@ public sealed class ManagerActions : IDisposable
                     // The job to clear in place of a new start (task b0a3537d), when the record's flags are today's and it is still listed.
                     Maybe.From(manager.State.Manager).Bind(record => ManagerSession.Reusable(record, list,
                             agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow)
-                        .Map(row => new ManagerStep.Reuse(record.JobId, row.SessionId, Maybe<ClaudeAgent>.None)))),
+                        .Map(row => new ManagerStep.Reuse(record.JobId, row.SessionId, Maybe<ClaudeAgent>.None, record.StartedWith!)))),
                 error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read, so the manager was not cleared:\n\n{error}"))))
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(done =>
@@ -952,12 +973,21 @@ public sealed class ManagerActions : IDisposable
     // Whether a fresh `claude agents --json` no longer lists the session, read up to `checks` times. A list that cannot be
     // read is "cannot tell", which never resumes. A row listed with no process counts as gone (task 7e59e27c): it runs
     // nothing, so a resume of it starts no copy, and a wake parked for it would wait for a turn that never comes.
-    IObservable<bool> Gone(string sessionId, int checks) =>
-        OnScheduler(sessions.ListNow).SelectMany(listed =>
+    IObservable<bool> Gone(string sessionId, int checks, string? jobShort = null)
+    {
+        // THE JOB, NOT ONLY THE CONVERSATION (review of task b0a3537d). Every resume goes by the job's id (JobOf), so the
+        // check before it must see the job running under ANY conversation: after a /clear typed in the manager's terminal
+        // or sent from the phone, the record's conversation no longer runs while the job does, and a resume then would
+        // fork a copy. `jobShort` names the job when the caller knows it; otherwise it is today's record's job for this
+        // conversation, or the conversation's own short id (a job never cleared).
+        var job = jobShort ?? ShortOf(JobOf(sessionId));
+        return OnScheduler(sessions.ListNow).SelectMany(listed =>
             listed.IsFailure ? Observable.Return(false)
-            : !ClaudeAgents.Runs(listed.Value, sessionId) ? Observable.Return(true)
-            : checks > 1 ? Observable.Timer(ResumePause, scheduler).SelectMany(_ => Gone(sessionId, checks - 1))
+            : !ClaudeAgents.Runs(listed.Value, sessionId) && !listed.Value.Any(a => a.HasProcess && a.ShortId.GetValueOrDefault("") == job)
+                ? Observable.Return(true)
+            : checks > 1 ? Observable.Timer(ResumePause, scheduler).SelectMany(_ => Gone(sessionId, checks - 1, job))
             : Observable.Return(false));
+    }
 
     // The wake left in the inbox when it could not be resumed with it. A page message waiting there reaches the manager
     // through the waiter too, so it carries the echo request (ManagerSession.ByWaiter, task fa99f981); a wake stays as it is.
