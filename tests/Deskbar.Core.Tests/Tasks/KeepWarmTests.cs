@@ -130,6 +130,22 @@ public class KeepWarmTests
     public void A_cache_past_fifty_five_minutes_is_cold() =>
         Assert.Contains("cold", Judge(Candidate(), Call(55, 300_000)).Error);
 
+    // Task cd7d1694: the scan traces a verdict only when its text changes, so a cold verdict must read the same on every
+    // scan until the session makes a new call. It named "N minutes ago", which changed each scan and flooded the trace.
+    [Fact]
+    public void A_cold_verdict_reads_the_same_on_every_scan_until_a_new_call()
+    {
+        var candidate = Candidate();
+        var last = Call(120, 300_000);
+        var thisScan = KeepWarm.Judge(candidate, last, ResumeCompaction.HourCache, default, 0, false, Now, TimeZoneInfo.Utc).Error;
+        var nextScan = KeepWarm.Judge(candidate, last, ResumeCompaction.HourCache, default, 0, false, Now.AddMinutes(1), TimeZoneInfo.Utc).Error;
+        var newerCall = KeepWarm.Judge(candidate, Call(90, 300_000), ResumeCompaction.HourCache, default, 0, false, Now, TimeZoneInfo.Utc).Error;
+
+        Assert.Equal("its cache is cold, its last call was at Sun 10:00", thisScan);
+        Assert.Equal(thisScan, nextScan);
+        Assert.NotEqual(thisScan, newerCall);
+    }
+
     [Fact]
     public void Only_the_one_hour_cache_is_kept() =>
         Assert.Contains("1-hour", Judge(Candidate(), Call(20, 300_000), life: ResumeCompaction.MinutesCache).Error);
