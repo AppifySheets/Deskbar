@@ -1067,8 +1067,11 @@ public sealed partial class RemoteControl
             ["new", _] when service.Board.TaskOf(session) is { HasValue: true } current
                 && current.Value.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou => ControlReply.Fail(
                 $"Session {session} already works on task {current.Value.Id.ToString()[..8]} \"{current.Value.Title}\". "
-                + $"Do not create a second task: for a follow-up run task later - --session {session}, and to split off part of the work run task subtask - --session {session} (each with the title on stdin)."),
-            ["new", var title] => Changed(service.Create(title, Here(), service.NewSession(session, folder ?? ""))),
+                + $"Do not create a second task: for a follow-up run task later - --session {session}, and to split off part of the work run task subtask - --session {session} (each with a short title on stdin, the brief below a blank line)."),
+            // The text's first line is the title and the lines below it the description (TaskText, Deskbar task b329f56a),
+            // and a title over TaskText.SessionTitleLimit is refused before anything is made. `later` and `subtask` too.
+            ["new", var title] => Changed(TaskText.ForSession(title)
+                .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))),
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
             // The text may end in a `--options` line and the options, one per line (AnswerOptions): split here, checked before
             // the task is looked up, so a bad list refuses the whole ask and stores nothing.
@@ -1096,7 +1099,8 @@ public sealed partial class RemoteControl
                 .Bind(c => service.SettleComment(c.Id, true, session).Map(() => service.Board.Tasks.First(t => t.Comments.Any(x => x.Id == c.Id))))),
             // The follow-up is linked as related to the session's own task, when it has one (task fa1e6a74), so the note
             // says where it came from and the task lists what it left behind.
-            ["later", var title] => Changed(service.AddNoteFrom(session, title, Here())),
+            ["later", var title] => Changed(TaskText.ForSession(title)
+                .Bind(text => service.AddNoteFrom(session, text.Title, Here(), description: text.Description))),
             // `task add` with --session: the script form with its flags, linked the same way as `later` (TaskAdd).
             ["add", .. var more] => TaskAdd(service, more, from, session),
             // A pull request by its URL (task e7aa49b1). Anything that is not one GitHub pull request link is refused
@@ -1172,9 +1176,11 @@ public sealed partial class RemoteControl
     ControlReply SessionSubtask(TaskService service, string session, string? folder, string[] words) =>
         SubtaskWords.Parse(words)
             .Ensure(w => w.Start || w.Model is null, "--model names the started session's model; with --no-start no session starts")
-            .Bind(w => (w.Model is { } given ? ClaudeStart.Model(given).Map(Maybe.From) : Result.Success(Maybe<string>.None))
-                .Bind(model => service.AddSubtask(session, w.Title!)
-                    .Map(made => (Task: made, Started: w.Start ? StartSubtask(service, made, session, folder, model) : Maybe<Result>.None))))
+            // The title and the brief below it (TaskText, Deskbar task b329f56a), a long title refused like the model's name.
+            .Bind(w => TaskText.ForSession(w.Title!).Bind(text =>
+                (w.Model is { } given ? ClaudeStart.Model(given).Map(Maybe.From) : Result.Success(Maybe<string>.None))
+                .Bind(model => service.AddSubtask(session, text.Title, text.Description)
+                    .Map(made => (Task: made, Started: w.Start ? StartSubtask(service, made, session, folder, model) : Maybe<Result>.None)))))
             .Match(made => SubtaskReply(service.Board.Tasks.First(t => t.Id == made.Task.Id), made.Started), ControlReply.Fail);
 
     // The start itself (see above): None when --no-start asked for none, else whether it got under way.

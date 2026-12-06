@@ -685,8 +685,8 @@ public static class SessionBriefing
         // task (TaskBoard.Join), and only other work needs a new task. It used to say every prompt needed a new task, and
         // the session made a duplicate of the task it was still working on.
         : closed.HasValue
-            ? $"Deskbar: the user closed your task {closed.Value.Id.ToString()[..8]} \"{Cut(closed.Value.Title)}\". If this message carries on with that work, run {Shim} task join {closed.Value.Id.ToString()[..8]} --session {sessionId} to reopen it; if it is about something else, run {Shim} task new - --session {sessionId} with the title on stdin (a heredoc).\n"
-        : $"Deskbar: this session has no task yet. Once you know what you are working on, run {Shim} task join <id> --session {sessionId} with an id from {Shim} task list, or {Shim} task new - --session {sessionId} with the title on stdin (a heredoc).\n";
+            ? $"Deskbar: the user closed your task {closed.Value.Id.ToString()[..8]} \"{Cut(closed.Value.Title)}\". If this message carries on with that work, run {Shim} task join {closed.Value.Id.ToString()[..8]} --session {sessionId} to reopen it; if it is about something else, run {Shim} task new - --session {sessionId} with a short title on stdin, the brief below a blank line (a heredoc).\n"
+        : $"Deskbar: this session has no task yet. Once you know what you are working on, run {Shim} task join <id> --session {sessionId} with an id from {Shim} task list, or {Shim} task new - --session {sessionId} with a short title on stdin, the brief below a blank line (a heredoc).\n";
 
     // DESKBAR WATCHES THE PULL REQUEST (Deskbar task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md):
     // appended to the prompt line of an in-progress task while TaskService.IsWatched says Deskbar's poll of its repository
@@ -910,14 +910,14 @@ public static class SessionBriefing
         offered.Count == 0
             ? [
                 "There are no open tasks for you to join. Once you know what this session is working on, create its task:",
-                $"  {Shim} task new - --session {sessionId}   (the title on stdin, as below)",
+                $"  {Shim} task new - --session {sessionId}   (as below)",
               ]
             : [
                 "This session has no task yet. Once you know what it is working on, join the task it continues, or create one if none fits. Open tasks:",
                 .. offered.Take(ListLength).Select(t => $"  {Describe(t)}"),
                 .. offered.Count > ListLength ? [$"  and {offered.Count - ListLength} more: {Shim} task list"] : Array.Empty<string>(),
                 $"Join one: {Shim} task join <id> --session {sessionId}",
-                $"Or create one: {Shim} task new - --session {sessionId}   (the title on stdin, as below)",
+                $"Or create one: {Shim} task new - --session {sessionId}   (as below)",
               ];
 
     // A SESSION THAT CONTINUES AN EARLIER ONE (B3 of the limit-resume fix, 2026-11-28). A resume of a background session
@@ -1076,7 +1076,7 @@ public static class SessionBriefing
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
-        $"  {Shim} task later - --session {sessionId}   (a follow-up for Claude on your workspace, its title on stdin, linked as related)",
+        $"  {Shim} task later - --session {sessionId}   (a follow-up for Claude on your workspace, linked as related)",
         // SESSIONS REPORT DESKBAR'S OWN BUGS (Deskbar task 97354d8c, Petre: "whenever a bug or inconsistency in deskbar is
         // identified by a task, file a bug report in deskbar. tell sessions to look for inconsistencies and file bugs
         // automatically, without user's involvement, let them know if they want to know"). Every task session drives
@@ -1123,7 +1123,12 @@ public static class SessionBriefing
         $"Before you start, look through {Shim} task list and task list --closed for the same or related work, and read what their sessions did. Link it:",
         $"  {Shim} task relate <id> --session {sessionId}   (sessions on both tasks see it; task unrelate <id> removes it)",
         $"  {Shim} task duplicate-of <id> --session {sessionId}   (the same work as <id>, or a small change to what <id> still builds: your task closes as its duplicate, <id>'s session is told)",
-        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
+        // A SHORT TITLE, THE BRIEF BELOW IT (Deskbar task b329f56a, TaskText): sessions put whole briefs on the title line,
+        // 400 to 1650 characters of it. `task new`, `later`, `subtask` and `add` now take the first line as the title and
+        // the lines after it as the description, and refuse a session's title over 80 characters with a message that
+        // says the rest (plain words, no slash command). The briefing had 4 characters to spare, so this line gained the
+        // brief and the `later` and Choice lines gave up their "title on stdin", which the free-text line already says.
+        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work, the brief below it after a blank line. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know, with no progress logs, measurements, spike notes or findings dumps.",
         "Never close or delete a task, and leave the user's own notes alone unless they ask.",
     ];
 

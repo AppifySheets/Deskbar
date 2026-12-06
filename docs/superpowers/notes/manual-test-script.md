@@ -2646,3 +2646,13 @@ CW2. A session ends its turn so a slot frees: within a poll the line is back to 
 CW3. While a carry-on waits, let the usage pace drop to 0 again (the reserve, or `usage-hold`): its line ends ", waits: usage reserve ..." (or "usage held ..."), and the Inbox puts it back under "Usage limit" with the red ceiling.
 CW4. While a carry-on waits, let the machine get busy: its line ends ", waits: machine busy", and the Inbox moves it to "Machine busy" with the chip. The same holds for "Told to carry on after the machine calmed down".
 CW5. `deskbar.cmd task overview` lists a carry-on among the tasks held for the machine only while its line names the busy machine.
+
+## A session's task gets a short title and its brief as the description
+
+(Deskbar task b329f56a.) Sessions put whole briefs on the title line, because `task new -`, `later -`, `subtask -` and `add -` took all of stdin as the title.
+
+ST1. From a session with a task, run `task subtask - --session <id> --no-start` with "Split the docs", a blank line and two lines of brief on stdin: the subtask's line reads "Split the docs", and its page shows the two lines as its description.
+ST2. The same with a first line of 81 characters or more: refused, the message says the title is at most 80 characters and the brief goes below a blank line; no task appears.
+ST3. `task later -` and `task add - --session <id>` behave as ST1 and ST2. A one-line text gives a task with no description, as before.
+ST4. `task add -` with no `--session`, a 100-character first line and a brief: added, with the long title and the brief as its description.
+ST5. Type a two-line note in the panel's add box (Shift+Enter): it keeps both lines in its title, as before.

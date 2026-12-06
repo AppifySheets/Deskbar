@@ -360,6 +360,7 @@ From PowerShell, pipe the text in:
 & $ts task done --session <id>
 'Rename the guard' | & $ts task later - --session <id>    # a note on the session's workspace, related to its task
 'Split the docs' | & $ts task subtask - --session <id>    # a subtask of the session's own task, its own session started at once (--no-start: none)
+"Split the docs`n`nMove the scripts table to its own page." | & $ts task subtask - --session <id>   # title on the first line (at most 80 characters), the brief below a blank line becomes its description
 & $ts task family --session <id>                          # its task's parent, siblings and their sessions
 ```
 

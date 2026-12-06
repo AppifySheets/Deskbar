@@ -124,8 +124,17 @@ public static class ClaudeStart
     // pictures alone, still titled "Picture" or "Pictures" (TaskImages.HasStandInTitle), is asked to be named.
     static string TitleAsk(TaskItem task) =>
         TaskImages.HasStandInTitle(task.Title, task.Description) ? NameStandIn(task.Id)
-        : task.Title.Length > LongTitle ? ShortenTitle(task.Id)
+        : task.Title.Length > LongTitle && !ShortAtTheSource(task) ? ShortenTitle(task.Id)
         : "";
+
+    // A TITLE A SESSION ALREADY KEPT SHORT IS NOT ASKED AGAIN (Deskbar task b329f56a). `task new`, `later`, `subtask` and
+    // `add --session` take the first line of a session's text as the title (at most TaskText.SessionTitleLimit, 80) and
+    // the brief below it as the description. Such a task's title is a name, not a request, even past LongTitle's 60, and
+    // ShortenTitle's "Deskbar keeps the user's words" would be wrong for words a session wrote. A task with a
+    // description and a title within the session limit is taken as that; a dictated request typed whole as the title,
+    // the case LongTitle is for, has no description.
+    static bool ShortAtTheSource(TaskItem task) =>
+        !string.IsNullOrWhiteSpace(task.Description) && task.Title.Length <= TaskText.SessionTitleLimit;
 
     // A TASK OF PICTURES ALONE IS ASKED TO BE NAMED IN ITS FIRST MESSAGE (task 5d4aa972, the user: "why didn't it rename
     // the task from the screenshot?"). Task a662f8c3 put that ask only in the hook's briefing (SessionBriefing.StandInTitle),
