@@ -49,24 +49,29 @@ public partial class FloatingBar
     internal string RunChipText => ClaudeRuns.TextOf(shownRuns);
 
     // The tasks the chip counts now, in the list's order (ClaudeRuns). Only a task that could count is asked for its mark:
-    // an open, unsnoozed one with a live session, a start in flight, or a "Waits to" or limit line.
+    // an open, unsnoozed one with a live session, a start in flight, a "Waits to" or limit line, or a line the busy machine
+    // holds it by (task e543e92e: a session paused for the load whose process has gone still carries on without him once
+    // the load drops, so it is pending like the rest of the machine hold, ClaudeRuns' header).
     IReadOnlyList<RunEntry> RunEntriesNow()
     {
         if (taskService is not { } service) return [];
         var busy = ClaudeBusyTest;
         var knows = KnowsClaudeActivity();
         var limit = InboxMarks.WaitsForLimit(knows);
+        // The panel's own test for "Machine busy" (TasksBoard.Inbox's SplitOf), so the chip's pending half holds what the
+        // Claude card's teal chip counts (task e543e92e).
+        var machine = InboxMarks.WaitsForMachine(knows);
         bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
         // The panel's own test for "Waiting for a slot" (TasksBoard.Inbox's SplitOf), so the list and the panel agree.
         bool WaitsForSlot(TaskItem t) =>
             knows && (InboxMarks.WaitsForSlot(t) || (t.Assignee.IsClaude && service.WaitsForSlot(t.Id) && busy?.Invoke(t) != true));
         InboxMark MarkOf(TaskItem t) =>
             InboxTabs.MarkOf(t, limit, busy: busy, hollow: x => service.DeliveryOf(x).Shipping, asksPermission: AsksPermission,
-                @unchecked: x => service.DeliveryOf(x).Unchecked, replied: Replied);
+                @unchecked: x => service.DeliveryOf(x).Unchecked, replied: Replied, waitsForMachine: machine);
         return ClaudeRuns.Order(service.Board.Tasks
             .Where(t => t is { IsOpen: true, IsSnoozed: false })
             .Select(t => (Task: t, Starting: ClaudeStarting(t), Slot: WaitsForSlot(t)))
-            .Where(x => x.Task.HasLiveSession || x.Starting || x.Slot || limit(x.Task))
+            .Where(x => x.Task.HasLiveSession || x.Starting || x.Slot || limit(x.Task) || machine(x.Task))
             .Select(x => ClaudeRuns.EntryOf(x.Task, MarkOf(x.Task), x.Starting, x.Slot, busy?.Invoke(x.Task) == true))
             .Where(entry => entry.HasValue).Select(entry => entry.Value));
     }

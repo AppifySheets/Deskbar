@@ -16,9 +16,18 @@ namespace Deskbar.Core.Tasks;
 // WHAT COUNTS (the mockup's "What the chip counts"):
 //   pending   a start in flight (ClaudeSessions.Starting: asked for, the session not found yet), a start or resume held
 //             for a slot under the session cap or the pace (InboxSection.WaitingForSlot), one held for the usage limit
-//             (InboxMark.UsageLimit). Nothing runs yet, but it will without him.
+//             (InboxMark.UsageLimit), one the busy machine holds (InboxMark.MachineBusy, see below). Nothing runs yet, but
+//             it will without him.
 //   running   a live session on an open task, at work on a turn or idle between turns (TaskBoard.ClaudeStillWorking's
 //             test, plus a Done task with a turn in flight, InboxTabs.DoneAtWork, which wears the working mark).
+//
+// THE MACHINE HOLD IS PENDING (Deskbar task e543e92e, option A of the question asked there; Petre: "27 17 vs whatever's at
+// the top; what's running vs working?"). The chip was built before the machine-busy hold (task c454d19a) and never learned
+// its mark, so the 33 tasks the Claude card's teal chip counted were split across both halves under the wrong words: a
+// session paused until the load drops, its process still alive, read "running, idle", and a carry-on the busy machine
+// keeps back (a message CommentWaker holds for a slot) read "pending, waiting for a slot". Neither said machine. Now a task
+// wearing the MachineBusy mark is pending with the words "machine busy", whether its session is alive or not, so "running"
+// means a session free to work, and the pending half holds every task the Claude card's teal chip counts.
 // NOT COUNTED: anything waiting on him (a question, a permission, a went-quiet hand-back, a merge, a deploy, a Done task
 // waiting to be closed). Those already have their own kind buttons, and a press there is the way to them. A start in flight
 // is pending even on a task that still asks: the press just made is the newer news. A closed or snoozed task never counts.
@@ -29,7 +38,7 @@ public enum RunPhase { Pending, Running }
 
 /// <summary>
 /// One task in the chip's list: its phase, the words after its title ("starting", "waiting for a slot", "usage limit",
-/// "working", "idle") and the moment its list order is taken from (see <see cref="ClaudeRuns.Order"/>).
+/// "machine busy", "working", "idle") and the moment its list order is taken from (see <see cref="ClaudeRuns.Order"/>).
 /// </summary>
 public sealed record RunEntry(Guid Id, string Title, RunPhase Phase, string Words, DateTimeOffset Since);
 
@@ -57,14 +66,17 @@ public static class ClaudeRuns
         !task.IsOpen || task.IsSnoozed ? Maybe<RunPhase>.None
         : starting ? RunPhase.Pending
         : WaitsOnYou.Contains(mark) ? Maybe<RunPhase>.None
-        : mark == InboxMark.UsageLimit || waitsForSlot ? RunPhase.Pending
+        // The machine hold before the slot: a carry-on it keeps back also waits in CommentWaker for a slot, and the machine
+        // is the reason it does (task e543e92e, see the header).
+        : mark is InboxMark.UsageLimit or InboxMark.MachineBusy || waitsForSlot ? RunPhase.Pending
         : task.HasLiveSession && (task.Status != TaskStatus.Done || mark == InboxMark.Working) ? RunPhase.Running
         : Maybe<RunPhase>.None;
 
     // The words after the title: why a pending task does not run yet, or whether a running one has a turn in flight.
     static string WordsOf(RunPhase phase, InboxMark mark, bool starting, bool waitsForSlot, bool busy) =>
         phase == RunPhase.Pending
-            ? starting ? "starting" : mark == InboxMark.UsageLimit ? "usage limit" : waitsForSlot ? "waiting for a slot" : "pending"
+            ? starting ? "starting" : mark == InboxMark.UsageLimit ? "usage limit" : mark == InboxMark.MachineBusy ? "machine busy"
+                : waitsForSlot ? "waiting for a slot" : "pending"
             : busy || mark == InboxMark.Working ? "working" : "idle";
 
     // The order's moment. Pending: the task's last change, which a start held back or just asked for has just made (a new

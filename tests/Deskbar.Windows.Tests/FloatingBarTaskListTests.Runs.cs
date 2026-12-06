@@ -44,6 +44,28 @@ public partial class FloatingBarTaskListTests
         Assert.Equal("2 running", t.Bar.RunChipText);
     });
 
+    // The busy machine's hold is pending with its reason (task e543e92e): a session paused for the load, its process alive,
+    // is not one more "running", and a carry-on held back with no live session still counts, as the Claude card's teal chip
+    // counts it.
+    [Fact]
+    public void A_task_the_busy_machine_holds_is_pending_with_live_session_or_not() => StaThread.Run(() =>
+    {
+        using var t = Build(knowsActivity: () => true, claudeBusy: task => task.Sessions.Any(s => s.Id == "s1"));
+        ClaudeLines(t, on: false);
+        var busy = t.Tasks.Create("Cache the icon lookups", t.Gepha, Session("s1")).Value.Id;
+        var paused = t.Tasks.Create("Bar blink on window switch", t.Gepha, Session("s2")).Value.Id;
+        var carryOn = t.Tasks.Create("Quick find typing lag", t.Gepha, Session("s3")).Value.Id;
+        new[] { busy, paused, carryOn }.ToList().ForEach(id => t.Tasks.SetStatus(id, Deskbar.Core.Tasks.TaskStatus.InProgress));
+        t.Tasks.SetStatusLine(paused, BusyPause.Line);
+        t.Tasks.SessionEnded("s3");
+        t.Tasks.SetStatusLine(carryOn, BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy");
+        t.Bar.UpdateLayout();
+
+        Assert.Equal("1 running · 2 pending", t.Bar.RunChipText);
+        Assert.Equal(["machine busy", "machine busy", "working"], t.Bar.RunsShown.Select(r => r.Words));
+        Assert.Equal(["Cache the icon lookups"], t.Bar.RunsShown.Where(r => r.Phase == RunPhase.Running).Select(r => r.Title));
+    });
+
     // Nothing runs and nothing waits to: no chip, and with no kind button either the row stays hidden.
     [Fact]
     public void With_nothing_running_there_is_no_chip() => StaThread.Run(() =>
