@@ -128,7 +128,12 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     Func<string, Maybe<Guid>, Result<string>>? fileSessionReport = null,
     // `usage`'s lastAttempt (Deskbar-reports #31, UsageAttempt): what the usage meter's last attempt came to, kept in
     // memory by ClaudeSessions. Left null, or null before the first attempt, `usage` says there was none.
-    Func<Tasks.UsageAttempt?>? usageAttempt = null)
+    Func<Tasks.UsageAttempt?>? usageAttempt = null,
+    // `folder` (RemoteControl.Folder.cs, Deskbar task fa5dee8a), the row menu's Folder submenu: the folders it offers and
+    // its "Always start here", which also trusts the folder for Claude Code. Claude Code's files and the editors are the
+    // app's business, so the app hands them in; left null, `folder` stores a folder without trusting it and offers only
+    // the workspace's own.
+    WorkspaceFolderCommands? workspaceFolders = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -194,6 +199,15 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("delete", [var workspace]) => Delete(workspace, closeWindows: false),
         ("delete", [var workspace, "--close-windows"]) => Delete(workspace, closeWindows: true),
         ("switch", [var workspace]) => Switch(workspace),
+        // The row menu's Folder submenu (RemoteControl.Folder.cs). The words none, show-hidden and hide come before the
+        // path arm, which takes any other second word as a folder, and match in any case (only the verb is lowered). A
+        // `hide` with no path gets the usage lines, not "'hide' is not an absolute path".
+        ("folder", [var workspace]) => FolderOf(workspace),
+        ("folder", [var workspace, var word]) when FolderWord(word, "none") => ClearFolder(workspace),
+        ("folder", [var workspace, var word]) when FolderWord(word, "show-hidden") => ShowHiddenFolders(workspace),
+        ("folder", [_, var word]) when FolderWord(word, "hide") => ControlReply.Fail($"Wrong arguments for folder.\n{ControlUsage.LineFor("folder")}"),
+        ("folder", [var workspace, var word, var path]) when FolderWord(word, "hide") => HideFolder(workspace, path),
+        ("folder", [var workspace, var path]) => SetFolder(workspace, path),
 
         ("group-create", [var name, var first]) => GroupCreate(name, first),
         ("group-join", [var workspace, var group]) => GroupJoin(workspace, group),

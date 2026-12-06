@@ -370,6 +370,13 @@ public static class ControlUsage
             new("color", "<workspace> <colour>", "Colour (a grouped workspace sets its group's colour)"),
             new("delete", "<workspace> [--close-windows]", "Delete workspace…; refuses while windows are open unless --close-windows"),
             new("switch", "<workspace>", "go to that workspace, as clicking its row does"),
+            new("folder", "<workspace>", "the Folder submenu as JSON: the folder its tasks start Claude in, the folders offered, the hidden ones"),
+            new("folder", "<workspace> <path>",
+                "Folder > Always start here: new tasks there start Claude in <path> (absolute, existing), trusted for\n"
+                + "      Claude Code"),
+            new("folder", "<workspace> none", "Folder > Clear folder"),
+            new("folder", "<workspace> hide <path>", "Folder > Don't offer this: <path> leaves the folders offered"),
+            new("folder", "<workspace> show-hidden", "Folder > Offer hidden folders again"),
         ]),
         new("Bookmark chip menu", [
             new("bookmark", "list [<workspace>]",

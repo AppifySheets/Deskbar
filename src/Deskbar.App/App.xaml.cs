@@ -2402,7 +2402,13 @@ public partial class App : Application
             // `report - --session` (Deskbar task 97354d8c): a session's own report, sent with no window (SendSessionReport).
             fileSessionReport: SendSessionReport,
             // `usage`'s lastAttempt (Deskbar-reports #31): what the usage meter's last attempt came to.
-            usageAttempt: () => claudeSessions?.LastUsageAttempt);
+            usageAttempt: () => claudeSessions?.LastUsageAttempt,
+            // `folder` (Deskbar task fa5dee8a), the row menu's Folder submenu: the same two hands the menu uses, read when the
+            // command arrives like the actions above. Before the Claude actions exist a folder is stored untrusted, and only
+            // the workspace's own is offered, as the menu does then.
+            workspaceFolders: new WorkspaceFolderCommands(
+                Offered: id => claudeActions?.OfferedFolders(id) ?? manager.State.Workspaces.Where(w => w.Id == id && w.Folder is not null).Select(w => w.Folder!).ToList(),
+                Keep: (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder)));
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
