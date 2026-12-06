@@ -713,7 +713,9 @@ line per open task, and acts only through
 `deskbar.cmd task` commands: it can comment on a task, which wakes an idle session, and it can pass your words to a
 task that is waiting on you. When you tell it to, it closes tasks that are already done, but never a recurring one.
 It cannot delete or finish a task, or close one that is not done, and only what you say after "The user
-says:" counts as you. The next day a click ends yesterday's and starts a new one.
+says:" counts as you. The next day a click ends yesterday's and starts a new one. Deskbar keeps the manager running so
+it stays in the Claude app on your phone: when Claude Code stops it, Deskbar resumes it, which spends no usage (Manage's
+"Keep the manager running for the phone app").
 
 The manager can also read without asking: any file (a session's transcript, the trace log, a repo's code) and the
 `deskbar.cmd` commands that only report, such as `usage`, `usage log`, `usage-alarm`, `machine-busy status`,

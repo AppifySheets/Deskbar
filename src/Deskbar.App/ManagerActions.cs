@@ -164,6 +164,13 @@ public sealed class ManagerActions : IDisposable
     bool clearing;
     readonly SerialDisposable clearingDown = new();
 
+    // THE KEEPER (task 21fa2d8a, the rule in Core's ManagerKeeper): holds `pending` from its resume until the manager is
+    // listed or the resume failed, so a click or a page message meanwhile waits and runs after it (Settled). `keepTried` is
+    // when it last resumed, for ManagerKeeper.Retry.
+    bool keeping;
+    Maybe<DateTimeOffset> keepTried;
+    readonly SerialDisposable keepingUp = new();
+
     /// <summary>How often a tick looks at whether the manager is worth compacting.</summary>
     public static readonly TimeSpan CompactCheckEvery = TimeSpan.FromMinutes(5);
 
@@ -232,7 +239,7 @@ public sealed class ManagerActions : IDisposable
         {
             // A wake is being delivered: the click runs right after it, so it never resumes the manager alongside it. A
             // terminal asked for wins over a page-only open asked for in the same wait.
-            if (waking || delivering || compacting || clearing || attach && !openingAttaches)
+            if (waking || delivering || compacting || clearing || keeping || attach && !openingAttaches)
             {
                 openAfterWake = true;
                 openAfterWakeAttaches |= attach;
@@ -545,14 +552,21 @@ public sealed class ManagerActions : IDisposable
             case ManagerWake.Wake when sessions.StopsAutomaticWork():
                 if (!wakeHeldTraced) trace?.Invoke($"manager: an event wake of {record.SessionId} waits, Deskbar's own work is stopped by the usage pace");
                 wakeHeldTraced = true;
+                // The keeper is not held with it (review of task 21fa2d8a): a held wake stays planned on every tick, so
+                // without this a reserve of hours would leave a retired manager off the phone exactly while Deskbar's own
+                // work is stopped, and its resume spends nothing.
+                KeepRunning(record, listed);
                 break;
             case ManagerWake.Wake(var message, var after):
                 wakeHeldTraced = false;
                 Wake(record, message, after, listed);
                 break;
             default:
-                // No wake this tick: a quiet moment to compact a manager gone cold (task a9ca4329).
+                // No wake this tick: a quiet moment to compact a manager gone cold (task a9ca4329), and, when that started
+                // nothing, to bring back a manager the daemon retired (task 21fa2d8a). The compaction goes first: a cold
+                // manager that is down is compacted without a stop, and the keeper resumes it on a later tick.
                 CompactIfCold(record, listed);
+                KeepRunning(record, listed);
                 break;
         }
     }
@@ -636,6 +650,50 @@ public sealed class ManagerActions : IDisposable
                         .Select(restored => Result.Combine(
                             compacted.IsSuccess ? Result.Success() : Result.Failure($"the compaction failed: {compacted.Error}"), restored))));
     }
+
+    // KEEPING THE MANAGER RUNNING FOR THE PHONE (task 21fa2d8a; why, what it costs and what holds it are in Core's
+    // ManagerKeeper). On a tick nothing else holds (`pending`), with the setting on (AppState.KeepManagerRunningInEffect),
+    // the STORED manager (today's or yesterday's) gets a BARE resume once a fresh list says nothing runs (resuming a
+    // session that is still listed forks a copy, and the poll's list can be fifteen seconds old), its comment waiter
+    // retired first as before every resume (ResumeRetiringWaiter). No prompt, so no turn: the next page message or wake
+    // finds no waiter and takes the stop-and-resume road (CommentWake.PlanFor), as after the cold compaction's restore.
+    // It is no wake: nothing runs a turn, so the wake ledger gets no entry. A failure is traced, never told: nobody asked
+    // for this, and ManagerKeeper.Retry spaces the next attempt.
+    void KeepRunning(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        if (pending || !manager.State.KeepManagerRunningInEffect) return;
+        if (Kept(record, listed, keepTried) is not ManagerKeepStep.Resume resume) return;
+        keepTried = scheduler.Now;
+        pending = keeping = true;
+        trace?.Invoke($"manager: keeping {resume.SessionId} running, resuming it");
+        // The rule again on a FRESH list (review of task 21fa2d8a): the poll's can be fifteen seconds old, and a click's
+        // start that Claude Code had not listed in time runs on unrecorded in the manager folder; resuming the stored one
+        // beside it would leave two managers, and nothing would ever stop the unrecorded one. Anything running there, the
+        // stored one included, and nothing is resumed. The retry spacing is past already, so it is not asked again.
+        keepingUp.Disposable = OnScheduler(sessions.ListNow)
+            .SelectMany(fresh => fresh.IsFailure
+                ? Observable.Return(Result.Failure($"the list could not be read: {fresh.Error}"))
+                : Kept(record, fresh.Value, Maybe<DateTimeOffset>.None) is ManagerKeepStep.Nothing nothing
+                    ? Observable.Return(Result.Failure($"not resumed on a fresh list: {nothing.Why}"))
+                    : Observable.Defer(() =>
+                        {
+                            WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
+                            return OnScheduler(() => ResumeRetiringWaiter(resume.SessionId, ManagerSession.ResumeArguments(resume.SessionId)));
+                        })
+                        .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not resumed: {found.Error}")))
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
+            .Subscribe(done =>
+            {
+                done.TapError(e => trace?.Invoke($"manager: not kept running: {e}"));
+                pending = keeping = false;
+                Settled();
+            });
+    }
+
+    // ManagerKeeper.Plan over a list, with this machine's folder, day, transcripts and memory reading.
+    ManagerKeepStep Kept(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed, Maybe<DateTimeOffset> tried) =>
+        ManagerKeeper.Plan(record, today(), listed, TranscriptExists, agent => ManagerSession.IsManager(agent.Folder, folder, longPath),
+            scheduler.Now, tried, sessions.MachineLoadNow().Map(load => load.Memory));
 
     // --- the page's Compact and Clear buttons (task 3cd6deba) --------------------------------------------------------
     //
@@ -893,6 +951,7 @@ public sealed class ManagerActions : IDisposable
         sending.Dispose();
         compactingDown.Dispose();
         clearingDown.Dispose();
+        keepingUp.Dispose();
         ticks.Dispose();
         opening.Dispose();
         wakingUp.Dispose();
