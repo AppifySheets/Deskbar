@@ -86,6 +86,10 @@ public sealed partial class ClaudeSessions
     // The round being finished (by its issue moment), so its stop is sent once (FinishRound).
     DateTimeOffset? keepWarmFinishing;
 
+    // The round whose reply is being looked for (by its issue moment), so a second Stop hook does not look again and
+    // measure it twice (KeepWarmReplied; the look lasts up to KeepWarm.ReplyLineWithin).
+    DateTimeOffset? keepWarmReading;
+
     // A session in a round now (the desk's call, by its id or its copy's).
     bool InKeepWarm(string sessionId) =>
         keepWarm?.InFlight.Map(call => call.Names(sessionId)).GetValueOrDefault(false) ?? false;
@@ -353,8 +357,13 @@ public sealed partial class ClaudeSessions
     {
         if (keepWarm?.InFlight is not { HasValue: true } inFlight || !inFlight.Value.Names(sessionId)) return;
         var call = inFlight.Value;
+        // Once per round: a second Stop while the first one's reads still look for the reply finds them looking already.
+        if (keepWarmReading == call.IssuedAt) return;
+        keepWarmReading = call.IssuedAt;
         var replier = new TaskSession(sessionId, call.Folder, call.IssuedAt, Maybe<DateTimeOffset>.None);
-        OffThread(() => Task.FromResult(TranscriptOf(replier).Map(ReadTail).Bind(lines => ResumeCompaction.FirstCallAfter(lines, call.IssuedAt))))
+        // Read on `background` more than once: the Stop hook comes before the reply's line is in the file (KeepWarm.ReplyOf).
+        KeepWarm.ReplyOf(() => TranscriptOf(replier).Map(ReadTail).Bind(lines => ResumeCompaction.FirstCallAfter(lines, call.IssuedAt)), background)
+            .ObserveOn(scheduler)
             .Catch((Exception e) => Observable.Return(Maybe<UsageCall>.None))
             .TakeUntil(stopping)
             .Subscribe(reply =>

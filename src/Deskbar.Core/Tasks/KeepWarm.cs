@@ -1,3 +1,5 @@
+using System.Reactive.Concurrency;
+using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -308,6 +310,35 @@ public static class KeepWarm
 
     /// <summary>Whether a round's reply missed the cache: it read less than half of its prompt (see the header).</summary>
     public static bool Missed(UsageCall reply) => reply.Read * 2 < reply.Prompt;
+
+    // WHY A REPLY IS LOOKED FOR MORE THAN ONCE (task 6020125a). Claude Code runs a turn's Stop hook BEFORE it writes the
+    // turn's last assistant line to the transcript: measured 2026-12-06 on two waiter rounds, the Stop hook reached
+    // Deskbar at 00:10:53.222 and 00:18:37.815, Deskbar read the transcript 2 ms later, and the reply's line landed in
+    // the file 145 ms and 190 ms after the hook (its own timestamp 2.4 s older still: the line is buffered, not written,
+    // when the API answers). So one read at the hook found no reply on every waiter round (932 in the trace, never a
+    // hit), the round was never measured, and the miss check (Missed) never saw one. Reading again a few times over a
+    // short window finds it; a reply still absent after ReplyLineWithin is really not there (a turn that errored).
+
+    /// <summary>How long after a round's Stop hook its reply's line may take to reach the transcript (see above).</summary>
+    public static readonly TimeSpan ReplyLineWithin = TimeSpan.FromSeconds(3);
+
+    /// <summary>How often the transcript is read again for the reply's line within <see cref="ReplyLineWithin"/>.</summary>
+    public static readonly TimeSpan ReplyLineEvery = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// A round's reply: <paramref name="read"/> (the transcript's first call after the round went) at once, then every
+    /// <see cref="ReplyLineEvery"/> until it finds one or <see cref="ReplyLineWithin"/> has passed. One value, then
+    /// done: the call, or None when every read came back empty. A read that throws (the file locked, or gone) counts
+    /// as not found yet, so one bad read does not end the look. Reads run on <paramref name="scheduler"/>.
+    /// </summary>
+    public static IObservable<Maybe<UsageCall>> ReplyOf(Func<Maybe<UsageCall>> read, IScheduler scheduler) =>
+        Observable.Timer(TimeSpan.Zero, ReplyLineEvery, scheduler)
+            .Take((int)(ReplyLineWithin.Ticks / ReplyLineEvery.Ticks) + 1)
+            .Select(_ => Result.Try(read).GetValueOrDefault(Maybe<UsageCall>.None))
+            .Where(found => found.HasValue)
+            // Nothing found by the last read: the one None, only once the timer has run out (Concat waits for it).
+            .Concat(Observable.Return(Maybe<UsageCall>.None, ImmediateScheduler.Instance))
+            .Take(1);
 }
 
 /// <summary>
