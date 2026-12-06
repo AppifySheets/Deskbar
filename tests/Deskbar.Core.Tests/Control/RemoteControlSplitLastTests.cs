@@ -31,7 +31,8 @@ public class RemoteControlSplitLastTests
             monitor.InitialWindows.Add(w);
         });
         store.Stored = AppState.Empty with { Workspaces = [work] };
-        var manager = new WorkspaceManager(desktops, monitor, new FakeTitles(), store);
+        // The real pid, named: Ours is this process's window, and the tests' default own pid is -1 (OwnProcessIdForTests).
+        var manager = new WorkspaceManager(desktops, monitor, new FakeTitles(), store, ownProcessId: Environment.ProcessId);
         Assert.True(manager.Start().IsSuccess);
         return manager;
     }
