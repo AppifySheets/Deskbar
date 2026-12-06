@@ -364,6 +364,19 @@ public class ClaudeStartTests
         Assert.Contains("rename", ClaudeStart.FirstMessage(Task(taskId, new string('x', 61), Maybe<Guid>.None)));
     }
 
+    // Task b329f56a: a session's `new`, `later`, `subtask` or `add` puts its brief in the description and keeps the
+    // title within 80 characters, so such a title is a name, and is not asked to be shortened past 60; one with no
+    // description, or longer than 80, still is.
+    [Fact]
+    public void A_title_kept_short_at_the_source_with_its_brief_below_is_not_asked_to_be_shortened()
+    {
+        var seventy = Task(taskId, new string('x', 70), Maybe<Guid>.None) with { Description = "The brief." };
+
+        Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(seventy));
+        Assert.Contains("rename", ClaudeStart.FirstMessage(seventy with { Description = "" }));
+        Assert.Contains("rename", ClaudeStart.FirstMessage(seventy with { Title = new string('x', 81) }));
+    }
+
     // Task 5d4aa972 (the user: "why didn't it rename the task from the screenshot?"): a task of a picture alone, titled
     // "Picture", is asked in its first message to be named, after the join line like a long title's ask, and without the
     // "Deskbar keeps the user's words" sentence, since "Picture" is not his words. Once it has a real title, nothing is

@@ -60,8 +60,24 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // `quadrant`: the flags the note is made with (Ruling 37), none by default.
     // `parent`: the task the note is a subtask of (subtasks spec), none for a plain note.
-    public Result<TaskItem> AddNote(string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default) =>
-        Board.AddNote(title, workspace, now(), makeId(), quadrant, parent).Tap(r => Commit(r.Board)).Map(r => r.Task);
+    // `description`: the brief a pipe caller wrote below the title (TaskText, Deskbar task b329f56a), none by default.
+    public Result<TaskItem> AddNote(string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default, string description = "") =>
+        Made(at => Board.AddNote(title, workspace, at, makeId(), quadrant, parent), description);
+
+    // A NEW TASK AND ITS DESCRIPTION IN ONE SAVE (Deskbar task b329f56a). The pipe's task-making forms split their text
+    // into a title and a description (TaskText); the description goes on the new task before the board is committed, so
+    // nothing (the panel, the bar, another session's `task list`) ever sees the task without it, and one pulse is sent.
+    // A blank description adds nothing. The one clock reading stamps both the task and its description.
+    Result<TaskItem> Made(Func<DateTimeOffset, Result<(TaskBoard Board, TaskItem Task)>> make, string description)
+    {
+        var at = now();
+        return make(at)
+            .Bind(made => string.IsNullOrWhiteSpace(description)
+                ? Result.Success(made)
+                : made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Task: board.Tasks.Single(t => t.Id == made.Task.Id))))
+            .Tap(r => Commit(r.Board))
+            .Map(r => r.Task);
+    }
 
     /// <summary>
     /// A note made with its description: the tasks panel's add box with pictures pasted into it. <paramref name="describe"/>
@@ -86,18 +102,19 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// A note a session adds (`task later`, `task add --session`), related to the session's own task when it has one
     /// (TaskBoard.AddNoteFrom, task fa1e6a74).
     /// </summary>
-    public Result<TaskItem> AddNoteFrom(string sessionId, string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default) =>
-        Board.AddNoteFrom(sessionId, title, workspace, now(), makeId(), quadrant, parent).Tap(r => Commit(r.Board)).Map(r => r.Task);
+    public Result<TaskItem> AddNoteFrom(string sessionId, string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default,
+        string description = "") =>
+        Made(at => Board.AddNoteFrom(sessionId, title, workspace, at, makeId(), quadrant, parent), description);
 
-    /// <summary>A session splits its work (`task subtask`, TaskBoard.AddSubtask).</summary>
-    public Result<TaskItem> AddSubtask(string sessionId, string title) =>
-        Board.AddSubtask(sessionId, title, now(), makeId()).Tap(r => Commit(r.Board)).Map(r => r.Task);
+    /// <summary>A session splits its work (`task subtask`, TaskBoard.AddSubtask), with its brief as the description.</summary>
+    public Result<TaskItem> AddSubtask(string sessionId, string title, string description = "") =>
+        Made(at => Board.AddSubtask(sessionId, title, at, makeId()), description);
 
     // The words a session was given before it made or joined its task belong to that task from here on, so they are
     // forgotten (SaidIn, Deskbar task dc117467): only words given since are handed over if the session later joins a task
     // another session holds.
-    public Result<TaskItem> Create(string title, Maybe<Guid> workspace, TaskSession session) =>
-        Board.Create(title, workspace, session, now(), makeId()).Tap(r => Commit(r.Board)).Tap(_ => Forget(session.Id)).Map(r => r.Task);
+    public Result<TaskItem> Create(string title, Maybe<Guid> workspace, TaskSession session, string description = "") =>
+        Made(at => Board.Create(title, workspace, session, at, makeId()), description).Tap(_ => Forget(session.Id));
 
     public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now())).Tap(() => Forget(session.Id));
 

@@ -817,10 +817,17 @@ public sealed partial class RemoteControl
     ControlReply TaskAdd(TaskService service, string[] args, string? from, string? session = null)
     {
         var o = ParseAddFrom(args, new TaskAddOptions(null, null, null));
+        // The title's first line is the title and the lines below it the description (TaskText, Deskbar task b329f56a).
+        // With --session it is a session's task, so a long title is refused as `new`, `later` and `subtask` refuse one; the
+        // script form (no session) is a person's and is not limited.
+        var text = o.Title is null ? Result.Success(new TaskText("", ""))
+            : session is null ? Result.Success(TaskText.Parse(o.Title))
+            : TaskText.ForSession(o.Title);
         // Parse and look everything up first, so a refusal happens before the service is touched.
         var failure =
             o.Bad is { } bad ? bad
             : o.Title is null ? "A task needs a title"
+            : text.IsFailure ? text.Error
             : null;
         if (failure is not null) return ControlReply.Fail(failure);
 
@@ -832,8 +839,8 @@ public sealed partial class RemoteControl
         return parent
             .Bind(up => (up.HasValue && o.Workspace is null ? Result.Success(up.Value.WorkspaceId) : ResolveWorkspace(service, o.Workspace, from, session))
                 .Bind(workspace => session is null
-                    ? service.AddNote(o.Title!, workspace, quadrant, up.Map(t => t.Id))
-                    : service.AddNoteFrom(session, o.Title!, workspace, quadrant, up.Map(t => t.Id))))
+                    ? service.AddNote(text.Value.Title, workspace, quadrant, up.Map(t => t.Id), text.Value.Description)
+                    : service.AddNoteFrom(session, text.Value.Title, workspace, quadrant, up.Map(t => t.Id), text.Value.Description)))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
     }
 

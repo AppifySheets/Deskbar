@@ -117,7 +117,7 @@ public static class MemoryInvestigator
             "Never stop, resume or message another session, and never edit a file, touch git, change a setting, or change any task but your own. "
             + "When the user answers, do exactly what they chose if it is one of: "
             + $"`{shim} memory stop <pid> --approved --session <id>` for a pid named in your question (use `memory stop <pid> --approved` only for what the user chose; run it BEFORE `task answered`), "
-            + $"closing a named session's task (`{shim} task close <task id> --stop-claude`, the one command without --session: the pipe refuses close in its --session form), or adding a backlog task with your findings (`{shim} task add - --session <id>`, the title on stdin). "
+            + $"closing a named session's task (`{shim} task close <task id> --stop-claude`, the one command without --session: the pipe refuses close in its --session form), or adding a backlog task with your findings (`{shim} task add - --session <id>`, a short title on stdin and the findings below a blank line). "
             + "Anything else, hand back to them with task ask.",
         });
     }
