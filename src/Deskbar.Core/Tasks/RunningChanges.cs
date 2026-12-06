@@ -76,6 +76,21 @@ public static class RunningChanges
     /// minute until its own look fails.
     public static TaskDelivery Of(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts,
         IReadOnlySet<string>? unreachable = null, bool blind = false) =>
+        Arrived(task, build, facts, unreachable, blind) is var arrived
+        && arrived.Stage == DeliveryStage.Running
+        && task.Status != TaskStatus.Done
+        && RepliedSinceDeploy(task, facts)
+            ? TaskDelivery.None
+            : arrived;
+
+    /// <summary>
+    /// What the task's change has reached, as <see cref="Of"/> says it but without the rule that takes the disc off a task
+    /// back at work after its deploy (task b6c34eb5, RepliedSinceDeploy). For a caller that asks whether the change RUNS,
+    /// not what the line should show: RunningQuestions settles "Update Deskbar to v2.6.N" by it, and a task the user wrote
+    /// on after an earlier report still has its update to settle (review finding).
+    /// </summary>
+    public static TaskDelivery Arrived(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts,
+        IReadOnlySet<string>? unreachable = null, bool blind = false) =>
         task.Status switch
         {
             TaskStatus.Done => StageOf(task, build, facts, unreachable, blind),
@@ -90,6 +105,59 @@ public static class RunningChanges
                 ? merged
                 : TaskDelivery.None,
         };
+
+    // BACK AT WORK AFTER THE DEPLOY (task b6c34eb5, seen on task 78d5481a on 2026-11-27). The full disc on a task that is
+    // not Done says "its change runs, try it and close". On 78d5481a the first pull request (#662) was reported deployed at
+    // 09:14, Petre then said yes to a second change at 09:20 and the session built it. The disc stayed until the second
+    // pull request was opened (an open one turns the stage to Open, which shows nothing on a task not Done), and a session
+    // had no way to take it off. So on a task not Done the disc goes once Petre has written on it later than the newest
+    // deploy report of its pull requests: his words after "it runs" are a next change or an "it does not work", and either
+    // way "try it and close" is no longer what the line should say. The disc comes back when the next change is reported
+    // deployed (the newest report moves past his words) or when the task is Done (Of leaves a Done task alone).
+    //
+    // HIS WORDS are two kinds of line (TaskItem.Comments): his own comment (a button answer is stored as one too), counted
+    // as MemoryStops.IsUsersReply counts it, so a session's `task comment` by id (stored with no author but FromClaude) and
+    // the manager's own notices do not count, while a reply the manager relays for him does; and Deskbar's "set aside
+    // while Claude works on your reply" line (TaskComment.IsSetAsideNote), the only trace a reply typed into the session
+    // leaves. 78d5481a's yes left only the latter, at 09:20:42. The set-aside line is written when Deskbar sets the question
+    // aside, which for a reply he wrote as a COMMENT can be much later than his words (the session had to be resumed, or
+    // its wake waited for a slot or the usage limit); so a set-aside line counts only when no comment of his answered the
+    // question before it, and then it stands for a reply typed into the session, which it follows within one poll. A
+    // comment of his counts by its own time (second review's finding).
+    //
+    // Known limits, left as they are. A /loop or scheduled check-in prompt in the session cannot be told from his typed
+    // reply (RepliedTasks' own limitation), so it can take the disc off too. And a session that reports a Deskbar pull
+    // request deployed at release time, before he installs it, leaves a report older than his "updated"; the briefing has
+    // the report follow the running app's evidence, so a session that keeps to it does not hit this.
+    //
+    // Why not the signals that look closer. "A session is working": a session also works while it releases and reports
+    // the deploy, which is when the disc is right (task 1afbd44f). "The status moved back into In progress": the first
+    // build used that, and its review found that the briefing's own deploy flow trips it: `task deployed`, then `task
+    // answered` on the question that waited for the deploy, moves Waiting to In progress seconds after the report and took
+    // the disc off until `task done`. Petre's reply to that question came BEFORE the report, so it does not count here.
+    //
+    // Why the newest REPORT: it is the one time Deskbar has for "seen running"; the running build says whether a Deskbar
+    // pull request runs but not since when. So when any pull request that counts has no report (a Deskbar one the session
+    // never reported), there is no time to compare with and the disc stays, as before. The newest time is taken over EVERY
+    // report on the task, a deploy pull request's too (`task pr --deploy`), since any of them is a later "seen running".
+    // A redeploy that records no new pull request stamps nothing new (TaskBoard.MarkDeployed), so the disc it would bring
+    // back stays off until the task is Done.
+    static bool RepliedSinceDeploy(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> facts)
+    {
+        // The pull requests that count, as StageOf counts them: one closed without a merge never shipped.
+        var shipped = Watched(task).Where(l => !(facts.TryGetValue(l.Key, out var f) && f.State == PullRequestState.Closed)).ToArray();
+        if (shipped.Length == 0 || shipped.Any(l => task.Deployed.All(d => d.Key != l.Key))) return false;
+        var seen = task.Deployed.Max(d => d.At);
+        return task.Comments.Any(c => c.At > seen && (MemoryStops.IsUsersReply(c) || (c.IsSetAsideNote && TypedReply(task, c))));
+    }
+
+    // Whether a set-aside line stands for a reply typed into the session: no comment of the user's answered the question
+    // between its ask (the latest asking comment before the line) and the line itself.
+    static bool TypedReply(TaskItem task, TaskComment setAside)
+    {
+        var asked = task.Comments.Where(c => c.Asks && c.At <= setAside.At).Select(c => c.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        return !task.Comments.Any(c => c.At > asked && c.At <= setAside.At && MemoryStops.IsUsersReply(c));
+    }
 
     // The stage of a task's recorded pull requests, whatever its status (Of decides which stages each status shows).
     static TaskDelivery StageOf(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts,

@@ -125,7 +125,9 @@ public static class RunningQuestions
         && (task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince || NamesTheInstall(task, build))
         && Ours(task, build).Count > 0
         && AskedPullRequests.In(task.Question.Value).All(link => task.PullRequests.Any(p => p.Key == link.Key))
-        && RunningChanges.Of(task, build, facts).Stage == DeliveryStage.Running;
+        // Arrived, not Of: whether the change runs, not whether the line shows the disc (Of takes it off a task the user
+        // wrote on after an earlier deploy report, task b6c34eb5, and that task's update question must still settle).
+        && RunningChanges.Arrived(task, build, facts).Stage == DeliveryStage.Running;
 
     // A deploy hand-over that names THIS build's version (task 23b1f7de, THE HAND-OVER THAT RACED THE UPDATE): it asks for
     // that very install, so it is settled even when asked after this build started. Exactly this version, not merely one

@@ -126,6 +126,7 @@ public static class MemoryStops
     // manager and asked for exactly that road. A plain manager comment, one that does not open with the relay marker, is the
     // manager's own words and counts for nothing. The investigator cannot write as the manager: that author is the manager
     // folder's alone (RemoteControl.Tasks).
-    static bool IsUsersReply(TaskComment comment) =>
+    // Internal: RunningChanges.RepliedSinceDeploy (task b6c34eb5) counts the user's words after a deploy by the same rule.
+    internal static bool IsUsersReply(TaskComment comment) =>
         (comment.SessionId.HasNoValue && !comment.FromClaude) || (comment.ByManager && ManagerSession.RelaysUser(comment.Markdown));
 }
