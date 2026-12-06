@@ -52,6 +52,18 @@ public static class SessionBriefing
         "Otherwise stop without saying anything.";
 
     /// <summary>
+    /// What the Stop hook tells a session whose reply closes by asking the user something (ClosingQuestion) while its task
+    /// has no open question (Deskbar task 3255bcf5; RemoteControl.ClaudeHook, AskedInChat). A question asked only in the
+    /// chat never reaches Waiting on you, so the user does not know a session waits on them. Once per turn, with a quiet
+    /// way out for a question that was rhetorical or an offer the session does not need answered.
+    /// </summary>
+    public const string QuestionNudge =
+        StopNudgeOpening +
+        "your reply ends by asking the user something, but your task has no open question, so the user will not see it under Waiting on you. " +
+        $"If you need their answer, run {Shim} task ask with the question written afresh, the text on stdin (a choice gets --options, then an answer per line), and end your turn. " +
+        "If it was not a question for the user, or you can go on without the answer, stop without saying anything.";
+
+    /// <summary>
     /// What the Stop hook tells a session whose question Deskbar set aside while it worked after the user's reply
     /// (task 8bd18246, RepliedTasks; RemoteControl.ClaudeHook). Once per turn. It leaves no "say nothing" way out, unlike
     /// <see cref="ParkedNudge"/>: the question is open until the session settles it or asks again, and a session that
