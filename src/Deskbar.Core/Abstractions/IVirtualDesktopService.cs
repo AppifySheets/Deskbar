@@ -12,7 +12,22 @@ public interface IVirtualDesktopService
     // UI still lists workspaces but shows a banner and attempts no desktop operations.
     Result Initialize();
 
+    // Every desktop Windows has, in Windows' order. MAY ANSWER FROM A MOMENT AGO (PlacementCache keeps the
+    // list and refreshes it off the UI thread), which is right for drawing the bar and wrong for a decision
+    // that destroys or creates something because a desktop is ABSENT from the list: those ask
+    // GetDesktopsNow, below.
     Result<IReadOnlyList<DesktopInfo>> GetDesktops();
+
+    // The same list, always asked of Windows right now. For the callers that act on an absence: re-creating
+    // a workspace's desktop, forgetting a workspace whose desktop closed, start-up reconciliation. A service
+    // that keeps no memory answers both the same way, hence the default.
+    Result<IReadOnlyList<DesktopInfo>> GetDesktopsNow() => GetDesktops();
+
+    // Pulses when a refresh of the desktop list found it different from the one handed out before, so the
+    // bar can draw again with the new list. May pulse on any thread. A service that keeps no memory never
+    // hands out an old list, so it never needs to say so.
+    IObservable<System.Reactive.Unit> DesktopsChanged => System.Reactive.Linq.Observable.Never<System.Reactive.Unit>();
+
     Result<DesktopInfo> Create(string name);
     Result Rename(Guid desktopId, string name);
     Result Switch(Guid desktopId);

@@ -28,17 +28,89 @@ namespace Deskbar.Core;
 // once the memory lapses, which is the trade this makes and the whole reason the memory is short. A
 // failed lookup is never kept: a window minimised to the tray has no desktop to report and gets one back
 // when shown, and a null remembered would keep it in Unplaced (the rule the icon cache learned first).
-public sealed class PlacementCache(IVirtualDesktopService os, TimeSpan memory, Func<DateTimeOffset>? clock = null) : IVirtualDesktopService
+//
+// THE DESKTOP LIST IS ASKED FOR OFF THE UI THREAD (Deskbar task d8fce360). GetDesktops is the one more COM call
+// into Explorer that every rebuild makes (WorkspaceManager.WindowsByWorkspace starts with it), and starting a
+// task makes it again (WithLiveDesktop). A trace on a starved machine had it at 454 ms once, on the UI thread,
+// with the bar frozen for all of it. Measured 2026-12-06 with a probe against the same package: a thread that
+// is not the one that called VirtualDesktop.Configure() gets the list in 2 ms, and gets it even while that
+// thread never pumps, so the call is not marshalled back to the UI thread and a background thread really does
+// take the wait off it. The package keeps its wrappers in ConcurrentDictionaries, so two threads asking at
+// once is safe.
+//
+// So the list is handed out from memory: while it is younger than `memory` as it is, after that still as it
+// is, and a refresh is started in the background (one at a time) whose answer replaces it. Only the very first
+// call, before anything is known, asks on the caller's thread. When a refresh finds the list different from
+// the one handed out, DesktopsChanged pulses so the bar draws again with the new one.
+//
+// What this app does to the list itself (Create, Rename, Remove) is written into the memory at once, and
+// bumps a generation, so a refresh that set off before the change cannot put the old list back when it
+// lands: its answer is dropped and the list is marked for another refresh. A desktop Windows says it
+// destroyed leaves the list the same way.
+//
+// An old list is fine for drawing and wrong for a decision that acts on a desktop being ABSENT (WithLiveDesktop
+// re-creating one, OnDesktopDestroyed forgetting a workspace). Those call GetDesktopsNow, which always asks
+// Windows, on the caller's thread, and keeps the answer.
+public sealed class PlacementCache(
+    IVirtualDesktopService os,
+    TimeSpan memory,
+    Func<DateTimeOffset>? clock = null,
+    Action<Action>? background = null) : IVirtualDesktopService
 {
     readonly Func<DateTimeOffset> now = clock ?? (() => DateTimeOffset.UtcNow);
+    // How a refresh is run: on the thread pool in the app, inline or held for later in tests.
+    readonly Action<Action> runInBackground = background ?? (work => Task.Run(work));
     readonly Dictionary<WindowHandle, (Guid Desktop, DateTimeOffset At)> desktops = [];
     readonly Dictionary<WindowHandle, (bool Pinned, DateTimeOffset At)> pinned = [];
     (Guid Id, DateTimeOffset At)? current;
 
+    // The desktop list, the moment it was learned, and the generation it belongs to. Read and written under
+    // `listGate`, because a refresh lands on a pool thread while the UI thread reads. Immutable lists only, so
+    // a list handed out is never changed under its reader.
+    readonly object listGate = new();
+    IReadOnlyList<DesktopInfo>? list;
+    DateTimeOffset listAt;
+    long generation;
+    bool refreshing;
+    readonly System.Reactive.Subjects.Subject<System.Reactive.Unit> desktopsChanged = new();
+
     public Result Initialize() => os.Initialize();
-    public Result<IReadOnlyList<DesktopInfo>> GetDesktops() => os.GetDesktops();
-    public Result<DesktopInfo> Create(string name) => os.Create(name);
-    public Result Rename(Guid desktopId, string name) => os.Rename(desktopId, name);
+
+    // From memory, refreshed in the background once it is older than `memory`. Asked on this thread only when
+    // nothing is known yet (the first call, at start-up).
+    public Result<IReadOnlyList<DesktopInfo>> GetDesktops()
+    {
+        IReadOnlyList<DesktopInfo>? known;
+        bool stale;
+        lock (listGate)
+        {
+            known = list;
+            stale = known is not null && now() - listAt >= memory;
+        }
+        if (known is null) return GetDesktopsNow();
+        if (stale) StartRefresh();
+        return Result.Success(known);
+    }
+
+    // Always Windows' answer right now, kept for the next GetDesktops. A failure is not kept (the class rule
+    // above): the old list stays, still due for a refresh.
+    public Result<IReadOnlyList<DesktopInfo>> GetDesktopsNow()
+    {
+        long at;
+        lock (listGate) at = generation;
+        var answer = os.GetDesktops();
+        if (answer.IsSuccess) Keep(answer.Value, at);
+        return answer;
+    }
+
+    public IObservable<System.Reactive.Unit> DesktopsChanged => desktopsChanged.AsObservable();
+
+    // A desktop this app made is on the list from now on, at the end, where Windows puts a new one.
+    public Result<DesktopInfo> Create(string name) =>
+        os.Create(name).Tap(made => Rewrite(known => [.. known, made]));
+
+    public Result Rename(Guid desktopId, string name) =>
+        os.Rename(desktopId, name).Tap(() => Rewrite(known => [.. known.Select(d => d.Id == desktopId ? d with { Name = name } : d)]));
 
     // A switch that succeeded has changed the current desktop, whether or not the OS has said so yet.
     public Result Switch(Guid desktopId) => os.Switch(desktopId).Tap(() => current = (desktopId, now()));
@@ -49,6 +121,7 @@ public sealed class PlacementCache(IVirtualDesktopService os, TimeSpan memory, F
     {
         desktops.Clear();
         current = null;
+        Rewrite(known => [.. known.Where(d => d.Id != desktopId)]);
     });
 
     // The same for a removal that names where to land: the windows moved and the current desktop changed.
@@ -56,6 +129,7 @@ public sealed class PlacementCache(IVirtualDesktopService os, TimeSpan memory, F
     {
         desktops.Clear();
         current = null;
+        Rewrite(known => [.. known.Where(d => d.Id != desktopId)]);
     });
 
     public Result MoveWindow(WindowHandle window, Guid desktopId) => os.MoveWindow(window, desktopId).Tap(() => desktops.Remove(window));
@@ -79,15 +153,86 @@ public sealed class PlacementCache(IVirtualDesktopService os, TimeSpan memory, F
 
     // The OS's own notice of a change, by whatever means, updates the memory on its way to the subscribers,
     // so a handler that asks for the current desktop in response is answered from memory and answered right.
-    public IObservable<Guid> CurrentChanged => os.CurrentChanged.Do(id => current = (id, now()));
+    //
+    // A switch to a desktop the list does not have means a desktop was made outside this app (Task View's
+    // "New desktop" switches to it), so the list is refreshed straight away rather than when it lapses.
+    public IObservable<Guid> CurrentChanged => os.CurrentChanged.Do(id =>
+    {
+        current = (id, now());
+        bool unknown;
+        lock (listGate)
+        {
+            unknown = list is not null && list.All(d => d.Id != id);
+            if (unknown) listAt = DateTimeOffset.MinValue;
+        }
+        if (unknown) StartRefresh();
+    });
 
     // A desktop destroyed behind our back moved its windows exactly as Remove does, so the same things are
-    // forgotten on the way to the subscribers.
-    public IObservable<Guid> Destroyed => os.Destroyed.Do(_ =>
+    // forgotten on the way to the subscribers, and the desktop leaves the list. A subscriber about to act on
+    // the close asks GetDesktopsNow, so it never rests on this alone (WorkspaceManager.OnDesktopDestroyed).
+    public IObservable<Guid> Destroyed => os.Destroyed.Do(gone =>
     {
         desktops.Clear();
         current = null;
+        Rewrite(known => [.. known.Where(d => d.Id != gone)]);
     });
+
+    // Changes the remembered list the way this app (or Windows' own notice) just changed the real one. The
+    // generation moves on, so a refresh already under way cannot land the list from before the change.
+    void Rewrite(Func<IReadOnlyList<DesktopInfo>, IReadOnlyList<DesktopInfo>> change)
+    {
+        lock (listGate)
+        {
+            generation++;
+            if (list is not null) list = change(list);
+        }
+    }
+
+    // Keeps a list Windows gave, unless the app changed the list after the question was asked (the answer may
+    // predate that change): then the answer is dropped and the list is marked for another refresh. A list that
+    // differs from the one handed out pulses DesktopsChanged, from the background runner, so a subscriber that
+    // redraws never runs in the middle of the caller's own work.
+    void Keep(IReadOnlyList<DesktopInfo> answer, long askedAt)
+    {
+        bool changed;
+        lock (listGate)
+        {
+            if (askedAt != generation)
+            {
+                listAt = DateTimeOffset.MinValue;
+                return;
+            }
+            changed = list is not null && !list.SequenceEqual(answer);
+            list = answer;
+            listAt = now();
+        }
+        if (changed) runInBackground(() => desktopsChanged.OnNext(System.Reactive.Unit.Default));
+    }
+
+    // One refresh at a time, run by the background runner; its answer goes through Keep.
+    void StartRefresh()
+    {
+        long askedAt;
+        lock (listGate)
+        {
+            if (refreshing) return;
+            refreshing = true;
+            askedAt = generation;
+        }
+        runInBackground(() =>
+        {
+            try
+            {
+                var answer = os.GetDesktops();
+                if (answer.IsSuccess) Keep(answer.Value, askedAt);
+            }
+            finally
+            {
+                lock (listGate) refreshing = false;
+            }
+        });
+    }
 
     // The remembered answer while it is young, otherwise the OS's, which is remembered only when it succeeds.
     Result<T> Remembered<T>(Dictionary<WindowHandle, (T Value, DateTimeOffset At)> known, WindowHandle window, Func<Result<T>> ask)
