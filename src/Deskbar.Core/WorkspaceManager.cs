@@ -189,6 +189,8 @@ public sealed partial class WorkspaceManager(
     // different sources, and one must be disposable without the other.
     IDisposable? currentDesktop;
     IDisposable? destroyedSubscription;
+    // A background refresh of the desktop list that found it changed (PlacementCache): pulses StateChanged.
+    IDisposable? desktopsChangedSubscription;
 
     public AppState State { get; private set; } = AppState.Empty;
 
@@ -292,6 +294,17 @@ public sealed partial class WorkspaceManager(
                 // when nobody heard the close. Disposed like the subscription above, which means never: it
                 // lives as long as the manager does.
                 destroyedSubscription = desktops.Destroyed.Subscribe(OnDesktopDestroyed);
+                // The desktop list is handed out from memory and refreshed off the UI thread (PlacementCache,
+                // Deskbar task d8fce360), so a desktop made, renamed or closed outside this app reaches the bar
+                // when a refresh lands rather than on the rebuild that started it. That refresh says so here, on
+                // a pool thread, and the pulse makes every StateChanged subscriber draw again; they already
+                // marshal to their own thread, because CurrentChanged pulses from a thread of its own too. Nothing
+                // may escape, for the reason OnDesktopEvent gives.
+                desktopsChangedSubscription = desktops.DesktopsChanged.Subscribe(_ =>
+                {
+                    try { stateChanged.OnNext(Unit.Default); }
+                    catch (Exception ex) { trace?.Invoke($"desktop list change threw {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}"); }
+                });
                 // Seed it with wherever we started, so the very first switcher tap of a session
                 // already knows which workspace it is leaving.
                 desktops.CurrentDesktop().Tap(id =>
@@ -352,7 +365,7 @@ public sealed partial class WorkspaceManager(
     // close was never heard, the row stays and WithLiveDesktop binds it again when the user asks for
     // that workspace, and NOT by a sweep: nothing here brings a closed desktop back by itself.
     Result Reconcile() =>
-        desktops.GetDesktops().Bind(live =>
+        desktops.GetDesktopsNow().Bind(live =>
         {
             // Computed first, so a workspace that still has its own live desktop keeps it whatever
             // the order of the list; otherwise an earlier workspace could adopt it by name.
@@ -388,10 +401,23 @@ public sealed partial class WorkspaceManager(
     // A live desktop returns the workspace untouched, with no write. A vanished one is bound again the way
     // Reconcile does it, and the new id is saved. A workspace with no desktop (compatibility mode)
     // comes back as it is, so the caller's own message still applies.
+    //
+    // HasLiveDesktop: true only when the remembered desktop list has it. False means "ask Windows", never "gone".
+    bool HasLiveDesktop(Guid desktopId) =>
+        desktops.GetDesktops().Map(live => live.Any(d => d.Id == desktopId)).GetValueOrDefault(false);
+
+    // The list from memory answers the common case, a desktop that is there, without a call into Explorer on
+    // the UI thread (Deskbar task d8fce360: this was 454 ms once, starting a task on a starved machine). Only
+    // when the remembered list lacks the desktop is Windows asked again, because the remembered list can be a
+    // moment old and re-binding on its word could create a desktop the workspace still has. The other way
+    // round is the trade: a desktop closed without Windows' notice reaching us can still be on the remembered
+    // list for up to the cache's memory, and a click in that moment fails quietly the way a dead id always did
+    // outside this method; the next refresh drops it and the click after re-binds. A close that IS heard leaves
+    // the list at once (PlacementCache.Destroyed).
     Result<Workspace> WithLiveDesktop(Workspace workspace) =>
-        workspace.DesktopId is null
+        workspace.DesktopId is not { } id || HasLiveDesktop(id)
             ? workspace
-            : desktops.GetDesktops().Bind(live =>
+            : desktops.GetDesktopsNow().Bind(live =>
             {
                 if (live.Any(d => d.Id == workspace.DesktopId)) return Result.Success(workspace);
 
@@ -1591,7 +1617,7 @@ public sealed partial class WorkspaceManager(
     public IReadOnlyList<Workspace> SeedFirstWorkspaces(IReadOnlyList<string> defaults)
     {
         if (State.Workspaces.Count > 0) return [];
-        var existing = desktops.GetDesktops().GetValueOrDefault([]);
+        var existing = desktops.GetDesktopsNow().GetValueOrDefault([]);
         var taken = existing.Where(d => !string.IsNullOrWhiteSpace(d.Name)).Select(d => d.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var remaining = new Queue<string>(defaults.Where(name => !taken.Contains(name)));
 
@@ -1719,7 +1745,7 @@ public sealed partial class WorkspaceManager(
     // Every virtual desktop Windows has right now, named or not, in Windows' own order. For the remote
     // control's `desktops` and `name-desktop`, which need to reach the unnamed ones the bar shows
     // separately (the row menu's "Name this desktop…").
-    public Result<IReadOnlyList<DesktopInfo>> LiveDesktops() => desktops.GetDesktops();
+    public Result<IReadOnlyList<DesktopInfo>> LiveDesktops() => desktops.GetDesktopsNow();
 
     // The 1-based top-level row a workspace is drawn in. A grouped workspace answers its group's row.
     // Reported back by the remote control, so a caller can see where something actually landed.
@@ -1777,7 +1803,7 @@ public sealed partial class WorkspaceManager(
             .Bind(() => Result.FailureIf(
                 State.Workspaces.Any(w => w.DesktopId == desktopId),
                 "That desktop already belongs to a workspace."))
-            .Bind(() => desktops.GetDesktops())
+            .Bind(() => desktops.GetDesktopsNow())
             .Bind(all => all.Any(d => d.Id == desktopId)
                 ? Result.Success()
                 : Result.Failure("That desktop no longer exists."))
@@ -2587,7 +2613,7 @@ public sealed partial class WorkspaceManager(
             }
             var workspace = held.Value;
 
-            var live = desktops.GetDesktops();
+            var live = desktops.GetDesktopsNow();
             if (live.IsFailure)
                 trace?.Invoke($"desktop destroyed: kept {workspace.Name}, could not list desktops ({live.Error})");
             else if (live.Value.Count == 0)
@@ -5122,7 +5148,8 @@ public sealed partial class WorkspaceManager(
     // Petre picked himself (WithLiveDesktop's header), and opening a task is not asking for a closed desktop to come back.
     public Result<Guid> DesktopOfWorkspace(Guid workspaceId) =>
         Workspace(workspaceId).Bind(w => w.DesktopId is { } id
-            ? desktops.GetDesktops().Bind(live => live.Any(d => d.Id == id)
+            // Remembered list first, Windows only when it lacks the desktop (HasLiveDesktop, WithLiveDesktop).
+            ? HasLiveDesktop(id) ? id : desktops.GetDesktopsNow().Bind(live => live.Any(d => d.Id == id)
                 ? Result.Success(id)
                 : Result.Failure<Guid>($"The desktop of workspace '{w.Name}' is gone."))
             : Result.Failure<Guid>("Workspace has no desktop (compatibility mode)."));

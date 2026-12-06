@@ -36,8 +36,13 @@ public sealed class FakeDesktops : IVirtualDesktopService
     public bool RefuseMoveToMissingDesktop { get; set; }
 
     public Result Initialize() => Result.Success();
-    public Result<IReadOnlyList<DesktopInfo>> GetDesktops() =>
-        ThrowOnGetDesktops ? throw new InvalidOperationException("list threw (test)") : FailGetDesktops ? Result.Failure<IReadOnlyList<DesktopInfo>>("list refused (test)") : Result.Success<IReadOnlyList<DesktopInfo>>(Desktops.ToList());
+    // How often the desktop list was asked for, so a test can say "Windows was not asked" (PlacementCache).
+    public int GetDesktopsCalls { get; private set; }
+    public Result<IReadOnlyList<DesktopInfo>> GetDesktops()
+    {
+        GetDesktopsCalls++;
+        return ThrowOnGetDesktops ? throw new InvalidOperationException("list threw (test)") : FailGetDesktops ? Result.Failure<IReadOnlyList<DesktopInfo>>("list refused (test)") : Result.Success<IReadOnlyList<DesktopInfo>>(Desktops.ToList());
+    }
     public Result<DesktopInfo> Create(string name)
     {
         if (FailCreate) return Result.Failure<DesktopInfo>("create refused (test)");
