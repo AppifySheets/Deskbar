@@ -132,6 +132,100 @@ public class ManagerSessionTests
         Assert.Equal(new ManagerStep.StartNew(stored), ManagerSession.Next(Stored(today.AddDays(-1)), today, [orphan, stored], _ => true, InFolder));
     }
 
+    // --- a new day reuses yesterday's job (task b0a3537d) ------------------------------------------------------------
+
+    const string Flags = "--bg\n--model\nfable";
+
+    // Yesterday's record, started with Flags; its job is Id, its conversation `conversation` (Id until a /clear).
+    static Maybe<ManagerRecord> Yesterday(string conversation = Id, string? flags = Flags) =>
+        new ManagerRecord(conversation, today.AddDays(-1)) { ResumeId = Id, StartedWith = flags };
+
+    // The job's row after a /clear: its short id is the job's, its session id the cleared conversation's.
+    static ClaudeAgent JobRow(string conversation, bool running = true, bool busy = false) =>
+        new ClaudeAgent(conversation, Id[..8], @"C:\state\manager", true, busy, ManagerSession.Name) { HasProcess = running };
+
+    [Fact]
+    public void Next_reuses_yesterdays_idle_job_and_stops_it_first()
+    {
+        var row = Agent(Id);
+        Assert.Equal(new ManagerStep.Reuse(Id, Id, row), ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags));
+    }
+
+    [Fact]
+    public void Next_reuses_an_ended_job_that_is_still_listed_without_stopping_it()
+    {
+        var row = Agent(Id) with { HasProcess = false };
+        Assert.Equal(new ManagerStep.Reuse(Id, Id, Maybe<ClaudeAgent>.None),
+            ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags));
+    }
+
+    // After a /clear the conversation has its own id, and the job is found by the short id the list keeps.
+    [Fact]
+    public void Next_reuses_a_cleared_job_by_its_short_id_and_names_its_current_conversation()
+    {
+        var row = JobRow(Other, running: false);
+        Assert.Equal(new ManagerStep.Reuse(Id, Other, Maybe<ClaudeAgent>.None),
+            ManagerSession.Next(Yesterday(Other), today, [row], _ => true, InFolder, Flags));
+    }
+
+    [Fact]
+    public void Next_starts_new_when_the_flags_changed_or_are_unknown()
+    {
+        var row = Agent(Id);
+        Assert.Equal(new ManagerStep.StartNew(row), ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags + "\n--x"));
+        Assert.Equal(new ManagerStep.StartNew(row), ManagerSession.Next(Yesterday(flags: null), today, [row], _ => true, InFolder, Flags));
+        // A caller that passes no flags never reuses, as before task b0a3537d.
+        Assert.Equal(new ManagerStep.StartNew(row), ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder));
+    }
+
+    // A job Claude Code no longer lists was removed, and a resume by its id would reopen its first conversation.
+    [Fact]
+    public void Next_starts_new_when_the_job_is_no_longer_listed() =>
+        Assert.Equal(new ManagerStep.StartNew(Maybe<ClaudeAgent>.None), ManagerSession.Next(Yesterday(), today, [], _ => true, InFolder, Flags));
+
+    [Fact]
+    public void Next_still_attaches_yesterdays_busy_job_rather_than_clearing_it()
+    {
+        var row = Agent(Id, busy: true);
+        Assert.Equal(new ManagerStep.Attach(row), ManagerSession.Next(Yesterday(), today, [row], _ => true, InFolder, Flags));
+    }
+
+    [Fact]
+    public void Next_never_reuses_a_row_with_the_short_id_outside_the_manager_folder() =>
+        Assert.Equal(new ManagerStep.StartNew(Maybe<ClaudeAgent>.None),
+            ManagerSession.Next(Yesterday(), today, [Agent(Id, folder: @"C:\repos\x") with { HasProcess = false }], _ => true, InFolder, Flags));
+
+    [Fact]
+    public void JobId_is_the_resume_id_once_set_else_the_conversation()
+    {
+        Assert.Equal(Id, new ManagerRecord(Other, today) { ResumeId = Id }.JobId);
+        Assert.Equal(Id[..8], new ManagerRecord(Other, today) { ResumeId = Id }.JobShortId);
+        Assert.Equal(Other, new ManagerRecord(Other, today).JobId);
+    }
+
+    [Fact]
+    public void A_record_with_another_job_or_flags_is_not_equal()
+    {
+        var record = new ManagerRecord(Id, today) { ResumeId = Id, StartedWith = Flags };
+        Assert.Equal(record, record with { });
+        Assert.NotEqual(record, record with { ResumeId = Other });
+        Assert.NotEqual(record, record with { StartedWith = "x" });
+    }
+
+    // The flags are the start's arguments up to the first message, so the message never makes two starts differ.
+    [Fact]
+    public void StartFlags_are_the_start_arguments_without_the_first_message()
+    {
+        var flags = ManagerSession.StartFlags("b.md", Shim);
+        Assert.Equal(string.Join("\n", ManagerSession.StartArguments("b.md", Shim, "anything").TakeWhile(a => a != "--")), flags);
+        Assert.DoesNotContain(ManagerSession.FirstMessage, flags);
+        Assert.NotEqual(flags, ManagerSession.StartFlags("b.md", Shim, asks: false));
+    }
+
+    [Fact]
+    public void ClearArguments_are_a_bare_resume_by_the_job_with_clear() =>
+        Assert.Equal(["--bg", "--resume", Id, "--", "/clear"], ManagerSession.ClearArguments(Id));
+
     [Fact]
     public void IsManager_matches_short_path_form() =>
         Assert.True(ManagerSession.IsManager(@"C:\Users\PETRE~1.CHI\x", @"C:\Users\petre.chitashvili\x", Long));
