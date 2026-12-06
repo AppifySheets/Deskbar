@@ -175,7 +175,12 @@ public static class KeepWarm
         missed ? Result.Failure<KeepWarmPlan>("its last keep-warm missed the cache; it waits for its next real turn")
         : last.HasNoValue ? Result.Failure<KeepWarmPlan>("its transcript has no billed call")
         : cacheLife != ResumeCompaction.HourCache ? Result.Failure<KeepWarmPlan>("its cache is not the 1-hour kind")
-        : now - last.Value.At >= WarmFor ? Result.Failure<KeepWarmPlan>($"its cache is cold, its last call was {(now - last.Value.At).TotalMinutes:0} minutes ago")
+        // The cold verdict names WHEN the last call was, never how long ago (task cd7d1694): the caller traces a verdict only
+        // when its text changes (ClaudeSessions.Judged), and "N minutes ago" changed on every scan, so each cold candidate
+        // wrote a line per scan (about 194,000 such lines in one trace log). The moment stays put until the session makes a
+        // new call. Invariant culture, as the other "ddd HH:mm" texts in Core, so the text is the same on every machine.
+        : now - last.Value.At >= WarmFor ? Result.Failure<KeepWarmPlan>("its cache is cold, its last call was at "
+            + TimeZoneInfo.ConvertTime(last.Value.At, zone ?? TimeZoneInfo.Local).ToString("ddd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
         : candidate.Asked && now >= LapseOf(candidate.Since, zone) ? Result.Failure<KeepWarmPlan>($"its ask lapsed at {LapseOf(candidate.Since, zone):ddd HH:mm}")
         : Worth(candidate, last.Value, measured, spentSince);
 
