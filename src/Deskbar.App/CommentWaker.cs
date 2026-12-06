@@ -647,9 +647,42 @@ sealed class CommentWaker : IDisposable
         finally { Delivered(delivery); }
     }
 
+    // The thread line for a comment on a subtask of a batch that has no session yet (DeliverOnce, task efab8102).
+    internal const string BatchHasNoSessionLine =
+        "This subtask belongs to a batch, whose own session builds it, and the batch has no session yet, so nothing read your comment. Start Claude on the batch, or move this task out of it.";
+
     async Task<System.Reactive.Unit> DeliverOnce(Delivery delivery, IReadOnlyCollection<ClaudeAgent> listed)
     {
         var taskId = delivery.TaskId;
+        // A COMMENT ON A SUBTASK OF A BATCH GOES TO THE BATCH'S SESSION (TaskItem.Batch, Deskbar task efab8102). The subtask has
+        // no session of its own (its sessions stood down for the batch, TaskBoard.SetParent), so below it would be a plain
+        // note and the user's words would reach nobody; and only the batch's session builds it. The words are composed for
+        // the subtask, so they still name it ("The user commented on task ..."), and go by the batch's roads: its inbox, or a
+        // resume of its session. A skill only typing runs (Typing) is not typed into the batch's session, since it was not
+        // typed there: it goes as words. Only a comment (the user's or the manager's, CommentDelivery) is carried; Deskbar's
+        // own messages about the subtask are about a session it no longer has, and fall to the note rule below.
+        if (delivery.CommentId.HasValue && tasks.Board.BatchOf(taskId) is { HasValue: true } batch
+            && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } subtask)
+        {
+            // A batch with no session yet has nobody to take it (review of the branch, finding 4): said on the subtask, not
+            // lost in silence, since the subtask cannot get a session of its own either.
+            if (batch.Value.Sessions.Count == 0 && !batch.Value.IsBetweenRuns)
+            {
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, its batch {batch.Value.Id} has no session");
+                if (!delivery.Quiet) tasks.Note(taskId, BatchHasNoSessionLine);
+                return System.Reactive.Unit.Default;
+            }
+            trace?.Invoke($"comment waker: {delivery.What} on {taskId} goes to its batch {batch.Value.Id}");
+            var composeForSubtask = delivery.Compose;
+            return await DeliverOnce(delivery with
+            {
+                TaskId = batch.Value.Id,
+                Message = _ => delivery.Message(subtask),
+                Compose = composeForSubtask is null ? null : _ => composeForSubtask(subtask),
+                Typing = null,
+                NotTyped = null,
+            }, listed);
+        }
         // A recurring task between runs passes even with no session at all (task 0b78269e): one that has never run has
         // none, and the comment still starts its first run (FreshRun below). Any other task without a session is a plain
         // note, which has nothing to wake.

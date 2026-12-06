@@ -336,6 +336,19 @@ public sealed record TaskItem(
     public bool WaitsForSubtasks { get; init; }
 
     /// <summary>
+    /// A BATCH (Deskbar task efab8102; Petre on 2026-11-28, on a batch of visual changes: "children shouldn't get their
+    /// sessions", "so one session is attached to multiple changes"). This task's own session builds every subtask of it
+    /// into its one piece of work, so a subtask of a batch has no session of its own: putting a task under a batch hands
+    /// that task's sessions over to the batch (TaskBoard.SetParent and SetBatch move them to the subtask's
+    /// <see cref="HandedOver"/>, where no resume, restart or wake reads them, and the keeper stops them once idle), no
+    /// start or join takes one (TaskBoard.Join, ClaudeTaskActions.Start, `task subtask`), the user's comment on such a
+    /// subtask goes to the batch's session (CommentWaker), and the batch's own `task done` finishes its subtasks with it
+    /// (TaskBoard.MarkDone). Set and cleared with `task batch`; a subtask cannot be one, since subtasks go one level deep.
+    /// A stored optional flag.
+    /// </summary>
+    public bool Batch { get; init; }
+
+    /// <summary>
     /// When a session of this task last ended a turn that began after the open question was asked, or none: the session's
     /// answer in its reply, which leaves no comment (RepliedTasks.LastWordIsYours, "THE SESSION'S WORD"; set by
     /// TaskBoard.AnsweredInReply when TaskService hears the turn end). Stored so a Deskbar restart does not forget it: the

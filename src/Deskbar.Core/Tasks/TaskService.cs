@@ -129,8 +129,20 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// says whether a session the board has live really runs (the pipe asks the latest `claude agents` list); none, every
     /// live session on the board counts.
     /// </summary>
+    //
+    // A SUBTASK OF A BATCH (TaskItem.Batch, Deskbar task efab8102) is held by its batch's session, whichever session that
+    // is and whether or not it runs now: a session joining one stands down for it the same way, and the user's words it
+    // was given go into the subtask's thread, which CommentWaker hands to the batch's session. A batch with no session yet
+    // has no holder, and the board then refuses the join (TaskBoard.Join, BatchSubtaskRefusal). Nor has a join by the
+    // batch's OWN session (review of the branch, finding 1): handed over, it would leave the batch (WithoutSessionElsewhere)
+    // and the batch would lose the very session that builds it; refused, it stays where it is. The holder is a live
+    // session of the batch's when it has one, else its newest.
     public Result<Maybe<HandedOver>> JoinOrHandOver(Guid id, TaskSession session, Func<TaskSession, bool>? runs = null) =>
-        Board.Holder(id, session.Id, runs ?? (_ => true)).Match(
+        (Board.BatchOf(id) is { HasValue: true } batch
+            ? batch.Value.Sessions.Any(s => s.Id == session.Id)
+                ? Maybe<TaskSession>.None
+                : batch.Value.Sessions.Where(s => !s.Replaced).OrderBy(s => s.IsLive).ThenBy(s => s.Joined).TryLast()
+            : Board.Holder(id, session.Id, runs ?? (_ => true))).Match(
             holder => HandOver(id, session, holder).Map(carried => Maybe.From(new HandedOver(holder, carried))),
             () => Join(id, session).Map(() => Maybe<HandedOver>.None));
 
@@ -610,6 +622,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Makes a task a subtask of another, or (none) a plain task again (TaskBoard.SetParent).</summary>
     public Result SetParent(Guid id, Maybe<Guid> parent) => ApplyIfChanged(Board.SetParent(id, parent, now()));
 
+    /// <summary>
+    /// Makes a task a batch, or a plain parent again (TaskItem.Batch, TaskBoard.SetBatch, Deskbar task efab8102): made one,
+    /// its subtasks' sessions stand down for its own session.
+    /// </summary>
+    public Result SetBatch(Guid id, bool on) => ApplyIfChanged(Board.SetBatch(id, on, now()));
+
     // Task links (docs/superpowers/specs/2026-11-25-task-links-design.md). A link that is already there, or one already
     // gone, saves and pulses nothing.
 
@@ -767,7 +785,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A parent being built is told it has a new subtask, since that subtask now holds its done (SubtaskWait).
     void TellTheParent(TaskItem subtask, TaskItem parent, string reason)
     {
-        if (Building(parent)) SendWatchNudge(new WatchNudge(parent.Id, TaskTriage.SubtaskAdded(subtask, reason)));
+        if (Building(parent)) SendWatchNudge(new WatchNudge(parent.Id, TaskTriage.SubtaskAdded(subtask, reason, parent.Batch)));
     }
 
     // Being built: TellTheBuilder's rule (In progress, with a session, not a recurring task between runs).

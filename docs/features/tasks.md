@@ -199,6 +199,7 @@ A task can have subtasks, one level deep: a subtask cannot have subtasks of its 
 - Closing a parent leaves its subtasks as they are. Deleting a parent makes its subtasks plain tasks.
 - A parent whose subtasks are all done closes with one tick, and its done subtasks close with it; Undo brings them back too. A parent with a subtask that is not done yet (in progress, waiting on you, a note, or a recurring one) will not close. In the tasks panel the reason, "Close its open subtask first", shows in orange under the parent's title, and the same goes for any other action the panel refuses on a task: the reason sits on that task's line and in its own window, and goes once your next action works.
 - What a subtask is for: a Claude session that takes one up is told about the family, so the title can be all you write. See [With Claude sessions](#with-claude-sessions).
+- **A batch** is a parent whose own Claude session builds all of its subtasks into one piece of work and one pull request, for a set of small changes you want done together. Make one with `task batch <id>` (a session makes its own task one with `task batch --session <id>`). Its subtasks get no session of their own: a task put under it stops being worked on by the session it had (that session stands down and is stopped once idle, its conversation kept), nothing starts, resumes or wakes a session on it, your comments on a subtask go to the batch's session, and the batch's own **done** marks its subtasks done with it. `task batch <id> --off` makes it a plain parent again; subtasks added after that get sessions as usual.
 
 ## Duplicates and related tasks
 
@@ -285,6 +286,7 @@ The full set:
 - `task goal <id> <goal-id>|none`, the **Goal** menu's twin; `task list` gives each task's `goal` (see [Goals](goals.md))
 - `task add <title> --parent <id>` adds a subtask; without `--workspace` it goes on the parent's workspace
 - `task parent <id> <parent-id>|none` puts a task under another, or makes it a plain task again; a second level is refused
+- `task batch <id> [--off]` makes a task a batch (see [Subtasks](#subtasks)), or a plain parent again; a subtask cannot be one, and `task list` gives each task's `batch`
 - `task family <id>` prints what a Claude session on the task reads about its family and its linked tasks (plain text); `task list` gives each task's `parent` (`{id, title}` or null) and `subtasks` (ids)
 - `task duplicate <id> <of-id>` closes a task as a duplicate of another, **Duplicate of…**'s twin; `task relate <id> <other-id>` and `task unrelate <id> <other-id>` add and remove a related link; `task list` gives each task's `duplicateOf` (`{id, title}` or null; its `status` stays `closed`), `duplicates` (ids) and `related` (ids, both ways)
 
@@ -294,6 +296,7 @@ A Claude Code session's own forms, each with `--session <id>` (see [Claude Code 
 - `task status-line <text>`, `task ask <question>` (the text may end in a line `--options` followed by up to 4 short answers, one per line, which the task keeps beside the question; see [Claude Code sessions](claude-sessions.md)), `task comment <markdown>`, `task answered` (its question is settled: back to in progress, the blink stops; nothing happens when the task is not waiting) and `task done`, on the session's own task
 - `task later <title>`, a follow-up for later on the session's workspace, assigned to Claude and not started, linked to the session's own task as related so it says where it came from (`task add ... --session <id>` does the same with `add`'s flags). It is not a note: notes are yours, so it sits under the Claude tab's **Not started**, and the next session on that workspace is offered it
 - `task subtask <title> [--no-start] [--model <name>]`, a subtask of the session's own task (a sibling when that is a subtask), assigned to Claude, with a background session started on it at once; `--no-start` leaves it for the next session to be offered
+- `task batch [--off]`, its own task becomes a batch (or a plain parent again): the subtasks it gathers with `task parent <id> <its task>` or adds with `task subtask` get no session of their own, and it builds them itself
 - `task family`, its own task's family and linked tasks, as its `task join` reply gave them
 - `task relate <id>` and `task unrelate <id>`, a related link from its own task; `task duplicate-of <id>`, its own task closes as a duplicate of another (the one way a session closes a task)
 

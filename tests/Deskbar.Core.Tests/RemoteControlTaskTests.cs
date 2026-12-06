@@ -1409,7 +1409,7 @@ public class RemoteControlTaskTests
              "done --session <session>", "comment <markdown>|- --session <session>",
              "later <title>|- --session <session>",
              // Subtasks: a session splits its work and reads its family.
-             "subtask <title>|- [--no-start] [--model <model>] --session <session>",
+             "subtask <title>|- [--no-start] [--model <model>] --session <session>", "batch [--off] --session <session>",
              // Task e7aa49b1: a pull request the session opened another way than gh pr create.
              "pr <url> --session <session>",
              // Task 1565789d: a deploy pull request the session did not open.
@@ -1427,7 +1427,7 @@ public class RemoteControlTaskTests
              "comment-settle <comment-id> --session <session>",
              "assign <id> me|claude", "describe <id> <markdown>|-", "comment-edit <comment-id> <markdown>|-",
              // Subtasks: put a task under another, and read a task's family.
-             "parent <id> <parent-id>|none", "family <id>",
+             "parent <id> <parent-id>|none", "batch <id> [--off]", "family <id>",
              // Task links: the panel's "Duplicate of..." and "Related to..." twins.
              "duplicate <id> <of-id>", "relate <id> <other-id>", "unrelate <id> <other-id>",
              "goal <id> <goal-id>|none",

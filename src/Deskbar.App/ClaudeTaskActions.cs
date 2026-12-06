@@ -1396,6 +1396,11 @@ public sealed class ClaudeTaskActions : IDisposable
         // A closed task takes no session (TaskBoard refuses the join), so `claude --bg` would run for nothing (final
         // review, item 12). Judged on the task as the board has it now, not as the caller last saw it.
         if (!Current(task.Id).GetValueOrDefault(task).IsOpen) return Result.Failure(RemoteControl.ClosedTaskRefusal);
+        // A SUBTASK OF A BATCH TAKES NO SESSION OF ITS OWN (TaskItem.Batch, Deskbar task efab8102): its batch's session builds
+        // it. Every start comes through here (a click, the pipe's `task start`, a subtask's own session, the comment waker's
+        // fresh start, a recurring run), so one refusal covers them; the board refuses the join as well (TaskBoard.Join).
+        if (tasks.Board.BatchOf(task.Id) is { HasValue: true } batch)
+            return Result.Failure(TaskBoard.BatchSubtaskRefusal(task.Id, batch.Value));
         // A start someone asked for, on a machine missing Git or GitHub CLI: the setup is offered first (task eb28fb28), and
         // on Yes its window becomes this task's session, so nothing starts here.
         if (!quiet && OfferSetupFirst(task, folder)) return Result.Success();
