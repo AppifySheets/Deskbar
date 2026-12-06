@@ -85,6 +85,64 @@ public sealed class UsageInvestigationTests
             TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(15)));
     }
 
+    // --- an open investigation no session works on (Deskbar task e69d3fcc) ---
+    // 2026-11-29: the 15:41 start failed on an untrusted folder, and the 16:25 trips became lines on a task nobody read.
+
+    // A record whose start failed: no session id, the failure marked, `restarts` restarts behind it.
+    static UsageInvestigation FailedStart(Guid id, int restarts = 0) =>
+        new(id, "burst", At(0)) { Started = true, StartFailed = true, Restarts = restarts };
+
+    [Fact]
+    public void A_trip_on_an_investigation_whose_start_failed_starts_its_session_again()
+    {
+        var step = Decide([FailedStart(id1)], Board(Task(id1)), Trip(5));
+
+        Assert.Equal(id1, Assert.IsType<InvestigationStep.StartAgain>(step).TaskId);
+    }
+
+    // A start still in flight (or listed late) has no session id yet either, but is not a failure: a second start would
+    // put two investigators on one task.
+    [Fact]
+    public void A_start_in_flight_takes_a_line_not_a_second_start() =>
+        Assert.IsType<InvestigationStep.AddLine>(Decide([new UsageInvestigation(id1, "burst", At(0)) { Started = true, StartedAt = At(0) }], Board(Task(id1)), Trip(1)));
+
+    // A start that never reported back (the app closed before its session was found, or a late-listed session died) is
+    // gone once StartGrace has passed: it must not read as in flight for the two days the record is kept.
+    [Fact]
+    public void A_start_that_never_reported_back_is_started_again_after_the_grace()
+    {
+        var record = new UsageInvestigation(id1, "burst", At(0)) { Started = true, StartedAt = At(0) };
+        var grace = (int)UsageInvestigations.StartGrace.TotalMinutes;
+
+        Assert.IsType<InvestigationStep.AddLine>(Decide([record], Board(Task(id1)), Trip(grace - 1)));
+        Assert.IsType<InvestigationStep.StartAgain>(Decide([record], Board(Task(id1)), Trip(grace)));
+    }
+
+    [Fact]
+    public void A_start_that_failed_after_its_restarts_takes_lines_only() =>
+        Assert.IsType<InvestigationStep.AddLine>(Decide([FailedStart(id1, UsageInvestigations.Restarts)], Board(Task(id1)), Trip(5)));
+
+    // A session joined the task after all (a start that failed late, a session started by hand): it is not started again.
+    [Fact]
+    public void A_failed_start_whose_task_has_a_session_takes_a_line()
+    {
+        var task = Task(id1) with { Sessions = [new TaskSession(Session, @"C:\state\usage-investigator", At(1), Maybe<DateTimeOffset>.None)] };
+
+        Assert.IsType<InvestigationStep.AddLine>(Decide([FailedStart(id1)], Board(task), Trip(5)));
+    }
+
+    // A digest only (the day's cap was reached) gets its session once the cap allows one: on the next day, or by hand.
+    [Fact]
+    public void A_digest_only_investigation_starts_its_session_when_the_cap_allows()
+    {
+        var digest = new UsageInvestigation(id1, "burst", At(0)) { Started = false };
+        var full = Enumerable.Range(0, 4).Select(i => Record(Guid.NewGuid(), at: -(i + 1))).ToList();
+
+        Assert.IsType<InvestigationStep.AddLine>(Decide([.. full, digest], Board(Task(id1)), Trip(5)));
+        Assert.IsType<InvestigationStep.StartAgain>(Decide([.. full, digest], Board(Task(id1)), Trip(5, UsageTrip.Manual)));
+        Assert.IsType<InvestigationStep.StartAgain>(Decide([digest], Board(Task(id1)), Trip(5)));
+    }
+
     // A trip by hand is Petre's own ask: no gap holds it back.
     [Fact]
     public void A_trip_by_hand_skips_the_gaps() =>

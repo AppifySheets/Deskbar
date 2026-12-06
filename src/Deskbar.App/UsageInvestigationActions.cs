@@ -15,7 +15,9 @@ namespace Deskbar.App;
 //
 //   1. A TRIP. Until the alarm of the design's section 2 is built, the only trip is `usage investigate [<note>]` from the
 //      pipe (Investigate). UsageInvestigations.Decide says what it does: a Deskbar line on the open investigation's task,
-//      nothing (too soon), or a new investigation, with a session (Start) or, past the day's cap, the digest alone.
+//      nothing (too soon), or a new investigation, with a session (Start) or, past the day's cap, the digest alone. An open
+//      investigation no session works on (its start failed, or it was a digest only) gets the line AND its session started
+//      again (StartedAgain), so it cannot swallow the trips that follow.
 //   2. A NEW INVESTIGATION. Its task is added at once in the "Deskbar" workspace (none when no workspace is called that),
 //      assigned to Claude and titled after the signal (UsageInvestigations.Title), and its record stored in state.json
 //      (AppState.UsageInvestigations), so the reply can name it and a second trip finds it open. Then, off the UI thread,
@@ -110,8 +112,12 @@ public sealed class UsageInvestigationActions : IDisposable
         return UsageInvestigations.Decide(past, tasks.Board, trip, manager.State.UsageInvestigationsPerDayInEffect, zone) switch
         {
             // One investigation at a time: the open one hears about the new trip, nothing else starts.
-            InvestigationStep.AddLine add => tasks.Note(add.TaskId, UsageInvestigations.FurtherTrip(trip, zone))
-                .Map(() => $"An investigation is open already (task {Short(add.TaskId)}): the trip is a line on it, and no second session starts."),
+            InvestigationStep.AddLine add => Line(add.TaskId, trip),
+            // The open one has no session (its start failed, or it was a digest only): the line, and its session started
+            // now, so the trip is not swallowed by a task nobody works on. With Claude sessions off it is a line like any
+            // other.
+            InvestigationStep.StartAgain again when manager.State.ClaudeTasksInEffect => StartedAgain(again.TaskId, trip),
+            InvestigationStep.StartAgain again => Line(again.TaskId, trip),
             InvestigationStep.Wait wait => Result.Success($"Nothing started: {wait.Why}."),
             // A session needs Claude sessions on (the hooks that join it and carry its `task ask`); with them off the
             // trip still gets its task and digest.
@@ -120,6 +126,31 @@ public sealed class UsageInvestigationActions : IDisposable
             var step => Result.Failure<string>($"Unknown investigation step {step}"),
         };
     }
+
+    // A further trip on the open investigation: a Deskbar line with its numbers, nothing else.
+    Result<string> Line(Guid taskId, UsageTrip trip) =>
+        tasks.Note(taskId, UsageInvestigations.FurtherTrip(trip, zone))
+            .Map(() => $"An investigation is open already (task {Short(taskId)}): the trip is a line on it, and no second session starts.");
+
+    // A further trip on an open investigation no session works on (InvestigationStep.StartAgain): the line, the record
+    // marked started again (a failed start counts one more restart against UsageInvestigations.Restarts), then the session,
+    // on the same task. Its digest is already on the task; the new trip's numbers are the line and the brief.
+    Result<string> StartedAgain(Guid taskId, UsageTrip trip) =>
+        tasks.Board.Tasks.TryFirst(t => t.Id == taskId).ToResult($"the investigation's task {Short(taskId)} is gone")
+            .Check(_ => tasks.Note(taskId, UsageInvestigations.FurtherTrip(trip, zone)))
+            .Tap(task =>
+            {
+                keeper.Update(taskId, record => record with
+                {
+                    Started = true,
+                    StartFailed = false,
+                    Restarts = record.Started ? record.Restarts + 1 : record.Restarts,
+                    StartedAt = scheduler.Now,
+                });
+                trace?.Invoke($"usage investigator: {trip.Signal} at {trip.At:O} starts the session of open task {taskId} again");
+                Start(task, trip);
+            })
+            .Map(task => $"Task {Short(task.Id)} \"{task.Title}\" holds an investigation no session works on: the trip is a line on it, and Deskbar starts the investigator on {manager.State.UsageInvestigatorModelInEffect}.");
 
     // A new investigation (step 2 of the header): its task and record now, the digest and the session after.
     Result<string> Opened(UsageTrip trip, IReadOnlyList<UsageInvestigation> past, bool start)
@@ -131,7 +162,7 @@ public sealed class UsageInvestigationActions : IDisposable
             .Check(task => tasks.Assign(task.Id, Assignee.Claude))
             .Tap(task =>
             {
-                manager.SetUsageInvestigations([.. past, new UsageInvestigation(task.Id, trip.Signal, trip.At) { Started = start }], scheduler.Now);
+                manager.SetUsageInvestigations([.. past, new UsageInvestigation(task.Id, trip.Signal, trip.At) { Started = start, StartedAt = start ? trip.At : null }], scheduler.Now);
                 trace?.Invoke($"usage investigator: {trip.Signal} at {trip.At:O} opened task {task.Id}, {(start ? "with" : "without")} a session");
                 Gather(task, trip, start);
             })
@@ -251,14 +282,21 @@ public sealed class UsageInvestigationActions : IDisposable
                 error => Failed(task, error))));
     }
 
-    // A start that failed: said on the task, where Petre looks, and an untrusted folder offered for trust as the manager's is.
+    // A start that failed: said on the task, where Petre looks, marked on the record so the next trip starts the session
+    // again (UsageInvestigations.Decide), and an untrusted folder offered for trust as the manager's is, once per
+    // investigation: a restart that fails the same way does not ask again.
     void Failed(TaskItem task, string error)
     {
         trace?.Invoke($"usage investigator: not started on {task.Id}: {error}");
         // A session Claude Code listed late did start (LateListing), and Tick picks its id up once it is listed: its line
-        // goes on the task as it is, not as a failure.
-        tasks.Note(task.Id, LateListing.Says(error) ? error : $"The usage investigator did not start: {error}");
-        if (error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
+        // goes on the task as it is, not as a failure. So does one waiting on a question at its start (WaitingAtStart): it
+        // joins the task, and its line says how to answer it; a second start would only put a second session beside it.
+        var late = LateListing.Says(error) || WaitingAtStart.Says(error);
+        tasks.Note(task.Id, late ? error : $"The usage investigator did not start: {error}");
+        if (late) return;
+        var restarted = (manager.State.UsageInvestigations ?? []).Any(p => p.TaskId == task.Id && p.Restarts > 0);
+        keeper.Update(task.Id, record => record with { StartFailed = true });
+        if (!restarted && error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
     }
 
     static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;

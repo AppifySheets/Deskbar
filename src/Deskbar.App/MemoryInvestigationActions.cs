@@ -120,8 +120,13 @@ public sealed class MemoryInvestigationActions : IDisposable
         return UsageInvestigations.Decide(past, tasks.Board, trip, perDay, zone, MemoryInvestigations.Gap, MemoryInvestigations.Gap) switch
         {
             // One investigation at a time: the open one hears about the new trip (with a fresh look at memory), nothing starts.
-            InvestigationStep.AddLine add => FurtherLine(add.TaskId, trip)
+            InvestigationStep.AddLine add => FurtherLine(add.TaskId, trip, start: false)
                 .Map(() => $"An investigation is open already (task {Short(add.TaskId)}): the trip is a line on it, and no second session starts."),
+            // The open one has no session (its start failed, or it was a snapshot only): the line, then its session, so the
+            // trip is not swallowed by a task nobody works on. With Claude sessions off it is a line like any other.
+            InvestigationStep.StartAgain again when manager.State.ClaudeTasksInEffect => StartedAgain(again.TaskId, trip),
+            InvestigationStep.StartAgain again => FurtherLine(again.TaskId, trip, start: false)
+                .Map(() => $"An investigation is open already (task {Short(again.TaskId)}): the trip is a line on it, and no second session starts."),
             InvestigationStep.Wait wait => Result.Success($"Nothing started: {wait.Why}."),
             // A session needs Claude sessions on (the hooks that join it and carry its `task ask`); with them off the trip
             // still gets its task and snapshot.
@@ -195,18 +200,45 @@ public sealed class MemoryInvestigationActions : IDisposable
         return words;
     }
 
-    // A further trip on the open investigation: a fresh look at memory off the UI thread, then the line on its task.
-    Result FurtherLine(Guid taskId, UsageTrip trip)
+    // A further trip on the open investigation: a fresh look at memory off the UI thread, then the line on its task, and with
+    // `start` (InvestigationStep.StartAgain, through StartedAgain) the session after it, reading the roots the fresh look names.
+    Result FurtherLine(Guid taskId, UsageTrip trip, bool start)
     {
         var (board, recent, average) = (tasks.Board, stops, Average());
         running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average)), TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
-            .Subscribe(snapshot => tasks.Note(taskId, snapshot.Match(
-                    s => MemoryInvestigator.FurtherTrip(trip, s, zone),
-                    error => $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}. Memory could not be read: {error}"))
-                .TapError(e => trace?.Invoke($"memory investigator: further trip not written on {taskId}: {e}"))));
+            .Subscribe(snapshot =>
+            {
+                tasks.Note(taskId, snapshot.Match(
+                        s => MemoryInvestigator.FurtherTrip(trip, s, zone),
+                        error => $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}. Memory could not be read: {error}"))
+                    .TapError(e => trace?.Invoke($"memory investigator: further trip not written on {taskId}: {e}"));
+                if (start)
+                    // Still open: the snapshot took a while off the UI thread, and the user may have closed the task meanwhile.
+                    tasks.Board.Tasks.TryFirst(t => t.Id == taskId && UsageInvestigations.IsOpen(t))
+                        .Tap(task => Start(task, trip, snapshot.Match(ReadRootsOf, _ => [userProfile])));
+            }));
         return Result.Success();
     }
+
+    // A further trip on an open investigation no session works on (InvestigationStep.StartAgain): the record marked started
+    // again (a failed start counts one more restart against UsageInvestigations.Restarts), then the line and the session,
+    // on the same task.
+    Result<string> StartedAgain(Guid taskId, UsageTrip trip) =>
+        tasks.Board.Tasks.TryFirst(t => t.Id == taskId).ToResult($"the investigation's task {Short(taskId)} is gone")
+            .Tap(_ =>
+            {
+                keeper.Update(taskId, record => record with
+                {
+                    Started = true,
+                    StartFailed = false,
+                    Restarts = record.Started ? record.Restarts + 1 : record.Restarts,
+                    StartedAt = scheduler.Now,
+                });
+                trace?.Invoke($"memory investigator: {trip.Signal} at {trip.At:O} starts the session of open task {taskId} again");
+            })
+            .Check(_ => FurtherLine(taskId, trip, start: true))
+            .Map(task => $"Task {Short(task.Id)} \"{task.Title}\" holds an investigation no session works on: the trip is a line on it, and Deskbar starts the investigator on {manager.State.MemoryInvestigatorModelInEffect}.");
 
     // A new investigation: its task and record now, the snapshot and the session after.
     Result<string> Opened(UsageTrip trip, IReadOnlyList<UsageInvestigation> past, bool start)
@@ -218,7 +250,7 @@ public sealed class MemoryInvestigationActions : IDisposable
             .Check(task => tasks.Assign(task.Id, Assignee.Claude))
             .Tap(task =>
             {
-                manager.SetMemoryInvestigations([.. past, new UsageInvestigation(task.Id, trip.Signal, trip.At) { Started = start }], scheduler.Now);
+                manager.SetMemoryInvestigations([.. past, new UsageInvestigation(task.Id, trip.Signal, trip.At) { Started = start, StartedAt = start ? trip.At : null }], scheduler.Now);
                 trace?.Invoke($"memory investigator: {trip.Signal} at {trip.At:O} opened task {task.Id}, {(start ? "with" : "without")} a session");
                 Gather(task, trip, start);
             })
@@ -307,12 +339,18 @@ public sealed class MemoryInvestigationActions : IDisposable
                 error => Failed(task, error))));
     }
 
-    // A start that failed: said on the task, where the user looks, and an untrusted folder offered for trust as the manager's is.
+    // A start that failed: said on the task, where the user looks, marked on the record so the next trip starts the session
+    // again (UsageInvestigations.Decide), and an untrusted folder offered for trust as the manager's is, once per
+    // investigation: a restart that fails the same way does not ask again. A start Claude Code listed late (LateListing), or
+    // one waiting on a question at its start (WaitingAtStart), did start and joins the task, so it is not marked.
     void Failed(TaskItem task, string error)
     {
         trace?.Invoke($"memory investigator: not started on {task.Id}: {error}");
         tasks.Note(task.Id, $"The memory investigator did not start: {error}");
-        if (error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
+        if (LateListing.Says(error) || WaitingAtStart.Says(error)) return;
+        var restarted = (manager.State.MemoryInvestigations ?? []).Any(p => p.TaskId == task.Id && p.Restarts > 0);
+        keeper.Update(task.Id, record => record with { StartFailed = true });
+        if (!restarted && error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
     }
 
     static string Short(Guid id) => id.ToString()[..8];
