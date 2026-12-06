@@ -750,6 +750,16 @@ public class RemoteControlClaudeHookTests
         Assert.Equal("", Hooked(manager, "Stop", extra: Asks + Background));
     }
 
+    // A Done task already shows under Waiting on you, and `task ask` would move it out of Done (review of the branch).
+    [Fact]
+    public void A_closing_question_on_a_done_task_lets_the_session_stop()
+    {
+        var manager = WithTask();
+        Said(manager, "s1", Repo, "done");
+
+        Assert.Equal("", Hooked(manager, "Stop", extra: Asks + Background));
+    }
+
     // Once per turn: the stop after a block carries stop_hook_active, and the session may stop quietly.
     [Fact]
     public void A_closing_question_after_a_nudge_lets_the_session_stop() =>
