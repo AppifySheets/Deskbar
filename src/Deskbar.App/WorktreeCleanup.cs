@@ -460,7 +460,7 @@ public sealed class WorktreeCleanup : IDisposable
             // Stage 1: uncommitted work. A failing git status keeps it (it may be a folder that is gone or damaged).
             var status = await git.Run(path, "status", "--porcelain=v1", "-uall").ConfigureAwait(false);
             if (status.IsFailure) return Kept(facts, new WorktreeVerdict.Keep($"git status failed: {status.Error}"));
-            facts = facts with { RealChanges = GitOutput.RealChanges(status.Value) };
+            facts = facts with { RealChanges = GitOutput.RealChanges(status.Value, EmptyFileIn(path)) };
             if (WorktreeSweep.Judge(facts, at) is WorktreeVerdict.Keep keep1) return Kept(facts, keep1);
 
             // Stage 1b: ignored files (finding 10). `git worktree remove --force` deletes them, and a `.env` is the only
@@ -581,7 +581,7 @@ public sealed class WorktreeCleanup : IDisposable
         // real that appeared keeps the worktree, with Judge's own wording.
         var again = await git.Run(facts.Path, "status", "--porcelain=v1", "-uall").ConfigureAwait(false);
         if (again.IsFailure) return Kept(facts, new WorktreeVerdict.Keep($"git status failed: {again.Error}"));
-        var fresh = facts with { RealChanges = GitOutput.RealChanges(again.Value) };
+        var fresh = facts with { RealChanges = GitOutput.RealChanges(again.Value, EmptyFileIn(facts.Path)) };
         if (WorktreeSweep.Judge(fresh, now()) is WorktreeVerdict.Keep appeared) return Kept(fresh, appeared);
 
         // The default branch (and main, master) is never deleted (finding 4). A worktree checked out on it is removed, and
@@ -608,6 +608,22 @@ public sealed class WorktreeCleanup : IDisposable
         (await git.Run(facts.Repo, "worktree", "prune").ConfigureAwait(false)).TapError(e => trace?.Invoke($"worktree sweep: prune in {facts.Repo} failed: {e}"));
         return new WorktreeOutcome(facts, verdict, error, bytes);
     }
+
+    // The check GitOutput.RealChanges uses to let an empty untracked file go (redirect leftovers such as `From`): true when
+    // the path, relative to the worktree with git's forward slashes, is a file that exists and has no bytes. A folder, a
+    // missing file or one that cannot be read answers false, so it still counts as a change (fail closed).
+    static Func<string, bool> EmptyFileIn(string worktree) => relative =>
+    {
+        try
+        {
+            var file = new FileInfo(Path.Combine(worktree, relative.Replace('/', Path.DirectorySeparatorChar)));
+            return file.Exists && file.Length == 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    };
 
     // Sum of file lengths under a folder. Junctions and symlinks are not followed (a linked node_modules would count twice
     // or loop), unreadable folders are skipped, and a folder that vanishes mid-count just counts what was there.
