@@ -9,6 +9,9 @@ public sealed class SpentSinceTests
 {
     static readonly DateTimeOffset Now = new(2026, 12, 6, 15, 0, 0, TimeSpan.Zero);
 
+    // When a transcript was made, for the sessions that are no copy of another.
+    static readonly DateTimeOffset Made = Now.AddDays(-1);
+
     static UsageCall Call(string key, DateTimeOffset at, long written = 1000, long read = 10_000, long output = 100) =>
         new(key, at, "claude-opus-5-5", 2, 0, written, read, output, false);
 
@@ -59,8 +62,8 @@ public sealed class SpentSinceTests
         var (board, task) = OneTask();
         var held = new Dictionary<string, SessionCalls>
         {
-            ["s1"] = new("E--repos-x", [Call("one", Now.AddHours(-2)), Call("two", Now.AddHours(-1), written: 100_000)]),
-            ["manager"] = new("C--Users-me-AppData-Roaming-Deskbar-manager", [Call("three", Now.AddMinutes(-30))]),
+            ["s1"] = new("E--repos-x", Made, [Call("one", Now.AddHours(-2)), Call("two", Now.AddHours(-1), written: 100_000)]),
+            ["manager"] = new("C--Users-me-AppData-Roaming-Deskbar-manager", Made, [Call("three", Now.AddMinutes(-30))]),
         };
 
         var parts = SpentSinceCosts.Parts(board.Tasks, held, Now.AddHours(-3));
@@ -78,11 +81,11 @@ public sealed class SpentSinceTests
     public void Calls_before_the_period_are_left_out_and_a_shared_call_counts_once()
     {
         var (board, _) = OneTask();
-        // A fork carries its parent's lines: "shared" is in both, and counts for s1, whose first call came first.
+        // Two sessions made at the same moment list "shared": it counts for s1, whose first call came first.
         var held = new Dictionary<string, SessionCalls>
         {
-            ["fork"] = new("p", [Call("shared", Now.AddHours(-2)), Call("own", Now.AddMinutes(-5))]),
-            ["s1"] = new("p", [Call("old", Now.AddHours(-5)), Call("early", Now.AddHours(-2.5)), Call("shared", Now.AddHours(-2))]),
+            ["fork"] = new("p", Made, [Call("shared", Now.AddHours(-2)), Call("own", Now.AddMinutes(-5))]),
+            ["s1"] = new("p", Made, [Call("old", Now.AddHours(-5)), Call("early", Now.AddHours(-2.5)), Call("shared", Now.AddHours(-2))]),
         };
 
         var parts = SpentSinceCosts.Parts(board.Tasks, held, Now.AddHours(-3));
@@ -93,12 +96,32 @@ public sealed class SpentSinceTests
     }
 
     [Fact]
+    public void A_copy_that_repeats_its_parents_calls_at_the_same_times_leaves_them_to_the_parent()
+    {
+        var (board, task) = OneTask();
+        // A fork taken an hour ago repeats s1's lines with their keys and times, so both sessions' first call in the period
+        // is the same instant. The fork's id sorts before "s1", so the id alone would hand it s1's calls.
+        var parent = new[] { Call("a", Now.AddHours(-2.5)), Call("b", Now.AddHours(-2)) };
+        var held = new Dictionary<string, SessionCalls>
+        {
+            ["0-fork"] = new("p", Now.AddHours(-1), [.. parent, Call("own", Now.AddMinutes(-5))]),
+            ["s1"] = new("p", Made, parent),
+        };
+
+        var parts = SpentSinceCosts.Parts(board.Tasks, held, Now.AddHours(-3));
+
+        Assert.Equal(2, parts.Single(p => p.Session == "s1").Calls);
+        Assert.Equal(Maybe.From(task), parts.Single(p => p.Session == "s1").Task);
+        Assert.Equal(1, parts.Single(p => p.Session == "0-fork").Calls);
+    }
+
+    [Fact]
     public void The_window_is_measured_from_its_start_and_a_time_before_the_held_calls_is_refused()
     {
         var (board, _) = OneTask();
         var held = new Dictionary<string, SessionCalls>
         {
-            ["s1"] = new("p", [Call("before", Now.AddHours(-3.5)), Call("inside", Now.AddHours(-1))]),
+            ["s1"] = new("p", Made, [Call("before", Now.AddHours(-3.5)), Call("inside", Now.AddHours(-1))]),
         };
         var heldSince = Now.AddHours(-4);
 
@@ -124,6 +147,8 @@ public sealed class SpentSinceTests
         Assert.Equal(Now.AddHours(-2), SpentSinceCosts.ParseSince("17:00", Now, zone).Value);
         // A clock time still to come today means yesterday's.
         Assert.Equal(Now.AddHours(-22), SpentSinceCosts.ParseSince("21:00", Now, zone).Value);
+        Assert.Equal(Now.AddHours(-2).AddSeconds(-30), SpentSinceCosts.ParseSince("16:59:30", Now, zone).Value);
+        Assert.Equal(Now.AddHours(-2), SpentSinceCosts.ParseSince("2026-12-06T10:00-03:00", Now, zone).Value);
         Assert.Equal(Now.AddMinutes(-90), SpentSinceCosts.ParseSince("90m", Now, zone).Value);
         Assert.Equal(Now.AddHours(-2), SpentSinceCosts.ParseSince("2h", Now, zone).Value);
         Assert.Equal(Now.AddHours(-2), SpentSinceCosts.ParseSince("2026-12-06T13:00Z", Now, zone).Value);

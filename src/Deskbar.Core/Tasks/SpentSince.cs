@@ -20,8 +20,11 @@ namespace Deskbar.Core.Tasks;
 // call both list), and goes to the task the session was joined to when it was made (TaskCosts.OwnerOf, the cost scan's own
 // rule), or to no task. A session that worked for two tasks in the period gives a part per task.
 
-/// <summary>A session's calls in the period: the Claude Code project folder its transcript is in, and the calls.</summary>
-public sealed record SessionCalls(string Project, IReadOnlyList<UsageCall> Calls);
+/// <summary>
+/// A session's calls in the period: the Claude Code project folder its transcript is in, when that transcript was created
+/// (the earliest, for a session with a file in two folders), and the calls.
+/// </summary>
+public sealed record SessionCalls(string Project, DateTimeOffset Created, IReadOnlyList<UsageCall> Calls);
 
 /// <summary>
 /// What one session spent in the period for one task (or for none): its token kinds, dollars at API list prices, the number
@@ -78,7 +81,8 @@ public static class SpentSinceCosts
     /// call after the last one ended, and lasts five hours. The old reading's reset is such an end, so the chain starts
     /// there; with no reading at all it starts at the earliest call held, which is a guess. It steps on window by window up
     /// to now. No call since the last end means no window is open, and the period starts at that end (SpentSinceCosts.Of moves
-    /// it up to the earliest call held, and it is empty either way).
+    /// it up to the look-back the calls are held from, and it is empty either way). A reading that reset before that
+    /// look-back leaves the chain's first windows unseen, so the start is a guess then too, and says so.
     /// </summary>
     public static (DateTimeOffset At, bool Estimated) WindowStart(UsageWindow? fiveHour, DateTimeOffset now, IEnumerable<UsageCall> calls)
     {
@@ -96,19 +100,23 @@ public static class SpentSinceCosts
 
     /// <summary>
     /// Each session's calls since <paramref name="since"/>, split by the task its session was joined to at each call (or
-    /// none), costliest first. A call two sessions list counts for the session whose first call in the period came first.
+    /// none), costliest first. A call two sessions list counts for the session whose transcript was created first.
     /// </summary>
     public static IReadOnlyList<SpentPart> Parts(IReadOnlyList<TaskItem> board, IReadOnlyDictionary<string, SessionCalls> held,
         DateTimeOffset since)
     {
         var stints = TaskCosts.StintsOf(board);
         var claimed = new HashSet<string>(StringComparer.Ordinal);
-        // Materialised in that order before claiming, so the earliest session claims first whatever the dictionary's order.
+        // Two sessions list the same call only when one is a copy of the other: a fork or a resumed copy repeats its
+        // parent's lines with their keys AND their times (measured, TaskCost.cs's header), so the first call's time ties
+        // and says nothing. The copy's transcript is made when it is taken, after the parent's, so the older file claims
+        // first; the first call and then the id only settle files made at the same moment. Materialised in that order
+        // before claiming, whatever the dictionary's order.
         var ordered = held
-            .Select(s => (Session: s.Key, s.Value.Project,
+            .Select(s => (Session: s.Key, s.Value.Project, s.Value.Created,
                 Calls: s.Value.Calls.Where(c => c.At >= since).OrderBy(c => c.At).ToArray()))
             .Where(s => s.Calls.Length > 0)
-            .OrderBy(s => s.Calls[0].At).ThenBy(s => s.Session, StringComparer.Ordinal)
+            .OrderBy(s => s.Created).ThenBy(s => s.Calls[0].At).ThenBy(s => s.Session, StringComparer.Ordinal)
             .ToArray();
         var owned = ordered.Select(s => (s.Session, s.Project, Calls: s.Calls.Where(c => claimed.Add(c.Key)).ToArray())).ToArray();
         return owned
@@ -134,26 +142,29 @@ public static class SpentSinceCosts
         var trimmed = (text ?? "").Trim();
         var local = TimeZoneInfo.ConvertTime(now, zone);
         var parsed =
-            Regex.Match(trimmed, @"^(\d{1,2}):(\d{2})$") is { Success: true } clock
+            Regex.Match(trimmed, @"^(\d{1,2}):(\d{2})(?::(\d{2}))?$") is { Success: true } clock
                 ? ClockTime(local, int.Parse(clock.Groups[1].Value, CultureInfo.InvariantCulture),
-                    int.Parse(clock.Groups[2].Value, CultureInfo.InvariantCulture), zone)
+                    int.Parse(clock.Groups[2].Value, CultureInfo.InvariantCulture),
+                    clock.Groups[3].Success ? int.Parse(clock.Groups[3].Value, CultureInfo.InvariantCulture) : 0, zone)
                 : Regex.Match(trimmed.ToLowerInvariant(), @"^(\d{1,4})\s*([mh])$") is { Success: true } length
                     ? Result.Success(now - (length.Groups[2].Value == "m" ? TimeSpan.FromMinutes(1) : TimeSpan.FromHours(1))
                         * int.Parse(length.Groups[1].Value, CultureInfo.InvariantCulture))
                     : DateTime.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
+                        // No offset or Z: a time in the zone. With one: the instant it names, read as given (a
+                        // DateTime with an offset is turned into the machine's own time, which the zone need not be).
                         ? Result.Success(at.Kind == DateTimeKind.Unspecified
                             ? new DateTimeOffset(at, zone.GetUtcOffset(at))
-                            : new DateTimeOffset(at.ToUniversalTime(), TimeSpan.Zero))
+                            : DateTimeOffset.Parse(trimmed, CultureInfo.InvariantCulture))
                         : Result.Failure<DateTimeOffset>(
                             $"'{text}' is not a time: use a clock time (13:18), a length back (90m, 2h) or a date and time (2026-12-06T13:18)");
         return parsed.Ensure(at => at <= now, $"'{text}' is after now: give a time in the past");
     }
 
-    // Today's hh:mm in the zone, or yesterday's when today's is still to come.
-    static Result<DateTimeOffset> ClockTime(DateTimeOffset local, int hour, int minute, TimeZoneInfo zone)
+    // Today's hh:mm[:ss] in the zone, or yesterday's when today's is still to come.
+    static Result<DateTimeOffset> ClockTime(DateTimeOffset local, int hour, int minute, int second, TimeZoneInfo zone)
     {
-        if (hour > 23 || minute > 59) return Result.Failure<DateTimeOffset>($"{hour}:{minute:00} is not a clock time");
-        var today = local.Date.AddHours(hour).AddMinutes(minute);
+        if (hour > 23 || minute > 59 || second > 59) return Result.Failure<DateTimeOffset>($"{hour}:{minute:00}:{second:00} is not a clock time");
+        var today = local.Date.AddHours(hour).AddMinutes(minute).AddSeconds(second);
         var day = today > local.DateTime ? today.AddDays(-1) : today;
         return new DateTimeOffset(day, zone.GetUtcOffset(day));
     }
