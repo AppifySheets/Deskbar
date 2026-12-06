@@ -87,6 +87,48 @@ public class TaskImagesTests
     public void Expand_leaves_foreign_images_alone() =>
         Assert.Equal("![x](C:/Windows/a.png)", TaskImages.Expand("![x](C:/Windows/a.png)", @"C:\S"));
 
+    // Task 98f5441f: Expand run backwards for what a session or the manager writes. An absolute path inside the state
+    // folder's task-images, in any form a session is likely to write it, goes back to the stored relative form.
+    [Theory]
+    [InlineData(@"![image](<C:\S\task-images\t\1.png>)", "![image](task-images/t/1.png)")]
+    [InlineData(@"![shot](C:\S\task-images\t\1.png)", "![shot](task-images/t/1.png)")]
+    [InlineData("![image](C:/S/task-images/t/1.jpg)", "![image](task-images/t/1.jpg)")]
+    [InlineData(@"  ![image](<c:\s\TASK-IMAGES\t\1.png>)  ", "![image](TASK-IMAGES/t/1.png)")]
+    [InlineData("![image](file:///C:/S/task-images/t/1.png)", "![image](task-images/t/1.png)")]
+    [InlineData(@"![image](<C:\S\x\..\task-images\t\1.png>)", "![image](task-images/t/1.png)")]
+    public void Compact_makes_absolute_paths_of_ours_relative(string written, string stored) =>
+        Assert.Equal(stored, TaskImages.Compact(written, @"C:\S"));
+
+    [Fact]
+    public void Compact_reads_a_state_folder_with_spaces() =>
+        Assert.Equal("a\n\n![image](task-images/t/1.png)",
+            TaskImages.Compact("a\n\n" + @"![image](<C:\Users\Jane Doe\Deskbar\task-images\t\1.png>)", @"C:\Users\Jane Doe\Deskbar"));
+
+    [Fact]
+    public void Compact_then_Expand_round_trips() =>
+        Assert.Equal(@"![image](<C:\S\task-images\t\1.png>)",
+            TaskImages.Expand(TaskImages.Compact(@"![image](<C:\S\task-images\t\1.png>)", @"C:\S"), @"C:\S"));
+
+    // Anything not of ours stays the text it was written as: outside task-images, climbing out of the state folder,
+    // another drive, not a picture, a space in the file name, a URL, a picture mid-sentence, and the relative form itself.
+    [Theory]
+    [InlineData(@"![x](<C:\S\state.json>)")]
+    [InlineData(@"![x](<C:\S\other\1.png>)")]
+    [InlineData(@"![x](<C:\S\task-images\..\..\Windows\a.png>)")]
+    [InlineData(@"![x](<D:\S\task-images\t\1.png>)")]
+    [InlineData(@"![x](<C:\S\task-images\t\run.exe>)")]
+    [InlineData(@"![x](<C:\S\task-images\t\my shot.png>)")]
+    [InlineData("![x](https://example.com/task-images/t/1.png)")]
+    [InlineData(@"see ![x](<C:\S\task-images\t\1.png>) here")]
+    [InlineData("![image](task-images/t/1.png)")]
+    [InlineData("![x](file:///D:/S/task-images/t/1.png)")]
+    public void Compact_leaves_anything_else_alone(string written) =>
+        Assert.Equal(written, TaskImages.Compact(written, @"C:\S"));
+
+    [Fact]
+    public void Compact_with_nothing_to_change_keeps_line_ends() =>
+        Assert.Equal("a\r\nb", TaskImages.Compact("a\r\nb", @"C:\S"));
+
     [Fact]
     public void Resolve_gives_the_absolute_path_of_one_of_ours() =>
         Assert.Equal(@"C:\S\task-images\t\1.PNG", TaskImages.Resolve("task-images/t/1.PNG", @"C:\S").GetValueOrDefault());
