@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
@@ -180,7 +181,7 @@ public static class RepoWatch
         var open = facts.Where(f => f.State == PullRequestState.Open).ToArray();
         // A deploy pull request's merge is not followed (DEPLOY ENDED above): only the tasks it is their own work for.
         var newMerges = facts.Where(IsNewMerge)
-            .SelectMany(f => tasksOf(f.Link).Where(task => !IsDeployOf(task, f.Link)).Select(task => new FollowedMerge(task.Id, f.Link, f.MergeCommit.Value, now)))
+            .SelectMany(f => tasksOf(f.Link).Where(task => !IsDeployOf(task, f.Link)).Select(task => new FollowedMerge(task.Id, f.Link, f.MergeCommit.Value, now) { Base = f.BaseRef }))
             .Where(m => !state.Following.Any(o => o.TaskId == m.TaskId && o.Link.Key == m.Link.Key))
             .ToArray();
         // A clear (GitHub can land it, CanLand) forgets the nudge so a later block at the same head is told again; Unknown
@@ -291,32 +292,96 @@ public static class RepoWatch
     static readonly TimeSpan NoRunsAfter = TimeSpan.FromMinutes(10);
     static readonly TimeSpan GiveUpAfter = TimeSpan.FromHours(3);
 
+    // A RUN A NEWER MERGE CANCELLED (Deskbar task 08bafb3c). release.yml cancels an older Release run when a newer merge
+    // lands, and the newer run releases both commits: so a merge in a burst ends with its own Release "cancelled" and
+    // its change shipped by the next one. The follow used to end right there, with "Release (cancelled, a newer run took
+    // over). Carry on: released, deployed, done": the session found nothing released yet, and nobody woke it when the
+    // newer run did release its commit (seen on PR 792, whose Release run was cancelled: its session sat idle until the
+    // manager woke it the next day). Now a cancelled run hands the follow on to the run that took over: the poll asks
+    // GitHub for the same workflow's later runs on the merge's base branch (Superseded tells it which), and the follow
+    // ends only once that run finished, with its conclusion and link in the nudge.
+    //
+    // Which later run carries the commit: the oldest of the same workflow and event, started after the cancelled one,
+    // that was not itself cancelled (CarrierOf). A run started later on the base branch runs a later commit of it, and a
+    // merged pull request's commit stays in its base branch's history, so that run's commit contains the merge. A later
+    // run that was cancelled in turn hands on to the next one, as the cancelled run did.
+
+    /// <summary>
+    /// The runs on a merge commit a newer run took over, so the poll must look for that run (Deskbar task 08bafb3c): the
+    /// cancelled runs, once every run on the commit finished and none failed. Empty otherwise, and then the follow
+    /// needs no second look.
+    /// </summary>
+    public static IReadOnlyList<RunFacts> Superseded(IReadOnlyList<RunFacts> runs) =>
+        runs.Count > 0 && runs.All(r => r.Finished) && !runs.Any(Red)
+            ? runs.Where(r => r.Conclusion == "cancelled").ToArray()
+            : [];
+
+    // The run that carries a cancelled run's commit, among the later runs the poll found (see the block above): the oldest
+    // run of the same workflow and event started after it that was not cancelled too. None while every later run so far
+    // was cancelled as well, or before any started.
+    //
+    // Without a start time on the cancelled run (an answer that lacked it) nothing counts, so the follow ends at its three
+    // hours: gh's list holds the workflow's newest runs, older ones too, and "the oldest after it" would then be an
+    // unrelated earlier run. The start time is compared with >=, because gh gives whole seconds and two pushes can share
+    // one; the link check keeps the cancelled run itself out.
+    static Maybe<RunFacts> CarrierOf(RunFacts cancelled, IReadOnlyList<RunFacts> later) =>
+        cancelled.CreatedAt is { } cancelledAt
+            ? Maybe.From(later
+                .Where(r => r.Name == cancelled.Name && r.Event == cancelled.Event && r.Url != cancelled.Url
+                    && r.CreatedAt is { } at && at >= cancelledAt)
+                .OrderBy(r => r.CreatedAt)
+                .FirstOrDefault(r => !(r.Finished && r.Conclusion == "cancelled")))
+            : Maybe<RunFacts>.None;
+
+    // A run that finished and failed (RedConclusions).
+    static bool Red(RunFacts run) => run.Finished && RedConclusions.Contains(run.Conclusion);
+
     /// <summary>
     /// One look at the workflow runs on a followed merge commit. Ends the follow (removes it from
     /// <see cref="RepoWatchState.Following"/>) with a nudge when a run failed, when every run finished, when no run
-    /// started within ten minutes, or after three hours; otherwise nothing changes.
+    /// started within ten minutes, or after three hours; otherwise nothing changes. A run a newer merge cancelled
+    /// (<see cref="Superseded"/>) counts as finished only once the run that took over finished (Deskbar task 08bafb3c).
     /// </summary>
     /// <param name="usedBefore">
     /// The pages deploy recipes have named for the merge's repository, on any task open or closed (DeployRecipes.UsedBefore;
     /// Deskbar task 30a1e404): the green nudge offers them, so the session can hand the deploy check to Deskbar
     /// (`task deploy-check -`, the URL on stdin) without hunting for the page. None or empty adds nothing.
     /// </param>
+    /// <param name="later">
+    /// The later runs, on the merge's base branch, of each workflow <see cref="Superseded"/> named (task 08bafb3c): what
+    /// the poll found for the runs a newer merge cancelled. None or empty means no run took over yet, so the follow goes
+    /// on (up to its three hours).
+    /// </param>
     public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
-        IReadOnlyList<string>? usedBefore = null)
+        IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null)
     {
         var label = merge.Link.Label;
+        var repository = $"{merge.Link.Owner}/{merge.Link.Repo}";
         FollowStep Ends(string text, params RedRun[] red) => EndsFollow(state, merge, text, red);
 
         // A failed run ends the follow at once, even while others still run: the session must look now, and the manager
         // hears of it too (RedRun). Only the first red run is reported, so one broken merge is one message.
-        if (runs.FirstOrDefault(r => r.Finished && RedConclusions.Contains(r.Conclusion)) is { } failed)
+        if (runs.FirstOrDefault(Red) is { } failed)
             return Ends($"{failed.Name} failed on the merge commit of {label}: {failed.Url}. Look at it; the manager is told too.",
-                new RedRun(merge.TaskId, $"{merge.Link.Owner}/{merge.Link.Repo}", failed.Name, failed.Url, now));
-        // Every run finished and none failed: the session carries on in the briefing's order.
-        if (runs.Count > 0 && runs.All(r => r.Finished))
+                new RedRun(merge.TaskId, repository, failed.Name, failed.Url, now));
+
+        // The runs a newer merge cancelled, and for each the run that took over (task 08bafb3c), once all runs finished.
+        var carriers = Superseded(runs).Select(cancelled => CarrierOf(cancelled, later ?? [])).ToArray();
+        // The run that took over failed: that run ships this merge's change too, so the failure is the session's to look at.
+        if (carriers.Where(c => c.HasValue).Select(c => c.Value).FirstOrDefault(Red) is { } failedLater)
+            return Ends($"{failedLater.Name} on the merge commit of {label} was cancelled by a newer merge, and the {failedLater.Name} "
+                    + $"run that took over, which carries this merge's commit, failed: {failedLater.Url}. Look at it; the manager is told too.",
+                new RedRun(merge.TaskId, repository, failedLater.Name, failedLater.Url, now));
+
+        // Every run finished, none failed, and the run that took over from each cancelled one finished too: the session
+        // carries on in the briefing's order.
+        if (runs.Count > 0 && runs.All(r => r.Finished) && carriers.All(c => c.HasValue && c.Value.Finished))
             return Ends($"The runs on the merge commit of {label} finished: "
                 + string.Join(", ", runs.Select(r => $"{r.Name} ({Describe(r.Conclusion)})"))
-                + ". Carry on in the briefing's order: released, deployed, done."
+                + "."
+                + string.Concat(carriers.Select(c => c.Value).DistinctBy(c => c.Url).Select(c =>
+                    $" The {c.Name} run that took over carries this merge's commit and finished: {c.Conclusion}, {c.Url}."))
+                + " Carry on in the briefing's order: released, deployed, done."
                 + (usedBefore is { Count: > 0 } pages
                     ? $" Used before in this repository: {string.Join(", ", pages)} (hand one to Deskbar with task deploy-check -, the URL on stdin)."
                     : ""));
@@ -324,9 +389,11 @@ public static class RepoWatch
         if (runs.Count == 0 && now - merge.Since >= NoRunsAfter)
             return Ends($"{label} merged and no workflow runs started on its merge commit; carry on as the briefing says.");
         // Runs that never finish must not be followed forever. A follow that goes on keeps the runs this look saw
-        // (RunsSeen, task 6467ebcd), so the task's page can name the run its session waits for (RunWaitOf).
+        // (RunsSeen, task 6467ebcd), so the task's page can name the run its session waits for (RunWaitOf): the runs on
+        // the commit, plus a run that took over from a cancelled one while it still runs (task 08bafb3c).
         // Only for a merge still followed, so a look applied after its follow ended leaves no entry behind.
-        return GiveUp(state.Following.Contains(merge) ? state with { RunsSeen = Updated(state.RunsSeen, [KeyValuePair.Create(SeenKey(merge), runs)]) } : state,
+        IReadOnlyList<RunFacts> seen = [.. runs, .. carriers.Where(c => c.HasValue && !c.Value.Finished).Select(c => c.Value)];
+        return GiveUp(state.Following.Contains(merge) ? state with { RunsSeen = Updated(state.RunsSeen, [KeyValuePair.Create(SeenKey(merge), seen)]) } : state,
             merge, now);
     }
 
@@ -492,8 +559,9 @@ public static class RepoWatch
             : Result.Failure<PullFacts>($"gh gave an unknown state for {link.Label}: {Text(pull, "state")}");
 
     /// <summary>
-    /// What `gh run list --json name,status,conclusion,url` printed, read: each run's name, link, whether it finished
-    /// (status "completed") and its conclusion lower case ("" while it runs, since GitHub gives null).
+    /// What `gh run list --json name,status,conclusion,url,createdAt,event` printed, read: each run's name, link, whether
+    /// it finished (status "completed") and its conclusion lower case ("" while it runs, since GitHub gives null), plus
+    /// when it started and on what event, by which a run a newer merge cancelled finds its successor (task 08bafb3c).
     /// </summary>
     public static Result<IReadOnlyList<RunFacts>> ParseRuns(string json)
     {
@@ -504,7 +572,13 @@ public static class RepoWatch
                 ? Result.Success<IReadOnlyList<RunFacts>>(document.RootElement.EnumerateArray()
                     .Select(run => new RunFacts(Text(run, "name"), Text(run, "url"),
                         Text(run, "status").Equals("completed", StringComparison.OrdinalIgnoreCase),
-                        Text(run, "conclusion").ToLowerInvariant()))
+                        Text(run, "conclusion").ToLowerInvariant())
+                    {
+                        CreatedAt = DateTimeOffset.TryParse(Text(run, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+                            ? at
+                            : null,
+                        Event = Text(run, "event"),
+                    })
                     .ToArray())
                 : Result.Failure<IReadOnlyList<RunFacts>>($"gh's run list is not an array: {json}");
         }
@@ -533,7 +607,14 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 }
 
 /// <summary>One workflow run on a merge commit; <see cref="Conclusion"/> is lower case and "" while it runs.</summary>
-public sealed record RunFacts(string Name, string Url, bool Finished, string Conclusion);
+public sealed record RunFacts(string Name, string Url, bool Finished, string Conclusion)
+{
+    /// <summary>When the run started; null when gh did not say. Orders a cancelled run's successors (task 08bafb3c).</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
+
+    /// <summary>The event that started the run ("push", "workflow_dispatch", ...); "" when gh did not say.</summary>
+    public string Event { get; init; } = "";
+}
 
 /// <summary>
 /// What a task's session waits for while Deskbar follows its merge's runs (RepoWatch.RunWaitOf, task 6467ebcd): the words
@@ -598,7 +679,14 @@ public sealed record WatchNudge(Guid TaskId, string Text)
 /// A merge Deskbar saw happen (the pull request was Open, then Merged) and now follows: until every workflow run on
 /// <see cref="MergeCommit"/> finished, or three hours after <see cref="Since"/>.
 /// </summary>
-public sealed record FollowedMerge(Guid TaskId, PullRequestLink Link, string MergeCommit, DateTimeOffset Since);
+public sealed record FollowedMerge(Guid TaskId, PullRequestLink Link, string MergeCommit, DateTimeOffset Since)
+{
+    /// <summary>
+    /// The branch the pull request merged into ("" when unknown): where the run that took over from a cancelled one is
+    /// looked for (task 08bafb3c).
+    /// </summary>
+    public string Base { get; init; } = "";
+}
 
 /// <summary>
 /// The watch's memory, in memory only (a restart starts from <see cref="Empty"/>: a pull request GitHub still cannot
