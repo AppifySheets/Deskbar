@@ -560,8 +560,11 @@ public sealed class RunningChangesTests
                 Commits[link.Key] = commit;
                 Looked.Add(link.Key);
                 return System.Threading.Tasks.Task.FromResult(GitHub.TryGetValue(link.Key, out var answer) ? answer : Result.Failure<PullRequestArrival>("unknown"));
-            }, Clock, System.Reactive.Concurrency.Scheduler.Immediate);
+            }, Clock, System.Reactive.Concurrency.Scheduler.Immediate, Traced.Add);
         }
+
+        // Every trace line the watch wrote.
+        public List<string> Traced { get; } = [];
 
         public TaskDelivery Delivery => Tasks.DeliveryOf(Tasks.Board.Tasks.Single());
 
@@ -658,7 +661,7 @@ public sealed class RunningChangesTests
     }
 
     [Fact]
-    public void A_failed_look_keeps_the_full_tick_and_is_tried_again_after_the_backoff()
+    public void A_failed_look_keeps_the_full_tick_and_after_three_in_a_row_waits_the_backoff()
     {
         var (board, _) = Board(TaskStatus.Done, Pr573);
         using var watch = new Watch(board);
@@ -666,15 +669,59 @@ public sealed class RunningChangesTests
         watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
         Assert.Equal(TaskDelivery.None, watch.Delivery);
 
-        // Not every minute: a commit GitHub has never seen fails every look, for good.
+        // The first failures are asked again at the next poll (task 5edf0e00): one timeout is not "keeps failing".
+        watch.Clock.AdvanceBy(RunningChangeWatch.Poll.Ticks * (RunningChangeWatch.FailuresBeforeBackoff - 1));
+        Assert.Equal(RunningChangeWatch.FailuresBeforeBackoff, watch.Looked.Count);
+
+        // Then not every minute: a commit GitHub has never seen fails every look, for good.
         watch.GitHub[Pr573.Key] = MergedNotHere;
         watch.Clock.AdvanceBy(RunningChangeWatch.Poll.Ticks * 3);
-        Assert.Single(watch.Looked);
+        Assert.Equal(RunningChangeWatch.FailuresBeforeBackoff, watch.Looked.Count);
         Assert.Equal(TaskDelivery.None, watch.Delivery);
 
         watch.Clock.AdvanceBy(RunningChangeWatch.FailureBackoff.Ticks);
-        Assert.Equal(2, watch.Looked.Count);
+        Assert.Equal(RunningChangeWatch.FailuresBeforeBackoff + 1, watch.Looked.Count);
         Assert.Equal(DeliveryStage.Merged, watch.Delivery.Stage);
+    }
+
+    [Fact]
+    public void One_failed_look_of_an_open_pull_request_is_asked_again_at_the_next_poll()
+    {
+        // Task 5edf0e00: Deskbar #999's look timed out once, 38 s after its merge, and with the backoff starting at that
+        // one failure, the task's chip read "Waits for merge" (InboxTabs.HasOpenPullRequest) for half an hour.
+        var (board, _) = Board(TaskStatus.InProgress, Pr573);
+        using var watch = new Watch(board);
+        watch.GitHub[Pr573.Key] = Open;
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Equal(Maybe.From(PullRequestState.Open), watch.Tasks.StateOf(Pr573));
+
+        watch.GitHub[Pr573.Key] = Result.Failure<PullRequestArrival>("gh.exe timed out after 20 s and was ended.");
+        watch.Clock.AdvanceBy(RunningChangeWatch.Poll.Ticks);
+        watch.GitHub[Pr573.Key] = MergedNotHere;
+        watch.Clock.AdvanceBy(RunningChangeWatch.Poll.Ticks);
+
+        Assert.Equal(Maybe.From(PullRequestState.Merged), watch.Tasks.StateOf(Pr573));
+        Assert.Equal(3, watch.Looked.Count);
+    }
+
+    [Fact]
+    public void A_newly_failing_pull_request_is_traced_while_another_keeps_failing()
+    {
+        // Task 5edf0e00: one flag stood for the whole watch, so while one pull request kept failing, another starting to
+        // fail left no trace line at all.
+        var (board, _) = Board(TaskStatus.Done, Pr573, Pr574);
+        using var watch = new Watch(board);
+        watch.GitHub[Pr574.Key] = Open;
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Single(watch.Traced);
+        Assert.Contains(Pr573.Key, watch.Traced[0]);
+
+        watch.GitHub.Remove(Pr574.Key);
+        watch.Clock.AdvanceBy(RunningChangeWatch.Poll.Ticks);
+
+        Assert.Equal(2, watch.Traced.Count);
+        Assert.Contains(Pr574.Key, watch.Traced[1]);
+        Assert.DoesNotContain(Pr573.Key, watch.Traced[1]);
     }
 
     [Fact]

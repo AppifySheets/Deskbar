@@ -23,18 +23,24 @@ public static class GitHubCli
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
     /// <summary>
-    /// What GitHub says about one pull request: <c>gh pr view &lt;url&gt; --json state,closedAt</c>, read. A failure when
-    /// gh cannot be found or run, or prints anything but the expected JSON.
+    /// What GitHub says about one pull request: its state and when it closed, from <see cref="Pull"/>. A failure when gh
+    /// cannot be found or run, or prints anything but the expected JSON.
     /// </summary>
     public static Task<Result<PullRequestFacts>> PullRequest(PullRequestLink link) =>
         Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["pr", "view", link.Url, "--json", "state,closedAt"], null, Timeout)
-                .Bind(AskedPullRequests.Parse)
+            ? Pull(gh.Value, link).Bind(AskedPullRequests.Parse)
             : Task.FromResult(Result.Failure<PullRequestFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
+    // One pull request over GitHub's REST API, printed as `gh pr view --json state,closedAt,mergeCommit` prints it:
+    // `gh api repos/o/r/pulls/n --jq <AskedPullRequests.RestJq>`. Not `gh pr view` itself, which asks GraphQL, and GraphQL
+    // was refused for minutes on end while REST answered (task 5edf0e00; the reasons are at RestJq). The jq is one
+    // argument of the argument list, so it needs no shell quoting.
+    static Task<Result<string>> Pull(string gh, PullRequestLink link) =>
+        new ClaudeCli(gh).Run(["api", AskedPullRequests.RestPath(link), "--jq", AskedPullRequests.RestJq], null, Timeout);
+
     /// <summary>
-    /// What GitHub says about one pull request (task 8470d176; RunningChanges holds the rules): <c>gh pr view &lt;url&gt;
-    /// --json state,closedAt,mergeCommit</c>, and, given <paramref name="runningCommit"/> (a pull request of the running
+    /// What GitHub says about one pull request (task 8470d176; RunningChanges holds the rules): its state and merge commit
+    /// from <see cref="Pull"/>, and, given <paramref name="runningCommit"/> (a pull request of the running
     /// build's own repository), for a merged one GitHub's compare of its merge commit with it (<c>gh api
     /// repos/o/r/compare/&lt;merge&gt;...&lt;running&gt; --jq .status</c>). `per_page=1` keeps the compare's list of commits
     /// to one; only its status is read. Without a running commit (a pull request of another repository, whose deploy a
@@ -43,7 +49,7 @@ public static class GitHubCli
     /// </summary>
     public static Task<Result<PullRequestArrival>> Arrival(PullRequestLink link, Maybe<string> runningCommit) =>
         Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["pr", "view", link.Url, "--json", "state,closedAt,mergeCommit"], null, Timeout)
+            ? Pull(gh.Value, link)
                 .Bind(RunningChanges.ParseMerge)
                 .Bind(pr => pr.State == PullRequestState.Merged && runningCommit.HasValue
                     ? new ClaudeCli(gh.Value)

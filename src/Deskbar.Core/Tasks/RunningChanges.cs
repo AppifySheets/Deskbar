@@ -249,7 +249,7 @@ public static class RunningChanges
             .ToArray();
 
     /// <summary>
-    /// What `gh pr view &lt;url&gt; --json state,closedAt,mergeCommit` printed, read: the state and the merge commit (none
+    /// What `gh pr view &lt;url&gt; --json state,closedAt,mergeCommit` printed (or the REST answer reshaped to it, AskedPullRequests.RestJq), read: the state and the merge commit (none
     /// unless merged). Measured on 2026-11-25:
     /// <c>{"closedAt":"2026-11-25T17:53:11Z","mergeCommit":{"oid":"64599cab..."},"state":"MERGED"}</c>; an open one has
     /// <c>"mergeCommit":null</c>. A merged pull request without a merge commit is a failure, never a guess.
