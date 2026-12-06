@@ -364,7 +364,8 @@ public static class ManagerSession
     //    questions in Deskbar" and the Inbox look (AppState.ClaudePermissionsInEffect, TasksInbox), the hook's own rule in
     //    RemoteControl.Permission.cs. Without them nobody sees the prompt, and a manager that asked would wait on it for
     //    good, its inbox filling behind it; so it starts in dontAsk as before and is refused instead. The mode is chosen
-    //    at the start: turning the setting off later leaves the day's manager asking, in the terminal and the phone app.
+    //    at the start: turning the setting off later leaves the day's manager in auto mode, whose paused-auto question then shows only in
+    //    the terminal and the phone app.
     //  * --allowedTools: only the shim's `task` verbs and its `report` (task c28ed674; two rules after one flag, which
     //    takes a list), by its FULL path with forward slashes. The short `deskbar.cmd`
     //    form matches but is not on Git Bash's PATH, and a `$APPDATA` spelling hits a permission prompt.
@@ -384,7 +385,7 @@ public static class ManagerSession
     //        `<shim> usage; <shim> task delete x` was refused whole. Bare Read, Grep and Glob rules read a file outside
     //        the session's folder in the same probe.
     //    "Never do the work" stays a rule in the briefing, not something enforced by taking reading away (the user's
-    //    words above): Edit and Write are still off its list, and every other command still asks.
+    //    words above): Edit and Write are still off its list, and every other command goes to auto mode's checker (task 01e576f8).
     //  * --disallowedTools: no editing, web, agent or timer tools (Read, Grep and Glob are allowed, see the reads above); PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
     //    RemoteTrigger) and Workflow because nothing of the manager's runs on a timer or in the background; EnterWorktree
@@ -554,14 +555,15 @@ public static class ManagerSession
         $"  If an open task covers it, comment there, quoting the user. Otherwise: {shim} task add - --workspace <name> (a few",
         "  words naming the work), task describe <id> - quoting the user, then task start <id>. If start names several folders,",
         "  pass the right one with --folder; if it knows none, use another task's folder on that workspace (task show), else ask.",
-        // Task 1e8c8b98: the manager asks now rather than being refused (StartArguments), and each ask stops it until the
-        // user answers on its page. The commonest refused command was the shim through a variable (D=<shim>; $D task ...),
+        // Task 1e8c8b98: a question the manager asks stops it until the user answers on its page. The commonest refused command was the shim through a variable (D=<shim>; $D task ...),
         // which no allow rule matches, so it is named here. Joined onto the stdin line, under the 40 line cap.
-        // Task 01e576f8: the manager runs in auto mode now, so a command off the list is judged by auto mode's checker, not
-        // asked; a block comes back with its reason, and only repeated blocks turn into a question on the page.
-        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list and the reads below goes to auto mode's checker, "
-            + "which may block it (or ask the user on your page), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ). "
-            + "If a block stops something the user asked for, tell them in one line what was blocked and why; never rephrase the command to get past it.",
+        // Task 01e576f8: the manager runs in auto mode where its page can show a question, so a command off the list is
+        // judged by auto mode's checker, not asked; only repeated blocks turn into a question on the page. Where the page
+        // cannot show one it runs in dontAsk and such a command is refused. The wording covers both, since the briefing
+        // is written without knowing the mode.
+        "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list and the reads below may be blocked "
+            + "(or wait for the user's yes on your page), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ). "
+            + "If a block or refusal stops something the user asked for, tell them in one line what was blocked and why; never rephrase the command to get past it.",
         // Task a2e7022d: a Done task's close is allowed, only on the user's word (the shim cannot tell who asked). Same two
         // lines as the refusal they replace, under the 40 line cap.
         $"Only when the user tells you to: {shim} task close <id> closes a task that is Done (one call per task). Not one still at work, nor a recurring one.",
