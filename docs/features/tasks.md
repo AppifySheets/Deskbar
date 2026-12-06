@@ -304,6 +304,8 @@ A Claude Code session's own forms, each with `--session <id>` (see [Claude Code 
 
 Every form that takes text, `task add <title>` and `task comment <id> <markdown>` included, takes `-` in the text's place and reads the text from stdin. Use it for any text with quotes or `& | < >` in it: `deskbar.cmd` hands its command line to cmd, which could run part of such a text as a command.
 
+`task add`, `task new`, `task later` and `task subtask` take a task's title from the first line of their text. Whatever follows it, after a blank line, becomes the task's description, so a session puts a few words naming the work on the first line and its brief below. A text of one line is a title and nothing more, as before. A session's title (any of these with `--session <id>`) may have at most 80 characters, and a longer one is refused with a message that says to put the brief on the lines below. Your own scripts' `task add` and the panel's add box have no such limit.
+
 ## With Claude sessions
 
 Every Claude Code session keeps a task in this list. When it starts, it is offered the open tasks on its workspace, joins the one its work continues or creates its own, and keeps a short status line under the title. A task a session works on is Claude's: it has an orange edge (and no icon: the title starts at the line's left edge, as on a note), and a session that joins one of your notes makes it Claude's work.

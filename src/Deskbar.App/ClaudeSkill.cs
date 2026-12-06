@@ -586,8 +586,12 @@ static class ClaudeSkill
         Never put free text with quotes or & | < > on the command line: deskbar.cmd hands it to cmd, which can run part
         of it as a command.
 
-        - Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work, the
-          status line one short phrase under about 60 characters saying where it stands, and comments are rare.
+        - Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work, in
+          plain words with no slash command in front, the status line one short phrase under about 60 characters saying
+          where it stands, and comments are rare.
+        - A task you make (`task new`, `task later`, `task subtask`, `task add`) takes its text on stdin: the title on
+          the first line, at most 80 characters (a longer one is refused), then a blank line, then the brief, which
+          becomes the task's description. Never put the brief on the title line.
         - Join or create. Once you know what the session is working on, join the task it continues with
           `deskbar.cmd task join <id> --session <id>`, or create one with `deskbar.cmd task new - --session <id>` and a
           short title on stdin. Joining one of the user's notes makes it your work. A resumed session keeps its task;
@@ -666,7 +670,7 @@ static class ClaudeSkill
           session. Do not ask the user to test it; put what to try in the status line ("deployed; try dragging a row
           onto a group") and the user closes the task once they have tried it and it works. Never close or delete a task: only the user closes one. A message from the user leaves a done task done; when it gives you more work on it,
           run `deskbar.cmd task join <task id> --session <id>` to put it back in progress. A follow-up for later is
-          `deskbar.cmd task later - --session <id>`, its title on stdin, a task for Claude (never a
+          `deskbar.cmd task later - --session <id>`, its title on stdin and its brief below a blank line, a task for Claude (never a
           note: notes are the user's own) on your workspace, linked to your task as related, so it says where it came
           from. It starts nothing; the next session on that workspace is offered it.
         - Link your task. Put its link near the top of everything you make for it that the user opens outside
@@ -685,7 +689,8 @@ static class ClaudeSkill
           parent, the siblings and their sessions with transcript files: read the end of the parent session's
           transcript before you start, and stay clear of what the siblings are doing. `deskbar.cmd task family
           --session <id>` prints it again later. To split off a piece of your own work for another session, run
-          `deskbar.cmd task subtask - --session <id>` with its title on stdin: a Claude session starts on it at once,
+          `deskbar.cmd task subtask - --session <id>` with its title on stdin and the brief for that session below a
+          blank line: a Claude session starts on it at once,
           in your repo, briefed on your work (`--model <name>` picks its model). Add `--no-start` only when the user
           asked for the piece to wait; it then sits in the backlog until a session takes it up.
         - Related and duplicate tasks. Before you start, look through `deskbar.cmd task list` and `task list --closed`
