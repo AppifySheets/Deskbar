@@ -110,11 +110,19 @@ public sealed partial class RemoteControl
     // permission prompt still waits, and a subagent's own prompt hook comes under the session's id: none of them means the
     // prompt was answered. Taking the card off for them left a background session's prompt with nothing to answer it on
     // (a terminal still shows its own dialog, but the card is where Petre answers a background one).
+    //
+    // A RESUMED SESSION too (SessionStart with source "resume", task 9c9dcdb0). The process that asked is gone (its
+    // terminal or VS Code closed, or it was killed, without a SessionEnd), and the resumed process never asks the
+    // undecided question again, so with a day's hold the old card would stay with buttons that reach nothing. Its hook
+    // script can outlive the process and keep beating, so Quiet does not cover it. Only "resume": a "compact" can come
+    // while a background subagent's dialog still waits (the main thread compacts on its own), and "startup", "clear" and
+    // "fork" start a session id that has no questions yet.
     void QuestionsSettledBy(ClaudeHookEvent hook)
     {
         var wentOn = hook.Event switch
         {
             "Stop" or "SessionEnd" => true,
+            "SessionStart" => hook.Source.Map(source => source == "resume").GetValueOrDefault(false),
             "UserPromptSubmit" => TheUserTyped(hook),
             _ => false,
         };

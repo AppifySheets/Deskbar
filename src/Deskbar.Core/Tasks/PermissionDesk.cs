@@ -38,7 +38,7 @@ namespace Deskbar.Core.Tasks;
 //
 // EVERY WAY A QUESTION ENDS WITHOUT A CLICK deletes its slot, and a script whose slot is gone exits printing nothing:
 //   * Expire: the question has been held for HeldFor (the script's own wait less a margin, so a card never offers a
-//     click the script would no longer read);
+//     click the script would no longer read), or for the shorter UnwatchedHeldFor when nothing can say it was answered;
 //   * Forget: the session ended, or the next event shows the question was settled elsewhere (in the terminal);
 //   * Register: a newer question of the same session arrived, so the older one was settled (one card per session);
 //   * Keep: the session list says the session no longer waits on a permission prompt (a BACKGROUND session's question
@@ -83,6 +83,22 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
 
     /// <summary>How long Deskbar offers a question: the script's wait less a margin, so a click always lands while it reads.</summary>
     public static readonly TimeSpan HeldFor = ScriptWait - TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// How long Deskbar offers a question it cannot watch (task 9c9dcdb0): not a background session's, so `claude agents`
+    /// does not list it (Keep), and with no transcript to mark (Settle), typically a subagent's question whose own
+    /// transcript file was not there. Answered in the terminal, such a question leaves no trace Deskbar can see, and its
+    /// hook script sleeps on and keeps beating (TranscriptMark's header: answering in the terminal does not end the
+    /// hook), so only the session's next Stop or prompt takes the card off, and an autonomous turn can run for hours
+    /// without one.
+    /// <para>
+    /// An hour, not the ten minutes every card had before the day-long hold: ten minutes is what sent Petre to the
+    /// terminal twice (tasks ca73633d and 4d222f97, he came back after half an hour), and a card that stays a while after
+    /// the terminal answered it is the cheaper wrong, since its click reaches a script whose decision no longer counts
+    /// ("whichever decides first applies"). An hour covers stepping away; it does not cover the night.
+    /// </para>
+    /// </summary>
+    public static readonly TimeSpan UnwatchedHeldFor = TimeSpan.FromHours(1);
 
     /// <summary>The script's wait in its own ticks: one look a second, each tick a second or a little more.</summary>
     public static int ScriptSeconds => (int)ScriptWait.TotalSeconds;
@@ -160,7 +176,10 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
                 Drop(h => h.Request.SessionId == request.SessionId);
                 var code = RandomNumberGenerator.GetHexString(32, lowercase: true);
                 var at = now();
-                held.Add((new Pending(slot!, request, at, at + HeldFor, listed, listed ? null : mark, manager), code));
+                // A day when the list or a transcript can say the question was answered elsewhere, an hour when nothing
+                // can (UnwatchedHeldFor, task 9c9dcdb0).
+                var watched = listed || mark is not null;
+                held.Add((new Pending(slot!, request, at, at + (watched ? HeldFor : UnwatchedHeldFor), listed, listed ? null : mark, manager), code));
                 Changed?.Invoke();
                 return code;
             });

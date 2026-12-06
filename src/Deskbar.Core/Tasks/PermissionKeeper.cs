@@ -12,7 +12,8 @@ namespace Deskbar.Core.Tasks;
 //   * `shown` goes false (the setting off, the task hooks off, the Inbox look off): every question is released;
 //   * a read of `claude agents --json` no longer shows the question's session as "blocked" (its state while a
 //     permission prompt waits, measured in the spike: "status":"waiting","waitingFor":"permission prompt",
-//     "state":"blocked"): the user answered in the terminal, or the session went. Only questions older than the read
+//     "state":"blocked", with a process: a row with no pid is a session that ended, task 9c9dcdb0): the user answered in
+//     the terminal, or the session went. Only questions older than the read
 //     count (ListLag), because a list read before a question arrived cannot show it. That list holds background sessions only, so it judges only their questions (PermissionDesk.Pending.Listed);
 //   * every `expireEvery` the questions held past PermissionDesk.HeldFor go, and so do those of terminal and VS Code
 //     sessions whose transcript went on past the question (PermissionDesk.Settle, TranscriptMark): the user answered in
@@ -21,7 +22,8 @@ namespace Deskbar.Core.Tasks;
 //     script was killed or its session's console went, so nothing would read a click;
 //   * Dispose (Deskbar exits): every question is released.
 //
-// The session's own hook events (Stop, UserPromptSubmit, SessionEnd) forget its questions too; that is in
+// The session's own hook events (Stop, UserPromptSubmit, SessionEnd, and SessionStart for a resumed session) forget its
+// questions too; that is in
 // RemoteControl.ClaudeHook, where those events arrive. Everything here runs on `scheduler`, the UI thread in the app,
 // which is where the pipe's handler and the page's clicks use the desk too.
 public sealed class PermissionKeeper : IDisposable
@@ -43,8 +45,14 @@ public sealed class PermissionKeeper : IDisposable
     {
         this.desk = desk;
         subscriptions.Add(shown.DistinctUntilChanged().ObserveOn(scheduler).Where(on => !on).Subscribe(_ => desk.ReleaseAll()));
+        // Blocked AND running (task 9c9dcdb0): Claude Code goes on listing a background session whose process ended, with no
+        // pid and its last state, "blocked" included (ClaudeAgent.HasProcess). Such a row asks nobody anything. The hook
+        // script it started can outlive it (nothing ends a child process when its parent dies on Windows) and keep
+        // beating, so Quiet would not take the card off either, and with a day's hold the card would sit on the page that
+        // long, its click writing an answer nothing acts on.
         subscriptions.Add(lists.ObserveOn(scheduler).Subscribe(list =>
-            desk.Keep(session => list.Any(a => a.SessionId == session && a.State.GetValueOrDefault("") == Blocked), now() - ListLag)));
+            desk.Keep(session => list.Any(a => a.SessionId == session && a.HasProcess && a.State.GetValueOrDefault("") == Blocked),
+                now() - ListLag)));
         subscriptions.Add(Observable.Interval(ExpireEvery, scheduler).Subscribe(_ =>
         {
             desk.Expire();
