@@ -1862,6 +1862,38 @@ public class ClaudeSessionsTests
 
         rig.RunTo(TimeSpan.FromMinutes(11) + Seconds(15));
         Assert.Equal(2, rig.Cli.Stops.Count);
+
+        // Deskbar task 63f7757d: after the second, Deskbar gives up on it and says so once in the trace.
+        rig.RunTo(TimeSpan.FromMinutes(60));
+        Assert.Equal(2, rig.Cli.Stops.Count);
+        Assert.Single(rig.Traces, t => t.Contains("gave up stopping"));
+    }
+
+    // Deskbar task 63f7757d, seen 2026-11-29 to 2026-12-06: `claude stop` answered "stopped" with exit 0 for a session
+    // `claude agents` went on listing as working (no process, a scheduled wakeup left in flight in the daemon's record).
+    // Every retry looked like a success, and the finished task got "Stopped, since the task is finished" every ten minutes.
+    // Now the thread says it once, the stop is tried twice, and then the session is left alone with one trace line.
+    [Fact]
+    public void A_stop_that_answers_stopped_but_leaves_the_session_listed_is_said_once_and_given_up_after_two()
+    {
+        using var rig = new Rig();
+        var (taskId, sessionId) = rig.Running("Ghost");
+        Assert.True(rig.Tasks.SetStatus(taskId, TaskStatus.Done).IsSuccess);
+        rig.Cli.Stop = shortId => Result.Success($"stopped {shortId}");
+        rig.Begin();
+
+        rig.RunTo(TimeSpan.FromMinutes(2));
+        Assert.Single(rig.Cli.Stops);
+        Assert.Single(rig.Task(taskId).Comments, c => c.Markdown.StartsWith("Stopped, since the task is finished"));
+
+        rig.RunTo(TimeSpan.FromMinutes(12));
+        Assert.Equal(2, rig.Cli.Stops.Count);
+        Assert.Contains(rig.Traces, t => t.Contains(sessionId) && t.Contains("(stop 2 of 2)"));
+
+        rig.RunTo(TimeSpan.FromHours(2));
+        Assert.Equal(2, rig.Cli.Stops.Count);
+        Assert.Single(rig.Task(taskId).Comments, c => c.Markdown.StartsWith("Stopped, since the task is finished"));
+        Assert.Single(rig.Traces, t => t.Contains($"gave up stopping {sessionId}"));
     }
 
     // TASK daeaa26c, session 152ba85d: its turn died on the weekly limit and it stayed listed, idle, in the background,
