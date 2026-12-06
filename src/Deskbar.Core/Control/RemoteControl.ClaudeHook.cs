@@ -1048,6 +1048,11 @@ public sealed partial class RemoteControl
             // A session splits its work: a subtask of its own task, or a sibling when its task is already a subtask, and
             // a Claude session starts on it at once unless --no-start says not to (SessionSubtask, task fa056b2f).
             ["subtask", .. var rest] => SessionSubtask(service, session, folder, rest),
+            // A BATCH (TaskItem.Batch, Deskbar task efab8102): the session makes its own task one, so the subtasks it gathers
+            // under it (`task parent <id> <its task>`) or adds (`task subtask`) hand their sessions over to it and get none
+            // of their own; --off makes it a plain parent again. Own task only, as `repeat`; `task batch <id>` is the by-id twin.
+            ["batch"] => Changed(Own().Bind(t => service.SetBatch(t.Id, on: true).Map(() => t))),
+            ["batch", "--off"] => Changed(Own().Bind(t => service.SetBatch(t.Id, on: false).Map(() => t))),
             // A session makes its own task recurring (recurring tasks spec, task 0b78269e): `task repeat <schedule>|off
             // [--model <m>] [--folder <p>]`. Own task only, there is no id to point at another. The folder defaults to the
             // REPO of the folder the session was started in (CallerFolder, as `subtask` reads it), else it is refused.
@@ -1174,8 +1179,15 @@ public sealed partial class RemoteControl
             .Ensure(w => w.Start || w.Model is null, "--model names the started session's model; with --no-start no session starts")
             .Bind(w => (w.Model is { } given ? ClaudeStart.Model(given).Map(Maybe.From) : Result.Success(Maybe<string>.None))
                 .Bind(model => service.AddSubtask(session, w.Title!)
-                    .Map(made => (Task: made, Started: w.Start ? StartSubtask(service, made, session, folder, model) : Maybe<Result>.None))))
+                    // Under a batch (TaskItem.Batch, Deskbar task efab8102) nothing starts: the session that made it builds it.
+                    .Map(made => (Task: made, Started: !w.Start ? Maybe<Result>.None
+                        : service.Board.BatchOf(made.Id).HasValue ? Maybe.From(Result.Failure(BatchBuildsIt))
+                        : StartSubtask(service, made, session, folder, model)))))
             .Match(made => SubtaskReply(service.Board.Tasks.First(t => t.Id == made.Task.Id), made.Started), ControlReply.Fail);
+
+    // `task subtask`'s notStarted under a batch: why no session started, and how to change that.
+    public const string BatchBuildsIt =
+        "Your task is a batch, so no session starts on its subtasks: build it in your own work. task batch --off --session <id> makes them plain subtasks again.";
 
     // The start itself (see above): None when --no-start asked for none, else whether it got under way.
     Maybe<Result> StartSubtask(TaskService service, TaskItem subtask, string session, string? folder, Maybe<string> model) =>

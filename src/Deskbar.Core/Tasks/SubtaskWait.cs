@@ -53,6 +53,8 @@ public static class SubtaskWait
     public static bool HoldsDone(TaskBoard board, Guid id) =>
         board.Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Repeat.HasValue: false } task
         && task.Status != TaskStatus.Done
+        // A batch's session built its subtasks itself, so its Done finishes them instead (TaskItem.Batch, task efab8102).
+        && !task.Batch
         && Unfinished(board, id).Count > 0;
 
     /// <summary>
