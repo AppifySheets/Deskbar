@@ -166,6 +166,11 @@ public sealed partial class RemoteControl
                 .Match(found => Success(CostOf(found.Task, found.Cost, withSplit: true)), ControlReply.Fail),
             ["costs"] => Success(Costed(service).Select(found => CostOf(found.Task, found.Cost, withSplit: false)).ToArray()),
             ["costs", "--csv"] => Said(CostsCsv(Costed(service))),
+            // What each session spent in the current five-hour limit window, or since a time (task 57d6d241, SpentSince):
+            // the question all-time totals cannot answer, "why am I at 64% already?". Sessions on no task count too.
+            ["costs", "--window"] => WithSessions(c => SpentReply(service, c.Spent(Maybe<DateTimeOffset>.None))),
+            ["costs", "--since", var time] => SpentSinceCosts.ParseSince(time, service.Now, TimeZoneInfo.Local)
+                .Match(at => WithSessions(c => SpentReply(service, c.Spent(at))), ControlReply.Fail),
             // The manager session's cheap look at the board (TaskOverview): one line per open task, where `list` is JSON
             // with every thread. `show` is the other half: one task as `list` prints it, thread text included.
             // It opens with the machine's load and the tasks the machine-busy hold keeps back (task 42c36ad7,
@@ -380,6 +385,45 @@ public sealed partial class RemoteControl
                     Invariant(r.Cost.Tokens), Invariant(r.Cost.Input), Invariant(r.Cost.Written), Invariant(r.Cost.Read),
                     Invariant(r.Cost.Output), Invariant(r.Cost.Calls), Invariant(r.Cost.LargestContext), Stamp(r.Cost.Through),
                     Quoted(r.Cost.Models.Select(m => m.Model).FirstOrDefault() ?? "")))));
+
+    // `task costs --window` and `--since` (task 57d6d241, SpentSince) as JSON: the period (since, through, whether it is the
+    // limit window and whether its start was worked out from the calls rather than read from the meter), the five-hour
+    // reading it came from, the totals, and one row per session and task, costliest first. A row's task is null for a
+    // session on no task (the manager, an investigator, Petre's own sessions); its project is the Claude Code project
+    // folder the session's transcript is in, which says where it ran.
+    static ControlReply SpentReply(TaskService service, Result<SpentSince> spent) =>
+        spent.Match(
+            found => Success(new
+            {
+                since = found.Since,
+                through = found.Through,
+                window = found.Window,
+                estimatedStart = found.EstimatedStart,
+                fiveHour = found.FiveHour is { } reading
+                    ? new { percent = reading.Percent, resetsAt = reading.ResetsAt, readAt = reading.ReadAt }
+                    : null,
+                dollars = found.Dollars,
+                tokens = found.Tokens,
+                calls = found.Calls,
+                bySession = found.Parts.Select(part => new
+                {
+                    session = part.Session,
+                    project = part.Project,
+                    task = part.Task.Bind(id => service.Board.Tasks.TryFirst(t => t.Id == id))
+                        .Map(t => new { id = t.Id, title = t.Title, status = StatusName(t.Status) })
+                        .GetValueOrDefault(),
+                    dollars = part.Dollars,
+                    tokens = part.Tokens,
+                    input = part.Input,
+                    written = part.Written,
+                    read = part.Read,
+                    output = part.Output,
+                    calls = part.Calls,
+                    first = part.First,
+                    last = part.Last,
+                }).ToArray(),
+            }),
+            ControlReply.Fail);
 
     static string Quoted(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
 
@@ -1150,6 +1194,14 @@ public sealed record TaskSessionCommands(
     /// Transcript; the default has no checks.
     /// </summary>
     public Func<IReadOnlyList<AlarmCheck>> UsageAlarmChecks { get; init; } = () => [];
+
+    /// <summary>
+    /// `task costs --window` and `task costs --since &lt;time&gt;` (task 57d6d241): what each session spent since the time
+    /// given, or since the current five-hour window began when none is (ClaudeSessions.SpentSince in the app, from the usage
+    /// reckoning's calls; SpentSinceCosts). An init property for the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<Maybe<DateTimeOffset>, Result<SpentSince>> Spent { get; init; } =
+        _ => Result.Failure<SpentSince>("What sessions spent in the limit window is not available in this copy of Deskbar");
 
     /// <summary>
     /// `usage-alarm test <signal>`: the trip that signal makes, handed to the usage investigator as a real one would be

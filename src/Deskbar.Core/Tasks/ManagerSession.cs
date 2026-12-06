@@ -578,7 +578,7 @@ public static class ManagerSession
         // here, under the 40 line cap.
         "Do not take a task of your own: never join one. Never use Monitor, loop, scheduled wakeups or subagents. "
             + $"Reading runs without asking: Read, Grep and Glob on any file (a session's transcript under {ProjectsDir}, the trace log {TraceLog}, a repo's code), "
-            + $"and {shim} usage (the five-hour window, the week and the pace, with why), {shim} usage log [--since 2h] [--task <id>], {shim} usage-alarm, {shim} machine-busy status, {shim} workspaces, {shim} windows. "
+            + $"and {shim} usage (the five-hour window, the week and the pace, with why), {shim} usage log [--since 2h] [--task <id>], {shim} task costs --window (what each session spent in this five-hour window; --since 13:18 from a time), {shim} usage-alarm,{shim} machine-busy status, {shim} workspaces, {shim} windows. "
             + "Read to answer the user and to see how tasks bear on each other, never to do a task's work: what needs fixing or a deeper look becomes a task, or a comment on its task. "
             + "Grep a transcript before you Read it, then Read only the lines you need (offset and limit).",
         // Task d6317e51: a pasted picture reaches the manager as an image line with a full path (ManagerActions.Send). A

@@ -289,7 +289,8 @@ public static class UsageInvestigator
             "2. Check it against the transcripts of the top sessions. Read only their tails (Read with an offset near the end, about 200 "
             + "lines), never a whole file. For each, decide: did real work, reloaded and found nothing, looped, or was woken by a road that "
             + "should not have fired (a stall nudge to a session that was waiting on the usage limit, say). Timestamps tell more than sums.",
-            $"   Also there: `{shim} usage` (the meter now), `{shim} task cost <id>`, `{shim} task costs`, `{shim} task family <id>`, "
+            $"   Also there: `{shim} usage` (the meter now), `{shim} task cost <id>`, `{shim} task costs`, "
+            + $"`{shim} task costs --window` (each session's spend in the window now, sessions on no task included), `{shim} task family <id>`, "
             + $"`claude agents --json` (what runs now), `{shim} usage-hold` (whether the alarm holds Deskbar's own work, and why).",
             "3. Then one of two endings:",
             $"   - Nothing abnormal (real work the user started, say): `{shim} task status-line \"<one-line finding>\" --session <id>`, "

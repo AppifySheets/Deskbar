@@ -2319,6 +2319,9 @@ public partial class App : Application
                 // The usage alarm (usage watch step 1, ClaudeSessions.Alarm.cs): `usage-alarm` shows its latest check, and
                 // `usage-alarm test <signal>` hands a trip made now to the investigator, as a real trip goes.
                 UsageAlarmChecks = () => claudeSessions?.AlarmChecks ?? [],
+                // `task costs --window` and `task costs --since <time>` (task 57d6d241): each session's spend in the period,
+                // from the usage reckoning's latest sum (ClaudeSessions.SpentSince), so the UI thread reads no transcript.
+                Spent = since => claudeSessions?.SpentSince(since) ?? Result.Failure<Core.Tasks.SpentSince>(ClaudeActionsNotReady),
                 // The trip holds Deskbar's own work first when its signal is a hold signal (usage watch section 3), so
                 // the hold can be tried without a real burst; the reply says both what the investigator did and the hold.
                 UsageAlarmTest = signal =>

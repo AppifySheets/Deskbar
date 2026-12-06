@@ -707,6 +707,13 @@ long as its transcripts are still there. For your own analysis, `deskbar.cmd tas
 with the split by model and by day, and `deskbar.cmd task costs --csv` prints one line per costed task, costliest first,
 for a spreadsheet (without `--csv` the same rows come as JSON).
 
+To see what used up the current five-hour limit window, `deskbar.cmd task costs --window` prints what each Claude
+session spent since the window began, costliest first, with the task it worked on. Sessions on no task count too, such
+as the manager and your own. `deskbar.cmd task costs --since 13:18` does the same from a time of your choosing (also
+`--since 2h`, or a date and time). The window's start comes from the last usage reading; when that reading has reset,
+Deskbar works the start out from the calls and says so. The figures come from the calls Deskbar reads every 30 seconds
+while sessions run, which go back to the window's start, so a time much earlier than that is refused.
+
 The Manager button on the bar opens one background Claude session a day, on the Fable model, that looks after the
 whole board. It reads `deskbar.cmd task overview`, which prints the machine's load and the tasks held for it, then one
 line per open task, and acts only through
