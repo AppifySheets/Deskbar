@@ -269,6 +269,10 @@ When a task is done or closed, Deskbar stops its background session once it has 
 
 Under the tasks box, **Resume the sessions of open tasks after a restart or a crash** turns the resuming off and keeps the rest: the list is still read and unknown sessions still get tasks. `deskbar.cmd claude-resume on|off` sets it from a script. Claude Code deletes a session's transcript after 30 days by default, and an ended session cannot be resumed without it; raise `cleanupPeriodDays` in `~/.claude/settings.json` to keep them longer. Deskbar never changes that setting.
 
+### Sessions choose how to carry out a plan
+
+When a session writes a plan with the superpowers writing-plans skill, the skill ends by asking you how to build it: Subagent-driven (a fresh helper writes each step and another checks it) or Native (the session builds it on its own). Under the tasks box, **Let sessions choose how to carry out a plan** is on until you untick it (`deskbar.cmd claude-plan-choice on|off` from a script). Ticked, the session picks one itself, says in one sentence which and why, and asks you only to review the plan. Deskbar tells it so the moment the skill loads, through a hook on Claude Code's Skill tool that sits in `settings.json` with the other task hooks. The box does not change that file: unticked, the hook still runs and says nothing, and the skill asks its usual question.
+
 The task hooks have a script of their own so that going back to an older Deskbar is harmless: an older version does not know that script, leaves it alone, and refuses what it asks for, so nothing blinks and the session reads nothing.
 
 The first time Deskbar changes `settings.json` it keeps the original as `settings.json.deskbar-backup`. It leaves a `settings.json` that has comments in it alone.

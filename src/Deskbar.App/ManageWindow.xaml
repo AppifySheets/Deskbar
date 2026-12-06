@@ -183,6 +183,15 @@
                             <TextBlock TextWrapping="Wrap" Text="Answer Claude's permission questions in Deskbar"/>
                         </CheckBox>
                         <TextBlock x:Name="ClaudePermissionsNote" TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"/>
+                        <!-- A session picks how its plan runs (AppState.ClaudePlanChoice, task 1d9b2ce5; PlanExecution in
+                             Core). On by default, as Petre asked: most users cannot tell Subagent-driven from Native, so
+                             the session decides. Under the tasks box, greyed and unticked while that box is, since the
+                             line reaches a session through the task hooks. `claude-plan-choice on|off` is its twin. -->
+                        <CheckBox x:Name="ClaudePlanChoice" Margin="40,6,0,0" Checked="OnClaudePlanChoiceToggled" Unchecked="OnClaudePlanChoiceToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Let sessions choose how to carry out a plan"/>
+                        </CheckBox>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="When a session writes a plan, it decides itself whether to build it with a fresh helper per step or on its own, and tells you why, instead of asking you to pick. You still review the plan."/>
                         <!-- The question chime (Deskbar-reports #12, AppState.QuestionSound, QuestionChime in Core,
                              QuestionChimes in the App): Windows' notification sound once when a task starts waiting on you
                              or a permission question comes up. Off by default. `question-sound on|off|status` is its twin. -->

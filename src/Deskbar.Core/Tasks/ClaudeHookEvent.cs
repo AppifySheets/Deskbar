@@ -94,6 +94,12 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     /// </summary>
     public string ToolOutput { get; init; } = "";
 
+    /// <summary>
+    /// A Skill tool hook's tool_input.skill: the skill the session loaded ("superpowers:writing-plans"), or none. Read so
+    /// Deskbar can tell the session how to pick a plan's execution method itself (task 1d9b2ce5, PlanExecution).
+    /// </summary>
+    public Maybe<string> ToolSkill { get; init; }
+
     /// <summary>A PreToolUse or PostToolUse hook's tool_name (Bash, PowerShell, AskUserQuestion, ...), or none.</summary>
     public Maybe<string> ToolName { get; init; }
 
@@ -187,6 +193,11 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                         && Text(job, "type").Map(type => type.Contains("agent", StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
                 ToolCommand = root.TryGetProperty("tool_input", out var input) && input.ValueKind == JsonValueKind.Object
                     ? Text(input, "command")
+                    : Maybe<string>.None,
+                // Only the Skill tool's input names a skill; any other tool's "skill" field means nothing here.
+                ToolSkill = Text(root, "tool_name") == PlanExecution.Tool && root.TryGetProperty("tool_input", out var skillInput)
+                            && skillInput.ValueKind == JsonValueKind.Object
+                    ? Text(skillInput, "skill")
                     : Maybe<string>.None,
                 ToolOutput = root.TryGetProperty("tool_response", out var response) ? string.Join("\n", Strings(response)) : "",
                 ToolName = Text(root, "tool_name"),
