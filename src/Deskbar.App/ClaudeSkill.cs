@@ -635,7 +635,9 @@ static class ClaudeSkill
           user's comment in your reply and never repeat a reply as a comment: the user would read it twice. Every
           message you write is a bubble of its own there, so say each thing once: run task commands (status line,
           ask, comment) before your closing reply rather than after it, and do not restate in that reply what you
-          already wrote, asked or commented earlier in the turn. When the
+          already wrote, asked or commented earlier in the turn. The user works with you from Deskbar's task board,
+          not from your terminal, so after `task ask` write no reply at all: it would sit right under the question
+          and only point at it. When the
           user must act or decide, say exactly what the user must do in the first words, through `task ask`, never a
           comment: a comment does not move the task to the top.
         - Mark it done with `deskbar.cmd task done --session <id>` when the work is finished and nothing waits on the

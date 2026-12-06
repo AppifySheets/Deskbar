@@ -2366,6 +2366,11 @@ public class RemoteControlClaudeHookTests
         // Petre, 2026-12-05: "let a question be the last thing in the chat", so not even one short line after it.
         Assert.Contains("no closing reply at all", RemoteControl.EndTurnText);
         Assert.DoesNotContain("short line", RemoteControl.EndTurnText);
+        // Petre, 2026-12-06 (task 0bcd325a): "tell the session that it's being worked with from the task board, so it
+        // doesn't have to say it". The text names where the user reads, and that a reply Claude Code forces lands there too.
+        Assert.StartsWith("The user works with you from Deskbar's task board, not from this terminal", RemoteControl.EndTurnText);
+        Assert.Contains("right under the question", RemoteControl.EndTurnText);
+        Assert.Contains("If Claude Code then asks you for a visible response anyway", RemoteControl.EndTurnText);
         Assert.DoesNotContain("endTurn", Said(manager, "s1", Repo, "status-line", "waiting for CI").Output);
         // A refused ask (five options) stores nothing and so ends nothing.
         Assert.DoesNotContain("endTurn", Said(manager, "s1", Repo, "ask", "Merge?\n--options\na\nb\nc\nd\ne").Output);
