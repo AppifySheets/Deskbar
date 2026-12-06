@@ -361,6 +361,12 @@ public sealed partial class ClaudeSessions
         if (keepWarmReading == call.IssuedAt) return;
         keepWarmReading = call.IssuedAt;
         var replier = new TaskSession(sessionId, call.Folder, call.IssuedAt, Maybe<DateTimeOffset>.None);
+        // A round through the waiter ends at its Stop, not when its reply is read: the look below lasts up to
+        // KeepWarm.ReplyLineWithin, and while the round is in flight the list shows the session idle and the desk claims its
+        // hooks, though a comment the waiter hands over meanwhile is real work (review of the branch). Measured does not need
+        // the round in flight. A resumed round still waits for the read: its stop could end the process before the process
+        // has written the reply's buffered line.
+        if (!call.Resumed) FinishRound(call, sessionId);
         // Read on `background` more than once: the Stop hook comes before the reply's line is in the file (KeepWarm.ReplyOf).
         KeepWarm.ReplyOf(() => TranscriptOf(replier).Map(ReadTail).Bind(lines => ResumeCompaction.FirstCallAfter(lines, call.IssuedAt)), background)
             .ObserveOn(scheduler)
@@ -369,7 +375,7 @@ public sealed partial class ClaudeSessions
             .Subscribe(reply =>
             {
                 Measured(call, sessionId, reply);
-                FinishRound(call, sessionId);
+                if (call.Resumed) FinishRound(call, sessionId);
             });
     }
 
@@ -388,7 +394,10 @@ public sealed partial class ClaudeSessions
         trace?.Invoke($"claude sessions: keep-warm of {call.SessionId}{(replier == call.SessionId ? "" : $" (copy {replier})")} task {call.TaskId}: "
             + $"read {used.Read}, wrote {used.Written} of {used.Prompt} tokens{(missed ? ", a MISS: left cold until its next real turn" : "")}");
         ids.ForEach(id => keepWarmMeasured = keepWarmMeasured.SetItem(id, used.Written));
-        if (missed) ids.ForEach(id => keepWarmMissed = keepWarmMissed.SetItem(id, scheduler.Now));
+        // Dated at the round's issue, not now: the reply is read up to KeepWarm.ReplyLineWithin after its Stop, and a real
+        // turn the waiter began in that time rewarmed the cache, so it must count as after the miss (Missed). A round's own
+        // prompt records no turn, so the issue moment is early enough.
+        if (missed) ids.ForEach(id => keepWarmMissed = keepWarmMissed.SetItem(id, call.IssuedAt));
         Log(UsageEventKind.KeepWarm, Maybe.From(call.TaskId),
             UsageEvents.KeepWarmCost(TitleOf(call.TaskId), used.Read, used.Written, used.Prompt, KeepWarm.Points(used.Written), missed));
         keptRounds = keptRounds.Select(r => r.TaskId == call.TaskId && r.At == call.IssuedAt ? r with { Points = KeepWarm.Points(used.Written) } : r)
