@@ -74,6 +74,66 @@ public sealed class AskedPullRequestsTests
         Assert.Equal(id, Assert.Single(watched).Task.Id);
     }
 
+    // --- another task's pull request, only mentioned (task 41201c83) -----------------------------------------------------
+
+    // A board where the task "Other work" records #504 as its own pull request, and a second task waits on `question`.
+    static (TaskBoard Board, Guid Id) WaitingBesideOwnerOf504(string question, params string[] options)
+    {
+        var owner = TaskBoard.Empty.Create("Other work", Maybe<Guid>.None, Session("s0"), Asked.AddHours(-2), Guid.NewGuid()).Value;
+        var withPr = owner.Board.AddPullRequest(owner.Task.Id, AskedPullRequests.In(Url504).Single(), Asked.AddHours(-2)).Value;
+        var made = withPr.Create("Watch question", Maybe<Guid>.None, Session("s1"), Asked.AddHours(-1), Guid.NewGuid()).Value;
+        return (made.Board.Ask(made.Task.Id, question, Asked, default, options).Value, made.Task.Id);
+    }
+
+    // Seen on 2026-11-30: a session asked "Decide whether rebase nudges should skip the usage pace ... For [Deskbar #814]
+    // the trace shows ...". #814 was another task's pull request, and when it merged three minutes later Deskbar settled the
+    // decision, which nobody had made. A decision that only mentions another task's pull request is not watched at all.
+    [Fact]
+    public void A_decision_that_only_mentions_another_tasks_pull_request_is_not_settled_by_its_merge()
+    {
+        var (board, id) = WaitingBesideOwnerOf504($"Decide whether nudges skip the pace. For [Deskbar #504]({Url504}) the trace shows a hold.", "Do it", "Leave it");
+        var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)) };
+
+        Assert.DoesNotContain(AskedPullRequests.Watched(board), x => x.Task.Id == id);
+        Assert.Empty(AskedPullRequests.Settlements(board, merged, Asked.AddMinutes(4)));
+    }
+
+    // "Merge [#504] so I can rebase" asks for the other task's merge and nothing else, so that merge still settles it (the
+    // case TaskService.SettleQuestion's OthersOwn was written for).
+    [Fact]
+    public void A_merge_only_question_on_another_tasks_pull_request_is_still_settled_by_its_merge()
+    {
+        var (board, id) = WaitingBesideOwnerOf504($"Merge [Deskbar #504]({Url504}) so I can rebase mine on it");
+        var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)) };
+
+        Assert.Equal(id, Assert.Single(AskedPullRequests.Settlements(board, merged, Asked.AddMinutes(4))).TaskId);
+    }
+
+    // A question about the task's own pull request that also mentions another task's: only its own counts, so the other's
+    // merge settles nothing and its own merge settles it even while the other's is still open.
+    [Fact]
+    public void Only_the_tasks_own_pull_request_counts_when_a_question_also_mentions_another_tasks()
+    {
+        var (board, id) = WaitingBesideOwnerOf504($"Try [Deskbar #505]({Url505}) live before it merges; it builds on [Deskbar #504]({Url504})");
+        var theirsMerged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)), [Key505] = Open };
+        var mineMerged = new Dictionary<string, PullRequestFacts> { [Key504] = Open, [Key505] = Merged(Asked.AddMinutes(3)) };
+
+        Assert.Equal([Key505], Assert.Single(AskedPullRequests.Watched(board), x => x.Task.Id == id).Links.Select(l => l.Key));
+        Assert.Empty(AskedPullRequests.Settlements(board, theirsMerged, Asked.AddMinutes(4)));
+        Assert.Equal([Key505], Assert.Single(AskedPullRequests.Settlements(board, mineMerged, Asked.AddMinutes(4))).Ended.Select(e => e.Link.Key));
+    }
+
+    // A pull request both tasks record is this task's own as well, so it still counts.
+    [Fact]
+    public void A_pull_request_this_task_records_too_is_its_own()
+    {
+        var (board, id) = WaitingBesideOwnerOf504($"Decide A or B for [Deskbar #504]({Url504}) once it lands", "A", "B");
+        var shared = board.AddPullRequest(id, AskedPullRequests.In(Url504).Single(), Asked).Value;
+        var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)) };
+
+        Assert.Equal(id, Assert.Single(AskedPullRequests.Settlements(shared, merged, Asked.AddMinutes(4))).TaskId);
+    }
+
     // --- when a question is settled ------------------------------------------------------------------------------------
 
     [Fact]
