@@ -1385,6 +1385,8 @@ public class RemoteControlTaskTests
              "stats [--days <n>]",
              // Task b0fd7957: tokens and dollars per task.
              "cost <id>", "costs [--csv]",
+             // Task 57d6d241: what each session spent in the limit window, or since a time.
+             "costs --window | --since <time>",
              "overview", "show <id>",
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
@@ -1937,6 +1939,48 @@ public class RemoteControlTaskTests
         Assert.Equal(3, csv.Length);
         Assert.Contains("\"Cheap, but \"\"quoted\"\"\"", csv[2]);
         Assert.Contains(",1.5000,", csv[2]);
+    }
+
+    // `task costs --window` and `--since <time>` (task 57d6d241): the app's answer (TaskSessionCommands.Spent) as JSON, one
+    // row per session and task with the task named, a session on no task with a null task; --since hands the parsed time
+    // over, and a time it cannot read is refused before the app is asked.
+    [Fact]
+    public void Task_costs_window_prints_each_sessions_spend_and_since_hands_over_the_time()
+    {
+        var manager = Started();
+        var id = Guid.Parse(Json(Run(manager, "task", "add", "Window", "--workspace", "Deskbar")).GetProperty("id").GetString()!);
+        var asked = new List<Maybe<DateTimeOffset>>();
+        var spent = new SpentSince(clock.AddHours(-3), clock, true, false, new UsageWindow(0.64, clock.AddHours(2), "allowed", clock),
+        [
+            new SpentPart("s1", "E--repos-x", id, 2, 1000, 10_000, 100, 4.25m, 3, clock.AddHours(-2), clock.AddMinutes(-5)),
+            new SpentPart("manager", "manager-folder", Maybe<Guid>.None, 1, 10, 100, 10, 0.5m, 1, clock.AddHours(-1), clock.AddHours(-1)),
+        ]);
+        ControlReply Costs(params string[] args) =>
+            new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                Spent = since =>
+                {
+                    asked.Add(since);
+                    return spent;
+                },
+            }).Execute(["task", "costs", .. args]);
+
+        var window = Json(Costs("--window"));
+        Assert.True(window.GetProperty("window").GetBoolean());
+        Assert.Equal(64, window.GetProperty("fiveHour").GetProperty("percent").GetInt32());
+        Assert.Equal(4.75m, window.GetProperty("dollars").GetDecimal());
+        Assert.Equal(4, window.GetProperty("calls").GetInt32());
+        var rows = window.GetProperty("bySession");
+        Assert.Equal("s1", rows[0].GetProperty("session").GetString());
+        Assert.Equal("Window", rows[0].GetProperty("task").GetProperty("title").GetString());
+        Assert.Equal(11_102, rows[0].GetProperty("tokens").GetInt64());
+        Assert.Equal(JsonValueKind.Null, rows[1].GetProperty("task").ValueKind);
+        Assert.Equal("manager-folder", rows[1].GetProperty("project").GetString());
+
+        Assert.Equal(ControlReply.Ok, Costs("--since", "2h").ExitCode);
+        Assert.Equal([Maybe<DateTimeOffset>.None, Maybe.From(clock.AddHours(-2))], asked);
+        Assert.Equal(ControlReply.Failed, Costs("--since", "lunch").ExitCode);
+        Assert.Equal(2, asked.Count);
     }
 
     // --- task repeat (recurring tasks, docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e) ---

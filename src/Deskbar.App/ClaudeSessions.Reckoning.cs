@@ -94,6 +94,9 @@ public sealed partial class ClaudeSessions
                 summed =>
                 {
                     reckoning = false;
+                    // Kept for `task costs --window` and `--since` (SpentSince): every session's calls since the look-back,
+                    // read through the moment this sum began.
+                    held = (lookBack, now, summed.Held);
                     Reckoned(summed.Ledger, summed.Sessions, summed.Turns);
                 },
                 error =>
@@ -124,9 +127,11 @@ public sealed partial class ClaudeSessions
         CheckAlarm(now, ledger, turns, estimate.Rate);
     }
 
-    // Off the UI thread: every call in the transcripts written since the look-back, each session's own calls, and for the
-    // alarm each session's calls (its subagents' included) with its turn starts.
-    (UsageLedger Ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> Sessions, IReadOnlyDictionary<string, SessionTurns> Turns)
+    // Off the UI thread: every call in the transcripts written since the look-back, each session's own calls, for the
+    // alarm each session's calls (its subagents' included) with its turn starts, and for `task costs --window` the same
+    // calls with the project folder each session's transcript is in.
+    (UsageLedger Ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> Sessions, IReadOnlyDictionary<string, SessionTurns> Turns,
+        IReadOnlyDictionary<string, SessionCalls> Held)
         SumTranscripts(DateTimeOffset lookBack)
     {
         var after = lookBack.UtcDateTime - TimeSpan.FromMinutes(1);
@@ -167,8 +172,33 @@ public sealed partial class ClaudeSessions
                 StringComparer.OrdinalIgnoreCase);
         // Only what the next sum needs stays in memory: the files still written within the look-back, and their calls
         // since it.
+        // What `task costs --window` reads: the alarm's grouping again, each call once (the session in two project folders
+        // lists a call in both), with the folder of the session's first transcript to say where it ran.
+        var held = perTranscript
+            .Where(transcript => transcript.Calls.Length > 0)
+            .GroupBy(transcript => Path.GetFileNameWithoutExtension(transcript.Path), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key,
+                group => new SessionCalls(Path.GetFileName(Path.GetDirectoryName(group.First().Path)) ?? "",
+                    group.SelectMany(transcript => transcript.Calls).DistinctBy(call => call.Key).ToArray()),
+                StringComparer.OrdinalIgnoreCase);
         reckoner.Retain(transcripts.ToHashSet(StringComparer.OrdinalIgnoreCase));
         reckoner.ForgetBefore(lookBack);
-        return (new UsageLedger(calls), sessions, turns);
+        return (new UsageLedger(calls), sessions, turns, held);
     }
+
+    // The latest sum's calls per session, the look-back they start at and when the sum began (ReckonIfDue), for
+    // SpentSince below. None until the first sum after a start.
+    Maybe<(DateTimeOffset Since, DateTimeOffset Through, IReadOnlyDictionary<string, SessionCalls> Sessions)> held =
+        Maybe<(DateTimeOffset, DateTimeOffset, IReadOnlyDictionary<string, SessionCalls>)>.None;
+
+    /// <summary>
+    /// `task costs --window` and `task costs --since &lt;time&gt;` (task 57d6d241, SpentSinceCosts): what each session spent
+    /// since the moment given, or since the current five-hour window began, split by task. Answered from the latest sum's
+    /// calls, so no transcript is read on the UI thread the pipe answers on; they are at most ReckonEvery old while a
+    /// session runs. Read on the UI thread.
+    /// </summary>
+    public Result<SpentSince> SpentSince(Maybe<DateTimeOffset> since) =>
+        held.ToResult("Deskbar has not read the transcripts since it started yet: ask again in half a minute")
+            .Bind(h => SpentSinceCosts.Of(tasks.Board.Tasks, h.Sessions, h.Since, h.Through, manager.State.Usage?.FiveHour,
+                scheduler.Now, since));
 }

@@ -89,6 +89,11 @@ public static class ControlUsage
             new("task", "costs [--csv]",
                 "every task with a cost recorded, open and closed, costliest first, for analysis: the totals of cost\n"
                 + "      per task as JSON, or with --csv one line per task (no thread, no split by model or day)"),
+            new("task", "costs --window | --since <time>",
+                "what each Claude session spent in the current five-hour limit window, or since a time (13:18 today,\n"
+                + "      90m or 2h back, or 2026-12-06T13:18), as JSON: one row per session and task, costliest first,\n"
+                + "      sessions on no task (the manager, your own) included, with the window's reading; from the calls\n"
+                + "      Deskbar reads every 30 seconds, so a time before the window's start may be refused"),
             new("task", "overview", "one line per open task, for a quick look: id, status, flags, workspace, title, status line,\n"
                 + "      question, whether a Claude is working, idle or done, and its pull requests with their state (open, merged,\n"
                 + "      closed, unknown); subtasks indented, snoozed ones counted. It opens with two lines: the machine's load\n"
