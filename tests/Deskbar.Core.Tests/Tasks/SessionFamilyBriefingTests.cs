@@ -187,7 +187,9 @@ public sealed class SessionFamilyBriefingTests
 
         var text = SessionBriefing.Start(Start(), own, [], family: family + "\n" + links);
 
-        Assert.True(text.Length < 10_000, $"{text.Length} characters");
+        // 9,800 is SessionBriefing.StartLength: the bound itself, so a change that eats the 200 of headroom under Claude
+        // Code's 10,000 fails here rather than at the real limit. Before the bound this case came to 14,514.
+        Assert.True(text.Length <= 9_800, $"{text.Length} characters");
         // What was cut is one command away, named once, and the commands after the block are all there.
         var pointer = $"The rest: deskbar.cmd task family {own.Id.ToString()[..8]}";
         Assert.Single(text.Split('\n'), l => l == pointer);
