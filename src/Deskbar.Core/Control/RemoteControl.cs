@@ -250,6 +250,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("claude-tasks", [var onOff]) => ClaudeTasks(onOff),
         ("claude-resume", [var onOff]) => ClaudeResume(onOff),
         ("claude-permissions", [var onOff]) => ClaudePermissions(onOff),
+        // Whether a session picks a plan's execution method itself (task 1d9b2ce5, RemoteControl.ClaudeHook.cs).
+        ("claude-plan-choice", [var onOff]) => ClaudePlanChoice(onOff),
         ("claude-model", []) => ClaudeModel(Maybe<string>.None),
         ("claude-model", [var model]) => ClaudeModel(model),
         ("claude-max-sessions", []) => ClaudeMaxSessions(Maybe<string>.None),

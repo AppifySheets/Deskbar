@@ -4931,6 +4931,14 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { ClaudePermissions = on }));
 
+    // Whether a session that writes a plan picks how to carry it out itself (AppState.ClaudePlanChoice, task 1d9b2ce5):
+    // Manage's box and `claude-plan-choice on|off`. A no-op when unchanged. Nothing in settings.json changes: the Skill
+    // hook stays, and RemoteControl.ToolRan reads the setting each time a skill loads.
+    public Result SetClaudePlanChoice(bool on) =>
+        State.ClaudePlanChoice == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { NoClaudePlanChoice = !on }));
+
     // The model every task session is started on (AppState.ClaudeTaskModel): `claude-model <name>`. A name `claude`
     // could misread is refused (ClaudeStart.Model); an unchanged one writes nothing. ClaudeSessions reads the setting
     // at each start, so it holds from the next session on, and a running session keeps the model it started with.

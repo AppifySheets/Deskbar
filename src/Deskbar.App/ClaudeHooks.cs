@@ -7,7 +7,8 @@ namespace Deskbar.App;
 
 // Deskbar's entries in Claude Code's ~/.claude/settings.json (see ClaudeSkill for why they exist): two that ask for the
 // user (Notification, Stop) while "Teach Claude Code about Deskbar" is on, and four more (SessionStart,
-// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create` and `task ask` only, see CreatingCommands, and PreToolUse plus PostToolUse
+// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create` and `task ask` only, see CreatingCommands,
+// PostToolUse for the Skill tool, see SkillEntry, and PreToolUse plus PostToolUse
 // for the AskUserQuestion dialog, see DialogEntry) while Claude Code sessions also keep their tasks (AppState.ClaudeTasksInEffect; design
 // docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). Each runs a script that hands the event's
 // JSON to `claude-hook`; the event's name is in the JSON.
@@ -152,6 +153,7 @@ static class ClaudeHooks
         // The mail entry last (task 7bd78518): it is the only one that prints for the session, and the order does not change
         // what each entry does.
         ("PostToolUse", on && tasks ? [.. CreatingCommands.SelectMany(created => PullRequestTools.Select(tool => ToolEntry(tool, created, taskCommand))), DialogEntry(taskCommand),
+            SkillEntry(taskCommand),
             .. mailCommand is not null ? [Entry(mailCommand)] : Array.Empty<JsonObject>()] : []),
         // PermissionRequest: the card's entry while the card is on (its verb notes the dialog's detail too), otherwise a
         // plain task-script entry that only notes it. Elicitation: an MCP server asking for input, noted the same way.
@@ -185,6 +187,20 @@ static class ClaudeHooks
         new()
         {
             ["matcher"] = Core.Tasks.DialogQuestion.Tool,
+            ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = command }),
+        };
+
+    // A SESSION PICKS HOW ITS PLAN RUNS (task 1d9b2ce5, Core's PlanExecution). One PostToolUse entry matched to the Skill
+    // tool, on the task script, so the server sees which skill loaded and, for writing-plans while
+    // AppState.ClaudePlanChoiceInEffect, tells the session to choose Subagent-driven or Native itself. It has NO `if`
+    // filter: measured 2026-12-06 on Claude Code 2.1.337, `"if": "Skill(superpowers:writing-plans)"` kept the entry from
+    // running at all, while the bare matcher ran and carried tool_input.skill. A session loads a few skills at most, so
+    // the extra runs are cheap. The entry stays whatever the setting says, so Manage's box never rewrites settings.json;
+    // with the setting off the server answers nothing.
+    static JsonObject SkillEntry(string command) =>
+        new()
+        {
+            ["matcher"] = Core.Tasks.PlanExecution.Tool,
             ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = command }),
         };
 
