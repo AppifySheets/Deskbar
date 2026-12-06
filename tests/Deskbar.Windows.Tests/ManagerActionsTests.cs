@@ -137,9 +137,15 @@ public class ManagerActionsTests
 
         /// <param name="wakes">Wire the event wakes (the board and the inbox), as the App does.</param>
         /// <param name="board">The tasks the board starts with.</param>
-        public Rig(bool wakes = false, TaskBoard? board = null)
+        /// <param name="keeper">
+        /// Leave the keeper on (task 21fa2d8a, AppState.KeepManagerRunning, on by default). Off in every other test: it
+        /// resumes a stored manager on each quiet tick by design, which would add calls to the acts those tests list.
+        /// </param>
+        /// <param name="recordWake">Where the wake ledger's entries go.</param>
+        public Rig(bool wakes = false, TaskBoard? board = null, bool keeper = false, Action<WakeEntry>? recordWake = null)
         {
             Clock.AdvanceTo(Origin.UtcTicks);
+            if (!keeper) Harness.Manager.SetKeepManagerRunning(false);
             Tasks = new TaskService(new MemoryStore(board), () => Clock.Now);
             Tasks.Load();
             Inbox = new CommentInbox(InboxFolder, () => Clock.Now);
@@ -166,7 +172,7 @@ public class ManagerActionsTests
                 Tell = Told.Add,
             }, Clock);
             Manager = wakes
-                ? new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, tasks: Tasks, inbox: Inbox)
+                ? new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, tasks: Tasks, inbox: Inbox, recordWake: recordWake)
                 : new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today);
         }
 
@@ -350,6 +356,108 @@ public class ManagerActionsTests
         Assert.Single(rig.Cli.Acts.Where(c => c.Arguments is ["--bg", "--resume", ..]));
         AssertAttachedOnTheWorkspaceInFront(rig, Earlier);
         Assert.False(rig.Harness.Manager.State.Manager!.Unread);
+    }
+
+    // KEEPING THE MANAGER RUNNING (task 21fa2d8a, ManagerKeeper in Core). The rig has a manager stored that started 31
+    // minutes before Origin, its transcript on disk, and nothing on the board, so no wake is due and every tick is quiet.
+    static Rig KeeperRig(DateOnly day, List<WakeEntry>? wakes = null)
+    {
+        var rig = new Rig(wakes: true, keeper: true, recordWake: wakes is null ? null : wakes.Add);
+        rig.Harness.Manager.SetManagerSession(new ManagerRecord(Earlier, day, ManagerStart));
+        rig.WriteTranscript(Earlier);
+        return rig;
+    }
+
+    // Retired by the daemon: a BARE resume brings it back with its saved options (remote control too), with no message,
+    // so it takes no turn, and it is not recorded as a wake.
+    [Fact]
+    public void The_keeper_resumes_the_retired_manager_bare()
+    {
+        var wakes = new List<WakeEntry>();
+        using var rig = KeeperRig(Today, wakes);
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        var resume = Assert.Single(rig.Cli.Acts);
+        Assert.Equal(["--bg", "--resume", Earlier], resume.Arguments);
+        Assert.Equal(rig.Folder, resume.Folder);
+        Assert.Equal(Earlier, rig.Harness.Manager.State.Manager!.SessionId);
+        Assert.Empty(wakes);
+        Assert.Empty(rig.Told);
+    }
+
+    // The day turned: yesterday's manager comes back as it is. Nothing is stopped or started, and the record keeps its
+    // day, so the event wakes stay off until the user opens the manager (the opt-in ManagerWakes keys on).
+    [Fact]
+    public void The_keeper_resumes_yesterdays_manager_and_starts_no_new_one()
+    {
+        using var rig = KeeperRig(Today.AddDays(-1));
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        var resume = Assert.Single(rig.Cli.Acts);
+        Assert.Equal(["--bg", "--resume", Earlier], resume.Arguments);
+        Assert.Equal(new ManagerRecord(Earlier, Today.AddDays(-1), ManagerStart), rig.Harness.Manager.State.Manager);
+    }
+
+    // Turned off (Manage's box, `manager-keep off`): a retired manager stays down until a wake, a message or a click.
+    [Fact]
+    public void The_keeper_does_nothing_when_turned_off()
+    {
+        using var rig = KeeperRig(Today);
+        Assert.True(rig.Harness.Manager.SetKeepManagerRunning(false).IsSuccess);
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        Assert.Empty(rig.Cli.Acts);
+    }
+
+    // Retired again at once (memory pressure): the next resume waits out ManagerKeeper.Retry, however many polls come.
+    [Fact]
+    public void The_keeper_resumes_again_only_after_ten_minutes()
+    {
+        using var rig = KeeperRig(Today);
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+        rig.Cli.Listed.Clear();
+        rig.Clock.AdvanceBy((ManagerKeeper.Retry - TimeSpan.FromMinutes(1)).Ticks);
+        Assert.Single(rig.Cli.Acts);
+
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(2).Ticks);
+        Assert.Equal(2, rig.Cli.Acts.Count);
+        Assert.All(rig.Cli.Acts, call => Assert.Equal(["--bg", "--resume", Earlier], call.Arguments));
+    }
+
+    // The poll's list is stale (a click resumed the manager after it was read): a fresh read still lists it, so the
+    // keeper does not resume it, which would fork a copy.
+    [Fact]
+    public void The_keeper_never_resumes_a_manager_a_fresh_list_shows_running()
+    {
+        using var rig = KeeperRig(Today);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        rig.Manager.Tick([]);
+        rig.Clock.AdvanceBy((ManagerActions.ResumePause * (ManagerActions.ResumeChecks + 1)).Ticks);
+
+        Assert.Empty(rig.Cli.Acts);
+    }
+
+    // A click during the keeper's resume waits for it (two resumes fork a copy), then finds the manager listed and attaches.
+    [Fact]
+    public void A_click_during_the_keepers_resume_runs_after_it()
+    {
+        using var rig = KeeperRig(Today);
+
+        rig.Manager.Tick([]);
+        Assert.True(rig.Manager.Open().IsSuccess);
+        rig.Settle();
+
+        Assert.Single(rig.Cli.Acts);
+        AssertAttachedOnTheWorkspaceInFront(rig, Earlier);
     }
 
     static void AssertAttachedOnTheWorkspaceInFront(Rig rig, string sessionId)

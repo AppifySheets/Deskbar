@@ -4877,6 +4877,14 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { QuestionSound = on }));
 
+    // Whether the manager is kept running (AppState.KeepManagerRunning, task 21fa2d8a): Manage's box and
+    // `manager-keep on|off`. A no-op when unchanged; ManagerActions reads the setting on every tick. Turning it off stops
+    // nothing: a manager already running runs on until the daemon retires it.
+    public Result SetKeepManagerRunning(bool on) =>
+        State.KeepManagerRunning == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { NoKeepManagerRunning = !on }));
+
     // Whether a background session's permission questions go on its task's page (AppState.ClaudePermissions): Manage's
     // box and `claude-permissions on|off`. A no-op when unchanged, like SetClaudeTasks.
     public Result SetClaudePermissions(bool on) =>
