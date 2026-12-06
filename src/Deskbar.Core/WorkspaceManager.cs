@@ -71,7 +71,20 @@ public sealed partial class WorkspaceManager(
     Func<string, Maybe<Guid>>? sessionWorkspace = null)
 {
     readonly Func<DateTimeOffset> now = clock ?? (() => DateTimeOffset.Now);
-    readonly int ownProcess = ownProcessId ?? Environment.ProcessId;
+    readonly int ownProcess = ownProcessId ?? DefaultOwnProcessId ?? Environment.ProcessId;
+
+    // TESTS ONLY: the own pid a manager built without `ownProcessId` takes, in place of this process's. Never set in
+    // the app, where it stays null and the real pid applies.
+    //
+    // Why it exists (task 2dafaa03): the tests' fake windows carry made-up pids (5000, 700, ...), and with the real pid
+    // as the default, a fake window whose pid happens to equal the test host's is taken for one of Deskbar's own
+    // windows (IsOurs) and is never placed. Windows pids are multiples of 4, so 5000 is a pid a fresh CI runner can
+    // hand the test host, and it did: BookmarkScreenTests and BookmarkOpenerTests failed together on the first run of
+    // PR 807 and of PR 840, the three tests whose started window has pid 5000, and passed on the re-run. Deskbar.Core.Tests
+    // sets this once, before any test runs (its OwnProcessIdForTests module initializer), to a pid no process can have.
+    // A test that wants the real pid passes it as `ownProcessId`.
+    internal static int? DefaultOwnProcessId { get; set; }
+
     readonly Subject<Unit> stateChanged = new();
     // See WindowMoved.
     readonly Subject<WindowHandle> windowMoved = new();
