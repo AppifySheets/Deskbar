@@ -14,4 +14,10 @@
     <PackageReference Include="System.Reactive" Version="7.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- For WorkspaceManager.DefaultOwnProcessId, the test-only own pid the Core tests set once
+         (tests/Deskbar.Core.Tests/OwnProcessIdForTests.cs). -->
+    <InternalsVisibleTo Include="Deskbar.Core.Tests" />
+  </ItemGroup>
+
 </Project>
