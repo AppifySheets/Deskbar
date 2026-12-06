@@ -32,7 +32,9 @@ public class ManagerActionsTests
 
     sealed record Call(IReadOnlyList<string> Arguments, string? Folder);
 
-    sealed record Row(string SessionId, string Folder, bool Busy);
+    // `Job`: the background job's id when it is not the conversation's (after a /clear, task b0a3537d); the list's short
+    // "id" is the job's, its "sessionId" the conversation's, as measured.
+    sealed record Row(string SessionId, string Folder, bool Busy, string? Job = null);
 
     // `claude` as the probes found it: a start prints "backgrounded · <short id> · <name>" and the daemon lists the new
     // session; a bare resume wakes the session under its own id; a stop takes it off the list.
@@ -54,6 +56,10 @@ public class ManagerActionsTests
         public Func<Result<string>>? Stop { get; set; }
         public bool StopThrows { get; set; }
 
+        // The id the next /clear gives the conversation (task b0a3537d), and each job's current conversation once cleared.
+        public string ClearedId { get; set; } = "c1ea4ed0-1111-4222-8333-944455556666";
+        public Dictionary<string, string> Conversations { get; } = [];
+
         // Every call but the list reads and the usage meter's probe, in order. The probe (`claude -p --model haiku ...`,
         // UsageLimitProbe) is sent once when ClaudeSessions starts and on its own schedule after, whatever the manager does,
         // so it is no act. Matched on its own first words, so a compaction (`claude -p --resume ...`) still counts.
@@ -68,6 +74,8 @@ public class ManagerActionsTests
             {
                 ["agents", "--json"] => Result.Success(Json()),
                 ["--bg", "--resume", var id] => Woken(id, workingDirectory),
+                // The new day's clear (task b0a3537d): the same job, a new conversation.
+                ["--bg", "--resume", var id, "--", "/clear"] => ClearedJob(id, workingDirectory),
                 // A wake's resume: bare, then the message after `--` (ManagerActions.ResumedWith).
                 ["--bg", "--resume", var id, "--", _] => Woken(id, workingDirectory),
                 ["--bg", "--model", ..] => Start?.Invoke() ?? Started(workingDirectory),
@@ -84,22 +92,29 @@ public class ManagerActionsTests
             return Result.Success($"backgrounded · {NextId[..8]} · {ManagerSession.Name}");
         }
 
+        Result<string> ClearedJob(string id, string? folder)
+        {
+            Conversations[id] = ClearedId;
+            return Woken(id, folder);
+        }
+
+        // A resume by a job's id runs its current conversation (the cleared one, once cleared).
         Result<string> Woken(string id, string? folder)
         {
-            Listed.Add(new Row(id, folder ?? "", Busy: false));
+            Listed.Add(new Row(Conversations.GetValueOrDefault(id, id), folder ?? "", Busy: false, Job: id));
             return Result.Success($"note: woke session {id[..8]} with its saved options (-n, --model).");
         }
 
         Result<string> Stopped(string shortId)
         {
-            Listed.RemoveAll(row => row.SessionId.StartsWith(shortId, StringComparison.Ordinal));
+            Listed.RemoveAll(row => (row.Job ?? row.SessionId).StartsWith(shortId, StringComparison.Ordinal));
             return Result.Success($"stopped {shortId}");
         }
 
         string Json() => JsonSerializer.Serialize(Listed.Where(row => !NotListedYet.Contains(row.SessionId)).Select(row => new
         {
             pid = 1,
-            id = row.SessionId[..8],
+            id = (row.Job ?? row.SessionId)[..8],
             cwd = row.Folder,
             kind = "background",
             sessionId = row.SessionId,
@@ -461,6 +476,126 @@ public class ManagerActionsTests
         Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), rig.Cli.Acts[1].Arguments);
         AssertStoredToday(rig, rig.Cli.NextId);
         AssertAttachedOnTheWorkspaceInFront(rig, rig.Cli.NextId);
+    }
+
+    // --- task b0a3537d: a new day, and the page's Clear, reuse the manager's one job ----------------------------------
+
+    static string RigFlags(Rig rig) => ManagerSession.StartFlags(rig.BriefingPath, rig.ShimForward, asks: false);
+
+    static void StoreJob(Rig rig, string conversation, DateOnly day, IReadOnlyList<ManagerMessage>? messages = null) =>
+        rig.Harness.Manager.SetManagerSession(new ManagerRecord(conversation, day, Messages: messages) { ResumeId = Earlier, StartedWith = RigFlags(rig) });
+
+    static void SettleLong(Rig rig) => Enumerable.Range(0, 10).ToList().ForEach(_ => rig.Settle());
+
+    // The four steps of ManagerActions.Reused, in order: the job stopped, resumed with /clear, stopped again and resumed
+    // with the first message, every one by the JOB's id.
+    static void AssertJobCleared(Rig rig, string firstMessage)
+    {
+        Assert.Equal(
+        [
+            ["stop", Earlier[..8]],
+            ["--bg", "--resume", Earlier, "--", "/clear"],
+            ["stop", Earlier[..8]],
+            ["--bg", "--resume", Earlier, "--", firstMessage],
+        ], rig.Cli.Acts.Select(call => call.Arguments.ToList()).ToList());
+        var stored = rig.Harness.Manager.State.Manager!;
+        Assert.Equal(rig.Cli.ClearedId, stored.SessionId);
+        Assert.Equal(Earlier, stored.JobId);
+        Assert.Equal(RigFlags(rig), stored.StartedWith);
+        Assert.Equal(Today, stored.Day);
+    }
+
+    [Fact]
+    public void A_start_stores_its_job_id_and_flags()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.Open().IsSuccess);
+        rig.Settle();
+
+        var stored = rig.Harness.Manager.State.Manager!;
+        Assert.Equal(rig.Cli.NextId, stored.ResumeId);
+        Assert.Equal(RigFlags(rig), stored.StartedWith);
+    }
+
+    [Fact]
+    public void Next_day_click_clears_yesterdays_job_instead_of_starting_a_new_one()
+    {
+        using var rig = new Rig();
+        StoreJob(rig, Earlier, Today.AddDays(-1));
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        Assert.True(rig.Manager.Open().IsSuccess);
+        SettleLong(rig);
+
+        AssertJobCleared(rig, ManagerSession.FirstMessage);
+        Assert.DoesNotContain(rig.Cli.Acts, call => call.Arguments is ["--bg", "--model", ..]);
+        // `claude attach` takes the list's short id, which is the job's.
+        AssertAttachedOnTheWorkspaceInFront(rig, Earlier);
+    }
+
+    // A record from before task b0a3537d carries no flags, so the first new day after the update starts one new manager.
+    [Fact]
+    public void Next_day_click_with_flags_unknown_still_starts_a_new_manager()
+    {
+        using var rig = new Rig();
+        rig.Harness.Manager.SetManagerSession(new ManagerRecord(Earlier, Today.AddDays(-1)) { ResumeId = Earlier });
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        Assert.True(rig.Manager.Open().IsSuccess);
+        rig.Settle();
+
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), rig.Cli.Acts[^1].Arguments);
+        AssertStoredToday(rig, rig.Cli.NextId);
+    }
+
+    // After a clear the conversation has its own id, and a resume by it would start a job without the manager's flags.
+    [Fact]
+    public void A_cleared_manager_is_resumed_by_its_job_id()
+    {
+        using var rig = new Rig();
+        StoreJob(rig, rig.Cli.ClearedId, Today);
+        rig.Cli.Conversations[Earlier] = rig.Cli.ClearedId;
+        rig.WriteTranscript(rig.Cli.ClearedId);
+
+        Assert.True(rig.Manager.Open().IsSuccess);
+        rig.Settle();
+
+        Assert.Equal(ManagerSession.ClickResumeArguments(Earlier), rig.Cli.Acts.Single().Arguments);
+        // `claude attach` takes the list's short id, which is the job's.
+        AssertAttachedOnTheWorkspaceInFront(rig, Earlier);
+    }
+
+    [Fact]
+    public void Clear_clears_the_same_job_and_drops_the_old_messages()
+    {
+        using var rig = new Rig();
+        StoreJob(rig, Earlier, Today, [new ManagerMessage(Guid.NewGuid(), Origin, "old words")]);
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        Assert.True(rig.Manager.Clear().IsSuccess);
+        SettleLong(rig);
+
+        AssertJobCleared(rig, ManagerSession.FirstMessage);
+        Assert.True(rig.Harness.Manager.State.Manager!.Messages is null or { Count: 0 });
+    }
+
+    // The clear ran but its conversation never showed: the job is stopped again and a new manager starts, so the user is
+    // never left without one and two managers never run side by side.
+    [Fact]
+    public void A_clear_that_is_never_seen_falls_back_to_a_new_manager()
+    {
+        using var rig = new Rig();
+        StoreJob(rig, Earlier, Today.AddDays(-1));
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+        rig.Cli.ClearedId = Earlier;
+
+        Assert.True(rig.Manager.Open().IsSuccess);
+        Enumerable.Range(0, 60).ToList().ForEach(_ => rig.Settle());
+
+        Assert.Equal(["--bg", "--resume", Earlier, "--", "/clear"], rig.Cli.Acts[1].Arguments);
+        Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[2].Arguments);
+        Assert.Equal(ManagerSession.StartArguments(rig.BriefingPath, rig.ShimForward, asks: false), rig.Cli.Acts[3].Arguments);
+        AssertStoredToday(rig, rig.Cli.NextId);
     }
 
     // Task 3cd6deba, the manager page's Compact on a running idle manager: stop, compaction in the manager folder, then a

@@ -97,7 +97,7 @@ public partial class TasksWindow
         "Compact: summarise the manager's conversation and go on from the summary, as /compact does, so its next wake reads far fewer tokens";
 
     internal const string ManagerClearTip =
-        "Clear: start a new manager for today in place of this one, as /clear does. It reads the board afresh, and this page's chat starts empty";
+        "Clear: clear the manager's conversation and start it afresh, as /clear does. It reads the board again, and this page's chat starts empty";
 
     /// <summary>Whether the manager's page is drawn right now (TasksBoard.ManagerPageInFront, the tests).</summary>
     internal bool ManagerPageShown => managerPage && InboxPage.Visibility == Visibility.Visible;
