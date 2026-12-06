@@ -959,6 +959,11 @@ Deskbar's window open on all keep running. Double-click the task to bring the se
 tasks after a restart or a crash**, under the tasks box, turns the resuming off and leaves the rest on
 (`deskbar.cmd claude-resume off`). Claude Code keeps sessions for 30 days; raise `cleanupPeriodDays` in
 `~/.claude/settings.json` to keep them longer.
+When a session writes a plan with the superpowers writing-plans skill, it picks for itself how to build it,
+Subagent-driven (a fresh helper and reviewer for each step) or Native (it builds the plan on its own), and says why in
+one sentence, rather than asking you to choose. You still review the plan itself. Deskbar tells the session this when the
+skill loads, through a hook on Claude Code's Skill tool. **Let sessions choose how to carry out a plan**, under the tasks
+box and on by default, puts the question back (`deskbar.cmd claude-plan-choice off`).
 A faint line at the foot of the bar's task list (Inbox look) shows your Claude usage, as in
 `5h 44% · 4h33m` and `week 7%` (how long until the five-hour window resets; the tooltip gives the reset and start times;
 each figure turns bold yellow from 70% and red from 85%, and a coloured week adds its own time to reset, `week 78% · 2d4h`), from Claude's own meter for the account, so claude.ai and other computers

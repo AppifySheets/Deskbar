@@ -493,6 +493,48 @@ public partial class ManageSettingsTabTests
         window.Close();
     });
 
+    // "Let sessions choose how to carry out a plan" (AppState.ClaudePlanChoice, task 1d9b2ce5) is ticked by default, sits
+    // under the tasks box and follows it as the resume box does, and opened with the setting off it is unticked but usable
+    // and opening writes nothing.
+    [Fact]
+    public void The_plan_choice_box_follows_the_claude_tasks_box() => StaThread.Run(() =>
+    {
+        var manager = Built(AppState.Empty);
+        var window = new ManageWindow(manager, compatibilityMode: false);
+        Assert.True(Box(window, "ClaudePlanChoice").IsChecked);
+        Assert.True(Box(window, "ClaudePlanChoice").IsEnabled);
+
+        Box(window, "ClaudePlanChoice").IsChecked = false;
+        Assert.False(manager.State.ClaudePlanChoice);
+        Box(window, "ClaudePlanChoice").IsChecked = true;
+        Assert.True(manager.State.ClaudePlanChoice);
+
+        Box(window, "ClaudeTasks").IsChecked = false;
+        Assert.False(Box(window, "ClaudePlanChoice").IsEnabled);
+        Assert.False(Box(window, "ClaudePlanChoice").IsChecked);
+        Assert.True(manager.State.ClaudePlanChoice);
+
+        Box(window, "ClaudeTasks").IsChecked = true;
+        Assert.True(Box(window, "ClaudePlanChoice").IsEnabled);
+        Assert.True(Box(window, "ClaudePlanChoice").IsChecked);
+        window.Close();
+    });
+
+    [Fact]
+    public void With_plan_choice_off_the_box_opens_unticked() => StaThread.Run(() =>
+    {
+        var manager = Built(AppState.Empty with { NoClaudePlanChoice = true });
+        var pulses = 0;
+        using var _ = manager.StateChanged.Subscribe(_ => pulses++);
+
+        var window = new ManageWindow(manager, compatibilityMode: false);
+
+        Assert.True(Box(window, "ClaudePlanChoice").IsEnabled);
+        Assert.False(Box(window, "ClaudePlanChoice").IsChecked);
+        Assert.Equal(0, pulses);
+        window.Close();
+    });
+
     // Opened with the resume off: unticked but usable, and opening writes nothing.
     [Fact]
     public void With_resume_off_the_claude_resume_box_opens_unticked() => StaThread.Run(() =>

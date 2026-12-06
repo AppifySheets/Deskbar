@@ -25,7 +25,7 @@ namespace Deskbar.Core.Control;
 // THE REPLY'S OUTPUT IS WHAT THE SESSION READS: Claude Code adds a SessionStart or UserPromptSubmit hook's stdout to the
 // session's context. So it is plain text (SessionBriefing), not the JSON every other command answers, and it is EMPTY
 // unless there is something for the session to know. A PostToolUse hook's plain stdout reaches no model, so the one
-// PostToolUse answer (ToolRan: PullRequestsOpened, AskEndsTurn) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
+// PostToolUse answer (ToolRan: PullRequestsOpened, AskEndsTurn, PlanChoice) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
 // nothing on stdout): the script turns every exit into 0 anyway, because a Stop hook that exits 2 tells Claude to keep
 // going.
 //
@@ -49,7 +49,9 @@ namespace Deskbar.Core.Control;
 //                        session Deskbar watches it (task 17239085, SessionBriefing.Opened); otherwise nothing to
 //                        read. `gh issue create` the same way. A command matching `*task ask*` that left the session's
 //                        task waiting on the user hears EndTurnText (task 283c3505, AskEndsTurn). Also for
-//                        AskUserQuestion (DialogAnswered, below).
+//                        AskUserQuestion (DialogAnswered, below), and for the Skill tool (no `if`, matched to the tool):
+//                        loading writing-plans while AppState.ClaudePlanChoiceInEffect hears PlanExecution.Text, so the
+//                        session picks the plan's execution method itself (task 1d9b2ce5, PlanChoice).
 //   PreToolUse           only for AskUserQuestion, Claude Code's multiple-choice dialog: its questions become the task's
 //                        question, as `task ask` would make them (task 493b7ba9, DialogQuestion). Nothing to read.
 //
@@ -285,11 +287,15 @@ public sealed partial class RemoteControl
         // put it back on its task (review of task 98a6378a's branch); its prompts are decided here.
         "UserPromptSubmit" when IsThrowaway(service, hook, folder) => Quiet,
         "SessionStart" => Said(SessionStarted(service, hook, folder)),
-        "UserPromptSubmit" => Said(Prompted(Attended(service, hook), hook, folder)),
+        // A prompt that types the writing-plans skill as a slash command loads it with no Skill tool call, so the plan line
+        // comes with the prompt's own text here (task 1d9b2ce5, PlanExecution.Typed).
+        "UserPromptSubmit" => Said(string.Join("\n\n", new[] { Prompted(Attended(service, hook), hook, folder),
+            manager.State.ClaudePlanChoiceInEffect && PlanExecution.Typed(hook.Prompt) ? PlanExecution.Text : "" }
+            .Where(text => text.Length > 0))),
         "SessionEnd" => Ended(service, hook),
         "PreToolUse" => DialogAsked(service, hook, folder),
         "PostToolUse" when hook.ToolName == DialogQuestion.Tool => DialogAnswered(service, hook),
-        "PostToolUse" => ToolRan(service, hook),
+        "PostToolUse" => ToolRan(service, hook, manager.State.ClaudePlanChoiceInEffect),
         _ => Quiet,
     };
 
@@ -387,16 +393,26 @@ public sealed partial class RemoteControl
         return own.Where(RepoWatch.Flying).Map(_ => SessionBriefing.Opened(links, issues));
     }
 
-    // POSTTOOLUSE FOR A SHELL COMMAND (the entries' `if` filters, ClaudeHooks): what a `gh pr create` or `gh issue create`
-    // opened (PullRequestsOpened) and whether the command asked the user (AskEndsTurn), said together as one
-    // additionalContext when one command did both, and nothing at all when it did neither.
-    static ControlReply ToolRan(TaskService service, ClaudeHookEvent hook) =>
-        new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook) }
+    // POSTTOOLUSE FOR A SHELL COMMAND OR A SKILL (the entries' `if` filters and the Skill matcher, ClaudeHooks): what a
+    // `gh pr create` or `gh issue create` opened (PullRequestsOpened), whether the command asked the user (AskEndsTurn),
+    // and for a writing-plans load that the session picks the plan's execution method itself (PlanChoice), said together
+    // as one additionalContext when more than one applies, and nothing at all when none does.
+    static ControlReply ToolRan(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
+        new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook), PlanChoice(hook, planChoice) }
             .Where(text => text.HasValue)
             .Select(text => text.Value)
             .ToArray() is { Length: > 0 } texts
             ? Said(MailContext(hook.Event, string.Join("\n\n", texts)))
             : Quiet;
+
+    // A SESSION PICKS HOW ITS PLAN RUNS (task 1d9b2ce5, PlanExecution): the writing-plans skill just loaded and the
+    // setting is in effect (AppState.ClaudePlanChoiceInEffect, passed in by TaskEvent), so the session hears that it must
+    // choose Subagent-driven or Native itself rather than ask. A subagent that loads the skill hears it too: a plan it
+    // writes would otherwise end on the same question, asked of nobody.
+    static Maybe<string> PlanChoice(ClaudeHookEvent hook, bool planChoice) =>
+        planChoice && hook.ToolName == PlanExecution.Tool && PlanExecution.Writes(hook.ToolSkill)
+            ? PlanExecution.Text
+            : Maybe<string>.None;
 
     // THE ASK ENDS THE TURN, SAID BY THE HOOK (task 283c3505; EndTurnText has the story and the counts). Half the sessions
     // send `task ask`'s reply to /dev/null, so they never read its `endTurn` field and went on to write the report that
@@ -1286,6 +1302,23 @@ public sealed partial class RemoteControl
     {
         claudeResume = manager.State.ClaudeResume ? "on" : "off",
         inEffect = manager.State.ClaudeResumeInEffect,
+    };
+
+    // Whether a session that writes a plan picks Subagent-driven or Native itself instead of asking (AppState.ClaudePlanChoice,
+    // task 1d9b2ce5), the remote twin of Manage's box. Like claude-resume, the reply says whether it is in effect, since it
+    // is off while sessions do not keep tasks.
+    ControlReply ClaudePlanChoice(string onOff) =>
+        onOff.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetClaudePlanChoice(true), DescribeClaudePlanChoice),
+            "off" or "false" or "no" => Reply(manager.SetClaudePlanChoice(false), DescribeClaudePlanChoice),
+            _ => ControlReply.Fail(ControlUsage.LineFor("claude-plan-choice")),
+        };
+
+    object DescribeClaudePlanChoice() => new
+    {
+        claudePlanChoice = manager.State.ClaudePlanChoice ? "on" : "off",
+        inEffect = manager.State.ClaudePlanChoiceInEffect,
     };
 
     // The model task sessions start on (AppState.ClaudeTaskModel; design

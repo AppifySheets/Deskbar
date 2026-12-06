@@ -399,6 +399,24 @@ public partial class ManageWindow : Window
         ClaudeResume.IsChecked = manager.State.ClaudeResumeInEffect;
         ShowClaudeKeepWarm();
         ShowClaudePermissions();
+        ShowClaudePlanChoice();
+    }
+
+    // "Let sessions choose how to carry out a plan" (AppState.ClaudePlanChoice, task 1d9b2ce5) follows the tasks box as
+    // the resume box does: usable and showing the stored choice while sessions keep tasks, greyed and unticked while they
+    // do not (AppState.ClaudePlanChoiceInEffect). Greyed first, so the untick is not taken as a choice.
+    void ShowClaudePlanChoice()
+    {
+        ClaudePlanChoice.IsEnabled = manager.State.ClaudeTasksInEffect;
+        ClaudePlanChoice.IsChecked = manager.State.ClaudePlanChoiceInEffect;
+    }
+
+    // The server reads the setting each time a skill loads (RemoteControl.ToolRan), so nothing else needs telling.
+    // SetClaudePlanChoice ignores an unchanged value, so ShowClaudePlanChoice ticking the box writes nothing.
+    void OnClaudePlanChoiceToggled(object s, RoutedEventArgs e)
+    {
+        if (!ClaudePlanChoice.IsEnabled) return;
+        manager.SetClaudePlanChoice(ClaudePlanChoice.IsChecked == true).TapError(Complain);
     }
 
     // ClaudeSessions reads the setting before every resume, so turning it off drops whatever was waiting its turn.
