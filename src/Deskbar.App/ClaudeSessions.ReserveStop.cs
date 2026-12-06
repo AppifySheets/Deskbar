@@ -92,7 +92,9 @@ public sealed partial class ClaudeSessions
                 // in Core's ReserveStop). Only looked up for a running background session whose turn is over: in a turn it
                 // is stopped anyway, and nothing else can be.
                 SubagentsWorking: item.Agent.Map(agent => agent.HasProcess && agent.Background && agent.TurnOver).GetValueOrDefault(false)
-                    && SubagentsWroteWithin(item.Session, ReserveStop.SubagentsWithin, now)))
+                    && SubagentsWroteWithin(item.Session, ReserveStop.SubagentsWithin, now),
+                // Waits on the user or is done (task ebe5e4c6): no carry-on once the reserve is over, only the line taken back.
+                Rests: ReserveStop.Rests(item.Task)))
             .ToList();
         // Only a running session can need a stop and only a marked task needs anything else, so most polls end here.
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
@@ -170,6 +172,25 @@ public sealed partial class ClaudeSessions
                 tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId,
                         again ? ReserveStop.CarryOnAgainMessage : byHand ? ReserveStop.LimitsCarryOnMessage : ReserveStop.CarryOnMessage)
                     { Reason = WakeReason.ReserveResume });
+                break;
+            case ReserveStep.LetRest rest:
+                // NOTHING TO CARRY ON (Core's ReserveStop, task ebe5e4c6): the task waits on the user or is done, so a
+                // carry-on would only reload a cold session. The line goes, and the thread says why once: a line still
+                // standing is what Core reads as "stopped", so taking it back is also what keeps this from repeating.
+                carriedOn = carriedOn.Remove(rest.SessionId);
+                tasks.Board.Tasks.TryFirst(task => task.Id == rest.TaskId)
+                    .Where(task => ReserveStop.StoppedForLimits(task.StatusLine)
+                        || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal))
+                    .Tap(task =>
+                    {
+                        trace?.Invoke($"claude sessions: {rest.SessionId} (task {rest.TaskId}) was stopped for the usage limits, "
+                            + $"which allow work again, but its task is {task.Status}; not told to carry on");
+                        Say(task.Id, task.Status == TaskStatus.Done
+                            ? "The usage limits allow work again. The task is done, so its session is not told to carry on."
+                            : "The usage limits allow work again. The task waits on you, so its session is not told to carry on: your answer wakes it.");
+                        tasks.SetStatusLine(task.Id, "")
+                            .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}"));
+                    });
                 break;
             case ReserveStep.ClearLine clear:
                 carriedOn = carriedOn.Remove(clear.SessionId);

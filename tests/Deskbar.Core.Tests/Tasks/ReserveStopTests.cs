@@ -17,8 +17,9 @@ public sealed class ReserveStopTests
     const string Marked = ReserveStop.Line + "Sun 19:10";
 
     static ReserveCandidate Candidate(bool background = true, bool inTurn = true, string line = "working on it",
-        DateTimeOffset? ownWakeAt = null, bool sent = false, bool delivered = false, bool subagents = false) =>
-        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None, sent, delivered, subagents);
+        DateTimeOffset? ownWakeAt = null, bool sent = false, bool delivered = false, bool subagents = false, bool rests = false) =>
+        new(TaskA, "s1", background, inTurn, line, ownWakeAt is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None, sent, delivered, subagents,
+            rests);
 
     static IReadOnlyList<ReserveStep> Plan(ReserveCandidate candidate, bool inReserve = true, bool mayResume = false,
         IReadOnlySet<string>? busy = null) =>
@@ -80,6 +81,57 @@ public sealed class ReserveStopTests
     [Fact]
     public void A_carry_on_waits_while_Deskbars_own_work_is_held() =>
         Assert.Empty(Plan(Candidate(inTurn: false, line: Marked), inReserve: false, mayResume: false));
+
+    // NOTHING TO CARRY ON (task ebe5e4c6): a stopped task that waits on Petre or is done is not told to carry on once the
+    // reserve is over, which would only reload a cold session; its line is taken back instead.
+    [Fact]
+    public void A_stopped_task_that_waits_on_Petre_is_let_rest_after_the_reserve() =>
+        Assert.Equal([new ReserveStep.LetRest(TaskA, "s1")], Plan(Candidate(inTurn: false, line: Marked, rests: true), inReserve: false, mayResume: true));
+
+    [Fact]
+    public void A_hold_until_the_limits_are_back_on_a_waiting_task_is_let_rest_too() =>
+        Assert.Equal([new ReserveStep.LetRest(TaskA, "s1")],
+            Plan(Candidate(inTurn: false, line: ReserveStop.LimitsHeldLine + " (since 19:20)", rests: true), inReserve: false, mayResume: true));
+
+    // A carry-on told before a restart and not yet delivered, whose task has come to wait on Petre since: let rest as well.
+    [Fact]
+    public void A_carry_on_not_yet_sent_this_run_on_a_waiting_task_is_let_rest() =>
+        Assert.Equal([new ReserveStep.LetRest(TaskA, "s1")], Plan(Candidate(inTurn: false, line: ReserveStop.CarryOnLine, rests: true), inReserve: false, mayResume: true));
+
+    // The rest of the rules do not change for such a task: it waits inside the reserve, and a turn of its inside the
+    // reserve is still stopped.
+    [Fact]
+    public void A_waiting_task_is_otherwise_treated_as_before()
+    {
+        Assert.Empty(Plan(Candidate(inTurn: false, line: Marked, rests: true)));
+        Assert.Empty(Plan(Candidate(inTurn: false, line: Marked, rests: true), inReserve: false, mayResume: false));
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], Plan(Candidate(rests: true)));
+        Assert.Equal([new ReserveStep.ClearLine(TaskA, "s1")], Plan(Candidate(line: Marked, rests: true), inReserve: false, mayResume: true));
+    }
+
+    // Which tasks rest: waiting on Petre with the last word not his, or done. His reply after the question makes the task
+    // carry on as before (NOT ONCE HE HAS REPLIED); a session's comment after his reply makes the last word its own again.
+    static TaskItem Board(Deskbar.Core.Tasks.TaskStatus status, params TaskComment[] comments) =>
+        new(TaskA, "t", Maybe<Guid>.None, status, Marked, Maybe.From("Merge PR 1?"), Now.AddDays(-1), Now.AddHours(-1),
+            Now.AddDays(-1), [new TaskSession("s1", @"E:\repos\X", Now.AddDays(-1), Maybe<DateTimeOffset>.None)], comments);
+
+    [Theory]
+    [InlineData(Deskbar.Core.Tasks.TaskStatus.WaitingOnYou, true)]
+    [InlineData(Deskbar.Core.Tasks.TaskStatus.Done, true)]
+    [InlineData(Deskbar.Core.Tasks.TaskStatus.InProgress, false)]
+    [InlineData(Deskbar.Core.Tasks.TaskStatus.Backlog, false)]
+    public void Waiting_and_done_tasks_rest(Deskbar.Core.Tasks.TaskStatus status, bool rests) =>
+        Assert.Equal(rests, ReserveStop.Rests(Board(status)));
+
+    [Fact]
+    public void A_waiting_task_Petre_replied_on_does_not_rest()
+    {
+        var reply = new TaskComment(Guid.NewGuid(), Maybe<string>.None, Now.AddHours(-3), "yes");
+        var answer = new TaskComment(Guid.NewGuid(), Maybe.From("s1"), Now.AddHours(-2), "on it");
+
+        Assert.False(ReserveStop.Rests(Board(Deskbar.Core.Tasks.TaskStatus.WaitingOnYou, reply)));
+        Assert.True(ReserveStop.Rests(Board(Deskbar.Core.Tasks.TaskStatus.WaitingOnYou, reply, answer)));
+    }
 
     // A stop or a carry-on already in flight for the session: nothing more this poll.
     [Fact]
