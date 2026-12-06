@@ -31,6 +31,12 @@ public sealed record ManagerCompactionStep(string SessionId, UsageCall LastCall,
 //   * no resume of it by Deskbar within Grace (the poll may not show the turn that resume started yet);
 //   * not tried already for this same last call, so a compaction that failed is not retried on every 15-second tick.
 // A compaction leaves a compact_boundary after the last call, so LastCall reads none and the rule never repeats itself.
+//
+// TWO CALLERS (task dc345fc4). The quiet tick, which compacts and resumes the manager bare; and every wake (an event wake,
+// a usage alert, a relay), which asks the same rule just before it delivers and, when it says compact, compacts first and
+// resumes the manager WITH the wake instead of handing it to the waiter. The wake needs its own ask: a wake that waits on
+// the usage pace keeps the tick from its quiet branch, so the cold moment passes with no compaction (measured 2026-11-29,
+// see ManagerActions.ColdStep).
 public static class ManagerCompaction
 {
     /// <summary>The smallest last prompt, in tokens, worth compacting the manager for (see the arithmetic).</summary>
