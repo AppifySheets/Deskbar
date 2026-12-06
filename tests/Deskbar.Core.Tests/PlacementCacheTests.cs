@@ -321,6 +321,61 @@ public class PlacementCacheTests
         Assert.Equal([one, outside], cache.GetDesktops().Value);
     }
 
+    // Code review, round 1: a refresh landing while Create is half done already has the new desktop, and the
+    // rewrite after it added it a second time, so OverviewBuilder's dictionary threw on every rebuild.
+    [Fact]
+    public void A_refresh_landing_in_the_middle_of_a_create_does_not_put_the_desktop_on_the_list_twice()
+    {
+        Desk("one");
+        var cache = Cache();
+        cache.GetDesktops();
+        os.DuringCreate = () => cache.GetDesktopsNow();
+
+        var made = cache.Create("made").Value;
+
+        Assert.Single(cache.GetDesktops().Value, d => d.Id == made.Id);
+    }
+
+    [Fact]
+    public void A_slow_refresh_cannot_put_back_a_list_older_than_one_kept_after_it_was_asked()
+    {
+        var one = Desk("one");
+        var cache = Cache();
+        cache.GetDesktops();
+        now += Ttl;
+        cache.GetDesktops(); // a refresh is asked for, and is slow to land
+
+        var two = Desk("two");
+        Assert.Equal([one, two], cache.GetDesktopsNow().Value);
+
+        // It lands with what Windows said when it was asked: no "two" yet.
+        os.Inner.Desktops.RemoveAll(d => d.Id == two.Id);
+        RunBackground();
+
+        Assert.Equal([one, two], cache.GetDesktops().Value);
+    }
+
+    [Fact]
+    public void A_switch_to_an_unknown_desktop_drops_a_refresh_already_under_way()
+    {
+        var one = Desk("one");
+        var cache = Cache();
+        using var heard = cache.CurrentChanged.Subscribe(_ => { });
+        cache.GetDesktops();
+        now += Ttl;
+        cache.GetDesktops(); // under way, asked before the new desktop existed
+
+        var outside = new DesktopInfo(Guid.NewGuid(), "made in Task View");
+        os.Inner.CurrentChangedSubject.OnNext(outside.Id);
+        RunBackground(); // lands with the old list (the fake does not have the desktop yet): dropped
+
+        os.Inner.Desktops.Add(outside);
+        cache.GetDesktops(); // so the next call asks again
+        RunBackground();
+
+        Assert.Equal([one, outside], cache.GetDesktops().Value);
+    }
+
     // FakeDesktops with a call count per lookup, so a test can say "the OS was not asked".
     sealed class CountingDesktops : IVirtualDesktopService
     {
@@ -332,7 +387,14 @@ public class PlacementCacheTests
 
         public Result Initialize() => Inner.Initialize();
         public Result<IReadOnlyList<DesktopInfo>> GetDesktops() { GetDesktopsCalls++; return Inner.GetDesktops(); }
-        public Result<DesktopInfo> Create(string name) => Inner.Create(name);
+        // Runs after Windows has made the desktop and before Create returns, as a pool refresh could.
+        public Action? DuringCreate { get; set; }
+        public Result<DesktopInfo> Create(string name)
+        {
+            var made = Inner.Create(name);
+            DuringCreate?.Invoke();
+            return made;
+        }
         public Result Rename(Guid desktopId, string name) => Inner.Rename(desktopId, name);
         public Result Switch(Guid desktopId) => Inner.Switch(desktopId);
         public Result Remove(Guid desktopId) => Inner.Remove(desktopId);
