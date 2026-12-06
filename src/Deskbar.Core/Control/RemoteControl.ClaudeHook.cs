@@ -1399,6 +1399,24 @@ public sealed partial class RemoteControl
 
     object DescribeQuestionSound() => new { questionSound = manager.State.QuestionSound ? "on" : "off" };
 
+    // `manager-keep on|off|status` (task 21fa2d8a): Manage's "Keep the manager running for the phone app" box
+    // (AppState.KeepManagerRunning). status, or no word, says what is set and whether it is in effect (it follows
+    // claude-tasks, as keep-warm follows claude-resume).
+    ControlReply ManagerKeepCommand(string word) =>
+        word.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetKeepManagerRunning(true), DescribeManagerKeep),
+            "off" or "false" or "no" => Reply(manager.SetKeepManagerRunning(false), DescribeManagerKeep),
+            "status" => Success(DescribeManagerKeep()),
+            _ => ControlReply.Fail(ControlUsage.LineFor("manager-keep")),
+        };
+
+    object DescribeManagerKeep() => new
+    {
+        managerKeep = manager.State.KeepManagerRunning ? "on" : "off",
+        inEffect = manager.State.KeepManagerRunningInEffect,
+    };
+
     object DescribeKeepWarm()
     {
         var status = taskSessions?.KeepWarm?.Status ?? KeepWarmStatus.Empty;

@@ -490,6 +490,11 @@ public static class ControlUsage
                 "Manage's \"Play a sound when a task asks you something\": Windows' notification sound, once, when a task\n"
                 + "      starts waiting on you or a permission question comes up (off by default). A burst rings once.\n"
                 + "      status, or no word, says what is set"),
+            new("manager-keep", "[on|off|status]",
+                "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
+                + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"
+                + "      resume takes no turn and spends no usage, and the next day's manager still starts only with your\n"
+                + "      click or message (on by default; off while claude-tasks is off). status, or no word, says what is set"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"

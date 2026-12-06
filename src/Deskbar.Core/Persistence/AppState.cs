@@ -363,6 +363,19 @@ public sealed record AppState(
     // reads: every existing state.json lacks the key, which is off.
     public bool QuestionSound { get; init; }
 
+    // Whether Deskbar keeps the manager session running (task 21fa2d8a, ManagerKeeper in Core, ManagerActions.Tick in the
+    // App), so it stays in the Claude phone app over remote control: the stored manager resumed, with no turn, when Claude
+    // Code's daemon retires it. Manage's "Keep the manager running for the phone app" and `manager-keep on|off`.
+    // On by default, as the user asked for it always, and stored as its NEGATION for the reason NoClaudeResume is: every
+    // existing state.json lacks the key and reads false.
+    public bool NoKeepManagerRunning { get; init; }
+
+    // The stored choice. Not stored.
+    [JsonIgnore] public bool KeepManagerRunning => !NoKeepManagerRunning;
+
+    // What actually happens: the manager is part of the task feature, so it is kept only while that is in effect.
+    [JsonIgnore] public bool KeepManagerRunningInEffect => ClaudeTasksInEffect && KeepManagerRunning;
+
     // The model Deskbar names when it starts a Claude Code session on a task (ClaudeStart.Arguments; design
     // docs/superpowers/specs/2026-11-25-session-model-pick-design.md), what `claude-model <name>` sets. Null in every
     // state.json that predates it, and null or blank means ClaudeStart.DefaultModel: a start always names a model, so
