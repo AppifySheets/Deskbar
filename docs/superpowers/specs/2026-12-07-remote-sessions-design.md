@@ -26,6 +26,9 @@ The user's words, 2026-12-07: "i will authenticate sessions on another server an
   running as an ordinary Deskbar, with its own bar, workspaces and tray. One setting turns on its
   second job: running sessions for this PC.
 - Claude Code is signed in on the server by the user. This PC never sends a Claude credential.
+  The server's login may be the same subscription as this PC's or another one, and there may be
+  several (see Usage).
+- The design was approved on 2026-12-07.
 - The two machines have different workspaces on purpose. Nothing syncs workspaces.
 - Separate task lists. A task created on this PC stays on this PC's list, with this PC's
   workspace, even while its session runs on the server. The server's list holds only what the user
@@ -240,14 +243,23 @@ The user's words, 2026-12-07: "i will authenticate sessions on another server an
   server's meter beside its own.
 - Keep-warm on the server needs to know which hosted sessions are worth keeping warm (a task asking
   the user, or work the cap holds); it reads that from the task mirror.
-- **Open, for the user:** is the server signed in to the same Claude subscription as this PC, or a
-  separate one?
-  - Same subscription: one meter, two spenders. The client stays the only one that paces: a hosted
-    session takes one of the client's cap slots, the client decides starts and the reserve stop for
-    both machines, and the server only carries them out. While the PC sleeps the server keeps
-    keep-warm only, and stops a hosted turn at the reserve on its own meter reading.
-  - Separate subscription: each machine paces its own login. Hosted sessions count against the
-    server's cap and reserve, not the client's, and the client's gate only checks the link.
+- The user's answer, 2026-12-07: the server "could be one or several subscriptions". So pacing is
+  per Claude account, not per machine, and both cases below run in the same build.
+- Each Deskbar reads which account its Claude Code is signed in to from `oauthAccount.accountUuid`
+  in `~/.claude.json` (never the token), on every usage probe, and sends it with its meter over the
+  link. A sign-in to another account shows up at the next probe.
+  - Same account as this PC: one meter, two spenders. The client is the only one that paces it: a
+    hosted session takes one of the client's cap slots, the client decides starts and the reserve
+    stop on both machines, and the server only carries them out. While the PC sleeps the server
+    keeps keep-warm only, and stops a hosted turn at the reserve on its own reading of the meter.
+  - An account this PC is not signed in to: the server paces it on its own cap and reserve, as a
+    local Deskbar does today, and the client's gate only checks the link and that the server has
+    room.
+  - The client shows one meter per account, labelled with the account's email, with the machines
+    that spend from it.
+- My call: "several subscriptions" is read as several servers, or a server whose login the user
+  changes. One server running two logins at once (two Windows users, or a second Claude config
+  folder) is out of scope until asked for; the per-account meter keeps it possible.
 
 ### Linux later
 
