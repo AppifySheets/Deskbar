@@ -29,7 +29,7 @@ Rest the pointer on an icon and a card appears with the window's title, its app 
 
 Within a row, icons keep the order their windows were first seen, so nothing jumps out from under the pointer. Drag an icon along its row to put it where you want. A thin marker shows where it will land, and the order is saved by app, so it comes back after a restart.
 
-Click an icon to jump to that window wherever it lives, and click it again once you are in it to minimise it. Click anywhere else on a row to switch to that workspace. Drag an icon to another row to move the window there. Right-click an icon, a row or the empty bar for the menus.
+Click an icon to jump to that window wherever it lives, and click it again once you are in it to minimise it. Click anywhere else on a row to switch to that workspace. Drag an icon to another row to move the window there. Right-click an icon, a row or the empty bar for the menus. An icon's menu has **Break out to a new workspace**, which moves that window to a workspace of its own, right below the one you are in, and takes you with it.
 
 The bar does not appear in `Alt+Tab` or on the taskbar. It stays bright while you hold the chord, drag an icon or have one of its menus open. Otherwise it holds full strength for ten seconds after the pointer leaves, then dims over four seconds to 35%.
 

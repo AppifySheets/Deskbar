@@ -23,6 +23,8 @@ The strip is one of three places the window list can go. The **Window list** sub
 
 In the bar, titles are cut to fit. Widen the bar to see more of them.
 
+The small arrow right after a strip's workspace name gives that screen a workspace of its own. Every window of the current workspace on that screen moves to a new workspace, right below the one you were in, and you go with them. The other screens are empty in the new workspace, each window keeps its place and size, and windows pinned to every workspace stay where they are. The workspace is named after the window in front on that screen; rename it from its row as usual. Hover a window's tab for the same arrow at the tab's right edge, which does it for that one window.
+
 Pin a workspace you keep jumping into, a Messengers workspace say, with **Pin to strip** on its row menu. It gets a small item at the end of every screen's strip and a button on the Windows taskbar, marked with a dot in its colour. Click it to go there. Once you are in it, the same item reads **↩** and the name of the workspace you came from, and clicking it takes you back. Pinned workspaces are drawn at the top of the bar with a pin beside their name, and unpinning puts the row back where it was. A workspace inside a group cannot be pinned, and moving a pinned one into a group unpins it.
 
 Every screen's strip, the current workspace's titled list and the Windows taskbar can also carry an item reading **↩** and the name of the workspace you were on before. Clicking it takes you back. This item does not change pinned workspaces' own items, which flip to **↩** inside their workspace as described above.
@@ -39,6 +41,8 @@ The previous workspace's item follows **Show the previous workspace on the strip
 $ts = "$env:APPDATA\Deskbar\deskbar.cmd"
 & $ts jump Messengers               # into Messengers, or back out if you are already there
 & $ts previous-workspace on         # or off
+& $ts break-out-screen 2            # screen 2's windows to a workspace of their own (numbers as keep-clear lists them)
+& $ts break-out 0x1A2B3C            # one window to a workspace of its own
 ```
 
 `jump` works from a shortcut as well as a script.

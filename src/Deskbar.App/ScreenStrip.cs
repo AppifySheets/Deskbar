@@ -67,6 +67,15 @@ public sealed class ScreenStrip : Window
     // The workspace's name on its colour, at the left end of the strip.
     internal Border NameTag { get; }
 
+    // The break-out button right after the name tag (Deskbar task 5cdf68d4, the mockup's "A: after the name"): every
+    // window of the workspace in front on this screen goes to a new workspace, and Petre with them. In the line only
+    // while SetTabs was given something to break out (not with no tabs here, only pinned windows, or a screen without a
+    // number), so the line is the tag and the tabs exactly as before otherwise. The click runs whatever SetTabs handed
+    // over last, so a rebuild never leaves a stale screen's windows behind it.
+    internal Border BreakOutButton { get; }
+
+    Action? breakOut;
+
     readonly TextBlock nameText;
 
     // The window's content, which carries the strip's top layer: the flat base without frost, the band's veil over one.
@@ -225,6 +234,8 @@ public sealed class ScreenStrip : Window
         // One line, always: past the icon-only width the last tabs are clipped rather than wrapped (spec "The look").
         Row = new StackPanel { Orientation = Orientation.Horizontal, Height = HeightDip, ClipToBounds = true };
         Row.Children.Add(NameTag);
+        // Built once, put in the line by SetTabs only while there is something to break out.
+        BreakOutButton = BreakOutGlyph.Button(HeightDip, BreakOutGlyph.Tooltip, () => breakOut?.Invoke());
 
         // The root carries the background, so the free space to the right of the last tab is hit-testable and a
         // right-click there reaches OnRightButtonUp.
@@ -269,17 +280,24 @@ public sealed class ScreenStrip : Window
     // `chips` are the current workspace's bookmark chips (FloatingBar.FillStrips), placed after the tabs and just before
     // the jump items, so they sit at the strip's right end ahead of the items (Petre: "maybe on the right somewhere").
     // Like the items they keep their own width and the tabs share what is left.
+    //
+    // `breakOut` is what the break-out button after the tag does (BreakOutButton), null to hide it. Its width comes off
+    // the tabs' room like the tag's.
     public void SetTabs(string name, Brush? colour, IReadOnlyList<FrameworkElement> tabs, IReadOnlyList<FrameworkElement>? jumps = null,
-        IReadOnlyList<FrameworkElement>? chips = null)
+        IReadOnlyList<FrameworkElement>? chips = null, Action? breakOut = null)
     {
         nameText.Text = name;
         NameTag.Background = colour ?? NeutralTag;
+        this.breakOut = breakOut;
+        // The tag stays; everything after it is replaced, the break-out button first when there is one.
         Row.Children.RemoveRange(1, Row.Children.Count - 1);
+        if (breakOut is not null) Row.Children.Add(BreakOutButton);
 
         var items = (chips ?? []).Concat(jumps ?? []).ToList();
         NameTag.Measure(new Size(double.PositiveInfinity, HeightDip));
+        var button = breakOut is null ? 0 : BreakOutButton.Width;
         items.ToList().ForEach(item => item.Measure(new Size(double.PositiveInfinity, HeightDip)));
-        var width = StripPlan.TabWidth(WidthDip() - NameTag.DesiredSize.Width - items.Sum(item => item.DesiredSize.Width), tabs.Count);
+        var width = StripPlan.TabWidth(WidthDip() - NameTag.DesiredSize.Width - button - items.Sum(item => item.DesiredSize.Width), tabs.Count);
         tabs.ToList().ForEach(tab =>
         {
             tab.Width = width;

@@ -76,6 +76,19 @@ public class FloatingBarStripsTests
         Assert.Equal(Hex(WorkspacePalette.For((string?)null, 0)), ((SolidColorBrush)h.StripC.NameTag.Background).Color);
     });
 
+    // THE BREAK-OUT BUTTON (Deskbar task 5cdf68d4) is on the strips of the screens with windows of the workspace to move,
+    // right after the name tag, and not on a screen with none.
+    [Fact]
+    public void Only_a_screen_with_windows_gets_the_break_out_button() => StaThread.Run(() =>
+    {
+        using var h = StripHarness.Build();
+        h.Fill();
+
+        Assert.Same(h.StripA.BreakOutButton, h.StripA.Row.Children[1]);
+        Assert.Same(h.StripB.BreakOutButton, h.StripB.Row.Children[1]);
+        Assert.DoesNotContain(h.StripC.BreakOutButton, h.StripC.Row.Children.Cast<UIElement>());
+    });
+
     // The window you are in: the lighter fill, the white title and the underline in the workspace's colour. Every
     // other tab: the grey underline and no fill.
     [Fact]
@@ -153,9 +166,10 @@ public class FloatingBarStripsTests
         h.Tiled.Add(h.Rdm.Handle);
         h.Fill();
 
+        // Read inside the badge only: the tab also holds the break-out button's stroked glyph (Deskbar task 5cdf68d4).
         FloatingBar.WindowFit? Badge(ScreenStrip strip, string title) =>
-            Descendants(TabFor(strip, title)).OfType<FrameworkElement>().Any(d => d.Tag is FloatingBar.WindowFitBadgeTag)
-                ? Descendants(TabFor(strip, title)).OfType<System.Windows.Shapes.Path>().Any(p => p.Stroke is not null && p.Fill is null)
+            Descendants(TabFor(strip, title)).OfType<FrameworkElement>().FirstOrDefault(d => d.Tag is FloatingBar.WindowFitBadgeTag) is { } badge
+                ? Descendants(badge).OfType<System.Windows.Shapes.Path>().Any(p => p.Stroke is not null && p.Fill is null)
                     ? FloatingBar.WindowFit.Maximized
                     : FloatingBar.WindowFit.Tiled
                 : null;
@@ -491,9 +505,10 @@ public class FloatingBarStripsTests
         return bookmark;
     }
 
-    // What a strip's row holds after its name tag, as kinds: "tab", "chip" or "jump", in order.
+    // What a strip's row holds after its name tag (and the break-out button, when it is there), as kinds: "tab",
+    // "chip" or "jump", in order.
     static IReadOnlyList<string> KindsOf(ScreenStrip strip) =>
-        strip.Row.Children.Cast<UIElement>().Skip(1).Cast<Button>()
+        AfterTag(strip).Cast<Button>()
             .Select(b => b.Tag switch { "bookmark" => "chip", FloatingBar.WorkspaceJumpTag => "jump", _ => "tab" })
             .ToList();
 
@@ -930,7 +945,11 @@ public class FloatingBarStripsTests
     // The tabs on a strip, in order: every child of its row after the name tag that is not an item (the pinned
     // workspaces' and the previous workspace's, FloatingBar.WorkspaceJumps.cs) or a bookmark chip.
     static IReadOnlyList<Button> TabsOf(ScreenStrip strip) =>
-        strip.Row.Children.Cast<UIElement>().Skip(1).Cast<Button>().Where(b => b.Tag is not (FloatingBar.WorkspaceJumpTag or "bookmark")).ToList();
+        AfterTag(strip).Cast<Button>().Where(b => b.Tag is not (FloatingBar.WorkspaceJumpTag or "bookmark")).ToList();
+
+    // Every child of a strip's row after the name tag, without the break-out button (Deskbar task 5cdf68d4).
+    static IEnumerable<UIElement> AfterTag(ScreenStrip strip) =>
+        strip.Row.Children.Cast<UIElement>().Skip(1).Where(c => c != strip.BreakOutButton);
 
     static IReadOnlyList<string> NamesOf(ScreenStrip strip) =>
         TabsOf(strip).Select(System.Windows.Automation.AutomationProperties.GetName).ToList();
