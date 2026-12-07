@@ -110,8 +110,10 @@ public sealed partial class TasksBoard
     // `ownKinds` each task's group before the nesting, for the tab a line under a pinned parent counts in (task c3cceeb0).
     // `unfiltered` is the same listing with every hiding filter cleared (TasksBoard.View's Unfiltered), for the cards'
     // "of N" (task e11a8854); made only while a hiding filter is on.
+    // `unfolded` is the same listing before any subtask was folded or moved into an open thread (TasksBoard.View's
+    // underParents), for the held subtasks the Claude card counts with no line of their own (task 75f36dbb).
     TasksView WithInbox(TasksView view, IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, bool foundById,
-        IReadOnlyDictionary<Guid, TaskGroupKind> ownKinds,
+        IReadOnlyDictionary<Guid, TaskGroupKind> ownKinds, IReadOnlyList<TaskGroup> unfolded,
         Func<(IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds)> unfiltered)
     {
         if (!InboxShown) return view;
@@ -147,6 +149,26 @@ public sealed partial class TasksBoard
         var totals = hiding.Count > 0 && tabbed
             ? unfiltered() switch { var all => TotalsOf(SplitOf(all.Listed, all.Nested, all.OwnKinds)) }
             : null;
+        // HELD SUBTASKS COUNT ON THE CLAUDE CARD, FOLDED OR NOT (task 75f36dbb). On 2026-12-07 the busy machine held 32
+        // tasks, and the Claude card showed no chip: Petre: "machine is busy and i don't get a
+        // chip for it". Most of them were subtasks of one "/iam-check-data" run (26 filed report tasks queued to start,
+        // each "Waits to start: machine busy"), and the "Subtasks" box was unticked, so every one of them was folded into
+        // its parent and had no line. The card counted lines (InboxView.Marked), so it counted none of them. Folding
+        // arranges lines and hides no task (InboxTabs.Hiding says so), so a hold must not vanish with it. The held
+        // subtasks the list does not draw, folded into their parent or listed inside its open thread, are counted here
+        // and added to the card; the Machine busy and Usage limit sections still show only the lines on show, and the
+        // card's tooltip says how many of its count are folded. A subtask folded because its parent is snoozed is not
+        // nested (its parent has no line) and stays uncounted, as snoozed work is.
+        var listedIds = listed.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
+        var unlined = nested.Where(id => !listedIds.Contains(id)).ToHashSet();
+        var foldedHeld = unlined.Count == 0 ? TasksWindow.HeldCounts.None
+            // Every tab, not only Claude's: a nested subtask's line goes to its parent's tab, so one held under a parent in
+            // Notes or Needs you would be missed (TasksWindow.ClaudeHeld counts the lines on show the same way).
+            : SplitOf(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList() switch
+            {
+                var held => new TasksWindow.HeldCounts(held.Count(l => l.Mark == InboxMark.UsageLimit), held.Count(l => l.Mark == InboxMark.MachineBusy),
+                    held.Count(l => l.Mark == InboxMark.WaitsForSlot)),
+            };
         // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
         // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them. And only
         // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
@@ -180,6 +202,7 @@ public sealed partial class TasksBoard
                 PanelState.UngroupWorkspaces && severalWorkspaces),
             HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
             InboxTotals = totals,
+            FoldedHeld = foldedHeld,
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
             // The "Open in windows" checkbox beside it (task 2d8215a1), and what a line's click does (OpenInboxPage). Not
@@ -267,6 +290,13 @@ internal sealed partial record TasksView
     /// hides a task, and while the tabs do not apply (a search, Closed or Snoozed).
     /// </summary>
     public IReadOnlyDictionary<InboxTab, int>? InboxTotals { get; init; }
+
+    /// <summary>
+    /// The held tasks with no line of their own (task 75f36dbb): subtasks the unticked "Subtasks" box folds into their
+    /// parent, or that an open parent thread lists, which wait for the usage limit or for the busy machine. The Claude
+    /// card adds them to its held counts. None outside the Inbox and while nothing held is folded.
+    /// </summary>
+    public TasksWindow.HeldCounts FoldedHeld { get; init; } = TasksWindow.HeldCounts.None;
 }
 
 /// <summary>A hiding filter's chip under the Inbox's header (task e11a8854): which filter, and the words it shows.</summary>

@@ -219,6 +219,8 @@ public partial class TasksWindow
           + $"{view.HereName}|{view.HereGroup}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
+          // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
+          + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}{r.Cost?.Dollars}"))
           + InboxPageSignature(view) + ManagerPageSignature();
@@ -318,11 +320,9 @@ public partial class TasksWindow
         order.Select((tab, i) => (tab, i)).ToList().ForEach(x =>
         {
             // The Claude card's held counts (task 635f96d2, see TabButton): its lines waiting for the usage limit and those
-            // the busy machine holds, then those queued for a free slot (task 0a64f87a), none on the other cards.
-            var held = x.tab == InboxTab.Claude
-                ? new HeldCounts(inbox.Marked(x.tab, InboxMark.UsageLimit), inbox.Marked(x.tab, InboxMark.MachineBusy),
-                    inbox.Marked(x.tab, InboxMark.WaitsForSlot))
-                : HeldCounts.None;
+            // the busy machine holds, then those queued for a free slot (task 0a64f87a), folded subtasks included (task
+            // 75f36dbb, ClaudeHeld), none on the other cards.
+            var held = x.tab == InboxTab.Claude ? ClaudeHeld(view, inbox) : HeldCounts.None;
             // A card showing held counts is half as wide again as the others, as in the picked mockup, so "0 ⌃6 ▢2" keeps its
             // full size at the usual widths; with nothing held all four share the row equally, as before.
             tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(held.Any ? 1.5 : 1, GridUnitType.Star) });
@@ -415,7 +415,9 @@ public partial class TasksWindow
     //      hold - ai limit vs computer resources"; he picked A of https://claude.ai/artifact/SWinDJCFWKNyuA1dSb7Zd8). The
     //      big number stays what step 3 made it. After it, small, come the lines held back: the usage limit's ceiling in
     //      its red with how many wait for the usage, then the machine's chip in teal with how many the busy machine holds
-    //      (InboxView.Marked over the same lines, so each count is what that section of the list holds). A count of 0 is not
+    //      (InboxView.Marked over the same lines, so each count is what that section of the list holds, plus the held
+    //      subtasks folded under their parents with no line of their own, task 75f36dbb, which the tooltip names; without
+    //      them a busy machine that held only folded subtasks showed no chip at all). A count of 0 is not
     //      drawn, so an ordinary card looks as it did. The cap on running sessions is not a hold here: "Waiting for a slot"
     //      runs as soon as a slot frees and keeps its own section, uncounted on the card.
     //
@@ -486,6 +488,8 @@ public partial class TasksWindow
                     holds.Limit > 0 ? $"{holds.Limit} {Wait(holds.Limit)} for the usage limit" : "",
                     holds.Machine > 0 ? $"{holds.Machine} {Wait(holds.Machine)} for the machine" : "",
                     holds.Queued > 0 ? $"{holds.Queued} {Wait(holds.Queued)} for a free slot" : "",
+                    // Task 75f36dbb: so a count larger than the lines in the held sections says why.
+                    holds.Folded > 0 ? $"{holds.Folded} of the waiting {(holds.Folded == 1 ? "is a subtask" : "are subtasks")} folded under {(holds.Folded == 1 ? "its parent" : "their parents")}" : "",
                 }.Where(part => part.Length > 0))
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
@@ -511,8 +515,30 @@ public partial class TasksWindow
     {
         internal static readonly HeldCounts None = new(0, 0);
         internal bool Any => Limit > 0 || Machine > 0 || Queued > 0;
+
+        /// <summary>How many of the three counts are subtasks with no line of their own (task 75f36dbb, TasksView.FoldedHeld).</summary>
+        internal int Folded { get; private init; }
+
+        /// <summary>These counts with the held subtasks that have no line added, and remembered as folded.</summary>
+        internal HeldCounts WithFolded(HeldCounts folded) =>
+            new(Limit + folded.Limit, Machine + folded.Machine, Queued + folded.Queued)
+            {
+                Folded = Folded + folded.Limit + folded.Machine + folded.Queued,
+            };
     }
 
+    // The Claude card's held counts (step 4 of TabButton's comment): the lines wearing the usage limit's or the machine's
+    // mark, plus the held subtasks folded away with no line (task 75f36dbb, TasksBoard.WithInbox has the why). Without
+    // those a busy machine holding only folded subtasks showed no chip at all. Counted over every tab (InboxTab.All), not
+    // only Claude's (task 75f36dbb too): a held subtask drawn under its parent's line sits in the parent's tab, Notes or
+    // Needs you, and is held all the same. The queue (task 0a64f87a) is counted the same way.
+    static HeldCounts ClaudeHeld(TasksView view, InboxView inbox) =>
+        new HeldCounts(inbox.Marked(InboxTab.All, InboxMark.UsageLimit), inbox.Marked(InboxTab.All, InboxMark.MachineBusy),
+                inbox.Marked(InboxTab.All, InboxMark.WaitsForSlot))
+            .WithFolded(view.FoldedHeld);
+
+    /// <summary>For the tests: the Claude card's held counts as last drawn, null while the Inbox is not on show.</summary>
+    internal HeldCounts? ClaudeHeldShown => latest is { Inbox: { } inbox } shown ? ClaudeHeld(shown, inbox) : null;
     // A tab card's name, its mark (an InboxMarks icon) and the mark's colour. Each of the first three wears the mark of what
     // it mostly holds, in that state's colour. All holds every state, so it wears none of theirs: a plain stack of cards
     // (InboxMarks' "all") in the quiet ink Notes uses, so it reads as the total and does not compete with Needs you's amber.
