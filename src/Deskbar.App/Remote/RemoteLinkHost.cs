@@ -21,22 +21,29 @@ namespace Deskbar.App.Remote;
 //     cannot leave two servers on one port.
 //   * The client end is one LinkClient for the life of the app. It dials the stored pairing by itself when it is
 //     built, so this class never dials; it only forwards Pair and Unpair.
-//   * When the chosen address is not on this machine (Tailscale is not running, a cable is out), the server cannot
-//     start: the status says so and the start is tried again every 30 s until it works, the setting changes, or the
-//     host is disposed. A start that fails for another reason (the port is taken) is retried the same way.
+//   * Every 30 s (RetryEvery) a check runs while something is wanted of it: when the server could not start (the
+//     chosen address is not on this machine, Tailscale is not up, the port is taken, a secret file was locked); when no
+//     address is chosen and the server sits on a LAN address because Tailscale was not up yet (it moves to Tailscale's
+//     address as soon as one appears, so a pairing made afterwards stores an endpoint that survives a restart); and when
+//     the client could not be built because the stored pairing could not be read. An address the person CHOSE is never
+//     moved. Each check stops when the settings change or the host is disposed.
 //
-// Threads: the settings stream is read where StateChanged fires, the work runs on the pool, and the two statuses are
-// published from pool threads; Manage observes `Changed` on its dispatcher.
+// Reading a secret can throw (DpapiSecretStore lets a sharing violation propagate instead of reading it as "nothing
+// there"): every such throw lands in a catch here, shows as a Problem and is tried again at the next check.
+//
+// Threads: the settings stream is read where StateChanged fires, the work runs on the pool, and the statuses are
+// published from pool threads, one notification at a time (Changed is a synchronized subject); Manage observes
+// `Changed` and hops to its dispatcher.
 public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
 {
-    // How long to wait before trying to start the server again after it could not start.
+    // How long to wait before looking again: after a start that failed, and between checks that Tailscale has come up.
     public static readonly TimeSpan RetryEvery = TimeSpan.FromSeconds(30);
 
     // The three settings that decide the server. A record, so DistinctUntilChanged compares by value.
     sealed record Settings(bool Server, string? Address, int? Port);
 
-    // One thing to apply: the settings, and whether it is a retry of a start that failed. A retry does nothing when the
-    // settings have moved on since (the change has its own entry) or a server is already running.
+    // One thing to apply: the settings, and whether it is the timed check (see the class comment). A check does nothing
+    // when the settings have moved on since (the change has its own entry).
     sealed record Change(Settings Settings, bool IsRetry);
 
     // A server that is up, the address it is bound to (for the endpoint the other PC dials), and the subscription that
@@ -46,43 +53,57 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     readonly WorkspaceManager manager;
     readonly ISecretStore secrets;
     readonly LinkIdentity identity;
-    readonly LinkClient client;
     readonly IScheduler scheduler;
     readonly Func<IReadOnlyList<IPAddress>> addressesOnThisMachine;
+    readonly Func<IPAddress, IPAddress> bindAs;
+    readonly Action<string> trace;
 
     // Serialises applying a change against another and against disposal.
     readonly SemaphoreSlim applying = new(1, 1);
     readonly SerialDisposable retryTimer = new();
+    readonly SerialDisposable clientRetryTimer = new();
     readonly Subject<Change> retries = new();
-    readonly Subject<Unit> changed = new();
+    // Synchronized: the Apply thread and both status threads publish, and Rx allows one OnNext at a time.
+    readonly ISubject<Unit> changed = Subject.Synchronize(new Subject<Unit>());
     readonly IDisposable pipeline;
-    readonly IDisposable clientWatch;
+
+    // The client, built by StartClient (guarded by clientGate); null while its stored pairing cannot be read.
+    readonly object clientGate = new();
+    LinkClient? client;
+    IDisposable clientWatch = Disposable.Empty;
 
     // Written only while holding `applying` (running, applied) or from a status event; read from anywhere.
     volatile Running? running;
     volatile Settings? applied;
     volatile LinkStatus serverState = new(LinkState.Off);
     volatile LinkStatus clientState = new(LinkState.NotPaired);
+
+    // The last pairing attempt's outcome, separate from the client's own status. Guarded by pairGate.
+    readonly object pairGate = new();
+    Maybe<PairAttempt> lastPair = Maybe<PairAttempt>.None;
     int disposed;
 
-    // `scheduler` and `addressesOnThisMachine` are there for tests (a virtual-time retry, a fixed set of addresses);
-    // the app leaves both out.
+    // The optional parameters are for tests (a virtual-time clock, a fixed set of addresses, a translation to an address
+    // that can really be bound, a trace sink); the app leaves them all out and traces through ClickTrace.
     public RemoteLinkHost(WorkspaceManager manager, ISecretStore secrets, string appVersion,
-        IScheduler? scheduler = null, Func<IReadOnlyList<IPAddress>>? addressesOnThisMachine = null)
+        IScheduler? scheduler = null, Func<IReadOnlyList<IPAddress>>? addressesOnThisMachine = null,
+        Func<IPAddress, IPAddress>? bindAs = null, Action<string>? trace = null)
     {
         this.manager = manager;
         this.secrets = secrets;
         this.scheduler = scheduler ?? TaskPoolScheduler.Default;
         this.addressesOnThisMachine = addressesOnThisMachine ?? (() => ListenAddresses.OnThisMachine().Select(f => f.Item2).ToList());
+        this.bindAs = bindAs ?? (a => a);
+        this.trace = trace ?? ClickTrace.Write;
         // Made before anything subscribes: MachineId() persists the first time, which pulses StateChanged.
         identity = new LinkIdentity(manager.MachineId(), Environment.MachineName, appVersion);
 
-        // The client dials its stored pairing from its constructor, so nothing more is started here for it.
-        client = new LinkClient(identity, secrets, LinkTimings.Default);
-        clientWatch = client.Status.Subscribe(SetClient);
+        StartClient();
 
         // The settings now, and again on every state change, reduced to the three that matter. Each distinct value is
-        // one unit of async work, run one after another (Concat) on the pool, never on the thread that pulsed.
+        // one unit of async work, run one after another (Concat) on the pool, never on the thread that pulsed. Apply
+        // cannot throw, but if the stream ever ended with an error the settings would stop applying silently, so the
+        // error is traced.
         var fromSettings = manager.StateChanged
             .StartWith(Unit.Default)
             .Select(_ => ReadSettings())
@@ -91,17 +112,91 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         pipeline = fromSettings.Merge(retries)
             .Select(change => Observable.FromAsync(() => Task.Run(() => Apply(change))))
             .Concat()
-            .Subscribe(_ => { });
+            .Subscribe(_ => { }, e => this.trace($"remote link: the settings stream ended with an error and no longer applies changes: {e}"));
     }
 
     public LinkStatus Server => serverState;
     public LinkStatus Client => clientState;
 
-    // Either side changed. The statuses are read from the properties, so a subscriber redraws from current values.
+    // Either side, or LastPair, changed. The values are read from the properties, so a subscriber redraws from current ones.
+    // On pool threads, one at a time; see IRemoteLink.Changed.
     public IObservable<Unit> Changed => changed.AsObservable();
+
+    public Maybe<PairAttempt> LastPair
+    {
+        get { lock (pairGate) return lastPair; }
+    }
 
     Settings ReadSettings() =>
         new(manager.State.RemoteServer, manager.State.RemoteListenAddress, manager.State.RemotePort);
+
+    // ---- the client side ----
+
+    // Builds the one LinkClient, which dials its stored pairing from its own constructor. Reading that pairing can throw
+    // (a file another program holds, see DpapiSecretStore.Load): then there is no client yet, the status says why, and
+    // the build is tried again in 30 s, so the app starts all the same and the link heals itself.
+    void StartClient()
+    {
+        lock (clientGate)
+        {
+            if (Volatile.Read(ref disposed) == 1 || client is not null) return;
+            try
+            {
+                var made = new LinkClient(identity, secrets, LinkTimings.Default);
+                client = made;
+                // Replays the current status at once, so clientState is set from here on.
+                clientWatch = made.Status.Subscribe(SetClient);
+            }
+            catch (Exception e)
+            {
+                trace($"remote link: the client could not start: {e.Message}");
+                SetClient(new LinkStatus(LinkState.Problem, Problem: $"Could not read the stored pairing: {e.Message}"));
+                clientRetryTimer.Disposable = Observable.Timer(RetryEvery, scheduler).Subscribe(_ => StartClient());
+            }
+        }
+    }
+
+    // The client when it exists, else the reason there is none.
+    Result<LinkClient> ClientOrReason()
+    {
+        lock (clientGate)
+            return client is { } c ? c : Result.Failure<LinkClient>(
+                $"The link has not started: {clientState.Problem ?? "the stored pairing could not be read"}. It tries again every 30 seconds.");
+    }
+
+    // Starts pairing and returns at once; the outcome shows in LastPair (and Client, once paired). Parsing the address
+    // fails here, in words; everything after is the attempt, so it is recorded however it ends.
+    public Result BeginPair(string endpoint, string code)
+    {
+        var parsed = LinkEndpoint.Parse(endpoint);
+        if (parsed.IsFailure) return Result.Failure(parsed.Error);
+        var linkClient = ClientOrReason();
+        if (linkClient.IsFailure) return Result.Failure(linkClient.Error);
+        // Not awaited on purpose: PairAndRecord catches everything and reports through LastPair.
+        _ = PairAndRecord(linkClient.Value, parsed.Value, code);
+        return Result.Success();
+    }
+
+    async Task PairAndRecord(LinkClient linkClient, LinkEndpoint endpoint, string code)
+    {
+        PairAttempt attempt;
+        try
+        {
+            var paired = await linkClient.Pair(endpoint, code).ConfigureAwait(false);
+            attempt = new PairAttempt(endpoint.ToString(), paired.IsSuccess,
+                paired.IsSuccess ? $"Paired with {paired.Value.ServerMachine}." : paired.Error, DateTimeOffset.UtcNow);
+        }
+        catch (Exception e)
+        {
+            // Pair is meant to return a Result; anything thrown is a bug, shown rather than lost on a pool thread.
+            attempt = new PairAttempt(endpoint.ToString(), false, e.Message, DateTimeOffset.UtcNow);
+        }
+        lock (pairGate) lastPair = attempt;
+        Publish();
+    }
+
+    public Result Unpair() =>
+        ClientOrReason().Bind(c => c.Unpair());
 
     // ---- the server side ----
 
@@ -125,86 +220,89 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
             ? r.Server.Forget()
             : Result.Failure("No server is running on this PC, so there is nobody to forget.");
 
-    // ---- the client side ----
-
-    // Starts pairing and returns at once; the outcome shows in Client. A pairing that fails changes nothing in
-    // LinkClient (an earlier pairing keeps dialing), so the failure is put into the status here, or the person would see
-    // nothing happen.
-    public Result BeginPair(string endpoint, string code)
-    {
-        var parsed = LinkEndpoint.Parse(endpoint);
-        if (parsed.IsFailure) return Result.Failure(parsed.Error);
-        // Not awaited on purpose: PairAndReport catches everything and reports through the status.
-        _ = PairAndReport(parsed.Value, code);
-        return Result.Success();
-    }
-
-    async Task PairAndReport(LinkEndpoint endpoint, string code)
-    {
-        try
-        {
-            var paired = await client.Pair(endpoint, code).ConfigureAwait(false);
-            if (paired.IsFailure) ShowPairFailure(paired.Error);
-        }
-        catch (Exception e)
-        {
-            // Pair is meant to return a Result; anything thrown is a bug, shown rather than lost on a pool thread.
-            ShowPairFailure(e.Message);
-        }
-    }
-
-    // Not paired: the whole line is the reason. Dialing an earlier pairing: the reason rides on that status. Any other
-    // state (connected, refused) already says more than a failed second attempt would.
-    void ShowPairFailure(string reason) =>
-        SetClient(clientState switch
-        {
-            { State: LinkState.NotPaired or LinkState.Problem } => new LinkStatus(LinkState.Problem, Problem: reason),
-            { State: LinkState.Connecting } s => s with { Problem = reason },
-            var s => s,
-        });
-
-    public Result Unpair() => client.Unpair();
-
     // ---- applying settings ----
 
+    // Never throws (the settings stream must not end): every failure becomes a Problem status and, where a later look
+    // can help, a timed check.
     async Task Apply(Change change)
     {
-        await applying.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (Volatile.Read(ref disposed) == 1) return;
-            if (change.IsRetry && (change.Settings != applied || running is not null)) return;
-
-            applied = change.Settings;
-            // Whatever retry was waiting belongs to the settings before this one.
-            retryTimer.Disposable = Disposable.Empty;
-            await StopServer().ConfigureAwait(false);
-
-            if (!change.Settings.Server)
-                SetServer(new LinkStatus(LinkState.Off));
-            else
+            await applying.WaitAsync().ConfigureAwait(false);
+            try
             {
-                var started = Start(change.Settings);
-                if (started.IsSuccess)
-                    running = started.Value;
+                if (Volatile.Read(ref disposed) == 1) return;
+                // A timed check for settings that were replaced meanwhile: the replacement has its own entry.
+                if (change.IsRetry && change.Settings != applied) return;
+                // A timed check with a server up: leave it alone unless Tailscale has appeared for a server that took
+                // a LAN address because no address was chosen.
+                if (change.IsRetry && running is { } up)
+                {
+                    if (!WantsTailscale(change.Settings, up.Address))
+                    {
+                        // Still no Tailscale: the check was one-shot, so line up the next one.
+                        if (OnStopgapAddress(change.Settings, up.Address)) ScheduleCheck(change.Settings);
+                        return;
+                    }
+                    trace($"remote link: Tailscale is up now, moving the server from {up.Address} to it");
+                }
+
+                applied = change.Settings;
+                // Whatever check was waiting belongs to the settings before this one.
+                retryTimer.Disposable = Disposable.Empty;
+                await StopServer().ConfigureAwait(false);
+
+                if (!change.Settings.Server)
+                    SetServer(new LinkStatus(LinkState.Off));
                 else
                 {
-                    SetServer(new LinkStatus(LinkState.Problem, Problem: started.Error));
-                    ScheduleRetry(change.Settings);
+                    var started = Start(change.Settings);
+                    if (started.IsSuccess)
+                    {
+                        running = started.Value;
+                        // On a LAN address only because no Tailscale one existed: look again later.
+                        if (OnStopgapAddress(change.Settings, started.Value.Address))
+                            ScheduleCheck(change.Settings);
+                    }
+                    else
+                    {
+                        SetServer(new LinkStatus(LinkState.Problem, Problem: started.Error));
+                        ScheduleCheck(change.Settings);
+                    }
                 }
+            }
+            finally
+            {
+                applying.Release();
             }
         }
         catch (Exception e)
         {
-            // An unforeseen failure must not end the settings stream: say so and try again later.
-            SetServer(new LinkStatus(LinkState.Problem, Problem: e.Message));
-            ScheduleRetry(change.Settings);
-        }
-        finally
-        {
-            applying.Release();
+            // An unforeseen failure (a secret that could not be read, a subscriber that threw) must not end the
+            // settings stream: say so, and look again later.
+            trace($"remote link: applying the settings failed: {e}");
+            try
+            {
+                SetServer(new LinkStatus(LinkState.Problem, Problem: e.Message));
+                ScheduleCheck(change.Settings);
+            }
+            catch (Exception inner)
+            {
+                trace($"remote link: could not even report that: {inner.Message}");
+            }
         }
     }
+
+    // No address was chosen and the server sits on a non-Tailscale one: a stopgap, worth looking at again. A chosen
+    // address is never one.
+    static bool OnStopgapAddress(Settings s, IPAddress bound) =>
+        s.Address is null && !ListenAddresses.IsTailscale(bound);
+
+    // A stopgap address, and a Tailscale address is on this machine now.
+    bool WantsTailscale(Settings s, IPAddress bound) =>
+        OnStopgapAddress(s, bound)
+        &&ListenAddresses.Default(ListenAddresses.Candidates(addressesOnThisMachine().Select(a => ("", a)))) is { HasValue: true } best
+        && ListenAddresses.IsTailscale(best.Value);
 
     // Disposes the running server (freeing its port and certificate) before any new one binds the same port. Only called
     // while holding `applying`.
@@ -219,7 +317,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
 
     Result<Running> Start(Settings s) =>
         ChooseAddress(s.Address).Bind(address =>
-            LinkServer.Start(address, s.Port ?? LinkEndpoint.DefaultPort, identity, secrets, LinkTimings.Default)
+            LinkServer.Start(bindAs(address), s.Port ?? LinkEndpoint.DefaultPort, identity, secrets, LinkTimings.Default)
                 .Map(server => new Running(server, address, server.Status.Subscribe(SetServer))));
 
     // The chosen address when it is on this machine now; with none chosen, the default one (Tailscale, else the first
@@ -235,19 +333,34 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 : Result.Failure<IPAddress>($"{chosen} is not on this machine now. Is Tailscale running?");
     }
 
-    void ScheduleRetry(Settings s) =>
+    // One look again after RetryEvery, for these settings, unless the settings change first.
+    void ScheduleCheck(Settings s) =>
         retryTimer.Disposable = Observable.Timer(RetryEvery, scheduler).Subscribe(_ => retries.OnNext(new Change(s, true)));
 
     void SetServer(LinkStatus s)
     {
         serverState = s;
-        changed.OnNext(Unit.Default);
+        Publish();
     }
 
     void SetClient(LinkStatus s)
     {
         clientState = s;
-        changed.OnNext(Unit.Default);
+        Publish();
+    }
+
+    // One notification. A subscriber that throws must not unwind into the link's own threads (a status thread, Apply):
+    // it is traced and the link carries on.
+    void Publish()
+    {
+        try
+        {
+            changed.OnNext(Unit.Default);
+        }
+        catch (Exception e)
+        {
+            trace($"remote link: a Changed subscriber threw: {e.Message}");
+        }
     }
 
     // Stops reacting to settings, waits for a change that is being applied, then closes both ends.
@@ -256,10 +369,17 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         if (Interlocked.Exchange(ref disposed, 1) == 1) return;
         pipeline.Dispose();
         retryTimer.Dispose();
+        clientRetryTimer.Dispose();
         await applying.WaitAsync().ConfigureAwait(false);
         await StopServer().ConfigureAwait(false);
-        clientWatch.Dispose();
-        await client.DisposeAsync().ConfigureAwait(false);
+        LinkClient? toClose;
+        lock (clientGate)
+        {
+            toClose = client;
+            client = null;
+            clientWatch.Dispose();
+        }
+        if (toClose is not null) await toClose.DisposeAsync().ConfigureAwait(false);
         changed.OnCompleted();
     }
 }

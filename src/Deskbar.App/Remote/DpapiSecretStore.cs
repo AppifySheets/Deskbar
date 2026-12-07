@@ -32,18 +32,21 @@ public sealed class DpapiSecretStore(string folder) : ISecretStore
         }
     }
 
-    // A missing file, or one that will not unprotect (damaged, or written by another account), is None:
-    // callers treat that as "not paired" or "make a new certificate", never as an error.
+    // A missing file, or one that will not unprotect (damaged, or written by another account), is None: callers treat
+    // that as "not paired" or "make a new certificate". Any other failure to READ (a sharing violation while an antivirus
+    // scan or a backup holds the file, a permission error) is NOT None and is not caught here: it propagates as an
+    // IOException or UnauthorizedAccessException. Reading it as None would make LinkServer replace a good certificate
+    // with a new one, or read the paired client's keys as empty, and the paired client would be refused for good. The
+    // callers cope with a throw: RemoteLinkHost shows a problem and tries again in 30 s, and a server's connection that
+    // hits one ends alone (LinkServer.Serve catches everything per connection).
     public Maybe<byte[]> Load(string name)
     {
         try
         {
-            var path = PathOf(name);
-            return File.Exists(path)
-                ? Maybe.From(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser))
-                : Maybe<byte[]>.None;
+            return Maybe.From(ProtectedData.Unprotect(File.ReadAllBytes(PathOf(name)), null, DataProtectionScope.CurrentUser));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
+        // Missing (also when removed between a look and the read, or the folder was never made) is plain None.
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or CryptographicException)
         {
             return Maybe<byte[]>.None;
         }

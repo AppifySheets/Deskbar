@@ -71,5 +71,10 @@ public sealed partial class RemoteControl
     {
         server = DescribeSide(link.Server, DateTimeOffset.Now),
         client = DescribeSide(link.Client, DateTimeOffset.Now),
+        // How the last pairing attempt ended, or null before one has finished. Apart from `client`, because a failed
+        // pairing leaves the client's own status as it was.
+        lastPair = link.LastPair.TryGetValue(out var p)
+            ? (object?)new { endpoint = p.Endpoint, succeeded = p.Succeeded, text = p.Text, at = p.At }
+            : null,
     };
 }
