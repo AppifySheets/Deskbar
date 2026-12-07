@@ -24,9 +24,13 @@ public static class BreakOutName
         : !string.IsNullOrWhiteSpace(processName) ? processName.Trim()
         : "Window";
 
-    // One character of the budget goes to the ellipsis, and the cut never leaves a trailing space before it.
+    // One character of the budget goes to the ellipsis, and the cut never leaves a trailing space before it, nor half
+    // of a surrogate pair (an emoji in a browser tab's title), which would be an invalid name in the desktop and in
+    // state.json.
     static string Cut(string name) =>
-        name.Length <= MaxLength ? name : name[..(MaxLength - 1)].TrimEnd() + "…";
+        name.Length <= MaxLength ? name : name[..CutAt(name, MaxLength - 1)].TrimEnd() + "…";
+
+    static int CutAt(string name, int at) => char.IsHighSurrogate(name[at - 1]) ? at - 1 : at;
 
     static string Free(string name, IReadOnlySet<string> taken) =>
         Enumerable.Range(1, int.MaxValue - 1)

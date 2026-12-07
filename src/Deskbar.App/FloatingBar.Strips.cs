@@ -180,8 +180,14 @@ public partial class FloatingBar
     // on its monitor; the manager falls back further when neither is known.
     Action? BreakOutOf(Maybe<int> screen, IReadOnlyList<WindowRow> rows)
     {
-        var movable = rows.Where(row => pinnedNow.All(p => p.Window.Handle != row.Window.Handle)).ToList();
-        if (!screen.HasValue || movable.Count == 0) return null;
+        if (!screen.HasValue) return null;
+        // Only rows the manager will find on this screen: the first strip also shows windows of no known screen, which
+        // the manager's screen test does not count, and a button that then fails is worse than none.
+        var movable = rows
+            .Where(row => row.Monitor.HasValue && row.Monitor.Value == screen.Value)
+            .Where(row => pinnedNow.All(p => p.Window.Handle != row.Window.Handle))
+            .ToList();
+        if (movable.Count == 0) return null;
         var front = movable.FirstOrDefault(row => row.IsActive)
                     ?? movable.FirstOrDefault(row => row.IsFrontmostOnMonitor.HasValue && row.IsFrontmostOnMonitor.Value);
         var number = screen.Value;
@@ -235,11 +241,14 @@ public partial class FloatingBar
         // the way a browser shows a tab's close X, so resting tabs keep their whole width for the title; and only on a
         // tab wide enough to show its title, so an icon-only tab is never squeezed. Docked right ahead of the title,
         // which then trims a little more instead of running under it. Its press is handled on the spot (BreakOutGlyph),
-        // so the tab's own click, drag and orphan rescue never see it.
+        // so the tab's own click and orphan rescue never see it, and pressOnBreakOut keeps the tab's drag out of it.
         var breakOut = BreakOutGlyph.Button(ScreenStrip.HeightDip - 6, BreakOutGlyph.WindowTooltip,
             () => Report(manager.BreakOutWindow(row.Window.Handle)));
         breakOut.Visibility = Visibility.Collapsed;
         breakOut.Margin = new Thickness(2, 0, 0, 0);
+        // The press is the button's, not the tab's drag (see pressOnBreakOut); the next press or release on any strip
+        // ends it.
+        breakOut.PreviewMouseLeftButtonDown += (_, _) => pressOnBreakOut = true;
         DockPanel.SetDock(breakOut, Dock.Right);
         line.Children.Add(breakOut);
         line.Children.Add(title);
@@ -383,8 +392,14 @@ public partial class FloatingBar
 
     // A press on a strip: the press-state half of OnPreviewMouseLeftButtonDown, which has the reasons for each line.
     // Not the other half: a drag start or a resize from here would move or resize the bar from another window.
+    // A press is on a strip tab's break-out button (StripTab), so the tab's window drag must not start from it: the drag
+    // listens on the tab's Preview events, which see the press before the button does. Set by the button's own Preview
+    // press, cleared by the strip's next press (here) and release (NoteStripRelease), both of which tunnel first.
+    bool pressOnBreakOut;
+
     internal void NoteStripPress()
     {
+        pressOnBreakOut = false;
         if (ClickTrace.On) ClickTrace.Write($"strip press rebuilding={rebuilding} pending={rebuildRequested}");
         pressConsumedByChild = false;
         pressedRowKey = null;
@@ -397,6 +412,7 @@ public partial class FloatingBar
     // as the bar's release serves its own.
     internal void NoteStripRelease()
     {
+        pressOnBreakOut = false;
         orphanRelease = !pressSeen;
         pressSeen = false;
         if (orphanRelease) pressConsumedByChild = false;

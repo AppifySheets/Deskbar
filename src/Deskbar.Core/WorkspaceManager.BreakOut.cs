@@ -89,7 +89,13 @@ public sealed partial class WorkspaceManager
             var moves = windows.Select(w => (Window: w.Handle, Moved: Assign(w, workspace.Id, monitor: null, follows: false))).ToList();
             var landed = moves.Where(m => m.Moved.IsSuccess).Select(m => m.Window).ToList();
             var failed = Result.Combine(moves.Select(m => m.Moved));
-            if (landed.Count == 0) return Result.Failure<Workspace>(failed.Error);
+            // Nothing moved (an elevated window refuses the move): take the empty workspace away again, or every retry
+            // would leave another one behind (review of the first draft).
+            if (landed.Count == 0)
+            {
+                DeleteWorkspaceIfEmpty(workspace.Id);
+                return Result.Failure<Workspace>(failed.Error);
+            }
             var into = landed.Contains(front.Handle) ? front.Handle : landed[0];
             return SwitchInto(into, workspace.Id)
                 .Bind(() => failed)
