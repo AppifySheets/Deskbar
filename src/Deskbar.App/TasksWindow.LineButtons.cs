@@ -204,7 +204,7 @@ public partial class TasksWindow
             IconButton(live, TaskMenuIcons.AssignTo, AssignToText, $"Assigned to {row.Assignee.Name}: change who it is on", button => OpenAssignMenu(row.Id, button)),
             IconButton(live && Actions?.LinkCandidates is not null, TaskMenuIcons.RelatedTo, RelatedToText, "Link a related task", _ =>
             {
-                if (linking is not { Duplicate: false } picking || picking.Task != row.Id) BeginLink(row.Id, duplicate: false);
+                if (linking is not { Kind: LinkPick.Related } picking || picking.Task != row.Id) BeginLink(row.Id, LinkPick.Related);
             }),
             IconButton(live, TaskMenuIcons.MoveTo, MoveToText, "Move it to another workspace", button => OpenMoveMenu(row.Id, row.Place.Workspace, button)),
             IconButton(live, TaskMenuIcons.Delete, DeleteText, "Delete it, after one more click", button => OpenDeleteMenu(row.Id, button)),

@@ -398,6 +398,8 @@ public partial class TaskDetailWindow : Window
             r.Description, r.Important, r.Urgent, r.SnoozedUntil?.ToString("O") ?? "", r.RepeatText ?? "", r.NextRun?.ToString("O") ?? "", r.Goal?.Title ?? "", r.ParentTitle ?? "",
             // The parent's id too (task 54b39c4c): the Parent button opens it, so a move to a namesake parent redraws.
             r.ParentId?.ToString() ?? "",
+            // The page's Fixed by and Fixes bands (Deskbar task 29187cc1).
+            TasksWindow.FixLinksSignature(r),
             // Whether a Done task's change runs in this Deskbar yet (task 8470d176): the status chip's word and tooltip.
             r.Delivery.Stage, r.Delivery.Note,
             // The pull requests section (task e7aa49b1): a new one redraws.

@@ -855,13 +855,18 @@ public static class SessionBriefing
     public static string Links(TaskLinks links, Func<TaskSession, Maybe<string>> transcript)
     {
         var more = $"{Shim} task family {links.Task.Id.ToString()[..8]}";
-        var anyLive = links.DuplicateOf.ToList().Concat(links.Duplicates).Concat(links.Related).Any(t => t.HasLiveSession);
+        var anyLive = links.DuplicateOf.ToList().Concat(links.Duplicates).Concat(links.Related)
+            .Concat(links.FixedBy.ToList()).Concat(links.Fixes).Any(t => t.HasLiveSession);
         string[] lines =
         [
             "Before you start, read what the tasks linked to this one did (the end of their sessions' transcripts), so you build on that work instead of redoing it.",
             .. anyLive ? [Messaging] : Array.Empty<string>(),
             .. links.DuplicateOf.HasValue ? ["This task is closed as a duplicate of:", .. Listed([links.DuplicateOf.Value], transcript, more)] : Array.Empty<string>(),
             .. links.Duplicates.Count > 0 ? ["Tasks closed as duplicates of this one:", .. Listed(links.Duplicates, transcript, more)] : Array.Empty<string>(),
+            // Fixed by (Deskbar task 29187cc1): a fixed task's session learns whose work fixed it, and the fixer's session
+            // which tasks close with its deploy.
+            .. links.FixedBy.HasValue ? ["This task was fixed by the work of:", .. Listed([links.FixedBy.Value], transcript, more)] : Array.Empty<string>(),
+            .. links.Fixes.Count > 0 ? ["This task's work fixes these too (they close when it is reported deployed):", .. Listed(links.Fixes, transcript, more)] : Array.Empty<string>(),
             .. links.Related.Count > 0 ? ["Related tasks:", .. Listed(links.Related, transcript, more)] : Array.Empty<string>(),
         ];
         return Bounded(lines, more);

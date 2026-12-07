@@ -569,6 +569,9 @@ public sealed partial class TasksBoard : IDisposable
             MarkDuplicate = (id, of) => Report(tasks.MarkDuplicate(id, of), id).IsSuccess,
             Relate = (id, other) => Report(tasks.Relate(id, other), id).IsSuccess,
             Unrelate = (id, other) => Report(tasks.Unrelate(id, other), id),
+            // Fixed by (Deskbar task 29187cc1): "Fixed by…" picks the fixer, and the fixed-by line's cross removes it.
+            MarkFixedBy = (id, by) => Report(tasks.MarkFixedBy(id, by), id).IsSuccess,
+            UnmarkFixedBy = id => Report(tasks.UnmarkFixedBy(id), id),
             // "Mark deployed" on a Done line (task 8470d176, phase 2): Petre saw it running, so the ring fills.
             MarkDeployed = id => Report(tasks.MarkDeployed(id, TaskService.MarkedByHand), id),
             // "Reevaluate" (task 3dd07539): the task's session looks at the task again; a refusal shows on the task's line.
@@ -2517,6 +2520,11 @@ public sealed partial class TasksBoard : IDisposable
         // related tasks.
         DuplicateOfTitle = tasks.Board.DuplicateTarget(task).Map(o => (string?)FloatingBar.FirstLine(o.Title)).GetValueOrDefault(),
         DuplicateOfId = tasks.Board.DuplicateTarget(task).Map(o => (Guid?)o.Id).GetValueOrDefault(),
+        // FIXED BY (Deskbar task 29187cc1): the task whose work fixed this one, and the tasks this one's work fixes, for
+        // the bands at the top of the task's page. On every row, as DuplicateOfId is, since a task window's row is not an
+        // expanded one and its page draws the bands too.
+        FixedBy = tasks.Board.FixedByTarget(task).Map(o => (TaskLinkView?)LinkView(o, TaskLinkKind.FixedBy)).GetValueOrDefault(),
+        Fixes = tasks.Board.FixesOf(task.Id).Select(f => LinkView(f, TaskLinkKind.Fixes)).ToArray(),
         Links = expanded.Contains(task.Id) ? LinksOf(task) : [],
     };
 
@@ -2525,6 +2533,8 @@ public sealed partial class TasksBoard : IDisposable
         tasks.Board.Links(task.Id).Match(links =>
             links.DuplicateOf.ToList().Select(o => LinkView(o, TaskLinkKind.DuplicateOf))
                 .Concat(links.Duplicates.Select(d => LinkView(d, TaskLinkKind.Duplicate)))
+                .Concat(links.FixedBy.ToList().Select(f => LinkView(f, TaskLinkKind.FixedBy)))
+                .Concat(links.Fixes.Select(f => LinkView(f, TaskLinkKind.Fixes)))
                 .Concat(links.Related.Select(r => LinkView(r, TaskLinkKind.Related)))
                 .ToArray(),
             () => Array.Empty<TaskLinkView>());
@@ -3052,6 +3062,15 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// </summary>
     public Guid? DuplicateOfId { get; init; }
 
+    /// <summary>
+    /// The task whose work fixed this one (TaskItem.FixedBy, Deskbar task 29187cc1), or null: the "Fixed by" band at the
+    /// top of its page. On every row, like DuplicateOfId.
+    /// </summary>
+    public TaskLinkView? FixedBy { get; init; }
+
+    /// <summary>The tasks this one's work fixes (TaskBoard.FixesOf), open ones first: the "Fixes" band at the top of its page.</summary>
+    public IReadOnlyList<TaskLinkView> Fixes { get; init; } = [];
+
     /// <summary>The task's links while its thread is open (task links), for the thread's list; empty while closed.</summary>
     public IReadOnlyList<TaskLinkView> Links { get; init; } = [];
 
@@ -3063,7 +3082,7 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 }
 
 /// <summary>How a linked task stands to the task whose thread lists it (task links).</summary>
-internal enum TaskLinkKind { DuplicateOf, Duplicate, Related }
+internal enum TaskLinkKind { DuplicateOf, Duplicate, Related, FixedBy, Fixes }
 
 /// <summary>
 /// A linked task as a thread or the link picker lists it (task links): id, first line of its title, its status in words
@@ -3457,6 +3476,12 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>Removes the related link between two tasks, a related line's cross.</summary>
     public Action<Guid, Guid>? Unrelate { get; init; }
+
+    /// <summary>Records that the second task's work fixes the first (TaskService.MarkFixedBy, Deskbar task 29187cc1); whether it worked.</summary>
+    public Func<Guid, Guid, bool>? MarkFixedBy { get; init; }
+
+    /// <summary>Removes a task's fixed-by link (TaskService.UnmarkFixedBy), the fixed-by line's cross.</summary>
+    public Action<Guid>? UnmarkFixedBy { get; init; }
 
     /// <summary>
     /// "Mark deployed" on a line whose change is merged in another repository but not reported running (task 8470d176,

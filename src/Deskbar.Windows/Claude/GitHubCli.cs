@@ -50,13 +50,16 @@ public static class GitHubCli
     public static Task<Result<PullRequestArrival>> Arrival(PullRequestLink link, Maybe<string> runningCommit) =>
         Find() is { HasValue: true } gh
             ? Pull(gh.Value, link)
-                .Bind(RunningChanges.ParseMerge)
+                // The tasks a merged pull request's body says it fixes ride along (FixLinks, Deskbar task 29187cc1), read
+                // from the same answer: an open one's body can still change, so only a merge's is read.
+                .Bind(json => RunningChanges.ParseMerge(json)
+                    .Map(pr => (pr.State, pr.MergeCommit, Fixes: pr.State == PullRequestState.Merged ? FixLinks.InPullJson(json) : [])))
                 .Bind(pr => pr.State == PullRequestState.Merged && runningCommit.HasValue
                     ? new ClaudeCli(gh.Value)
                         .Run(["api", $"repos/{link.Owner}/{link.Repo}/compare/{pr.MergeCommit.Value}...{runningCommit.Value}?per_page=1", "--jq", ".status"], null, Timeout)
                         .Bind(RunningChanges.Contains)
-                        .Map(running => new PullRequestArrival(pr.State, running))
-                    : Task.FromResult(Result.Success(new PullRequestArrival(pr.State, false))))
+                        .Map(running => new PullRequestArrival(pr.State, running) { Fixes = pr.Fixes })
+                    : Task.FromResult(Result.Success(new PullRequestArrival(pr.State, false) { Fixes = pr.Fixes })))
             : Task.FromResult(Result.Failure<PullRequestArrival>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>

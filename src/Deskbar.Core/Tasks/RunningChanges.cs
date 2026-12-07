@@ -337,6 +337,20 @@ public sealed record RunningBuild(string Owner, string Repo, string Version, str
 public sealed record PullRequestArrival(PullRequestState State, bool Running)
 {
     /// <summary>
+    /// The tasks the pull request's body says it fixes (FixLinks.InBody, Deskbar task 29187cc1), read only once it is
+    /// merged: an open pull request's body can still change, and a closed-unmerged one fixed nothing. Empty otherwise.
+    /// TaskService.Arrived links each to the task that recorded the pull request.
+    /// </summary>
+    public IReadOnlyList<Guid> Fixes { get; init; } = [];
+
+    // Value equality over Fixes too: TaskService.Arrived compares every answer with the last to decide whether anything
+    // changed, and a list compared by reference would read as a change on every look and redraw the views each minute.
+    public bool Equals(PullRequestArrival? other) =>
+        other is not null && State == other.State && Running == other.Running && Fixes.SequenceEqual(other.Fixes);
+
+    public override int GetHashCode() => HashCode.Combine(State, Running, Fixes.Count);
+
+    /// <summary>
     /// Merged or closed: nothing about either can change before Deskbar restarts, since the running commit is fixed for
     /// the life of the process. Only an open pull request can still change (it can merge).
     /// </summary>

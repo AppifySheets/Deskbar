@@ -661,6 +661,18 @@ A task you add with no session on it is sorted by itself: one quick Claude call 
 workspace, and Deskbar closes it as a duplicate, makes it a subtask or links it as related when one fits, with a line in
 both chats saying why. Undo it as any link. The manager hears what the triage did on its next wake.
 
+One task's work can fix another. "Fixed by…" on a task's menu picks the task whose work fixed it, with the same
+picker. The fixed task's page then shows a green **Fixed by** band above its title, and the fixing task's page a
+**Fixes** block listing every task it fixes with its status; each opens the other task, and both chats get a line when
+the link is made. When the fixing task is reported deployed, each task it fixes gets the same deploy evidence and
+closes, with a line saying so. One that still asks you something, has a pull request of its own not yet deployed, or
+has Claude working on it stays open, and its chat says why. A Claude session makes the link with `deskbar.cmd task
+fixes <id> --session <session>` from the fixing side or `task fixed-by <id> --session <session>` from the fixed one,
+and Deskbar makes it by itself when a merged pull request's body lists a task on a line that starts with Fixes, Closes
+or Resolves (or in a list under a "Fixes:" line), with the task's deskbar.app link. A task merely mentioned in the body
+is not touched. By hand: `deskbar.cmd task fixed-by <id> <by-id>`, and `task unfix <id>` or the cross on the "Fixed
+by" line in the thread removes it.
+
 A task whose work turns out to be another workspace's gets an offer, once, in its own chat. Deskbar looks at where the
 task's pull requests' repositories are worked on: a workspace whose folder is a checkout of that repository, or else the
 workspace most of the repository's other tasks sit in. When they all point to one group of workspaces that is not the

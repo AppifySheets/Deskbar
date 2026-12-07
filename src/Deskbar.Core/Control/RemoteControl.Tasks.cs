@@ -147,6 +147,7 @@ public sealed partial class RemoteControl
             // A session's form typed without its --session: it cannot know whose task is meant.
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
                 or ["issue", _] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
+                or ["fixes", _] or ["fixed-by", _]
                 or ["batch"] or ["batch", "--off"] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
             // In the bar's order, the Done tasks' full discs before their hollow rings (task a1debf34, TaskBoard.Pinned).
@@ -296,6 +297,10 @@ public sealed partial class RemoteControl
                 .Match(o => TaskChange(service, id, t => service.Relate(t.Id, o.Id)), ControlReply.Fail),
             ["unrelate", var id, var other] => service.Board.Find(other)
                 .Match(o => TaskChange(service, id, t => service.Unrelate(t.Id, o.Id)), ControlReply.Fail),
+            // Fixed by (Deskbar task 29187cc1): Petre's form of the link, as the panel's "Fixed by…" makes it, and its removal.
+            ["fixed-by", var id, var by] => service.Board.Find(by)
+                .Match(o => TaskChange(service, id, t => service.MarkFixedBy(t.Id, o.Id)), ControlReply.Fail),
+            ["unfix", var id] => TaskChange(service, id, t => service.UnmarkFixedBy(t.Id)),
             ["go", var id] => WithSessions(c => TaskChange(service, id, c.Go)),
             // The task in a window of its own (task dca4ebeb), as "Open in window" on a line's menu does. The task is found
             // first, so an unknown id refuses before any window opens; the reply is the task.
@@ -699,6 +704,10 @@ public sealed partial class RemoteControl
         duplicateOf = tasks?.Board.DuplicateTarget(task).Map(o => (object?)new { id = o.Id, title = o.Title }).GetValueOrDefault(),
         duplicates = tasks?.Board.DuplicatesOf(task.Id).Select(t => t.Id).ToArray() ?? [],
         related = tasks?.Board.RelatedOf(task.Id).Select(t => t.Id).ToArray() ?? [],
+        // Fixed by (Deskbar task 29187cc1): the task whose work fixed this one as {id, title} or null, and the ids of the
+        // tasks this one's work fixes.
+        fixedBy = tasks?.Board.FixedByTarget(task).Map(o => (object?)new { id = o.Id, title = o.Title }).GetValueOrDefault(),
+        fixes = tasks?.Board.FixesOf(task.Id).Select(t => t.Id).ToArray() ?? [],
         // Recurring tasks (2026-11-26-recurring-tasks-design.md, task 0b78269e): the repeat as {schedule, label, model,
         // folder} (schedule is the text `task repeat` takes back, label the words the panel shows) or null, and when the
         // next run is due or null; neither is there for a task that does not repeat.

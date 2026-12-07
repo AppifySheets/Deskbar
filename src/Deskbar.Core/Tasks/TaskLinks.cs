@@ -11,6 +11,12 @@ namespace Deskbar.Core.Tasks;
 /// </summary>
 public sealed record TaskLinks(TaskItem Task, Maybe<TaskItem> DuplicateOf, IReadOnlyList<TaskItem> Duplicates, IReadOnlyList<TaskItem> Related)
 {
+    /// <summary>The task whose work fixed this one (TaskItem.FixedBy, Deskbar task 29187cc1), when it is still on the board.</summary>
+    public Maybe<TaskItem> FixedBy { get; init; }
+
+    /// <summary>The tasks this one's work fixes (TaskBoard.FixesOf), open ones first.</summary>
+    public IReadOnlyList<TaskItem> Fixes { get; init; } = [];
+
     /// <summary>No link at all: callers print nothing for such a task.</summary>
-    public bool IsEmpty => DuplicateOf.HasNoValue && Duplicates.Count == 0 && Related.Count == 0;
+    public bool IsEmpty => DuplicateOf.HasNoValue && Duplicates.Count == 0 && Related.Count == 0 && FixedBy.HasNoValue && Fixes.Count == 0;
 }

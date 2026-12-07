@@ -699,6 +699,15 @@ static class ClaudeSkill
           list the linked tasks with their sessions' transcripts. When your task is the same work as another, done or
           under way there, run `deskbar.cmd task duplicate-of <task id> --session <id>`: your task closes as its
           duplicate, the one close a session makes, and you do not redo the work.
+        - Tasks your work fixes. When your pull request also fixes other tasks, put each in its body on a line that
+          starts with Fixes, with the task's link: `Fixes [task 2baa6b5b](https://deskbar.app/task#<full id>)`, or a
+          list under a line that says only `Fixes:`. Once the pull request merges, Deskbar links each named task to
+          yours ("Fixed by" at the top of its page, "Fixes" at the top of yours), and when you report your task
+          deployed, each of them gets the same deploy evidence and closes, unless it still has a question, a pull
+          request of its own or a session working on it. A task you mention without fixing it ("Not in this pull
+          request: ...") must not start its line with Fixes. To link without a pull request, or one the body missed,
+          run `deskbar.cmd task fixes <task id> --session <id>`; when another task's work fixed yours, `deskbar.cmd
+          task fixed-by <task id> --session <id>`.
         - Folding into work still being built. The user tries every pull request by hand, so two pull requests on one
           screen cost them two rounds of testing. Before you build, look for a task in your repository that a session
           is still building: in progress, not waiting on the user, its pull request (if it has one yet) not merged.

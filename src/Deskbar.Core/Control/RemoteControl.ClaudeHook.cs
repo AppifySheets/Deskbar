@@ -1144,6 +1144,14 @@ public sealed partial class RemoteControl
                 .Bind(o => service.Relate(t.Id, o.Id)).Map(() => t))),
             ["unrelate", var other] => Changed(Own().Bind(t => service.Board.Find(other)
                 .Bind(o => service.Unrelate(t.Id, o.Id)).Map(() => t))),
+            // FIXED BY (Deskbar task 29187cc1). From the fixing side, the session whose work fixed another task says so
+            // (`task fixes <id>`); from the fixed side, a session finds its task already fixed by another (`task fixed-by
+            // <id>`). Both make the same link (TaskService.MarkFixedBy) with a line in both chats; once the fixer is
+            // reported deployed the fixed task closes. The other task is looked up first, so a bad id changes nothing.
+            ["fixes", var other] => Changed(Own().Bind(t => service.Board.Find(other)
+                .Bind(o => service.MarkFixedBy(o.Id, t.Id)).Map(() => t))),
+            ["fixed-by", var other] => Changed(Own().Bind(t => service.Board.Find(other)
+                .Bind(o => service.MarkFixedBy(t.Id, o.Id)).Map(() => t))),
             // A session splits its work: a subtask of its own task, or a sibling when its task is already a subtask, and
             // a Claude session starts on it at once unless --no-start says not to (SessionSubtask, task fa056b2f).
             ["subtask", .. var rest] => SessionSubtask(service, session, folder, rest),
