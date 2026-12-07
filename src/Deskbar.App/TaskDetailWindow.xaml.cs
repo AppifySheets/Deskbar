@@ -175,6 +175,12 @@ public partial class TaskDetailWindow : Window
         else MarkdownBlocks.Open(uri);
     }
 
+    // The hover button on a web link in this task's text (task 05724df6, LinkWorkspaceButton): the link in a new workspace
+    // of its own, with this window moved in beside it. Null without a controller, so links have no button. The task's id
+    // is read at the click, as OpenLink reads it.
+    Action<Uri, nint>? NewWorkspaceOpener =>
+        Actions?.OpenLinkInNewWorkspace is null ? null : (uri, host) => Actions?.OpenLinkInNewWorkspace?.Invoke(TaskId, uri, host);
+
     /// <summary>For the tests: whether the description editor is open.</summary>
     internal bool IsEditing => editing;
 
@@ -577,7 +583,7 @@ public partial class TaskDetailWindow : Window
     // A read-only rendered markdown block whose links are clickable, with nothing drawn around it.
     RichTextBox Rendered(string markdown, double size, string? tag = null)
     {
-        var document = MarkdownBlocks.Render(markdown, OpenLink, taskOf: Actions?.TaskOf);
+        var document = MarkdownBlocks.Render(markdown, OpenLink, taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener);
         document.FontSize = size;
         document.Foreground = Ink;
         var box = new RichTextBox
@@ -1158,7 +1164,7 @@ public partial class TaskDetailWindow : Window
         PreviewField.Visibility = markdown ? Visibility.Collapsed : Visibility.Visible;
         if (!markdown)
         {
-            var document = MarkdownBlocks.Render(DescriptionBox.Text, OpenLink, taskOf: Actions?.TaskOf);
+            var document = MarkdownBlocks.Render(DescriptionBox.Text, OpenLink, taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener);
             document.FontSize = 13;
             document.Foreground = Ink;
             PreviewBox.Document = document;
