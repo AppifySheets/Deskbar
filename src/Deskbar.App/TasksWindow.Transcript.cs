@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
@@ -202,11 +203,17 @@ public partial class TasksWindow
     // manager's own business (ManagerSession).
     //
     // A session that went on to another task (ChatSource.Until, Deskbar task 7aeaa377) says so, since its chat stops at the
-    // move: a comment here does not reach it (CommentWake.Chosen passes it over), and it is not "ended" either.
+    // move: a comment here does not reach it (CommentWake.Chosen passes it over), and it is not "ended" either. The line
+    // names and links the task it went to (ChatSource.MovedToLink, Deskbar task 3dba7cb0), where its work and any reply it
+    // wrote are: the note is markdown, drawn by ChatStreamPanel with clickable links.
     static string? NoteOf(InboxTranscript poll) => poll.Source.Kind switch
     {
         ChatSourceKind.Expired => "This session's record has expired, so its steps are not shown.",
-        ChatSourceKind.Ended when poll.Source.Until.HasValue => "This session moved on to another task",
+        ChatSourceKind.Ended when poll.Source.Until.HasValue => poll.Source.MovedToLink
+            // Only what holds whatever else the task has: a comment never reaches a moved session (CommentWake.Chosen). Whether
+            // it starts a new one depends on more than the page knows (WakePlan.StartNew), and the thread's line says so then.
+            .Map(link => $"This session moved on to {link}, so a comment here no longer reaches it")
+            .GetValueOrDefault("This session moved on to another task"),
         ChatSourceKind.Ended when poll.Latest is { Items.Count: > 0 } => poll.Source.Wakes ? "Asleep, a comment wakes it" : "Session ended",
         _ => null,
     };

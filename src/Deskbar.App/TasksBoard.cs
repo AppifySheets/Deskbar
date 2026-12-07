@@ -1681,6 +1681,10 @@ public sealed partial class TasksBoard : IDisposable
             // Never one that moved to another task (ChatSource.Until, Deskbar task 7aeaa377): a comment does not go to it.
             Wakes = chosen.Kind == ChatSourceKind.Ended && chosen.Until.HasNoValue && knowsActivity() && chosen.SessionId is { } sid
                 && states.GetValueOrDefault(sid) == SessionState.Ended,
+            // Where a session that moved on went (Deskbar task 3dba7cb0): the page's last line names and links that task.
+            MovedToLink = chosen.Until.HasValue && chosen.SessionId is { } movedId
+                ? tasks.Board.MovedTo(id, movedId).Map(TaskService.LinkTo)
+                : Maybe<string>.None,
         };
     }
     /// <summary>

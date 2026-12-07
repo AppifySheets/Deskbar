@@ -1820,6 +1820,50 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewLine);
     }
 
+    // Deskbar task 3dba7cb0: a task whose only session moved on to another task. The user's comment no longer reaches that
+    // session; it starts a new one here, and the thread names and links the task the old session went to.
+    [Fact]
+    public void A_comment_on_a_task_whose_session_moved_on_starts_a_new_one_and_names_where_it_went()
+    {
+        var plan = ClaudeTask("aaaaaaaa-1");
+        clock = At.AddMinutes(5);
+        var other = tasks.Create("Claude sessions on the server", Maybe<Guid>.None, tasks.NewSession("bbbbbbbb-2", @"E:\repos\Work")).Value.Id;
+        Assert.True(tasks.Join(other, tasks.NewSession("aaaaaaaa-1", @"E:\repos\Work")).IsSuccess);
+        clock = At.AddMinutes(30);
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        tasks.Comment(plan, Maybe<string>.None, "how shall deskbar talk to the server sessions?");
+
+        Assert.Equal([plan], startedNew);
+        Assert.Empty(resumed);
+        var line = Assert.Single(tasks.Board.Tasks.Single(t => t.Id == plan).Comments, c => c.ByDeskbar && c.Markdown.Contains("moved on to")).Markdown;
+        Assert.Contains($"[Claude sessions on the server]({TaskLink.Web(other)})", line);
+        Assert.Contains("new session is starting here", line);
+    }
+
+    // The same task's Reevaluate press starts nothing (only the user's comment does, task b3da6664), and the line says
+    // where the session went and to Start Claude here.
+    [Fact]
+    public void Reevaluate_on_a_task_whose_session_moved_on_says_where_it_went()
+    {
+        var plan = ClaudeTask("aaaaaaaa-1");
+        clock = At.AddMinutes(5);
+        var other = tasks.Create("Claude sessions on the server", Maybe<Guid>.None, tasks.NewSession("bbbbbbbb-2", @"E:\repos\Work")).Value.Id;
+        Assert.True(tasks.Join(other, tasks.NewSession("aaaaaaaa-1", @"E:\repos\Work")).IsSuccess);
+        clock = At.AddMinutes(30);
+        live.OnNext([Running("aaaaaaaa-1")]);
+        using var waker = Waker();
+
+        Assert.True(tasks.Reevaluate(plan).IsSuccess);
+
+        Assert.Empty(startedNew);
+        Assert.Empty(resumed);
+        var line = Assert.Single(tasks.Board.Tasks.Single(t => t.Id == plan).Comments, c => c.ByDeskbar && c.Markdown.Contains("moved on to")).Markdown;
+        Assert.Contains("not asked to reevaluate", line);
+        Assert.Contains($"[Claude sessions on the server]({TaskLink.Web(other)})", line);
+    }
+
     // A start refused at once says why in the thread, in place of the line that a new session is on its way.
     [Fact]
     public void A_new_session_that_cannot_start_says_why_in_the_thread()

@@ -2283,6 +2283,38 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         session is { IsLive: false, Moved: false, Replaced: false, EndedByUser: false }
         && joins.Any(j => j.Id == session.Id && j.Task != task && j.Joined > session.Joined);
 
+    // WHERE A SESSION THAT LEFT A TASK WENT (Deskbar task 3dba7cb0). On 2026-12-07 the plan task's page said only "This session
+    // moved on to another task" under eleven comments of Petre's, with no reply and no hint where one was: the session
+    // (0c2a2109) had answered them on its own task, "Claude sessions on the server", and nothing came back to the page he
+    // wrote on. So the page and the thread name and link the task the session works on now. These two lookups say which.
+
+    /// <summary>
+    /// The task a session went to after it left <paramref name="taskId"/> (<see cref="TaskSession.MovedAt"/>): of the other
+    /// tasks that session joined AFTER it joined this one, the one it joined last, so a session that moved on twice is
+    /// found where it is now. None when its entry here did not move, or the task it went to is no longer on the board.
+    /// </summary>
+    public Maybe<TaskItem> MovedTo(Guid taskId, string sessionId) =>
+        Tasks.TryFirst(t => t.Id == taskId)
+            .Bind(task => task.Sessions.Where(s => s.Id == sessionId && s.Moved).OrderByDescending(s => s.Joined).TryFirst())
+            // A HANDED-OVER join counts too (TaskBoard.HandOver, task dc117467): a session that joined a task another live
+            // session holds is kept in HandedOver, not Sessions, with Joined = the hand-over, and its entry here is still
+            // marked moved (review of the branch, finding 1).
+            .Bind(left => Tasks.Where(t => t.Id != taskId)
+                .SelectMany(t => t.Sessions.Concat(t.HandedOver).Where(s => s.Id == sessionId && s.Joined > left.Joined).Select(s => (Task: t, s.Joined)))
+                .OrderByDescending(x => x.Joined).TryFirst()
+                .Map(x => x.Task));
+
+    /// <summary>
+    /// Where the task's LATEST session went, when that session left it for another task (<see cref="MovedTo"/>): what a
+    /// comment or a Reevaluate press on a task with no session of its own left says (CommentWaker). None when the task's
+    /// newest entry (a /clear's replaced one aside) is still its own, so a task that has had a session of its own since
+    /// the move is never told its session moved on.
+    /// </summary>
+    public Maybe<TaskItem> MovedOnTo(Guid taskId) =>
+        Tasks.TryFirst(t => t.Id == taskId)
+            .Bind(task => task.Sessions.Where(s => !s.Replaced).OrderByDescending(s => s.Joined).TryFirst())
+            .Bind(latest => latest.Moved ? MovedTo(taskId, latest.Id) : Maybe<TaskItem>.None);
+
     // The task holds nothing but this session: adopted for it, no other session, no comment.
     static bool OnlyAdoptedFor(TaskItem task, string sessionId) =>
         task.Adopted && task.Sessions.All(s => s.Id == sessionId) && task.Comments.Count == 0;

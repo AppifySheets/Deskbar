@@ -724,7 +724,8 @@ sealed class CommentWaker : IDisposable
         // judged by is up to a poll old, so a second comment in that gap would start a second session. Such a comment then
         // gets the old line instead, and the session that just joined reads the thread anyway.
         var startsNew = startNew is not null && delivery.Reason == WakeReason.UserComment
-            && !task.Sessions.Any(session => tasks.Now - session.Joined < JustJoined);
+            // Not one that moved on to another task (Deskbar task 3dba7cb0, review finding 2): it will never read this thread.
+            && !task.Sessions.Any(session => !session.Moved && tasks.Now - session.Joined < JustJoined);
         // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
         var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now),
             delivery, Lapsed, typed.HasValue);
@@ -914,7 +915,12 @@ sealed class CommentWaker : IDisposable
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();
-                if (!delivery.Quiet) tasks.Note(taskId, delivery.Unsent ?? why);
+                // Where the task's session went, when it moved on to another task (Deskbar task 3dba7cb0): the line names
+                // and links that task. Not under the user's End (EndedByUserNote): he ended this task's sessions himself.
+                if (!delivery.Quiet)
+                    tasks.Note(taskId, why == CommentWake.EndedByUserNote
+                        ? delivery.Unsent ?? why
+                        : WithMovedOn(delivery.Unsent ?? why, tasks.Board.MovedOnTo(taskId)));
                 break;
             // A SESSION WAITING ON A QUESTION AT ITS START (Deskbar-reports #32, WaitingAtStart): nothing is sent, started or
             // resumed, since any of those would stop at the same question (eight sessions on one task on the report's
@@ -947,7 +953,7 @@ sealed class CommentWaker : IDisposable
                 if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
                 (startNew?.Invoke(task) ?? Result.Failure("Deskbar cannot start sessions yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
-                    .Tap(() => tasks.Note(taskId, StartedNewLine))
+                    .Tap(() => tasks.Note(taskId, StartedNewLineFor(tasks.Board.MovedOnTo(taskId))))
                     .TapError(e => tasks.Note(taskId, $"No session of this task can be resumed, and no new one could be started for the comment: {e}"));
                 break;
         }
@@ -1054,6 +1060,25 @@ sealed class CommentWaker : IDisposable
     // session of this task can be resumed, so the comment was not sent to Claude".
     // Worded as on its way (review): the start answers at once and may still fail, which it then says in the thread itself.
     internal const string StartedNewLine = "No session of this task could be resumed, so a new one is starting for the comment. It reads the thread first.";
+
+    // A TASK WHOSE SESSION MOVED ON (Deskbar task 3dba7cb0). Its only session left it for another task (TaskSession.Moved),
+    // so a comment no longer reaches that session (CommentWake.Chosen) and starts a new one instead, and a Reevaluate press
+    // reaches nobody. On 2026-12-07, before the move was marked, Petre's eleven comments on the plan task went to the moved
+    // session and its answer stayed on its own task, so the page he wrote on showed no reply and no hint where it was.
+    // The thread's line therefore says where the session went, with a link, rather than "could not be resumed", which
+    // read as if something had broken.
+    //
+    // A Reevaluate press on such a task still starts nothing (WakePlan.StartNew is the user's comment's alone, task
+    // b3da6664): the button means "have this task's session look again" and there is no such session. The line says so
+    // and points at Start Claude, one click, instead.
+    internal static string StartedNewLineFor(Maybe<TaskItem> movedTo) =>
+        movedTo.Map(to => $"This task's session moved on to {TaskService.LinkTo(to)}, so a new session is starting here for your comment. It reads the thread first.")
+            .GetValueOrDefault(StartedNewLine);
+
+    // A line that says a message reached no session, with where the task's session went when it moved on (see above).
+    internal static string WithMovedOn(string line, Maybe<TaskItem> movedTo) =>
+        movedTo.Map(to => $"{line} This task's session moved on to {TaskService.LinkTo(to)}; Start Claude on this task to pick it up here.")
+            .GetValueOrDefault(line);
 
     // How recently a session must have joined for a comment not to start another beside it (startsNew in DeliverOnce):
     // longer than a list poll (about 15 s) plus the moment a new session takes to write its first transcript line.

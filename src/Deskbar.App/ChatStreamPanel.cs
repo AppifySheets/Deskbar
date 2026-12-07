@@ -65,6 +65,8 @@ internal sealed class ChatStreamPanel : StackPanel
     Button? earlierButton;
     TextBlock? earlierWords;
     TextBlock? noteLine;
+    // The words noteLine was last drawn with (Apply), so a poll with the same note leaves its inlines alone.
+    string? noteText;
     // How many times "N earlier" was pressed: each shows MaxDrawn more of the session's items (tester finding M2).
     int pages;
     (IReadOnlyList<ChatItem> Items, string? Note, bool Live, ChatProgress? Progress) last = ([], null, true, null);
@@ -184,7 +186,21 @@ internal sealed class ChatStreamPanel : StackPanel
         if (note is { Length: > 0 })
         {
             noteLine ??= Dim(NoteTag);
-            noteLine.Text = note;
+            // Drawn as markdown (Deskbar task 3dba7cb0): "This session moved on to [title](link)" names the task a moved
+            // session works on now, and its link opens that task. Redrawn only when the words change, since Apply runs on
+            // every poll and a fresh Hyperlink under the pointer would drop a hover.
+            // A note with no link keeps plain Text: a TextBlock built from Inlines reports an empty Text, which the page's
+            // readers and tests go by (measured on this branch: six tests read "" for "Session ended").
+            if (noteText != note)
+            {
+                if (note.Contains("]("))
+                {
+                    noteLine.Inlines.Clear();
+                    noteLine.Inlines.AddRange(MarkdownBlocks.InlinesOf(note, deps.OpenLink, deps.TaskOf));
+                }
+                else noteLine.Text = note;
+                noteText = note;
+            }
             desired.Add(noteLine);
         }
         Reconcile(desired);
