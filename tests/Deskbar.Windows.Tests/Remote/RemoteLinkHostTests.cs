@@ -24,6 +24,7 @@ public sealed class RemoteLinkHostTests
     {
         public WorkspaceManager Manager { get; } = new(new PulsingDesktops { CurrentId = Guid.NewGuid() }, new StubMonitor(), new StubTitles(), new StubStore());
         public TestScheduler Clock { get; } = new();
+        readonly CountingScheduler counted;
         public List<IPAddress> Here { get; }
         public List<string> Traces { get; } = [];
         public int Port { get; } = FreePort();
@@ -32,14 +33,48 @@ public sealed class RemoteLinkHostTests
         public Harness(IEnumerable<IPAddress> here, ISecretStore? secrets = null)
         {
             Here = here.ToList();
-            Host = new RemoteLinkHost(Manager, secrets ?? new MemorySecretStore(), "test", Clock,
+            counted = new CountingScheduler(Clock);
+            Host = new RemoteLinkHost(Manager, secrets ?? new MemorySecretStore(), "test", counted,
                 () => Here.ToList(), _ => IPAddress.Loopback, message => { lock (Traces) Traces.Add(message); });
         }
 
         // The endpoint a pairing code would send the other PC to, or None while no server runs.
         public Maybe<string> Endpoint => Host.NewPairingCode() is { IsSuccess: true } made ? made.Value.Endpoint : Maybe<string>.None;
 
+        // The host schedules its 30 s check on a pool thread just after the server comes up, and the virtual clock must
+        // not be advanced before it has: an advance would find nothing to run. This waits until the host has asked the
+        // scheduler for `total` timers so far, instead of sleeping and hoping.
+        public void WaitForScheduled(int total) => Eventually(() => counted.Scheduled >= total, $"{total} timer(s) scheduled");
+
+        public int Scheduled => counted.Scheduled;
+
         public ValueTask DisposeAsync() => Host.DisposeAsync();
+    }
+
+    // A scheduler that passes everything to another and counts the timers asked for.
+    sealed class CountingScheduler(IScheduler inner) : IScheduler
+    {
+        int scheduled;
+        public int Scheduled => Volatile.Read(ref scheduled);
+        public DateTimeOffset Now => inner.Now;
+
+        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
+        {
+            Interlocked.Increment(ref scheduled);
+            return inner.Schedule(state, action);
+        }
+
+        public IDisposable Schedule<TState>(TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
+        {
+            Interlocked.Increment(ref scheduled);
+            return inner.Schedule(state, dueTime, action);
+        }
+
+        public IDisposable Schedule<TState>(TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
+        {
+            Interlocked.Increment(ref scheduled);
+            return inner.Schedule(state, dueTime, action);
+        }
     }
 
     static int FreePort()
@@ -61,10 +96,6 @@ public sealed class RemoteLinkHostTests
         }
     }
 
-    // The retry is scheduled on a pool thread just after the server comes up; the virtual clock must not be advanced
-    // before it is, or the advance finds nothing to run.
-    static void LetTheCheckBeScheduled() => Thread.Sleep(300);
-
     [Fact]
     public async Task A_server_on_a_lan_address_moves_to_tailscale_when_it_appears()
     {
@@ -72,7 +103,7 @@ public sealed class RemoteLinkHostTests
         h.Manager.SetRemoteListen(null, h.Port);
         h.Manager.SetRemoteServer(true);
         Eventually(() => h.Endpoint.GetValueOrDefault("").StartsWith($"{Lan}:"), "the server on the LAN address");
-        LetTheCheckBeScheduled();
+        h.WaitForScheduled(1);
 
         h.Here.Insert(0, Tailscale);
         h.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks);
@@ -88,11 +119,11 @@ public sealed class RemoteLinkHostTests
         h.Manager.SetRemoteListen(null, h.Port);
         h.Manager.SetRemoteServer(true);
         Eventually(() => h.Endpoint.HasValue, "the server");
-        LetTheCheckBeScheduled();
+        h.WaitForScheduled(1);
 
         // Two checks with nothing new: still on the LAN address, and the check keeps coming (the second one moves it).
         h.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks);
-        LetTheCheckBeScheduled();
+        h.WaitForScheduled(2);
         Assert.StartsWith($"{Lan}:", h.Endpoint.Value);
 
         h.Here.Insert(0, Tailscale);
@@ -104,17 +135,39 @@ public sealed class RemoteLinkHostTests
     [Fact]
     public async Task A_chosen_address_is_never_moved()
     {
+        // First the same setup with NO address chosen, to prove that this setup (a LAN address, Tailscale appearing, the
+        // clock advanced) does move a server, and how long that takes. Without it, "not moved" below could simply mean
+        // that no check ever ran.
+        var movedAfter = TimeSpan.Zero;
+        await using (var control = new Harness([Lan]))
+        {
+            control.Manager.SetRemoteListen(null, control.Port);
+            control.Manager.SetRemoteServer(true);
+            control.WaitForScheduled(1);
+            control.Here.Insert(0, Tailscale);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            control.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks);
+            Eventually(() => control.Endpoint.GetValueOrDefault("").StartsWith($"{Tailscale}:"), "the control server moved to Tailscale");
+            movedAfter = watch.Elapsed;
+        }
+
+        // Now the address is chosen. Several ticks, then at least as long as the control needed (and 500 ms) for a
+        // rebind that wrongly happens to show.
         await using var h = new Harness([Lan]);
         h.Manager.SetRemoteListen(Lan.ToString(), h.Port);
         h.Manager.SetRemoteServer(true);
         Eventually(() => h.Endpoint.GetValueOrDefault("").StartsWith($"{Lan}:"), "the server on the chosen address");
-        LetTheCheckBeScheduled();
-
+        // A wrongly scheduled check would be scheduled just after the server is up; give it time to be, so the advance
+        // below has something to run (a correct host schedules nothing, so there is nothing to wait for by count).
+        Thread.Sleep(300);
         h.Here.Insert(0, Tailscale);
         h.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks * 3);
-        Thread.Sleep(500);
+        Thread.Sleep(Math.Max(500, (int)(movedAfter.TotalMilliseconds * 3)));
 
         Assert.StartsWith($"{Lan}:", h.Endpoint.Value);
+        Assert.Equal(LinkState.Listening, h.Host.Server.State);
+        // A needless rebind onto the same chosen address would not change the endpoint, but the host says when it moves.
+        lock (h.Traces) Assert.DoesNotContain(h.Traces, t => t.Contains("moving the server"));
     }
 
     [Fact]
@@ -125,7 +178,7 @@ public sealed class RemoteLinkHostTests
         h.Manager.SetRemoteServer(true);
         Eventually(() => h.Host.Server.State == LinkState.Problem, "the problem status");
         Assert.Equal("100.64.0.9 is not on this machine now. Is Tailscale running?", h.Host.Server.Problem);
-        LetTheCheckBeScheduled();
+        h.WaitForScheduled(1);
 
         h.Here.Add(Tailscale);
         h.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks);
@@ -140,7 +193,7 @@ public sealed class RemoteLinkHostTests
         h.Manager.SetRemoteListen(Tailscale.ToString(), h.Port);
         h.Manager.SetRemoteServer(true);
         Eventually(() => h.Host.Server.State == LinkState.Problem, "the problem status");
-        LetTheCheckBeScheduled();
+        h.WaitForScheduled(1);
 
         // The role goes off: no retry may start a server afterwards, even with the address present.
         h.Manager.SetRemoteServer(false);
@@ -153,7 +206,7 @@ public sealed class RemoteLinkHostTests
     }
 
     [Fact]
-    public async Task Changed_never_runs_two_notifications_at_once_and_a_throwing_subscriber_does_not_stop_the_settings()
+    public async Task Changed_notifications_never_overlap_even_when_published_from_many_threads()
     {
         await using var h = new Harness([Lan]);
         var inside = 0;
@@ -161,11 +214,25 @@ public sealed class RemoteLinkHostTests
         h.Host.Changed.Subscribe(_ =>
         {
             if (Interlocked.Increment(ref inside) > 1) overlapped = true;
-            Thread.Sleep(2);
+            // Slow, so that publishes arriving from other threads meanwhile would collide if they were not serialized.
+            Thread.Sleep(30);
             Interlocked.Decrement(ref inside);
-            // Every notification throws: the host must trace it and carry on.
-            throw new InvalidOperationException("subscriber failed");
         });
+
+        // Each pairing to a port nobody listens on ends on its own pool thread with a LastPair publish: eight at once.
+        var endpoint = $"127.0.0.1:{FreePort()}";
+        Enumerable.Range(0, 8).ToList().ForEach(_ => h.Host.BeginPair(endpoint, PairingCode.Format(PairingCode.New())));
+        Eventually(() => h.Host.LastPair.HasValue, "the first attempt's outcome");
+        Thread.Sleep(600);
+
+        Assert.False(overlapped);
+    }
+
+    [Fact]
+    public async Task A_throwing_Changed_subscriber_does_not_stop_the_settings()
+    {
+        await using var h = new Harness([Lan]);
+        h.Host.Changed.Subscribe(_ => throw new InvalidOperationException("subscriber failed"));
 
         h.Manager.SetRemoteListen(null, h.Port);
         h.Manager.SetRemoteServer(true);
@@ -173,7 +240,6 @@ public sealed class RemoteLinkHostTests
         h.Manager.SetRemoteServer(false);
         Eventually(() => h.Host.Server.State == LinkState.Off, "off, so a later setting still applied");
 
-        Assert.False(overlapped);
         lock (h.Traces) Assert.Contains(h.Traces, t => t.Contains("a Changed subscriber threw"));
     }
 
@@ -232,7 +298,7 @@ public sealed class RemoteLinkHostTests
         h.Manager.SetRemoteServer(true);
         Eventually(() => h.Host.Server.State == LinkState.Problem, "the problem status");
         Assert.Contains("in use by another process", h.Host.Server.Problem);
-        LetTheCheckBeScheduled();
+        h.WaitForScheduled(1);
 
         store.Failing = false;
         h.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks);

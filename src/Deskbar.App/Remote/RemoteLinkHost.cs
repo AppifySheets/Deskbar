@@ -70,7 +70,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     // The client, built by StartClient (guarded by clientGate); null while its stored pairing cannot be read.
     readonly object clientGate = new();
     LinkClient? client;
-    IDisposable clientWatch = Disposable.Empty;
+    readonly SerialDisposable clientWatch = new();
 
     // Written only while holding `applying` (running, applied) or from a status event; read from anywhere.
     volatile Running? running;
@@ -135,24 +135,36 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     // Builds the one LinkClient, which dials its stored pairing from its own constructor. Reading that pairing can throw
     // (a file another program holds, see DpapiSecretStore.Load): then there is no client yet, the status says why, and
     // the build is tried again in 30 s, so the app starts all the same and the link heals itself.
+    //
+    // Only the building and the field are under clientGate. Subscribing (which replays the status at once) and
+    // publishing are outside it, so a Changed subscriber never runs while the gate is held.
     void StartClient()
     {
+        LinkClient? made = null;
+        Exception? failed = null;
         lock (clientGate)
         {
             if (Volatile.Read(ref disposed) == 1 || client is not null) return;
             try
             {
-                var made = new LinkClient(identity, secrets, LinkTimings.Default);
+                made = new LinkClient(identity, secrets, LinkTimings.Default);
                 client = made;
-                // Replays the current status at once, so clientState is set from here on.
-                clientWatch = made.Status.Subscribe(SetClient);
             }
             catch (Exception e)
             {
-                trace($"remote link: the client could not start: {e.Message}");
-                SetClient(new LinkStatus(LinkState.Problem, Problem: $"Could not read the stored pairing: {e.Message}"));
-                clientRetryTimer.Disposable = Observable.Timer(RetryEvery, scheduler).Subscribe(_ => StartClient());
+                failed = e;
             }
+        }
+
+        if (made is not null)
+            // Replays the current status at once, so clientState is set from here on. A SerialDisposable, so a dispose
+            // that came in meanwhile also ends this subscription.
+            clientWatch.Disposable = made.Status.Subscribe(SetClient);
+        else if (failed is not null)
+        {
+            trace($"remote link: the client could not start: {failed.Message}");
+            SetClient(new LinkStatus(LinkState.Problem, Problem: $"Could not read the stored pairing: {failed.Message}"));
+            clientRetryTimer.Disposable = Observable.Timer(RetryEvery, scheduler).Subscribe(_ => StartClient());
         }
     }
 
@@ -377,8 +389,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         {
             toClose = client;
             client = null;
-            clientWatch.Dispose();
         }
+        clientWatch.Dispose();
         if (toClose is not null) await toClose.DisposeAsync().ConfigureAwait(false);
         changed.OnCompleted();
     }

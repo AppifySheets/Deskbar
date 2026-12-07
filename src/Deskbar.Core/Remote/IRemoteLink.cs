@@ -27,7 +27,7 @@ public interface IRemoteLink
     Result<(string Code, string Endpoint, DateTimeOffset Until)> NewPairingCode();
 
     // Client side: start pairing with the server at `endpoint` using its code. Returns once the attempt has begun; the
-    // outcome shows in Client.
+    // outcome, success or failure, shows in LastPair (and in Client once paired).
     Result BeginPair(string endpoint, string code);
 
     // Client side: drop the pairing with the server and its stored key.
