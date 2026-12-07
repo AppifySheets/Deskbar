@@ -144,7 +144,7 @@ public static class CommentWake
             // resumable (hasTranscript asks for its folder too), yet it may be alive, idle with a live waiter or open in
             // VS Code, and a second session would then work the task beside it.
             : startsNew && task.IsOpen && task.Sessions.Count > 0 && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
-              && !task.Sessions.Any(session => !session.Replaced && listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
+              && !task.Sessions.Any(session => !session.Replaced && !session.Moved && listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
                 ? new WakePlan.StartNew()
             : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst, task.Comments);
 
@@ -184,11 +184,12 @@ public static class CommentWake
 
     /// <summary>
     /// The session a message to these sessions goes to (PlanFor's pick, SessionRank): not replaced, not ended by the user
-    /// (Deskbar-reports #32), with a transcript, live
+    /// (Deskbar-reports #32), not moved to another task (TaskSession.Moved, Deskbar task 7aeaa377: it works there now, and
+    /// this task's comment would land in that other work), with a transcript, live
     /// first, then the last to write on the thread, then the newest joined. CommentWaker asks it too, to judge the session a
     /// waiting message will reach (a typed comment's, TypedDue; a held one's, Released) rather than any of the task's.
     /// </summary>
     public static Maybe<TaskSession> Chosen(IReadOnlyList<TaskSession> sessions, Func<TaskSession, bool> hasTranscript,
         IReadOnlyList<TaskComment>? comments = null) =>
-        sessions.Where(s => !s.Replaced && !s.EndedByUser && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
+        sessions.Where(s => !s.Replaced && !s.EndedByUser && !s.Moved && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
 }

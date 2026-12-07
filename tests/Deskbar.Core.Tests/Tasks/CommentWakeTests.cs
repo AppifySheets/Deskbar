@@ -549,4 +549,15 @@ public sealed class CommentWakeTests
 
         Assert.Equal(new WakePlan.StopThenResume(session, "aaaaaaaa"), plan);
     }
+
+    // Deskbar task 7aeaa377: a comment on a task never goes to a session that moved on to another task.
+    [Fact]
+    public void Chosen_skips_a_session_that_moved_to_another_task()
+    {
+        var moved = Session("aaaaaaaa-1", 20) with { MovedAt = DateTimeOffset.UnixEpoch };
+        var other = Session("aaaaaaaa-2", 0, live: false);
+
+        Assert.Equal("aaaaaaaa-2", CommentWake.Chosen([moved, other], Everyone).Value.Id);
+        Assert.True(CommentWake.Chosen([moved], Everyone).HasNoValue);
+    }
 }

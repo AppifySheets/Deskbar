@@ -143,7 +143,7 @@ public static class KeepWarm
             // latest by Joined would have warmed the copy. With nothing listed it is the latest by Joined, as before.
             .Select(task => (Task: task, Latest: ReserveStop.SessionToStop(task.Sessions, listed ?? [])))
             // Nor one the user ended with End (TaskSession.EndedByUser, Deskbar-reports #32): warming it would wake it.
-            .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false })
+            .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false, Value.Moved: false })
             .Select(pair => (pair.Task, Session: pair.Latest.Value,
                 Since: pair.Task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
                     ? Maybe.From((At: pair.Task.WaitingSince.GetValueOrDefault(pair.Task.Raised), Asked: true))

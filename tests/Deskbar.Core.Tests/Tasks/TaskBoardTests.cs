@@ -1121,4 +1121,68 @@ public class TaskBoardTests
         Assert.True(session.IsLive);
         Assert.False(session.EndedByUser);
     }
+
+    // Deskbar task 7aeaa377: on 2026-12-02 a session joined a plan task by mistake, went back to its own task two minutes
+    // later, and the plan task went on treating it as its session for the rest of the day. Joining another task now marks
+    // the entry left behind as moved, at that moment; coming back replaces the entry with an unmarked one.
+    [Fact]
+    public void Joining_another_task_marks_the_entry_left_behind_moved_and_coming_back_clears_it()
+    {
+        var board = Note(Claudes(TaskBoard.Empty, id1, ws), id2, ws);
+        Later();
+        var moved = board.Join(id2, Session("s1"), clock).Value;
+
+        var left = Get(moved, id1).Sessions.Single();
+        Assert.False(left.IsLive);
+        Assert.Equal(clock, left.MovedAt.GetValueOrDefault());
+        Assert.False(Get(moved, id2).Sessions.Single().Moved);
+
+        Later();
+        var back = moved.Join(id1, Session("s1"), clock).Value;
+        Assert.False(Get(back, id1).Sessions.Single().Moved);
+        Assert.True(Get(back, id1).Sessions.Single().IsLive);
+        Assert.Equal(clock, Get(back, id2).Sessions.Single().MovedAt.GetValueOrDefault());
+    }
+
+    // A session that only ENDED (SessionEnd, no other task) is not marked: it is still the task's, to resume.
+    [Fact]
+    public void A_session_that_only_ended_is_not_moved()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws).SessionEnded("s1", clock);
+
+        Assert.False(Get(board, id1).Sessions.Single().Moved);
+        Assert.False(Get(board.WithMovesMarked(), id1).Sessions.Single().Moved);
+    }
+
+    // The load-time pass for entries saved before the mark existed: an ended entry whose session joined another task
+    // LATER is marked moved at the moment it ended. The entry the session is on, one rejoined after the other task, a
+    // closed task's and a /clear-replaced one are left as they are, and no task counts as edited.
+    [Fact]
+    public void Loading_marks_an_entry_left_for_a_later_join_elsewhere()
+    {
+        var t0 = clock;
+        TaskSession Entry(string id, int joined, int? ended) =>
+            new(id, @"C:\repos\TaskSpaces", t0.AddMinutes(joined), ended is { } e ? t0.AddMinutes(e) : Maybe<DateTimeOffset>.None);
+        TaskItem Task(Guid id, TaskStatus status, params TaskSession[] sessions) =>
+            new(id, "t", ws, status, "", Maybe<string>.None, t0, t0, t0, sessions, []);
+        var board = new TaskBoard([
+            // s1 joined the plan (id1) at 1 and its own task (id2) again at 3: the plan's entry is the one it left.
+            Task(id1, TaskStatus.Backlog, Entry("s1", 1, 2)),
+            Task(id2, TaskStatus.WaitingOnYou, Entry("s1", 3, null)),
+            // s2 left id4 for id3 at 8, so id4's entry is the one left; id3's is its own.
+            Task(id3, TaskStatus.InProgress, Entry("s2", 8, null)),
+            Task(id4, TaskStatus.InProgress, Entry("s2", 6, 8), Entry("s1", 0, 1) with { ReplacedAt = t0 }),
+            Task(id5, TaskStatus.Closed, Entry("s1", 0, 1)),
+        ]);
+
+        var marked = board.WithMovesMarked();
+
+        Assert.Equal(t0.AddMinutes(2), Get(marked, id1).Sessions.Single().MovedAt.GetValueOrDefault());
+        Assert.False(Get(marked, id2).Sessions.Single().Moved);
+        Assert.False(Get(marked, id3).Sessions.Single().Moved);
+        Assert.Equal(t0.AddMinutes(8), Get(marked, id4).Sessions.Single(s => s.Id == "s2").MovedAt.GetValueOrDefault());
+        Assert.False(Get(marked, id4).Sessions.Single(s => s.Id == "s1").Moved);
+        Assert.False(Get(marked, id5).Sessions.Single().Moved);
+        Assert.Equal(board.Tasks.Select(t => t.UpdatedAt), marked.Tasks.Select(t => t.UpdatedAt));
+    }
 }

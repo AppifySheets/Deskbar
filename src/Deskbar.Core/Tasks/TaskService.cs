@@ -158,7 +158,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         (Board.BatchOf(id) is { HasValue: true } batch
             ? batch.Value.Sessions.Any(s => s.Id == session.Id)
                 ? Maybe<TaskSession>.None
-                : batch.Value.Sessions.Where(s => !s.Replaced).OrderBy(s => s.IsLive).ThenBy(s => s.Joined).TryLast()
+                : batch.Value.Sessions.Where(s => !s.Replaced && !s.Moved).OrderBy(s => s.IsLive).ThenBy(s => s.Joined).TryLast()
             : Board.Holder(id, session.Id, runs ?? (_ => true))).Match(
             holder => HandOver(id, session, holder).Map(carried => Maybe.From(new HandedOver(holder, carried))),
             () => Join(id, session).Map(() => Maybe<HandedOver>.None));

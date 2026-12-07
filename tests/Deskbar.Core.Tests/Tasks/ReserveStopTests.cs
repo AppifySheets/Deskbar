@@ -326,4 +326,15 @@ public sealed class ReserveStopTests
         Assert.False(ReserveStop.StillTheWindow(until, Reading(until.AddHours(3), now.AddDays(3))));
         Assert.False(ReserveStop.StillTheWindow(until, null));
     }
+
+    // Deskbar task 7aeaa377: a session that moved to another task is never this task's to stop, even while it runs (it runs
+    // for that task); on 2026-12-02 the task it had left took seven reserve stops for it.
+    [Fact]
+    public void A_session_that_moved_to_another_task_is_never_the_one_to_stop()
+    {
+        var moved = Session("moved", 15) with { MovedAt = new DateTimeOffset(2026, 11, 28, 16, 0, 0, TimeSpan.Zero) };
+
+        Assert.Equal("first", ReserveStop.SessionToStop([Session("first", 11), moved], [Listed("moved", process: true)]).Value.Id);
+        Assert.True(ReserveStop.SessionToStop([moved], [Listed("moved", process: true)]).HasNoValue);
+    }
 }

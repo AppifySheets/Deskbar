@@ -309,4 +309,37 @@ public class ClaudeChatStreamTests
 
         Assert.Equal(new ChatSource(ChatSourceKind.Live, null, "fresh"), source);
     }
+
+    // Deskbar task 7aeaa377: a session that moved to another task runs for THAT task. The page of the task it left never
+    // follows it as running, prefers any session still its own, and shows a moved one only up to the move.
+    [Fact]
+    public void A_session_that_moved_on_is_followed_last_never_as_running_and_only_up_to_the_move()
+    {
+        var moved = Session("moved", 100, ended: true) with { MovedAt = T0.AddSeconds(101) };
+        var states = new Dictionary<string, SessionState> { ["moved"] = SessionState.Working, ["own"] = SessionState.Ended };
+
+        var alone = Choose([moved], states, "moved");
+        Assert.Equal(ChatSourceKind.Ended, alone.Kind);
+        Assert.Equal(T0.AddSeconds(101), alone.Until.GetValueOrDefault());
+
+        var withOwn = Choose([moved, Session("own", 0, ended: true)], states, "moved", "own");
+        Assert.Equal("own", withOwn.SessionId);
+        Assert.True(withOwn.Until.HasNoValue);
+    }
+
+    [Fact]
+    public void Cut_keeps_the_chat_up_to_the_move_and_drops_the_turn()
+    {
+        ChatItem Message(string id, int seconds) => new ChatMessage(id, ChatRole.Claude, id, 0, false, T0.AddSeconds(seconds));
+        var update = new ChatUpdate([Message("before", 0), Message("at", 10), Message("after", 11), Message("later", 20)], true, 5)
+        {
+            Progress = new ChatProgress(true, T0, 3, []),
+        };
+
+        var cut = ClaudeChatSource.Cut(update, T0.AddSeconds(10));
+
+        Assert.Equal(["before", "at"], cut.Items.Select(i => i.Id));
+        Assert.Same(ChatProgress.None, cut.Progress);
+        Assert.Same(update, ClaudeChatSource.Cut(update, Maybe<DateTimeOffset>.None));
+    }
 }
