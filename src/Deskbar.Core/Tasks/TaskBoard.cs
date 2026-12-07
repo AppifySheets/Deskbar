@@ -1164,12 +1164,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<TaskBoard> OfferMove(Guid id, Guid workspace, string markdown, DateTimeOffset now, Guid newId) =>
         Tasks.TryFirst(t => t.Id == id) is { HasValue: true, Value.MoveOffered: true }
             ? Result.Failure<TaskBoard>("A move was already offered on this task")
-            : Comment(id, TaskComment.DeskbarAuthor, markdown, now, newId)
-                .Bind(board => board.Change(id, t => t with
-                {
-                    MoveOffered = true,
-                    Comments = t.Comments.Select(c => c.Id == newId ? c with { OffersMove = workspace } : c).ToArray(),
-                }));
+            : Tasks.TryFirst(t => t.Id == id) is { HasValue: true } before
+                ? Comment(id, TaskComment.DeskbarAuthor, markdown, now, newId)
+                    .Bind(board => board.Change(id, t => t with
+                    {
+                        MoveOffered = true,
+                        Comments = t.Comments.Select(c => c.Id == newId ? c with { OffersMove = workspace } : c).ToArray(),
+                        // The task's last change stays what it was (review finding 7): the went-quiet check and the start
+                        // queue read UpdatedAt, and an offer is not work on the task.
+                        UpdatedAt = before.Value.UpdatedAt,
+                    }))
+                : Result.Failure<TaskBoard>($"No task with id {id}");
 
     /// <summary>
     /// The offer in comment <paramref name="commentId"/>, while it is unsettled: the task it is on and the workspace it

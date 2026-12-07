@@ -1768,8 +1768,11 @@ public sealed partial class TasksBoard : IDisposable
     /// "Move to …" or "Keep it here" under Deskbar's move offer (Deskbar task bfa53bb3, TaskService.AnswerMoveOffer). A
     /// move goes through Moving, as the Move menu's does, so the line keeps its place while the panel redraws it elsewhere.
     /// </summary>
+    // A move to a workspace deleted since the offer is refused (review finding 3): the task would land on a dead id, and
+    // the next prune would leave it on no workspace at all. Keep it here still works.
     public Result AnswerMoveOffer(Guid comment, bool move) =>
         Report(tasks.Board.OpenMoveOffer(comment)
+            .Ensure(open => !move || manager.State.Workspaces.Any(w => w.Id == open.To), "That workspace no longer exists")
             .Bind(open => move
                 ? Moving(() => tasks.AnswerMoveOffer(comment, true, NameOf(open.To)))
                 : tasks.AnswerMoveOffer(comment, false, NameOf(open.To))), TaskOfComment(comment));
@@ -2531,7 +2534,10 @@ public sealed partial class TasksBoard : IDisposable
             At = comment.At,
             // Deskbar's offer to move the task (Deskbar task bfa53bb3): the workspace it names, which the page puts on the
             // Move button while the offer is unsettled.
-            MoveOffer = comment.OffersMove.HasValue ? NameOf(comment.OffersMove) : null,
+            // A workspace deleted since has no name to show and nowhere to move to: the line is then a plain Deskbar line.
+            MoveOffer = comment.OffersMove.HasValue && manager.State.Workspaces.Any(w => w.Id == comment.OffersMove.Value)
+                ? NameOf(comment.OffersMove)
+                : null,
         };
     }
 
