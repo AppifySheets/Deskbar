@@ -625,8 +625,19 @@ public static class ManagerSession
         // judged by auto mode's checker, not asked; only repeated blocks turn into a question on the page. Where the page
         // cannot show one it runs in dontAsk and such a command is refused. The wording covers both, since the briefing
         // is written without knowing the mode.
+        // Task fd1fad6c (the user: "give yourself permission for moving tasks"): ONE SHIM COMMAND PER CALL, NOTHING AFTER IT.
+        // On 2026-12-07 the manager ran `<shim> task move c200edf4 Deskbar; <shim> task show c200edf4 | grep -E ...` to
+        // move a task and check where it landed, and auto mode's checker blocked it as "Destructive or Unwanted Actions";
+        // the user then ran the bare move with `!` and it worked. The move was never missing a permission: the task rule
+        // in StartArguments covers it. What its transcript shows is that every lone shim call that day was let through
+        // in under a second (the rule), while both calls piped into grep took 1.8 and 2.3 seconds, the checker's time,
+        // and one of them was refused. A probe on Claude Code 2.1.337 and 2.1.339 in dontAsk let every one of those forms
+        // through, and a --bg auto probe on 2.1.339 decided the piped form in 8 ms, so the rule matches them in a probe;
+        // which part sent the manager's call to the checker was not reproduced. So the briefing takes the
+        // whole class away: one shim command per call, its reply read whole (it is short JSON), never chained or piped.
         "Free text always goes on stdin with - in its place, never quoted on the command line. Anything off the Allowed list and the reads below may be blocked "
             + "(or wait for the user's yes on your page), so run only what the user's request needs, and the shim always as written: never through a variable, loop or $( ). "
+            + "One shim command per call, nothing chained or piped after it (no ;, && or | grep): its reply is short, read it whole; a chained or piped call goes to auto mode's checker, which blocked a task move. "
             + "If a block or refusal stops something the user asked for, tell them in one line what was blocked and why; never rephrase the command to get past it.",
         // Task a2e7022d: a Done task's close is allowed, only on the user's word (the shim cannot tell who asked). Same two
         // lines as the refusal they replace, under the 40 line cap.
