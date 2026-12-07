@@ -544,4 +544,118 @@ public sealed class StalledTasksTests
         Assert.Same(waiting, step.Board);
         Assert.Empty(step.Nudged);
     }
+
+    // A SESSION WAITING ON ITS OWN JOB (Deskbar task 8a915875, option B). A session that ended its turn (Stop hook after its
+    // last prompt) while a background job of its own runs stays listed busy. It used to count
+    // as busy, so its task never went quiet. Now it is passed as ownJob: not busy for this rule, and asked after an hour.
+    [Fact]
+    public void A_session_waiting_on_its_own_job_is_asked_after_an_hour_not_after_15_minutes()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+
+        var early = StalledTasks.Step(board, S1Works, S1Works, NoneBusy, At(15), ownJob: S1Works);
+        Assert.Empty(early.Nudge);
+        // Not worked: the clock does not restart while the session only waits on its job.
+        Assert.False(early.LastBusy.ContainsKey(id1));
+
+        var justBefore = StalledTasks.Step(early.Board, S1Works, S1Works, early.LastBusy, At(59), ownJob: S1Works);
+        Assert.Empty(justBefore.Nudge);
+
+        var hour = StalledTasks.Step(justBefore.Board, S1Works, S1Works, justBefore.LastBusy, At(60), ownJob: S1Works);
+        Assert.Equal([id1], hour.Nudge);
+        Assert.Equal([id1], hour.OnOwnJob);
+    }
+
+    // The hour counts from the last time the session was in a turn, as the 15 minutes do.
+    [Fact]
+    public void The_hour_counts_from_the_end_of_the_last_turn()
+    {
+        var inTurn = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), S1Works, S1Works, NoneBusy, At(10));
+        Assert.Equal(At(10), inTurn.LastBusy[id1]);
+
+        var before = StalledTasks.Step(inTurn.Board, S1Works, S1Works, inTurn.LastBusy, At(69), ownJob: S1Works);
+        Assert.Empty(before.Nudge);
+        Assert.Equal(At(10), before.LastBusy[id1]);
+
+        var after = StalledTasks.Step(before.Board, S1Works, S1Works, before.LastBusy, At(70), ownJob: S1Works);
+        Assert.Equal([id1], after.Nudge);
+    }
+
+    // Before the fix: the same session, listed busy and passed without ownJob, was never asked at all.
+    [Fact]
+    public void Without_own_job_a_busy_session_still_holds_its_task()
+    {
+        var step = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), S1Works, S1Works, NoneBusy, At(120));
+
+        Assert.Empty(step.Nudge);
+        Assert.Empty(step.OnOwnJob);
+    }
+
+    // The ask wakes the session with a prompt, so a session that answers is in a turn again; one that stays on its job and
+    // says nothing within Answer is handed back, since waiting on its own job no longer holds the hand-back off.
+    [Fact]
+    public void An_asked_session_still_waiting_on_its_job_is_handed_back_after_the_answer_window()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), S1Works, S1Works, NoneBusy, At(60), ownJob: S1Works);
+        Assert.Equal([id1], asked.Nudge);
+
+        var later = StalledTasks.Step(asked.Board, S1Works, S1Works, asked.LastBusy, At(60) + StalledTasks.Answer, asked.Nudged,
+            ownJob: S1Works);
+
+        Assert.Equal([id1], later.HandedBack);
+        Assert.Equal(Assignee.Me, Get(later.Board, id1).Assignee);
+    }
+
+    // A handed-back task is taken back when its session WORKS again; a session only waiting on its own job does not.
+    [Fact]
+    public void A_handed_back_task_is_not_taken_back_by_a_session_waiting_on_its_own_job()
+    {
+        var handed = Unanswered(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        Assert.Equal(Assignee.Me, Get(handed.Board, id1).Assignee);
+
+        var step = StalledTasks.Step(handed.Board, S1Works, S1Works, handed.LastBusy, At(30), handed.Nudged, ownJob: S1Works);
+
+        Assert.Empty(step.TakenBack);
+        Assert.Equal(Assignee.Me, Get(step.Board, id1).Assignee);
+    }
+
+    // A task with two sessions, one in a turn and one waiting on its job, is worked: the one in a turn keeps it.
+    [Fact]
+    public void A_session_in_a_turn_keeps_the_task_when_another_waits_on_its_job()
+    {
+        var board = Claudes(TaskBoard.Empty, id1).Join(id1, Session("s2"), t0).Value;
+        var both = new HashSet<string> { "s1", "s2" };
+
+        var step = StalledTasks.Step(board, both, both, NoneBusy, At(120), ownJob: S1Works);
+
+        Assert.Empty(step.Nudge);
+        Assert.Equal(At(120), step.LastBusy[id1]);
+    }
+
+    // One session idle with nothing running and one on its own job: the job will wake the task, so it gets the hour.
+    [Fact]
+    public void An_idle_session_beside_one_on_its_own_job_still_gives_the_hour()
+    {
+        var board = Claudes(TaskBoard.Empty, id1).Join(id1, Session("s2"), t0).Value;
+
+        var early = StalledTasks.Step(board, S1Works, S1Works, NoneBusy, At(30), ownJob: S1Works);
+        Assert.Empty(early.Nudge);
+
+        var hour = StalledTasks.Step(early.Board, S1Works, S1Works, early.LastBusy, At(60), ownJob: S1Works);
+        Assert.Equal([id1], hour.Nudge);
+    }
+
+    // The trace's "waited on a job of its own for 60 minutes" is for quiet asks only: a task handed back before every
+    // hand-back carried its ask gets its one ask at once, and is not reported as having had the hour (review of the branch).
+    [Fact]
+    public void A_one_time_ask_is_not_reported_as_an_hour_on_its_own_job()
+    {
+        var legacy = HandedBackUnasked(Claudes(TaskBoard.Empty, id1), id1);
+
+        var step = StalledTasks.Step(legacy, S1Works, S1Works, NoneBusy, At(20), ownJob: S1Works);
+
+        Assert.Equal([id1], step.Unasked);
+        Assert.Equal([id1], step.Nudge);
+        Assert.Empty(step.OnOwnJob);
+    }
 }
