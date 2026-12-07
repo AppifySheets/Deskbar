@@ -37,11 +37,12 @@ public partial class TasksWindow
     static readonly Brush StrongCellFill = Frozen(0xFF, 0x22, 0x24, 0x2A);
     const string StrongTag = "matrix-strong";
 
-    // The compact columns of a Matrix line: tick, title, flags, (no status chip, no sessions, no assignee, no age), chip, comments, (no action), "…".
+    // The compact columns of a Matrix line: tick, title, flags, (no status chip, no sessions, no assignee, no age), chip, comments, (no action), "…",
+    // (no cost: the last, task b6afd4f1, since a Matrix line orders its columns by the Part enum and Cost was added at its end).
     // 180 DIP of fixed columns, so a line in a cell keeps a title of 100 DIP or more at 780 DIP (TasksPanelLayout.MatrixFrom).
     // The flags column is two toggles' width with their borders (CompactFlagsColumn, task 735abbf5; it was 34, 2 short).
     static readonly IReadOnlyList<GridLength> CompactColumns =
-        [new(22), new(1, GridUnitType.Star), new(CompactFlagsColumn), new(0), new(0), new(0), new(0), new(64), new(34), new(0), new(24)];
+        [new(22), new(1, GridUnitType.Star), new(CompactFlagsColumn), new(0), new(0), new(0), new(0), new(64), new(34), new(0), new(24), new(0)];
 
     // THE WINDOW USED TO GROW FOR THE MATRIX HERE (FitWidthToView, GrowForMatrix, GiveBackListWidth, listNormal,
     // grownNormal, ListMinWidth and MatrixMinWidth as the window's MinWidth): two cells side by side need about 780 DIP,

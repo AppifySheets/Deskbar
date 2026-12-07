@@ -70,6 +70,9 @@ public partial class TasksWindow
 
     internal bool Dragging => drag is { Started: true };
 
+    /// <summary>For the tests: whether a press has armed a drag (started or not), which a sorted list refuses (task b6afd4f1).</summary>
+    internal bool DragArmed => drag is not null;
+
     /// <summary>For the tests: where the drop line is drawn, in the drag's coordinates, while a drag shows one.</summary>
     internal double? DropLineY => dropShown?.LineY;
 
@@ -112,6 +115,13 @@ public partial class TasksWindow
     {
         drag = null;
         if (renaming is not null) return;
+        // NO DRAG WHILE SORTED (task b6afd4f1, TaskSorts): a drop puts a line between two others, and a sorted list would
+        // move it straight back on the next redraw, so the drop would look like it failed. The Cost and Age headers' tooltips
+        // and the Inbox's Sort menu say so; "your order" brings the drag back. The Matrix is never sorted, so its drag to
+        // another cell stays, and neither is the slim List (TasksBoard.View), so its drags stay too. A subtask's entry
+        // dragged out of its parent's thread is not stopped (review of this change): freeing it is no reorder, and it
+        // only lands where the sort puts it.
+        var sorted = latest is { Matrix: false, Slim: false, Sort: not TaskSort.Own };
         if (fromThread)
         {
             // Only an entry inside the drag surface: the surface is what sees the release and lets the press go, and a
@@ -120,7 +130,7 @@ public partial class TasksWindow
                 drag = new DragState(id, at, Started: false, entry.Entry);
             return;
         }
-        if (!dragLines.TryGetValue(id, out var line) || line.Fixed) return;
+        if (sorted || !dragLines.TryGetValue(id, out var line) || line.Fixed) return;
         drag = new DragState(id, at, Started: false);
     }
 

@@ -35,7 +35,8 @@ namespace Deskbar.App;
 //     fold's own Refresh is the free one;
 //   - he has left the panel alone for IdleAfter (his "wait for me to be idle"): see the idle timer below;
 //   - he asks for a different list: a filter, the search, the Claude switch, the goal or assignee filter, Subtasks, the
-//     List / Matrix switch or the Stats view, or the workspace "Current workspace" follows (HoldShape). The hold is of
+//     List / Matrix switch or the Stats view, a sort (the Cost and Age headers, the Inbox's Sort menu, task b6afd4f1),
+//     or the workspace "Current workspace" follows (HoldShape). The hold is of
 //     what he was looking at, and that list is no longer on screen;
 //   - his own action brings a task that is not drawn: a note he adds (ShowAdded selects it), a task clicked on the bar or
 //     reached by a link (ShowTask), a subtask opened from a thread. The task he picked or opened must be on the list, so
@@ -163,7 +164,7 @@ public sealed partial class TasksBoard
     // holds or how it lays them out; the workspace in front only while "Current workspace" follows it (`shown` is the
     // filter resolved against it).
     string HoldShape(TaskWorkspaceFilter shown, bool byId) =>
-        $"{filter}|{shown}|{claudeFilter}|{goalFilter}|{assigneeFilter}|{search.Text}|{byId}|{statsShown}|{PanelState.HideSubtasks}|{PanelState.UngroupWorkspaces}|{manager.State.TasksMatrix}|{PanelState.Inbox}";
+        $"{filter}|{shown}|{claudeFilter}|{goalFilter}|{assigneeFilter}|{search.Text}|{byId}|{statsShown}|{PanelState.HideSubtasks}|{PanelState.UngroupWorkspaces}|{manager.State.TasksMatrix}|{PanelState.Inbox}|{PanelState.Sort}";
 
     // The groups and cells to draw: the fresh ones, or, while the list holds, the last drawn arrangement with each line's
     // fresh content (see the header). `whole` is the board with the pending closes, where a line the fresh view no longer

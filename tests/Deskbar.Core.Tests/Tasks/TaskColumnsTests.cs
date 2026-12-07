@@ -51,7 +51,12 @@ public class TaskColumnsTests
             Assert.Equal(123, set.InOrder[c.i]);
         });
 
-    // The defaults leave a full line's text columns far narrower than the old fixed line's 366 DIP for the same five.
+    // The defaults leave a full line's text columns far narrower than the old fixed line's 366 DIP for the same five: under
+    // 300 for those five, and the Cost column (task b6afd4f1) adds no more than its 46 DIP.
     [Fact]
-    public void The_default_text_columns_come_to_under_300_DIP() => Assert.True(Start.InOrder.Sum() <= 300);
+    public void The_default_text_columns_come_to_under_300_DIP_and_the_cost()
+    {
+        Assert.True(Start.InOrder.Sum() - Start.Cost <= 300);
+        Assert.True(Start.Cost <= 46);
+    }
 }

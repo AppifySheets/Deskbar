@@ -12,13 +12,18 @@ namespace Deskbar.App;
 // tasks, like a burndown or similar, with links to each task". The toolbar's Stats switch shows it in place of the List or
 // the Matrix; TaskStats (Core) makes the numbers and this only draws them. Top to bottom:
 //
-//   Open 34   Added, 7 days 120   Finished, 7 days 98   Median to finish 5.2 h
+//   Open 34   Added, 7 days 120   Finished, 7 days 98   Median to finish 5.2 h   Spent, 7 days $4,709
 //   OPEN AT THE END OF THE DAY          a line over the last 14 days, today at the right
 //   ADDED AND FINISHED PER DAY  ■ Added ■ Finished      two bars a day
 //   12 13 14 ... 25                                      the day of the month under each column
 //   TUE 25 NOV                                           the picked day, today until a column is clicked
 //   FINISHED 6   [chip] title                            each line a link: the panel leaves Stats and shows the task
 //   ADDED 9      [chip] title                            (TasksBoard.OpenFromStats)
+//   COSTLIEST, 7 DAYS  [chip] title  $142.41             the tasks that spent the most in the last 7 days, each a link
+//
+// THE MONEY (task b6afd4f1, Petre's pick "A, with the Stats part"): the "Spent, 7 days" tile and the costliest tasks of
+// those days, closed ones included, each figure what the task spent inside the 7 days (TaskStats.SpendingOf has the
+// why). At the end, after the picked day's lists, so the charts keep their day lists right under them.
 //
 // A burn-up rather than a burndown: the list has no fixed amount of work to burn down (about twenty new tasks a day), so
 // the open line is the burndown's line and the bars say why it moved.
@@ -37,6 +42,8 @@ public partial class TasksWindow
     static readonly Brush GridInk = Frozen(0xFF, 0x30, 0x32, 0x38);
     static readonly Brush PickedDay = Frozen(0x1A, 0xFF, 0xFF, 0xFF);
     static readonly Brush PanelSurface = Frozen(0xFF, 0x1E, 0x1F, 0x24);
+
+    internal const string StatsDollarsTag = "stats-dollars";
 
     const double LineChartHeight = 84;
     const double BarChartHeight = 96;
@@ -60,7 +67,8 @@ public partial class TasksWindow
 
     static string StatsSignature(TaskStatsView? stats) =>
         stats is null ? "" :
-        $"{stats.OpenNow}|{stats.AddedThisWeek}|{stats.FinishedThisWeek}|{stats.MedianToFinish}|{stats.Estimated}|" +
+        $"{stats.OpenNow}|{stats.AddedThisWeek}|{stats.FinishedThisWeek}|{stats.MedianToFinish}|{stats.Estimated}|{stats.SpentThisWeek}|" +
+        string.Join(',', stats.Costliest.Select(s => $"{s.Task.Id}{s.Task.Title}{s.Task.Status}{s.Dollars}")) + "|" +
         string.Join('\u0002', stats.Days.Select(d => $"{d.Date}:{d.OpenAtEnd}:" +
             string.Join(',', d.Added.Concat(d.Finished).Select(t => $"{t.Id}{t.Title}{t.Status}"))));
 
@@ -89,6 +97,23 @@ public partial class TasksWindow
         StatsPanel.Children.Add(DayList("Finished", picked.Finished));
         StatsPanel.Children.Add(DayList("Added", picked.Added));
         StatsLinks = picked.Finished.Concat(picked.Added).Select(t => t.Id).ToArray();
+        StatsPanel.Children.Add(Caption($"Costliest, {TaskStats.SpendDays} days", top: 14));
+        StatsPanel.Children.Add(CostliestList(stats.Costliest));
+        StatsCostliest = stats.Costliest.Select(s => s.Task.Id).ToArray();
+    }
+
+    /// <summary>For the tests: the costliest list's tasks, in order.</summary>
+    internal IReadOnlyList<Guid> StatsCostliest { get; private set; } = [];
+
+    // The costliest tasks of the spending window (task b6afd4f1): each a StatsLink with its dollars at the right, or a dim
+    // "None" while no session spent anything in those days.
+    UIElement CostliestList(IReadOnlyList<TaskSpend> spends)
+    {
+        var list = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        if (spends.Count == 0)
+            list.Children.Add(new TextBlock { Text = "None", FontSize = 11, Foreground = HeaderInk, Margin = new Thickness(4, 0, 0, 0) });
+        spends.ToList().ForEach(spend => list.Children.Add(StatsLink(spend.Task, TaskCostText.Dollars(spend.Dollars))));
+        return list;
     }
 
     // --- the four numbers ---
@@ -103,6 +128,9 @@ public partial class TasksWindow
             ("Finished, 7 days", $"{stats.FinishedThisWeek}", "Tasks marked Done or closed in the last 7 days"),
             ("Median to finish", stats.MedianToFinish.HasValue ? TaskStats.Span(stats.MedianToFinish.Value) : "none",
                 "The middle time from added to finished, over the tasks finished in the last 14 days"),
+            ($"Spent, {TaskStats.SpendDays} days", WholeDollars(stats.SpentThisWeek),
+                $"What Claude's sessions spent on tasks in the last {TaskStats.SpendDays} days, today included, at API list prices. "
+                + "Closed tasks count. The costliest are listed at the end."),
         }.ToList().ForEach(tile => tiles.Children.Add(new Border
         {
             Background = TileFill,
@@ -122,6 +150,10 @@ public partial class TasksWindow
         }));
         return tiles;
     }
+
+    // A tile's dollars: whole dollars with a thousands comma ("$4,709"), cents only under ten dollars, where they matter.
+    static string WholeDollars(decimal dollars) =>
+        dollars < 10m ? TaskCostText.Dollars(dollars) : "$" + Math.Round(dollars).ToString("#,0", CultureInfo.InvariantCulture);
 
     static TextBlock Caption(string text, double top = 10) => new()
     {
@@ -300,7 +332,9 @@ public partial class TasksWindow
         return decorations;
     }
 
-    Button StatsLink(TaskItem task)
+    // A task's line in the Stats lists: its status chip, its title as a link, and, in the costliest list, its dollars at
+    // the right end (task b6afd4f1).
+    Button StatsLink(TaskItem task, string? dollars = null)
     {
         var closed = task.Status == TaskStatus.Closed;
         var resting = closed ? TextDecorations.Strikethrough : null;
@@ -328,6 +362,20 @@ public partial class TasksWindow
         var chipCell = new Border { Width = 80, Child = chip };
         DockPanel.SetDock(chipCell, Dock.Left);
         line.Children.Add(chipCell);
+        if (dollars is not null)
+        {
+            var figure = new TextBlock
+            {
+                Tag = StatsDollarsTag,
+                Text = dollars,
+                FontSize = 11.5,
+                Foreground = DimInk,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 2, 0),
+            };
+            DockPanel.SetDock(figure, Dock.Right);
+            line.Children.Add(figure);
+        }
         line.Children.Add(title);
         var button = Flat(line, task.Title, () => Actions?.OpenFromStats?.Invoke(task.Id), new Thickness(4, 3, 4, 3));
         // LinkButton (TasksWindow.xaml): Flat's look with the content from the left edge, and a faint fill under the pointer.

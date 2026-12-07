@@ -279,6 +279,11 @@ public static class ControlUsage
                 + "      view (the Inbox's three tabs, Needs you, Claude and Notes; or Covey's 2 by 2: urgent and not urgent across,\n"
                 + "      important and not important down), remembered;\n"
                 + "      stats opens it on its Stats view (added, finished and open tasks per day, each task a link), not remembered"),
+            new("tasks-window", "sort own|longest|recent|costliest|cheapest",
+                "order the panel's lines inside each group and caption, as the List's Cost and Age headers and the Inbox's\n"
+                + "      Sort menu do: longest or recent by the time a line shows (the List's age, the Inbox line's time in its\n"
+                + "      state), costliest or cheapest by what the task's sessions spent; own is your order. Remembered, one sort\n"
+                + "      for the List and the Inbox; dragging a line is off while sorted"),
             new("task", "assign <id> me|claude",
                 "hand a task to yourself or to Claude, as the tasks window's \"Assign to\" menu does. The bar lists only the tasks\n"
                 + "      assigned to you; a note assigned to Claude is offered to a new session on its workspace"),

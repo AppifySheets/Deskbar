@@ -453,6 +453,9 @@ public sealed partial class RemoteControl
             finishedLast7Days = stats.FinishedThisWeek,
             medianHoursToFinish = stats.MedianToFinish.HasValue ? Math.Round(stats.MedianToFinish.Value.TotalHours, 1) : (double?)null,
             estimated = stats.Estimated,
+            // The Stats view's money (task b6afd4f1): what was spent in the last 7 local days and the costliest tasks then.
+            spentLast7Days = stats.SpentThisWeek,
+            costliestLast7Days = stats.Costliest.Select(s => new { id = s.Task.Id, title = s.Task.Title, status = StatusName(s.Task.Status), dollars = s.Dollars }).ToArray(),
             days = stats.Days.Select(d => new
             {
                 date = d.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
@@ -484,6 +487,26 @@ public sealed partial class RemoteControl
             : Reply(showTasksStats(), () => new { shown = true, stats = true }),
         _ => ControlReply.Fail(ControlUsage.LineFor("tasks-window")),
     };
+
+    // `tasks-window sort own|longest|recent|costliest|cheapest` (task b6afd4f1): the List's Cost and Age headers' and the
+    // Inbox's Sort menu's twin, kept with the panel's state (TasksPanelState.Sort, TaskSorts has the rules). Like list and
+    // matrix it needs no window: the panel reads it at its next draw.
+    ControlReply TasksWindowSort(string how)
+    {
+        var sort = how.ToLowerInvariant() switch
+        {
+            "own" => TaskSort.Own,
+            "longest" => TaskSort.LongestFirst,
+            "recent" => TaskSort.RecentFirst,
+            "costliest" => TaskSort.CostliestFirst,
+            "cheapest" => TaskSort.CheapestFirst,
+            _ => (TaskSort?)null,
+        };
+        return sort is not { } picked
+            ? ControlReply.Fail(ControlUsage.LineFor("tasks-window"))
+            : Reply(manager.SaveTasksPanel((manager.State.TasksPanel ?? Persistence.TasksPanelState.Default) with { Sort = picked }),
+                () => new { sort = how.ToLowerInvariant() });
+    }
 
     // The Inbox view on or off, kept with the rest of the panel's state; a no-op when it already is.
     Result SetInbox(bool on) =>

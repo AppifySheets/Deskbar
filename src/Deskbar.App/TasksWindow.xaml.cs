@@ -712,7 +712,7 @@ public partial class TasksWindow : Window
         // The Matrix always draws its four cells, empty or not, so it needs no empty line.
         EmptyText.Visibility = Keys.Count == 0 && !view.Matrix ? Visibility.Visible : Visibility.Collapsed;
         // The column header (task 3df2d28f) heads full lines only: not the Matrix, not slim lines, not an empty list.
-        PaintColumnHeader(!view.Matrix && !slimLines && Keys.Count > 0);
+        PaintColumnHeader(!view.Matrix && !slimLines && Keys.Count > 0, view.Sort);
         PaintActiveCell();
         PaintAddPlace();
     }
@@ -757,6 +757,9 @@ public partial class TasksWindow : Window
             // The two width flags (Task 8): which line is drawn and whether the view switch shows. Not the width itself, so
             // a grip drag that crosses neither threshold redraws nothing.
             $"{view.Matrix}{view.MatrixAllowed}{view.Slim}",
+            // The sort in force (task b6afd4f1): a sort that moves no line (a group already in that order, a list with no
+            // costs) still repaints the Cost and Age headers and the Inbox's Sort button.
+            $"{view.Sort}",
             // The Stats view (task 521d2b07): its numbers and every task it lists, so a status changing redraws it.
             StatsSignature(view.Stats),
             // A List row's WorkingCount is in its line below (Task 8): a new agents list that only starts or stops Claude
@@ -789,6 +792,8 @@ public partial class TasksWindow : Window
         // Whether the menu offers Start anyway and Hold (task baf83d68): the menu reads the drawn row, so a line whose
         // session went to or came from a terminal is redrawn even when its text did not change.
         $"{r.StartsAnyway}|{r.Holds}|" +
+        // The Cost cell (task b6afd4f1): the costs are read every few minutes, and a new figure changes nothing else.
+        $"{r.Cost?.Dollars}|" +
         // The ring or the disc, the chip's word and the tooltip line (task 8470d176): GitHub's answer changes nothing else.
         $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
         SubtasksSignature(r) + "|" +
@@ -1158,6 +1163,9 @@ public partial class TasksWindow : Window
         // here to the proper tasks window"). The bar's lines lost theirs that day, so the panel at its usual slim width
         // must show it, not only its tooltip. None in a Matrix line (no column there).
         Control(At(Part.Age), compactLines ? null : AgeOf(row));
+        // THE COST (task b6afd4f1): what the task's sessions spent on it, on a full line only (the slim line and the Matrix
+        // have no column for it, SlimColumns, CompactColumns).
+        Control(At(Part.Cost), full ? CostOf(row) : null);
         Control(At(Part.Place), PlaceChip(row));
         var comments = CommentsButton(row);
         Control(At(Part.Comments), comments);
@@ -1341,8 +1349,9 @@ public partial class TasksWindow : Window
     // ListOrder). Before it a full line had fixed columns sized for the widest thing each could ever hold, 560 DIP in all:
     // the toggles after the title (56), status chip (72), sessions (116, for "2 sessions, 1 live"), assignee (46), age (44),
     // workspace chip (88), comments (40), action (52) and "…" (24). Now the five text columns start at about 300 DIP in
-    // all and Petre resizes them from the header, and the buttons sit together at the right end, as narrow as their
-    // glyphs. The age stays left-aligned in its own column so its x never follows the text length. The full line is
+    // all (346 with the sixth, Cost, since task b6afd4f1) and Petre resizes them from the header, and the buttons sit
+    // together at the right end, as narrow as their glyphs. The age stays left-aligned in its own column so its x
+    // never follows the text length. The full line is
     // drawn only from 850 DIP (TasksPanelLayout.SlimBelow; narrower, the slim line below). It was drawn from 710, the
     // width at which its columns merely fitted beside a 100 DIP title, until Petre's "wider bar renders worse than
     // narrow" (task 39d58e5b): the title then wrapped into five lines where the slim line read it in one. From 850 the
@@ -1704,6 +1713,25 @@ public partial class TasksWindow : Window
         ages[row.Id] = (text, row.Created);
         return text;
     }
+
+    // A full line's Cost cell (task b6afd4f1): the dollars at API list prices, right-aligned so the figures line up down
+    // the column, in the age's small dim text; hover gives the breakdown the task window's chip gives (TaskCostText
+    // .Breakdown). Nothing for a task with no cost recorded: no session, or none counted yet. The figure is the one the
+    // Cost header sorts by (TaskSorts.DollarsOf).
+    internal const string CostTag = "task-cost";
+
+    static TextBlock? CostOf(TaskRowView row) => row.Cost is not { } cost ? null : new TextBlock
+    {
+        Tag = CostTag,
+        Text = TaskCostText.Dollars(cost.Dollars),
+        FontSize = 10.5,
+        Foreground = HeaderInk,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        Margin = new Thickness(0, 0, 6, 0),
+        ToolTip = TaskCostText.Breakdown(cost),
+    };
 
     // The icon font of Windows 11, with Windows 10's as the fallback.
     static FontFamily IconFont => FloatingBar.IconFont;

@@ -2,6 +2,7 @@ using CSharpFunctionalExtensions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Deskbar.Core.Tasks;
@@ -210,7 +211,7 @@ public partial class TasksWindow
     }
 
     // Everything the Inbox's own state adds to what is drawn, for the redraw signature: the tab, the search row, the sheet,
-    // the page, the filters' count, and each line's tab, mark, time and small marks.
+    // the page, the filters' count, and each line's tab, mark, time and small marks, and its cost (task b6afd4f1).
     string InboxSignature(TasksView view) =>
         view.Inbox is not { } inbox ? ""
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
@@ -219,7 +220,7 @@ public partial class TasksWindow
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
-          + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}"))
+          + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}{r.Cost?.Dollars}"))
           + InboxPageSignature(view) + ManagerPageSignature();
 
     // The Inbox in place of the List (DrawRows has emptied the lines' panel and every per-line table before this): the
@@ -264,7 +265,7 @@ public partial class TasksWindow
         EmptyText.Text = !inbox.Tabbed || view.Groups.All(g => g.Rows.Count == 0) ? view.EmptyText : EmptyTabText(inboxTab);
         EmptyText.Foreground = InboxLook.Ink3;
         EmptyText.Visibility = lines.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PaintColumnHeader(false);
+        PaintColumnHeader(false, view.Sort);
         PaintAddPlace();
         PaintInboxSelection();
         ApplyInboxGlow();
@@ -334,7 +335,7 @@ public partial class TasksWindow
         });
         header.Children.Add(tabs);
 
-        // 3. This workspace | Everywhere, then Filter at the right end.
+        // 3. This workspace | Everywhere, then Sort (task b6afd4f1, SortButton) and Filter at the right end.
         var scope = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = false };
         var filterText = view.FiltersOn > 0 ? $"Filter · {view.FiltersOn}" : "Filter";
         var filter = InboxButton(Row(InboxMarks.Icon("filter", 14, inboxFilterOpen || view.FiltersOn > 0 ? InboxLook.Ink : InboxLook.Ink2),
@@ -344,6 +345,9 @@ public partial class TasksWindow
         AutomationProperties.SetItemStatus(filter, inboxFilterOpen ? "expanded" : "collapsed");
         DockPanel.SetDock(filter, Dock.Right);
         scope.Children.Add(filter);
+        var sort = SortButton(view.Sort);
+        DockPanel.SetDock(sort, Dock.Right);
+        scope.Children.Add(sort);
         var two = new StackPanel { Orientation = Orientation.Horizontal };
         // NAMED AFTER WHERE YOU ARE (task 6f96cb6e, Petre: "add this group, IAM.GE, and rename This workspace to the name of
         // the workspace. same for the group, name the group"): the first button says the workspace in front ("No
@@ -699,6 +703,63 @@ public partial class TasksWindow
         button.Background = Brushes.Transparent;
         button.BorderThickness = new Thickness(0);
         return button;
+    }
+
+    // THE SORT BUTTON (task b6afd4f1; Petre: "i want sorting in the inbox as well, by that hour as well, not necessarily by
+    // cost", built as the Inbox board on the task's mockup drew it). Beside Filter: "Sort" in your order, the sort in one
+    // word ("Longest", "Recent", "Costliest") and a blue edge while another sort is on, so a sorted Inbox never looks like the plain
+    // one. The mockup's "Sort: longest first" was cut to the first word: the row also holds the workspace buttons, named
+    // after the workspace and its group, and at the panel's narrowest (360 DIP) the long label pushed them under Filter.
+    // The tooltip has the whole of it. A click opens its menu (OpenSortMenu). The sort is the List's too (TasksView.Sort,
+    // TaskSorts has the rules).
+    Button? sortButton;
+
+    internal const string SortButtonName = "Sort";
+
+    Button SortButton(TaskSort sort)
+    {
+        var sorted = sort != TaskSort.Own;
+        var ink = sorted ? InboxLook.Ink : InboxLook.Ink2;
+        var words = TaskSorts.Words(sort);
+        var label = sort switch
+        {
+            TaskSort.LongestFirst => "Longest",
+            TaskSort.RecentFirst => "Recent",
+            TaskSort.CostliestFirst => "Costliest",
+            TaskSort.CheapestFirst => "Cheapest",
+            _ => "Sort",
+        };
+        var button = InboxButton(Text($"{label} ▾", 12, ink),
+            SortButtonName, () => OpenSortMenu(), new Thickness(8, 4, 8, 4), Brushes.Transparent, 7, sorted ? InboxLook.Blue : null);
+        button.Margin = new Thickness(0, 0, 4, 0);
+        button.ToolTip = (sorted ? $"Sorted {words} under each caption. " : "")
+            + "Order the lines under each caption by how long they have been in their state, or by what they cost";
+        sortButton = button;
+        return button;
+    }
+
+    /// <summary>
+    /// The Sort button's menu (the tests open it here): your order, longest first, most recent first, costliest first, the
+    /// sort in force ticked (cheapest first, which only the List's Cost header reaches, is ticked under its own name). A
+    /// pick saves the sort (TasksWindowActions.SortBy). A line under them says that dragging is off while sorted.
+    /// </summary>
+    internal ContextMenu OpenSortMenu()
+    {
+        var shown = latest?.Sort ?? TaskSort.Own;
+        var menu = new ContextMenu { PlacementTarget = sortButton, Placement = PlacementMode.Bottom };
+        new[] { TaskSort.Own, TaskSort.LongestFirst, TaskSort.RecentFirst, TaskSort.CostliestFirst }
+            .Concat(shown == TaskSort.CheapestFirst ? [TaskSort.CheapestFirst] : Array.Empty<TaskSort>())
+            .ToList().ForEach(choice =>
+            {
+                var words = TaskSorts.Words(choice);
+                var item = Item(char.ToUpperInvariant(words[0]) + words[1..], () => Actions?.SortBy?.Invoke(choice));
+                item.IsChecked = shown == choice;
+                menu.Items.Add(item);
+            });
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = new TextBlock { Text = "While sorted, lines cannot be dragged" }, IsEnabled = false });
+        OpenMenu(menu);
+        return menu;
     }
 
     // THE ROW OF FILTERS THAT HIDE TASKS (task e11a8854, option C of the mockup https://claude.ai/artifact/7stEVc5XRD1gTqjwaqngf3),

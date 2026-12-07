@@ -11,9 +11,9 @@ namespace Deskbar.App;
 // answers to the mockup: "let's make it a grid, resizeable", then "buttons shouldn't take so much space" and "arrange
 // them so that we're conserving space and putting as much text as we can". So, on a full line of the List:
 //
-//   tick | title (the rest) | Status | Sessions | Who | Age | Workspace | flags, comments, Open Claude, "⋯"
+//   tick | title (the rest) | Status | Sessions | Who | Age | Cost | Workspace | flags, comments, Open Claude, "⋯"
 //
-//   - the five text columns have the widths in TaskColumnWidths (Core), which start narrow and are set by dragging the
+//   - the six text columns (Cost since task b6afd4f1) have the widths in TaskColumnWidths (Core), which start narrow and are set by dragging the
 //     dividers in the header row above the list (ColumnHeader in the XAML), and are saved with the panel;
 //   - the icon buttons, the flag toggles included, sit together at the right end, each column as narrow as its glyph,
 //     and a button column no line on show uses (Reopen on a list with nothing closed) is zero wide. The toggles used to
@@ -30,22 +30,25 @@ public partial class TasksWindow
 {
     // What a line is made of, one column each. The List (full and slim lines) and the Matrix put them in different orders
     // (ListOrder below, and this enum's own order for the Matrix), so a line asks At for a part's column.
-    enum Part { Tick, Title, Flags, Status, Sessions, Assignee, Age, Place, Comments, Action, More }
+    // Cost (task b6afd4f1) comes last in the enum, so the Matrix's compact line, which orders its columns by this enum,
+    // keeps every column where it was and only gains a zero-wide one at its end (CompactColumns).
+    enum Part { Tick, Title, Flags, Status, Sessions, Assignee, Age, Place, Comments, Action, More, Cost }
 
     // The List's order: the text columns first, then every button together at the right end.
     static readonly IReadOnlyList<Part> ListOrder =
-        [Part.Tick, Part.Title, Part.Status, Part.Sessions, Part.Assignee, Part.Age, Part.Place, Part.Flags, Part.Comments, Part.Action, Part.More];
+        [Part.Tick, Part.Title, Part.Status, Part.Sessions, Part.Assignee, Part.Age, Part.Cost, Part.Place, Part.Flags, Part.Comments, Part.Action, Part.More];
 
     // A part's column on the line being drawn: the Matrix's compact line keeps the enum's order, the List the one above.
     int At(Part part) => compactLines ? (int)part : ListOrder.ToList().IndexOf(part);
 
-    // The resizable text columns, by their column on a List line (2 to 6, after the tick and the title).
+    // The resizable text columns, by their column on a List line (2 to 7, after the tick and the title).
     static int ColumnIndexOf(TaskColumn column) => ListOrder.ToList().IndexOf(column switch
     {
         TaskColumn.Status => Part.Status,
         TaskColumn.Sessions => Part.Sessions,
         TaskColumn.Assignee => Part.Assignee,
         TaskColumn.Age => Part.Age,
+        TaskColumn.Cost => Part.Cost,
         _ => Part.Place,
     });
 
@@ -117,7 +120,7 @@ public partial class TasksWindow
         if (columnDrag is null) columnWidths = view.Columns;
     }
 
-    // A full line's columns, in ListOrder: the tick, the title (the star, which wraps), the five text columns, the buttons.
+    // A full line's columns, in ListOrder: the tick, the title (the star, which wraps), the six text columns, the buttons.
     // The last holds the menu's actions as icon buttons and "⋯" after them (task 59b8f613, TasksWindow.LineButtons.cs). It
     // is a star too, with a weight that gives it all the room first, but capped at what the seven and "⋯" need, and the
     // title keeps FullTitleFloor before it gets any (ConstrainFullColumns).
@@ -127,8 +130,8 @@ public partial class TasksWindow
     // title, while a slim line one DIP narrower read it in one ("wider bar renders worse than narrow"). The floor is now
     // the readable width, so on a narrow full line the strip gives up its buttons, down to "⋯" alone, before the title
     // goes under it, and the full line starts only where the title and "⋯" both fit (TasksPanelLayout.SlimBelow). Wider,
-    // the strip takes its buttons back first, all seven from about 940 to 970 DIP (by the comment counts and the action
-    // column on show), and then the title grows.
+    // the strip takes its buttons back first, all seven from about 990 to 1020 DIP (by the comment counts and the action
+    // column on show; 46 DIP later than before the Cost column, task b6afd4f1), and then the title grows.
     IReadOnlyList<GridLength> FullColumns() =>
         [new(22), new(1, GridUnitType.Star), .. columnWidths.InOrder.Select(w => new GridLength(w)), flagsWidth, commentsWidth, actionWidth,
             new(1000, GridUnitType.Star)];
@@ -167,9 +170,11 @@ public partial class TasksWindow
             grid.ActualWidth > 0 ? Math.Clamp(room, 0, FullTitleFloor) : FullTitleFloor;
     }
 
-    // A slim line's columns, in ListOrder: no status, no assignee; the squares, the age and the workspace chip; the buttons.
+    // A slim line's columns, in ListOrder: no status, no assignee, no cost (the slim panel has no header to sort it by, and
+    // the title needs the room; the Inbox's lines and the task window's chip still give the cost); the squares, the age and
+    // the workspace chip; the buttons.
     IReadOnlyList<GridLength> SlimColumns() =>
-        [new(22), new(1, GridUnitType.Star), new(0), slimSquaresWidth, new(0), new(SlimAgeColumn), new(columnWidths.Workspace),
+        [new(22), new(1, GridUnitType.Star), new(0), slimSquaresWidth, new(0), new(SlimAgeColumn), new(0), new(columnWidths.Workspace),
             flagsWidth, commentsWidth, actionWidth, new(ButtonColumn)];
 
     // Every full line's grid on show, with the header's, so a divider drag can resize them in place. Emptied by each draw.
@@ -195,7 +200,14 @@ public partial class TasksWindow
 
     // The header's labels, by column on a List line. None over the tick and the buttons.
     static readonly IReadOnlyList<(Part Part, string Text)> HeaderLabels =
-        [(Part.Title, "Task"), (Part.Status, "Status"), (Part.Sessions, "Sessions"), (Part.Assignee, "Who"), (Part.Age, "Age"), (Part.Place, "Workspace")];
+        [(Part.Title, "Task"), (Part.Status, "Status"), (Part.Sessions, "Sessions"), (Part.Assignee, "Who"), (Part.Age, "Age"), (Part.Cost, "Cost"), (Part.Place, "Workspace")];
+
+    // THE TWO SORTING HEADERS (task b6afd4f1, Petre's pick of option A, TaskSorts has the rules). A click on "Cost" sorts
+    // each group's lines costliest first, a second cheapest first, a third gives his own order back; "Age" likewise,
+    // longest first, then most recent first. The sort in force shows as an arrow after its label, in the line's ink
+    // rather than the header's grey (PaintSortHeaders): a down arrow for the larger value first (the dearest, the oldest),
+    // an up arrow for the smaller. The Inbox's Sort button sets the same sort, so the arrow is there back in the List.
+    readonly Dictionary<Part, TextBlock> sortHeaders = [];
 
     // Builds the header once: its labels and a divider on the left edge of each resizable column. Called by the constructor.
     void BuildColumnHeader()
@@ -210,12 +222,15 @@ public partial class TasksWindow
                 Foreground = HeaderInk,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
-                // Over the title, where its text starts (TextOf's 2 DIP); over the age, where AgeOf puts it (6 DIP); else
-                // 3 DIP clear of the divider's hairline, about where the column's chip text starts.
-                Margin = new Thickness(label.Part == Part.Title ? 2 : label.Part == Part.Age ? 6 : 3, 0, 4, 0),
+                // Over the title, where its text starts (TextOf's 2 DIP); over the age, where AgeOf puts it (6 DIP); over the
+                // cost, right-aligned as its figures are (CostOf's 6 DIP); else 3 DIP clear of the divider's hairline, about
+                // where the column's chip text starts.
+                Margin = new Thickness(label.Part == Part.Title ? 2 : label.Part == Part.Age ? 6 : 3, 0, label.Part == Part.Cost ? 6 : 4, 0),
+                HorizontalAlignment = label.Part == Part.Cost ? HorizontalAlignment.Right : HorizontalAlignment.Stretch,
             };
             Grid.SetColumn(text, ListOrder.ToList().IndexOf(label.Part));
             ColumnHeader.Children.Add(text);
+            if (label.Part is Part.Cost or Part.Age) SortHeader(label.Part, text);
         });
         Enum.GetValues<TaskColumn>().ToList().ForEach(column => ColumnHeader.Children.Add(Divider(column)));
         fullGrids.Add(ColumnHeader);
@@ -226,6 +241,57 @@ public partial class TasksWindow
         Scroller.SizeChanged += (_, _) => FollowScrollBar();
         FollowScrollBar();
     }
+
+    // A sorting header: a hand over it, a click that moves the sort on (TaskSorts.NextOnCost, NextOnAge), and its tooltip.
+    // A transparent background, so the whole label takes the click and not only its letters.
+    void SortHeader(Part part, TextBlock text)
+    {
+        text.Tag = part == Part.Cost ? CostHeaderTag : AgeHeaderTag;
+        text.Cursor = Cursors.Hand;
+        text.Background = System.Windows.Media.Brushes.Transparent;
+        text.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            ClickSortHeader(part == Part.Cost ? TaskColumn.Cost : TaskColumn.Age);
+        };
+        sortHeaders[part] = text;
+        PaintSortHeaders(TaskSort.Own);
+    }
+
+    internal const string CostHeaderTag = "task-cost-header";
+    internal const string AgeHeaderTag = "task-age-header";
+
+    /// <summary>A click on the Cost or the Age header (the tests click it here): the next sort for that column.</summary>
+    internal void ClickSortHeader(TaskColumn column)
+    {
+        var now = latest?.Sort ?? TaskSort.Own;
+        Actions?.SortBy?.Invoke(column == TaskColumn.Cost ? TaskSorts.NextOnCost(now) : TaskSorts.NextOnAge(now));
+    }
+
+    // The two sorting headers as the sort in force says: the arrow and the line's ink on the one sorting, the plain grey
+    // label on the other, and each tooltip saying what a click does next.
+    void PaintSortHeaders(TaskSort sort)
+    {
+        static string Next(TaskSort next) => next == TaskSort.Own ? "back to your order" : TaskSorts.Words(next);
+        void Paint(Part part, bool sorting, bool larger, string next)
+        {
+            if (!sortHeaders.TryGetValue(part, out var text)) return;
+            var name = part == Part.Cost ? "Cost" : "Age";
+            text.Text = sorting ? $"{name} {(larger ? "\u25BC" : "\u25B2")}" : name;
+            text.Foreground = sorting ? Ink : HeaderInk;
+            text.FontWeight = sorting ? FontWeights.SemiBold : FontWeights.Normal;
+            text.ToolTip = (part == Part.Cost
+                    ? "What the task's Claude sessions spent on it, at API list prices."
+                    : "How long ago the task was added.")
+                + $" Click to sort each group {next}." + (sorting ? " While sorted, lines cannot be dragged." : "");
+        }
+        Paint(Part.Cost, TaskSorts.ByCost(sort), sort == TaskSort.CostliestFirst, Next(TaskSorts.NextOnCost(sort)));
+        Paint(Part.Age, TaskSorts.ByTime(sort), sort == TaskSort.LongestFirst, Next(TaskSorts.NextOnAge(sort)));
+    }
+
+    /// <summary>For the tests: the Cost and the Age headers' text as drawn ("Cost" and an arrow while it sorts).</summary>
+    internal string SortHeaderText(TaskColumn column) =>
+        sortHeaders.TryGetValue(column == TaskColumn.Cost ? Part.Cost : Part.Age, out var text) ? text.Text : "";
 
     void FollowScrollBar() =>
         ColumnHeader.Margin = new Thickness(GridLeftInset, 4, GridRightInset + Math.Max(0, Scroller.ActualWidth - Scroller.ViewportWidth), 1);
@@ -296,9 +362,11 @@ public partial class TasksWindow
 
     // The header's columns for this draw, the full line's, and whether it shows: only over full lines in the List, and
     // only while there are lines to head.
-    void PaintColumnHeader(bool shown)
+    // The sort comes with the view being drawn, so the headers always match the lines under them.
+    void PaintColumnHeader(bool shown, TaskSort sort)
     {
         ColumnHeader.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        PaintSortHeaders(sort);
         FullColumns().Select((width, i) => (width, i)).ToList().ForEach(c => ColumnHeader.ColumnDefinitions[c.i].Width = c.width);
         ConstrainFullColumns(ColumnHeader);
     }
