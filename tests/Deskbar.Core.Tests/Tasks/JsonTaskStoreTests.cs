@@ -411,6 +411,27 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().Adopted);
     }
 
+    // Deskbar task bfa53bb3: the move offer survives a restart, both the task's "offered once" mark and the comment's
+    // target workspace, so a restart neither offers again nor loses the buttons. A file without them reads as never offered.
+    [Fact]
+    public void A_move_offer_round_trips_and_a_file_without_it_reads_as_none()
+    {
+        var store = new JsonTaskStore(dir);
+        var target = Guid.NewGuid();
+        var offer = new TaskComment(Guid.NewGuid(), TaskComment.DeskbarAuthor, DateTimeOffset.UtcNow, "Looks like core-api's") { OffersMove = target };
+        var board = Sample();
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { MoveOffered = true, Comments = [offer] } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.Equal([false, true, false], loaded.Tasks.Select(t => t.MoveOffered));
+        Assert.Equal(target, loaded.Tasks[1].Comments.Single().OffersMove.Value);
+
+        File.WriteAllText(TasksPath, Version2(status: "\"Backlog\""));
+        Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().MoveOffered);
+    }
+
     // TaskItem.AnsweredInReply survives a restart (RepliedTasks.LastWordIsYours reads it where the turn maps are empty). A
     // task without it writes no field, and a file written before it existed, or one with a wrong-typed value, reads as none.
     [Fact]

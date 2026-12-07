@@ -1,0 +1,170 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// A TASK FILED IN THE WRONG WORKSPACE (Deskbar task bfa53bb3). A task takes its workspace from where it was made: the
+// VS Code window of the session that filed it, its session's own task, or the latest task in the session's repository
+// (RemoteControl.ClaudeHook SessionWorkspace). That goes wrong when the work turns out to be somebody else's. On
+// 2026-12-03 "start this and fix it" on a Gepha note was filed in the Deskbar workspace, because the session started in
+// the Deskbar checkout; every pull request it opened was in gepha-geo repositories, and the user noticed only at the end.
+//
+// This decides, from the board alone, which tasks look filed in the wrong workspace and where they belong. The sweep
+// (TaskService.OfferMoves) writes an offer into each such task's chat, once per task (TaskItem.MoveOffered).
+//
+// THE SIGNALS, AS THE USER PICKED THEM (the task's design question, 2026-12-07):
+//   * PULL REQUESTS DECIDE when the task has any. Each repository has a home: the workspace whose Folder is a checkout of
+//     it (the "Folder fix": WorkspaceHome.FolderRepo), or else the workspace most of its OTHER tasks' pull requests sit
+//     in. The vote needs at least MinVotes tasks and two thirds of them in one group, so a repository worked on from
+//     everywhere has no home and asks nothing. Every pull request's repository must have a home, and the homes must
+//     share one group: then that group is where the task belongs. When pull requests exist, nothing else is read: the
+//     session's folder is exactly what filed the Cartu task wrongly, so it may not outvote them.
+//   * WITHOUT PULL REQUESTS, the related tasks and the session's folder must AGREE. A related link alone is too weak:
+//     a Deskbar fix for a bug seen in another workspace's task is related to it and still Deskbar's (this very task is
+//     related to the Cartu task, now in core-api). So every related task must sit in one group, and every session folder's
+//     repository must have its home in that same group (a workspace's Folder, or the vote of other tasks' sessions).
+//     Either signal missing means no offer. This is stricter than the question put it ("a related task decides; without
+//     that, the folder"); the related-alone case misfired on this task itself, so it was tightened.
+//   * GROUPS ARE COMPARED, NOT WORKSPACES. The user's own core-apis pull requests are split between GPH and core-api, two
+//     workspaces of one group, so a move inside a group is the user's taste and never offered. The offer names the
+//     workspace, though: the one most of the evidence points at within that group.
+//
+// WHAT IS LEFT ALONE: closed tasks (the offer is about work still on the board), tasks with no workspace, subtasks (they
+// live where their parent does), and any task already offered once.
+public static class MisfiledTasks
+{
+    /// <summary>The fewest other tasks that must have worked in a repository before their workspaces make its home.</summary>
+    public const int MinVotes = 2;
+
+    /// <summary>
+    /// Every move worth offering now: one per open, unoffered task whose work belongs in another group of workspaces.
+    /// <paramref name="workspaces"/> is every workspace that exists, with its group and what its Folder says.
+    /// </summary>
+    public static IReadOnlyList<MoveOffer> Offers(TaskBoard board, IReadOnlyList<WorkspaceHome> workspaces)
+    {
+        var byId = workspaces.GroupBy(w => w.Id).ToDictionary(g => g.Key, g => g.First());
+        // A workspace in no group is a group of its own: its id stands for the group.
+        Guid GroupOf(Guid workspace) => byId[workspace].GroupId.GetValueOrDefault(workspace);
+        // The tasks that can vote: those in a workspace that still exists.
+        var placed = board.Tasks.Where(t => t.WorkspaceId.HasValue && byId.ContainsKey(t.WorkspaceId.Value)).ToArray();
+        var pullVotes = placed
+            .SelectMany(t => t.PullRequests.Select(RepoOf).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(repo => (Key: repo, Vote: new Vote(t.Id, t.WorkspaceId.Value))))
+            .ToLookup(v => v.Key, v => v.Vote, StringComparer.OrdinalIgnoreCase);
+        var folderVotes = placed
+            .SelectMany(t => FoldersOf(t).Select(folder => (Key: folder, Vote: new Vote(t.Id, t.WorkspaceId.Value))))
+            .ToLookup(v => v.Key, v => v.Vote, StringComparer.OrdinalIgnoreCase);
+        var context = new Context(board, byId, GroupOf, pullVotes, folderVotes);
+        return placed
+            .Where(t => t.IsOpen && !t.MoveOffered && t.ParentId.HasNoValue)
+            .Select(t => OfferFor(t, context))
+            .Where(offer => offer.HasValue)
+            .Select(offer => offer.Value)
+            .ToArray();
+    }
+
+    /// <summary>A repository as the vote and the Folder fix spell it: "owner/repo", lower case.</summary>
+    public static string RepoOf(PullRequestLink link) => $"{link.Owner}/{link.Repo}".ToLowerInvariant();
+
+    /// <summary>A folder's repository as a path, spelled one way: a worktree counts as its repository, no end slash.</summary>
+    public static string FolderKey(string folder) => ClaudeStart.RepoOf(folder).TrimEnd('\\', '/');
+
+    // One task's say on where a repository's work lives.
+    sealed record Vote(Guid Task, Guid Workspace);
+
+    sealed record Context(
+        TaskBoard Board,
+        IReadOnlyDictionary<Guid, WorkspaceHome> Workspaces,
+        Func<Guid, Guid> GroupOf,
+        ILookup<string, Vote> PullVotes,
+        ILookup<string, Vote> FolderVotes);
+
+    static IEnumerable<string> FoldersOf(TaskItem task) =>
+        task.Sessions.Where(s => s.Folder.Trim().Length > 0).Select(s => FolderKey(s.Folder)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    static Maybe<MoveOffer> OfferFor(TaskItem task, Context context)
+    {
+        var here = context.GroupOf(task.WorkspaceId.Value);
+        var repos = task.PullRequests.Select(RepoOf).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return repos.Length > 0 ? ByPullRequests(task, repos, here, context) : ByRelatedAndFolder(task, here, context);
+    }
+
+    // Pull requests decide (see the top of the file). The offer names the workspace most of the repositories call home.
+    static Maybe<MoveOffer> ByPullRequests(TaskItem task, IReadOnlyList<string> repos, Guid here, Context context)
+    {
+        var homes = repos
+            .Select(repo => Home(task.Id, context.PullVotes[repo],
+                context.Workspaces.Values.Where(w => w.FolderRepo.Map(r => r.Equals(repo, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
+                context.GroupOf))
+            .ToArray();
+        if (homes.Any(h => h.HasNoValue)) return Maybe<MoveOffer>.None;
+        var groups = homes.Select(h => context.GroupOf(h.Value)).Distinct().ToArray();
+        if (groups.Length != 1 || groups[0] == here) return Maybe<MoveOffer>.None;
+        var target = MostNamed(homes.Select(h => h.Value));
+        var name = context.Workspaces[target].Name;
+        var listed = Listed(repos.Select(repo => $"[{repo}](https://github.com/{repo})").ToArray());
+        var markdown = repos.Count == 1
+            ? $"This task's work looks like **{name}**'s: its pull requests are in {listed}, and that repository's work is filed there."
+            : $"This task's work looks like **{name}**'s: its pull requests are in {listed}, and those repositories' work is filed there.";
+        return new MoveOffer(task.Id, target, markdown);
+    }
+
+    // No pull requests: the related tasks and the session's folders must agree on one group (see the top of the file).
+    static Maybe<MoveOffer> ByRelatedAndFolder(TaskItem task, Guid here, Context context)
+    {
+        var related = context.Board.RelatedOf(task.Id)
+            .Where(r => r.WorkspaceId.HasValue && context.Workspaces.ContainsKey(r.WorkspaceId.Value))
+            .ToArray();
+        var folders = FoldersOf(task).ToArray();
+        if (related.Length == 0 || folders.Length == 0) return Maybe<MoveOffer>.None;
+        var relatedGroups = related.Select(r => context.GroupOf(r.WorkspaceId.Value)).Distinct().ToArray();
+        if (relatedGroups.Length != 1 || relatedGroups[0] == here) return Maybe<MoveOffer>.None;
+        var homes = folders
+            .Select(folder => Home(task.Id, context.FolderVotes[folder],
+                context.Workspaces.Values.Where(w => w.FolderRoot.Map(r => r.Equals(folder, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
+                context.GroupOf))
+            .ToArray();
+        if (homes.Any(h => h.HasNoValue) || homes.Any(h => context.GroupOf(h.Value) != relatedGroups[0])) return Maybe<MoveOffer>.None;
+        // The folder's home is the more specific of the two: a related note can sit at the group's head workspace while
+        // the work is filed in one of its members.
+        var target = MostNamed(homes.Select(h => h.Value));
+        var name = context.Workspaces[target].Name;
+        var titles = Listed(related.Select(r => $"\"{FirstLine(r.Title)}\"").ToArray());
+        var markdown = $"This task's work looks like **{name}**'s: it is related to {titles}, and its session works in "
+                       + $"{Listed(folders.Select(f => $"`{f}`").ToArray())}, whose work is filed there.";
+        return new MoveOffer(task.Id, target, markdown);
+    }
+
+    // Where a repository's work lives, or none when that is not clear. A workspace whose Folder is that repository wins
+    // (the user set it); two such workspaces in different groups say nothing. Otherwise the other tasks vote, one vote each,
+    // and the home needs MinVotes of them with two thirds in one group; within that group the workspace with the most votes
+    // is the home (the first one counted on a tie).
+    static Maybe<Guid> Home(Guid self, IEnumerable<Vote> votes, IEnumerable<WorkspaceHome> named, Func<Guid, Guid> groupOf)
+    {
+        var chosen = named.Select(w => w.Id).ToArray();
+        if (chosen.Length > 0)
+            return chosen.Select(groupOf).Distinct().Count() == 1 ? chosen[0] : Maybe<Guid>.None;
+        var counted = votes.Where(v => v.Task != self).Select(v => v.Workspace).ToArray();
+        if (counted.Length < MinVotes) return Maybe<Guid>.None;
+        var biggest = counted.GroupBy(groupOf).OrderByDescending(g => g.Count()).First();
+        return biggest.Count() * 3 >= counted.Length * 2 ? MostNamed(biggest) : Maybe<Guid>.None;
+    }
+
+    // The workspace named most often, the first one named on a tie.
+    static Guid MostNamed(IEnumerable<Guid> named) => named.GroupBy(w => w).OrderByDescending(g => g.Count()).First().Key;
+
+    // "a", "a and b", "a, b and c".
+    static string Listed(IReadOnlyList<string> parts) =>
+        parts.Count <= 1 ? string.Concat(parts) : $"{string.Join(", ", parts.Take(parts.Count - 1))} and {parts[^1]}";
+
+    static string FirstLine(string text) => text.Split('\n')[0].Trim();
+}
+
+/// <summary>
+/// What the misfiled-task check knows of a workspace (Deskbar task bfa53bb3): its id, name and group, and what its Folder
+/// says: <see cref="FolderRepo"/> the "owner/repo" of the folder's git origin (GitOrigin.RepoOf), and
+/// <see cref="FolderRoot"/> the folder as MisfiledTasks.FolderKey spells it. Both none for a workspace with no Folder.
+/// </summary>
+public sealed record WorkspaceHome(Guid Id, string Name, Maybe<Guid> GroupId, Maybe<string> FolderRepo, Maybe<string> FolderRoot);
+
+/// <summary>An offer to move a task to <paramref name="To"/>, with the chat line that says why.</summary>
+public sealed record MoveOffer(Guid TaskId, Guid To, string Markdown);

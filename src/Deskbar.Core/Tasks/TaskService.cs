@@ -499,6 +499,36 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     public Result MoveTo(Guid id, Maybe<Guid> workspace) => Apply(Board.MoveTo(id, workspace, now()));
 
+    /// <summary>
+    /// The misfiled-task sweep (Deskbar task bfa53bb3): offers every move MisfiledTasks finds, each as a Deskbar line with
+    /// two buttons in the task's own chat. Written straight onto the board, not through <see cref="Comment"/>, so no session
+    /// is told of it: the offer is the user's to answer, and the task's work goes on as it was. Nothing is saved when there
+    /// is nothing to offer, which is every sweep but the rare one that finds a task.
+    /// </summary>
+    public Result OfferMoves(IReadOnlyList<WorkspaceHome> workspaces) =>
+        Result.Combine(MisfiledTasks.Offers(Board, workspaces)
+            .Select(offer => Apply(Board.OfferMove(offer.TaskId, offer.To, offer.Markdown, now(), makeId())))
+            .ToArray());
+
+    /// <summary>
+    /// The user's answer to a move offer (TaskComment.OffersMove): <paramref name="move"/> moves the task to the workspace
+    /// the offer names, called <paramref name="toName"/> in the line that records it; otherwise it stays where it is. Either
+    /// way the offer is settled, so its buttons go, and a settled Deskbar line under it says what was decided. "Keep it here"
+    /// needs nothing more: TaskItem.MoveOffered already keeps the offer from coming back. Refused for an offer already
+    /// answered (a second page, a stale click), which then changes nothing.
+    /// </summary>
+    public Result AnswerMoveOffer(Guid commentId, bool move, string toName) =>
+        Board.OpenMoveOffer(commentId).Bind(open =>
+        {
+            var at = now();
+            var noteId = makeId();
+            return Apply((move ? Board.MoveTo(open.Task.Id, open.To, at) : Result.Success(Board))
+                .Bind(board => board.SettleComment(commentId, true, null, at))
+                .Bind(board => board.Comment(open.Task.Id, TaskComment.DeskbarAuthor,
+                    move ? $"Moved to **{toName}**." : "Kept in this workspace.", at, noteId))
+                .Bind(board => board.SettleComment(noteId, true, TaskComment.DeskbarAuthor, at)));
+        });
+
     // A deleted task takes its pictures with it (closing keeps them: a closed task can be reopened). The board's delete
     // comes first, so a refused delete removes no files; a folder that cannot be removed (a viewer holding a file open)
     // is traced and left, and the delete still stands, because a stray folder is harmless and a task that will not

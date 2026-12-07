@@ -202,6 +202,15 @@ public sealed record TaskComment(Guid Id, Maybe<string> SessionId, DateTimeOffse
     /// <see cref="Asks"/>: a comment saved before it existed is not marked.
     /// </summary>
     public bool FromClaude { get; init; }
+
+    /// <summary>
+    /// This is Deskbar's offer to move the task to another workspace (Deskbar task bfa53bb3, MisfiledTasks): the workspace
+    /// the offer names. The task's page draws two buttons under it while it is unsettled, "Move to …" and "Keep it here",
+    /// and either one settles it (TaskService.AnswerMoveOffer). It is no question: the task's status, assignee, session
+    /// and any open question stay as they are, and no session is woken. An init property like <see cref="Asks"/>: a
+    /// comment saved before it existed offers nothing.
+    /// </summary>
+    public Maybe<Guid> OffersMove { get; init; }
 }
 
 /// <summary>
@@ -600,6 +609,14 @@ public sealed record TaskItem(
     /// optional `handedOver` array; absent in a file means none.
     /// </summary>
     public IReadOnlyList<TaskSession> HandedOver { get; init; } = [];
+
+    /// <summary>
+    /// Deskbar has offered to move this task to the workspace its work belongs to (Deskbar task bfa53bb3, MisfiledTasks).
+    /// The offer is made once per task and never again, whatever the user answered: "Keep it here" needs no record of its
+    /// own, because this mark already keeps the offer from coming back. An init property, stored as an optional flag;
+    /// absent in a file means never offered.
+    /// </summary>
+    public bool MoveOffered { get; init; }
 
     /// <summary>A closed task that duplicates another: the views call it "Duplicate", not "Closed".</summary>
     public bool IsDuplicate => Status == TaskStatus.Closed && DuplicateOf.HasValue;

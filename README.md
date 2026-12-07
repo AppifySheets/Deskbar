@@ -661,6 +661,14 @@ A task you add with no session on it is sorted by itself: one quick Claude call 
 workspace, and Deskbar closes it as a duplicate, makes it a subtask or links it as related when one fits, with a line in
 both chats saying why. Undo it as any link. The manager hears what the triage did on its next wake.
 
+A task whose work turns out to be another workspace's gets an offer, once, in its own chat. Deskbar looks at where the
+task's pull requests' repositories are worked on: a workspace whose folder is a checkout of that repository, or else the
+workspace most of the repository's other tasks sit in. When they all point to one group of workspaces that is not the
+task's own, a line from Deskbar says where and why, with **Move to …** and **Keep it here** under it. A task with no pull
+requests gets the offer only when its related tasks and its session's folder agree on another group. A move between
+workspaces of the same group is never offered. The offer changes nothing else about the task, wakes no session, and
+never comes back once answered.
+
 A task you cannot do anything about yet can be snoozed. In the tasks panel, the moon beside a line's two toggles
 (or "Snooze" on its menu) hides it for 1 hour, 3 hours, until 09:00 tomorrow or until 09:00 next Monday. A snoozed
 task leaves the bar and the panel's lists and waits under the panel's "Snoozed" chip, which says when each one

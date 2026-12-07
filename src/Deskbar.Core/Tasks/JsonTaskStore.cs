@@ -125,7 +125,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Asks = null,
         // FromClaude: TaskComment.FromClaude, a session's `task comment --from-claude` stored with no session id. Left out
         // unless set; an older build drops it and reads the comment as the user's, as every build did before the flag existed.
-        [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FromClaude = null);
+        [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FromClaude = null,
+        // OffersMove: TaskComment.OffersMove (Deskbar task bfa53bb3), the workspace Deskbar's move offer names. Left out
+        // unless set and read tolerantly, so a value that is no GUID reads as no offer; an older build drops it and keeps the
+        // comment as a plain Deskbar line with no buttons.
+        [property: JsonConverter(typeof(TolerantGuidConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OffersMove = null);
 
     sealed record TaskDto(
         Guid Id,
@@ -275,7 +279,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // read tolerantly like the other flags. Still version 2: an older build drops it on its next save, and its
         // subtasks are then plain subtasks again (their handed-over sessions stay handed over).
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? Batch = null);
+        bool? Batch = null,
+        // TaskItem.MoveOffered (Deskbar task bfa53bb3): Deskbar has offered to move the task to another workspace. Written
+        // only when true and read tolerantly like the other flags. Still version 2: an older build drops it on its next
+        // save, which costs at most one more offer on that task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? MoveOffered = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -396,7 +405,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.StoppedTurn.HasValue ? s.StoppedTurn.Value : null,
                 s.EndedByUserAt.HasValue ? s.EndedByUserAt.Value.ToUniversalTime() : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
-                c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null)).ToArray(),
+                c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null,
+                c.OffersMove.HasValue ? c.OffersMove.Value : null)).ToArray(),
             t.Important, t.Urgent, t.Rank,
             t.GoalId.HasValue ? t.GoalId.Value : null,
             new AssigneeDto(t.Assignee.Kind.ToString().ToLowerInvariant(), t.Assignee.Id, t.Assignee.Name),
@@ -435,7 +445,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.HandedOver.Count > 0
                 ? t.HandedOver.Select(s => new SessionDto(s.Id, s.Folder, s.Joined.ToUniversalTime(), s.Ended.HasValue ? s.Ended.Value.ToUniversalTime() : null)).ToArray()
                 : null,
-            t.Batch ? true : null);
+            t.Batch ? true : null,
+            t.MoveOffered ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -493,7 +504,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 EndedByUserAt = s.EndedByUser is { } byUser ? byUser.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
-            { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false }
+            { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false,
+              OffersMove = c.OffersMove is { } offered ? offered : Maybe<Guid>.None }
             // Deskbar's own lines saved before they had an author of their own (TaskComment.DeskbarAuthor).
             .Attributed()).ToArray())
         {
@@ -563,6 +575,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 .DistinctBy(s => s.Id).ToArray(),
             // Deskbar task efab8102: absent, or anything but true, reads as no batch.
             Batch = d.Batch == true,
+            // Deskbar task bfa53bb3: absent, or anything but true, reads as never offered.
+            MoveOffered = d.MoveOffered == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit
@@ -890,6 +904,24 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         public override void Write(Utf8JsonWriter writer, DateTimeOffset? value, JsonSerializerOptions options)
         {
             if (value is { } time) writer.WriteStringValue(time);
+            else writer.WriteNullValue();
+        }
+    }
+
+    // A GUID written as a string that parses, or absent (Deskbar task bfa53bb3, a comment's `offersMove`): anything else
+    // reads as absent, so a hand edit cannot make the whole file unreadable over one comment.
+    sealed class TolerantGuidConverter : JsonConverter<Guid?>
+    {
+        public override Guid? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var parsed = reader.TokenType == JsonTokenType.String && Guid.TryParse(reader.GetString(), out var id) ? id : (Guid?)null;
+            reader.Skip();
+            return parsed;
+        }
+
+        public override void Write(Utf8JsonWriter writer, Guid? value, JsonSerializerOptions options)
+        {
+            if (value is { } id) writer.WriteStringValue(id);
             else writer.WriteNullValue();
         }
     }
