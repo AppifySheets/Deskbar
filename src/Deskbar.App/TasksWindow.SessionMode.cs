@@ -22,9 +22,10 @@ namespace Deskbar.App;
 // terminal: press Shift+Tab there"), and a click does nothing. A mode is a glyph and a word, never colour alone.
 //
 // WHERE THE MODE COMES FROM: the session's hooks (TaskService.ModeOf), else the transcript's last word, read by the page's
-// poll (ChatProgress.Mode). Hooks redraw the page (ClaudeTaskActions.Changed); the poll's word updates the line in place
-// (ApplyTranscript calls ShowModeLine), since a poll never draws the page. One line per window, moved into each rebuilt
-// page like the working line above the box (ProgressFor), so a redraw does not flicker it.
+// poll (ChatProgress.Mode). Neither draws the page: a hook's mode, or a switch starting or ending, pulses the board
+// (ClaudeTaskActions.Changed), whose view reaches Present, which updates the line in place (ShowModeLine) even when the
+// page itself is unchanged and not drawn; the poll's word updates it the same way from ApplyTranscript. One line per
+// window, moved into each rebuilt page like the working line above the box (ProgressFor), so a redraw does not flicker it.
 //
 // Only for a page that follows a RUNNING session (ChatSourceKind.Live): an asleep session comes back in the user's own
 // default mode, so the last mode it ran in would be a promise nothing keeps.

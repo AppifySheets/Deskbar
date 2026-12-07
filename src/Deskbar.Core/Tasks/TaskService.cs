@@ -1151,6 +1151,22 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>A session's mode changed by its hooks' word or Deskbar's switch (ModeHeard).</summary>
     public IObservable<string> ModeChanges => modeChanges;
 
+    // When each session's hooks last said a dialog opened in it (task 423db406): a permission request, Claude's multiple-choice
+    // dialog, a question's Notification. A mode switch under way stops pressing Shift+Tab once one comes (ModeSwitch's header:
+    // in a permission dialog Shift+Tab picks an answer). In memory only; read off the UI thread by the switch, hence immutable.
+    ImmutableDictionary<string, DateTimeOffset> dialogsOpened = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    /// <summary>A session's hooks say a dialog opened in it now.</summary>
+    public void DialogOpened(string sessionId)
+    {
+        var at = now();
+        ImmutableInterlocked.Update(ref dialogsOpened, map => map.SetItem(sessionId, at));
+    }
+
+    /// <summary>Whether a dialog opened in the session at or after <paramref name="since"/>, by its hooks' word.</summary>
+    public bool DialogOpenedSince(string sessionId, DateTimeOffset since) =>
+        dialogsOpened.TryGetValue(sessionId, out var at) && at >= since;
+
     /// <summary>When each session last had a prompt of any kind (TurnStarted), for ClaudeActivity and ClaudeRunning.</summary>
     public IReadOnlyDictionary<string, DateTimeOffset> TurnsStarted => turnsStarted;
 

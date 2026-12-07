@@ -74,6 +74,8 @@ public sealed partial class RemoteControl
         // A permission request carries the session's mode too (task 423db406): one asked mid-turn updates the page's mode
         // line between the turn's own hooks. Not a subagent's, whose mode may be its own.
         if (!hook.FromSubagent) hook.Mode.Tap(mode => tasks?.ModeHeard(hook.SessionId, mode));
+        // A permission dialog is about to show (task 423db406): a mode switch under way stops pressing Shift+Tab.
+        tasks?.DialogOpened(hook.SessionId);
         if (permissions is not { } desk || tasks is not { } service) return Quiet;
         // Housekeeping first, so a question held past its time is not counted as on show.
         desk.Expire();

@@ -13,7 +13,9 @@ namespace Deskbar.Windows.Claude;
 // running (same pid): the attach is only a client of the session, which lives in Claude Code's daemon.
 //
 // Started the way ClaudeCli starts claude (the located claude.exe, the same variables stripped, a fresh PATH, UTF-8 so the
-// footer's ⏸ and ⏵⏵ arrive whole). Disposing it ends the attach process; it is never left running.
+// footer's ⏸ and ⏵⏵ arrive whole). Disposing it ends the attach process, which the switch always does when it is through.
+// Only if Deskbar itself exits mid-switch is an attach left behind with nobody reading it; it does the session no harm,
+// and the next attach on the session (a window, or the next switch) takes the session from it.
 public sealed class ClaudeAttach : IAttachedTerminal
 {
     readonly Process process;
