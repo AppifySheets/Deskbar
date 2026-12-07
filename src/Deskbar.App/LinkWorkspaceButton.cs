@@ -14,14 +14,14 @@ namespace Deskbar.App;
 // TasksBoard.OpenLinkInNewWorkspace through the opener the document was rendered with (MarkdownBlocks.Render's
 // openInNewWorkspace), which makes the workspace, moves the task's window in and opens the link there.
 //
-// What it looks like and where: a small dark pill with the words, just ABOVE the end of the link, so it covers neither
+// What it looks like and where: a small dark pill with the words, just ABOVE the start of the link, so it covers neither
 // the link's own text nor its hover text (the address, which opens under the pointer). It shows as soon as the pointer
 // is on the link, with no delay: it is small and out of the way, and a delay would make it a chore to reach.
 //
 // How it closes: when the pointer leaves the link, it waits LeaveGrace before closing, so the pointer can travel from the
 // link up to the pill; entering the pill stops the wait, and leaving the pill starts it again. A click on it closes it.
 // A redraw that replaces the document while the pill is open leaves it standing until the pointer moves off it, and its
-// click still works: it holds the address and the opener, not the link.
+// click still works: it holds the address, the window read on the hover and the opener, not the link.
 //
 // One pill per UI thread, reused, as the copy note is (MarkdownBlocks, "The note at the pointer"): a hover on a second
 // link moves it there. It is a Popup, not a ToolTip, because a ToolTip closes when the pointer moves onto it. A popup has
@@ -55,7 +55,14 @@ internal static class LinkWorkspaceButton
     /// </summary>
     internal static void Attach(Hyperlink link, Uri uri, Action<Uri, nint> open)
     {
-        link.MouseEnter += (_, _) => Show(link, () => open(uri, WindowOf(link)));
+        // The window is read on the hover, not on the click: a redraw while the pointer rests on the pill takes the link's
+        // box out of its window, and the click would then find no window to take along (code review). Only the handle and
+        // the address are held, never the link, so a closed window is not kept alive by the pill either.
+        link.MouseEnter += (_, _) =>
+        {
+            var window = WindowOf(link);
+            Show(link, () => open(uri, window));
+        };
         link.MouseLeave += (_, _) => CloseSoon();
     }
 
@@ -77,10 +84,13 @@ internal static class LinkWorkspaceButton
         click = act;
         pill.IsOpen = false;
         pill.PlacementTarget = host;
-        // Above the link's last character, its left edge there. An empty rectangle (the layout has not placed the text
-        // yet) falls back to the pointer, where the pill is at least near the link.
-        var end = link.ContentEnd.GetCharacterRect(LogicalDirection.Backward);
-        if (end.IsEmpty || double.IsInfinity(end.Top))
+        // Above the link's FIRST character, its left edge there. Not its last: a link that wraps ends on a later line, and
+        // "above the end" is then the link's own first line, so the pill would sit on the link under the pointer and the
+        // next click meant for the link would make a workspace (code review). The rectangle is in the box's coordinates
+        // (GetCharacterRect transforms into the RichTextBox), which is what PlacementTarget = host wants. An empty one
+        // (the layout has not placed the text yet) falls back to the pointer, where the pill is at least near the link.
+        var start = link.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+        if (start.IsEmpty || double.IsInfinity(start.Top))
         {
             pill.Placement = PlacementMode.Mouse;
             pill.PlacementRectangle = Rect.Empty;
@@ -88,7 +98,7 @@ internal static class LinkWorkspaceButton
         else
         {
             pill.Placement = PlacementMode.Top;
-            pill.PlacementRectangle = end;
+            pill.PlacementRectangle = start;
         }
         pill.IsOpen = true;
     }
@@ -118,8 +128,10 @@ internal static class LinkWorkspaceButton
         closer?.Stop();
         if (popup is null) return;
         popup.IsOpen = false;
-        // Let go of the box it last stood by, so a task window closed after a hover is not kept alive by the pill.
+        // Let go of the box it last stood by and of the click's opener (which holds the task window), so a task window
+        // closed after a hover is not kept alive by the pill. Both callers take the click before they close.
         popup.PlacementTarget = null;
+        click = null;
     }
 
     static Popup Pill()
