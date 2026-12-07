@@ -80,6 +80,21 @@ namespace Deskbar.Core.Tasks;
 //     whose session waits for a usage limit or its turn are left as they are.
 // So every hand-back now follows an ask, and "Went quiet" means what it says: the session was asked and did not answer.
 //
+// A SESSION WAITING ON ITS OWN JOB IS QUIET, BUT GETS AN HOUR (Deskbar task 8a915875, 2026-12-07, option B of its ask).
+// The busy set used to be every session `claude agents` listed busy. A session that ended its turn with a background job
+// of its own still running (a CI watch, a build, a Monitor) stays listed busy, often WORKING, for as long as the job runs,
+// and its Stop hook says the turn is over (ClaudeRunning's header, task 777a8519; the working mark, task c33113c5). Counted
+// busy, its task's clock restarted on every poll and it never went quiet, even when the job had long finished and the
+// session still sat there: measured that day, 9 of 19 sessions listed busy had ended their turn 1 to 14 minutes before.
+// So the caller now passes those sessions apart (ownJob: listed busy, and the Stop hook came after the last prompt). Not
+// those the list alone calls over (ClaudeAgent.TurnOver) with no Stop heard (review of the branch): a turn that ended
+// without its Stop (a StopFailure) may have no waiter to read the ask, which would then sit unread for its Answer and
+// hand the task back for nothing; those stay busy, as before. They do not count as busy here: they neither restart the clock nor hold a hand-back off nor take a
+// handed-back task back to Claude. But their task is asked only after AfterOwnJob instead of After, because the job wakes
+// the session by itself when it fires, and an ask every 15 minutes during a long watch would only interrupt it. A task
+// whose session has nothing running keeps After. An ask wakes the session with a prompt, which makes it busy in the
+// usual sense again (the prompt is later than its Stop), so the Answer window and the hand-back work as for any task.
+//
 // THIS IS A PURE FUNCTION: the clocks (LastBusy, Nudged, Heard) come in, "now" comes in, the next clocks go out.
 // TaskService keeps them in memory between polls; nothing about them is written to disk, because UpdatedAt already stands
 // in for the quiet clock after a restart, and a restart that forgets an ask only means the session is asked again.
@@ -87,6 +102,12 @@ public static class StalledTasks
 {
     /// <summary>How long a Claude task may sit with no session working on it before it is handed back to Petre.</summary>
     public static readonly TimeSpan After = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How long a Claude task may sit quiet before its session is asked when that session ended its turn and only waits on
+    /// a background job of its own (ownJob; see the header, Deskbar task 8a915875): the job wakes it when it fires.
+    /// </summary>
+    public static readonly TimeSpan AfterOwnJob = TimeSpan.FromMinutes(60);
 
     // The task's latest session that is still its own: not an entry its session left for another task (TaskSession.Moved,
     // Deskbar task 7aeaa377), whose limit hold or turn belongs to that other task. Null when there is none.
@@ -149,12 +170,23 @@ public static class StalledTasks
     /// rule's own ask, the manager's comment; Deskbar task bb52a87a): waiting their turn, so their clock is held at now and
     /// an ask standing for them counts its Answer from now. Not those Petre held by hand: their messages wait for him.
     /// </param>
+    /// <param name="ownJob">
+    /// The sessions listed busy whose turn is over by their Stop hook, which came after their last prompt
+    /// (ClaudeRunning.TurnEndedByHook). They only wait on a background job of their own (see
+    /// the header, Deskbar task 8a915875), so they are taken out of <paramref name="busy"/> and <paramref name="working"/>
+    /// here, and their task is asked after <see cref="AfterOwnJob"/>. Left out, none is, and the sets count as given.
+    /// </param>
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
         ImmutableDictionary<Guid, DateTimeOffset>? nudged = null, IReadOnlyDictionary<Guid, DateTimeOffset>? heard = null,
         IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false, bool askInTurn = false,
-        IReadOnlySet<string>? turnHeld = null, IReadOnlySet<Guid>? waitsForSlot = null)
+        IReadOnlySet<string>? turnHeld = null, IReadOnlySet<Guid>? waitsForSlot = null, IReadOnlySet<string>? ownJob = null)
     {
+        // Deskbar task 8a915875: a session waiting only on its own job is not busy for this rule (see the header and ownJob).
+        // From here on `inTurn` and `inTurnWorking` stand where the raw sets stood.
+        var own = ownJob ?? new HashSet<string>();
+        var inTurn = busy.Where(id => !own.Contains(id)).ToHashSet();
+        var inTurnWorking = working.Where(id => !own.Contains(id)).ToHashSet();
         // Deskbar task bb52a87a: a task whose wake waits for a slot is waiting its turn (see the header and waitsForSlot).
         var slotted = waitsForSlot ?? new HashSet<Guid>();
         var turn = turnHeld ?? new HashSet<string>();
@@ -183,9 +215,13 @@ public static class StalledTasks
         // the limit counts as worked for the clock: nothing is late while the limit holds. So does one whose wake waits for a
         // slot (Deskbar task bb52a87a): nothing is late while it waits its turn, and once the wake goes, the session has a
         // full After from then.
-        var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)) || waitingForLimit.Contains(t.Id) || slotted.Contains(t.Id))
+        var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && inTurn.Contains(s.Id)) || waitingForLimit.Contains(t.Id) || slotted.Contains(t.Id))
             .Select(t => t.Id).ToHashSet();
-        var settled = watched.Where(t => t.Sessions.Any(s => s.IsLive && working.Contains(s.Id))).Select(t => t.Id).ToHashSet();
+        var settled = watched.Where(t => t.Sessions.Any(s => s.IsLive && inTurnWorking.Contains(s.Id))).Select(t => t.Id).ToHashSet();
+        // Deskbar task 8a915875: the tasks a live session of which ended its turn and waits on a job of its own (ownJob). Not
+        // worked (above), so their clock runs, but they are asked only after AfterOwnJob (see the header).
+        var onOwnJob = watched.Where(t => t.Sessions.Any(s => s.IsLive && own.Contains(s.Id))).Select(t => t.Id).ToHashSet();
+        TimeSpan QuietFor(TaskItem t) => onOwnJob.Contains(t.Id) ? AfterOwnJob : After;
         // The clock after this poll: now for a task being worked on, what it had for the rest, and nothing for a task no
         // longer watched (closed, done, waiting on Petre or gone).
         var clock = watched
@@ -215,7 +251,7 @@ public static class StalledTasks
         // for a slot (askInTurn, Deskbar task bb52a87a). At the cap with pacing off, asks and hand-backs wait as before.
         var canAsk = !holdAsks || askInTurn;
         var quiet = claudes
-            .Where(t => !standing.ContainsKey(t.Id) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - QuietSince(t) >= After)
+            .Where(t => !standing.ContainsKey(t.Id) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - QuietSince(t) >= QuietFor(t))
             .Select(t => t.Id).ToArray();
         var handBack = claudes
             .Where(t => canAsk && standing.TryGetValue(t.Id, out var at) && !worked.Contains(t.Id) && !followed.Contains(t.Id) && now - at >= Answer)
@@ -237,12 +273,13 @@ public static class StalledTasks
         // mark that an ask came first (TaskItem.HandBackAsked), so its session was never asked: it goes back to Claude to be
         // asked in turn, UpdatedAt kept as for a task waiting its turn. Not one a rule above moves already (working again,
         // its session waiting its turn), nor one whose session is busy at all (inside BusyGrace right after a restart, it
-        // goes back by the working rule once the grace is over), waiting for a usage limit, snoozed, held by Petre
+        // goes back by the working rule once the grace is over; a session only waiting on its own job, ownJob, is not busy
+        // here, and gets the one ask at once), waiting for a usage limit, snoozed, held by Petre
         // (`task hold`), or quiet on purpose (followed). Only when an ask can be made this poll.
         var unasked = canAsk
             ? watched
                 .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && !t.HandBackAsked && !t.IsSnoozed && !ReserveStop.IsHeld(t.StatusLine)
-                    && !t.Sessions.Any(s => s.IsLive && busy.Contains(s.Id)) && !waitingForLimit.Contains(t.Id) && !followed.Contains(t.Id))
+                    && !t.Sessions.Any(s => s.IsLive && inTurn.Contains(s.Id)) && !waitingForLimit.Contains(t.Id) && !followed.Contains(t.Id))
                 .Select(t => t.Id).ToArray()
             : [];
         // Asked now: the quiet tasks, and those never asked, except one whose wake already waits for a slot: that wake
@@ -258,7 +295,7 @@ public static class StalledTasks
         var next = waitsItsTurn.Concat(unasked).Aggregate(
             takeBack.Aggregate(handBack.Aggregate(board, (b, id) => b.HandBack(id, now)), (b, id) => b.TakeBack(id, now)),
             (b, id) => b.TakeBack(id, now, touch: false));
-        return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged) { WaitsItsTurn = waitsItsTurn, Unasked = unasked };
+        return new StalledStep(next, clock, handBack, takeBack, nudge, nextNudged) { WaitsItsTurn = waitsItsTurn, Unasked = unasked, OnOwnJob = quiet.Where(onOwnJob.Contains).ToArray() };
     }
 }
 
@@ -283,4 +320,10 @@ public sealed record StalledStep(TaskBoard Board, ImmutableDictionary<Guid, Date
     /// <see cref="Nudge"/> too, unless a wake of Deskbar's for it already waits for a slot.
     /// </summary>
     public IReadOnlyList<Guid> Unasked { get; init; } = [];
+
+    /// <summary>
+    /// The tasks of <see cref="Nudge"/> asked after <see cref="StalledTasks.AfterOwnJob"/> because a session of theirs
+    /// ended its turn and waits on a job of its own (Deskbar task 8a915875), for the trace.
+    /// </summary>
+    public IReadOnlyList<Guid> OnOwnJob { get; init; } = [];
 }

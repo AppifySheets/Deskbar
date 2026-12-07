@@ -1991,6 +1991,16 @@ public sealed partial class ClaudeSessions : IDisposable
         // the grace, which must not hand a busy one's task back). An unreadable list never gets here (see above), so
         // "cannot tell" moves nothing.
         var busy = listed.Where(agent => agent.Busy).ToArray();
+        // Deskbar task 8a915875: a session listed busy whose Stop hook came after its last prompt (ClaudeRunning.
+        // TurnEndedByHook, the rule the cap and the working mark already use) only waits on a background job of its own.
+        // The stalled step does not count it busy, and asks its task after StalledTasks.AfterOwnJob instead of After,
+        // since the job wakes it when it fires (StalledTasks' header). Not by the list's TurnOver alone: with no Stop heard
+        // there may be no waiter to read the ask (StalledTasks' header).
+        var turnStarted = tasks.TurnsStarted;
+        var turnEnded = tasks.TurnsEnded;
+        var ownJob = busy
+            .Where(agent => ClaudeRunning.TurnEndedByHook(agent.SessionId, turnStarted, turnEnded))
+            .Select(agent => agent.SessionId).ToHashSet();
         tasks.Stalled(
             busy.Select(agent => agent.SessionId).ToHashSet(),
             busy.Where(agent => now - firstSeen[agent.SessionId] >= StalledTasks.BusyGrace).Select(agent => agent.SessionId).ToHashSet(),
@@ -2007,7 +2017,8 @@ public sealed partial class ClaudeSessions : IDisposable
             // stays Claude's meanwhile (Deskbar task bb52a87a; it used to go straight back to Petre unasked).
             holdAsks: AtCap(),
             // ...and only when the pace, not the plain setting, holds the slots: with pacing off the old rule stands.
-            askInTurn: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) });
+            askInTurn: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) },
+            ownJob: ownJob);
         // Held starts live in memory only, so a "Waits to start" line no waiting start stands behind was left by a run before
         // a Deskbar restart (ReleaseStarts, StartAnyway and Hold all take the line back in the same step that takes the start
         // out). Since task baf83d68 (item 8, "a held start keeps its place over a Deskbar restart") the line IS the record:
