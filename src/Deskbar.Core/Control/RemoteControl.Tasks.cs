@@ -643,12 +643,14 @@ public sealed partial class RemoteControl
         // `comment-edit` takes, "deskbar" for Deskbar's own lines. Images in tasks (docs/superpowers/specs/2026-11-24-task-images-design.md): each comment's
         // text is listed too, so a Claude session can read Petre's comments, which no hook used to pass on; and in both,
         // every pasted image's path is made absolute (TaskService.ExpandImages), ready for a session's Read tool.
+        // "claude" covers a session's `task comment` by id too (TaskComment.ByClaude, Deskbar task 3615a3f9): it is stored with
+        // no session id, and listed as "you" it read to the task's own session as Petre's words.
         description = Expanded(task.Description),
         thread = task.Comments.Select(c => withText(c)
             ? (object)new
             {
                 id = c.Id,
-                by = c.BySession ? "claude" : c.ByDeskbar ? "deskbar" : c.ByManager ? "manager" : "you",
+                by = c.ByClaude ? "claude" : c.ByDeskbar ? "deskbar" : c.ByManager ? "manager" : "you",
                 at = c.At,
                 settled = c.Settled.HasValue ? (DateTimeOffset?)c.Settled.Value : null,
                 asks = c.Asks ? true : (bool?)null,
@@ -657,7 +659,7 @@ public sealed partial class RemoteControl
             : new
             {
                 id = c.Id,
-                by = c.BySession ? "claude" : c.ByDeskbar ? "deskbar" : c.ByManager ? "manager" : "you",
+                by = c.ByClaude ? "claude" : c.ByDeskbar ? "deskbar" : c.ByManager ? "manager" : "you",
                 at = c.At,
                 settled = c.Settled.HasValue ? (DateTimeOffset?)c.Settled.Value : null,
                 asks = c.Asks ? true : (bool?)null,

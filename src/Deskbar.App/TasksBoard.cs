@@ -2572,14 +2572,17 @@ public sealed partial class TasksBoard : IDisposable
         var today = now().ToLocalTime().Date == at.Date;
         // Four authors: a session ("Claude"), the manager ("Manager"), Deskbar itself (its resume, stop and failure lines) and Petre ("you").
         // Only his own can be edited, so Deskbar's line no longer offers him an Edit as if he had written it.
-        return new TaskCommentView(comment.Id, comment.BySession ? "Claude" : comment.ByDeskbar ? "Deskbar" : comment.ByManager ? "Manager" : "you", comment.BySession,
+        // "A session" is ByClaude, not BySession (Deskbar task 3615a3f9): a session's `task comment` by id is stored with no
+        // session id but marked FromClaude, and it used to be drawn as his blue "you" bubble, with an Edit, on a thread he
+        // never wrote in.
+        return new TaskCommentView(comment.Id, comment.ByClaude ? "Claude" : comment.ByDeskbar ? "Deskbar" : comment.ByManager ? "Manager" : "you", comment.ByClaude,
             today ? at.ToString("HH:mm") : at.ToString("d MMM HH:mm"), comment.Markdown)
         {
             Settled = comment.Settled.HasValue,
-            Editable = comment.SessionId.HasNoValue,
+            Editable = comment.SessionId.HasNoValue && !comment.FromClaude,
             // The chat thread (task 39bc9c4d): the side and colour come from the author, the date moves to a day line
             // above the first comment of each day, and each bubble keeps only its time.
-            Who = comment.BySession ? CommentAuthor.Claude : comment.ByDeskbar ? CommentAuthor.Deskbar : comment.ByManager ? CommentAuthor.Manager : CommentAuthor.You,
+            Who = comment.ByClaude ? CommentAuthor.Claude : comment.ByDeskbar ? CommentAuthor.Deskbar : comment.ByManager ? CommentAuthor.Manager : CommentAuthor.You,
             Time = at.ToString("HH:mm"),
             Day = DayOf(at.Date, now().ToLocalTime().Date),
             FullWhen = at.ToString("d MMM yyyy HH:mm"),
