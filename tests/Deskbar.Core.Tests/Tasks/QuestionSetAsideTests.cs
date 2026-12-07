@@ -102,6 +102,17 @@ public sealed class QuestionSetAsideTests : IDisposable
         Assert.Empty(RepliedTasks.SetAside(board, S1Works, NoPrompts));
     }
 
+    // Task c45eb527: another session's `task comment <id>` is stored with no session id but marked FromClaude (reply
+    // false), and it set aside a question nobody had answered.
+    [Fact]
+    public void Another_sessions_comment_by_id_is_not_a_reply()
+    {
+        var (board, id) = Waiting();
+        board = board.Comment(id, Maybe<string>.None, "hold off, answered elsewhere", At(12), Guid.NewGuid(), reply: false).Value;
+
+        Assert.Empty(RepliedTasks.SetAside(board, S1Works, NoPrompts));
+    }
+
     [Fact]
     public void An_ended_session_does_not_count_as_working()
     {

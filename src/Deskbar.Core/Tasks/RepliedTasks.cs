@@ -14,7 +14,8 @@ namespace Deskbar.Core.Tasks;
 //   * one of its LIVE sessions is working (busy and listed for StalledTasks.BusyGrace, the set StalledTasks takes a task
 //     back on), AND
 //   * Petre has replied since the task began waiting (WaitingSince, or Raised for a file from before it): a comment of his
-//     own on the task (no author: not a session's, Deskbar's or the manager's), or a prompt in one of the task's live
+//     own on the task (MemoryStops.IsUsersReply: no author and not marked FromClaude, so not a session's, Deskbar's or
+//     the manager's own, though a reply the manager relays for him counts), or a prompt in one of the task's live
 //     sessions (TaskService.Prompted; Deskbar's own resume message is not counted, see RemoteControl.Prompted).
 // Both are needed. Working alone is not enough: a session is busy for a while right after it asks, finishing its turn,
 // and a session watching its pull request wakes to rebase it while the merge question still holds. A reply alone is not
@@ -79,9 +80,13 @@ public static class RepliedTasks
             .Select(t => t.Id)
             .ToArray();
 
-    // Petre's own comment after the task began waiting, or a prompt in one of its live sessions after it.
+    // Petre's own comment after the task began waiting, or a prompt in one of its live sessions after it. His comment is
+    // MemoryStops.IsUsersReply's: no session id and NOT marked FromClaude, or a reply the manager relayed for him. A
+    // session's `task comment <id>` on a task that is not its own is stored with no session id too, but marked FromClaude,
+    // and it is no reply of his (task c45eb527: another session's "hold off building" note on b2c9fd38 set its question
+    // aside and moved it under "Your reply" though he had written nothing).
     static bool RepliedSince(TaskItem task, DateTimeOffset since, ImmutableDictionary<string, DateTimeOffset> prompted) =>
-        task.Comments.Any(c => c.SessionId.HasNoValue && c.At > since)
+        task.Comments.Any(c => MemoryStops.IsUsersReply(c) && c.At > since)
         || task.Sessions.Any(s => s.IsLive && prompted.TryGetValue(s.Id, out var at) && at > since);
 
     // THE LAST WORD IS PETRE'S (task 1500626c, "when the last message is mine, remove from questions"). Task e7c8fe57 moved
@@ -93,7 +98,8 @@ public static class RepliedTasks
     // in between, so it can never lose a question: a new ask (WaitingSince moves, see AskedAt) or a comment from the
     // session after his reply makes the session's the last word, and the line goes back to the questions.
     //
-    // His words are his own comments (no author: not a session's, Deskbar's or the manager's) and his prompts in one of the
+    // His words are his own comments (no author and not marked FromClaude: not a session's, Deskbar's or the manager's,
+    // though a reply the manager relays for him counts) and his prompts in one of the
     // task's live sessions (TaskService.PromptTimes, the same as SetAside reads). The session's words are its comments.
     // Deskbar's lines ("Stopped on the usage limit", "Resumed") and the manager's nudges are neither, so they leave the
     // last word where it was. A task Deskbar gave up restarting (SessionKeeper.GivenUp) is left a question: no session
@@ -122,10 +128,13 @@ public static class RepliedTasks
         if (task is not { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true } || SessionKeeper.GivenUp(task))
             return false;
         var since = AskedAt(task);
-        // His latest word after the ask: a comment of his own, or a prompt in a live session of the task.
+        // His latest word after the ask: a comment of his own, or a prompt in a live session of the task. A comment with no
+        // session id is his only when it is not marked FromClaude (MemoryStops.IsUsersReply, which also counts a reply the
+        // manager relayed for him): a session's `task comment <id>` on a task not its own is stored with no session id too
+        // (task c45eb527, where another session's "hold off" note drew a question he never answered under "Your reply").
         var prompts = task.Sessions.Where(s => s.IsLive)
             .Select(s => prompted.TryGetValue(s.Id, out var at) ? at : DateTimeOffset.MinValue);
-        var yours = task.Comments.Where(c => c.SessionId.HasNoValue).Select(c => c.At).Concat(prompts)
+        var yours = task.Comments.Where(MemoryStops.IsUsersReply).Select(c => c.At).Concat(prompts)
             .Where(at => at > since).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         // The session's latest word: its comments (Deskbar's and the manager's are not the session talking), and the end of
         // a turn it started after the ask (see THE SESSION'S WORD above).
@@ -139,7 +148,9 @@ public static class RepliedTasks
         var stored = task.AnsweredInReply.HasValue && task.AnsweredInReply.Value > since
             ? task.AnsweredInReply.Value
             : DateTimeOffset.MinValue;
-        var sessions = task.Comments.Where(c => c.BySession).Select(c => c.At).Concat(turns).Append(stored)
+        // A FromClaude comment counts as a session's word too: Claude wrote it, and erring this way puts the question back
+        // among the questions rather than hiding it under "Your reply" (this rule must never lose a question).
+        var sessions = task.Comments.Where(c => c.BySession || c.FromClaude).Select(c => c.At).Concat(turns).Append(stored)
             .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         // A tie goes to him: a session's word must come after his to answer it.
         return yours > since && yours >= sessions;

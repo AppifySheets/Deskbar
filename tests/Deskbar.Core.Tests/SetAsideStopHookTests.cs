@@ -70,7 +70,7 @@ public class SetAsideStopHookTests
     {
         var manager = Asked();
         clock = clock.AddMinutes(1);
-        Assert.True(tasks.Comment(tasks.Board.Tasks.Single().Id, Maybe<string>.None, "remove the footnote", wakes: false).IsSuccess);
+        Assert.True(tasks.Comment(tasks.Board.Tasks.Single().Id, Maybe<string>.None, "remove the footnote").IsSuccess);
         clock = clock.AddMinutes(1);
         tasks.Stalled(S1Works, S1Works);
         Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
@@ -389,7 +389,7 @@ public class SetAsideStopHookTests
         clock = clock.AddMinutes(1);
         Said(manager, "ask", "Redeploy the portal", "--deploy");
         clock = clock.AddMinutes(1);
-        Assert.True(tasks.Comment(tasks.Board.Tasks.Single().Id, Maybe<string>.None, "initialize serena", wakes: false).IsSuccess);
+        Assert.True(tasks.Comment(tasks.Board.Tasks.Single().Id, Maybe<string>.None, "initialize serena").IsSuccess);
         clock = clock.AddMinutes(1);
         tasks.Stalled(S1Works, S1Works);
         Assert.True(tasks.Board.Tasks.Single().QuestionSetAside.HasValue);
