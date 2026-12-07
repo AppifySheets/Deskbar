@@ -4950,6 +4950,7 @@ public sealed partial class WorkspaceManager(
     public Result SetRemoteListen(string? address, int? port) =>
         address is not null && !System.Net.IPAddress.TryParse(address, out _) ? Result.Failure("That is not an IP address.")
         : port is < 1024 or > 65535 ? Result.Failure("Use a port from 1024 to 65535.")
+        : State.RemoteListenAddress == address && State.RemotePort == port ? Result.Success()
         : Result.Success().Tap(() => Persist(State with { RemoteListenAddress = address, RemotePort = port }));
 
     // This machine's id on the link: the stored one, or a new one made and persisted on the first ask.

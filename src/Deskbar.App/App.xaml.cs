@@ -39,6 +39,8 @@ public partial class App : Application
     // The remote control's listening end (`Deskbar.exe ctl ...` from another process). See
     // ControlCommandLine for the asking end and RemoteControl for the commands.
     ControlPipeServer? controlServer;
+    // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
+    Remote.RemoteLinkHost? remoteLink;
     WindowMonitor? monitor;
     // Flashing taskbar buttons. Held for the process lifetime like `monitor`: it owns a real
     // hwnd registered with the shell, and letting it go would silently stop the notification
@@ -2226,6 +2228,14 @@ public partial class App : Application
         // same question first: minimizing a bar that is already minimized would raise a second stand-in.
         // Read when a command arrives, not now, because the bar does not exist yet at this point.
         // `start` launches through ProgramStarter, the only place Deskbar starts a program at a caller's request.
+        // THE REMOTE LINK (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan task 7). Built here, BEFORE the
+        // RemoteControl and not after the pipe server, because the RemoteControl takes it as an argument and the pipe only
+        // serves what that holds. It runs the server and client ends of the link from the settings (RemoteServer, address,
+        // port), keeps the secrets under %APPDATA%\Deskbar\remote protected with DPAPI, and starts nothing visible: with the
+        // role off and no pairing it only watches the settings. Disposed in ExitApp, next to the pipe server.
+        remoteLink = new Remote.RemoteLinkHost(manager,
+            new Remote.DpapiSecretStore(Path.Combine(AppPaths.NewStateDir, "remote")),
+            UpdateService.DisplayVersion);
         var control = new Core.Control.RemoteControl(manager, visible =>
             floatingBar is not { } bar
                 ? Result.Failure("There is no bar to change (compatibility mode).")
@@ -2420,7 +2430,9 @@ public partial class App : Application
             // the workspace's own is offered, as the menu does then.
             workspaceFolders: new WorkspaceFolderCommands(
                 Offered: id => claudeActions?.OfferedFolders(id) ?? manager.State.Workspaces.Where(w => w.Id == id && w.Folder is not null).Select(w => w.Folder!).ToList(),
-                Keep: (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder)));
+                Keep: (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder)),
+            // `remote ...`: the link built above (docs/superpowers/specs/2026-12-07-remote-sessions-design.md).
+            remote: remoteLink);
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
@@ -4490,6 +4502,17 @@ public partial class App : Application
 
         // First, so no remote command can start moving windows while the rest is being taken down.
         controlServer?.Dispose();
+        // The remote link next (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): its server frees its port and
+        // its client closes the connection, so a restarting copy can bind the same port at once. ExitApp is synchronous on
+        // the UI thread, so the async dispose runs on the pool and is waited for at most 6 seconds: the wait never needs the
+        // UI thread (the host awaits with ConfigureAwait(false)), so it cannot deadlock, and a stuck socket cannot hold the
+        // exit longer than that (it dies with the process).
+        if (remoteLink is { } link)
+        {
+            remoteLink = null;
+            try { Task.Run(() => link.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(6)); }
+            catch (Exception ex) { ClickTrace.Write($"remote link did not close cleanly: {ex.Message}"); }
+        }
         // Then the screen strips, before any window closes: each gives its band back to the shell (Undock) and then
         // closes, so no screen keeps a reserved band with nothing in it, and for good, so a settle or a state pulse
         // landing during the rest of the shutdown cannot dock a new one. Restart comes through here too.

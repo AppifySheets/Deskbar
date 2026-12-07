@@ -422,8 +422,8 @@ public sealed record AppState(
     // The server's port. Null means LinkEndpoint.DefaultPort.
     public int? RemotePort { get; init; }
 
-    // This machine's name for itself on the link, made on first use (WorkspaceManager.MachineId) and kept, so a peer
-    // recognises the same PC after a rename or a reinstall of nothing else.
+    // This machine's id on the link, made on first use (WorkspaceManager.MachineId) and kept. It exists instead of using
+    // the machine name because the id survives a rename of the PC, so a peer still recognises the same PC.
     public Guid? MachineId { get; init; }
 
     // THE CAP ON RUNNING SESSIONS (C1 of the limit-resume fix, 2026-11-28). When the five-hour limit reset that day, the

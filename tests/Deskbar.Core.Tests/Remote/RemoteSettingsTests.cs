@@ -69,6 +69,23 @@ public sealed class RemoteSettingsTests
         Assert.Equal(50000, manager.State.RemotePort);
     }
 
+    // An unchanged address and port must not persist, or the link host (which watches StateChanged) would see a pulse
+    // for nothing; a real change must pulse, which proves the count below is measuring something.
+    [Fact]
+    public void Setting_the_same_listen_address_and_port_again_does_not_persist()
+    {
+        var manager = Manager();
+        manager.SetRemoteListen("100.64.0.1", 50000);
+        var pulses = 0;
+        using var subscription = manager.StateChanged.Subscribe(_ => pulses++);
+
+        Assert.True(manager.SetRemoteListen("100.64.0.1", 50000).IsSuccess);
+        Assert.Equal(0, pulses);
+
+        manager.SetRemoteListen("100.64.0.2", 50000);
+        Assert.True(pulses > 0);
+    }
+
     [Fact]
     public void Turning_the_role_on_is_stored()
     {
