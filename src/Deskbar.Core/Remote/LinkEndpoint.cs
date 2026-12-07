@@ -67,6 +67,10 @@ public static class ListenAddresses
             .Distinct()
             .ToList();
 
+    // Whether an address is one of Tailscale's (IPv4 100.64.0.0/10 or IPv6 fd7a:115c:a1e0::/48). The host rebinds a server
+    // that has no chosen address from a LAN address to one of these when Tailscale comes up after it.
+    public static bool IsTailscale(IPAddress a) => IsTailscaleV4(a) || IsTailscaleV6(a);
+
     // Tailscale IPv4, else Tailscale IPv6, else the first private IPv4.
     public static Maybe<IPAddress> Default(IReadOnlyList<IPAddress> candidates) =>
         Maybe.From(candidates.FirstOrDefault(IsTailscaleV4)

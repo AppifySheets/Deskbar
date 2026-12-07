@@ -16,6 +16,7 @@ public sealed class RemoteControlRemoteTests
         public LinkStatus Server { get; init; } = new(LinkState.Off);
         public LinkStatus Client { get; init; } = new(LinkState.NotPaired);
         public IObservable<Unit> Changed => Observable.Never<Unit>();
+        public Maybe<PairAttempt> LastPair { get; init; } = Maybe<PairAttempt>.None;
         public List<(string Endpoint, string Code)> Pairs { get; } = [];
         public int Unpairs { get; private set; }
         public int Forgets { get; private set; }
@@ -59,6 +60,25 @@ public sealed class RemoteControlRemoteTests
         Assert.Equal("Listening on 100.64.0.1:47821. No PC paired yet.", json.GetProperty("server").GetProperty("text").GetString());
         Assert.Equal("Not paired with a server.", json.GetProperty("client").GetProperty("text").GetString());
     }
+
+    [Fact]
+    public void Remote_status_reports_how_the_last_pairing_ended()
+    {
+        var at = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+        var link = new FakeLink { LastPair = new PairAttempt("100.1.2.3:47821", false, "That is not the code PC1 shows.", at) };
+
+        var last = Json(new RemoteControl(Manager(), remote: link).Execute(["remote", "status"])).GetProperty("lastPair");
+
+        Assert.Equal("100.1.2.3:47821", last.GetProperty("endpoint").GetString());
+        Assert.False(last.GetProperty("succeeded").GetBoolean());
+        Assert.Equal("That is not the code PC1 shows.", last.GetProperty("text").GetString());
+        Assert.Equal(at, last.GetProperty("at").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public void Remote_status_has_no_last_pairing_before_one_finished() =>
+        Assert.Equal(System.Text.Json.JsonValueKind.Null,
+            Json(new RemoteControl(Manager(), remote: new FakeLink()).Execute(["remote", "status"])).GetProperty("lastPair").ValueKind);
 
     [Fact]
     public void Remote_with_no_word_is_status() =>

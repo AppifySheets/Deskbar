@@ -37,6 +37,20 @@ public sealed class DpapiSecretStoreTests : IDisposable
         Assert.True(store.Load("x").HasNoValue);
     }
 
+    // A file another program holds for a moment (an antivirus scan, a backup) is not a damaged file. Reading it as None
+    // would make LinkServer write a NEW certificate over the good one and read the client keys as empty, so the paired
+    // client would be refused for good. The error must reach the caller, which shows a problem and tries again.
+    [Fact]
+    public void A_file_held_open_by_another_program_throws_instead_of_reading_as_none()
+    {
+        var store = new DpapiSecretStore(folder);
+        Assert.True(store.Save("x", [1, 2, 3]).IsSuccess);
+
+        using var held = new FileStream(Path.Combine(folder, "x.bin"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        Assert.ThrowsAny<IOException>(() => store.Load("x"));
+    }
+
     [Fact]
     public void A_missing_secret_reads_as_none_and_deleting_it_is_fine()
     {
@@ -50,7 +64,9 @@ public sealed class DpapiSecretStoreTests : IDisposable
     public void A_deleted_secret_is_gone()
     {
         var store = new DpapiSecretStore(folder);
-        store.Save("x", [1, 2, 3]);
+        // Saved and readable first, or "gone" afterwards would prove nothing.
+        Assert.True(store.Save("x", [1, 2, 3]).IsSuccess);
+        Assert.True(store.Load("x").HasValue);
 
         Assert.True(store.Delete("x").IsSuccess);
 
