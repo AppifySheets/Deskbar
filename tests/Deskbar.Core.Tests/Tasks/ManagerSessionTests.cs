@@ -445,6 +445,18 @@ public class ManagerSessionTests
         Assert.True(text.Split('\n').Length < 40);
     }
 
+    // Task fd1fad6c: a task move chained with `; <shim> task show | grep` was blocked by auto mode's checker, though the
+    // task rule covers the move alone. The briefing keeps every shim call on its own, nothing chained or piped after it,
+    // and stays under the 40 line cap (the line was joined onto the stdin line, not added).
+    [Fact]
+    public void Briefing_keeps_each_shim_call_on_its_own()
+    {
+        var text = ManagerSession.Briefing(Shim);
+
+        Assert.Contains("One shim command per call, nothing chained or piped after it (no ;, && or | grep)", text);
+        Assert.True(text.Split('\n').Length < 40);
+    }
+
     // Task 61e4d143: the manager's own question. The briefing names both verbs, and keeps the manager from relaying a
     // task's question, which already reaches the user (the 40 line cap is asserted above).
     // Task c28ed674: the manager may report a problem with Deskbar itself, only when asked, text on stdin.
