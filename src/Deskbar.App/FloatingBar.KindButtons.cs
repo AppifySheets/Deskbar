@@ -166,7 +166,8 @@ public partial class FloatingBar
     InboxMark KindMarkOf(TaskItem task, TaskLine line, Func<TaskItem, bool> replied, Func<TaskItem, bool>? busy) =>
         InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), busy: busy, hollow: _ => line.Delivery.Shipping,
             asksPermission: AsksPermission, @unchecked: _ => line.Delivery.Unchecked, replied: replied,
-            waitsForMachine: InboxMarks.WaitsForMachine(KnowsClaudeActivity()));
+            waitsForMachine: InboxMarks.WaitsForMachine(KnowsClaudeActivity()),
+            waitsForSlot: taskService is { } service ? InboxMarks.SlotWait(KnowsClaudeActivity(), service.WaitsForSlot, busy) : null);
 
     // What the buttons show, for the paint's shape: each kind, its count and the titles its tooltip names.
     static string KindsShape(IReadOnlyList<(TaskLine Line, BarKind Kind)> kinds) =>

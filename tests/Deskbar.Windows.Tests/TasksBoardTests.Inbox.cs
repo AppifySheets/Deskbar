@@ -125,24 +125,25 @@ public partial class TasksBoardTests
     // Task ff885580: every wait for the usage gets the limit's mark and section, not the idle pause sign: the 85% reserve
     // stop, a hold until the limits are back, the carry-on after the reserve, and a start or resume the usage keeps back.
     // A start the cap keeps back still waits for a slot, and a plain hold of the owner's is still idle.
+    // A wait for a slot wears the queue mark since task 0a64f87a (the pause sign before), so the Claude card can count it.
     [Theory]
     [InlineData(ReserveStop.Line + "Tue 18:00", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ReserveStop.LimitsHeldLine + " (since Mon 19:20)", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     // A carry-on is filed by what holds it now (task f60e7e6f, CarryOnWait): the usage again, the cap, or nothing but
     // its turn in line, which is a wait for a slot and no longer one for the limit.
     [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "usage pace allows 1 session now, 6 at most", InboxSection.UsageLimit, InboxMark.UsageLimit)]
-    [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.Idle)]
-    [InlineData(ReserveStop.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.WaitsForSlot)]
+    [InlineData(ReserveStop.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.WaitsForSlot)]
     [InlineData(ReserveStop.CarryOnLine + CarryOnWait.Joint + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(ClaudeSessions.ResumeQueuedLine + "usage reserve until the 18:00 reset", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ClaudeSessions.StartQueuedLine + "usage held (fast-burn) until 20:36", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ClaudeSessions.ResumeQueuedLine + "usage pace allows 1 session now, 6 at most", InboxSection.UsageLimit, InboxMark.UsageLimit)]
-    [InlineData(ClaudeSessions.ResumeQueuedLine + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(ClaudeSessions.ResumeQueuedLine + "10 task sessions are running, the most Deskbar runs at once", InboxSection.WaitingForSlot, InboxMark.WaitsForSlot)]
     // The busy machine's holds have their own section and chip since task 635f96d2, apart from both the limit and the cap.
     [InlineData(ClaudeSessions.ResumeQueuedLine + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(BusyPause.Line, InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
-    [InlineData(BusyPause.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.Idle)]
+    [InlineData(BusyPause.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.WaitsForSlot)]
     [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "usage reserve until the 18:00 reset", InboxSection.UsageLimit, InboxMark.UsageLimit)]
     [InlineData(ReserveStop.HeldSince + "Mon 19:20: Start anyway or a comment carries on", InboxSection.Idle, InboxMark.Idle)]
     public void A_wait_for_the_usage_is_under_usage_limit_and_others_are_not(string statusLine, InboxSection section, InboxMark mark) => StaThread.Run(() =>
@@ -320,6 +321,7 @@ public partial class TasksBoardTests
     // The Claude card counts the lines of its tab that are working, with no cap after it and no "of N" (history in the
     // comment above TasksWindow.TabButton). The tooltip still gives the tab's line count. Idle lines and lines whose resume
     // waits for a slot are in the tab but not in the number, and a working line the workspace scope hides is not either.
+    // A line waiting for a slot is counted after the number with the queue mark since task 0a64f87a, as the holds are.
     [Fact]
     public void The_claude_card_counts_the_working_lines_without_a_cap() => StaThread.Run(() =>
     {
@@ -335,10 +337,10 @@ public partial class TasksBoardTests
         t.Controller.FilterWorkspace(TaskWorkspaceFilter.All);
 
         // Everywhere: "Working 1" to "Working 4" and "Working elsewhere". "Review the diff" and "Read the extension" are idle.
-        Assert.Equal(["5", "Claude"], CardTexts());
+        Assert.Equal(["5", "1", "Claude"], CardTexts());
         Assert.DoesNotContain(CardTexts(), x => x.Contains('/'));
-        // The tab holds more lines than work: 5 working, 2 idle and the queued one.
-        Assert.Equal("Claude: 8. 5 working now", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+        // The tab holds more lines than work: 5 working, 2 idle and the queued one, which the card counts apart.
+        Assert.Equal("Claude: 8. 5 working now, 1 waits for a free slot", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
         // Only the Claude card changes.
         Assert.Equal("Notes: 1", ButtonNamed(t.Window.InboxHeaderShown!, "Notes").ToolTip);
 
@@ -347,7 +349,7 @@ public partial class TasksBoardTests
         Assert.Equal(["1", "Claude"], CardTexts());
         // Under GEPHA: the one working line elsewhere is out.
         t.Controller.FilterWorkspace(TaskWorkspaceFilter.On(t.Gepha));
-        Assert.Equal(["4", "Claude"], CardTexts());
+        Assert.Equal(["4", "1", "Claude"], CardTexts());
     });
 
     // Task 635f96d2 (the owner's pick A): after the working number the Claude card shows how many of its lines wait for the

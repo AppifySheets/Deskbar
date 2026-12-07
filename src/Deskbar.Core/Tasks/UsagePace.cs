@@ -142,6 +142,16 @@ public static class UsagePace
     public const string StartQueuedLine = "Waits to start: ";
     public const string ResumeQueuedLine = "Waits to resume: ";
 
+    /// <summary>
+    /// What follows "Waits to start: " or "Waits to resume: " on a waiting task's status line: why its start or resume is
+    /// queued (the cap's "6 task sessions are running...", the pace's, the reserve's, the busy machine's), or None on any
+    /// other line. The panel's marks and `task list`'s waitsToStart (task 0a64f87a) both read it here.
+    /// </summary>
+    public static Maybe<string> WaitReason(string line) =>
+        new[] { StartQueuedLine, ResumeQueuedLine }
+            .TryFirst(start => line.StartsWith(start, StringComparison.Ordinal))
+            .Map(start => line[start.Length..]);
+
     /// <summary>The five-hour reserve kept for Petre unless he sets another (section 5).</summary>
     public const int DefaultReserve = 15;
 

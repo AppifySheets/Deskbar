@@ -509,5 +509,14 @@ public class UsagePaceTests
         Assert.Equal("usage held until 14:41", UsagePace.QueuedReason(held, Maybe.From(T0.AddMinutes(41)), Zone));
     }
 
+    // Task 0a64f87a: the reason after either queued prefix, nothing for another line.
+    [Fact]
+    public void The_wait_reason_is_the_text_after_either_queued_prefix()
+    {
+        Assert.Equal("6 task sessions are running", UsagePace.WaitReason(UsagePace.StartQueuedLine + "6 task sessions are running").Value);
+        Assert.Equal("machine busy", UsagePace.WaitReason(UsagePace.ResumeQueuedLine + "machine busy").Value);
+        Assert.True(UsagePace.WaitReason("Stopped on the usage limit until Thu 06:00").HasNoValue);
+    }
+
     static (int, PaceMode) Shape(PaceDecision decision) => (decision.Pace, decision.Mode);
 }

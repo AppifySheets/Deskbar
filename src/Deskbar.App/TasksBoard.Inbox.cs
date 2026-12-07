@@ -99,7 +99,11 @@ public sealed partial class TasksBoard
         InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(knowsActivity()), busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
             @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge,
-            waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()));
+            waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait());
+
+    // The panel's test for "Waiting for a slot" and the queue mark (InboxMarks.SlotWait, task 0a64f87a): one test for the
+    // section, the lines' marks, a subtask's tile and the Claude card's queued count.
+    Func<TaskItem, bool>? SlotWait() => InboxMarks.SlotWait(knowsActivity(), tasks.WaitsForSlot, Busy);
 
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
@@ -126,7 +130,7 @@ public sealed partial class TasksBoard
                 // Deskbar task bb52a87a: so is a Claude task whose wake (a merge's news, the stall rule's ask, the manager's
                 // comment) waits in CommentWaker for a slot under the pace (TaskService.WaitsForSlot), unless its session works
                 // anyway (typed into by hand, say): that one is working, not waiting.
-                waitsForSlot: knowsActivity() ? t => InboxMarks.WaitsForSlot(t) || (t.Assignee.IsClaude && tasks.WaitsForSlot(t.Id) && !Busy(t)) : null, ownKinds: kinds,
+                waitsForSlot: SlotWait(), ownKinds: kinds,
                 // A question whose last word is his reply leaves Questions for the Claude tab (task 1500626c).
                 replied: Replied,
                 // An open pull request with nothing asked and no turn running: "Waiting for merge" in the Claude tab.
@@ -218,7 +222,7 @@ public sealed partial class TasksBoard
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,
-            waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()));
+            waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait());
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
             PlaceOf(manager.CurrentWorkspaceId))
         {

@@ -96,6 +96,11 @@ internal static class InboxMarks
         // so it reads as the PC rather than the usage. No ring and no arrow, so it is told in grey from the ceiling beside
         // it and from every circled Claude mark.
         ["chip"] = [Box(4.5, 4.5, 7, 7, 1.5), S("M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14")],
+        // Waits for a free slot (InboxMark.WaitsForSlot; task 0a64f87a, the owner's pick A of the "queued tasks on the
+        // Claude card" mockup, https://claude.ai/artifact/Ra3wpfXPqRGPTuVCANc3yz): three tasks stacked in a queue, the top
+        // one shorter, with a small arrow leaving it up and to the right, so the next one goes when a slot frees. No ring,
+        // no ceiling bar and no box, so it is told in grey from the limit's arrow, the machine's chip and every Claude ring.
+        ["queue"] = [S("M3 13.5h10M3 10.5h10M5.5 7.5h7"), S("M8 4.5l2.2-2.2M10.2 2.3H7.6M10.2 2.3v2.6")],
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
         ["bolt"] = [S("M9 1.8L3.5 9h4l-.5 5.2L12.5 7h-4z")],
         ["open"] = [S("M9.5 2.5h4v4"), S("M13.5 2.5l-6 6"), S("M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3")],
@@ -182,13 +187,8 @@ internal static class InboxMarks
         task.StatusLine.StartsWith(ClaudeSessions.LimitLine, StringComparison.Ordinal)
         || ReserveStop.StoppedForLimits(task.StatusLine)
         || CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Usage)
-        || readsQueue && QueuedReason(task.StatusLine).Map(UsagePace.IsUsageReason).GetValueOrDefault(false);
+        || readsQueue && UsagePace.WaitReason(task.StatusLine).Map(UsagePace.IsUsageReason).GetValueOrDefault(false);
 
-    // What follows "Waits to start: " or "Waits to resume: " on a waiting task's line, or None on any other line.
-    static Maybe<string> QueuedReason(string line) =>
-        new[] { ClaudeSessions.StartQueuedLine, ClaudeSessions.ResumeQueuedLine }
-            .TryFirst(start => line.StartsWith(start, StringComparison.Ordinal))
-            .Map(start => line[start.Length..]);
 
     /// <summary>
     /// Held by the busy machine (task 635f96d2): the machine-busy hold's own status lines (MachineLoadReport.WaitsForMachine),
@@ -211,6 +211,17 @@ internal static class InboxMarks
         || task.StatusLine.StartsWith(ClaudeSessions.StartQueuedLine, StringComparison.Ordinal)
         || CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Turn);
 
+    /// <summary>
+    /// The panel's whole test for "Waiting for a slot" (task f9b7a6cc), and so for the queue mark (task 0a64f87a,
+    /// InboxMark.WaitsForSlot): the queued lines above, or a Claude task whose wake (a merge's news, the stall rule's ask,
+    /// the manager's comment) waits in CommentWaker for a slot (TaskService.WaitsForSlot, task bb52a87a) while its session
+    /// does not work anyway. None without a session list (`knows`): nothing then takes a leftover "Waits to" line back, and
+    /// the task would wear the queue mark for good. One test, so the panel's section, its card, the bar's lines and the run
+    /// chip count the same tasks.
+    /// </summary>
+    internal static Func<TaskItem, bool>? SlotWait(bool knows, Func<Guid, bool> wakeWaits, Func<TaskItem, bool>? busy) =>
+        knows ? task => WaitsForSlot(task) || (task.Assignee.IsClaude && wakeWaits(task.Id) && busy?.Invoke(task) != true) : null;
+
     /// <summary>The mockup's icon for a state mark (its glyph(), r2-data.js).</summary>
     internal static string IconOf(InboxMark mark) => mark switch
     {
@@ -228,6 +239,7 @@ internal static class InboxMarks
         InboxMark.Idle => "idle",
         InboxMark.UsageLimit => "ceiling",
         InboxMark.MachineBusy => "chip",
+        InboxMark.WaitsForSlot => "queue",
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
@@ -251,6 +263,7 @@ internal static class InboxMarks
         InboxMark.Idle => "Idle",
         InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.MachineBusy => "Waits for the machine",
+        InboxMark.WaitsForSlot => "Waits for a free slot",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Asks permission",
@@ -272,6 +285,9 @@ internal static class InboxMarks
         // The machine's teal (task 635f96d2): a hold like the limit's, so not quiet grey, but not red either, since nothing
         // about the usage is wrong and it clears by itself when the load drops. No other mark is teal.
         InboxMark.MachineBusy => InboxLook.MachineTeal,
+        // The working blue, dimmed (task 0a64f87a): Claude's work that runs by itself once a slot frees, so Claude's colour,
+        // but quieter than the lines that run now. No other mark wears it.
+        InboxMark.WaitsForSlot => InboxLook.QueueBlue,
         _ => InboxLook.Ink3,
     };
 
@@ -357,6 +373,8 @@ internal static class InboxLook
     internal static readonly Brush UsageRed = Frozen(0xFF, 0x6B, 0x6B);
     // The machine-busy hold's mark and count (task 635f96d2, the mockup's #6FCFC2).
     internal static readonly Brush MachineTeal = Frozen(0x6F, 0xCF, 0xC2);
+    // The queued lines' mark and count (task 0a64f87a, the mockup's #6F8FC9): Blue below, dimmed.
+    internal static readonly Brush QueueBlue = Frozen(0x6F, 0x8F, 0xC9);
     internal static readonly Brush Blue = Frozen(0x8A, 0xB4, 0xFF);
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).

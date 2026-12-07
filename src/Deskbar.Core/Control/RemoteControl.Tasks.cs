@@ -10,7 +10,7 @@ namespace Deskbar.Core.Control;
 // session acting for him. Design: docs/superpowers/specs/2026-11-22-tasks-board-design.md ("Left to the builder":
 // the pipe commands, and `task list` stays JSON).
 //
-//   task list [--closed]
+//   task list [--closed|--waiting]
 //   task overview                     (one line per open task, for the manager session: TaskOverview)
 //   task show <id>                    (one task as `list` prints it, thread text included)
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <sid>]
@@ -155,6 +155,10 @@ public sealed partial class RemoteControl
             // The latest closed first: closing stamps UpdatedAt, and nothing but Petre's own edits moves it after that.
             ["list", "--closed"] => Success(service.Board.Tasks.Where(t => t.Status == TaskStatus.Closed)
                 .OrderByDescending(t => t.UpdatedAt).Select(Listed).ToArray()),
+            // The tasks queued to start or resume (task 0a64f87a: the manager started a task, it stayed in the backlog with no
+            // session, and nothing said it was queued), in the bar's order, each with its waitsToStart reason.
+            ["list", "--waiting"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping)
+                .Where(t => WaitsToStart(t).HasValue).Select(Listed).ToArray()),
             // The stats view's numbers (task 521d2b07, TaskStats): the burn-up's days with the tasks added and finished on
             // each, the open count at each day's end, and the headline numbers. Days are this machine's local days.
             ["stats"] => TaskStatsReply(service, TaskStats.DefaultDays),
@@ -617,6 +621,22 @@ public sealed partial class RemoteControl
     // session that needs the history is sent to `task show` by its first message (ClaudeStart.CarryOn).
     object Describe(TaskItem task) => Describe(task, withText: _ => false);
 
+    // WHY A TASK WAITS TO START (task 0a64f87a). A start or resume with no free slot waits in ClaudeSessions' queue, in
+    // memory, and the task keeps its status (a started backlog task stays in the backlog until its session joins). The
+    // only trace on the task is the status line Deskbar writes, "Waits to start: " or "Waits to resume: " and the reason
+    // (UsagePace.WaitReason): the cap's "6 task sessions are running...", the pace's, the reserve's or the busy machine's.
+    // A wake that waits for a slot in CommentWaker (TaskService.WaitsForSlot, task bb52a87a) writes no line, so it is
+    // named here in words of its own, and so is a carry-on that waits only for its turn (CarryOnWait, CarryOnHold.Turn), as
+    // the panel's queue mark counts both (InboxMarks.SlotWait). Only an open task waits: a closed one's leftover line means
+    // nothing. Unlike the panel's queued count, a start the usage or the busy machine holds is listed too, with that
+    // reason: "is it queued, and why" is the question this answers.
+    Maybe<string> WaitsToStart(TaskItem task) =>
+        !task.IsOpen ? Maybe<string>.None
+        : UsagePace.WaitReason(task.StatusLine) is { HasValue: true } reason ? reason
+        : CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Turn) ? "told to carry on, waits for its turn"
+        : task.Assignee.IsClaude && tasks?.WaitsForSlot(task.Id) == true ? "its wake waits for a free slot"
+        : Maybe<string>.None;
+
     object Listed(TaskItem task) => Describe(task, withText: _ => true);
 
     object Joined(TaskItem task) => Describe(task, withText: c => c.Settled.HasNoValue);
@@ -628,6 +648,8 @@ public sealed partial class RemoteControl
         workspace = WorkspaceNameOf(task.WorkspaceId),
         status = StatusName(task.Status),
         statusLine = task.StatusLine,
+        // Why its start or resume is queued, or null while nothing queues it (task 0a64f87a, WaitsToStart).
+        waitsToStart = WaitsToStart(task).GetValueOrDefault(),
         question = task.Question.GetValueOrDefault(),
         // Task a87891ca: the question is a deploy hand-over (`task ask --deploy`), not something to answer.
         questionIsDeploy = task.QuestionIsDeploy,

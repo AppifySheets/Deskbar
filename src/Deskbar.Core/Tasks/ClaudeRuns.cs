@@ -75,7 +75,7 @@ public static class ClaudeRuns
         : WaitsOnYou(mark) ? Maybe<RunPhase>.None
         // The machine hold before the slot: a carry-on it keeps back also waits in CommentWaker for a slot, and the machine
         // is the reason it does (task e543e92e, see the header).
-        : mark is InboxMark.UsageLimit or InboxMark.MachineBusy || waitsForSlot ? RunPhase.Pending
+        : mark is InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot || waitsForSlot ? RunPhase.Pending
         : task.HasLiveSession && (task.Status != TaskStatus.Done || mark == InboxMark.Working) ? RunPhase.Running
         : Maybe<RunPhase>.None;
 
@@ -83,7 +83,7 @@ public static class ClaudeRuns
     static string WordsOf(RunPhase phase, InboxMark mark, bool starting, bool waitsForSlot, bool busy) =>
         phase == RunPhase.Pending
             ? starting ? "starting" : mark == InboxMark.UsageLimit ? "usage limit" : mark == InboxMark.MachineBusy ? "machine busy"
-                : waitsForSlot ? "waiting for a slot" : "pending"
+                : waitsForSlot || mark == InboxMark.WaitsForSlot ? "waiting for a slot" : "pending"
             : busy || mark == InboxMark.Working ? "working" : "idle";
 
     // The order's moment. Pending: the task's last change, which a start held back or just asked for has just made (a new

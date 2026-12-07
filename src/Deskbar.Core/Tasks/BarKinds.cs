@@ -41,7 +41,8 @@ public static class BarKinds
         InboxMark.ReadyToMerge => BarKind.ToMerge,
         InboxMark.WaitsForDeploy => BarKind.ToDeploy,
         InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked => BarKind.Finished,
-        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit or InboxMark.MachineBusy => BarKind.Working,
+        // A queued line (task 0a64f87a, InboxMark.WaitsForSlot) is Claude's work that runs by itself, as the two holds are.
+        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot => BarKind.Working,
         _ => Maybe<BarKind>.None,
     };
 

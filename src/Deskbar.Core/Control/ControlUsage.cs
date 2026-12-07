@@ -70,12 +70,14 @@ public static class ControlUsage
                 + "      Only a click in Deskbar answers; no command does"),
         ]),
         new("Tasks", [
-            new("task", "list [--closed]",
+            new("task", "list [--closed|--waiting]",
                 "the open tasks in the bar's order (waiting on you, then done, then quadrants I to IV, each in its\n"
-                + "      own order), as JSON: id, title, workspace, status, statusLine, question, claudes, sessions,\n"
-                + "      comments (a count), updatedAt, important, urgent, quadrant (I to IV) and order (its place in\n"
-                + "      the quadrant, from 1; null while it waits on you or is done);\n"
-                + "      --closed lists the closed ones instead, the latest closed first, to find one to reopen"),
+                + "      own order), as JSON: id, title, workspace, status, statusLine, waitsToStart (why its start or\n"
+                + "      resume is queued, null when it is not), question, claudes, sessions, comments (a count),\n"
+                + "      updatedAt, important, urgent, quadrant (I to IV) and order (its place in the quadrant, from 1;\n"
+                + "      null while it waits on you or is done);\n"
+                + "      --closed lists the closed ones instead, the latest closed first, to find one to reopen;\n"
+                + "      --waiting lists only the tasks queued to start or resume, with the reason in waitsToStart"),
             new("task", "stats [--days <n>]",
                 "the tasks panel's Stats as JSON: open now, added and finished in the last 7 days, the median hours\n"
                 + "      to finish, and per local day (14 by default, today last) the open count at its end and the\n"

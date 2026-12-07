@@ -63,6 +63,15 @@ public class ClaudeRunsTests
         Assert.Equal((RunPhase.Pending, "machine busy"), Entry(carryOn, InboxMark.MachineBusy, slot: true).Map(e => (e.Phase, e.Words)).Value);
     }
 
+    // Task 0a64f87a: the queued mark alone is pending and says "waiting for a slot".
+    [Fact]
+    public void A_line_with_the_waits_for_slot_mark_is_pending_and_waiting_for_a_slot()
+    {
+        var queued = Task("Rename the settings page", TaskStatus.Backlog, live: false);
+
+        Assert.Equal((RunPhase.Pending, "waiting for a slot"), Entry(queued, InboxMark.WaitsForSlot).Map(e => (e.Phase, e.Words)).Value);
+    }
+
     // Anything waiting on Petre already has its kind button, so the chip leaves it out, live session or not.
     [Theory]
     [InlineData(InboxMark.Asks)]

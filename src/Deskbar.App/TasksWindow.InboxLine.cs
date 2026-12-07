@@ -187,6 +187,10 @@ public partial class TasksWindow
 
     // The state mark in its rounded square. A note's square is its tick box (Close, with Undo); a line in its undo window
     // has the Undo sign there, as the List's tick column has.
+    // A queued start of a task no session has worked on yet (task 0a64f87a): the queue mark on what was Not started's line,
+    // closeable from its tile as that one is. A queued RESUME has a session and stays a plain mark, as its idle line was.
+    static bool QueuedUnstarted(TaskRowView row, InboxLine line) => line.Mark == InboxMark.WaitsForSlot && !row.Claudes;
+
     Border MarkTile(TaskRowView row, InboxLine line)
     {
         var tile = new Border
@@ -205,13 +209,15 @@ public partial class TasksWindow
         // tile is the plain mark, not a tick to click, and says why on hover. Not the recheck branch below either, which
         // would turn a finished task's mark into a "recheck" it never had.
         // Only the subtasks its close would not take along count (TaskRowView.CloseHeldBy, task a718f630).
-        else if (row.CloseHeldBy > 0 && line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
+        else if (row.CloseHeldBy > 0 && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line)))
         {
             tile.Child = Centred(icon);
             tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {TaskViews.CloseSubtasksFirst(row.CloseHeldBy)}";
         }
-        // Claude's task no session took up (task 72358c2f) closes from its tile as the note it used to be listed as did.
-        else if (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked)
+        // Claude's task no session took up (task 72358c2f) closes from its tile as the note it used to be listed as did, and
+        // so does one whose start is queued (task 0a64f87a, QueuedUnstarted): it wore Not started's ring before it had a mark
+        // of its own, and a queue of 26 should not lose its close.
+        else if (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line))
         {
             // The note's box closes it (TickOf's Close: Actions.Close, the click guard, the board's refusal for a parent with
             // open subtasks), drawn as the mockup's empty box. A finished task's tick closes it the same way: it is drawn
