@@ -38,7 +38,8 @@ public sealed record Hello(int Protocol, string ClientKey, string Machine, strin
 public sealed record Welcome(Guid ServerId, string Machine, string AppVersion) : LinkMessage;
 
 // Either direction, the link is turned down. Reason is one of:
-// protocol, key, code, expired, locked, used, busy.
+// protocol, key, code, expired, locked, used, busy, message (the first message was unreadable or
+// not one that may come first), store (the server could not save the new client key).
 public sealed record Refused(string Reason, int Protocol, string Machine) : LinkMessage;
 
 // Heartbeat, sent every 20 s by both sides while connected.

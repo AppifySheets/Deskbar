@@ -1,0 +1,438 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Remote;
+
+// The always-on PC's end of the link. It listens on one private address, speaks TLS with its own
+// self-signed certificate, upgrades to a WebSocket by hand, and then either pairs a new client
+// (PairRequest, checked against the code on screen) or welcomes a paired one (Hello, checked
+// against the stored key hash). One client at a time; a newer authenticated connection replaces
+// an older one, so a laptop that woke on another network takes over from its own stale socket.
+//
+// Threads: the accept loop and every connection run on the thread pool. State (the connected
+// client, the pairing window, what Listening shows) lives behind one lock; status is published
+// outside it through LatestStatus.
+public sealed class LinkServer : IAsyncDisposable
+{
+    // The request head of the upgrade is a few hundred bytes; 8 KB is a ceiling against a peer that
+    // streams headers forever.
+    const int MaxHead = 8 * 1024;
+
+    readonly TcpListener listener;
+    readonly X509Certificate2 certificate;
+    readonly LinkIdentity me;
+    readonly ISecretStore secrets;
+    readonly LinkTimings timings;
+    readonly string endpoint;
+    readonly CancellationTokenSource stopping = new();
+    readonly LatestStatus status;
+    readonly Task accepting;
+
+    // Connections in flight, so DisposeAsync can wait for them. Keyed by a running number.
+    readonly ConcurrentDictionary<long, Task> connections = new();
+    long nextConnection;
+    int disposed;
+
+    // Guarded by gate.
+    readonly object gate = new();
+    PairingWindow? window;
+    Peer? current;
+    string? pairedMachine;
+    DateTimeOffset? lastSeen;
+
+    // The client on the other end of an authenticated connection. Id tells two connections from
+    // the same machine apart (a stale socket and its replacement).
+    sealed record Peer(long Id, WebSocket Socket, string Machine, string Version, DateTimeOffset LastSeen);
+
+    LinkServer(TcpListener listener, X509Certificate2 certificate, LinkIdentity me, ISecretStore secrets, LinkTimings timings, string endpoint)
+    {
+        this.listener = listener;
+        this.certificate = certificate;
+        this.me = me;
+        this.secrets = secrets;
+        this.timings = timings;
+        this.endpoint = endpoint;
+        pairedMachine = ClientKeys.From(secrets).Clients.FirstOrDefault()?.Machine;
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Fingerprint = LinkCertificate.Fingerprint(certificate);
+        status = new LatestStatus(Snapshot);
+        accepting = Task.Run(AcceptLoop);
+    }
+
+    // Loads the certificate (making and saving one the first time), binds, and starts accepting.
+    // The only expected failures are a store that will not save and an address that will not bind.
+    public static Result<LinkServer> Start(IPAddress address, int port, LinkIdentity me, ISecretStore secrets, LinkTimings timings) =>
+        LoadCertificate(secrets).Bind(certificate => Listen(address, port).Match(
+            listener => Result.Success(new LinkServer(listener, certificate, me, secrets, timings,
+                new LinkEndpoint(address.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port).ToString())),
+            error =>
+            {
+                certificate.Dispose();
+                return Result.Failure<LinkServer>(error);
+            }));
+
+    // The stored certificate, or a new one saved for next time. Bytes that no longer load (a
+    // damaged file) are replaced rather than refused: the server must come up, and a paired client
+    // then sees "certificate changed" and is told to pair again, which is the honest outcome.
+    static Result<X509Certificate2> LoadCertificate(ISecretStore secrets)
+    {
+        var stored = secrets.Load(SecretNames.ServerCertificate).Bind(TryLoad);
+        if (stored.HasValue) return stored.Value;
+        var pfx = LinkCertificate.NewPfx();
+        return secrets.Save(SecretNames.ServerCertificate, pfx).Map(() => LinkCertificate.Load(pfx));
+    }
+
+    static Maybe<X509Certificate2> TryLoad(byte[] pfx)
+    {
+        try { return LinkCertificate.Load(pfx); }
+        catch (CryptographicException) { return Maybe<X509Certificate2>.None; }
+    }
+
+    // Binds the given address only, never "any": the link is offered on the private interface the
+    // person picked and nowhere else.
+    static Result<TcpListener> Listen(IPAddress address, int port)
+    {
+        var listener = new TcpListener(address, port);
+        try
+        {
+            listener.Start();
+            return listener;
+        }
+        catch (SocketException e)
+        {
+            listener.Dispose();
+            return Result.Failure<TcpListener>($"{address}:{port} is in use or not on this machine: {e.Message}");
+        }
+    }
+
+    // The bound port; differs from the one asked for only when that was 0. Read once at start,
+    // because a stopped listener no longer reports it.
+    public int Port { get; }
+
+    public IObservable<LinkStatus> Status => status.Observable;
+
+    // SHA-256 of the certificate, what a paired client pins and what the pairing proof signs.
+    public byte[] Fingerprint { get; }
+
+    // A new one-time code, valid for PairingLife from now. Any earlier code stops working at once,
+    // so only the code on screen pairs. Code comes formatted for showing (XXXXX-XXXXX); the client
+    // normalizes whatever is typed.
+    public (string Code, DateTimeOffset Until) NewPairingCode(DateTimeOffset now)
+    {
+        var code = PairingCode.New();
+        var until = now + timings.PairingLife;
+        lock (gate) window = new PairingWindow(code, until);
+        return (PairingCode.Format(code), until);
+    }
+
+    // Forgets the paired client: its key hash is deleted and its connection, if any, is cut. When it
+    // dials again its Hello is refused with "key", which it shows as "pair again".
+    public Result Forget()
+    {
+        Peer? dropped = null;
+        Result deleted;
+        // Under the lock so a Hello being checked right now cannot slip in between the delete and
+        // the drop and stay connected with a key that no longer exists.
+        lock (gate)
+        {
+            deleted = secrets.Delete(SecretNames.ClientKeys);
+            if (deleted.IsSuccess)
+            {
+                dropped = current;
+                current = null;
+                pairedMachine = null;
+                lastSeen = null;
+            }
+        }
+        dropped?.Socket.Abort();
+        status.Publish();
+        return deleted;
+    }
+
+    // What Status shows, read from state. Called by LatestStatus under no lock of ours.
+    LinkStatus Snapshot()
+    {
+        lock (gate)
+            return current is { } c
+                ? new LinkStatus(LinkState.Connected, endpoint, c.Machine, c.Version, c.LastSeen)
+                : new LinkStatus(LinkState.Listening, endpoint, pairedMachine, null, pairedMachine is null ? null : lastSeen);
+    }
+
+    async Task AcceptLoop()
+    {
+        while (!stopping.IsCancellationRequested)
+        {
+            TcpClient tcp;
+            try
+            {
+                tcp = await listener.AcceptTcpClientAsync(stopping.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException
+                                      || (e is SocketException && stopping.IsCancellationRequested))
+            {
+                return;
+            }
+            catch (SocketException)
+            {
+                // A connection that was reset before we accepted it. The next one may be fine:
+                // one bad caller must never stop the listener.
+                continue;
+            }
+
+            var id = Interlocked.Increment(ref nextConnection);
+            var serving = Task.Run(() => Serve(tcp));
+            connections[id] = serving;
+            _ = serving.ContinueWith(_ => connections.TryRemove(id, out var _), TaskScheduler.Default);
+        }
+    }
+
+    // One connection from start to end. Never throws: whatever goes wrong here ends this connection
+    // only, never the accept loop or the process.
+    async Task Serve(TcpClient tcp)
+    {
+        try
+        {
+            using (tcp)
+            await using (var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false))
+            {
+                var opened = await Open(ssl).ConfigureAwait(false);
+                if (opened.IsFailure) return;
+                using var ws = opened.Value;
+                await Converse(ws).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Expected network failures (TLS refused by a client that pins another certificate, a
+            // reset mid-handshake) and anything unforeseen alike: the connection is over, the
+            // server is not. There is no log in Core; the client side shows what went wrong.
+        }
+    }
+
+    // TLS, the HTTP upgrade and the WebSocket, all within OpeningLimit.
+    async Task<Result<WebSocket>> Open(SslStream ssl)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+        limit.CancelAfter(LinkWire.OpeningLimit);
+
+        // No client certificate: the client proves itself inside the link, with the pairing proof
+        // or its key, so TLS only has to authenticate the server and encrypt.
+        await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate = certificate,
+            ClientCertificateRequired = false,
+        }, limit.Token).ConfigureAwait(false);
+
+        var head = await ReadHead(ssl, limit.Token).ConfigureAwait(false);
+        var key = head.Bind(WebSocketUpgrade.ReadKey);
+        if (key.IsFailure) return Result.Failure<WebSocket>(key.Error);
+
+        await ssl.WriteAsync(Encoding.ASCII.GetBytes(WebSocketUpgrade.Answer(key.Value)), limit.Token).ConfigureAwait(false);
+        await ssl.FlushAsync(limit.Token).ConfigureAwait(false);
+
+        // KeepAliveInterval zero: the link runs its own heartbeat, which also measures silence.
+        return WebSocket.CreateFromStream(ssl, new WebSocketCreationOptions { IsServer = true, KeepAliveInterval = TimeSpan.Zero });
+    }
+
+    // The HTTP request head, up to the blank line, without it. Read one byte at a time so not a
+    // byte of what follows is consumed (SslStream buffers underneath, so this is not a syscall per
+    // byte). Fails past MaxHead or when the peer closes first.
+    static async Task<Result<string>> ReadHead(SslStream ssl, CancellationToken ct)
+    {
+        var bytes = new List<byte>(512);
+        var one = new byte[1];
+        while (bytes.Count < MaxHead)
+        {
+            if (await ssl.ReadAsync(one, ct).ConfigureAwait(false) == 0)
+                return Result.Failure<string>("closed before the request ended");
+            bytes.Add(one[0]);
+            if (bytes.Count >= 4 && bytes[^4] == '\r' && bytes[^3] == '\n' && bytes[^2] == '\r' && bytes[^1] == '\n')
+                return Encoding.ASCII.GetString(bytes.ToArray(), 0, bytes.Count - 4);
+        }
+        return Result.Failure<string>("request head too long");
+    }
+
+    // The first message decides what this connection is. It must come within OpeningLimit.
+    async Task Converse(WebSocket ws)
+    {
+        Result<string> first;
+        using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token))
+        {
+            limit.CancelAfter(LinkWire.OpeningLimit);
+            first = await LinkWire.ReceiveText(ws, limit.Token).ConfigureAwait(false);
+        }
+        if (first.IsFailure) return;
+
+        // The protocol number is checked before anything else is looked at, before the message is
+        // even parsed: a peer on another protocol may send messages this version cannot read, and
+        // "protocol" is the one refusal a person can act on (update the older Deskbar).
+        if (LinkJson.PeekProtocol(first.Value) is { HasValue: true } protocol && protocol.Value != LinkProtocol.Version)
+        {
+            await Refuse(ws, "protocol").ConfigureAwait(false);
+            return;
+        }
+
+        var message = LinkJson.Read(first.Value);
+        var handling = (message.IsSuccess ? message.Value : null) switch
+        {
+            PairRequest p => Pair(ws, p),
+            Hello h => Welcome(ws, h),
+            // Unreadable, missing fields, or a message that has no business coming first.
+            _ => Refuse(ws, "message"),
+        };
+        await handling.ConfigureAwait(false);
+    }
+
+    Task Refuse(WebSocket ws, string reason) =>
+        LinkWire.SendAndClose(ws, new Refused(reason, LinkProtocol.Version, me.Machine), stopping.Token);
+
+    // A client that wants to pair. Its proof is HMAC(code, the fingerprint it saw); checking it
+    // against OUR fingerprint is what defeats a man in the middle, who would have shown the client
+    // a different certificate. The window counts wrong tries and locks after five, so the 50-bit
+    // code cannot be guessed online.
+    async Task Pair(WebSocket ws, PairRequest request)
+    {
+        PairingWindow? open;
+        lock (gate) open = window;
+        // No code on screen means no code can be right; "expired" tells the person to make one.
+        if (open is null)
+        {
+            await Refuse(ws, "expired").ConfigureAwait(false);
+            return;
+        }
+
+        // A proof that is not base64 is still a try with the code, and a wrong one: it counts
+        // against the window like any other wrong proof (an empty array never matches). Check must
+        // not get a null array, and the reader guarantees Proof is not null.
+        var proof = LinkWire.FromBase64(request.Proof).GetValueOrDefault([]);
+        var checkedProof = open.Check(proof, Fingerprint, DateTimeOffset.UtcNow);
+        if (checkedProof.IsFailure)
+        {
+            await Refuse(ws, checkedProof.Error).ConfigureAwait(false);
+            return;
+        }
+
+        // 32 random bytes from the OS generator. Only its hash is stored here; the client keeps the key.
+        var key = RandomNumberGenerator.GetBytes(32);
+        Peer? replaced = null;
+        Result saved;
+        lock (gate)
+        {
+            saved = ClientKeys.From(secrets).Pair(request.Machine, key, DateTimeOffset.UtcNow).SaveTo(secrets);
+            if (saved.IsSuccess)
+            {
+                // The new pairing replaces the old one, whose key is now gone: drop its connection.
+                replaced = current;
+                current = null;
+                pairedMachine = request.Machine;
+                lastSeen = null;
+            }
+        }
+        replaced?.Socket.Abort();
+        status.Publish();
+
+        if (saved.IsFailure)
+        {
+            await Refuse(ws, "store").ConfigureAwait(false);
+            return;
+        }
+        // The client closes this connection after storing the key, then dials again with Hello.
+        await LinkWire.SendAndClose(ws, new PairGranted(me.MachineId, me.Machine, me.AppVersion, Convert.ToBase64String(key)), stopping.Token)
+            .ConfigureAwait(false);
+    }
+
+    // A paired client coming back. Its key is checked against the stored hash; a match makes this
+    // the connected client, replacing any older connection.
+    async Task Welcome(WebSocket ws, Hello hello)
+    {
+        var key = LinkWire.FromBase64(hello.ClientKey);
+        var peer = new Peer(Interlocked.Increment(ref nextConnection), ws, hello.Machine, hello.AppVersion, DateTimeOffset.UtcNow);
+        Peer? replaced = null;
+        var known = false;
+        // The key check and becoming current happen under one lock, so Forget cannot run between them.
+        lock (gate)
+        {
+            known = key.HasValue && ClientKeys.From(secrets).Find(key.Value).HasValue;
+            if (known)
+            {
+                replaced = current;
+                current = peer;
+                lastSeen = peer.LastSeen;
+            }
+        }
+        if (!known)
+        {
+            await Refuse(ws, "key").ConfigureAwait(false);
+            return;
+        }
+
+        replaced?.Socket.Abort();
+        status.Publish();
+        try
+        {
+            if ((await LinkWire.Send(ws, new Welcome(me.MachineId, me.Machine, me.AppVersion), stopping.Token).ConfigureAwait(false)).IsSuccess)
+                await LinkWire.Converse(ws, timings, () => Heard(peer.Id), stopping.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Over, by silence, by the client leaving, by replacement or by Forget. Only the peer
+            // that is still current changes state; a replaced one has nothing left to say.
+            lock (gate)
+                if (current?.Id == peer.Id)
+                {
+                    lastSeen = current.LastSeen;
+                    current = null;
+                }
+            status.Publish();
+        }
+    }
+
+    void Heard(long id)
+    {
+        lock (gate)
+            if (current?.Id == id)
+                current = current with { LastSeen = DateTimeOffset.UtcNow };
+        status.Publish();
+    }
+
+    // Stops listening (the port is free when this returns), cuts every connection, and waits a few
+    // seconds at most for them to finish. Safe to call twice.
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 1) return;
+        stopping.Cancel();
+        listener.Stop();
+        Peer? connected;
+        lock (gate) connected = current;
+        connected?.Socket.Abort();
+
+        // The accept loop first: until it has returned it may still add a connection, which the
+        // second wait would then miss.
+        var deadline = Task.Delay(TimeSpan.FromSeconds(5));
+        try
+        {
+            await Task.WhenAny(accepting, deadline).ConfigureAwait(false);
+            await Task.WhenAny(Task.WhenAll(connections.Values), deadline).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // WhenAny does not throw for its tasks; this is only so DisposeAsync never throws.
+            // A connection stuck past every cancellation is left behind: its socket dies with the
+            // process, and the listener is already closed, so the port is free regardless.
+        }
+
+        // The PFX import wrote the private key to a temporary key file; Dispose deletes it.
+        certificate.Dispose();
+        status.Complete();
+        // stopping is deliberately not disposed: a connection that outlived the wait above may
+        // still read stopping.Token, which throws on a disposed source. Cancelled and timer-free,
+        // it holds nothing that needs releasing.
+    }
+}
