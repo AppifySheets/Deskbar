@@ -233,12 +233,29 @@ public static class ClaudeStart
     //    the resumes (ClaudeSessions.ResumeArguments, ManagerSession.ResumeArguments) need nothing, which is as well,
     //    because any flag on a resume forks the session under a new id (RemoteControlOff above). A session started
     //    before this change keeps Claude Code's own window until its task ends.
+    //  * EXCEPT right after a stop (task 07603ada, measured 2026-12-06 with claude 2.1.332): a bare resume 0 or 1 seconds
+    //    after `claude stop` returned forked a copy anyway, and the copy's state.json kept only `--model opus`, no
+    //    window, no name, Remote Control back to the default. That is how 25 of 43 resumed sessions on 11-29 lost
+    //    their model and their 400K window. So every stop Deskbar follows with a resume waits ResumeAfterStop first.
     //  * CLAUDE_CODE_AUTO_COMPACT_WINDOW set for `claude --bg` does NOT reach the session: the daemon, already running,
     //    starts it with its own environment (the probe's `echo` printed it empty). That rules out the env var.
     // A constant rather than a Manage setting: the number came from a measurement and nobody is meant to tune it; the
     // Manage page grows only for a choice someone actually makes. The manager compacts sooner, at 100K
     // (ManagerSession.AutoCompactWindow), because it reads the board afresh every turn.
     public const string AutoCompactWindow = "400000";
+
+    // THE WAIT BETWEEN A STOP AND THE RESUME AFTER IT (task 07603ada). `claude stop` returns before Claude Code is done
+    // with the session: a bare `claude --bg --resume <id>` sent then is taken for a resume of a session that still runs,
+    // which starts a COPY under a new id and job. The copy's saved options are only `--model opus` (state.json's
+    // respawnFlags): the session's own model, its 400K window (AutoCompact), its name and Remote Control off are gone,
+    // and its next wake can switch model and rewrite the whole cache. Measured 2026-12-06 with claude 2.1.332 on a
+    // probe session, stop then a bare resume after a gap of: 0 s and 1 s forked; 2, 3, 4, 8 and about 20 s kept the id
+    // and the saved options. Nothing measured tells when it is safe (the job's state.json says stopped at once), so it
+    // is a fixed wait, more than twice the last gap that forked.
+    // Why not flags on every resume instead: any flag on a resume forks the session, however long after a stop (25 s
+    // measured), so every resume would become a copy with a new id and a duplicated transcript. Petre chose the wait.
+    // Used by ClaudeSessions.StopBeforeResume, which every stop that a resume follows goes through.
+    public static readonly TimeSpan ResumeAfterStop = TimeSpan.FromSeconds(5);
 
     /// <summary>The flag that sets <see cref="AutoCompactWindow"/> on a task session's start.</summary>
     public static IReadOnlyList<string> AutoCompact { get; } = ["--autocompact", AutoCompactWindow];
@@ -248,7 +265,7 @@ public static class ClaudeStart
     /// auto-compaction window (<see cref="AutoCompact"/>), Remote Control held off (<see cref="RemoteControlOff"/>), the
     /// session named after the task (<see cref="SessionName"/>), then the first message. A plain `claude --bg --resume`
     /// keeps the model and the window the session started with (measured: it wakes "with its saved options"), so only the
-    /// start names them.
+    /// start names them, provided the resume does not follow a stop at once (<see cref="ResumeAfterStop"/>).
     /// </summary>
     public static IReadOnlyList<string> Arguments(TaskItem task, string model, bool runsSkill = false) =>
         ["--bg", "--model", model, .. AutoCompact, "--settings", RemoteControlOff, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];

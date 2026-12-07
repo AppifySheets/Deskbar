@@ -858,4 +858,10 @@ public class ClaudeStartTests
     [Fact]
     public void A_claude_cmd_alone_is_no_executable() =>
         Assert.True(ClaudeStart.ExecutableIn(@"C:\npm", @"C:\Users\me", f => f == @"C:\npm\claude.cmd").HasNoValue);
+
+    // THE WAIT AFTER A STOP (task 07603ada): measured 2026-12-06, a bare resume 0 or 1 s after `claude stop` forked a copy
+    // that kept only `--model opus`, and 2 s and later did not. The wait stays well clear of the last gap that forked.
+    [Fact]
+    public void The_wait_after_a_stop_is_clear_of_the_gaps_that_forked() =>
+        Assert.True(ClaudeStart.ResumeAfterStop >= TimeSpan.FromSeconds(4), $"ResumeAfterStop is {ClaudeStart.ResumeAfterStop}");
 }

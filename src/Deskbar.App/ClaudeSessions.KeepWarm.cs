@@ -314,7 +314,8 @@ public sealed partial class ClaudeSessions
         OffThread(async () =>
             {
                 // A stop that fails is no resume either: the session still runs, and a resume would start a copy beside it.
-                if (stopFirst && await cli.Run(["stop", Some(session.Id)], null, LaunchTimeout) is { IsFailure: true } stop)
+                // A stop that worked waits before the resume, or the resume forks a copy (StopBeforeResume, task 07603ada).
+                if (stopFirst && await StopBeforeResume(Some(session.Id)) is { IsFailure: true } stop)
                     return Result.Failure<string>($"its stop failed: {stop.Error}");
                 return await cli.Run(["--bg", "--resume", session.Id, message], session.Folder, LaunchTimeout);
             })
@@ -518,7 +519,10 @@ public sealed partial class ClaudeSessions
                 // Read now: the resume's answer may have named its copy meanwhile (LearnCopy).
                 var running = desk.InFlight.Where(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(call);
                 var ids = new[] { Some(running.SessionId) }.Concat(running.Copy.ToList().Select(Some)).Distinct().ToList();
-                return OffThread(() => Task.WhenAll(ids.Select(shortId => cli.Run(["stop", shortId], null, LaunchTimeout))))
+                // Every caller goes on to resume or stop the session (a click's or a comment's resume within a second), so
+                // the stop waits until a resume no longer forks a copy (StopBeforeResume, task 07603ada); the stops run
+                // side by side, so it is one wait.
+                return OffThread(() => Task.WhenAll(ids.Select(StopBeforeResume)))
                     .Catch((Exception e) => Observable.Return(Array.Empty<Result<string>>()));
             })
             .Select(_ =>

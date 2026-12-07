@@ -2660,7 +2660,7 @@ public partial class App : Application
             enabled: () => manager.State.ClaudeTasksInEffect);
 
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
-            claudeSessions.ResumeWith, claudeSessions.StopNow, ClickTrace.On ? ClickTrace.Write : null,
+            claudeSessions.ResumeWith, claudeSessions.StopForResume, ClickTrace.On ? ClickTrace.Write : null,
             // A comment on a recurring task between runs starts a run (WakePlan.FreshRun, task 0b78269e). The runner is
             // built just below, after the Claude actions; this is read when a comment arrives.
             // Petre's own comment starts that run uncapped, like his other comments (usage pacing step 3, section 4).
