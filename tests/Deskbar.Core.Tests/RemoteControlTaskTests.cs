@@ -286,6 +286,25 @@ public class RemoteControlTaskTests
         Assert.Equal([false, true], Only.Comments.Select(c => c.FromClaude));
     }
 
+    // Deskbar task 3615a3f9: a session's `task comment` by id (another task's session, a skill's round) is stored with no
+    // session id, and `task show` listed it as "you", so the task's own session read it as Petre's words and the page drew
+    // it as his. The mark decides the author now; his own comment is still "you".
+    [Fact]
+    public void A_sessions_by_id_comment_is_listed_as_claudes_and_his_as_his()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Run(manager, "task", "comment", id, "from Petre");
+        Run(manager, "task", "comment", id, "from a session", "--from-claude");
+
+        var thread = Json(Run(manager, "task", "show", id)).GetProperty("thread");
+
+        Assert.Equal(["you", "claude"], thread.EnumerateArray().Select(c => c.GetProperty("by").GetString()));
+        Assert.Equal([false, true], Only.Comments.Select(c => c.ByClaude));
+        // The task's own session is still told apart: questions, settling and waking key on BySession, which this is not.
+        Assert.False(Only.Comments[1].BySession);
+    }
+
     // The manager session (docs/superpowers/specs/2026-11-25-manager-session-design.md) is told by --from its own folder.
     const string ManagerDir = @"C:\State\manager";
 
@@ -441,7 +460,9 @@ public class RemoteControlTaskTests
         Assert.Equal(ControlReply.Ok, RunFrom(manager, ManagerDir, @"C:\repos\other", "task", "comment", id, "from a session", "--from-claude").ExitCode);
 
         Assert.Empty(heard);
-        Assert.Equal("you", Json(Run(manager, "task", "show", id)).GetProperty("thread")[0].GetProperty("by").GetString());
+        // Listed as Claude's, not his (Deskbar task 3615a3f9): it was "you" until a problem-report round's comment on
+        // another task's thread read as words Petre had never written.
+        Assert.Equal("claude", Json(Run(manager, "task", "show", id)).GetProperty("thread")[0].GetProperty("by").GetString());
     }
 
     [Fact]

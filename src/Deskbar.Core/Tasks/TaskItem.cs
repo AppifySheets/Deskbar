@@ -172,6 +172,15 @@ public sealed record TaskComment(Guid Id, Maybe<string> SessionId, DateTimeOffse
     /// <summary>A task's Claude session wrote it (not Deskbar, not the manager).</summary>
     public bool BySession => SessionId.HasValue && !ByDeskbar && !ByManager;
 
+    /// <summary>
+    /// A Claude session wrote it: a task's own session (<see cref="BySession"/>), or any session's `task comment` by id
+    /// (<see cref="FromClaude"/>, stored with no session id). This is the AUTHOR shown on the task's page and in `task show`
+    /// (Deskbar task 3615a3f9): an iam-problem-reports round posting a report onto another task's thread was drawn as the
+    /// user's own blue "you" bubble, which read as a message he had never written. Only the label follows this; the logic
+    /// that keys on a task's own session (questions, settling, waking) keeps using BySession.
+    /// </summary>
+    public bool ByClaude => BySession || FromClaude;
+
     // The openings of every line Deskbar has written into a thread (ClaudeSessions and ClaudeTaskActions). A file
     // saved before DeskbarAuthor existed has these with no author; Attributed gives them back to Deskbar on load.
     static readonly IReadOnlyList<string> DeskbarOpenings =
