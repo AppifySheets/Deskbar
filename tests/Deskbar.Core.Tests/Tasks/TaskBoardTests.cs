@@ -1185,4 +1185,20 @@ public class TaskBoardTests
         Assert.False(Get(marked, id5).Sessions.Single().Moved);
         Assert.Equal(board.Tasks.Select(t => t.UpdatedAt), marked.Tasks.Select(t => t.UpdatedAt));
     }
+
+    // Deskbar task 7aeaa377, review of the branch: after a HandOver a session has no entry on the task it works for, so the
+    // entry it left is its newest. Reconcile leaves that one ended rather than bringing it back live.
+    [Fact]
+    public void Reconcile_does_not_revive_an_entry_its_session_left_for_another_task()
+    {
+        var board = Note(Claudes(TaskBoard.Empty, id1, ws, "s1"), id2, ws);
+        Later();
+        var moved = board.Join(id2, Session("s1"), clock).Value;
+        var handedOver = new TaskBoard(moved.Tasks.Select(t => t.Id == id2 ? t with { Sessions = [] } : t).ToArray());
+        Later();
+
+        var reconciled = handedOver.Reconcile([Agent("s1")], clock);
+
+        Assert.False(Get(reconciled, id1).Sessions.Single().IsLive);
+    }
 }

@@ -162,7 +162,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     public Maybe<TaskSession> Holder(Guid id, string sessionId, Func<TaskSession, bool> runs) =>
         Tasks.TryFirst(t => t.Id == id && t.IsOpen)
-            .Bind(t => t.Sessions.Where(s => s.IsLive && !s.Replaced && (s.Id == sessionId || runs(s)))
+            .Bind(t => t.Sessions.Where(s => s.IsLive && !s.Replaced && !s.Moved && (s.Id == sessionId || runs(s)))
                 .OrderBy(s => s.FirstJoined.GetValueOrDefault(s.Joined)).TryFirst())
             .Where(first => first.Id != sessionId);
 
@@ -797,7 +797,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .ToHashSet();
         var reconciled = Tasks.Select(t => (Old: t, Sessions: t.Sessions.Select(s =>
             listed.Contains(s.Id)
-                ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue && !s.EndedByUser ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
+                // Not one its session left for another task (TaskSession.Moved, Deskbar task 7aeaa377): after a HandOver the
+                // session has no entry on the task it works for, so the one it left would be its newest and come back live.
+                ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue && !s.EndedByUser && !s.Moved ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
                 : (s.IsLive ? s with { Ended = now } : s)).ToArray())).ToArray();
         return reconciled.All(x => x.Sessions.SequenceEqual(x.Old.Sessions))
             ? this

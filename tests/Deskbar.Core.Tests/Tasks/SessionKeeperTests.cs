@@ -730,4 +730,18 @@ public class SessionKeeperTests
 
         Assert.Empty(Plan([Task(TaskStatus.InProgress, 5, older, waiting)], live: [row], transcriptExists: s => s.Id == "older"));
     }
+
+    // Deskbar task 7aeaa377, review of the branch: a session that left task A for task B is resumed for B, even when A
+    // sorts first (here Important), and never for A.
+    [Fact]
+    public void A_session_that_moved_on_is_resumed_for_the_task_it_is_on_not_the_one_it_left()
+    {
+        var left = Task(TaskStatus.InProgress, 1, Session("s1", 90) with { Ended = Now.AddMinutes(-80), MovedAt = Now.AddMinutes(-80) })
+            with { Important = true };
+        var own = Task(TaskStatus.InProgress, 30, Session("s1", 80));
+
+        var step = Assert.IsType<KeeperStep.Resume>(Assert.Single(Plan([left, own])));
+
+        Assert.Equal(own.Id, step.TaskId);
+    }
 }

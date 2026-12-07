@@ -3834,7 +3834,9 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // --- helpers ----------------------------------------------------------------------------------------------------
 
-    static Maybe<TaskSession> LatestSession(TaskItem task) => task.Sessions.OrderByDescending(s => s.Joined).TryFirst();
+    // Not an entry its session left for another task (TaskSession.Moved, Deskbar task 7aeaa377): the busy pause, the limit
+    // lines and the keeper's owed set read this, and each would otherwise act on, or write into, the task the session left.
+    static Maybe<TaskSession> LatestSession(TaskItem task) => task.Sessions.Where(s => !s.Moved).OrderByDescending(s => s.Joined).TryFirst();
 
     Maybe<string> LatestSessionOf(Guid taskId) =>
         tasks.Board.Tasks.TryFirst(t => t.Id == taskId).Bind(LatestSession).Map(s => s.Id);
