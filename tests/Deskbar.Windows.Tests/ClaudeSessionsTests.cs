@@ -1726,7 +1726,8 @@ public class ClaudeSessionsTests
         // Task e52e33cb: the start names its model, opus while the setting is unset. Task 3ed1c569: and the session after
         // its task.
         var start = Assert.Single(rig.Cli.Calls, c => c.Arguments is ["--bg", "--model", ..]);
-        Assert.Equal(["--bg", "--model", "opus", "--autocompact", ClaudeStart.AutoCompactWindow, "--settings", ClaudeStart.RemoteControlOff, "--name=" + note.Title, ClaudeStart.FirstMessage(note)],
+        // Deskbar task 423db406: and with bypass in the mode cycle (ClaudeStart.BypassInCycle), so the page can switch to it.
+        Assert.Equal(["--bg", "--model", "opus", "--autocompact", ClaudeStart.AutoCompactWindow, "--settings", ClaudeStart.RemoteControlOff, ClaudeStart.BypassInCycle, "--name=" + note.Title, ClaudeStart.FirstMessage(note)],
             start.Arguments);
         Assert.Equal(@"E:\repos\Work", start.Folder);
         var joined = rig.Task(note.Id).Sessions.Single();
