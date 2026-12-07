@@ -19,6 +19,8 @@ public class BarKindsTests
     [InlineData(InboxMark.Idle, BarKind.Working)]
     [InlineData(InboxMark.UsageLimit, BarKind.Working)]
     [InlineData(InboxMark.MachineBusy, BarKind.Working)]
+    // Task 0a64f87a: a line queued for a free slot is Claude's work too.
+    [InlineData(InboxMark.WaitsForSlot, BarKind.Working)]
     public void A_mark_maps_to_its_kind(InboxMark mark, BarKind kind) => Assert.Equal(kind, BarKinds.KindOf(mark).Value);
 
     [Theory]

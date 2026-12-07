@@ -1062,6 +1062,32 @@ public class RemoteControlTaskTests
         Assert.Equal(["Still open"], Json(Run(manager, "task", "list")).EnumerateArray().Select(e => e.GetProperty("title").GetString()));
     }
 
+    // Task 0a64f87a: `task list` says why a start is queued (waitsToStart, from the "Waits to start: " status line) and
+    // `--waiting` lists only those; a closed task's leftover line is not listed.
+    [Fact]
+    public void Task_list_says_why_a_start_is_queued_and_waiting_lists_only_those()
+    {
+        var manager = Started();
+        var queued = Prefix(Added(manager, "Queued start"));
+        var plain = Prefix(Added(manager, "Plain"));
+        var closed = Prefix(Added(manager, "Closed with a line"));
+        var queuedId = tasks.Board.Tasks.Single(t => t.Title == "Queued start").Id;
+        var closedId = tasks.Board.Tasks.Single(t => t.Title == "Closed with a line").Id;
+        Assert.True(tasks.SetStatusLine(queuedId, "Waits to start: 6 task sessions are running, the most Deskbar starts at once").IsSuccess);
+        Assert.True(tasks.SetStatusLine(closedId, "Waits to start: machine busy").IsSuccess);
+        Run(manager, "task", "close", closed);
+
+        var all = Json(Run(manager, "task", "list")).EnumerateArray().ToList();
+        var waiting = Json(Run(manager, "task", "list", "--waiting")).EnumerateArray().ToList();
+
+        Assert.Equal("6 task sessions are running, the most Deskbar starts at once",
+            all.Single(e => e.GetProperty("title").GetString() == "Queued start").GetProperty("waitsToStart").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null,
+            all.Single(e => e.GetProperty("title").GetString() == "Plain").GetProperty("waitsToStart").ValueKind);
+        Assert.Equal(["Queued start"], waiting.Select(e => e.GetProperty("title").GetString()));
+        Assert.NotEqual(queued, plain);
+    }
+
     // Task 6da8d7eb: the snooze button's twin. `task snooze` hides a task until then and `list` says when it comes back;
     // `task wake` brings it back; a length the pipe cannot read changes nothing.
     [Fact]
@@ -1401,7 +1427,7 @@ public class RemoteControlTaskTests
     [Fact]
     public void Task_is_in_the_help() =>
         Assert.Equal(
-            ["list [--closed]",
+            ["list [--closed|--waiting]",
              // Task 521d2b07: the Stats view's numbers.
              "stats [--days <n>]",
              // Task b0fd7957: tokens and dollars per task.

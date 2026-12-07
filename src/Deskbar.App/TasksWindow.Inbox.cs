@@ -318,9 +318,10 @@ public partial class TasksWindow
         order.Select((tab, i) => (tab, i)).ToList().ForEach(x =>
         {
             // The Claude card's held counts (task 635f96d2, see TabButton): its lines waiting for the usage limit and those
-            // the busy machine holds, none on the other cards.
+            // the busy machine holds, then those queued for a free slot (task 0a64f87a), none on the other cards.
             var held = x.tab == InboxTab.Claude
-                ? new HeldCounts(inbox.Marked(x.tab, InboxMark.UsageLimit), inbox.Marked(x.tab, InboxMark.MachineBusy))
+                ? new HeldCounts(inbox.Marked(x.tab, InboxMark.UsageLimit), inbox.Marked(x.tab, InboxMark.MachineBusy),
+                    inbox.Marked(x.tab, InboxMark.WaitsForSlot))
                 : HeldCounts.None;
             // A card showing held counts is half as wide again as the others, as in the picked mockup, so "0 ⌃6 ▢2" keeps its
             // full size at the usual widths; with nothing held all four share the row equally, as before.
@@ -428,8 +429,11 @@ public partial class TasksWindow
         var holds = held ?? HeldCounts.None;
         var numbers = Row(InboxMarks.Icon(mark, 18, ink, chosen ? InboxLook.Raised : InboxLook.Surface),
             Text(working.HasValue ? $"{working.Value}" : $"{count}", 19, InboxLook.Ink, FontWeights.SemiBold));
-        // Step 4 above: each hold with lines in it, its mark and its count in the mark's colour, the limit first.
-        new[] { (Count: holds.Limit, Mark: InboxMark.UsageLimit), (Count: holds.Machine, Mark: InboxMark.MachineBusy) }
+        // Step 4 above: each hold with lines in it, its mark and its count in the mark's colour, the limit first, then the
+        // machine, then the queue (task 0a64f87a, the owner's pick A of the "queued tasks on the Claude card" mockup): the
+        // lines waiting only for a free slot, last because they go first, by themselves, once one frees.
+        new[] { (Count: holds.Limit, Mark: InboxMark.UsageLimit), (Count: holds.Machine, Mark: InboxMark.MachineBusy),
+                (Count: holds.Queued, Mark: InboxMark.WaitsForSlot) }
             .Where(h => h.Count > 0).ToList()
             .ForEach(h => numbers.Children.Add(HeldCount(h.Mark, h.Count)));
         // Only when the filters really take lines from this card: an equal total says nothing, and a smaller one (the task
@@ -481,6 +485,7 @@ public partial class TasksWindow
                     $"{working.Value} working now",
                     holds.Limit > 0 ? $"{holds.Limit} {Wait(holds.Limit)} for the usage limit" : "",
                     holds.Machine > 0 ? $"{holds.Machine} {Wait(holds.Machine)} for the machine" : "",
+                    holds.Queued > 0 ? $"{holds.Queued} {Wait(holds.Queued)} for a free slot" : "",
                 }.Where(part => part.Length > 0))
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
@@ -501,11 +506,11 @@ public partial class TasksWindow
 
     static string Wait(int count) => count == 1 ? "waits" : "wait";
 
-    /// <summary>The Claude card's held counts (task 635f96d2): lines waiting for the usage limit, lines the busy machine holds.</summary>
-    internal sealed record HeldCounts(int Limit, int Machine)
+    /// <summary>The Claude card's held counts (task 635f96d2): lines waiting for the usage limit, lines the busy machine holds, and lines queued for a free slot (task 0a64f87a).</summary>
+    internal sealed record HeldCounts(int Limit, int Machine, int Queued = 0)
     {
         internal static readonly HeldCounts None = new(0, 0);
-        internal bool Any => Limit > 0 || Machine > 0;
+        internal bool Any => Limit > 0 || Machine > 0 || Queued > 0;
     }
 
     // A tab card's name, its mark (an InboxMarks icon) and the mark's colour. Each of the first three wears the mark of what

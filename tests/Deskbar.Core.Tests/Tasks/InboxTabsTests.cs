@@ -335,6 +335,43 @@ public class InboxTabsTests
         Assert.Equal(InboxMark.UsageLimit, InboxTabs.MarkOf(Task(both), Limited, Busy, waitsForMachine: Machine));
     }
 
+    // Task 0a64f87a: a start or resume queued for a free slot wears the WaitsForSlot mark. A working session keeps Working;
+    // the usage limit and the busy machine outrank it.
+    [Fact]
+    public void A_task_queued_for_a_slot_wears_the_waits_for_slot_mark_below_the_two_holds()
+    {
+        var queued = Claudes("Queued resume", "s1");
+        var both = Claudes("Limit and queue", "s2");
+        Change(b => b.SetStatusLine(both, LimitLine, clock));
+        var machine = Claudes("Machine and queue", "s3");
+        static bool Slot(TaskItem task) => true;
+        static bool Machine(TaskItem task) => task.Title == "Machine and queue";
+
+        Assert.Equal(InboxMark.WaitsForSlot, InboxTabs.MarkOf(Task(queued), Limited, waitsForSlot: Slot));
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(queued), Limited, busy: _ => true, waitsForSlot: Slot));
+        Assert.Equal(InboxMark.UsageLimit, InboxTabs.MarkOf(Task(both), Limited, waitsForSlot: Slot));
+        Assert.Equal(InboxMark.MachineBusy, InboxTabs.MarkOf(Task(machine), Limited, waitsForMachine: Machine, waitsForSlot: Slot));
+    }
+
+    // Task 0a64f87a: a not-started Claude task whose start is queued is "waits for slot", not the not-started ring, and the
+    // Claude card counts it.
+    [Fact]
+    public void A_not_started_claude_task_queued_for_a_slot_sits_under_waiting_for_a_slot_and_is_counted()
+    {
+        var claudes = Note("Rename the guard");
+        Change(b => b.Assign(claudes, Assignee.Claude, clock));
+        Change(b => b.SetStatusLine(claudes, UsagePace.StartQueuedLine + "6 task sessions are running", clock));
+        static bool Waits(TaskItem task) => task.StatusLine.StartsWith("Waits to ", StringComparison.Ordinal);
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
+
+        var view = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits);
+
+        var line = view.Lines.Single(l => l.Id == claudes);
+        Assert.Equal(InboxSection.WaitingForSlot, line.Section);
+        Assert.Equal(InboxMark.WaitsForSlot, line.Mark);
+        Assert.Equal(1, view.Marked(InboxTab.Claude, InboxMark.WaitsForSlot));
+    }
+
     [Fact]
     public void Without_a_busy_test_every_live_task_is_working_as_in_the_list()
     {

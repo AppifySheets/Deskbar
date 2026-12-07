@@ -62,12 +62,13 @@ public partial class FloatingBar
         // Claude card's teal chip counts (task e543e92e).
         var machine = InboxMarks.WaitsForMachine(knows);
         bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
-        // The panel's own test for "Waiting for a slot" (TasksBoard.Inbox's SplitOf), so the list and the panel agree.
-        bool WaitsForSlot(TaskItem t) =>
-            knows && (InboxMarks.WaitsForSlot(t) || (t.Assignee.IsClaude && service.WaitsForSlot(t.Id) && busy?.Invoke(t) != true));
+        // The panel's own test for "Waiting for a slot" (InboxMarks.SlotWait, as TasksBoard.Inbox's SplitOf), so the list and
+        // the panel agree; the mark gets it too (task 0a64f87a), as the panel's lines do.
+        var slot = InboxMarks.SlotWait(knows, service.WaitsForSlot, busy);
+        bool WaitsForSlot(TaskItem t) => slot?.Invoke(t) == true;
         InboxMark MarkOf(TaskItem t) =>
             InboxTabs.MarkOf(t, limit, busy: busy, hollow: x => service.DeliveryOf(x).Shipping, asksPermission: AsksPermission,
-                @unchecked: x => service.DeliveryOf(x).Unchecked, replied: Replied, waitsForMachine: machine);
+                @unchecked: x => service.DeliveryOf(x).Unchecked, replied: Replied, waitsForMachine: machine, waitsForSlot: slot);
         return ClaudeRuns.Order(service.Board.Tasks
             .Where(t => t is { IsOpen: true, IsSnoozed: false })
             .Select(t => (Task: t, Starting: ClaudeStarting(t), Slot: WaitsForSlot(t)))

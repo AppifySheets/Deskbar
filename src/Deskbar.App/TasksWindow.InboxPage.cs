@@ -493,6 +493,8 @@ public partial class TasksWindow
         InboxMark.WaitsForMerge => "Waits for merge",
         InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.MachineBusy => "Waits for the machine to calm down",
+        // Queued under the cap (task 0a64f87a): it goes by itself, so the words say so rather than ask anything.
+        InboxMark.WaitsForSlot => "Waits for a free slot, starts by itself",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Waits for your yes or no",
