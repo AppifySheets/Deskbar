@@ -88,6 +88,21 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public int FreeSlotsForMessages() => Math.Max(0, FreeSlots() - queue.Count() - pendingStarts.Count());
 
+    // THE SLOTS BESIDE THE BUSY MACHINE (Deskbar task c200edf4, UsagePace.BesideBusy): what the usage alone would allow,
+    // the machine's load set aside. A finished task's messages (TaskService.Finished) and the deploy checks go on these
+    // while the machine is busy (CommentWaker's PastBusy), and a finished task's carry-on is planned on them
+    // (BusyPause's finishedMayCarryOn). The queued starts and resumes are not taken off, unlike FreeSlotsForMessages:
+    // the busy machine holds them all, so on a busy evening they would take every slot from the light work this is for.
+    // While the machine is NOT what holds the pace this is FreeSlotsForMessages itself, so outside a spell nothing jumps
+    // the queue it would otherwise wait behind.
+
+    /// <summary>The pace the usage alone gives now (UsagePace.BesideBusy): the pace itself unless the machine is what holds it.</summary>
+    public int PaceBesideBusy() => UsagePace.BesideBusy(CurrentPace(), PaceInputNow());
+
+    /// <summary>How many of Deskbar's own messages that the busy machine does not hold may start a turn now (see above).</summary>
+    public int FreeSlotsBesideBusy() =>
+        CurrentPace().Mode == PaceMode.Busy ? ClaudeRunning.FreeSlots(PaceBesideBusy(), Running()) : FreeSlotsForMessages();
+
     // A CARRY-ON SAYS WHAT HOLDS IT (task f60e7e6f; the reasons and the readers are in Core's CarryOnWait). Once a poll,
     // after the reserve stop and the machine-busy pause have written their carry-ons: every open task whose line is a
     // carry-on gets, after the line's own words, what keeps its message back now, or the bare words once nothing does.

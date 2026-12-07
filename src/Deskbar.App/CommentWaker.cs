@@ -94,6 +94,19 @@ sealed class CommentWaker : IDisposable
     // Whether a delivery goes without waiting for a slot under the pace: the manager's relay of the user's words always
     // (PastPace), a rebase nudge only while the pace is above 0 (PastFullPace, task ce120532).
     bool SkipsPace(Delivery delivery) => delivery.PastPace || delivery.PastFullPace && !paceStopped();
+
+    // THE BUSY MACHINE DOES NOT HOLD A FINISHED TASK OR A DEPLOY CHECK (Deskbar task c200edf4; UsagePace.BesideBusy has
+    // the why). Petre, 2026-12-08: "for a finished task, it shouldn't be limited by resources. same for the version check".
+    // Measured the night before: an iam.ge task with its pull request merged and deployed had a repository watch nudge wait
+    // five minutes behind the machine-busy pace of 0, with 23 messages held. Such a delivery (PastBusy: the deploy checks
+    // and notices; or any message to a task TaskService.Finished calls finished, read when it goes, so one held before the
+    // merge goes too) is held only by the slots the usage would leave if the machine were calm (freeSlotsBesideBusy). The
+    // usage reserve, the watch's hold, the usage limit's inbox rule and Petre's own hold still hold it. Outside a busy spell
+    // those slots are freeSlots' own, so nothing here changes then.
+    readonly Func<int> freeSlotsBesideBusy;
+    readonly Func<Guid, bool> finished;
+    bool PastBusy(Delivery delivery) => delivery.PastBusy || finished(delivery.TaskId);
+    bool AtCapFor(Delivery delivery) => PastBusy(delivery) ? freeSlotsBesideBusy() <= 0 : AtCap();
     // Whether Petre held the task by hand (ClaudeSessions.HeldByYou, `task hold`; task baf83d68). Deskbar's own messages
     // for such a task are held here whatever the slots say, and released only once the hold is gone; his own comment, and
     // the manager's relay of his words, still go and end the hold. None, no task is held.
@@ -167,8 +180,11 @@ sealed class CommentWaker : IDisposable
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
         Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
         PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null,
-        Func<TaskItem, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null)
+        Func<TaskItem, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
+        Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null)
     {
+        // Deskbar task c200edf4 (PastBusy above). None: the same slots as freeSlots, and no task is finished.
+        this.finished = finished ?? (_ => false);
         this.stopForComment = stopForComment ?? ((_, _, shortId) => stop(shortId));
         this.startNew = startNew;
         this.skillFileOf = skillFileOf ?? ((_, _) => Maybe<string>.None);
@@ -184,6 +200,7 @@ sealed class CommentWaker : IDisposable
         this.compactFirst = compactFirst ?? (_ => false);
         this.heldByLimit = heldByLimit ?? (_ => false);
         this.freeSlots = freeSlots ?? (() => 1);
+        this.freeSlotsBesideBusy = freeSlotsBesideBusy ?? this.freeSlots;
         this.tasks = tasks;
         this.live = live;
         this.hasTranscript = hasTranscript;
@@ -258,6 +275,8 @@ sealed class CommentWaker : IDisposable
             Reason = WakeReason.DeployNotice,
             // Dropped when the task reported the deploy, finished or was put aside while this waited behind another delivery.
             StillDue = () => tasks.StillWaitsOnDeploy(notice),
+            // A version check: the busy machine does not hold it (Deskbar task c200edf4).
+            PastBusy = true,
         });
         // A NUDGE FROM DESKBAR'S REPOSITORY WATCH (task c8e6967d, RepoWatch) rides them too: GitHub cannot land the task's
         // pull request by itself (task cf33474c), it merged, or the runs on its merge commit finished. Quiet: it leaves no line in the
@@ -306,6 +325,8 @@ sealed class CommentWaker : IDisposable
             Quiet = true,
             Reason = WakeReason.DeployCheck,
             StillDue = () => tasks.StillWaitsOnDeployCheck(taskId),
+            // A version check: the busy machine does not hold it (Deskbar task c200edf4).
+            PastBusy = true,
             // It comes back on a schedule: one held for a task is enough.
             HeldOnce = "deploy-check",
             // Review finding: a terminal or VS Code session whose waiter has lapsed only gets the inbox, nobody reads it
@@ -588,6 +609,10 @@ sealed class CommentWaker : IDisposable
         // Deskbar's. The rebase nudge (task ce120532): woken inside the reserve, its session would be stopped by the
         // reserve stop on the next poll, maybe in the middle of its rebase (review finding).
         public bool PastFullPace { get; init; }
+        // PastBusy: the machine-busy hold does not hold it (Deskbar task c200edf4, PastBusy above): it waits only for the
+        // slots the usage would leave if the machine were calm. The deploy check and the deploy notice: a session reads a
+        // version page, which does not load the machine. Messages to a finished task get the same without the flag.
+        public bool PastBusy { get; init; }
         // SaysHeld: when held for a slot, one line in the thread says so (HeldLine). Only the manager's comment: the other
         // held messages are Quiet, or are often dropped unsent later (a regenerate request after its grace, a deploy notice
         // no longer due), and a line there would promise a delivery that never comes.
@@ -767,7 +792,8 @@ sealed class CommentWaker : IDisposable
         // see the session in its turn (ReserveStop's ClearLine, which a short turn between two polls slips past).
         // Only his own road: the manager's relay no longer lifts it (above).
         if (delivery.ByUser && heldByYou(taskId)) endHold(taskId);
-        if (!delivery.ByUser && !SkipsPace(delivery) && !delivery.SlotTaken && AtCap() && StartsTurn(plan, listed, Lapsed))
+        // A finished task's message and a deploy check wait only for the slots beside the busy machine (AtCapFor, PastBusy).
+        if (!delivery.ByUser && !SkipsPace(delivery) && !delivery.SlotTaken && AtCapFor(delivery) && StartsTurn(plan, listed, Lapsed))
         {
             Hold(delivery);
             return System.Reactive.Unit.Default;
@@ -1545,10 +1571,15 @@ sealed class CommentWaker : IDisposable
         // session they were for worked. A session in a turn reads its inbox at that turn's Stop, inside a turn the cap
         // already counts, so its messages go now, free slot or not (DeliverOnce's StartsTurn agrees: no hold for them).
         var intoTurn = held.Where(h => !relays.Contains(h) && !heldByYou(h.TaskId) && ChosenInTurn(h.TaskId, listed)).ToList();
-        if (held.IsEmpty || free <= 0 && relays.Count == 0 && intoTurn.Count == 0) return [];
+        // BESIDE THE BUSY MACHINE (Deskbar task c200edf4, PastBusy above): with no slot free because the machine is busy,
+        // the messages it does not hold (a finished task's, a deploy check) go on the slots the usage would leave. Outside a
+        // spell freeSlotsBesideBusy is freeSlots, so this adds nothing then.
+        var besideBusy = free > 0 ? 0 : Math.Max(0, freeSlotsBesideBusy());
+        if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0) return [];
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
-            .Take(Math.Max(0, free)).ToList();
+        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId))
+                    .Where(h => free > 0 || PastBusy(h)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
+            .Take(free > 0 ? free : besideBusy).ToList();
         var going = relays.Concat(intoTurn).Concat(bySlot).ToList();
         held = held.RemoveRange(going);
         var now = DateTimeOffset.UtcNow;

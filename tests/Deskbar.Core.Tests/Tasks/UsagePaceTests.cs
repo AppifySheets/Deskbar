@@ -518,5 +518,39 @@ public class UsagePaceTests
         Assert.True(UsagePace.WaitReason("Stopped on the usage limit until Thu 06:00").HasNoValue);
     }
 
+    // --- beside the busy machine (Deskbar task c200edf4) ------------------------------------------------------------------
+
+    // A finished task's wrap-up and the deploy checks go on the pace the usage alone gives: the busy machine is set aside.
+    [Fact]
+    public void Beside_the_busy_machine_the_pace_is_what_the_usage_gives()
+    {
+        var input = Input(Read(0), settings: Five with { On = false }, busy: "the CPU averaged 91% over the last 2 minutes");
+        var busy = UsagePace.Next(Maybe<PaceDecision>.None, input);
+
+        Assert.Equal(0, busy.Pace);
+        Assert.Equal(5, UsagePace.BesideBusy(busy, input));
+    }
+
+    // The usage still holds it: the watch's hold and the reserve are about the subscription, not the PC.
+    [Fact]
+    public void Beside_the_busy_machine_the_usage_hold_and_the_reserve_still_give_0()
+    {
+        var held = Input(Read(0), busy: "busy", hold: "fast burn");
+        var reserve = Input(Read(90), busy: "busy");
+
+        Assert.Equal(0, UsagePace.BesideBusy(UsagePace.Next(Maybe<PaceDecision>.None, held), held));
+        Assert.Equal(0, UsagePace.BesideBusy(UsagePace.Next(Maybe<PaceDecision>.None, reserve), reserve));
+    }
+
+    // Outside a spell it is the pace itself, guards and all.
+    [Fact]
+    public void Beside_a_calm_machine_the_pace_is_the_pace()
+    {
+        var input = Input(Read(20), Reckoned(null, 5));
+        var pace = UsagePace.Next(Maybe<PaceDecision>.None, input);
+
+        Assert.Equal(pace.Pace, UsagePace.BesideBusy(pace, input));
+    }
+
     static (int, PaceMode) Shape(PaceDecision decision) => (decision.Pace, decision.Mode);
 }
