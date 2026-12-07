@@ -2590,17 +2590,23 @@ public class ClaudeSessionsTests
     }
 
     // Task 54139aa1: pickup starts a Claude task nobody started once a slot is free, in its one folder, and the session's
-    // first message carries the "Picked up" line; a note of the user's never starts, nor anything while the cap is full.
+    // first message carries the "Picked up" line, which the board never stores; a note of the user's never starts, nor
+    // anything in the keeper's first two minutes or while the cap is full.
     [Fact]
     public void Pickup_starts_an_unstarted_claude_task_when_a_slot_frees_and_leaves_a_note_alone()
     {
         using var rig = new Rig();
-        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        // Two slots: the busy session takes one, so the note would find the other free if pickup took notes.
+        Assert.True(rig.Manager.SetClaudeMaxSessions(2).IsSuccess);
         var (_, busyId) = rig.Running("Busy one");
         rig.Cli.Busy.Add(busyId);
-        var filed = rig.Tasks.AddNote("Filed by a session", Maybe<Guid>.None).Value;
+        var (_, otherId) = rig.Running("Busy two");
+        rig.Cli.Busy.Add(otherId);
+        // On a workspace: pickup guesses no folder for a task on none.
+        var workspace = Maybe.From(Guid.NewGuid());
+        var filed = rig.Tasks.AddNote("Filed by a session", workspace).Value;
         Assert.True(rig.Tasks.Assign(filed.Id, Assignee.Claude).IsSuccess);
-        rig.Tasks.AddNote("treat hernia", Maybe<Guid>.None);
+        rig.Tasks.AddNote("treat hernia", workspace);
         var starts = 0;
         rig.Cli.Start = (_, folder) =>
         {
@@ -2612,19 +2618,25 @@ public class ClaudeSessionsTests
         sessions.FoldersOf = _ => [@"E:\repos\Work"];
         sessions.PickUpTasks = true;
 
-        // The one slot is taken: nothing is picked up, and no "Waits to start" line is written.
+        // Both slots are taken: nothing is picked up, and no "Waits to start" line is written.
         rig.RunTo(Seconds(40));
         Assert.Equal(0, starts);
         Assert.Equal("", rig.Task(filed.Id).StatusLine);
 
-        // The slot frees: the Claude task goes, the note does not.
+        // A slot frees, but inside the keeper's settle (SessionKeeper.Settle) pickup still waits.
         rig.Cli.Busy.Remove(busyId);
         rig.RunTo(Seconds(100));
+        Assert.Equal(0, starts);
+
+        // Past it the Claude task goes; the note does not, though the second slot is free for it.
+        rig.Cli.Busy.Remove(otherId);
+        rig.RunTo(SessionKeeper.Settle + Seconds(60));
 
         var start = Assert.Single(rig.Cli.Calls, c => c.Arguments is ["--bg", "--model", ..]);
         Assert.Equal(@"E:\repos\Work", start.Folder);
         Assert.Contains(TaskPickup.PickedUpLine, start.Arguments[^1]);
         Assert.Contains("Filed by a session", start.Arguments[^1]);
+        Assert.NotEqual(TaskPickup.PickedUpLine, rig.Task(filed.Id).StatusLine);
     }
 
     // Review of the fix: one task with a start already waiting gets that same start back, not a second one.

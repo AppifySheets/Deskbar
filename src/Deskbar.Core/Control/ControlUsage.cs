@@ -216,12 +216,14 @@ public static class ControlUsage
             new("task", "comment <markdown>|- --session <session>", "a comment on the session's own task, signed by the session"),
             new("task", "later <title>|- --session <session>",
                 "a backlog note on the caller's workspace, a follow-up for later, linked as related to the session's\n"
-                + "      own task so it says where it came from. In every form that takes text, -\n"
+                + "      own task so it says where it came from; Deskbar starts a session on it once that task is no longer\n"
+                + "      worked on. In every form that takes text, -\n"
                 + "      reads the text from stdin (a heredoc in Git Bash): free text never goes on the command line"),
             new("task", "subtask <title>|- [--no-start] [--model <model>] --session <session>",
                 "a Claude session splits its work: a subtask of its own task, assigned to Claude, and a background\n"
                 + "      session starts on it at once in the caller's repo, with no window (--model picks its model);\n"
-                + "      --no-start leaves it in the backlog for the next session instead. When its own task is already a\n"
+                + "      --no-start leaves it in the backlog for a start by hand, and Deskbar's pickup leaves it too.\n"
+                + "      When its own task is already a\n"
                 + "      subtask, a sibling under the same parent. Under a batch (task batch) none starts: you build it"),
             // Deskbar task efab8102: a batch's own session builds its subtasks (TaskItem.Batch).
             new("task", "batch [--off] --session <session>",

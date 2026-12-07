@@ -771,7 +771,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 Current(task.Id).Tap(ClearStartLine);
                 if (reason == WakeReason.UserStart) EndHold(task.Id);
                 Woke(StartKey(task.Id));
-                return Observable.Return((Arguments: ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
+                // Pickup's "no one folder" line is not part of the brief (task 54139aa1): the start just taken back said it.
+                var briefed = task.StatusLine == TaskPickup.NoFolderLine ? task with { StatusLine = "" } : task;
+                return Observable.Return((Arguments: ClaudeStart.Arguments(briefed, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
                     ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)), Issued: scheduler.Now));
             })
             .SelectMany(prepared => OffThread(() => cli.Run(prepared.Arguments, folder, LaunchTimeout)).Select(launched => (Launched: launched, prepared.Issued)))
@@ -1164,9 +1166,11 @@ public sealed partial class ClaudeSessions : IDisposable
             .TapError(e => trace?.Invoke($"claude sessions: {e}"));
     }
 
+    // Pickup's "no one folder" line goes the same way (task 54139aa1, ClaudeSessions.Pickup.cs): every start, by hand or
+    // not, takes it back, so the session's first message and the board do not go on saying the task was never started.
     void ClearStartLine(TaskItem task)
     {
-        if (!task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal)) return;
+        if (!task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && task.StatusLine != TaskPickup.NoFolderLine) return;
         tasks.SetStatusLine(task.Id, "")
             .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}"));
     }

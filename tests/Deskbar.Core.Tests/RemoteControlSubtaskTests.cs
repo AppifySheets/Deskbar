@@ -295,6 +295,8 @@ public class RemoteControlSubtaskTests
         Assert.False(Json(reply).TryGetProperty("notStarted", out _));
         Assert.Empty(starts.Made);
         Assert.Equal(Deskbar.Core.Tasks.TaskStatus.Backlog, Titled("Later piece").Status);
+        // Task 54139aa1: and Deskbar's pickup leaves it for a start by hand.
+        Assert.True(Titled("Later piece").StartsByHand);
     }
 
     [Fact]

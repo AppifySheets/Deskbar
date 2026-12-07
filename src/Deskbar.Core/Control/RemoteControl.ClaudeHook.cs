@@ -1286,6 +1286,9 @@ public sealed partial class RemoteControl
             .Bind(w => TaskText.ForSession(w.Title!).Bind(text =>
                 (w.Model is { } given ? ClaudeStart.Model(given).Map(Maybe.From) : Result.Success(Maybe<string>.None))
                 .Bind(model => service.AddSubtask(session, text.Title, text.Description)
+                    // --no-start is for a piece the user asked to wait (the briefing's rule), so pickup leaves it for a
+                    // start by hand too (TaskItem.StartsByHand, Deskbar task 54139aa1).
+                    .Check(made => w.Start ? Result.Success() : service.LeaveForStartByHand(made.Id))
                     // Under a batch (TaskItem.Batch, Deskbar task efab8102) nothing starts: the session that made it builds it.
                     .Map(made => (Task: made, Started: !w.Start ? Maybe<Result>.None
                         : service.Board.BatchOf(made.Id).HasValue ? Maybe.From(Result.Failure(BatchBuildsIt))
