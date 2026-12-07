@@ -158,6 +158,39 @@ public partial class TasksBoardTests
         Assert.Equal((section, mark), (line.Section, line.Mark));
     });
 
+    // Task 75f36dbb (Petre: "machine is busy an i don't get a chip for it"). The busy machine held the subtasks of one
+    // parent, and with "Subtasks" unticked each was folded into the parent and had no line, so the Claude card, which
+    // counted lines, showed no chip. Folded held subtasks count on the card now, and the card says how many are folded;
+    // the Machine busy section still lists only the lines on show. Ticked again, the same subtasks are lines and none is
+    // counted twice.
+    [Fact]
+    public void Held_subtasks_folded_into_their_parent_still_count_on_the_claude_card() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var parent = t.Tasks.Create("Check the data", t.Gepha, Session("p", live: false)).Value.Id;
+        var queued = t.Tasks.Create("Report 1", t.Gepha, Session("s1", live: false)).Value.Id;
+        var paused = t.Tasks.Create("Report 2", t.Gepha, Session("s2", live: false)).Value.Id;
+        var limited = t.Tasks.Create("Report 3", t.Gepha, Session("s3", live: false)).Value.Id;
+        new[] { queued, paused, limited }.ToList().ForEach(sub => t.Tasks.SetParent(sub, parent));
+        t.Tasks.SetStatusLine(queued, ClaudeSessions.StartQueuedLine + "machine busy");
+        t.Tasks.SetStatusLine(paused, BusyPause.Line);
+        t.Tasks.SetStatusLine(limited, ReserveStop.Line + "Tue 18:00");
+        t.Harness.Manager.SaveTasksPanel(t.Harness.Manager.State.TasksPanel! with { HideSubtasks = true });
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        Assert.DoesNotContain(t.Window.InboxShown!.Lines, l => l.Id == queued || l.Id == paused || l.Id == limited);
+        var folded = t.Window.ClaudeHeldShown!;
+        Assert.Equal((1, 2, 3), (folded.Limit, folded.Machine, folded.Folded));
+
+        // The parent here is a note-like line (its only session ended), so its subtasks, drawn under it, sit in its tab:
+        // they are held all the same, and the card counts them over every tab.
+        t.Controller.ShowSubtasks(true);
+        Assert.Equal(2, t.Window.InboxShown!.Marked(InboxTab.All, InboxMark.MachineBusy));
+        var lined = t.Window.ClaudeHeldShown!;
+        Assert.Equal((1, 2, 0), (lined.Limit, lined.Machine, lined.Folded));
+    });
+
     // Task ff885580, review of the branch: without a session list nothing keeps a "Waits to" line current, so a usage
     // reason on one does not give the limit's mark (a leftover line would keep it for good). The reserve stop's line, which
     // the reserve poll keeps, still does.

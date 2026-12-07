@@ -2269,7 +2269,7 @@ public sealed partial class TasksBoard : IDisposable
             Stats = statsShown ? TaskStats.Of(tasks.Board, now(), TimeZoneInfo.Local, TaskStats.DaysToShow(tasks.Board, now(), TimeZoneInfo.Local)) : null,
             Columns = PanelState.ColumnWidths,
             Sort = PanelState.Sort,
-        }, listed, nested, foundById.HasValue, ownKinds, Unfiltered);
+        }, listed, nested, foundById.HasValue, ownKinds, underParents, Unfiltered);
 
         // THE LIST WITH EVERY HIDING FILTER CLEARED (task e11a8854), for the Inbox cards' "of N": what each tab would count
         // once every chip under the header is cleared. The same steps as `listed` above, with the status back to Open, no
