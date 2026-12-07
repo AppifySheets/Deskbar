@@ -57,6 +57,8 @@ public sealed class LinkClient : IAsyncDisposable
         var code = PairingCode.Normalize(typedCode);
         if (code.HasNoValue) return Result.Failure<Pairing>("That code is not 10 letters and digits.");
         if (Volatile.Read(ref disposed) == 1) return Result.Failure<Pairing>("The link is closed.");
+        var uri = LinkUri(endpoint.ToString());
+        if (uri.IsFailure) return Result.Failure<Pairing>(uri.Error);
 
         try
         {
@@ -73,7 +75,7 @@ public sealed class LinkClient : IAsyncDisposable
                 return seen is not null;
             };
 
-            var connected = await Connect(ws, endpoint.ToString(), disposing.Token).ConfigureAwait(false);
+            var connected = await Connect(ws, uri.Value, disposing.Token).ConfigureAwait(false);
             if (connected.IsFailure || seen is null) return Result.Failure<Pairing>(NoAnswer(endpoint.ToString()));
 
             var proof = Convert.ToBase64String(PairingProof.Of(code.Value, seen));
@@ -221,7 +223,11 @@ public sealed class LinkClient : IAsyncDisposable
             return ok;
         };
 
-        var connected = await Connect(ws, p.Endpoint, ct).ConfigureAwait(false);
+        // A stored address that cannot be dialed at all will not get better by retrying.
+        var uri = LinkUri(p.Endpoint);
+        if (uri.IsFailure) return new Outcome(true, uri.Error, false);
+
+        var connected = await Connect(ws, uri.Value, ct).ConfigureAwait(false);
         // A different certificate is either the server reset (new certificate) or someone in the
         // middle. Either way dialing again cannot help and must not send the key: stop, and say so.
         if (connected.IsFailure)
@@ -251,15 +257,27 @@ public sealed class LinkClient : IAsyncDisposable
         }
     }
 
+    // wss://endpoint/deskbar-link, or a failure when the endpoint is not something a URI can hold.
+    // LinkEndpoint.Parse already refuses such hosts, but a LinkEndpoint can be built without Parse
+    // and a stored pairing may predate that check; new Uri would throw UriFormatException out of
+    // Pair's Result contract, so this asks first.
+    static Result<Uri> LinkUri(string endpoint) =>
+        Uri.TryCreate($"wss://{endpoint}{LinkProtocol.Path}", UriKind.Absolute, out var uri)
+        && uri.HostNameType != UriHostNameType.Unknown
+            ? uri
+            : Result.Failure<Uri>(InvalidAddress);
+
+    const string InvalidAddress = "That server address is not valid.";
+
     // The WebSocket handshake over TLS, within OpeningLimit. Failures of any network kind are a
     // failure result; the certificate callback has already recorded whether the pin was the cause.
-    static async Task<Result> Connect(ClientWebSocket ws, string endpoint, CancellationToken ct)
+    static async Task<Result> Connect(ClientWebSocket ws, Uri uri, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(LinkWire.OpeningLimit);
         try
         {
-            await ws.ConnectAsync(new Uri($"wss://{endpoint}{LinkProtocol.Path}"), limit.Token).ConfigureAwait(false);
+            await ws.ConnectAsync(uri, limit.Token).ConfigureAwait(false);
             return Result.Success();
         }
         catch (Exception e) when (LinkWire.IsExpected(e) || e is HttpRequestException)
