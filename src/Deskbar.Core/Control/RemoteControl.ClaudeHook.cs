@@ -146,6 +146,11 @@ public sealed partial class RemoteControl
             // The session's permission mode as this hook gives it (task 423db406), for the mode line on its task's page. A
             // subagent's hook is left out: it may run in a mode of its own (a plan agent), which is not the session's.
             .Tap(found => found.hook.Mode.Where(_ => !found.hook.FromSubagent).Tap(mode => tasks?.ModeHeard(found.hook.SessionId, mode)))
+            // A dialog opening in the session (task 423db406): a mode switch under way stops pressing Shift+Tab, which in
+            // a dialog would pick an answer. Claude's multiple-choice dialog by its PreToolUse, any question by its
+            // Notification (the permission request has its own verb, RemoteControl.Permission.cs). A subagent's too: its
+            // dialog is drawn in the same terminal.
+            .Tap(found => { if (DialogOpens(found.hook)) tasks?.DialogOpened(found.hook.SessionId); })
             .Tap(found => QuestionsSettledBy(found.hook))
             // A dialog that opened is noted (its tool and command, or its MCP server's request), and a session that went
             // on settles the dialog question it left on its task (RemoteControl.SessionPrompts.cs, task b310a649).
@@ -155,6 +160,12 @@ public sealed partial class RemoteControl
             // (ManagerStopped). Beside the Stop arm below, not in place of it, so a Stop from the manager is answered as before.
             .Tap(found => ManagerStopped(found.hook, found.request.From))
             .Match(found => Answer(found.hook, found.request.From), ControlReply.Fail);
+
+    // Whether this hook says a dialog opened in its session (task 423db406): Claude's multiple-choice dialog about to show
+    // (PreToolUse of AskUserQuestion), or a Notification whose type is a question's (SessionPrompt.IsQuestion).
+    static bool DialogOpens(ClaudeHookEvent hook) =>
+        (hook.Event == "PreToolUse" && hook.ToolName == DialogQuestion.Tool)
+        || (hook.Event == "Notification" && hook.NotificationType.Map(SessionPrompt.IsQuestion).GetValueOrDefault(false));
 
     // CLAUDE-WAIT: a session's comment waiter registering (plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md,
     // Task 3). The waiting Stop hook (claude-wait-hook.cmd, ClaudeSkill) calls this once, its hook JSON on stdin like any

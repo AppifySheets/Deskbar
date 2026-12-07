@@ -944,18 +944,21 @@ public sealed class ClaudeTaskActions : IDisposable
         trace?.Invoke($"claude actions: mode switch on task {task.Id}, session {sessionId}, to {wanted}");
         var shortId = agent.ShortId.Value;
         var folder = agent.Folder.Length > 0 ? agent.Folder : null;
+        // A dialog that opens in the session from now on stops the presses (ModeSwitch's header): the hooks mark it on the UI
+        // thread, the loop reads it from the pool, and TaskService keeps it in an immutable map for that.
+        var began = tasks.Now;
         Observable.FromAsync(() => Task.Run(async () =>
             {
                 // The attach is ended whatever happens, so the session is never left with a hidden client on it.
                 var attached = seams.Attach(shortId, folder);
-                if (attached.IsFailure) return Result.Failure<SessionMode>(attached.Error);
+                if (attached.IsFailure) return new ModeSwitchEnd(Result.Failure<SessionMode>(attached.Error), Maybe<SessionMode>.None);
                 using var terminal = attached.Value;
-                return await ModeSwitch.To(terminal, wanted, delay => Task.Delay(delay));
+                return await ModeSwitch.To(terminal, wanted, delay => Task.Delay(delay), () => tasks.DialogOpenedSince(sessionId, began));
             }))
             .ObserveOn(scheduler)
             .Subscribe(
                 switched => ModeSwitched(task.Id, sessionId, wanted, switched),
-                error => ModeSwitched(task.Id, sessionId, wanted, Result.Failure<SessionMode>(error.Message)));
+                error => ModeSwitched(task.Id, sessionId, wanted, new ModeSwitchEnd(Result.Failure<SessionMode>(error.Message), Maybe<SessionMode>.None)));
         return Result.Success();
     }
 
@@ -975,12 +978,14 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // A switch ended: the mode it reached is the session's mode now (the hooks would say so only at its next one), and a
     // failure says why in the task's thread, the way the Stop button's does.
-    void ModeSwitched(Guid taskId, string sessionId, SessionMode wanted, Result<SessionMode> switched)
+    void ModeSwitched(Guid taskId, string sessionId, SessionMode wanted, ModeSwitchEnd switched)
     {
         modeSwitches = modeSwitches.Remove(sessionId);
-        switched.Tap(reached => tasks.ModeHeard(sessionId, reached))
-            .TapError(error => Note(taskId, $"Could not switch Claude to {SessionModes.Name(wanted).ToLowerInvariant()} mode: {error}."));
-        trace?.Invoke($"claude actions: mode switch in session {sessionId} to {wanted}: {(switched.IsSuccess ? "done" : switched.Error)}");
+        // The last mode the footer showed is the session's mode now, whether or not it is the one picked: a failure after
+        // some presses took leaves it there (review of the branch), and the hooks would say so only at the next one.
+        switched.Last.Tap(last => tasks.ModeHeard(sessionId, last));
+        switched.Outcome.TapError(error => Note(taskId, $"Could not switch Claude to {SessionModes.Name(wanted).ToLowerInvariant()} mode: {error}."));
+        trace?.Invoke($"claude actions: mode switch in session {sessionId} to {wanted}: {(switched.Outcome.IsSuccess ? "done" : switched.Outcome.Error)}");
         changed.OnNext(Unit.Default);
     }
 

@@ -260,7 +260,9 @@ public static class ClaudeStart
     // session (ModeSwitch). Without it the cycle has no bypass and the menu's Bypass fails with that reason. Measured
     // 2026-12-06 on Claude Code 2.1.337: a background session started with it cycles auto, manual, accept edits, plan,
     // bypass permissions; one without skips bypass. On the start only, like AutoCompact: the daemon keeps a start's
-    // options for its resumes, and any flag on a resume forks the session under a new id.
+    // options for its resumes (the flag is in the job's state.json respawnFlags, measured 2026-12-07), and any flag on a
+    // resume forks the session under a new id. Where settings disable bypass (permissions.disableBypassPermissionsMode
+    // "disable") the flag does not stop the start: a probe session started with both ran its turn (measured 2026-12-07).
     /// <summary>The flag that lets a task session be switched to bypass permissions (see above).</summary>
     public const string BypassInCycle = "--allow-dangerously-skip-permissions";
 

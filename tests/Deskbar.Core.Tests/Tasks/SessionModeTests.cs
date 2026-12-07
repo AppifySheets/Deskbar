@@ -73,11 +73,12 @@ public sealed class SessionModeTests
     // A session as `claude attach` shows it: its footer at the start, and the next mode of its cycle at each Shift+Tab. The
     // first `ignore` presses are lost (a session not yet taking input), and a turn in flight redraws the old footer before
     // the new one (`staleRedraw`).
-    sealed class FakeSession(SessionMode start, IReadOnlyList<SessionMode> cycle, int ignore = 0, bool staleRedraw = false, bool silent = false)
-        : IAttachedTerminal
+    sealed class FakeSession(SessionMode start, IReadOnlyList<SessionMode> cycle, int ignore = 0, bool staleRedraw = false, bool silent = false,
+        int late = 0) : IAttachedTerminal
     {
         SessionMode mode = start;
         int ignored;
+        bool held;
         public string Output { get; private set; } = silent ? "\u001b[2J" : "\u001b[2J> the chat\r\n" + Drawn(SessionModes.Glyph(start) + " " + SessionModes.Footer(start));
         public int Presses { get; private set; }
         public bool Disposed { get; private set; }
@@ -87,6 +88,18 @@ public sealed class SessionModeTests
             Assert.Equal(ModeSwitch.ShiftTab, keys);
             Presses++;
             if (ignored++ < ignore) return;
+            // A slow press: nothing shows now, and it lands together with the next one.
+            if (Presses == late)
+            {
+                held = true;
+                return;
+            }
+            if (held)
+            {
+                held = false;
+                mode = cycle[(cycle.ToList().IndexOf(mode) + 1) % cycle.Count];
+                Output += Drawn(SessionModes.Glyph(mode) + " " + SessionModes.Footer(mode));
+            }
             if (staleRedraw) Output += Drawn(SessionModes.Glyph(mode) + " " + SessionModes.Footer(mode));
             mode = cycle[(cycle.ToList().IndexOf(mode) + 1) % cycle.Count];
             Output += Drawn(SessionModes.Glyph(mode) + " " + SessionModes.Footer(mode));
@@ -108,7 +121,7 @@ public sealed class SessionModeTests
     public async Task Shift_Tab_is_pressed_until_the_footer_shows_the_mode_picked(SessionMode wanted, int presses)
     {
         var session = new FakeSession(SessionMode.Auto, WithBypass);
-        Assert.Equal(wanted, (await ModeSwitch.To(session, wanted, NoWait)).Value);
+        Assert.Equal(wanted, (await ModeSwitch.To(session, wanted, NoWait)).Outcome.Value);
         Assert.Equal(presses, session.Presses);
     }
 
@@ -116,7 +129,7 @@ public sealed class SessionModeTests
     public async Task The_mode_in_force_takes_no_press()
     {
         var session = new FakeSession(SessionMode.Plan, WithBypass);
-        Assert.Equal(SessionMode.Plan, (await ModeSwitch.To(session, SessionMode.Plan, NoWait)).Value);
+        Assert.Equal(SessionMode.Plan, (await ModeSwitch.To(session, SessionMode.Plan, NoWait)).Outcome.Value);
         Assert.Equal(0, session.Presses);
     }
 
@@ -126,8 +139,9 @@ public sealed class SessionModeTests
     {
         var session = new FakeSession(SessionMode.Manual, WithoutBypass);
         var switched = await ModeSwitch.To(session, SessionMode.Bypass, NoWait);
-        Assert.True(switched.IsFailure);
-        Assert.Contains("not in this session's Shift+Tab cycle", switched.Error);
+        Assert.True(switched.Outcome.IsFailure);
+        Assert.Contains("not in this session's Shift+Tab cycle", switched.Outcome.Error);
+        Assert.Equal(SessionMode.Manual, switched.Last.Value);
         Assert.Equal(WithoutBypass.Length, session.Presses);
     }
 
@@ -135,8 +149,45 @@ public sealed class SessionModeTests
     public async Task A_lost_press_is_pressed_again()
     {
         var session = new FakeSession(SessionMode.Auto, WithBypass, ignore: 1);
-        Assert.Equal(SessionMode.Manual, (await ModeSwitch.To(session, SessionMode.Manual, NoWait)).Value);
+        Assert.Equal(SessionMode.Manual, (await ModeSwitch.To(session, SessionMode.Manual, NoWait)).Outcome.Value);
         Assert.Equal(2, session.Presses);
+    }
+
+    // A press taken as lost that lands late makes two steps of one (review of the branch): the loop goes on from what the
+    // footer shows, round the cycle again, and never takes "back at the start" for "not in the cycle".
+    [Fact]
+    public async Task A_late_press_that_lands_twice_is_followed_round_to_the_mode_picked()
+    {
+        var session = new FakeSession(SessionMode.Auto, WithBypass, late: 1);
+        var switched = await ModeSwitch.To(session, SessionMode.Manual, NoWait);
+        Assert.Equal(SessionMode.Manual, switched.Outcome.Value);
+        Assert.Equal(SessionMode.Manual, switched.Last.Value);
+        Assert.Equal(6, session.Presses);
+    }
+
+    // A question that comes up mid-switch stops the presses at once: Shift+Tab in a permission dialog picks an answer.
+    [Fact]
+    public async Task A_question_coming_up_stops_the_presses_and_says_where_it_stopped()
+    {
+        var session = new FakeSession(SessionMode.Auto, WithBypass);
+        var switched = await ModeSwitch.To(session, SessionMode.Plan, NoWait, questionUp: () => session.Presses >= 1);
+        Assert.True(switched.Outcome.IsFailure);
+        Assert.Contains("a question came up", switched.Outcome.Error);
+        Assert.Equal(1, session.Presses);
+        Assert.Equal(SessionMode.Manual, switched.Last.Value);
+    }
+
+    [Fact]
+    public void A_dialog_opened_after_the_switch_began_is_seen_and_one_before_is_not()
+    {
+        var at = clock;
+        var service = new TaskService(new MemoryTaskStore(), () => at);
+        service.DialogOpened("s1");
+        at = clock.AddSeconds(5);
+        Assert.False(service.DialogOpenedSince("s1", at));
+        service.DialogOpened("s1");
+        Assert.True(service.DialogOpenedSince("s1", at));
+        Assert.False(service.DialogOpenedSince("s2", clock));
     }
 
     // A turn in flight redraws the footer it had before the key's: the stale one is not taken for the new mode.
@@ -144,7 +195,7 @@ public sealed class SessionModeTests
     public async Task A_redraw_of_the_old_footer_is_not_taken_for_the_new_one()
     {
         var session = new FakeSession(SessionMode.Auto, WithBypass, staleRedraw: true);
-        Assert.Equal(SessionMode.AcceptEdits, (await ModeSwitch.To(session, SessionMode.AcceptEdits, NoWait)).Value);
+        Assert.Equal(SessionMode.AcceptEdits, (await ModeSwitch.To(session, SessionMode.AcceptEdits, NoWait)).Outcome.Value);
         Assert.Equal(2, session.Presses);
     }
 
@@ -153,12 +204,14 @@ public sealed class SessionModeTests
     {
         var deaf = new FakeSession(SessionMode.Auto, WithBypass, ignore: 100);
         var switched = await ModeSwitch.To(deaf, SessionMode.Plan, NoWait);
-        Assert.True(switched.IsFailure);
-        Assert.Contains("did not answer Shift+Tab", switched.Error);
+        Assert.True(switched.Outcome.IsFailure);
+        Assert.Contains("did not answer Shift+Tab", switched.Outcome.Error);
         Assert.Equal(3, deaf.Presses);
 
         var blank = new FakeSession(SessionMode.Auto, WithBypass, silent: true);
-        Assert.Contains("no mode line", (await ModeSwitch.To(blank, SessionMode.Plan, NoWait)).Error);
+        var none = await ModeSwitch.To(blank, SessionMode.Plan, NoWait);
+        Assert.Contains("no mode line", none.Outcome.Error);
+        Assert.True(none.Last.HasNoValue);
         Assert.Equal(0, blank.Presses);
     }
 
