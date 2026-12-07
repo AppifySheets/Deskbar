@@ -262,6 +262,101 @@ public sealed class FixedByTests
         Assert.True(Of(s, fixer.Id).FixedBy.HasNoValue);
     }
 
+    static readonly RunningBuild Build = new("AppifySheets", "Deskbar", "2.6.200", "abcdef1");
+
+    // Review finding 1: a link removed by hand does not come back from the body at the next look.
+    [Fact]
+    public void A_link_removed_by_hand_is_not_made_again_from_the_body()
+    {
+        var s = NewService();
+        var fixer = s.AddNote("Fixer", ws).Value;
+        var fixedTask = s.AddNote("Fixed", ws).Value;
+        s.AddPullRequest(fixer.Id, Fix);
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival> { [Fix.Key] = new(PullRequestState.Merged, false) { Fixes = [fixedTask.Id] } });
+        Assert.True(s.UnmarkFixedBy(fixedTask.Id).IsSuccess);
+
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival> { [Fix.Key] = new(PullRequestState.Merged, false) { Fixes = [fixedTask.Id] } });
+
+        Assert.True(Of(s, fixedTask.Id).FixedBy.HasNoValue);
+    }
+
+    // Review finding 2: a deploy of an older pull request of the fixer does not close what a newer one fixes.
+    [Fact]
+    public void An_older_deploy_of_the_fixer_does_not_close_what_its_newer_pull_request_fixes()
+    {
+        var s = NewService();
+        var fixer = s.AddNote("Fixer", ws).Value;
+        var fixedTask = s.AddNote("Fixed", ws).Value;
+        s.AddPullRequest(fixer.Id, Own);
+        s.MarkDeployed(fixer.Id, "last week's build");
+        s.AddPullRequest(fixer.Id, Fix);
+
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival> { [Fix.Key] = new(PullRequestState.Merged, false) { Fixes = [fixedTask.Id] } });
+
+        Assert.Equal(fixer.Id, Of(s, fixedTask.Id).FixedBy.Value);
+        Assert.NotEqual(TaskStatus.Closed, Of(s, fixedTask.Id).Status);
+        s.MarkDeployed(fixer.Id, "today's build");
+        Assert.Equal(TaskStatus.Closed, Of(s, fixedTask.Id).Status);
+    }
+
+    // Review finding 3: an own pull request closed without a merge holds nothing.
+    [Fact]
+    public void An_own_pull_request_closed_unmerged_does_not_hold_the_fixed_task()
+    {
+        var s = NewService();
+        var fixer = s.AddNote("Fixer", ws).Value;
+        var fixedTask = s.AddNote("Fixed", ws).Value;
+        s.AddPullRequest(fixer.Id, Fix);
+        s.AddPullRequest(fixedTask.Id, Own);
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival> { [Own.Key] = new(PullRequestState.Closed, false) });
+        s.MarkFixedBy(fixedTask.Id, fixer.Id);
+
+        s.MarkDeployed(fixer.Id, "seen running");
+
+        Assert.Equal(TaskStatus.Closed, Of(s, fixedTask.Id).Status);
+    }
+
+    // Review finding 4: a task held by its own pull request closes at the next look once that is deployed, with no
+    // second stays-open line; and a task Petre reopened after such a close is not closed again.
+    [Fact]
+    public void A_held_task_closes_once_its_hold_clears_and_a_reopened_one_stays_open()
+    {
+        var s = NewService();
+        var fixer = s.AddNote("Fixer", ws).Value;
+        var fixedTask = s.AddNote("Fixed", ws).Value;
+        s.AddPullRequest(fixer.Id, Fix);
+        s.AddPullRequest(fixedTask.Id, Own);
+        s.MarkFixedBy(fixedTask.Id, fixer.Id);
+        s.MarkDeployed(fixer.Id, "seen running");
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        Assert.NotEqual(TaskStatus.Closed, Of(s, fixedTask.Id).Status);
+        Assert.Single(Of(s, fixedTask.Id).Comments, c => c.Markdown.Contains("stays open", StringComparison.Ordinal));
+
+        s.MarkDeployed(fixedTask.Id, "its own change seen running");
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        Assert.Equal(TaskStatus.Closed, Of(s, fixedTask.Id).Status);
+
+        Assert.True(s.Reopen(fixedTask.Id).IsSuccess);
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        Assert.NotEqual(TaskStatus.Closed, Of(s, fixedTask.Id).Status);
+    }
+
+    [Fact]
+    public void Fixed_in_and_a_fixed_by_item_under_fixes_do_not_count()
+    {
+        var a = Guid.NewGuid();
+        var body = $"""
+            Fixed in {Address(Guid.NewGuid())}
+            Closed in favour of {Address(Guid.NewGuid())}
+            Fixes:
+            - {Address(a)}
+            - Fixed by {Address(Guid.NewGuid())}
+            """;
+
+        Assert.Equal([a], FixLinks.InBody(body));
+    }
+
     [Fact]
     public void An_open_pull_requests_body_links_nothing()
     {

@@ -314,8 +314,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var before = Board;
         // The tasks this one's work fixes close with its deploy, in the same save (CloseFixed, Deskbar task 29187cc1).
+        // Only when the report recorded something new: one that only settles a deploy hand-over must not say "stays open"
+        // on every fixed task again (review finding).
         return ApplyIfChanged(Board.MarkDeployed(id, note, now())
-                .Map(marked => ReferenceEquals(marked, Board) ? marked : CloseFixed(marked, id, marked.FixesOf(id).Select(t => t.Id))))
+                .Map(marked => marked.Tasks.Single(t => t.Id == id).Deployed.Count == Board.Tasks.Single(t => t.Id == id).Deployed.Count
+                    ? marked
+                    : CloseFixed(marked, id, marked.FixesOf(id).Select(t => t.Id))))
             .Tap(() => Announce(before, id, arrivals));
     }
 
@@ -642,6 +646,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             && facts.All(f => arrivals.TryGetValue(f.Key, out var known) && known == f.Value)
             && failing.SetEquals(unreachable)
             && cannotAsk == blind;
+        // Fixed tasks whose hold has cleared close now (SweepFixed, Deskbar task 29187cc1), on every look, changed or not.
+        SweepFixed();
         if (same) return;
         // When this build was first heard of (task fa22a198, RunningQuestions): the running-change watch starts with the
         // app and the build is fixed for the life of the process, so this is when Deskbar started, give or take a moment.
@@ -899,52 +905,88 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // been closed too"). Each open task in `fixedIds` that names `fixerId` inherits the fixer's deploy reports (the same
     // evidence, TaskBoard.InheritDeploy) and closes, with a line saying so. It stays open, with a line saying why and no
     // report, when it still has work of its own: a question to Petre, a pull request of its own not reported deployed yet,
-    // Claude working on it, or anything else Close refuses (an open subtask). Nothing happens while the fixer has no
-    // deploy report. Close is asked `anyway`: the deploy is the proof the work is finished, which is what the not-finished
-    // refusal guards against. Returns the board as it stands after every fixed task is dealt with.
-    TaskBoard CloseFixed(TaskBoard board, Guid fixerId, IEnumerable<Guid> fixedIds)
+    // Claude working on it, or anything else Close refuses (an open subtask). Close is asked `anyway`: the deploy is the
+    // proof the work is finished, which is what the not-finished refusal guards against.
+    //
+    // THE FIXER COUNTS AS DEPLOYED only when every pull request of its own is reported deployed, leaving out one GitHub
+    // says was closed without a merge (FixerDeployed). Review finding: "any deploy report" closed a task the moment a
+    // newer pull request of the fixer claimed it, citing an older pull request's deploy, before the fix itself ran.
+    //
+    // ONCE ONLY, BOTH WAYS. A task that already carries this fixer's "Closed:" line is never closed again: Petre reopened
+    // it, so the fix did not hold, and Deskbar must not undo his reopen. A "stays open" line is written once per fixer and
+    // reason, so repeated reports and the minute sweep (SweepFixed) never stack them. `quiet` (the sweep) writes no stays-
+    // open line at all: it only closes what is now free to close.
+    // Returns the board as it stands after every fixed task is dealt with.
+    TaskBoard CloseFixed(TaskBoard board, Guid fixerId, IEnumerable<Guid> fixedIds, bool quiet = false)
     {
         var at = now();
-        return board.Tasks.TryFirst(t => t.Id == fixerId) is not { HasValue: true, Value: { Deployed.Count: > 0 } fixer }
-            ? board
-            : fixedIds.Aggregate(board, (current, fixedId) =>
-                current.Tasks.TryFirst(t => t.Id == fixedId && t.IsOpen && t.FixedBy == fixerId) is not { HasValue: true } found
-                    ? current
-                    : StaysOpenBecause(found.Value) is { } reason
-                        ? current.Comment(fixedId, TaskComment.DeskbarAuthor,
-                            $"The fix in {LinkTo(fixer)} is deployed ({fixer.Deployed[^1].Note}), but this task stays open: {reason}", at, makeId())
-                            .GetValueOrDefault(current)
-                        : current.InheritDeploy(fixedId, fixer.Deployed, at)
-                            .Bind(inherited => inherited.Close(fixedId, at, anyway: true))
-                            .Bind(closed => closed.Comment(fixedId, TaskComment.DeskbarAuthor,
-                                $"Closed: the fix in {LinkTo(fixer)} is deployed ({fixer.Deployed[^1].Note})", at, makeId()))
-                            .Match(closed => closed, refusal => current.Comment(fixedId, TaskComment.DeskbarAuthor,
-                                $"The fix in {LinkTo(fixer)} is deployed ({fixer.Deployed[^1].Note}), but this task stays open: {refusal}", at, makeId())
-                                .GetValueOrDefault(current)));
+        if (board.Tasks.TryFirst(t => t.Id == fixerId) is not { HasValue: true } found || !FixerDeployed(found.Value)) return board;
+        var fixer = found.Value;
+        var evidence = fixer.Deployed[^1].Note;
+        TaskBoard Said(TaskBoard current, Guid fixedId, string reason) =>
+            quiet || current.Tasks.Single(t => t.Id == fixedId).Comments.Any(c => c.ByDeskbar && c.Markdown == StaysOpenLine(fixer, evidence, reason))
+                ? current
+                : current.Comment(fixedId, TaskComment.DeskbarAuthor, StaysOpenLine(fixer, evidence, reason), at, makeId()).GetValueOrDefault(current);
+        return fixedIds.Aggregate(board, (current, fixedId) =>
+            current.Tasks.TryFirst(t => t.Id == fixedId && t.IsOpen && t.FixedBy == fixerId) is not { HasValue: true } open
+            || open.Value.Comments.Any(c => c.ByDeskbar && c.Markdown.StartsWith($"Closed: the fix in {LinkTo(fixer)}", StringComparison.Ordinal))
+                ? current
+                : StaysOpenBecause(open.Value) is { } reason
+                    ? Said(current, fixedId, reason)
+                    : current.InheritDeploy(fixedId, fixer.Deployed, at)
+                        .Bind(inherited => inherited.Close(fixedId, at, anyway: true))
+                        .Bind(closed => closed.Comment(fixedId, TaskComment.DeskbarAuthor, $"Closed: the fix in {LinkTo(fixer)} is deployed ({evidence})", at, makeId()))
+                        .Match(closed => closed, refusal => Said(current, fixedId, refusal)));
     }
 
-    // Why a fixed task does not close with its fixer's deploy, or null when nothing of its own holds it.
-    static string? StaysOpenBecause(TaskItem task) =>
+    static string StaysOpenLine(TaskItem fixer, string evidence, string reason) =>
+        $"The fix in {LinkTo(fixer)} is deployed ({evidence}), but this task stays open: {reason}";
+
+    // Whether the fixer's work runs where it is deployed: it has a deploy report, and every pull request of its own is
+    // reported, except one GitHub said was closed without a merge (superseded, abandoned).
+    bool FixerDeployed(TaskItem fixer) =>
+        fixer.Deployed.Count > 0
+        && fixer.PullRequests.Where(p => !ClosedUnmerged(p)).All(p => fixer.Deployed.Any(d => d.Key == p.Key));
+
+    bool ClosedUnmerged(PullRequestLink link) => arrivals.TryGetValue(link.Key, out var fact) && fact.State == PullRequestState.Closed;
+
+    // Why a fixed task does not close with its fixer's deploy, or null when nothing of its own holds it. A pull request of
+    // its own closed without a merge holds nothing (review finding: one superseded by the fixer's would hold it for good).
+    string? StaysOpenBecause(TaskItem task) =>
         task.Question.HasValue ? "it still asks you something"
-        : task.PullRequests.Any(p => task.Deployed.All(d => d.Key != p.Key)) ? "a pull request of its own is not reported deployed yet"
+        : task.PullRequests.Any(p => !ClosedUnmerged(p) && task.Deployed.All(d => d.Key != p.Key)) ? "a pull request of its own is not reported deployed yet"
         : TaskBoard.ClaudeStillWorking(task) ? "Claude is still working on it"
         : null;
+
+    // THE SWEEP (review finding: "stays open" was never looked at again). A fixed task held by its question, its session
+    // or its own pull request closes once that clears: Arrived runs this on every look of the running-change watch, once
+    // a minute, before it decides whether anything else changed. It writes no stays-open line (CloseFixed's `quiet`), and
+    // a chain closes link by link: C fixed by B fixed by A closes B with A's deploy and C with B's inherited one a minute later.
+    void SweepFixed()
+    {
+        var swept = Board.Tasks.Where(t => t.IsOpen && t.FixedBy.HasValue).GroupBy(t => t.FixedBy.Value)
+            .Aggregate(Board, (current, group) => CloseFixed(current, group.Key, group.Select(t => t.Id), quiet: true));
+        if (!ReferenceEquals(swept, Board)) Commit(swept);
+    }
 
     // THE FIXES A MERGED PULL REQUEST'S BODY CLAIMS (FixLinks, option A). Called from Arrived with GitHub's answers: each
     // merged pull request's claimed tasks are linked to the task that recorded it as its own work (the first such task,
     // oldest first; a task that recorded it is never linked to itself, nor any other task that recorded the same pull
-    // request). A task already fixed by something is left as it is: the body is read again at every Deskbar start while
-    // the fixer stays open, and a link Petre changed or removed by hand must not come back from it. Ids that name no task
-    // on this board (another machine's, or a typo) are skipped.
+    // request). A task already fixed by something is left as it is, and so is one whose chat already has Deskbar's "Fixed
+    // by" line for this fixer while the link is gone (review finding): the body is read again at every Deskbar start
+    // while the fixer stays open, and a link Petre changed or removed by hand must not come back from it. Ids that name no
+    // task on this board (another machine's, or a typo) are skipped.
     void LinkClaimedFixes(IReadOnlyDictionary<string, PullRequestArrival> facts) =>
         facts.Where(f => f.Value.State == PullRequestState.Merged && f.Value.Fixes.Count > 0).ToList().ForEach(fact =>
         {
             var recorders = Board.Tasks.Where(t => t.PullRequests.Any(p => p.Key == fact.Key)).ToArray();
             if (recorders.Length == 0) return;
             var fixer = recorders.MinBy(t => t.Created)!;
+            var linkedBefore = $"Fixed by {LinkTo(fixer)}";
             fact.Value.Fixes
                 .Where(id => recorders.All(r => r.Id != id)
-                    && Board.Tasks.TryFirst(t => t.Id == id) is { HasValue: true, Value.FixedBy.HasNoValue: true })
+                    && Board.Tasks.TryFirst(t => t.Id == id) is { HasValue: true, Value: { FixedBy.HasNoValue: true } claimed }
+                    && !claimed.Comments.Any(c => c.ByDeskbar && c.Markdown == linkedBefore))
                 .ToList()
                 .ForEach(id => MarkFixedBy(id, fixer.Id));
         });
