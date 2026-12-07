@@ -569,6 +569,9 @@ it wraps, and a small "Copied" note shows under the pointer for a moment.
 Right-click a link anywhere in a task (a comment, a chat message, the description, the question or the status line)
 for **Copy link**: a web link copies its address, a file link its path, and a task id's link the task's markdown
 link, the same one **Copy link** on a task line gives.
+Point at a web link in a task's chat, comments or description and **Open in a new workspace** shows just above it. A
+click makes a workspace named after the task, right below the one you are in, moves the task's window there, takes you
+along and opens the link in a new window of your default browser beside it. File links and links to tasks don't get it.
 The panel is a full-height strip docked just inside the bar, on every virtual desktop, and it pushes
 maximized windows aside as the bar does. A window that is not maximized but reaches under the panel when
 it opens or grows is moved out from under it, keeping its size where there is room and narrowed where

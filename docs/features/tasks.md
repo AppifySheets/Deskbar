@@ -114,6 +114,10 @@ The panel is narrow on purpose, which makes a long task hard to read and harder 
 - The sessions, the subtasks and the task's pull requests are in the page itself, so the right-hand column of the window is gone, with its **Details** (quadrant, goal, when it was added, the id) and the age. **Copy link** on **⋯** has the id.
 - **Editing and keys are the panel's, not the old window's.** Edit (or F2) opens the panel's in-place boxes for the title and the description: Enter saves, Shift+Enter is a new line, Esc keeps nothing. The old window's Markdown and Preview tabs, Ctrl+E, Ctrl+S and Ctrl+Enter to save are gone. In the comment box Enter posts and Shift+Enter is a new line (the old window posted with Ctrl+Enter, and Enter was a new line).
 
+## A link in a workspace of its own
+
+Point at a web link in a task's chat, comments or description and **Open in a new workspace** shows just above it. A click makes a workspace named after the task, right below the one you are in, moves the task's window there, takes you along and opens the link in a new window of your default browser beside it. Only those two windows are in the new workspace. File links and links to tasks don't get the button.
+
 ## Links to a task
 
 **Copy link** on a task's menu, in the tasks panel and on the bar, copies a link to the task as markdown: `[Deskbar task 5016d533](https://deskbar.app/task#5016d533-...)`. Paste it into a pull request, an issue, a comment or a message, and a click on it opens the task in its own window on the PC where Deskbar runs, on the desktop you are on.
