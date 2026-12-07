@@ -21,7 +21,9 @@ namespace Deskbar.App;
 //     and keep-warm sends no round meanwhile (KeepWarmTick), since every call would only fail.
 public sealed partial class ClaudeSessions
 {
-    // The probe's latest answer that failed on the login, and its latest answer that did not (see the header).
+    // When the probe whose answer failed on the login was sent, and when the latest one that did not fail was sent (see
+    // the header). Send times, not answer times, as probeLifted is: a probe answered at 10:00:03 and back at 10:00:15
+    // proves nothing about a login that died at 10:00:05.
     Maybe<DateTimeOffset> loginDeadAt = Maybe<DateTimeOffset>.None;
     Maybe<DateTimeOffset> loginBackAt = Maybe<DateTimeOffset>.None;
 
@@ -38,18 +40,17 @@ public sealed partial class ClaudeSessions
     // What one probe answer says about the login. `reached`: the answer read the meter or got through to the API
     // (UsageLimitProbe.Answered), so the login worked. A failure with no login error (a timeout, Claude Code not found)
     // says nothing either way.
-    void NoteLogin(string output, bool reached)
+    void NoteLogin(DateTimeOffset sentAt, string output, bool reached)
     {
-        var now = scheduler.Now;
         if (ClaudeLogin.ExpiredIn(output))
         {
             if (!LoginDead) trace?.Invoke("claude sessions: the usage probe failed on the login (authentication_failed); the Claude login is dead");
-            loginDeadAt = now;
+            loginDeadAt = sentAt;
         }
         else if (reached)
         {
             if (LoginDead) trace?.Invoke("claude sessions: the usage probe answered again; the Claude login works");
-            loginBackAt = now;
+            loginBackAt = sentAt;
         }
     }
 
@@ -59,9 +60,10 @@ public sealed partial class ClaudeSessions
     /// <summary>
     /// Whether the session is stopped on a dead login that the probe has not seen working since (ClaudeLogin.Holds).
     /// Part of HeldByLimit, so every gate that waits out a usage limit waits out the login too.
+    /// While the login is dead, every login stop holds, whatever an earlier good answer said (review of the branch).
     /// </summary>
     public bool HeldByLogin(TaskSession session) =>
-        LoginError(session).Map(error => ClaudeLogin.Holds(error, loginBackAt)).GetValueOrDefault(false);
+        LoginError(session).Map(error => LoginDead || ClaudeLogin.Holds(error, loginBackAt)).GetValueOrDefault(false);
 
     // What the keeper is handed for a session (SessionKeeper.Plan's limitedUntil): its usage-limit error, or else its login
     // error, which the keeper wakes on loginBackAt alone (SessionKeeper.MayWake).
@@ -75,7 +77,7 @@ public sealed partial class ClaudeSessions
             .Select(task => (Task: task, Session: LatestSession(task)))
             .Where(pair => pair.Session is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false })
             .Select(pair => (pair.Task, Session: pair.Session.Value, Error: LoginError(pair.Session.Value)))
-            .Where(item => item.Error.HasValue && ClaudeLogin.Holds(item.Error.Value, loginBackAt))
+            .Where(item => item.Error.HasValue && (LoginDead || ClaudeLogin.Holds(item.Error.Value, loginBackAt)))
             .Select(item => (item.Task, item.Session, item.Error.Value))
             .ToList();
 
@@ -88,6 +90,9 @@ public sealed partial class ClaudeSessions
 
     // Starts nobody clicked for wait while the login is dead (ClaudeLogin's header, Petre's pick): they would fail at their
     // first request. Asked beside ReserveHoldsStarts wherever a capped start may go.
+    // Accepted gap (review of the branch): right after a Deskbar restart the login is not known to be dead until the first
+    // probe answers, seconds later, so a start requeued on the first poll can still go into a dead login. It fails at
+    // once, costs nothing, and its session is then a login stop the keeper wakes with the rest.
     bool LoginHoldsStarts() => LoginDead;
 
     // SHOWN AS STOPPED ON THE LOGIN, as NoteLimits shows a usage limit: once per stop a thread line, and the status line

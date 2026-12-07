@@ -2028,7 +2028,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 // Task e948b383: or sooner, once a transcript shows the API answering again after its error.
                 resuming ? LimitLifted : Maybe<DateTimeOffset>.None,
                 // ...and woken once the usage probe has answered after its error (ClaudeSessions.Login.cs).
-                resuming ? loginBackAt : Maybe<DateTimeOffset>.None)
+                resuming && !LoginDead ? loginBackAt : Maybe<DateTimeOffset>.None)
             // A task the caller leaves alone (a resting usage investigator, `leaveAlone`) gets no resume, nor the give-up
             // that only follows resumes.
             .Where(step => step switch
@@ -2363,7 +2363,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Select(task => (Task: task, Latest: LatestSession(task)))
             .Where(pair => pair.Latest.HasValue)
             .Where(pair => (turnOnly ? KeeperQueued(pair.Latest.Value.Id) : Queued(pair.Latest.Value.Id) || AnsweredWithinGrace(pair.Latest.Value.Id))
-                || (resuming && KeeperWillWake(pair.Task, pair.Latest.Value) && LimitError(pair.Latest.Value).HasValue)
+                || (resuming && KeeperWillWake(pair.Task, pair.Latest.Value) && KeeperError(pair.Latest.Value).HasValue)
                 || (!turnOnly && resuming && KeeperStillSettling(pair.Task, pair.Latest.Value)))
             .Select(pair => pair.Latest.Value.Id)
             .ToHashSet();
@@ -2657,7 +2657,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // the usage limits (StoppedForLimitsWait, task baf83d68): with every session stopped and nothing running, nothing
         // else would read, and an account switch or a reset by hand would go unseen until the old window's reset.
         // Sessions stopped on a dead login wait too (task f106a9d2): the probe's next good answer is what wakes them.
-        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0 || StoppedForLimitsWait() || LoginStops().Count > 0;
+        // So does a dead login with no stop on the board (review of the branch: the manager hit it, or the stopped tasks
+        // closed), or nothing would notice the login working again and the bar's red line would stay.
+        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0 || StoppedForLimitsWait() || LoginStops().Count > 0 || LoginDead;
         var reason = UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait));
         if (reason.HasNoValue) return;
         probeRunning = true;
@@ -2701,7 +2703,9 @@ public sealed partial class ClaudeSessions : IDisposable
                     }
                     // What the answer says about the Claude login (task f106a9d2): dead on "authentication_failed", working
                     // when it read the meter or reached the API.
-                    NoteLogin(text, answered || LastUsageAttempt?.Outcome == UsageAttemptOutcome.Read);
+                    // Stamped with `now`, when the probe was SENT, as probeLifted is (review of the branch): a login that
+                    // dies while the probe runs would otherwise be "working" after the sessions that failed on it.
+                    NoteLogin(now, text, answered || LastUsageAttempt?.Outcome == UsageAttemptOutcome.Read);
                 },
                 error =>
                 {
@@ -3335,6 +3339,9 @@ public sealed partial class ClaudeSessions : IDisposable
     // and the keeper's own rule is asked rather than a copy of it.
     bool StillWanted(KeeperStep.Resume resume) =>
         manager.State.ClaudeResumeInEffect
+        // Not while the Claude login is dead (task f106a9d2, review of the branch): the resume, and the compaction before
+        // it, would only fail. The keeper plans it again once the login works.
+        && !LoginDead
         && !AnsweredWithinGrace(resume.Session.Id)
         && tasks.Board.Tasks.TryFirst(t => t.Id == resume.TaskId)
             .Map(t => t.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou
