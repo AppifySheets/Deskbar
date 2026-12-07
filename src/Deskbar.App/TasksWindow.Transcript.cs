@@ -235,7 +235,7 @@ public partial class TasksWindow
                     button.Background = Brushes.Transparent;
                     button.Focusable = true;
                     return button;
-                }, Now, streamState, Actions?.TaskOf), comments, earlierFolded);
+                }, Now, streamState, Actions?.TaskOf, NewWorkspaceOpener(row.Id)), comments, earlierFolded);
             streamTask = row.Id;
         }
         else

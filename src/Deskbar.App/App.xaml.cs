@@ -3776,6 +3776,16 @@ public partial class App : Application
                 // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
                 // no switch or activation, so a start does not take the keyboard from where Petre is working.
                 PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
+                // A web link's hover button (Deskbar task 05724df6): a new workspace named after the task, the task's
+                // window moved in, and the link in a new window of the default browser there. The browser is started
+                // the way a bookmark's link is when it needs a new window (BookmarkOpener.StartInNewWindow), and a PWA
+                // window of the same browser is told apart by its AppUserModelID, as LinkWindowSource does.
+                OpenInOwnWorkspace = (name, companion, uri) => manager is { } m
+                    ? m.OpenLinkInNewWorkspace(new LinkWorkspaceOpen(name, companion, uri, DefaultBrowser.Exe(), ProgramStarter.Start,
+                        window => Core.Bookmarks.LinkWindowWatch.IsAppWindow(new Core.Bookmarks.BrowserWindowDetails(
+                            window.ProcessPath, IconCache.Shell.AppIdOf(window.Handle), window.CommandLine)),
+                        link => Result.Success().Tap(() => MarkdownBlocks.Open(link)))).Bind(_ => Result.Success())
+                    : Result.Failure("Workspaces are not available in this mode."),
                 // The workspace a task window sits on, saved with it so a start puts it back there (task de17bc89).
                 WorkspaceOfWindow = hwnd => manager is { } m ? m.WorkspaceOf(new WindowHandle(hwnd)).Map(w => w.Id) : Maybe<Guid>.None,
                 // A task window tiles like any app's window (task 4c746a42); on a workspace the tiler acts on, its place

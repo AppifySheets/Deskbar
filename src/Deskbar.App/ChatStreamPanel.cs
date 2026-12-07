@@ -26,7 +26,9 @@ internal sealed class ChatStreamState
 /// that makes a task id in a message a link to that task (task 1789d0e3, MarkdownBlocks "Task ids"; null, ids stay text).
 /// </summary>
 internal sealed record ChatStreamDeps(ControlTemplate Bare, Action<Uri>? OpenLink, Func<UIElement, string, Action, Button> Button,
-    Func<DateTimeOffset> Now, ChatStreamState State, Func<string, CSharpFunctionalExtensions.Maybe<TaskItem>>? TaskOf = null);
+    Func<DateTimeOffset> Now, ChatStreamState State, Func<string, CSharpFunctionalExtensions.Maybe<TaskItem>>? TaskOf = null,
+    // The hover button on a web link in a message (task 05724df6, LinkWorkspaceButton); null, no button (the manager's page).
+    Action<Uri, nint>? OpenInNewWorkspace = null);
 
 // THE PAGE'S CHAT: the thread's comments and the session's messages and steps, in one column, newest at the bottom, in the
 // Inbox's colours (ChatThread under InboxLook). Plan: notes/tasks-inbox-steps-plan.md, sections 3 and 4.
@@ -391,7 +393,7 @@ internal sealed class ChatStreamPanel : StackPanel
         var parts = new StackPanel();
         if (message.Text.Trim().Length > 0)
         {
-            var document = MarkdownBlocks.Render(message.Text, deps.OpenLink, taskOf: deps.TaskOf);
+            var document = MarkdownBlocks.Render(message.Text, deps.OpenLink, taskOf: deps.TaskOf, openInNewWorkspace: deps.OpenInNewWorkspace);
             InboxLook.Reading(document, InboxLook.ChatText);
             document.Foreground = InboxLook.ReadInk;
             var body = new RichTextBox

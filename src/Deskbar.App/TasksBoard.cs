@@ -7,6 +7,7 @@ using System.Windows.Media;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
 using Deskbar.Core.Goals;
+using WindowHandle = Deskbar.Core.Domain.WindowHandle;
 using Deskbar.Core.Persistence;
 using Deskbar.Core.Tasks;
 
@@ -308,6 +309,14 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     internal Action<Uri> OpenUri { get; init; } = MarkdownBlocks.Open;
 
+    /// <summary>
+    /// What opens a link in a new workspace of its own (Deskbar task 05724df6): given the name for the workspace (the
+    /// task's title), the window to move in beside the link (None when there is none to move) and the address, the App
+    /// asks WorkspaceManager.OpenLinkInNewWorkspace with the default browser and the program starter. None (the tests
+    /// that do not ask about it): the button reports that it cannot.
+    /// </summary>
+    internal Func<string, Maybe<WindowHandle>, Uri, Result>? OpenInOwnWorkspace { get; init; }
+
     // What Undo gives back (Ruling 31): the status, the question of a task that waited on Petre, the selection, and the
     // thread when it was open (task 44605767: a close folds it, see Close).
     sealed record PendingClose(TaskStatus Was, IDisposable Timer)
@@ -557,6 +566,8 @@ public sealed partial class TasksBoard : IDisposable
             OpenParent = OpenParent,
             // A link in a task's text opens in the task's workspace (task 26f15d70, OpenLink).
             OpenLink = OpenLink,
+            // A web link's hover button opens it in a workspace of its own (task 05724df6, OpenLinkInNewWorkspace).
+            OpenLinkInNewWorkspace = OpenLinkInNewWorkspace,
             // A task id in a task's text is a link to that task (task 1789d0e3). The board is read at each lookup, since
             // tasks.Board is replaced on every change.
             TaskOf = id => TaskMentions.On(tasks.Board)(id),
@@ -1622,6 +1633,23 @@ public sealed partial class TasksBoard : IDisposable
                          $"standing in {NameOf(standing)}, " +
                          (elsewhere ? $"switch {(switched.IsSuccess ? "ok" : "refused: " + switched.Error)}" : "no switch"));
         OpenUri(uri);
+    }
+
+    // "Open in a new workspace" on a web link's hover button (Deskbar task 05724df6). The window the link sits in goes
+    // along when it is one of this board's task windows: that is "this task window" of the request. The tasks panel is
+    // pinned to every desktop, so a link read there needs nothing moved; the panel is in the new workspace anyway. The
+    // workspace takes the task's title (the link's own task; a comment's link on a subtask names the subtask).
+    void OpenLinkInNewWorkspace(Guid id, Uri uri, nint host)
+    {
+        var title = tasks.Board.Tasks.TryFirst(t => t.Id == id).Map(t => t.Title).GetValueOrDefault("");
+        var companion = taskWindows.Values.Any(w => w.EnsureHandle() == host)
+            ? Maybe.From(new WindowHandle(host))
+            : Maybe<WindowHandle>.None;
+        ClickTrace.Write($"task link in new workspace {uri.Host}{uri.AbsolutePath}: task {id.ToString()[..8]}, " +
+                         $"companion {(companion.HasValue ? $"0x{host:X}" : "none")}");
+        Report(OpenInOwnWorkspace is { } open
+            ? open(title, companion, uri)
+            : Result.Failure("Opening a link in a new workspace is not available here."), id);
     }
 
     // A workspace's name for the link trace, "none" for no workspace and the id for one that is gone.
@@ -3423,6 +3451,13 @@ internal sealed partial record TasksWindowActions(
     /// page opens there. None (a window built without a controller), the link opens on the desktop in front, as before.
     /// </summary>
     public Action<Guid, Uri>? OpenLink { get; init; }
+
+    /// <summary>
+    /// The hover button on a web link in a task's text (Deskbar task 05724df6): the link in a new workspace of its own,
+    /// with the window the link was read in beside it. Given the task's id, the address and the handle of the window the
+    /// link sits in. None (a window built without a controller), links have no such button.
+    /// </summary>
+    public Action<Guid, Uri, nint>? OpenLinkInNewWorkspace { get; init; }
 
     /// <summary>
     /// The board's lookup for a task named by its id in a task's text (task 1789d0e3, TaskMentions): the one task an
