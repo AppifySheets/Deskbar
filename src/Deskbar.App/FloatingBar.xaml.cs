@@ -8390,6 +8390,14 @@ public partial class FloatingBar : Window
             menu.Items.Add(bookmarkItem);
         }
 
+        // "Break out to a new workspace" (Deskbar task 5cdf68d4; Petre: "right clicking on the icon anywhere should give me
+        // a break out to new workspace"). The window goes to a workspace of its own right below the one in front, named
+        // after it, and you go with it (WorkspaceManager.BreakOut.cs). This menu is every window icon's, on the bar's rows
+        // and on the strips' tabs alike, so one item covers "anywhere". The pipe twin is `deskbar.cmd break-out <hwnd>`.
+        var breakOut = new MenuItem { Header = "Break out to a new workspace", Icon = MenuGlyph("⇱") };
+        breakOut.Click += (_, _) => Report(manager.BreakOutWindow(row.Window.Handle));
+        menu.Items.Add(breakOut);
+
         var restore = new MenuItem { Header = "Restore title", IsEnabled = row.OriginalTitle.HasValue, Icon = MenuGlyph("↺") };
         restore.Click += (_, _) => Report(manager.RestoreTitle(row.Window.Handle));
         menu.Items.Add(restore);

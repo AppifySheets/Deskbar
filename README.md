@@ -254,6 +254,13 @@ here would do: "move to Work, screen 2".
   width of a screen edge and it snaps flush. It remembers a position for each monitor arrangement,
   the way Windows 11 does for windows.
 - The bar grows and shrinks at its bottom edge; its top stays where you put it.
+- **Give a screen or a window a workspace of its own.** The small arrow right after a strip's
+  workspace name moves every window of that workspace on that screen to a new workspace, and
+  takes you there; the other screens are empty in it, and each window keeps its place and size.
+  Hover a window's tab on a strip for the same arrow at its right edge, or right-click any
+  window's icon and pick **Break out to a new workspace**, to do it for that one window. The new
+  workspace goes right below the one you were in and is named after the window in front, so a VS
+  Code window named by its folder gives the folder's name. Rename it from its row as usual.
 - **Right-click an icon** for the renaming items (below). **Right-click a row** for everything
   about that workspace. **Right-click empty bar** for the app-wide items: New workspace, docking,
   the Window list submenu, Minimize bar, Manage, Check for updates, any waiting update, and Exit.

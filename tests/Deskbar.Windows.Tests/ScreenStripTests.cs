@@ -101,6 +101,37 @@ public class ScreenStripTests
         strip.Close();
     });
 
+    // THE BREAK-OUT BUTTON (Deskbar task 5cdf68d4): right after the name tag when SetTabs is given something to break
+    // out, and its width out of the tabs' room.
+    [Fact]
+    public void The_break_out_button_follows_the_name_tag() => StaThread.Run(() =>
+    {
+        var strip = Strip();
+        var tabs = Tabs(20);
+
+        strip.SetTabs("deskbar", Brushes.SteelBlue, tabs, breakOut: () => { });
+
+        Assert.Equal([strip.NameTag, strip.BreakOutButton, .. tabs], strip.Row.Children.Cast<UIElement>());
+        strip.NameTag.Measure(new Size(double.PositiveInfinity, ScreenStrip.HeightDip));
+        Assert.Equal(StripPlan.TabWidth(WidthDip - strip.NameTag.DesiredSize.Width - strip.BreakOutButton.Width, 20), tabs[0].Width, 3);
+        strip.Close();
+    });
+
+    // Nothing to break out, no button: the line is the tag and the tabs as before, and a later fill without it takes
+    // the button away again.
+    [Fact]
+    public void Without_a_break_out_the_button_is_not_in_the_line() => StaThread.Run(() =>
+    {
+        var strip = Strip();
+        strip.SetTabs("deskbar", Brushes.SteelBlue, Tabs(2), breakOut: () => { });
+        var tabs = Tabs(2);
+
+        strip.SetTabs("deskbar", Brushes.SteelBlue, tabs);
+
+        Assert.Equal([strip.NameTag, .. tabs], strip.Row.Children.Cast<UIElement>());
+        strip.Close();
+    });
+
     // Twenty windows cannot have 150 DIP each in 800: all of them narrow by the same amount, and together with the
     // name tag they still fit the screen, so the strip stays one line.
     [Fact]

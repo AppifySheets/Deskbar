@@ -168,7 +168,24 @@ public partial class FloatingBar
                 chips.Where(chip => Core.Bookmarks.ChipLayout.OnStrip(chip, numbers[strip].HasValue ? numbers[strip].Value : null, known))
                     .Select(chip => (FrameworkElement)ChipButton(workspace!.Workspace.Id, chip, divider: false, onStrip: true,
                         ordinal: ordinals.TryGetValue(chip.Id, out var ordinal) ? ordinal : null))
-                    .ToList()));
+                    .ToList(),
+                BreakOutOf(numbers[strip], rows.Where(row => OnStrip(row, strip)).ToList())));
+    }
+
+    // What the break-out button after a strip's name tag does (Deskbar task 5cdf68d4, WorkspaceManager.BreakOut.cs): the
+    // screen's windows to a new workspace, landing in the one in front there. Null, which leaves the button out, for a
+    // screen without a display number (the manager finds the windows by it) or with nothing to move but pinned windows.
+    //
+    // The window in front is the one you are in when it is on this screen, else the one the overview reads as frontmost
+    // on its monitor; the manager falls back further when neither is known.
+    Action? BreakOutOf(Maybe<int> screen, IReadOnlyList<WindowRow> rows)
+    {
+        var movable = rows.Where(row => pinnedNow.All(p => p.Window.Handle != row.Window.Handle)).ToList();
+        if (!screen.HasValue || movable.Count == 0) return null;
+        var front = movable.FirstOrDefault(row => row.IsActive)
+                    ?? movable.FirstOrDefault(row => row.IsFrontmostOnMonitor.HasValue && row.IsFrontmostOnMonitor.Value);
+        var number = screen.Value;
+        return () => Report(manager.BreakOutScreen(number, front?.Window.Handle));
     }
 
     // One window's tab: IconButton, exactly as the bar's own buttons are built, under the titled list's group key, then
@@ -212,7 +229,22 @@ public partial class FloatingBar
 
         var line = new DockPanel { LastChildFill = true, Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
         line.Children.Add(icon);
+
+        // THE TAB'S BREAK-OUT BUTTON at its right edge (Deskbar task 5cdf68d4; Petre: "next to each window, on the right
+        // edge, so that each window can be broken out to its own workspace"). Shown only while the pointer is on the tab,
+        // the way a browser shows a tab's close X, so resting tabs keep their whole width for the title; and only on a
+        // tab wide enough to show its title, so an icon-only tab is never squeezed. Docked right ahead of the title,
+        // which then trims a little more instead of running under it. Its press is handled on the spot (BreakOutGlyph),
+        // so the tab's own click, drag and orphan rescue never see it.
+        var breakOut = BreakOutGlyph.Button(ScreenStrip.HeightDip - 6, BreakOutGlyph.WindowTooltip,
+            () => Report(manager.BreakOutWindow(row.Window.Handle)));
+        breakOut.Visibility = Visibility.Collapsed;
+        breakOut.Margin = new Thickness(2, 0, 0, 0);
+        DockPanel.SetDock(breakOut, Dock.Right);
+        line.Children.Add(breakOut);
         line.Children.Add(title);
+        button.MouseEnter += (_, _) => breakOut.Visibility = title.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        button.MouseLeave += (_, _) => breakOut.Visibility = Visibility.Collapsed;
 
         // A RING round each tab, grey at rest and in the workspace's colour round the window you are in, with the lighter
         // fill inside it. The mockup had a 2 DIP underline instead (the tag still says so). The focus ring (WindowRings)

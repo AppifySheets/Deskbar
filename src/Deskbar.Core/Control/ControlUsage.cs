@@ -438,6 +438,9 @@ public static class ControlUsage
                 "Remember <app>'s workspace (on: the app's windows open in the workspace this window is in, and\n"
                 + "follow it when you move one; off: they open where they are opened)"),
             new("restore-title", "<hwnd>", "Restore title"),
+            new("break-out", "<hwnd>",
+                "Break out to a new workspace (makes a workspace right below the one in front, named after the window,\n"
+                + "      moves the window there and switches to it)"),
             new("lock-tile", "<hwnd> on|off", "Don't split this tile: a new window never takes half of it"),
             new("split-last", "<hwnd> on|off",
                 "Split <app> windows last: a new window halves the app's three latest windows only when no other tile is free"),
@@ -456,6 +459,10 @@ public static class ControlUsage
                 "Keep new windows off this screen (a new window that opens there moves to another screen, unless its\n"
                 + "      app is allowed there; a window you drag or drop there allows its app). With no arguments, lists\n"
                 + "      every screen, whether it is kept clear and its allowed apps; allow|disallow edits that list"),
+            new("break-out-screen", "<screen>",
+                "The strip's break-out button: every window of the workspace in front on that screen goes to a new\n"
+                + "      workspace right below it, named after the window in front there, and you go with them; the other\n"
+                + "      screens are empty in it. <screen> is the number keep-clear lists"),
         ]),
         new("Bar", [
             new("bar", "minimize|restore|dock|undock|across|edge",
