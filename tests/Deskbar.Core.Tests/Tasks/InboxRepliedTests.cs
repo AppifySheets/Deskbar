@@ -111,6 +111,43 @@ public class InboxRepliedTests
         Assert.Equal(InboxSection.Replied, Line(task).Section);
     }
 
+    // Task c45eb527: another session's `task comment <id>` (stored with no session id, marked FromClaude: reply false) on a
+    // task waiting on him drew its unanswered question under "Your reply" with an idle mark.
+    void AnotherSessions(Guid id) => Change(b => b.Comment(id, Maybe<string>.None, "Hold off, this is answered elsewhere.",
+        clock, Guid.NewGuid(), reply: false));
+
+    [Fact]
+    public void Another_sessions_comment_by_id_is_not_his_reply()
+    {
+        var task = Asking();
+        AnotherSessions(task);
+
+        Assert.False(Replied(Task(task)));
+        Assert.Equal((InboxTab.NeedsYou, InboxSection.Questions), (Line(task).Tab, Line(task).Section));
+    }
+
+    [Fact]
+    public void Another_sessions_comment_by_id_after_his_reply_puts_the_question_back()
+    {
+        var task = Asking();
+        Yours(task);
+        AnotherSessions(task);
+
+        Assert.False(Replied(Task(task)));
+        Assert.Equal(InboxSection.Questions, Line(task).Section);
+    }
+
+    [Fact]
+    public void A_reply_the_manager_relays_for_him_is_his_reply()
+    {
+        var task = Asking();
+        Change(b => b.Comment(task, Maybe.From(TaskComment.ManagerAuthor), $"{ManagerSession.QuoteMarker} green.", clock,
+            Guid.NewGuid()));
+
+        Assert.True(Replied(Task(task)));
+        Assert.Equal(InboxSection.Replied, Line(task).Section);
+    }
+
     [Fact]
     public void A_comment_of_his_from_before_the_ask_is_not_a_reply()
     {
