@@ -12,21 +12,23 @@ namespace Deskbar.Core.Tests.Tiling;
 // The case that broke it, read off his trace: a row of two tiles [0.474, 0.526]; a window arrives and splits the
 // second one to the right, which in normal form is ONE row of three, [0.474, 0.263, 0.263]; the window closes, and
 // removing its leaf spread its share over both siblings, [0.644, 0.356]. A burst of short-lived windows wore the row
-// down a little more each time. These tests start from the same shape: two columns 0.4 and 0.6, so the right tile
-// (1152 x 1040) is wider than tall and a newcomer splits it to the right, into the same row.
+// down a little more each time. These tests start from a similar uneven shape: two columns 0.4 and 0.6. Since the
+// landing column (TileLanding) a newcomer stacks below the right-hand tile instead, so the layout it leaves behind is
+// the left column 0.4 and a right column 0.6 of two rows; removing its leaf from that spreads the rows' room the same
+// way, so the pair still has to come back exactly as it was.
 public sealed partial class TilerTests
 {
     static readonly TileLayout TwoUneven = Columns([0.4, 0.6], [1.0], [1.0]);
-    static readonly TileLayout ThreeAfterSplit = Columns([0.4, 0.3, 0.3], [1.0], [1.0], [1.0]);
+    static readonly TileLayout ThreeAfterSplit = Columns([0.4, 0.6], [1.0], [0.5, 0.5]);
 
-    // W1 and W2 side by side at 0.4 and 0.6, W2 last used, then W3 opens and splits W2 to the right.
+    // W1 and W2 side by side at 0.4 and 0.6, W1 last used, then W3 opens and stacks below W2 in the right-hand column.
     void StartUnevenPairAndSplit()
     {
         Exists(W(1), alpha);
         Exists(W(2), alpha);
         Start(layouts: [new ScreenTileLayout(AreaKey, TwoUneven)]);
         AssertArranged([W(1), W(2)], TwoUneven);
-        Uses(W(2));
+        Uses(W(1));
 
         Opens(W(3), alpha);
         AssertArranged([W(1), W(2), W(3)], ThreeAfterSplit);
@@ -89,14 +91,14 @@ public sealed partial class TilerTests
         Assert.True(StoredOnAlpha().HasNoValue);
     }
 
-    // Several newcomers unwind in reverse: W4 splits W3, W4 closes (back to the three), W3 closes (back to the pair).
+    // Several newcomers unwind in reverse: W4 stacks below W3 in the right-hand column (three rows), W4 closes (back to
+    // the three), W3 closes (back to the pair).
     [Fact]
     public void Newcomers_that_close_in_reverse_order_unwind_one_at_a_time()
     {
         StartUnevenPairAndSplit();
-        Uses(W(1));
         Opens(W(4), alpha);
-        Assert.Equal(4, tiler.Board.On(1).Count);
+        AssertArranged([W(1), W(2), W(3), W(4)], Columns([0.4, 0.6], [1.0], [1 / 3.0, 1 / 3.0, 1 / 3.0]));
 
         Closes(W(4));
         AssertArranged([W(1), W(2), W(3)], ThreeAfterSplit);

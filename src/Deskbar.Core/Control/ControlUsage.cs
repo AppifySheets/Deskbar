@@ -450,9 +450,10 @@ public static class ControlUsage
             new("break-out", "<hwnd>",
                 "Break out to a new workspace (makes a workspace right below the one in front, named after the window,\n"
                 + "      moves the window there and switches to it)"),
-            new("lock-tile", "<hwnd> on|off", "Don't split this tile: a new window never takes half of it"),
+            new("lock-tile", "<hwnd> on|off", "Don't split this tile: a new window never lands in its column"),
+            new("float", "<hwnd> on|off", "Float this window: out of tiling until it closes (on), or tiled again (off)"),
             new("split-last", "<hwnd> on|off",
-                "Split <app> windows last: a new window halves the app's three latest windows only when no other tile is free"),
+                "Split <app> windows last: a new window never lands in the column of the app's three latest windows"),
             new("pin", "<hwnd>", "show the window on every workspace, as dropping it on the pin row does"),
             new("unpin", "<hwnd>", "undo pin"),
             new("close-window", "<hwnd>", "Close (asks the window to close, as its X does)"),

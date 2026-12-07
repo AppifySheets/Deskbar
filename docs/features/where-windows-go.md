@@ -33,7 +33,7 @@ A few more cases:
 
 ### A screen kept clear
 
-A screen can be kept for what you put there yourself, such as a teleprompter or a presentation screen. Right-click that screen's strip and tick **Keep new windows off this screen**. From then on, a new window that opens there moves to the screen of the window you used last, in a tiled workspace or not. In a tiled workspace it goes to the screen with the fewest windows, and never to the kept screen.
+A screen can be kept for what you put there yourself, such as a teleprompter or a presentation screen. Right-click that screen's strip and tick **Keep new windows off this screen**. From then on, a new window that opens there moves to the screen of the window you used last, in a tiled workspace or not. In a tiled workspace it never goes to the kept screen either (see [Tiling](tiling.md#where-a-new-window-lands)).
 
 Whatever is on the screen when you tick it may stay, and so may anything you put there later. Drag a window onto the screen by its title bar, or drop its icon on that screen's half of a bar row or on its strip, and from then on every window of that app may open there. The allowed apps are listed under the item, ticked; untick one to take it off the list. Untick **Keep new windows off this screen** to let every window open there again.
 

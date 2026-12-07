@@ -771,19 +771,20 @@ public sealed partial class TilerTests : IDisposable
     // A minimized tile coming back to a screen that CHANGED meanwhile goes back beside what it was next to (the split
     // tree design, "Arrival and minimize": TileArrange.SpotOf when it goes, TileArrange.Returned when it comes back).
     // The grid's column rule the next five tests pinned is gone with the grid; they are rewritten to the tree's rule,
-    // and where the outcome differs the comment says so.
+    // and where the outcome differs the comment says so. The newcomers in them land by TileLanding (the right-hand
+    // column, the left-hand one when the right-hand one holds the tile last used, or a new third-wide column).
     //
     // A full-height column beside a stack comes back full height while the stack is still a stack. A over B, then C
-    // and E as columns (A = W1, B = W2, C = W3, E = W4); C is minimized and a new window, W5, splits E, the tile last
-    // used, below it. The stack A over B is untouched, so C comes back as a full-height column beside it, with the
-    // third of the pair it had, and E and W5 do not move.
+    // and E as columns (A = W1, B = W2, C = W3, E = W4); C is minimized and a new window, W5, lands below E in the
+    // right-hand column (W1, the tile last used, is on the left). The stack A over B is untouched, so C comes back as a
+    // full-height column beside it, with the third of the pair it had, and E and W5 do not move.
     [Fact]
     public void Minimized_column_comes_back_full_height_when_the_screen_changed()
     {
         new[] { 1, 2, 3, 4 }.ToList().ForEach(n => Exists(W(n), alpha));
         Start(layouts: [new ScreenTileLayout("0,0,1920,1040", Tree(Across(C(Down(C(L, .5), C(L, .5)), .5), C(L, .25), C(L, .25))))]);
         Assert.Equal([W(1), W(2), W(3), W(4)], tiler.Board.On(1));
-        Uses(W(4));
+        Uses(W(1));
 
         Minimizes(W(3), true);
         Opens(W(5), alpha);
@@ -802,7 +803,7 @@ public sealed partial class TilerTests : IDisposable
 
     // None of the windows it was next to is on the screen any more: it arrives as a new window does (the only return
     // that goes through the arrival rule). W1 | W2 over W3; W1 is minimized, W2 and W3 close, W4 opens and has the
-    // screen. W1 comes back beside W4, splitting it as an arrival would.
+    // screen. W1 comes back as an arrival would: W4 is one column, so W1 gets a new third-wide column beside it.
     [Fact]
     public void A_minimized_tile_whose_neighbours_all_went_arrives_as_a_new_window()
     {
@@ -817,7 +818,7 @@ public sealed partial class TilerTests : IDisposable
 
         Minimizes(W(1), false);
 
-        AssertTiled([W(4), W(1)]);
+        AssertArranged([W(4), W(1)], NewColumn);
         Assert.Contains(traced, line => line.Contains($"{W(1).Value:X} came back to screen 1, which changed meanwhile and holds none of its old neighbours"));
     }
 
@@ -831,21 +832,22 @@ public sealed partial class TilerTests : IDisposable
 
         Minimizes(W(2), true);
         Opens(W(5), alpha);
+        var right = new[] { W(3), W(4), W(5) }.Select(w => surface.Frames[w]).ToList();
         Minimizes(W(2), false);
 
-        // W(5) split the largest tile, W(1), below it, rather than joining the end (predictable placement, change 2).
-        // W(2) was below W(1) and comes back below W(1), taking half of W(1)'s room: the right column, W(3) over W(4),
-        // and W(5) stay exactly where they were. CHANGED on purpose (the tree's rule): the grid put W(2) back at its
-        // old row of the column and took the room from W(5); the tree splits the neighbour it remembers, W(1).
-        var sizes = Columns([0.5, 0.5], [0.25, 0.25, 0.5], [0.5, 0.5]);
-        Assert.Equal([W(1), W(2), W(5), W(3), W(4)], tiler.Board.On(1));
-        Assert.Equal(GridLayout.Arrange(Area, 5, Gap, sizes), new[] { 1, 2, 5, 3, 4 }.Select(n => surface.Frames[W(n)]).ToList());
-        Assert.Equal(Grid(4).Skip(2).ToList(), new[] { W(3), W(4) }.Select(w => surface.Frames[w]).ToList());
+        // W(5) landed below W(4) in the right-hand column (nothing was in use, so the right-hand column took it), rather
+        // than joining the end of the order by itself. W(2) was below W(1) and comes back below W(1), in the left-hand
+        // column: the right column, W(3) over W(4) over W(5), stays exactly where it was, and W(2) sits in the order
+        // before W(3), not at the end after W(5).
+        var sizes = Tree(Across(C(Down(C(L, .5), C(L, .5)), .5), C(Down(C(L, 1 / 3.0), C(L, 1 / 3.0), C(L, 1 / 3.0)), .5)));
+        AssertArranged([W(1), W(2), W(3), W(4), W(5)], sizes);
+        Assert.Equal(right, new[] { W(3), W(4), W(5) }.Select(w => surface.Frames[w]).ToList());
     }
 
-    // Final review I1: W1 | W2 over W3. W2 is minimized (W3 takes the whole right column), then W4 splits W1 below
-    // it, so W1 and W4 share the left column. W2 comes back into the right column, above W3, where it was: W4 stays
-    // in the left column. Kept by the tree's rule: W2 remembered W3 below it, and goes back on top of W3.
+    // Final review I1: W1 | W2 over W3. W2 is minimized (W3 takes the whole right column), then W4 lands below W3 in the
+    // right-hand column (W1, the tile last used, is on the left). W2 comes back into the right column, above W3, where
+    // it was: W4 and W1 stay where they were. Kept by the tree's rule: W2 remembered W3 below it, and goes back on top
+    // of W3, taking half of W3's room.
     [Fact]
     public void A_minimized_tile_returns_to_its_column_and_the_others_stay_where_they_are()
     {
@@ -855,13 +857,14 @@ public sealed partial class TilerTests : IDisposable
 
         Minimizes(W(2), true);
         Opens(W(4), alpha);
-        Assert.Equal([W(1), W(4), W(3)], tiler.Board.On(1));
+        Assert.Equal([W(1), W(3), W(4)], tiler.Board.On(1));
         var w1Was = surface.Frames[W(1)];
         var w4Was = surface.Frames[W(4)];
 
         Minimizes(W(2), false);
 
-        AssertTiled([W(1), W(4), W(2), W(3)]);
+        AssertArranged([W(1), W(2), W(3), W(4)],
+            Tree(Across(C(L, .5), C(Down(C(L, .25), C(L, .25), C(L, .5)), .5))));
         Assert.Equal(w1Was, surface.Frames[W(1)]);
         Assert.Equal(w4Was, surface.Frames[W(4)]);
         Assert.Contains(traced, line => line.Contains($"{W(2).Value:X} came back"));
@@ -872,10 +875,10 @@ public sealed partial class TilerTests : IDisposable
     // decided by who was in it, not by the index: nobody is left, so it gets a column of its own back, at its old
     // index (left of whatever sits there now), taking half the width of the column it lands beside.
     //
-    // W1 | W2, nothing stored. W1 is minimized and W2 has the screen; W3 opens and splits W2 sideways (W2 | W3).
-    // W1 comes back as a full-height column on the left, half of W2's column: W1 | W2 | W3 at a quarter, a quarter and
-    // a half. It used to come back as a half-height row above W2, inside W2's column. Kept by the tree's rule: W1
-    // remembered W2 on its right, and W2 is a leaf of the Across, so W1 becomes its sibling there.
+    // W1 | W2, nothing stored. W1 is minimized and W2 has the screen; W3 opens and gets a new third-wide column beside W2
+    // (W2 | W3, two thirds and a third). W1 comes back as a full-height column on the left, half of W2's column: W1 | W2 |
+    // W3 at a third each. It used to come back as a half-height row above W2, inside W2's column. Kept by the tree's
+    // rule: W1 remembered W2 on its right, and W2 is a leaf of the Across, so W1 becomes its sibling there.
     [Fact]
     public void A_minimized_tile_whose_column_went_comes_back_as_its_own_column()
     {
@@ -885,20 +888,24 @@ public sealed partial class TilerTests : IDisposable
 
         Minimizes(W(1), true);
         Opens(W(3), alpha);
-        AssertTiled([W(2), W(3)]);
+        AssertArranged([W(2), W(3)], NewColumn);
         var w3Was = surface.Frames[W(3)];
 
         Minimizes(W(1), false);
 
-        AssertArranged([W(1), W(2), W(3)], Columns([0.25, 0.25, 0.5], [1.0], [1.0], [1.0]));
-        Assert.Equal(w3Was, surface.Frames[W(3)]);
+        AssertArranged([W(1), W(2), W(3)], Columns([1 / 3.0, 1 / 3.0, 1 / 3.0], [1.0], [1.0], [1.0]));
+        // W3's column is a third wide before and after: the edge is the same up to the pixel that the share's rounding
+        // moves (two thirds of the width, reached as 1/3 + 1/3 now and as 1 - 1/3 before).
+        Assert.InRange(surface.Frames[W(3)].Left, w3Was.Left - 1, w3Was.Left + 1);
+        Assert.Equal(w3Was.Right, surface.Frames[W(3)].Right);
     }
 
-    // The left tile of W1 | W2 over W3: minimized, W2 and W3 share the screen as a stack, and W4 splits W3 (the
-    // largest tile, the later of a tie), beside it since W3 is wider than tall (the tree's arrival side). CHANGED on
-    // purpose (the tree's rule): the stack W2 over W3 is no longer a subtree of its own (W4 sits in it), so W1 comes
-    // back beside the first of its old neighbours, W2, on the left of it, with the half it had. The grid gave W1 a
-    // full-height column back by index. Only W2's tile changes size; W3 and W4 stay where they were.
+    // The left tile of W1 | W2 over W3: minimized, W2 and W3 share the screen as a stack. W4 opens in a new third-wide
+    // column beside the stack, and W5 opens after W4 was used, so it goes into the left-hand column (the stack) and
+    // breaks it up: W2, W3 and W5 are three rows of it. CHANGED on purpose (the tree's rule): the stack W2 over W3 is no
+    // longer a subtree of its own (W5 sits in it), so W1 comes back beside the first of its old neighbours, W2, on the
+    // left of it, with the half it had. The grid gave W1 a full-height column back by index. Only W2's tile changes
+    // size; W3, W5 and W4 stay where they were.
     [Fact]
     public void The_left_tile_of_a_column_and_a_broken_stack_comes_back_beside_the_first_of_the_stack()
     {
@@ -908,13 +915,18 @@ public sealed partial class TilerTests : IDisposable
 
         Minimizes(W(1), true);
         Opens(W(4), alpha);
-        AssertArranged([W(2), W(3), W(4)], Tree(Down(C(L, .5), C(Across(C(L, .5), C(L, .5)), .5))));
-        var bottom = new[] { W(3), W(4) }.Select(w => surface.Frames[w]).ToList();
+        AssertArranged([W(2), W(3), W(4)], Tree(Across(C(Down(C(L, .5), C(L, .5)), 2 / 3.0), C(L, 1 / 3.0))));
+        Uses(W(4));
+        Opens(W(5), alpha);
+        AssertArranged([W(2), W(3), W(5), W(4)],
+            Tree(Across(C(Down(C(L, 1 / 3.0), C(L, 1 / 3.0), C(L, 1 / 3.0)), 2 / 3.0), C(L, 1 / 3.0))));
+        var others = new[] { W(3), W(5), W(4) }.Select(w => surface.Frames[w]).ToList();
 
         Minimizes(W(1), false);
 
-        AssertArranged([W(1), W(2), W(3), W(4)], Tree(Down(C(Across(C(L, .5), C(L, .5)), .5), C(Across(C(L, .5), C(L, .5)), .5))));
-        Assert.Equal(bottom, new[] { W(3), W(4) }.Select(w => surface.Frames[w]).ToList());
+        AssertArranged([W(1), W(2), W(3), W(5), W(4)],
+            Tree(Across(C(Down(C(Across(C(L, .5), C(L, .5)), 1 / 3.0), C(L, 1 / 3.0), C(L, 1 / 3.0)), 2 / 3.0), C(L, 1 / 3.0))));
+        Assert.Equal(others, new[] { W(3), W(5), W(4) }.Select(w => surface.Frames[w]).ToList());
     }
 
     [Fact]
@@ -1358,8 +1370,9 @@ public sealed partial class TilerTests : IDisposable
         dropping.Remove(W(1));
 
         Assert.DoesNotContain(W(1), PlacedWindows);
-        // W(4) had split the largest tile, W(1), below it (predictable placement, change 2), so it heads the order.
-        AssertTiled([W(4), W(2), W(3)]);
+        // W(4) had landed below W(3) in the right-hand column, W(1) holding the left one. Only W(1)'s cell goes, so the
+        // three of the right-hand column are left as one stack of thirds, the screen's whole width.
+        AssertArranged([W(2), W(3), W(4)], Tree(Down(C(L, 1 / 3.0), C(L, 1 / 3.0), C(L, 1 / 3.0))));
     }
 
     [Fact]
@@ -1507,7 +1520,9 @@ public sealed partial class TilerTests : IDisposable
         Settles(W(1), insisted with { Left = insisted.Left + 10 });
         Assert.Equal(3, PlacedWindows.Count(w => w == W(1)));
 
-        // ...until a structural change gives it another slot.
+        // ...until a structural change gives it another slot: W3, in the right-hand column, is the tile in use, so W4 lands
+        // in the left-hand column, below W1, and W1 shrinks to the top half of it.
+        Uses(W(3));
         Opens(W(4), alpha);
         Assert.Equal(Grid(4)[0], surface.Frames[W(1)]);
     }
@@ -1524,10 +1539,11 @@ public sealed partial class TilerTests : IDisposable
         // W(1) is under the pointer, part way through a drag.
         surface.Settling.Add(W(1));
         surface.Frames[W(1)] = new WindowRect(300, 200, 900, 700);
+        // W(3), in the right-hand column, is the tile in use, so W(4) lands in the left-hand column, below W(1).
+        Uses(W(3));
         Opens(W(4), alpha);
 
         Assert.DoesNotContain(W(1), PlacedWindows);
-        // W(4) splits the largest tile, W(1), below it (predictable placement, change 2), not the end of a 2x2.
         Assert.Equal([W(1), W(4), W(2), W(3)], tiler.Board.On(1));
 
         // Let go a little off its new slot: it goes into it.
@@ -1549,13 +1565,15 @@ public sealed partial class TilerTests : IDisposable
         surface.Placed.Clear();
 
         surface.Settling.Add(W(1));
+        // W(3), in the right-hand column, is the tile in use, so W(4) lands in the left-hand column, below W(1): W(1)'s
+        // slot shrinks while it is held.
+        Uses(W(3));
         Opens(W(4), alpha);
         Assert.DoesNotContain(W(1), PlacedWindows);
 
         surface.Settling.Remove(W(1));
         Settles(W(1), Grid(3)[0]);
 
-        // W(4) split the largest tile, W(1), below it (predictable placement, change 2), not the end of a 2x2.
         AssertTiled([W(1), W(4), W(2), W(3)]);
     }
 
@@ -1650,8 +1668,9 @@ public sealed partial class TilerTests : IDisposable
         Opens(W(3), alpha);
         Opens(W(4), alpha);
 
-        // W(3) split W(2) below, then W(4) the largest tile, W(1), below (predictable placement, change 2).
-        AssertTiled([W(1), W(4), W(2), W(3)]);
+        // W(3) stacked below W(2) in the right-hand column, and W(4) below W(3): nothing was in use, so the right-hand
+        // column took both.
+        AssertArranged([W(1), W(2), W(3), W(4)], Columns([0.5, 0.5], [1.0], [1 / 3.0, 1 / 3.0, 1 / 3.0]));
         Assert.Contains(traced, line => line.Contains("threw"));
     }
 

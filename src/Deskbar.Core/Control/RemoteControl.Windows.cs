@@ -174,6 +174,19 @@ public sealed partial class RemoteControl
     Result SetTileLocked(WindowHandle window, bool on) =>
         setTileLocked is null ? Result.Failure("Tiling is not running.") : setTileLocked(window, on);
 
+    // The icon menu's "Float this window" and the arrival label's Undo (Tiler.Float.cs): on takes the window out of
+    // tiling until it closes, off lets it tile again. The Tiler refuses to float a window that is not a tile.
+    ControlReply Float(string hwnd, string onOff) =>
+        onOff.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => OnWindow(hwnd, w => SetFloating(w.Handle, true)),
+            "off" or "false" or "no" => OnWindow(hwnd, w => SetFloating(w.Handle, false)),
+            _ => ControlReply.Fail(ControlUsage.LineFor("float")),
+        };
+
+    Result SetFloating(WindowHandle window, bool on) =>
+        setFloating is null ? Result.Failure("Tiling is not running.") : setFloating(window, on);
+
     // Names no window, so there is no window to describe: the reply echoes the rule that was made.
     ControlReply RenamePattern(string pattern, string name) =>
         Reply(manager.RenameByPattern(pattern, name), () => new { pattern, name });

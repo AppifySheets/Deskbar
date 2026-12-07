@@ -40,9 +40,18 @@ public sealed partial class TilerTests
         Assert.Equal(GridLayout.Arrange(area ?? Area, order.Count, Gap, layout), order.Select(w => surface.Frames[w]).ToList());
     }
 
-    // Two columns, W1 last used: W1 is taller than wide, so W3 goes below it and W2 keeps its whole column.
+    // Where a new window lands (TileLanding, task 33cb17a9): the right-hand column of its screen, the left-hand one when
+    // the right-hand one holds the tile last used (or a locked or protected one), and a new third-wide column at the right
+    // edge when both edge columns hold one or there is only one column. The tests below drive the whole Tiler.
+
+    // The layout of a lone window that has just been joined by a newcomer: the window keeps two thirds and the newcomer
+    // gets the new column at the right edge, a third wide.
+    static TileLayout NewColumn => Tree(Across(C(L, 1 - TileLanding.ColumnShare), C(L, TileLanding.ColumnShare)));
+
+    // Two columns, W1 last used: the right-hand column holds nothing to keep, so W3 stacks below W2 and W1 keeps its
+    // whole column, unchanged.
     [Fact]
-    public void A_new_window_splits_the_tile_last_used()
+    public void A_new_window_stacks_in_the_right_hand_column_when_the_tile_last_used_is_on_the_left()
     {
         new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
         Start();
@@ -50,10 +59,11 @@ public sealed partial class TilerTests
 
         Opens(W(3), alpha);
 
-        AssertArranged([W(1), W(3), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
+        AssertArranged([W(1), W(2), W(3)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
     }
 
-    // Review focus 1: the window opened on screen 2, but the tile last used is on screen 1, so it goes there.
+    // Review focus 1: the window opened on screen 2, but the tile last used is on screen 1, so it goes there. W1 is alone
+    // on screen 1 (one column, and it is the tile in use), so the newcomer gets a new third-wide column beside it.
     [Fact]
     public void A_new_window_lands_on_the_screen_of_the_tile_last_used()
     {
@@ -65,30 +75,31 @@ public sealed partial class TilerTests
 
         Opens(W(3), alpha, screen: 2);
 
-        // W1 had the whole of screen 1, wider than tall and alone in its column: a new column to its right.
-        AssertArranged([W(1), W(3)], Columns([0.5, 0.5], [1.0], [1.0]));
+        AssertArranged([W(1), W(3)], NewColumn);
         AssertArranged([W(2)], TileLayout.Automatic(1), Area2, screen: 2);
     }
 
-    // The newcomer is the last-used tile as soon as the user activates it, so the next window splits it.
+    // The newcomer counts as the tile last used as soon as the user activates it, so the next window keeps clear of its
+    // column: W2 sits in the right-hand column and is the tile in use, so W3 goes into the left-hand column.
     [Fact]
-    public void The_newcomer_is_the_next_target_once_it_has_joined()
+    public void Once_the_newcomer_is_used_the_next_window_keeps_clear_of_its_column()
     {
         Exists(W(1), alpha);
         Start();
         Uses(W(1));
 
         Opens(W(2), alpha);
-        AssertArranged([W(1), W(2)], Columns([0.5, 0.5], [1.0], [1.0]));
+        AssertArranged([W(1), W(2)], NewColumn);
 
         Uses(W(2));
         Opens(W(3), alpha);
-        AssertArranged([W(1), W(2), W(3)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
+        AssertArranged([W(1), W(3), W(2)],
+            Tree(Across(C(Down(C(L, .5), C(L, .5)), 1 - TileLanding.ColumnShare), C(L, TileLanding.ColumnShare))));
     }
 
     // Review focus 2: closing W3 makes Windows activate another window (here W1) 30 ms later. That
-    // activation is not the user's, so the target stays W2, the last tile the user chose. Had it counted, W4 would
-    // be below W1: [W1, W4, W2].
+    // activation is not the user's, so the tile in use stays W2, in the right-hand column, and W4 goes to the left-hand
+    // one: [W1, W4, W2]. Had it counted, W1 would be the tile in use and W4 would stack on the right: [W1, W2, W4].
     [Fact]
     public void Focus_Windows_hands_out_after_a_close_does_not_count_when_it_comes_after()
     {
@@ -103,7 +114,7 @@ public sealed partial class TilerTests
         HandedFocus(W(1), closed + 30);
         Opens(W(4), alpha);
 
-        AssertArranged([W(1), W(2), W(4)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
+        AssertArranged([W(1), W(4), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
     }
 
     // The same when Windows' hand-out activation comes 30 ms BEFORE the window's Disappeared.
@@ -120,11 +131,11 @@ public sealed partial class TilerTests
         Closes(W(3), closed);
         Opens(W(4), alpha);
 
-        AssertArranged([W(1), W(2), W(4)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
+        AssertArranged([W(1), W(4), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
     }
 
-    // Minimizing a tile hands focus out the same way, and that activation does not count either: W4 goes below W2,
-    // the tile the user chose. Had it counted, W4 would be below W1.
+    // Minimizing a tile hands focus out the same way, and that activation does not count either: W2 stays the tile in
+    // use, so W4 goes to the left-hand column. Had it counted, W1 would be in use and W4 would stack below W2.
     [Fact]
     public void Focus_Windows_hands_out_after_a_minimize_does_not_count()
     {
@@ -138,32 +149,33 @@ public sealed partial class TilerTests
         HandedFocus(W(1), minimized + 30);
         Opens(W(4), alpha);
 
-        AssertArranged([W(1), W(2), W(4)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
+        AssertArranged([W(1), W(4), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
     }
 
     // Final review M3: a leave with no event time (0, not from a WinEvent) must not wipe out the time of the real
-    // close just before it. W4 closes at a real time, W3 closes with none, and Windows hands focus to W1 30 ms after
-    // W4's close: still not the user's. W2 stays the target. W1 over W2 is left, each the full width, so wider than
-    // tall: W5 goes beside W2 (the split tree's arrival side rule, Right for any tile wider than tall; the grid put it
-    // below W2, because W2 was not alone in its column). Had the hand-out counted, W5 would be beside W1 instead.
+    // close just before it. Of the 2x2 (W1 over W2 on the left, W3 over W4 on the right), W4 closes at a real time, W2
+    // closes with none, and Windows hands focus to W1 30 ms after W4's close: still not the user's. W3 stays the tile in
+    // use, so W5 goes into the left-hand column, below W1. Had the hand-out counted, W1 would be in use and W5 would
+    // stack below W3 instead.
     [Fact]
-    public void A_leave_with_no_event_time_does_not_hide_the_hand_out_and_the_wide_target_is_split_beside_itself()
+    public void A_leave_with_no_event_time_does_not_hide_the_hand_out()
     {
         Enumerable.Range(1, 4).ToList().ForEach(n => Exists(W(n), alpha));
         Start();
-        Uses(W(2));
+        Uses(W(3));
         Uses(W(4));
 
         var closed = Later();
         Closes(W(4), closed);
-        Closes(W(3));
+        Closes(W(2));
         HandedFocus(W(1), closed + 30);
         Opens(W(5), alpha);
 
-        AssertArranged([W(1), W(2), W(5)], Tree(Down(C(L, .5), C(Across(C(L, .5), C(L, .5)), .5))));
+        AssertArranged([W(1), W(5), W(3)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
     }
 
-    // A click a second after a close is the user's: W1 becomes the target, and W4 goes below it.
+    // A click a second after a close is the user's: W1 becomes the tile in use, in the left-hand column, so W4 stacks
+    // below W2 on the right. Had the click not counted, W2 would be in use and W4 would go to the left.
     [Fact]
     public void A_user_click_long_after_a_close_counts()
     {
@@ -176,10 +188,11 @@ public sealed partial class TilerTests
         Uses(W(1));
         Opens(W(4), alpha);
 
-        AssertArranged([W(1), W(4), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
+        AssertArranged([W(1), W(2), W(4)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
     }
 
-    // A window that is not a tile (here one that cannot tile) leaves the target as it was.
+    // A window that is not a tile (here one that cannot tile) leaves the tile in use as it was: W2, so W3 goes to the
+    // left-hand column. Had W9 counted, nothing would be in use and W3 would stack on the right.
     [Fact]
     public void Activating_a_floating_window_keeps_the_target()
     {
@@ -187,7 +200,7 @@ public sealed partial class TilerTests
         surface.CannotTile.Add(W(9));
         Start();
         Assert.DoesNotContain(W(9), tiler.Board.On(1));
-        Uses(W(1));
+        Uses(W(2));
         Uses(W(9));
 
         Opens(W(3), alpha);
@@ -195,9 +208,9 @@ public sealed partial class TilerTests
         AssertArranged([W(1), W(3), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
     }
 
-    // Review focus 3: a window that opens maximized is restored, and lands in the half it split off.
+    // Review focus 3: a window that opens maximized is restored, and lands in the new column beside W1.
     [Fact]
-    public void A_window_opening_maximized_is_restored_into_its_split()
+    public void A_window_opening_maximized_is_restored_into_its_landing()
     {
         Exists(W(1), alpha);
         Start();
@@ -210,8 +223,8 @@ public sealed partial class TilerTests
         Assert.Equal([W(1), W(2)], tiler.Board.On(1));
         // Windows restores it to wherever it was before it was maximized; the Tiler puts it into its slot.
         Settles(W(2), new WindowRect(400, 300, 900, 700));
-        AssertArranged([W(1), W(2)], Columns([0.5, 0.5], [1.0], [1.0]));
-        Assert.Equal(GridLayout.Arrange(Area, 2, Gap)[1], surface.Frames[W(2)]);
+        AssertArranged([W(1), W(2)], NewColumn);
+        Assert.Equal(GridLayout.Arrange(Area, 2, Gap, NewColumn)[1], surface.Frames[W(2)]);
     }
 
     // An opening comes before any split: W3 fills the room kept bottom right, and W1, the tile last used, keeps its
@@ -234,11 +247,11 @@ public sealed partial class TilerTests
         Assert.Equal(w1Before, surface.Frames[W(1)]);
     }
 
-    // Two windows opened on Alpha while the user was on Beta: the first splits the tile last used (W1, sideways,
-    // since it has the whole screen), the second the largest tile. The two halves tie, and the later in slot order
-    // (W2) wins; it is taller than wide, so W3 goes below it.
+    // Two windows opened on Alpha while the user was on Beta: the first opens a third-wide column beside W1 (the tile
+    // last used, alone on its screen), the second stacks below it in that column, one after the other as each later
+    // newcomer sees the earlier one in its new place.
     [Fact]
-    public void Several_arrivals_at_once_split_the_target_then_the_largest()
+    public void Several_arrivals_at_once_open_a_column_and_then_stack_in_it()
     {
         Exists(W(1), alpha);
         Start();
@@ -252,14 +265,15 @@ public sealed partial class TilerTests
         Assert.DoesNotContain(W(3), PlacedWindows);
         SwitchTo(alpha);
 
-        AssertArranged([W(1), W(2), W(3)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
+        AssertArranged([W(1), W(2), W(3)],
+            Tree(Across(C(L, 1 - TileLanding.ColumnShare), C(Down(C(L, .5), C(L, .5)), TileLanding.ColumnShare))));
     }
 
-    // A maximized window is never split (the newcomer would sit behind it). It used to keep a slot that a split had to
-    // step around; it now has none (Petre, 2026-11-20: "let's not give space to the maximized window"), so W3 splits
-    // W1, the screen's only tile, and W2 stays maximized and off the board.
+    // A maximized window is never landed beside (the newcomer would sit behind it). It used to keep a slot that a split
+    // had to step around; it now has none (Petre, 2026-11-20: "let's not give space to the maximized window"), so W3
+    // gets a new column beside W1, the screen's only tile, and W2 stays maximized and off the board.
     [Fact]
-    public void A_maximized_window_is_never_the_one_a_new_window_splits()
+    public void A_maximized_window_is_never_the_one_a_new_window_lands_beside()
     {
         new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
         Start();
@@ -268,7 +282,7 @@ public sealed partial class TilerTests
 
         Opens(W(3), alpha);
 
-        AssertArranged([W(1), W(3)], Columns([0.5, 0.5], [1.0], [1.0]));
+        AssertArranged([W(1), W(3)], NewColumn);
         Assert.Equal(Area, surface.Frames[W(2)]);
     }
 
@@ -289,9 +303,10 @@ public sealed partial class TilerTests
         Assert.Single(traced, line => line.StartsWith("tile: ") && line.Contains($"{W(3).Value:X} arrived, windows per screen 1:1, it goes to screen 1"));
     }
 
-    // A window the bar (or the pipe's `move`) brings over from another workspace splits the tile last used too.
+    // A window the bar (or the pipe's `move`) brings over from another workspace lands the same way: W1 is the tile last
+    // used, so W3 stacks below W2 in the right-hand column.
     [Fact]
-    public void A_window_brought_from_another_workspace_splits_the_tile_last_used()
+    public void A_window_brought_from_another_workspace_lands_in_the_right_hand_column()
     {
         new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
         Exists(W(3), beta);
@@ -300,13 +315,13 @@ public sealed partial class TilerTests
 
         Assert.True(manager.MoveToDesktop(W(3), alpha.DesktopId!.Value).IsSuccess);
 
-        AssertArranged([W(1), W(3), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
+        AssertArranged([W(1), W(2), W(3)], Columns([0.5, 0.5], [1.0], [0.5, 0.5]));
     }
 
     // Petre dropped a window from another workspace onto the LEFT screen's half of the current workspace's row, and
     // it was tiled on the right one: "let's respect which monitor i put it to". A drop aimed at a screen
     // (AssignWindow with a monitor) is the user naming the screen, so the tile last used on ANOTHER screen does not
-    // pull the window over; it splits a tile of the screen it was aimed at.
+    // pull the window over; it lands on the screen it was aimed at (here beside W1, which is alone there).
     [Fact]
     public void A_window_dropped_on_a_screen_stays_on_that_screen_when_the_tile_last_used_is_on_another()
     {
@@ -321,20 +336,21 @@ public sealed partial class TilerTests
         // workspace move has happened by then, and the aim is what the Tiler reads.
         manager.AssignWindow(W(3), alpha.Id, monitor: 1);
 
-        AssertArranged([W(1), W(3)], Columns([0.5, 0.5], [1.0], [1.0]));
+        AssertArranged([W(1), W(3)], NewColumn);
         AssertArranged([W(2)], TileLayout.Automatic(1), Area2, screen: 2);
     }
 
-    // On the aimed screen it still prefers the tile last used THERE.
+    // On the aimed screen it still keeps clear of the tile last used THERE: W2 is used last on screen 1 (W4, used after
+    // it, is on the other screen and does not count), so W3 goes to the left-hand column, away from W2.
     [Fact]
-    public void A_window_dropped_on_a_screen_splits_the_tile_last_used_on_that_screen()
+    public void A_window_dropped_on_a_screen_keeps_clear_of_the_tile_last_used_on_that_screen()
     {
         surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
         new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha, screen: 1));
         Exists(W(4), alpha, screen: 2);
         Exists(W(3), beta, screen: 2);
         Start();
-        Uses(W(1));
+        Uses(W(2));
         Uses(W(4));
 
         manager.AssignWindow(W(3), alpha.Id, monitor: 1);
@@ -345,8 +361,8 @@ public sealed partial class TilerTests
 
     // Petre: "i had a chrome window in the deskbar workspace minimized in the left screen; i clicked on it and it
     // moved to the right screen". It was minimized before the Tiler started, so it had no remembered place and its
-    // restore arrived like a new window, splitting the tile last used on the other screen. A restored window is not a
-    // new one: the user knows where it was, so it stays on the screen Windows restored it to.
+    // restore arrived like a new window, going to the screen of the tile last used (the other one). A restored window is
+    // not a new one: the user knows where it was, so it stays on the screen Windows restored it to, beside W1.
     [Fact]
     public void A_window_restored_with_no_remembered_place_stays_on_its_screen()
     {
@@ -361,7 +377,7 @@ public sealed partial class TilerTests
 
         Minimizes(W(3), minimized: false);
 
-        AssertArranged([W(1), W(3)], Columns([0.5, 0.5], [1.0], [1.0]));
+        AssertArranged([W(1), W(3)], NewColumn);
         AssertArranged([W(2)], TileLayout.Automatic(1), Area2, screen: 2);
     }
 
@@ -536,14 +552,14 @@ public sealed partial class TilerTests
     // the leaver's leaf was taken out afterwards from a layout that had changed under it.
 
     // The final reviewer's probe: W4 closes and W5 opens on Alpha while the user is on Beta. W4's leaf goes, so W3 has
-    // the whole right column, and W5 splits W1, the tile last used. W1 is wider than tall, so W5 goes beside it (the
-    // split tree's arrival side rule; the grid put it below, W1 not being alone in its column) and W2 is untouched.
+    // the whole right column, and W3 is the tile last used, so W5 lands in the left-hand column (the right-hand one
+    // holds the tile to keep): three rows of a third below W1 and W2.
     [Fact]
-    public void A_close_and_an_arrival_in_one_evaluate_keep_the_shape_and_split_the_wide_tile_last_used_beside_it()
+    public void A_close_and_an_arrival_in_one_evaluate_keep_the_shape_and_the_newcomer_avoids_the_tile_last_used()
     {
         Enumerable.Range(1, 4).ToList().ForEach(n => Exists(W(n), alpha));
         Start();
-        Uses(W(1));
+        Uses(W(3));
         var w3Was = surface.Frames[W(3)];
 
         SwitchTo(beta);
@@ -551,8 +567,8 @@ public sealed partial class TilerTests
         Opens(W(5), alpha);
         SwitchTo(alpha);
 
-        var expected = Tree(Across(C(Down(C(Across(C(L, .5), C(L, .5)), .5), C(L, .5)), .5), C(L, .5)));
-        AssertArranged([W(1), W(5), W(2), W(3)], expected);
+        var expected = Tree(Across(C(Down(C(L, 1 / 3.0), C(L, 1 / 3.0), C(L, 1 / 3.0)), .5), C(L, .5)));
+        AssertArranged([W(1), W(2), W(5), W(3)], expected);
         Same(expected, StoredOnAlpha().GetValueOrThrow());
         // W3 only grew down into W4's room; it never changed column.
         Assert.Equal(w3Was.Left, surface.Frames[W(3)].Left);
@@ -586,7 +602,8 @@ public sealed partial class TilerTests
 
     // A shape made by hand survives a leave and an arrival together. Three columns of one tile each plus W2 in the
     // middle column above W3: W2 closes and W5 opens while the user is away. Only W2's cell goes (W3 keeps the whole
-    // middle column) and W5 then splits W1, the tile last used, taller than wide, so below it.
+    // middle column) and W5 then lands in the left-hand column below W1, because W4, the tile last used, sits in the
+    // right-hand one. The middle column is never a landing place and keeps its share.
     [Fact]
     public void A_custom_shape_survives_a_close_and_an_arrival_in_one_evaluate()
     {
@@ -595,7 +612,7 @@ public sealed partial class TilerTests
         var custom = Columns([0.4, 0.3, 0.3], [1.0], [0.5, 0.5], [1.0]);
         Assert.True(manager.SetTileLayout(alpha.Id, AreaKey, custom).IsSuccess);
         AssertArranged([W(1), W(2), W(3), W(4)], custom);
-        Uses(W(1));
+        Uses(W(4));
 
         SwitchTo(beta);
         Closes(W(2));
