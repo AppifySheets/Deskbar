@@ -1,0 +1,155 @@
+using System.Reactive;
+using System.Reactive.Linq;
+using System.Text.Json;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Control;
+using Deskbar.Core.Remote;
+
+namespace Deskbar.Core.Tests.Control;
+
+// `remote ...` on the control pipe (remote sessions link, plan task 6): the twin of Manage's remote link settings.
+public sealed class RemoteControlRemoteTests
+{
+    // Records what the commands asked of the link; the real one is the app's.
+    sealed class FakeLink : IRemoteLink
+    {
+        public LinkStatus Server { get; init; } = new(LinkState.Off);
+        public LinkStatus Client { get; init; } = new(LinkState.NotPaired);
+        public IObservable<Unit> Changed => Observable.Never<Unit>();
+        public List<(string Endpoint, string Code)> Pairs { get; } = [];
+        public int Unpairs { get; private set; }
+        public int Forgets { get; private set; }
+
+        public Result<(string Code, string Endpoint, DateTimeOffset Until)> NewPairingCode() =>
+            ("ABCDE-FGHJK", "100.64.0.1:47821", new DateTimeOffset(2026, 12, 7, 12, 10, 0, TimeSpan.Zero));
+
+        public Result BeginPair(string endpoint, string code)
+        {
+            Pairs.Add((endpoint, code));
+            return Result.Success();
+        }
+
+        public Result Unpair()
+        {
+            Unpairs++;
+            return Result.Success();
+        }
+
+        public Result Forget()
+        {
+            Forgets++;
+            return Result.Success();
+        }
+    }
+
+    static WorkspaceManager Manager() => new(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), new FakeStore());
+
+    static JsonElement Json(ControlReply reply) => JsonDocument.Parse(reply.Output).RootElement;
+
+    [Fact]
+    public void Remote_status_reports_both_sides()
+    {
+        var link = new FakeLink { Server = new(LinkState.Listening, "100.64.0.1:47821"), Client = new(LinkState.NotPaired) };
+
+        var reply = new RemoteControl(Manager(), remote: link).Execute(["remote", "status"]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        var json = Json(reply);
+        Assert.Equal("listening", json.GetProperty("server").GetProperty("state").GetString());
+        Assert.Equal("Listening on 100.64.0.1:47821. No PC paired yet.", json.GetProperty("server").GetProperty("text").GetString());
+        Assert.Equal("Not paired with a server.", json.GetProperty("client").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void Remote_with_no_word_is_status() =>
+        Assert.Equal(ControlReply.Ok, new RemoteControl(Manager(), remote: new FakeLink()).Execute(["remote"]).ExitCode);
+
+    [Fact]
+    public void Remote_code_returns_the_code_and_where_to_dial()
+    {
+        var reply = new RemoteControl(Manager(), remote: new FakeLink()).Execute(["remote", "code"]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("ABCDE-FGHJK", Json(reply).GetProperty("code").GetString());
+        Assert.Equal("100.64.0.1:47821", Json(reply).GetProperty("endpoint").GetString());
+    }
+
+    [Fact]
+    public void Remote_pair_starts_pairing()
+    {
+        var link = new FakeLink();
+
+        var reply = new RemoteControl(Manager(), remote: link).Execute(["remote", "pair", "100.1.2.3", "ABCDE-FGHJK"]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal([("100.1.2.3", "ABCDE-FGHJK")], link.Pairs);
+        Assert.Contains("Pairing with 100.1.2.3", reply.Output);
+    }
+
+    [Fact]
+    public void Remote_unpair_and_forget_reach_the_link()
+    {
+        var link = new FakeLink();
+        var control = new RemoteControl(Manager(), remote: link);
+
+        control.Execute(["remote", "unpair"]);
+        control.Execute(["remote", "forget"]);
+
+        Assert.Equal(1, link.Unpairs);
+        Assert.Equal(1, link.Forgets);
+    }
+
+    [Fact]
+    public void Remote_server_on_turns_the_role_on()
+    {
+        var manager = Manager();
+
+        // The role switch is a setting, so it works with no link in the process.
+        var reply = new RemoteControl(manager).Execute(["remote", "server", "on"]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.True(manager.State.RemoteServer);
+    }
+
+    [Fact]
+    public void Remote_root_sets_and_clears_the_work_root()
+    {
+        var manager = Manager();
+        var control = new RemoteControl(manager);
+
+        control.Execute(["remote", "root", @"D:\work"]);
+        Assert.Equal(@"D:\work", manager.State.RemoteWorkRoot);
+
+        control.Execute(["remote", "root", "clear"]);
+        Assert.Null(manager.State.RemoteWorkRoot);
+    }
+
+    [Fact]
+    public void Remote_repos_sets_the_repos_folder_and_refuses_a_relative_one()
+    {
+        var manager = Manager();
+        var control = new RemoteControl(manager);
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "repos", @"D:\repos"]).ExitCode);
+        Assert.Equal(@"D:\repos", manager.State.ReposFolder);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "repos", "repos"]).ExitCode);
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("code")]
+    [InlineData("unpair")]
+    [InlineData("forget")]
+    public void Without_a_link_the_commands_say_so(string word)
+    {
+        var reply = new RemoteControl(Manager()).Execute(["remote", word]);
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("The remote link is not running in this process.", reply.Output);
+    }
+
+    [Fact]
+    public void Without_a_link_pair_says_so() =>
+        Assert.Contains("The remote link is not running in this process.",
+            new RemoteControl(Manager()).Execute(["remote", "pair", "100.1.2.3", "ABCDE-FGHJK"]).Output);
+}

@@ -404,6 +404,28 @@ public sealed record AppState(
     // folder's parent here, so the next dialog starts where the last one ended.
     public string? ReposFolder { get; init; }
 
+    // THE REMOTE LINK'S SETTINGS (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan
+    // docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 6). All default so that a state.json written before
+    // the link existed loads unchanged, with the role off.
+    //
+    // The role switch, "Run Claude sessions for another PC": when true this PC listens for the other one (the client
+    // always dials the server, never the other way). A machine may be server and client at once.
+    public bool RemoteServer { get; init; }
+
+    // "Root folder for remote work": where the server puts the work the other PC sends. Null until set.
+    public string? RemoteWorkRoot { get; init; }
+
+    // The private address the server listens on. Null means ListenAddresses.Default (the Tailscale address when there is
+    // one); the link never binds 0.0.0.0 or ::.
+    public string? RemoteListenAddress { get; init; }
+
+    // The server's port. Null means LinkEndpoint.DefaultPort.
+    public int? RemotePort { get; init; }
+
+    // This machine's name for itself on the link, made on first use (WorkspaceManager.MachineId) and kept, so a peer
+    // recognises the same PC after a rename or a reinstall of nothing else.
+    public Guid? MachineId { get; init; }
+
     // THE CAP ON RUNNING SESSIONS (C1 of the limit-resume fix, 2026-11-28). When the five-hour limit reset that day, the
     // keeper resumed 132 limit-stopped sessions in about nine minutes, each with a cold prompt cache rewriting its whole
     // conversation, and the limit was used up again in six minutes. Nothing capped how many ran at once. So every start and

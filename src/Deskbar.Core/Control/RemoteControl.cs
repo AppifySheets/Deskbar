@@ -3,6 +3,7 @@ using CSharpFunctionalExtensions;
 using Deskbar.Core.Bookmarks;
 using Deskbar.Core.Domain;
 using Deskbar.Core.Goals;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Control;
@@ -133,7 +134,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // its "Always start here", which also trusts the folder for Claude Code. Claude Code's files and the editors are the
     // app's business, so the app hands them in; left null, `folder` stores a folder without trusting it and offers only
     // the workspace's own.
-    WorkspaceFolderCommands? workspaceFolders = null)
+    WorkspaceFolderCommands? workspaceFolders = null,
+    // `remote ...` (RemoteControl.Remote.cs, remote sessions link plan task 6): the running link between two PCs, which is
+    // the app's object. Left null, the commands that need it refuse; the three that only change a setting still work.
+    IRemoteLink? remote = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -267,6 +271,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // Keeping the manager running for the phone app (task 21fa2d8a, RemoteControl.ClaudeHook.cs): the setting.
         ("manager-keep", []) => ManagerKeepCommand("status"),
         ("manager-keep", [var managerKeep]) => ManagerKeepCommand(managerKeep),
+        // The link to another PC (remote sessions design, RemoteControl.Remote.cs): status, the role, pairing, the folders.
+        ("remote", var remoteWords) => RemoteCommand(remoteWords),
         // The usage watch's investigator (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md,
         // RemoteControl.Usage.cs): a trip by hand, the investigator's one alert, and its two settings.
         ("usage", ["investigate", .. var note]) => UsageInvestigate(note),
