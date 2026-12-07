@@ -327,7 +327,7 @@ public class FloatingBarRebuildTests
         // VISIBLE items: "Don't split this tile" is on every icon menu but collapsed unless the window is a tile
         // (FloatingBar.Tiling.cs, FloatingBarTileLockMenuTests), and the harness has no Tiler.
         Assert.Equal(
-            ["Rename this window…", "Rename by title pattern…", "Rename all rdm windows…", "Remember rdm's workspace", "Restore title",
+            ["Rename this window…", "Rename by title pattern…", "Rename all rdm windows…", "Remember rdm's workspace", "Break out to a new workspace", "Restore title",
              "Split rdm windows last", "Close", "Force close (rdm)", "Close all rdm processes", "Restart all rdm windows"],
             menu.Items.OfType<MenuItem>().Where(item => item.Visibility == Visibility.Visible).Select(item => (string)item.Header));
         // Never renamed, so Restore title is visible-but-unavailable rather than absent
@@ -350,7 +350,7 @@ public class FloatingBarRebuildTests
             .Single(m => m!.Items.OfType<MenuItem>().Any(item => (string)item.Header == "Force close"))!;
 
         Assert.Equal(
-            ["Rename this window…", "Rename by title pattern…", "Restore title",
+            ["Rename this window…", "Rename by title pattern…", "Break out to a new workspace", "Restore title",
              "Close", "Force close"],
             // Visible items only, for the reason the test above gives.
             menu.Items.OfType<MenuItem>().Where(item => item.Visibility == Visibility.Visible).Select(item => (string)item.Header));
