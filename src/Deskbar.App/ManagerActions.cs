@@ -418,7 +418,7 @@ public sealed class ManagerActions : IDisposable
             // The waiter's road: the terminal shows only "Deskbar" for it, so the manager is asked to echo the words (task fa99f981).
             WakePlan.Inbox => Observable.Return(inbox.Deliver(sessionId, ManagerSession.ByWaiter(delivered))),
             WakePlan.Resume => ResumedWith(sessionId, delivered),
-            WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == sessionId)).SelectMany(_ => ResumedWith(sessionId, delivered)),
+            WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == sessionId), thenResumed: true).SelectMany(_ => ResumedWith(sessionId, delivered)),
             WakePlan.Nothing nothing => Observable.Return(Result.Failure(nothing.Why)),
             var road => Observable.Return(Result.Failure($"Unknown wake road {road}")),
         };
@@ -521,7 +521,8 @@ public sealed class ManagerActions : IDisposable
     public const int ClearChecks = 30;
 
     IObservable<Result<ClaudeAgent>> Reused(ManagerStep.Reuse reuse, DateOnly day, string? firstMessage = null) =>
-        StopFirst(reuse.StopFirst)
+        // The job is resumed with /clear right after, so its stop waits first (thenResumed, task 07603ada).
+        StopFirst(reuse.StopFirst, thenResumed: true)
             .SelectMany(_ => Gone(reuse.Conversation, RestoreChecks, ShortOf(reuse.JobId)))
             .SelectMany(gone => gone ? ClearedJob(reuse) : Observable.Return(Result.Failure<string>("it was still running after its stop")))
             .SelectMany(cleared => cleared.IsSuccess
@@ -575,7 +576,8 @@ public sealed class ManagerActions : IDisposable
             var jobId = reuse.JobId;
             manager.SetManagerSession(new ManagerRecord(conversation, day, scheduler.Now) { ResumeId = jobId, StartedWith = reuse.StartedWith });
             trace?.Invoke($"manager: job {jobId} cleared into conversation {conversation}");
-            return OnScheduler(() => sessions.StopNow(ShortOf(jobId)));
+            // Resumed with the first message right after, so the stop waits first (StopForResume, task 07603ada).
+            return OnScheduler(() => sessions.StopForResume(ShortOf(jobId)));
         })
         .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
         .SelectMany(_ => Gone(conversation, RestoreChecks))
@@ -588,9 +590,13 @@ public sealed class ManagerActions : IDisposable
     // read, say) does not hold today's manager back; it is traced. A fault the CLI did not turn into a Result is such a
     // failure too, not the end of the click.
     // `which` names it in the trace: yesterday's for a new day's start, today's for the page's Clear (task 3cd6deba).
-    IObservable<Unit> StopFirst(Maybe<ClaudeAgent> stale, string which = "yesterday's") =>
+    // thenResumed: the same session is resumed (or compacted) right after, so the stop waits until a resume no longer
+    // forks a copy (ClaudeSessions.StopForResume, task 07603ada). A copy of the manager would lose its saved options,
+    // its tool rules and briefing among them. A stop before a NEW session (a new day or Clear that starts fresh) needs
+    // no wait.
+    IObservable<Unit> StopFirst(Maybe<ClaudeAgent> stale, string which = "yesterday's", bool thenResumed = false) =>
         stale.HasValue
-            ? OnScheduler(() => sessions.StopNow(ShortIdOf(stale.Value)))
+            ? OnScheduler(() => thenResumed ? sessions.StopForResume(ShortIdOf(stale.Value)) : sessions.StopNow(ShortIdOf(stale.Value)))
                 .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
                 .Do(stopped => stopped.TapError(e => trace?.Invoke($"manager: {which} {stale.Value.SessionId} not stopped: {e}")))
                 .Select(_ => Unit.Default)
@@ -762,7 +768,8 @@ public sealed class ManagerActions : IDisposable
         if (row.HasValue && (row.Value.Busy || row.Value.WaitsOnPrompt || !row.Value.HasProcess))
             return Observable.Return(Result.Failure("it is busy, waits on a permission question, or is listed without a process"));
         var running = row.HasValue;
-        return StopFirst(row)
+        // The compaction run and the resume after it reuse this id, so the stop waits first (thenResumed, task 07603ada).
+        return StopFirst(row, thenResumed: true)
             .SelectMany(_ => running ? Gone(record.SessionId, ResumeChecks) : Observable.Return(true))
             .SelectMany(gone => !gone
                 // A stop slower than the checks (review of task a9ca4329): no compaction, since a run of claude against a
@@ -918,7 +925,8 @@ public sealed class ManagerActions : IDisposable
     // so the phone app keeps its one entry; the olds are already stopped, so it stops nothing itself. Without it (flags
     // changed, the job gone, a record from before this), a new start as before.
     IObservable<Result> Cleared(IReadOnlyList<ClaudeAgent> olds, string? old, DateOnly day, Maybe<ManagerStep.Reuse> reuse) =>
-        olds.Select(agent => StopFirst(Maybe.From(agent), "today's"))
+        // Reused, the same job is resumed with /clear next, so its stop waits first (thenResumed, task 07603ada).
+        olds.Select(agent => StopFirst(Maybe.From(agent), "today's", thenResumed: reuse.HasValue))
             .Concat()
             .DefaultIfEmpty(Unit.Default)
             .LastAsync()
@@ -992,7 +1000,7 @@ public sealed class ManagerActions : IDisposable
                     Observable.Return(Result.Success().Tap(() => inbox!.Retire(record.SessionId)).Bind(() => inbox!.Deliver(record.SessionId, message))),
                 WakePlan.Inbox => Observable.Return(inbox!.Deliver(record.SessionId, message)),
                 WakePlan.Resume => ResumedWith(record.SessionId, message),
-                WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == record.SessionId))
+                WakePlan.StopThenResume => StopFirst(listed.TryFirst(a => a.SessionId == record.SessionId), thenResumed: true)
                     .SelectMany(_ => ResumedWith(record.SessionId, message)),
                 WakePlan.Nothing nothing => Observable.Return(Result.Failure(nothing.Why)),
                 _ => Observable.Return(Result.Failure($"Unknown wake road {road}")),

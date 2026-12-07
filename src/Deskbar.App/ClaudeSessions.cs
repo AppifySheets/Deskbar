@@ -151,6 +151,9 @@ public sealed partial class ClaudeSessions : IDisposable
     readonly TaskService tasks;
     readonly WorkspaceManager manager;
     readonly IClaudeCli cli;
+    // The wait after a `claude stop` that a resume follows (StopBeforeResume, task 07603ada). The app waits
+    // ClaudeStart.ResumeAfterStop; the tests pass one that returns at once and records that it ran.
+    readonly Func<Task> settleAfterStop;
     readonly IScheduler scheduler;
     readonly IScheduler background;
     readonly Func<string, Maybe<Guid>> workspaceOfFolder;
@@ -460,8 +463,9 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
         Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null,
-        string? waitingStartsFile = null)
+        string? waitingStartsFile = null, Func<Task>? settleAfterStop = null)
     {
+        this.settleAfterStop = settleAfterStop ?? (() => Task.Delay(ClaudeStart.ResumeAfterStop));
         // Where the waiting starts' folders are kept across a restart (WaitingStartsSaved, task 6ea4e6fb); none keeps them
         // in memory only, as before. Read once here: RequeueStart needs them at the first poll after the restart.
         this.waitingStartsFile = waitingStartsFile;
@@ -1232,9 +1236,18 @@ public sealed partial class ClaudeSessions : IDisposable
 
     /// <summary>
     /// `claude stop <short id>` now, for a background session whose comment waiter lapsed (CommentWake.StopThenResume):
-    /// the stop returns once the process is gone (measured 2026-11-23), so a resume right after it does not start a copy.
+    /// the stop returns once the process is gone (measured 2026-11-23). A resume right after it still starts a copy
+    /// (measured 2026-12-06, task 07603ada), so a caller that resumes uses <see cref="StopForResume"/>.
     /// </summary>
-    public Task<Result> StopNow(string shortId) =>
+    public Task<Result> StopNow(string shortId) => StopNow(shortId, thenResumed: false);
+
+    /// <summary>
+    /// <see cref="StopNow(string)"/> for a stop the caller resumes straight after (the comment waker's StopThenResume):
+    /// it returns only once a resume no longer forks a copy (StopBeforeResume, task 07603ada).
+    /// </summary>
+    public Task<Result> StopForResume(string shortId) => StopNow(shortId, thenResumed: true);
+
+    Task<Result> StopNow(string shortId, bool thenResumed) =>
         // Not while Deskbar is waking that session itself or has just woken it (task daeaa26c review, item 1): a keeper
         // restart at a limit's reset is when the manager tends to comment, and the comment's stop would kill the session
         // the restart has just started. Refused, the caller's resume is refused too (Waking) and the comment goes to the
@@ -1244,7 +1257,7 @@ public sealed partial class ClaudeSessions : IDisposable
             // A keep-warm round on it ends first (task c7626c04, EndRoundFor), so this stop never cuts the round's turn
             // in the middle with the round still counted as under way.
             : EndRoundFor(shortId)
-            .SelectMany(_ => OffThread(() => cli.Run(["stop", shortId], null, LaunchTimeout)))
+            .SelectMany(_ => OffThread(() => thenResumed ? StopBeforeResume(shortId) : cli.Run(["stop", shortId], null, LaunchTimeout)))
             .Select(stopped => stopped.IsSuccess ? Result.Success() : Result.Failure(stopped.Error))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure("Deskbar closed before the session was stopped."))
@@ -1280,7 +1293,8 @@ public sealed partial class ClaudeSessions : IDisposable
         return EndRoundFor(session.Id)
             .SelectMany(_ => OffThread(async () =>
             {
-                var stopped = await cli.Run(["stop", shortId], null, LaunchTimeout);
+                // The waker resumes it with the comment straight after, so the stop waits for that (StopBeforeResume).
+                var stopped = await StopBeforeResume(shortId);
                 // Read once the process is gone (`claude stop` returns then), so the transcript's last turn is the stopped one.
                 return stopped.IsSuccess
                     ? (Stop: Result.Success(), Turn: LastTurnIdOf(session))
@@ -1348,7 +1362,8 @@ public sealed partial class ClaudeSessions : IDisposable
         trace?.Invoke($"claude sessions: stopping the turn of {session.Id} ({shortId}) for task {taskId}, the Stop button");
         return OffThread(async () =>
             {
-                var stopped = await cli.Run(["stop", shortId], null, LaunchTimeout);
+                // Waits before the bare resume below, or the resume forks a copy (StopBeforeResume, task 07603ada).
+                var stopped = await StopBeforeResume(shortId);
                 if (stopped.IsFailure)
                     return (Stop: Result.Failure(stopped.Error), Turn: Maybe<string>.None, Resume: Result.Failure<string>(stopped.Error));
                 // Read once the process is gone (`claude stop` returns then, measured 2026-11-23), so the transcript holds
@@ -1443,7 +1458,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 var running = row.HasValue && row.Value.HasProcess;
                 if (running)
                 {
-                    var stopped = await cli.Run(["stop", row.Value.ShortId.GetValueOrDefault(session.Id[..Math.Min(8, session.Id.Length)])], null, LaunchTimeout);
+                    // The compaction run and the resume both resume this id, so the stop waits first (StopBeforeResume).
+                    var stopped = await StopBeforeResume(row.Value.ShortId.GetValueOrDefault(session.Id[..Math.Min(8, session.Id.Length)]));
                     if (stopped.IsFailure) return Refused($"the session could not be stopped first: {stopped.Error}");
                     if (!await Gone(session.Id, RestoreChecks))
                         return Refused("the session was still listed after its stop, so it was neither compacted nor resumed (a run against it would fork a copy)");
@@ -1576,6 +1592,19 @@ public sealed partial class ClaudeSessions : IDisposable
         if (checks <= 1) return false;
         await Task.Delay(GonePause);
         return await Gone(sessionId, checks - 1);
+    }
+
+    // THE STOP BEFORE A RESUME (task 07603ada): `claude stop`, then, when it worked, the wait (ClaudeStart.ResumeAfterStop)
+    // that keeps the resume after it from forking a copy. A resume sent within a second or so of the stop starts a copy
+    // under a new id whose saved options are only `--model opus`, so the session loses its model and its 400K window.
+    // Every road that stops a session and then resumes or compacts it stops through here, never with a bare
+    // cli.Run(["stop", ...]); a stop that nothing resumes (End, the reserve's stop, a finished task's) needs no wait.
+    // Off the UI thread, like every cli call.
+    async Task<Result<string>> StopBeforeResume(string shortId)
+    {
+        var stopped = await cli.Run(["stop", shortId], null, LaunchTimeout);
+        if (stopped.IsSuccess) await settleAfterStop();
+        return stopped;
     }
 
     // The turns the Stop button ended (TaskSession.StoppedTurn), from every session on the board, not only the one being
@@ -3016,7 +3045,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 // A restart (task daeaa26c): the listed session is stopped first, since resuming one that runs starts a
                 // copy. A stop that fails is no resume either, for the same reason; the ledger already counts it, so the
                 // grace and the loop guard space out the next try.
-                if (resume.StopFirst.HasValue && await cli.Run(["stop", resume.StopFirst.Value], null, LaunchTimeout) is { IsFailure: true } stop)
+                // The stop waits before the compaction and the resume that follow it (StopBeforeResume, task 07603ada).
+                if (resume.StopFirst.HasValue && await StopBeforeResume(resume.StopFirst.Value) is { IsFailure: true } stop)
                     return (CutOff: cutOff, Stop: Result.Failure(stop.Error), Compaction: NoCompaction, Finished: false);
                 retireWaiter(session.Id);
                 // Task c14566d4: after the stop (a session must not be running while it is compacted), before the resume.

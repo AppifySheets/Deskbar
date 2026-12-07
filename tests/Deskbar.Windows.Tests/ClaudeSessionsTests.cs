@@ -161,6 +161,11 @@ public class ClaudeSessionsTests
         public string? ManagerFolder { get; set; }
         public ClaudeSessions? Sessions { get; private set; }
         public List<string> Traces { get; } = [];
+
+        // The waits after a stop that a resume follows (StopBeforeResume, task 07603ada), each as the number of cli calls
+        // made when it ran, so a test can tell it came after the stop and before the resume. Returns at once: the app's
+        // real wait is ClaudeStart.ResumeAfterStop.
+        public List<int> Settles { get; } = [];
         // Folders that no longer exist (a removed worktree, task 0bdf74d0); every other made-up folder counts as there.
         public HashSet<string> GoneFolders { get; } = [];
         // Where the waiting starts' folders are kept across a restart (task 6ea4e6fb); none, in memory only, unless a test
@@ -191,7 +196,8 @@ public class ClaudeSessionsTests
                 windowOpen: task => WindowOpen(task), managerFolder: ManagerFolder, folderExists: folder => !GoneFolders.Contains(folder),
                 throwaway: folder => ThrowawayFolders.Contains(folder),
                 windowInFront: task => WindowInFront(task), reopenWindow: (task, agent) => Reopened.Add((task.Id, agent.SessionId, Clock.Now)),
-                waitingStartsFile: WaitingStartsFile);
+                waitingStartsFile: WaitingStartsFile,
+                settleAfterStop: () => { Settles.Add(Cli.Calls.Count); return System.Threading.Tasks.Task.CompletedTask; });
             return Sessions;
         }
 
@@ -1528,6 +1534,75 @@ public class ClaudeSessionsTests
         Assert.True(stopped.IsCompleted);
         Assert.Equal(["stop", "aaaaaaaa"], Assert.Single(rig.Cli.Stops).Arguments);
         await stopped;
+    }
+
+    // A STOP THAT NOTHING RESUMES does not wait (task 07603ada): "Stop Claude and close" has no resume after it.
+    [Fact]
+    public async Task Stopping_now_does_not_wait_for_a_resume()
+    {
+        using var rig = new Rig();
+        rig.Begin();
+
+        var stopped = rig.Sessions!.StopNow("aaaaaaaa");
+        rig.Run(Seconds(1));
+        await stopped;
+
+        Assert.Empty(rig.Settles);
+    }
+
+    // THE COMMENT WAKER'S STOP (task 07603ada): its resume comes straight after, and a resume within a second of a stop
+    // forks a copy that keeps only `--model opus`, so this stop returns only after the wait.
+    [Fact]
+    public async Task Stopping_for_a_resume_waits_after_the_stop()
+    {
+        using var rig = new Rig();
+        rig.Begin();
+
+        var stopped = rig.Sessions!.StopForResume("aaaaaaaa");
+        rig.Run(Seconds(1));
+
+        Assert.True((await stopped).IsSuccess);
+        Assert.Equal(["stop", "aaaaaaaa"], Assert.Single(rig.Cli.Stops).Arguments);
+        // Counted once the stop was made: the wait came after it.
+        Assert.Equal(rig.Cli.Calls.IndexOf(rig.Cli.Stops[0]) + 1, Assert.Single(rig.Settles));
+    }
+
+    // A STOP THAT FAILED is no resume either, so there is nothing to wait for.
+    [Fact]
+    public async Task A_failed_stop_for_a_resume_does_not_wait()
+    {
+        using var rig = new Rig();
+        rig.Cli.Stop = _ => Result.Failure<string>("claude exited with 1: no such session");
+        rig.Begin();
+
+        var stopped = rig.Sessions!.StopForResume("aaaaaaaa");
+        rig.Run(Seconds(1));
+
+        Assert.True((await stopped).IsFailure);
+        Assert.Empty(rig.Settles);
+    }
+
+    // THE STOP BUTTON (task e58a63c4) stops the turn and resumes the session bare. The resume waits for the stop to
+    // settle (task 07603ada), or it starts a copy under a new id that has lost the session's model and 400K window.
+    [Fact]
+    public async Task The_stop_button_waits_between_the_stop_and_the_bare_resume()
+    {
+        using var rig = new Rig();
+        // The keeper is off and the session's work finished, so nothing but the button resumes it.
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("Stop button", cutOff: false);
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var stopped = rig.Sessions!.StopTurn(taskId, rig.Task(taskId).Sessions.Single(), sessionId[..8]);
+        rig.Run(Seconds(10));
+        Assert.True((await stopped).IsSuccess);
+
+        var stop = rig.Cli.Calls.IndexOf(Assert.Single(rig.Cli.Stops));
+        var resume = rig.Cli.Calls.IndexOf(Assert.Single(rig.Cli.Resumes));
+        Assert.Equal(["--bg", "--resume", sessionId], rig.Cli.Calls[resume].Arguments);
+        var settle = Assert.Single(rig.Settles);
+        Assert.True(stop < settle && settle <= resume, $"stop at {stop}, wait at {settle}, resume at {resume}");
     }
 
     // A list that cannot be read is "cannot tell" (Global Constraints): a click resumes nothing on it. A resume that
