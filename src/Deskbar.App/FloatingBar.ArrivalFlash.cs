@@ -35,8 +35,8 @@ public partial class FloatingBar
     static readonly TimeSpan GhostSlide = TimeSpan.FromSeconds(0.25), GhostFade = TimeSpan.FromSeconds(0.6), GhostGone = TimeSpan.FromSeconds(1.5);
     static readonly TimeSpan LabelFor = TimeSpan.FromSeconds(6);
 
-    // The ring's thickness and the label's distance from the tile's top, in physical pixels at 100% (scaled by the
-    // target screen's DPI where they are drawn).
+    // The ring's and ghosts' thickness and the label's distance from the tile's top, in DIPs (physical pixels at 100%),
+    // drawn at the scale of the screen the new tile is on (ScaledPixels, ArrivalLabel.Place).
     const int RingPixels = 5, GhostPixels = 2, LabelInsetDip = 12;
 
     // The ghosts' grey: the mockup's #9AA4B8, readable on dark and light windows alike.
@@ -81,7 +81,22 @@ public partial class FloatingBar
     Maybe<WindowHandle> arrivalWindow = Maybe<WindowHandle>.None;
 
     // Draws the flash for one arrival (see the header). Called on the UI thread by the Tiler's notice.
+    //
+    // NEVER THROWS (review of task 33cb17a9). It makes 2 + N windows, and creating a window can fail on this machine
+    // ("Not enough memory resources" from HwndWrapper, docs/claude/traps.md). A throw escaping here would end the Rx
+    // subscription for good, so no later arrival would ever flash, and a ring shown before the throw would stay on
+    // screen with no clock to close it. So a failure closes whatever was made and is traced.
     internal void ShowArrival(TileArrivalNotice notice)
+    {
+        try { Flash(notice); }
+        catch (Exception ex)
+        {
+            EndArrival();
+            if (ClickTrace.On) ClickTrace.Write($"arrival flash {notice.Window.Value:X} failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    void Flash(TileArrivalNotice notice)
     {
         EndArrival();
         if (!notice.After.TryGetValue(notice.Window, out var slot)) return;
@@ -89,17 +104,21 @@ public partial class FloatingBar
         var target = (nint)notice.Window.Value;
         arrivalWindow = notice.Window;
         arrivalStart = DateTime.UtcNow;
+        // The clock first, so whatever is shown below is closed on time even if a later window fails to open.
+        arrivalClock = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        arrivalClock.Tick += (_, _) => ArrivalTick();
+        arrivalClock.Start();
 
         arrivalRing = new RingFrame();
         arrivalRing.Show();
-        arrivalRing.Place(RectOf(slot), colour, target, RingPixels);
+        arrivalRing.Place(RectOf(slot), colour, target, ScaledPixels(RingPixels, target));
 
         arrivalGhosts = notice.Moved
             .Select(m =>
             {
                 var frame = new RingFrame();
                 frame.Show();
-                frame.Place(RectOf(m.From), GhostColour, (nint)m.Window.Value, GhostPixels, Line.Dashed);
+                frame.Place(RectOf(m.From), GhostColour, (nint)m.Window.Value, ScaledPixels(GhostPixels, (nint)m.Window.Value), Line.Dashed);
                 return (frame, m.Window, m.From, m.To);
             })
             .ToList();
@@ -107,12 +126,7 @@ public partial class FloatingBar
         arrivalLabel = new ArrivalLabel($"{AppNameOf(notice.Window)} opened here",
             (Color)ColorConverter.ConvertFromString(colour), () => UndoArrival(notice.Window));
         arrivalLabel.Show();
-        var dpi = NativeMethods.GetDpiForWindow(target);
-        arrivalLabel.Place(RectOf(slot), LabelInsetDip * (int)(dpi == 0 ? 96 : dpi) / 96);
-
-        arrivalClock = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-        arrivalClock.Tick += (_, _) => ArrivalTick();
-        arrivalClock.Start();
+        arrivalLabel.Place(RectOf(slot), LabelInsetDip);
         if (ClickTrace.On)
             ClickTrace.Write($"arrival flash {notice.Window.Value:X} on screen {notice.Screen}, {notice.Moved.Count} tile(s) moved, colour {colour}");
     }
@@ -143,7 +157,7 @@ public partial class FloatingBar
                 arrivalGhosts.ToList().ForEach(g =>
                 {
                     var k = Math.Min(1, t.TotalSeconds / GhostSlide.TotalSeconds);
-                    g.Frame.Place(RectOf(Between(g.From, g.To, k)), GhostColour, (nint)g.Window.Value, GhostPixels, Line.Dashed);
+                    g.Frame.Place(RectOf(Between(g.From, g.To, k)), GhostColour, (nint)g.Window.Value, ScaledPixels(GhostPixels, (nint)g.Window.Value), Line.Dashed);
                     g.Frame.Opacity = t < GhostFade ? 1 : 1 - (t - GhostFade).TotalSeconds / (GhostGone - GhostFade).TotalSeconds;
                 });
         }
@@ -203,6 +217,16 @@ public partial class FloatingBar
         }
         catch (Exception) { }
         return appNames[path] = name;
+    }
+
+    // RingFrame.Place takes PHYSICAL pixels and turns them into DIPs at the scale of the window it outlines, but the
+    // newcomer is often still on the screen it opened on while its slot is on another (the screen of the window you used
+    // last). Passing pixels at the window's own scale makes the DIPs come out as `dip` whatever that scale is, and the
+    // frame, moved onto the slot's screen, then draws them at that screen's scale (review of task 33cb17a9).
+    static int ScaledPixels(int dip, nint window)
+    {
+        var dpi = NativeMethods.GetDpiForWindow(window);
+        return Math.Max(1, (int)Math.Round(dip * (dpi == 0 ? 96 : dpi) / 96.0));
     }
 
     static NativeMethods.RECT RectOf(WindowRect r) => new() { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };

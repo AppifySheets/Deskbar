@@ -36,6 +36,21 @@ public sealed partial class TilerTests
         Assert.True(tiler.Board.ScreenOf(W(4)).HasValue);
     }
 
+    // A floated window sent to another workspace and brought back stays floating: the move's own path (OnWindowMoved,
+    // which asks Eligible) must not place it, or it flaps in and out of a tile (review of task 33cb17a9).
+    [Fact]
+    public void A_floating_window_brought_back_from_another_workspace_stays_floating()
+    {
+        StartUnevenPairAndSplit();
+        tiler.SetFloating(W(3), true);
+
+        Assert.True(manager.MoveToDesktop(W(3), beta.DesktopId!.Value).IsSuccess);
+        Assert.True(manager.MoveToDesktop(W(3), alpha.DesktopId!.Value).IsSuccess);
+
+        Assert.False(tiler.Board.ScreenOf(W(3)).HasValue);
+        AssertArranged([W(1), W(2)], TwoUneven);
+    }
+
     // Tiling it again lets it arrive like a new window.
     [Fact]
     public void A_window_tiled_again_arrives_like_a_new_window()
