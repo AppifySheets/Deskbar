@@ -4924,6 +4924,45 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { NoKeepManagerRunning = !on }));
 
+    // THE REMOTE LINK'S SETTINGS (AppState.Remote*, plan docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 6):
+    // Manage's boxes and the `remote` commands. Each is a no-op when unchanged, like SetKeepManagerRunning.
+    public Result SetRemoteServer(bool on) =>
+        State.RemoteServer == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { RemoteServer = on }));
+
+    // Both folders are typed text, so a relative path is refused rather than resolved against whatever the process's
+    // current folder happens to be. Null clears.
+    public Result SetRemoteWorkRoot(string? path) =>
+        FullPathOrNull(path).Bind(full =>
+            State.RemoteWorkRoot == full ? Result.Success() : Result.Success().Tap(() => Persist(State with { RemoteWorkRoot = full })));
+
+    public Result SetReposFolder(string? path) =>
+        FullPathOrNull(path).Bind(full =>
+            State.ReposFolder == full ? Result.Success() : Result.Success().Tap(() => Persist(State with { ReposFolder = full })));
+
+    static Result<string?> FullPathOrNull(string? path) =>
+        path is null ? Result.Success<string?>(null)
+        : Path.IsPathFullyQualified(path) ? Result.Success<string?>(path)
+        : Result.Failure<string?>("Give a full path, like D:\\work.");
+
+    // Which private address and port the server listens on; null for either puts it back to the default.
+    public Result SetRemoteListen(string? address, int? port) =>
+        address is not null && !System.Net.IPAddress.TryParse(address, out _) ? Result.Failure("That is not an IP address.")
+        : port is < 1024 or > 65535 ? Result.Failure("Use a port from 1024 to 65535.")
+        : Result.Success().Tap(() => Persist(State with { RemoteListenAddress = address, RemotePort = port }));
+
+    // This machine's id on the link: the stored one, or a new one made and persisted on the first ask.
+    public Guid MachineId() =>
+        State.MachineId ?? MakeMachineId();
+
+    Guid MakeMachineId()
+    {
+        var id = Guid.NewGuid();
+        Persist(State with { MachineId = id });
+        return id;
+    }
+
     // Whether a background session's permission questions go on its task's page (AppState.ClaudePermissions): Manage's
     // box and `claude-permissions on|off`. A no-op when unchanged, like SetClaudeTasks.
     public Result SetClaudePermissions(bool on) =>
