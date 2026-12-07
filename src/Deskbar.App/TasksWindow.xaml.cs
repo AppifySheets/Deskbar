@@ -468,6 +468,9 @@ public partial class TasksWindow : Window
     {
         Presents++;
         latest = view;
+        // The mode line under a page's box follows every view, drawn or not (task 423db406): a hook's mode, or a switch
+        // starting or ending, pulses the board without changing anything the page's signature holds. In place, no draw.
+        ShowModeLine();
         // A view arriving in the middle of a draw (a pulse pumped by something the draw did) is held, and drawn by the
         // Flush at the end of that draw (fix round 1).
         if (MustWait || drawing)

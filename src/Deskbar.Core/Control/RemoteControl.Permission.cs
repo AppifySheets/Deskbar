@@ -71,6 +71,9 @@ public sealed partial class RemoteControl
         // What the dialog is about is noted whatever happens to the card: the task question the dialog's Notification makes
         // six seconds later names the tool and command from it (task b310a649, RemoteControl.SessionPrompts.cs).
         NotePermission(asked, hook.Transcript);
+        // A permission request carries the session's mode too (task 423db406): one asked mid-turn updates the page's mode
+        // line between the turn's own hooks. Not a subagent's, whose mode may be its own.
+        if (!hook.FromSubagent) hook.Mode.Tap(mode => tasks?.ModeHeard(hook.SessionId, mode));
         if (permissions is not { } desk || tasks is not { } service) return Quiet;
         // Housekeeping first, so a question held past its time is not counted as on show.
         desk.Expire();

@@ -2811,6 +2811,8 @@ public partial class App : Application
                 EndSession = claudeSessions.EndSession,
                 // The Stop button (task e58a63c4): `claude stop`, then the bare resume that brings the session back idle.
                 StopTurn = claudeSessions.StopTurn,
+                // The page's mode menu (task 423db406): a hidden `claude attach` that presses Shift+Tab (ModeSwitch).
+                Attach = (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder),
                 // Start anyway and Hold (task baf83d68, ClaudeSessions.Hold.cs).
                 StartAnyway = claudeSessions.StartAnyway,
                 NewSessionStartedAnyway = claudeSessions.NewSessionStartedAnyway,
@@ -3699,6 +3701,9 @@ public partial class App : Application
                 // The Stop button (task e58a63c4): shown while a background session of the task is in a turn, and what it does.
                 stopsClaude: task => claudeActions?.CanStopTurn(task) ?? false,
                 stopClaude: task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),
+                // The mode line under a page's comment box and its menu (task 423db406, ClaudeTaskActions.ModeOf, SwitchMode).
+                sessionModeOf: (task, session, fromTranscript) => claudeActions?.ModeOf(task, session, fromTranscript),
+                switchMode: (task, session, mode) => claudeActions?.SwitchMode(task, session, mode) ?? Result.Failure(ClaudeActionsNotReady),
                 // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
                 // `task hold <id>`, each offered only where it would act.
                 startsAnyway: task => claudeSessions?.WaitsToGo(task) ?? false,

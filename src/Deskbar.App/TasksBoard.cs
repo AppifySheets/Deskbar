@@ -153,6 +153,11 @@ public sealed partial class TasksBoard : IDisposable
     // .CanStopTurn and .StopTurn). None (the tests): no Stop button anywhere.
     readonly Func<TaskItem, bool> stopsClaude;
     readonly Func<TaskItem, Result>? stopClaude;
+
+    // The mode line under a task page's comment box (task 423db406; ClaudeTaskActions.ModeOf and SwitchMode in the app).
+    // None (the tests, a copy without Claude): no line.
+    readonly Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf;
+    readonly Func<TaskItem, string, SessionMode, Result>? switchMode;
     // "Start anyway" and "Hold" on a line's menu (task baf83d68): whether each applies (the App's ClaudeSessions.WaitsToGo
     // and .CanHold) and the act itself (ClaudeTaskActions.StartAnyway and .Hold, the twins of `task start <id> --anyway`
     // and `task hold <id>`). None (the tests): neither item.
@@ -377,8 +382,12 @@ public sealed partial class TasksBoard : IDisposable
         Func<Guid, OwnWork, bool>? goPastReserve = null,
         Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null,
         Action<Guid>? startWhenRoom = null,
-        Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null)
+        Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
+        Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
+        Func<TaskItem, string, SessionMode, Result>? switchMode = null)
     {
+        this.sessionModeOf = sessionModeOf;
+        this.switchMode = switchMode;
         this.endSessions = endSessions;
         this.endable = endSessions is null ? _ => 0 : endable ?? (_ => 0);
         this.goPastReserve = goPastReserve ?? ((_, _) => true);
@@ -571,6 +580,12 @@ public sealed partial class TasksBoard : IDisposable
             // box posts it (Comment), with the stop asked for. Only where Stop is: it stops the same sessions. The box shows
             // the tick on every open Claude task, idle or working (task b237f02f, TasksWindow.TicksStopAndSend).
             CommentStoppingTurn = stopClaude is null ? null : (id, markdown) => Comment(id, markdown, stopsTurn: true).IsSuccess,
+            // The mode line under a page's comment box (task 423db406): what it shows of the session the page follows, and
+            // the menu's switch; a refusal shows on the task's line, a switch that fails says why in its thread.
+            SessionModeOf = sessionModeOf is null ? null : (id, session, fromTranscript) =>
+                tasks.Board.Tasks.TryFirst(t => t.Id == id).Map(task => sessionModeOf(task, session, fromTranscript)).GetValueOrDefault(),
+            SwitchMode = switchMode is null ? null : (id, session, mode) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(task => switchMode(task, session, mode)), id),
             // Start anyway and Hold (task baf83d68): a refusal shows on the task's line, how it went lands in its thread.
             StartAnyway = startAnyway is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(startAnyway), id),
@@ -3371,6 +3386,15 @@ internal sealed partial record TasksWindowActions(
     /// session idle (ClaudeTaskActions.StopTurn). None, no Stop button.
     /// </summary>
     public Action<Guid>? StopClaude { get; init; }
+
+    /// <summary>
+    /// The mode line under a task page's comment box (task 423db406): what it shows of the running session the page follows,
+    /// given the task, the session and the mode the page's transcript last named; null for no line. Null in the tests.
+    /// </summary>
+    public Func<Guid, string, Maybe<SessionMode>, SessionModeView?>? SessionModeOf { get; init; }
+
+    /// <summary>The mode line's menu: switch the task's session to this mode (task 423db406). Null: the line opens no menu.</summary>
+    public Action<Guid, string, SessionMode>? SwitchMode { get; init; }
 
     /// <summary>
     /// Posts a comment with "Stop Claude's turn and send now" ticked (task 060f6502): the task's working background

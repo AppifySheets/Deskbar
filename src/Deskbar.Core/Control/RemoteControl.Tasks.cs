@@ -196,6 +196,11 @@ public sealed partial class RemoteControl
             // The Stop button's twin (task e58a63c4): ends Claude's turn on the task and leaves the session idle, the
             // task open. Refused with the reason when nothing of it is working in the background.
             ["stop-claude", var id] => WithSessions(c => TaskChange(service, id, c.StopTurn)),
+            // The mode menu's twin (task 423db406): switches the task's running background session to a permission mode,
+            // as Shift+Tab does (ClaudeTaskActions.SwitchModeOf). Refused with the reason the page's line gives.
+            ["mode", var id, var mode] => SessionModes.FromName(mode)
+                .ToResult($"Unknown mode {mode}: use manual, acceptEdits, plan, auto or bypass")
+                .Match(wanted => WithSessions(c => TaskChange(service, id, t => c.SwitchMode(t, wanted))), ControlReply.Fail),
             // End and End all sessions' twin (Deskbar-reports #32): more than Stop, the session's Claude process is ended,
             // a windowless one too, and the session is marked ended by the user so nothing wakes it on its own. Every
             // session that may still run, or the one named. The manager may run it; its briefing says only at the user's word.
@@ -1113,6 +1118,14 @@ public sealed record TaskSessionCommands(
     /// for the same reason as Transcript; the default refuses.
     /// </summary>
     public Func<TaskItem, Result> StopTurn { get; init; } = _ => Result.Failure("Claude sessions cannot be stopped in this copy of Deskbar");
+
+    /// <summary>
+    /// `task mode &lt;id&gt; &lt;mode&gt;` (task 423db406), the twin of the mode menu under a task page's comment box: switches
+    /// the task's running background session to the permission mode, as Shift+Tab does (ClaudeTaskActions.SwitchModeOf). The
+    /// switch itself lands later; a failure says why in the task's thread. The default refuses.
+    /// </summary>
+    public Func<TaskItem, SessionMode, Result> SwitchMode { get; init; } =
+        (_, _) => Result.Failure("Claude sessions cannot be switched in this copy of Deskbar");
 
     /// <summary>
     /// `task end-sessions &lt;id&gt; [&lt;session&gt;]` (Deskbar-reports #32), the twin of a session line's End and of the

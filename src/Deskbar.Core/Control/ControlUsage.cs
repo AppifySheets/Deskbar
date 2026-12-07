@@ -109,6 +109,7 @@ public static class ControlUsage
                 + "      --important and --urgent set its flags, and it goes to the top of the quadrant they give"),
             new("task", "close <id> [--stop-claude|--anyway]", "close a task: it leaves the bar and the window's open tasks; one Claude is still working on needs --stop-claude, which stops its background sessions; one that still asks something or has a live session, and whose work is not merged, needs --anyway"),
             new("task", "stop-claude <id>", "stop the turn Claude is on for a task, as Esc does in a terminal: its background sessions end the turn and stay idle with their conversation, and the task stays open"),
+            new("task", "mode <id> manual|acceptEdits|plan|auto|bypass", "switch the permission mode of the task's running background session, as Shift+Tab does in its terminal (the mode menu under a task page's comment box); refused while a Deskbar terminal window is open on it or a question waits in it"),
             // Deskbar-reports #32: a session line's End and the menus' "End all sessions (N)".
             new("task", "end-sessions <id> [<session>]", "end every session of the task that may still run, or the one named (full or short id), its Claude process included, windowless ones too, and mark it ended by you so nothing wakes it on its own; Open brings it back"),
             new("task", "reopen <id>", "reopen a closed task: in progress while a session is live on it, else backlog"),

@@ -251,7 +251,18 @@ public static class ClaudeStart
     /// start names them.
     /// </summary>
     public static IReadOnlyList<string> Arguments(TaskItem task, string model, bool runsSkill = false) =>
-        ["--bg", "--model", model, .. AutoCompact, "--settings", RemoteControlOff, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
+        ["--bg", "--model", model, .. AutoCompact, "--settings", RemoteControlOff, BypassInCycle, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
+
+    // BYPASS IN THE SHIFT+TAB CYCLE (Deskbar task 423db406; the owner asked for "auto, manual, bypass, etc." on the task's
+    // page). claude's own help: "--allow-dangerously-skip-permissions: Enable bypassing all permission checks as an option,
+    // without it being enabled by default". The session still starts in the user's own default mode; the flag only puts
+    // "bypass permissions" in the cycle Shift+Tab steps through, which is how the page's mode menu switches a running
+    // session (ModeSwitch). Without it the cycle has no bypass and the menu's Bypass fails with that reason. Measured
+    // 2026-12-06 on Claude Code 2.1.337: a background session started with it cycles auto, manual, accept edits, plan,
+    // bypass permissions; one without skips bypass. On the start only, like AutoCompact: the daemon keeps a start's
+    // options for its resumes, and any flag on a resume forks the session under a new id.
+    /// <summary>The flag that lets a task session be switched to bypass permissions (see above).</summary>
+    public const string BypassInCycle = "--allow-dangerously-skip-permissions";
 
     // THE SESSION IS NAMED AFTER ITS TASK (task 3ed1c569, Petre: "title of terminal window should match the title of the
     // task", with a screenshot of a session window titled "◑ deskbar task 7e106e51" over a task called something else).

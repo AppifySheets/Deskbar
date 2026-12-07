@@ -183,7 +183,9 @@ public sealed class ClaudeTaskActions : IDisposable
             seams.TakingMessageChanged.Subscribe(_ => changed.OnNext(Unit.Default)),
             // A turn its hooks saw start or end (task 94b4a204) changes what WorkingCount and SessionsOf say by the hooks'
             // word (ClaudeActivity.TurnBeganSinceList), so the header, the marks and the session lines redraw then too.
-            tasks.Turns.ObserveOn(scheduler).Subscribe(_ => changed.OnNext(Unit.Default)));
+            tasks.Turns.ObserveOn(scheduler).Subscribe(_ => changed.OnNext(Unit.Default)),
+            // A session's permission mode its hooks reported (task 423db406): the task's page redraws its mode line.
+            tasks.ModeChanges.ObserveOn(scheduler).Subscribe(_ => changed.OnNext(Unit.Default)));
     }
 
     /// <summary>Pulses when the list changes, so a thread showing the sessions' states redraws.</summary>
@@ -197,6 +199,8 @@ public sealed class ClaudeTaskActions : IDisposable
         StopAndClose = StopAndClose,
         // `task stop-claude` (task e58a63c4), the Stop button's twin.
         StopTurn = StopTurn,
+        // `task mode <id> <mode>` (task 423db406), the mode menu's twin.
+        SwitchMode = SwitchModeOf,
         // A session's `task subtask` (task fa056b2f) and the pipe's `task start` (task 43833985): the start nobody
         // clicked for, with no window and no message.
         StartQuietly = (task, folder, model) => Start(task, folder, model, quiet: true),
@@ -873,6 +877,112 @@ public sealed class ClaudeTaskActions : IDisposable
     /// that the list says is working. Asked by the lines and the thread to show the button only then.
     /// </summary>
     public bool CanStopTurn(TaskItem task) => Latest.GetValueOrDefault() is { } list && Stoppable(task, list).Any();
+
+    // ---- THE SESSION'S PERMISSION MODE ON THE TASK'S PAGE (Deskbar task 423db406) ----------------------------------------
+    //
+    // The page shows the mode of the running session it follows under its comment box, the terminal's footer line ("⏵⏵ auto
+    // mode on"), and a click opens a menu of modes (look A, picked on 2026-12-07). Which mode: the session's hooks' word
+    // (TaskService.ModeOf), else the transcript's last (ChatProgress.Mode, after a restart until the next hook). A switch is
+    // offered only where Deskbar can make it: a background session it can attach to, with a process, no question waiting
+    // in it, and NO Deskbar terminal window open on it. The owner chose that last rule ("A, and leave an open window
+    // alone"): Claude Code lets one window attach at a time, so the hidden attach would close his window; the line then
+    // says to press Shift+Tab there instead.
+
+    /// <summary>The line's words when the session is not a background one: a VS Code panel or a terminal of its own.</summary>
+    public const string ModeInTerminal = "in VS Code or a terminal: press Shift+Tab there";
+
+    /// <summary>The line's words while a Deskbar terminal window is open on the session (see above).</summary>
+    public const string ModeWindowOpen = "a terminal window is open on it: press Shift+Tab there";
+
+    /// <summary>
+    /// The line's words while a permission question or a dialog waits in the session: Shift+Tab would land in the dialog
+    /// (in a permission dialog it picks an answer), so nothing is pressed until it is answered.
+    /// </summary>
+    public const string ModeQuestionWaits = "a question waits in the session: answer it first";
+
+    /// <summary>The line's words with no list of sessions to judge by (the feature off, `claude` unreadable).</summary>
+    public const string ModeNoList = "Deskbar cannot read Claude Code's sessions now";
+
+    // Sessions a switch is under way in, and the mode each is heading for. UI thread only.
+    ImmutableDictionary<string, SessionMode> modeSwitches = ImmutableDictionary<string, SessionMode>.Empty;
+
+    /// <summary>
+    /// What the page of <paramref name="task"/> shows of the running session <paramref name="sessionId"/>'s mode, or null
+    /// when neither its hooks nor its transcript (<paramref name="fromTranscript"/>) have named one.
+    /// </summary>
+    public SessionModeView? ModeOf(TaskItem task, string sessionId, Maybe<SessionMode> fromTranscript) =>
+        tasks.ModeOf(sessionId).Or(fromTranscript) is { HasValue: true } mode
+            ? new SessionModeView(mode.Value, ModeBlocked(task, sessionId),
+                modeSwitches.TryGetValue(sessionId, out var heading) ? heading : Maybe<SessionMode>.None)
+            : null;
+
+    // The agent to attach to when the page can switch this session's mode, or why it cannot (the line's words).
+    Result<ClaudeAgent> ModeAgent(TaskItem task, string sessionId) =>
+        Latest.GetValueOrDefault() is not { } list ? Result.Failure<ClaudeAgent>(ModeNoList)
+        : list.TryFirst(agent => agent.SessionId == sessionId) is not { HasValue: true } listed
+          || !listed.Value.Background || listed.Value.ShortId.HasNoValue || !listed.Value.HasProcess ? Result.Failure<ClaudeAgent>(ModeInTerminal)
+        : listed.Value.WaitsOnPrompt ? Result.Failure<ClaudeAgent>(ModeQuestionWaits)
+        : HasWindow(manager, task) ? Result.Failure<ClaudeAgent>(ModeWindowOpen)
+        : listed.Value;
+
+    Maybe<string> ModeBlocked(TaskItem task, string sessionId) =>
+        ModeAgent(task, sessionId) is { IsFailure: true } blocked ? blocked.Error : Maybe<string>.None;
+
+    /// <summary>
+    /// Switches the running background session <paramref name="sessionId"/> of <paramref name="task"/> to
+    /// <paramref name="wanted"/> through a hidden `claude attach` (ModeSwitch, ClaudeTaskSeams.Attach). A refusal comes back
+    /// at once; how the switch went lands later: the line shows the new mode, or the task's thread says why not.
+    /// </summary>
+    public Result SwitchMode(TaskItem task, string sessionId, SessionMode wanted)
+    {
+        if (modeSwitches.ContainsKey(sessionId)) return Result.Failure("A mode switch is already under way in this session.");
+        var found = ModeAgent(task, sessionId);
+        if (found.IsFailure) return Result.Failure($"The mode cannot be changed from here: {found.Error}.");
+        var agent = found.Value;
+        modeSwitches = modeSwitches.SetItem(sessionId, wanted);
+        changed.OnNext(Unit.Default);
+        trace?.Invoke($"claude actions: mode switch on task {task.Id}, session {sessionId}, to {wanted}");
+        var shortId = agent.ShortId.Value;
+        var folder = agent.Folder.Length > 0 ? agent.Folder : null;
+        Observable.FromAsync(() => Task.Run(async () =>
+            {
+                // The attach is ended whatever happens, so the session is never left with a hidden client on it.
+                var attached = seams.Attach(shortId, folder);
+                if (attached.IsFailure) return Result.Failure<SessionMode>(attached.Error);
+                using var terminal = attached.Value;
+                return await ModeSwitch.To(terminal, wanted, delay => Task.Delay(delay));
+            }))
+            .ObserveOn(scheduler)
+            .Subscribe(
+                switched => ModeSwitched(task.Id, sessionId, wanted, switched),
+                error => ModeSwitched(task.Id, sessionId, wanted, Result.Failure<SessionMode>(error.Message)));
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// `task mode &lt;id&gt; &lt;mode&gt;` (task 423db406): <see cref="SwitchMode"/> on the task's running session. With more
+    /// than one running, the one that joined last, which is the one its page most likely follows.
+    /// </summary>
+    public Result SwitchModeOf(TaskItem task, SessionMode wanted) =>
+        Latest.GetValueOrDefault() is not { } list
+            ? Result.Failure($"The mode cannot be changed from here: {ModeNoList}.")
+            : task.Sessions
+                .Where(session => list.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
+                .OrderByDescending(session => session.Joined)
+                .TryFirst()
+                .ToResult("No session of this task is running now.")
+                .Bind(session => SwitchMode(task, session.Id, wanted));
+
+    // A switch ended: the mode it reached is the session's mode now (the hooks would say so only at its next one), and a
+    // failure says why in the task's thread, the way the Stop button's does.
+    void ModeSwitched(Guid taskId, string sessionId, SessionMode wanted, Result<SessionMode> switched)
+    {
+        modeSwitches = modeSwitches.Remove(sessionId);
+        switched.Tap(reached => tasks.ModeHeard(sessionId, reached))
+            .TapError(error => Note(taskId, $"Could not switch Claude to {SessionModes.Name(wanted).ToLowerInvariant()} mode: {error}."));
+        trace?.Invoke($"claude actions: mode switch in session {sessionId} to {wanted}: {(switched.IsSuccess ? "done" : switched.Error)}");
+        changed.OnNext(Unit.Default);
+    }
 
     // The task's live sessions that are listed, running in the background (the only kind `claude stop` reaches) and
     // working by ClaudeActivity's rule, the same one the line's halo uses, so the button shows while the halo spins, except
@@ -1888,6 +1998,14 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<Guid, TaskSession, string, Task<Result>> StopTurn { get; init; } =
         (_, _, _) => Task.FromResult(Result.Failure("No way to stop a turn"));
+
+    /// <summary>
+    /// A hidden `claude attach` on a background session, given its short id and folder (task 423db406, the app's
+    /// ClaudeAttach), for switching its permission mode. Called off the UI thread. Refused by default, so a test that does
+    /// not hand one in attaches to nothing.
+    /// </summary>
+    public Func<string, string?, Result<IAttachedTerminal>> Attach { get; init; } =
+        (_, _) => Result.Failure<IAttachedTerminal>("No way to attach to a session");
 
     /// <summary>
     /// Start anyway (task baf83d68, ClaudeSessions.StartAnyway): which road it took, NothingToBringBack when the task has no

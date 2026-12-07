@@ -322,6 +322,12 @@ public static class ClaudeChat
                     case "queue-operation" when Str(root, "operation") == "enqueue":
                         lane.Notified(Str(root, "content"), ClaudeTranscript.TimestampOf(root));
                         break;
+                    // The session's permission mode (task 423db406): Claude Code writes {"type":"permission-mode",
+                    // "permissionMode":"auto"} at the start and end of each turn (measured 2026-12-06, 2.1.337; no
+                    // timestamp, no sidechain flag). The session's, not a lane's: the last one read is the mode.
+                    case "permission-mode":
+                        SessionModes.FromSetting(Str(root, "permissionMode")).Tap(found => mode = found);
+                        break;
                 }
             }
             catch (JsonException)
@@ -334,7 +340,10 @@ public static class ClaudeChat
         public IReadOnlyList<ChatItem> Snapshot() => Shown.Snapshot();
 
         /// <summary>Whether Claude is in a turn, since when, its tokens and its to-do list (ChatProgress), from the lane Snapshot shows.</summary>
-        public ChatProgress Progress() => Shown.Progress();
+        public ChatProgress Progress() => Shown.Progress() with { Mode = mode };
+
+        // The last permission mode the transcript named, none before one (see the "permission-mode" case).
+        Maybe<SessionMode> mode;
 
         Lane Shown => main.Count > 0 || side.Count == 0 ? main : side;
 
@@ -1223,10 +1232,16 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     /// <summary>How many steps the transcript has shown in all, Deskbar's housekeeping left out (a subagent's "23 steps").</summary>
     public int StepCount { get; init; }
 
+    /// <summary>
+    /// The session's permission mode as its transcript last named it (task 423db406), none when it named none. Written only
+    /// at turn boundaries, so the task's page prefers the hooks' word (TaskService.ModeOf) and uses this after a restart.
+    /// </summary>
+    public Maybe<SessionMode> Mode { get; init; }
+
     // By value, the plan and the background included: the page compares two polls' progress to know whether to draw again.
     public bool Equals(ChatProgress? other) =>
         other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan)
-        && StepCount == other.StepCount && Background.SequenceEqual(other.Background);
+        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode;
 
     public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);
 }

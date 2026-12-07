@@ -143,6 +143,9 @@ public sealed partial class RemoteControl
     ControlReply Heard(ClaudeHookRequest request, ClaudeHookEvent hook) =>
         Result.Success((request, hook))
             .Tap(found => TurnBegan(found.hook))
+            // The session's permission mode as this hook gives it (task 423db406), for the mode line on its task's page. A
+            // subagent's hook is left out: it may run in a mode of its own (a plan agent), which is not the session's.
+            .Tap(found => found.hook.Mode.Where(_ => !found.hook.FromSubagent).Tap(mode => tasks?.ModeHeard(found.hook.SessionId, mode)))
             .Tap(found => QuestionsSettledBy(found.hook))
             // A dialog that opened is noted (its tool and command, or its MCP server's request), and a session that went
             // on settles the dialog question it left on its task (RemoteControl.SessionPrompts.cs, task b310a649).

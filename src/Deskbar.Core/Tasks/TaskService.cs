@@ -1127,6 +1127,30 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>A session's turn started or ended by its hooks (TurnStarted, TurnEnded).</summary>
     public IObservable<string> Turns => turns;
 
+    // EACH SESSION'S PERMISSION MODE BY ITS HOOKS' WORD (Deskbar task 423db406): the permission_mode of its latest hook that
+    // carried one, or the mode Deskbar itself just switched it to (ClaudeTaskActions.SwitchMode). In memory only: after a
+    // restart the task's page falls back to the transcript's last word (ChatProgress.Mode), which Claude Code writes at
+    // the start and end of each turn, until the session's next hook. The hooks are at least as fresh as the transcript:
+    // both come at the same turn boundaries, and the hooks also between them (a permission request, a dialog).
+    ImmutableDictionary<string, SessionMode> modes = ImmutableDictionary<string, SessionMode>.Empty;
+
+    // Pulses a session's id when its mode changed, so the task's page redraws its mode line then.
+    readonly Subject<string> modeChanges = new();
+
+    /// <summary>A session's hook, or Deskbar's own switch, says it is in this mode now.</summary>
+    public void ModeHeard(string sessionId, SessionMode mode)
+    {
+        if (modes.TryGetValue(sessionId, out var known) && known == mode) return;
+        ImmutableInterlocked.Update(ref modes, map => map.SetItem(sessionId, mode));
+        modeChanges.OnNext(sessionId);
+    }
+
+    /// <summary>The session's mode by its hooks' word, or none when no hook has said since Deskbar started.</summary>
+    public Maybe<SessionMode> ModeOf(string sessionId) => modes.TryGetValue(sessionId, out var mode) ? mode : Maybe<SessionMode>.None;
+
+    /// <summary>A session's mode changed by its hooks' word or Deskbar's switch (ModeHeard).</summary>
+    public IObservable<string> ModeChanges => modeChanges;
+
     /// <summary>When each session last had a prompt of any kind (TurnStarted), for ClaudeActivity and ClaudeRunning.</summary>
     public IReadOnlyDictionary<string, DateTimeOffset> TurnsStarted => turnsStarted;
 
