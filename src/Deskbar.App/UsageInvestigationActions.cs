@@ -40,7 +40,7 @@ namespace Deskbar.App;
 // THREADS. Investigate runs on the UI thread (the pipe's requests run there) and Tick on `scheduler`, the UI thread in the
 // app, so the board and the state are only touched there. The transcripts are read on the task pool and the answer
 // brought back with ObserveOn.
-public sealed class UsageInvestigationActions : IDisposable
+public sealed partial class UsageInvestigationActions : IDisposable
 {
     /// <summary>The workspace an investigation's task is added in, by name (no such workspace: the task has none).</summary>
     public const string WorkspaceName = "Deskbar";
@@ -67,16 +67,28 @@ public sealed class UsageInvestigationActions : IDisposable
     // shared with the memory investigator, so it lives in InvestigationKeeper; it subscribes to the sessions poll itself.
     readonly InvestigationKeeper keeper;
 
+    // The usage audit's half (UsageInvestigationActions.Audit.cs): the usage log's lines now (readings, keep-warm pings,
+    // compactions), the way to open a task's page for the bar's clicks, and the keeper that stops the audit's explainer once
+    // its question is up, over its own records (AppState.UsageExplainers).
+    readonly Func<IReadOnlyList<UsageEvent>> usageEvents;
+    readonly Action<Guid> openTask;
+    readonly InvestigationKeeper explainers;
+
     /// <param name="stateDir">Deskbar's state folder (AppPaths.NewStateDir); the investigator's folder goes under it.</param>
     /// <param name="shimPath">The `deskbar.cmd` ControlCommandLine.WriteShim writes in the state folder.</param>
     /// <param name="claudeHome">The folder holding Claude Code's `projects`, normally %USERPROFILE%\.claude.</param>
     /// <param name="wakeEntries">The wake ledger's entries now (WakeLog.Entries), for each call's cause.</param>
     /// <param name="scheduler">Where answers land and the tick runs: the UI thread in the app.</param>
     /// <param name="shortPath">The 8.3 short form of a path (ShortPath.Of), for a shim path with a space.</param>
+    /// <param name="usageEvents">The usage log's lines now (UsageLog.Events), for the audit's readings and corrections.</param>
+    /// <param name="openTask">Opens a task's page (TasksBoard.OpenTask), for an audit asked for from the bar.</param>
     public UsageInvestigationActions(WorkspaceManager manager, TaskService tasks, ClaudeSessions sessions, ClaudeTaskActions actions,
         string stateDir, string shimPath, string claudeHome, Func<IReadOnlyList<WakeEntry>> wakeEntries, IScheduler scheduler,
-        Action<string>? trace = null, Func<string, string>? shortPath = null, TimeZoneInfo? zone = null)
+        Action<string>? trace = null, Func<string, string>? shortPath = null, TimeZoneInfo? zone = null,
+        Func<IReadOnlyList<UsageEvent>>? usageEvents = null, Action<Guid>? openTask = null)
     {
+        this.usageEvents = usageEvents ?? (() => []);
+        this.openTask = openTask ?? (_ => { });
         this.manager = manager;
         this.tasks = tasks;
         this.sessions = sessions;
@@ -90,6 +102,8 @@ public sealed class UsageInvestigationActions : IDisposable
         projectsDir = Path.Combine(claudeHome, "projects");
         keeper = new InvestigationKeeper(() => manager.State.UsageInvestigations ?? [], manager.SetUsageInvestigations, tasks, sessions,
             scheduler, trace, "usage investigator");
+        explainers = new InvestigationKeeper(() => manager.State.UsageExplainers ?? [], manager.SetUsageExplainers, tasks, sessions,
+            scheduler, trace, "usage explainer");
     }
 
     /// <summary>
@@ -182,14 +196,29 @@ public sealed class UsageInvestigationActions : IDisposable
         var windowStart = fiveHour is { } window && window.ResetsAt > now ? window.ResetsAt - UsageDigest.Window : now - UsageDigest.Window;
         var labels = Labels();
         var entries = wakeEntries();
-        running.Add(Observable.Start(() => Digest(trip, fiveHour, windowStart, labels, entries), TaskPoolScheduler.Default)
+        // The usage audit of the same window goes under the digest (UsageInvestigationActions.Audit.cs), so the investigator
+        // and the audit button read the same numbers: Deskbar's own against the user's, and what was avoidable.
+        var range = new AuditRange(windowStart, now, fiveHour is { } whole && whole.ResetsAt > now);
+        var events = usageEvents();
+        var who = SessionsByTask();
+        var title = UsageAudits.Title(range, now, zone);
+        running.Add(Observable.Start(() =>
+                {
+                    var read = Transcripts(windowStart);
+                    return (Digest: Digest(trip, fiveHour, windowStart, labels, entries, read),
+                        Audit: Result.Try(() => Report(range, events, who, entries, title, read)).Bind(r => r));
+                }, TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
-            .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
-            .Subscribe(digest =>
+            .Catch((Exception e) => Observable.Return((Digest: Result.Failure<string>(e.Message), Audit: Result.Failure<string>(e.Message))))
+            .Subscribe(written =>
             {
-                digest.Match(
+                written.Digest.Match(
                     markdown => tasks.Note(task.Id, markdown).TapError(e => trace?.Invoke($"usage investigator: digest not written on {task.Id}: {e}")),
                     error => tasks.Note(task.Id, $"Deskbar could not build the usage digest: {error}"));
+                // The audit is a second line, never in the way: a failure is only traced; the digest is what the brief reads first.
+                written.Audit.Match(
+                    markdown => tasks.Note(task.Id, markdown).TapError(e => trace?.Invoke($"usage investigator: audit not written on {task.Id}: {e}")),
+                    error => trace?.Invoke($"usage investigator: no audit on {task.Id}: {error}"));
                 if (start) Start(task, trip);
             }));
     }
@@ -208,9 +237,8 @@ public sealed class UsageInvestigationActions : IDisposable
 
     // The digest's markdown (UsageDigest.Markdown) from every transcript written since the window began. Off the UI thread.
     Result<string> Digest(UsageTrip trip, UsageWindow? fiveHour, DateTimeOffset windowStart, IReadOnlyDictionary<string, string> labels,
-        IReadOnlyList<WakeEntry> entries)
+        IReadOnlyList<WakeEntry> entries, IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read)
     {
-        var read = Transcripts(windowStart);
         var calls = read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, windowStart)).ToList();
         var spending = calls.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var digestSessions = read.Where(t => spending.Contains(t.SessionId))
@@ -306,6 +334,7 @@ public sealed class UsageInvestigationActions : IDisposable
     public void Dispose()
     {
         keeper.Dispose();
+        explainers.Dispose();
         running.Dispose();
     }
 }

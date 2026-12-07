@@ -320,9 +320,14 @@ public static class UsageInvestigator
     /// The line the SessionStart hook gives the investigator in place of a task session's briefing: its session id, which
     /// every `task` and `usage alert` command it runs must carry, since it is joined to its task only once Deskbar finds it.
     /// </summary>
+    // Two kinds of session start in the investigator's folder: the investigator and, since the usage audit (task
+    // 1fa9d1fd), the audit's Haiku explainer, which must not be told it is the investigator (it would try `usage alert`).
+    // The line fires before Deskbar has joined the session to its task, so it cannot tell them apart; the brief, the first
+    // message, says which, and this line stays neutral.
     public static string SessionStartLine(string sessionId) =>
-        $"Deskbar: you are Deskbar's usage investigator, and this Claude Code session is {sessionId}. "
-        + $"Pass --session {sessionId} to every task and usage alert command you run.";
+        $"Deskbar: this Claude Code session is {sessionId}, started by Deskbar for usage work (the usage investigator or the "
+        + $"usage audit's explainer: your first message says which). Pass --session {sessionId} to every task command you run, "
+        + "and to usage alert if your first message gives you that command.";
 
     /// <summary>
     /// The investigator's brief, its first message (section 4): what tripped, where the digest is, what to check and how

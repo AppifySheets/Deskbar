@@ -1229,6 +1229,14 @@ public sealed record TaskSessionCommands(
     public Func<string, Result<string>> UsageInvestigate { get; init; } = _ => Result.Failure<string>("The usage investigator is not available in this copy of Deskbar");
 
     /// <summary>
+    /// `usage audit [previous | <from> <to>] [--explain]`, the usage audit button's twin (UsageAuditActions.Audit in the app):
+    /// the range's words (the --explain flag taken out) and whether to start the explainer after. Answers at once with the
+    /// task the audit goes on; the transcripts are read and the table written off the pipe's thread. An init property for
+    /// the same reason as Transcript; the default refuses.
+    /// </summary>
+    public Func<IReadOnlyList<string>, bool, Result<string>> UsageAudit { get; init; } = (_, _) => Result.Failure<string>("The usage audit is not available in this copy of Deskbar");
+
+    /// <summary>
     /// The memory investigator's folder (MemoryInvestigator.FolderIn), which tells its SessionStart hook from a task
     /// session's and gates `memory stop` and `memory alert` (spec section 3 of
     /// docs/superpowers/specs/2026-12-05-memory-investigator-design.md), as <see cref="InvestigatorFolder"/> does for the usage

@@ -5046,6 +5046,14 @@ public sealed partial class WorkspaceManager(
     public void SetMemoryInvestigations(IReadOnlyList<Tasks.UsageInvestigation> investigations, DateTimeOffset now) =>
         Persist(State with { MemoryInvestigations = Tasks.UsageInvestigations.Kept(investigations, now) });
 
+    /// <summary>Stores the usage audits on record (AppState.UsageAudits), those older than UsageAudits.KeptFor dropped.</summary>
+    public void SetUsageAudits(IReadOnlyList<Tasks.UsageAuditRecord> audits, DateTimeOffset now) =>
+        Persist(State with { UsageAudits = Tasks.UsageAudits.Kept(audits, now) });
+
+    /// <summary>Stores the usage explainers' records (AppState.UsageExplainers), kept as long as the investigations'.</summary>
+    public void SetUsageExplainers(IReadOnlyList<Tasks.UsageInvestigation> explainers, DateTimeOffset now) =>
+        Persist(State with { UsageExplainers = Tasks.UsageInvestigations.Kept(explainers, now) });
+
     // One usage alarm threshold (AppState.UsageAlarm; step 1 of the usage watch): `usage-alarm <signal> <value>|off|default`,
     // checked by UsageAlarm.Set (a known signal, a number above 0, early-limit at most 100). Read by the next 30-second check.
     public Result SetUsageAlarm(string signal, string value) =>

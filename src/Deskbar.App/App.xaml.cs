@@ -2318,6 +2318,8 @@ public partial class App : Application
                 // pipe's `usage investigate` and `usage alert`, read when the command arrives like the actions above.
                 InvestigatorFolder = Core.Tasks.UsageInvestigator.FolderIn(AppPaths.NewStateDir),
                 UsageInvestigate = note => usageInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                // `usage audit`: the pipe leaves the panel alone, so the task's page is not opened (open: false).
+                UsageAudit = (words, explain) => usageInvestigations?.Audit(words, explain) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // The memory investigator's folder (its SessionStart line, and the gate of `memory stop` and `memory alert`)
                 // and the pipe's `memory investigate`, `memory processes` and `memory stop`.
                 MemoryInvestigatorFolder = Core.Tasks.MemoryInvestigator.FolderIn(AppPaths.NewStateDir),
@@ -2594,7 +2596,9 @@ public partial class App : Application
             // keeper; Petre's answer resumes it (UsageInvestigations.Resting, InvestigationKeeper's stop). The memory
             // investigator rests the same way over its own records.
             leaveAlone: taskId => Core.Tasks.UsageInvestigations.Resting(manager.State.UsageInvestigations ?? [], tasks!.Board, taskId)
-                || Core.Tasks.UsageInvestigations.Resting(manager.State.MemoryInvestigations ?? [], tasks!.Board, taskId),
+                || Core.Tasks.UsageInvestigations.Resting(manager.State.MemoryInvestigations ?? [], tasks!.Board, taskId)
+                // The usage audit's explainer rests the same way once its question is up (UsageInvestigationActions.Audit.cs).
+                || Core.Tasks.UsageInvestigations.Resting(manager.State.UsageExplainers ?? [], tasks!.Board, taskId),
             // Task d425527d: each new task is sorted into the open ones by a cheap triage call (ClaudeSessions.Triage.cs).
             triageNewTasks: true,
             // Task f3a15645: a Closed task's repos are swept for worktrees it left behind (worktreeCleanup is built just below).
@@ -2890,7 +2894,9 @@ public partial class App : Application
         usageInvestigations = new UsageInvestigationActions(manager, tasks!, claudeSessions, claudeActions, AppPaths.NewStateDir,
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName), claudeHome, () => wakes!.Entries,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
-            trace: ClickTrace.On ? ClickTrace.Write : null);
+            trace: ClickTrace.On ? ClickTrace.Write : null,
+            // The usage audit (UsageInvestigationActions.Audit.cs) reads the usage log's lines and opens its task from the bar.
+            usageEvents: () => usageLog?.Events ?? [], openTask: id => tasksBoard?.OpenTask(id));
 
         // ...and the memory investigator (MemoryInvestigationActions), the same way: its own folder under the state folder, the
         // same shim, and the OS adapter that reads and stops processes (Deskbar.Windows ProcessMemory). Its trips come from
@@ -3155,6 +3161,11 @@ public partial class App : Application
                     .TapError(error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information)),
                 // Its dot: Deskbar woke the manager and the user has not opened it since (ManagerRecord.Unread, event wakes).
                 ManagerUnread = () => manager.State.Manager is { Unread: true },
+                // The usage line's audit button (UsageInvestigationActions.Audit): "" this window, "previous" the one before,
+                // "explain" the last audit's Haiku explainer. The task's page opens; a refusal shows in a message box.
+                AuditUsage = word => (usageInvestigations?.Audit(word is "" or "explain" ? [] : [word], explain: word == "explain", open: true)
+                        ?? Result.Failure<string>(ClaudeActionsNotReady))
+                    .TapError(error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information)),
                 // The usage line above the footer's buttons (usage pacing step 1, UsageMeter.Line): the last reading
                 // ClaudeSessions kept in state.json, in words as of now. Repainted by the subscription after the bar is up.
                 // Step 3 adds the pace to it ("pace 3 of 5 · 4 wait", UsageLineNow).

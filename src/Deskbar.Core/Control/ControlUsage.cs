@@ -556,6 +556,14 @@ public static class ControlUsage
                 "look into the last half hour's token use: Deskbar adds a task in the Deskbar workspace with a digest of\n"
                 + "      who spent what, and starts its usage investigator on it, which says whether it was waste and, if so,\n"
                 + "      asks you what to do and alerts the manager. While one is open, a line goes on its task instead"),
+            new("usage", "audit [previous | <from> <to> | <yyyy-MM-dd> <from> <yyyy-MM-dd> <to>] [--explain]",
+                "where the five-hour window's points went, the usage line's audit button: Deskbar reads this computer's\n"
+                + "      transcripts and the usage log and writes a table on a task in the Deskbar workspace (points by cause\n"
+                + "      and by task, its own spend against yours, what was avoidable, and whether keep-warm, compaction and\n"
+                + "      the pace did their job). The current window by default; previous takes the one before; two local\n"
+                + "      times (HH:mm) take any range. A second audit of the same window adds a line to the same task.\n"
+                + "      --explain then starts a short Haiku session that puts it to you in words, as a question on the task;\n"
+                + "      --explain alone explains the last audit without a new table (the button's right-click item)"),
             new("usage", "alert <text>|- --session <session>",
                 "for the usage investigator only, once per investigation: wake today's manager to put <text> to you (no\n"
                 + "      manager today: the investigation's task is marked urgent instead)"),
