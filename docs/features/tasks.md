@@ -7,7 +7,9 @@ clip: tasks-bar
 # (the Matrix, with a drag between cells). task-due showed the stopwatch build and is retired. Film tasks-window again
 # with a goal in place, since its toolbar then shows the goal filter, and with a screenshot pasted into a comment
 # (Win+Shift+S, Ctrl+V, Enter), which shows the thumbnail in the thread. tasks-stats (new 2026-11-25): the Stats switch,
-# a click on a day's column, then a click on a task in its list landing on that task.
+# a click on a day's column, then a click on a task in its list landing on that task. tasks-cost-sort (new 2026-12-07):
+# the List's Cost header clicked twice (costliest, then cheapest), the Inbox's Sort menu picking "Costliest first", and
+# Stats scrolled to its "Costliest, 7 days" list.
 ---
 
 The bottom of the bar carries a short task list, for the things you want to remember while you work.
@@ -172,6 +174,7 @@ The Inbox's first version leaves out the full-width table the List draws from 85
 - **Added and finished per day**: two bars a day, blue for added and green for finished.
 - The charts start on the day your oldest task was added and cover between 7 and 14 days. Point at a day's column for its three numbers.
 - Under the charts, the picked day's tasks: **Finished** and **Added**, each line the task's status and title. It is today until you click another day's column. Click a task to go to it: the panel leaves Stats and shows the task with its comments open. For a closed task it switches to the **Closed** chip, and any workspace, assignee or goal filter that would hide the task goes back to all.
+- **Spent, 7 days**, a fifth number at the top: what Claude's sessions spent on your tasks in the last 7 days, at API list prices (see [What a task cost](#what-a-task-cost)). Under the day's lists, **Costliest, 7 days** lists the 8 tasks that cost the most in those days, closed ones included, each with its dollars at the right. Click one to go to it, as above.
 
 From this version on, Deskbar records when each task's status changes, so finish times are exact. For tasks finished before that, the finish time is estimated: when a done task became done, and when a closed task was last changed (closing changes it). While any counted task leans on an estimate, a line under the charts says so. A task reopened and finished again counts once, on its last finish.
 
@@ -183,6 +186,18 @@ Deskbar counts what each task cost in Claude tokens and keeps the totals on the 
 - Dollars are what the tokens would cost at Anthropic's API list prices, per model, with cache writes, cache reads and fast mode priced as the API prices them. A subscription is not billed per token; the figure is the one measure that adds up across models, and the closest to what uses up the plan's limits.
 - Claude Code deletes transcripts after 30 days. The totals stay on the task after that, one part per session, and a session's part never goes down: a smaller count means its transcript is gone, not that the task got cheaper. A fork or a resumed copy starts with its parent's calls, and those count once, for the session that joined first.
 - An open task is counted every five minutes, a closed one for a day after its last change. A task closed before this version is counted once, while its transcripts are still there.
+
+- The List's full line has a **Cost** column with the same dollars; point at a figure for the split. A task with no cost yet leaves it empty. The slim line on a narrow panel has no Cost column and is not sorted (it has no header to show the sort), but the Inbox's lines and the task window's chip still show it.
+
+### Sorting by cost or age
+
+Click the List's **Cost** header to sort costliest first, again for cheapest first, and a third time for your own order back. The **Age** header works the same way: oldest first, then newest first. The sort in force shows as an arrow after its header.
+
+- Only the lines inside each group move. The groups stay in their order (waiting on you first, then the quadrants), and a subtask stays under its parent, the two moving together by the parent's figure.
+- Tasks with no cost yet go last in both directions.
+- While a sort is on, lines cannot be dragged: a dropped line would not stay where you put it. Turn the sort off to drag again. The Matrix is never sorted and drags as before.
+- The Inbox has a **Sort** button next to **Filter** with the same choices: **Longest first** (the longest in its state, by the time each line shows), **Most recent first** and **Costliest first**, each inside every caption. While a sort is on, the button names it and has a blue edge. Each Inbox line shows its cost under its time.
+- The List and the Inbox share one sort, and the panel remembers it.
 
 For your own analysis: `deskbar.cmd task cost <id>` prints one task's cost as JSON, with the split by model and by local day, and `deskbar.cmd task costs` prints every costed task, open and closed, costliest first; `--csv` gives one line per task for a spreadsheet.
 
@@ -280,7 +295,8 @@ The full set:
 - `tasks-window show` and `tasks-window hide`, to open or bring forward the tasks panel, or close it
 - `tasks-window inbox`, `tasks-window list` and `tasks-window matrix`, to switch the panel's view (remembered); list and matrix leave the [Inbox](#the-inbox)
 - `tasks-window stats`, to open the panel on its [Stats](#stats) view (not remembered)
-- `task stats [--days <n>]`, the Stats view's numbers as JSON: `openNow`, `addedLast7Days`, `finishedLast7Days`, `medianHoursToFinish` (null when nothing finished), `estimated`, and `days`, one per local day (14 by default, today last), each with its `date`, `openAtEnd`, and the tasks `added` and `finished` that day (`id`, `title`, `status`)
+- `tasks-window sort own|longest|recent|costliest|cheapest`, to set the sort the List and the Inbox share ([Sorting by cost or age](#sorting-by-cost-or-age))
+- `task stats [--days <n>]`, the Stats view's numbers as JSON: `openNow`, `addedLast7Days`, `finishedLast7Days`, `medianHoursToFinish` (null when nothing finished), `estimated`, `spentLast7Days` (dollars), `costliestLast7Days` (up to 8 tasks: `id`, `title`, `status`, `dollars`), and `days`, one per local day (14 by default, today last), each with its `date`, `openAtEnd`, and the tasks `added` and `finished` that day (`id`, `title`, `status`)
 - `task assign <id> me|claude`, the **Assign to** menu's twin; `task list` gives each task's `assignee`, `me` or `claude`
 - `task comment-settle <comment-id> --session <id>`, a session settling one of its own comments (another's is refused); `task list`'s `thread` shows each comment's `settled` time, or null
 - `task describe <id> <markdown>|-`, the description Edit sets (empty clears it), and `task comment-edit <comment-id> <markdown>|-`, which rewrites one of your own comments and refuses a session's; `task list` gives each task's `description` and its `thread`, each comment's id, `you` or `claude` for who wrote it, and its `markdown`, the comment's text; in both, a pasted picture's line carries its full path, ready for a session to read

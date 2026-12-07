@@ -561,6 +561,8 @@ public sealed partial class TasksBoard : IDisposable
             // tasks.Board is replaced on every change.
             TaskOf = id => TaskMentions.On(tasks.Board)(id),
             ResizeColumns = ResizeColumns,
+            // The Cost and Age headers and the Inbox's Sort menu (task b6afd4f1; SortBy).
+            SortBy = SortBy,
             // Task links: the picker's candidates, and what a pick, a cross or the menu does.
             LinkCandidates = (id, typed, duplicate) => tasks.Board.LinkCandidates(id, typed, duplicate).Take(LinkChoicesShown)
                 .Select(t => LinkView(t, duplicate ? TaskLinkKind.DuplicateOf : TaskLinkKind.Related)).ToArray(),
@@ -1447,6 +1449,17 @@ public sealed partial class TasksBoard : IDisposable
         Refresh();
     }
 
+    /// <summary>
+    /// The sort the List's headers and the Inbox's Sort menu pick (task b6afd4f1, TaskSorts has the rules): saved at once
+    /// and kept across opens and restarts (AppState.TasksPanel.Sort), one setting for both views, so the redraw reads it
+    /// back from the state.
+    /// </summary>
+    public void SortBy(TaskSort sort)
+    {
+        _ = manager.SaveTasksPanel(PanelState with { Sort = sort });
+        Refresh();
+    }
+
     public void ToggleThread(Guid id)
     {
         if (!expanded.Remove(id)) expanded.Add(id);
@@ -2138,7 +2151,15 @@ public sealed partial class TasksBoard : IDisposable
         // with a line of its own elsewhere goes to that line (WithLinedSubtasks).
         var drawnUnderParents = TaskViews.DrawnUnderParents(listed, nested);
         var listedIds = listed.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
-        var groups = listed
+        // THE SORT (task b6afd4f1, TaskSorts): the List's lines ordered inside each group by age or cost, a subtask moving
+        // with its parent. Only the List's groups: the Inbox takes `listed` as it was and sorts its own captions by the
+        // time its lines show (WithInbox), and the Matrix is not sorted (its cells are small, and it has no Cost column).
+        // Only the FULL List is sorted (review of this change): the Cost and Age headers are the sort's only sign and
+        // control on the List, and the slim line has no header, so a slim List sorted from the Inbox's menu or the pipe
+        // would show its lines reordered and refuse every drag with nothing on screen saying why. The sort stays saved,
+        // and the List sorts again as soon as it is wide enough to show the header. The width is the one the view's Slim is set
+        // from further down (its `width`).
+        var groups = TaskSorts.Sorted(listed, nested, TasksPanelLayout.Slim(dockedWidth.GetValueOrDefault(PanelState.Width)) ? TaskSort.Own : PanelState.Sort)
             .Select(g => new TaskGroupView(g.Kind, TaskViews.GroupName(g.Kind), g.Tasks.Select(Row).Select(row => WithLinedSubtasks(row with
             {
                 Nested = nested.Contains(row.Id),
@@ -2216,6 +2237,7 @@ public sealed partial class TasksBoard : IDisposable
             // shows (spec 2026-11-25-task-stats-design.md, "What it shows"). Made only while it shows.
             Stats = statsShown ? TaskStats.Of(tasks.Board, now(), TimeZoneInfo.Local, TaskStats.DaysToShow(tasks.Board, now(), TimeZoneInfo.Local)) : null,
             Columns = PanelState.ColumnWidths,
+            Sort = PanelState.Sort,
         }, listed, nested, foundById.HasValue, ownKinds, Unfiltered);
 
         // THE LIST WITH EVERY HIDING FILTER CLEARED (task e11a8854), for the Inbox cards' "of N": what each tab would count
@@ -3156,6 +3178,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
 
     /// <summary>The full line's resizable column widths (task 3df2d28f), as saved with the panel or the defaults.</summary>
     public TaskColumnWidths Columns { get; init; } = TaskColumnWidths.Default;
+
+    /// <summary>
+    /// How the lines are ordered inside each group and caption (task b6afd4f1, TaskSorts): the List's Cost and Age headers
+    /// show it as an arrow, the Inbox's Sort button in words, and dragging a line is off while it is not your order.
+    /// </summary>
+    public TaskSort Sort { get; init; }
 }
 
 /// <summary>
@@ -3405,6 +3433,12 @@ internal sealed partial record TasksWindowActions(
     /// dividers still resize the lines on show but nothing is kept.
     /// </summary>
     public Action<TaskColumnWidths>? ResizeColumns { get; init; }
+
+    /// <summary>
+    /// The List's Cost and Age header clicks and the Inbox's Sort menu (task b6afd4f1): the sort to use, saved with the
+    /// panel (TasksBoard.SortBy). None, the headers and the button do nothing.
+    /// </summary>
+    public Action<TaskSort>? SortBy { get; init; }
 
     /// <summary>
     /// Task links: the tasks the picker offers for a task and the typed words, for a duplicate (true) or a related link

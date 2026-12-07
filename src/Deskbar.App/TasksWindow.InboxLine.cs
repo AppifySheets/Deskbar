@@ -24,6 +24,7 @@ namespace Deskbar.App;
 //                description's first line; "no live session" as the List says it (the row's Detail).
 //   the time     how long the state has lasted, in the panel's short form ("34m", "2h3m"; TaskAge), amber when the task
 //                needs you, rewritten once a minute (RefreshInboxTimes).
+//   the cost     under the time, what the task's sessions spent on it ("$25.69", task b6afd4f1), when any is recorded.
 //   small marks  important, urgent, a pull request, the subtasks' count, a related or duplicate link, the comments' count.
 //   buttons      while the pointer is on the line, and while it is the selected one: Open Claude or Start Claude on this,
 //                Reevaluate, Open in window, Snooze, Close, and "⋯" for the line's whole menu (OpenMenuFor), which a
@@ -44,6 +45,7 @@ public partial class TasksWindow
 
     internal const string InboxMarkTag = "inbox-mark";
     internal const string InboxTimeTag = "inbox-time";
+    internal const string InboxCostTag = "inbox-cost";
     internal const string InboxTextTag = "inbox-text";
     internal const string InboxButtonsTag = "inbox-buttons";
 
@@ -93,6 +95,20 @@ public partial class TasksWindow
         };
         inboxTimes[row.Id] = (time, line.Since);
         right.Children.Add(time);
+        // THE COST UNDER THE TIME (task b6afd4f1, the Inbox board Petre picked): what the task's sessions spent on it, small
+        // and grey, with the chip's breakdown on hover; nothing for a task with no cost recorded. It is what "costliest
+        // first" in the Sort menu orders by (TaskSorts.DollarsOf).
+        if (row.Cost is { } cost)
+            right.Children.Add(new TextBlock
+            {
+                Tag = InboxCostTag,
+                Text = TaskCostText.Dollars(cost.Dollars),
+                FontSize = 10.5,
+                Foreground = InboxLook.Ink3,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 1, 0, 0),
+                ToolTip = TaskCostText.Breakdown(cost),
+            });
         right.Children.Add(SmallMarks(row, line));
         Grid.SetColumn(right, 2);
         grid.Children.Add(right);

@@ -34,7 +34,20 @@ public sealed record TaskStatsView(
     int AddedThisWeek,
     int FinishedThisWeek,
     Maybe<TimeSpan> MedianToFinish,
-    bool Estimated);
+    bool Estimated)
+{
+    /// <summary>
+    /// What the tasks' Claude sessions spent in the last <see cref="TaskStats.SpendDays"/> local days, today included, at
+    /// API list prices (task b6afd4f1): the "Spent, 7 days" tile.
+    /// </summary>
+    public decimal SpentThisWeek { get; init; }
+
+    /// <summary>The tasks that cost the most in those days, costliest first, at most <see cref="TaskStats.CostliestShown"/>.</summary>
+    public IReadOnlyList<TaskSpend> Costliest { get; init; } = [];
+}
+
+/// <summary>What one task's sessions spent in the Stats view's spending window (task b6afd4f1).</summary>
+public sealed record TaskSpend(TaskItem Task, decimal Dollars);
 
 /// <summary>When a task finished, and whether that comes from the fallback rather than the status log.</summary>
 public sealed record TaskFinish(DateTimeOffset At, bool Estimated);
@@ -46,6 +59,29 @@ public static class TaskStats
 
     /// <summary>The fewest days the panel shows, however young the list is.</summary>
     public const int MinDays = 7;
+
+    /// <summary>The days the spending tile and the costliest list cover: the last seven local days, today included.</summary>
+    public const int SpendDays = 7;
+
+    /// <summary>How many of the costliest tasks the Stats view lists (Petre's pick on the task's mockup: eight).</summary>
+    public const int CostliestShown = 8;
+
+    // THE SPENDING (task b6afd4f1, Petre's pick "A, with the Stats part"). A task's cost is kept per session and per local
+    // day (TaskCost, SessionCost.Days, the calls' dates in Petre's zone), so what a task spent inside the window is the sum
+    // of its days that fall in it: a month-old task that woke yesterday counts only yesterday's part, and a task finished
+    // inside the window counts all it spent there. Closed tasks count: most of a week's money goes to work that is finished
+    // by the time he looks. Ties keep the board's order.
+    static (decimal Spent, IReadOnlyList<TaskSpend> Costliest) SpendingOf(TaskBoard board, DateOnly today)
+    {
+        var from = today.AddDays(1 - SpendDays);
+        var spends = board.Tasks
+            .Select(t => new TaskSpend(t, t.Cost.HasValue
+                ? t.Cost.Value.Sessions.SelectMany(s => s.Days).Where(d => d.Day >= from && d.Day <= today).Sum(d => d.Dollars)
+                : 0m))
+            .Where(s => s.Dollars > 0)
+            .ToArray();
+        return (spends.Sum(s => s.Dollars), spends.OrderByDescending(s => s.Dollars).Take(CostliestShown).ToArray());
+    }
 
     /// <summary>
     /// How many days the panel shows: from the day the oldest task was added to today, at least <see cref="MinDays"/> and
@@ -104,6 +140,7 @@ public static class TaskStats
         }
 
         var week = now.AddDays(-7);
+        var (spent, costliest) = SpendingOf(board, today);
         var recent = finishes.Where(f => f.Finish.HasValue && f.Finish.Value.At > now.AddDays(-14))
             .Select(f => f.Finish.Value.At - f.Task.Created).OrderBy(span => span).ToArray();
         return new TaskStatsView(
@@ -112,7 +149,11 @@ public static class TaskStats
             AddedThisWeek: board.Tasks.Count(t => t.Created > week),
             FinishedThisWeek: finishes.Count(f => f.Finish.HasValue && f.Finish.Value.At > week),
             MedianToFinish: recent.Length == 0 ? Maybe<TimeSpan>.None : Median(recent),
-            Estimated: finishes.Any(f => f.Finish.HasValue && f.Finish.Value.Estimated && f.Finish.Value.At >= first));
+            Estimated: finishes.Any(f => f.Finish.HasValue && f.Finish.Value.Estimated && f.Finish.Value.At >= first))
+        {
+            SpentThisWeek = spent,
+            Costliest = costliest,
+        };
     }
 
     // The middle of a sorted list, or the mean of the two middle ones for an even count.

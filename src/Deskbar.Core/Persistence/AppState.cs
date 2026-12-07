@@ -1116,8 +1116,21 @@ public sealed record TasksPanelState(bool Open, double Width)
     // in the header. Null until he first drags one, and in a file written before it: the defaults then (ColumnWidths).
     public Tasks.TaskColumnWidths? Columns { get; init; }
 
-    // The widths the lines are drawn with: the saved ones, or the defaults.
-    [JsonIgnore] public Tasks.TaskColumnWidths ColumnWidths => Columns ?? Tasks.TaskColumnWidths.Default;
+    // The widths the lines are drawn with: the saved ones, or the defaults. Widths saved before the Cost column existed
+    // (task b6afd4f1) have no Cost; the record's parameter default fills it on load, and a zero here (a reader that left it
+    // out) is read as that default too, so an old file never shows the column zero wide.
+    [JsonIgnore]
+    public Tasks.TaskColumnWidths ColumnWidths => Columns switch
+    {
+        null => Tasks.TaskColumnWidths.Default,
+        { Cost: < Tasks.TaskColumnWidths.MinWidth } saved => saved with { Cost = Tasks.TaskColumnWidths.DefaultCost },
+        { } saved => saved,
+    };
+
+    // How the List and the Inbox order the lines inside each group (task b6afd4f1, Tasks.TaskSort): the Cost and Age
+    // headers' clicks and the Inbox's Sort button set it, one setting for both views. Kept across opens and restarts like
+    // the Subtasks checkbox, since it is how Petre wants to read the list. Own (your order) in a file written before it.
+    public Tasks.TaskSort Sort { get; init; }
 
     // Whether List or Matrix was picked over the Inbox view (Deskbar task 740a2231 made the Inbox: three tabs, Needs you,
     // Claude and Notes, over the List's own lines). THE INBOX IS THE DEFAULT (task 43a11881, Petre: "make Inbox the

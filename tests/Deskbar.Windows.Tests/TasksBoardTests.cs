@@ -82,6 +82,8 @@ public partial class TasksBoardTests
     // and the List / Matrix switch both show (Task 8). It was the floating window's 720 DIP until the switch was gated on
     // 780, then 800 until the full line moved up to 850 (task 39d58e5b), which 800 is under.
     const double Wide = 1000;
+    // Where a full line has room for all seven menu buttons since the Cost column (task b6afd4f1) took 46 DIP of it.
+    const double WideWithCost = Wide + TaskColumnWidths.DefaultCost;
 
     // Each read of the task clock is a minute later, so tasks are raised in the order the test makes them. Each read of
     // the click clock is a second later, so a click is never "right after a repaint" unless a test hands in a clock of
@@ -1939,7 +1941,9 @@ public partial class TasksBoardTests
     // a READABLE width, TasksPanelLayout.FullTitleReadable (task 39d58e5b: at the old 710 it kept 100 DIP, which wrapped
     // every title into five lines beside a slim line one DIP narrower that read it in one). A Claude task with a two-digit
     // comment count is on show, so the action column (Open Claude) and the widest usual comments column are drawn too:
-    // the menu strip gives up its buttons to keep the title readable, and "⋯" still ends inside the line.
+    // the menu strip gives up its buttons to keep the title readable, and "⋯" still ends inside the line. The Cost column
+    // (task b6afd4f1) takes its width from the title at exactly this width, so the floor here is the readable width less
+    // the Cost column's (TasksPanelLayout's comment says why SlimBelow did not rise instead).
     [Fact]
     public void At_the_full_lines_narrowest_width_the_columns_stay_inside_the_viewport() => StaThread.Run(() =>
     {
@@ -1959,7 +1963,8 @@ public partial class TasksBoardTests
             var bounds = more.TransformToAncestor(scroller).TransformBounds(new Rect(more.RenderSize));
             Assert.True(bounds.Right <= scroller.ViewportWidth + 0.5, $"More ends at {bounds.Right} in a viewport {scroller.ViewportWidth} wide");
             var title = Inside(line).OfType<TextBlock>().First(b => Equals(b.Tag, "task-title"));
-            Assert.True(title.ActualWidth >= TasksPanelLayout.FullTitleReadable, $"the title has {title.ActualWidth} DIP");
+            Assert.True(title.ActualWidth >= TasksPanelLayout.FullTitleReadable - TaskColumnWidths.DefaultCost,
+                $"the title has {title.ActualWidth} DIP");
         });
     });
 
@@ -5261,7 +5266,8 @@ public partial class TasksBoardTests
         t.Window.UpdateLayout();
 
         var grid = Inside(LineOf(t.Window, note)).OfType<Grid>().First(g => g.ColumnDefinitions.Count > 4);
-        Assert.Equal(0, grid.ColumnDefinitions[9].Width.Value);
+        // The Open Claude column, the 11th since the Cost column came in after the age (task b6afd4f1; it was the 10th).
+        Assert.Equal(0, grid.ColumnDefinitions[10].Width.Value);
     });
 
     // Spec, "Where the clicks are": "Start Claude on this" on the line's menu right after Edit, and as a button in the
@@ -5669,7 +5675,7 @@ public partial class TasksBoardTests
     [Theory]
     [InlineData(TasksPanelLayout.MinWidth)]
     [InlineData(TasksPanelLayout.DefaultWidth)]
-    [InlineData(Wide)]
+    [InlineData(WideWithCost)]
     public void A_line_carries_its_menus_actions_as_far_as_they_fit(double width) => StaThread.Run(() =>
     {
         using var t = Build(width: width, startClaude: _ => { });
@@ -5686,10 +5692,10 @@ public partial class TasksBoardTests
         var moreRight = more.TranslatePoint(new Point(more.ActualWidth, 0), line).X;
         Console.WriteLine($"MEASURED {width}: {shown} of 7 shown in {strip.ActualWidth:0.##} DIP, More at {moreLeft:0.##}, ends at {moreRight:0.##} of {line.ActualWidth:0.##}");
         // Measured: 7 at 800, 6 at 460, 1 at 360 (this line has a comment count, which takes a little of the room).
-        Assert.True(shown >= (width >= Wide ? 7 : width >= TasksPanelLayout.DefaultWidth ? 5 : 1), $"{width}: only {shown} shown");
+        Assert.True(shown >= (width >= WideWithCost ? 7 : width >= TasksPanelLayout.DefaultWidth ? 5 : 1), $"{width}: only {shown} shown");
         Assert.Equal(shown * 22, moreLeft, 0.5);
         // A full line shows all seven, and "⋯" right after Delete.
-        if (width >= Wide) Assert.Equal(7, shown);
+        if (width >= WideWithCost) Assert.Equal(7, shown);
         Assert.True(moreRight <= line.ActualWidth + 0.5, $"\"⋯\" ends at {moreRight:0.##}, past the line's {line.ActualWidth:0.##}");
         // Edit is first, after Reevaluate on a slim line of this Claude task (task 3dd07539: a slim strip leads with it); a
         // button left off sits past the strip's edge, clipped.

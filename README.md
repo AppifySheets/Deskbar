@@ -702,7 +702,9 @@ day, which is what a burndown would draw. The other shows the tasks added and fi
 day to list what was finished and added on it. Click a task in that list to go straight to it in the
 panel, closed tasks included. "Finished" means Done or closed. Stats counts every task, whatever the
 filters say. A script gets the same numbers as JSON with `deskbar.cmd task stats` (`--days 30` for a
-longer stretch), and `deskbar.cmd tasks-window stats` opens the panel on Stats.
+longer stretch), and `deskbar.cmd tasks-window stats` opens the panel on Stats. Stats also shows what Claude spent
+in the last 7 days, and lists the 8 tasks that cost the most in those days, closed ones included, each with its
+dollars; click one to go to it.
 
 Deskbar also counts what each task cost in Claude tokens. Every five minutes it reads the transcripts of the task's sessions
 and keeps the totals on the task. A session's calls count for the task it joined last, its subagents' calls included.
@@ -714,6 +716,15 @@ the task stay after that, so a recorded cost never goes down. A task closed befo
 long as its transcripts are still there. For your own analysis, `deskbar.cmd task cost <id>` prints one task's cost
 with the split by model and by day, and `deskbar.cmd task costs --csv` prints one line per costed task, costliest first,
 for a spreadsheet (without `--csv` the same rows come as JSON).
+
+The List's full line has a Cost column with the same dollars; hover a figure for the split. Click the Cost header to
+sort each group costliest first, again for cheapest first, and a third time to go back to your own order. The Age
+header sorts the same way, oldest first and then newest first. The groups stay where they are and a subtask stays under
+its parent; only the lines inside each group move, and tasks with no cost yet go last. While a sort is on, lines
+cannot be dragged, because a dropped line would not stay where you put it. The Inbox has a Sort button next to Filter
+with the same choices: longest in its state first, most recent first, or costliest first, inside each caption. Each
+Inbox line shows its cost under its time. The List and the Inbox share one sort, and `deskbar.cmd tasks-window sort
+costliest` (or `own`, `longest`, `recent`, `cheapest`) sets it from a script.
 
 To see what used up the current five-hour limit window, `deskbar.cmd task costs --window` prints what each Claude
 session spent since the window began, costliest first, with the task it worked on. Sessions on no task count too, such

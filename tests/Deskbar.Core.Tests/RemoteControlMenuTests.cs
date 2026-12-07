@@ -642,7 +642,31 @@ public class RemoteControlMenuTests
         var reply = new RemoteControl(Started(), setTasksWindow: _ => Result.Success()).Execute(["tasks-window"]);
 
         Assert.Equal(ControlReply.Failed, reply.ExitCode);
-        Assert.Equal("usage: deskbar.cmd tasks-window show|hide|inbox|list|matrix|stats", reply.Output.Trim());
+        Assert.Equal("usage: deskbar.cmd tasks-window show|hide|inbox|list|matrix|stats\n"
+            + "usage: deskbar.cmd tasks-window sort own|longest|recent|costliest|cheapest", reply.Output.Trim().ReplaceLineEndings("\n"));
+    }
+
+    // Task b6afd4f1: `tasks-window sort <how>` is the twin of the List's Cost and Age headers and the Inbox's Sort menu,
+    // remembered with the panel's state; a word it does not know prints the usage and changes nothing.
+    [Fact]
+    public void Tasks_window_sort_is_remembered_and_refuses_an_unknown_word()
+    {
+        var manager = Started();
+        var control = new RemoteControl(manager, setTasksWindow: _ => Result.Success());
+
+        var reply = control.Execute(["tasks-window", "sort", "costliest"]);
+        Ok(reply);
+        Assert.Equal(Deskbar.Core.Tasks.TaskSort.CostliestFirst, manager.State.TasksPanel!.Sort);
+        Assert.Equal("costliest", Json(reply).GetProperty("sort").GetString());
+
+        Ok(control.Execute(["tasks-window", "sort", "longest"]));
+        Assert.Equal(Deskbar.Core.Tasks.TaskSort.LongestFirst, manager.State.TasksPanel!.Sort);
+
+        Assert.Equal(ControlReply.Failed, control.Execute(["tasks-window", "sort", "dearest"]).ExitCode);
+        Assert.Equal(Deskbar.Core.Tasks.TaskSort.LongestFirst, manager.State.TasksPanel!.Sort);
+
+        Ok(control.Execute(["tasks-window", "sort", "own"]));
+        Assert.Equal(Deskbar.Core.Tasks.TaskSort.Own, manager.State.TasksPanel!.Sort);
     }
 
     [Fact]

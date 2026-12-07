@@ -174,6 +174,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // A permission hook registering its question (RemoteControl.Permission.cs). There is no verb that answers one.
         (ControlArguments.ClaudePermissionVerb, _) => ClaudePermission(rest),
         ("task", _) => Task(rest),
+        // The Sort menu's twin (task b6afd4f1): `tasks-window sort <how>`.
+        ("tasks-window", ["sort", var how]) => TasksWindowSort(how),
         ("tasks-window", [var state]) => TasksWindow(state),
         ("goal", _) => Goal(rest),
         // Bookmarks (RemoteControl.Bookmarks.cs); BookmarkArguments prints the usage lines for a malformed one.

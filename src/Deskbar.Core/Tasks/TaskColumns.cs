@@ -17,20 +17,27 @@ namespace Deskbar.Core.Tasks;
 // divider's drag turns into a width.
 
 /// <summary>Which resizable column of a full task line, in the order they stand, left to right after the title.</summary>
-public enum TaskColumn { Status, Sessions, Assignee, Age, Workspace }
+public enum TaskColumn { Status, Sessions, Assignee, Age, Cost, Workspace }
 
 /// <summary>
-/// The widths, in DIPs, of the five resizable columns of a full task line in the tasks panel, saved with the panel
+/// The widths, in DIPs, of the six resizable columns of a full task line in the tasks panel, saved with the panel
 /// (TasksPanelState.Columns). A record of numbers, so two equal sets compare equal and a drag that ends where it started
 /// saves nothing (WorkspaceManager.SaveTasksPanel compares).
 /// </summary>
-public sealed record TaskColumnWidths(double Status, double Sessions, double Assignee, double Age, double Workspace)
+public sealed record TaskColumnWidths(double Status, double Sessions, double Assignee, double Age, double Workspace, double Cost = TaskColumnWidths.DefaultCost)
 {
     // THE DEFAULTS, measured against what each column usually holds, not the widest it ever could: "In progress" in its
     // chip (the status chip's 10 DIP text, 6 DIP padding each side and its 1 DIP edge); a square and "1 session";
     // "Claude"; an age up to "12h34m" after its 6 DIP margin; "Deskbar" in its chip. Wider content trims with an
     // ellipsis and is whole in the tooltip, and a drag widens the column for good.
-    public static readonly TaskColumnWidths Default = new(Status: 72, Sessions: 70, Assignee: 42, Age: 40, Workspace: 72);
+    public static readonly TaskColumnWidths Default = new(Status: 72, Sessions: 70, Assignee: 42, Age: 40, Workspace: 72, Cost: DefaultCost);
+
+    // THE COST COLUMN (task b6afd4f1): the dollars a task's sessions spent on it, right-aligned, "$25.69" in the line's
+    // 10.5 DIP text, about 40 DIP for "$452.69" with its 6 DIP right margin, before the ellipsis. No wider: at the
+    // narrowest full line (TasksPanelLayout.SlimBelow) every DIP of it comes out of the title. Last in the record's
+    // parameters, with its default, so a panel state saved before the column existed loads with the column at its usual
+    // width (TasksPanelState.ColumnWidths checks it too, in case a reader leaves it at zero).
+    public const double DefaultCost = 46;
 
     /// <summary>The narrowest a column can be dragged to: room for a few letters and the ellipsis, so it never vanishes.</summary>
     public const double MinWidth = 24;
@@ -41,6 +48,7 @@ public sealed record TaskColumnWidths(double Status, double Sessions, double Ass
         TaskColumn.Sessions => Sessions,
         TaskColumn.Assignee => Assignee,
         TaskColumn.Age => Age,
+        TaskColumn.Cost => Cost,
         _ => Workspace,
     };
 
@@ -51,11 +59,12 @@ public sealed record TaskColumnWidths(double Status, double Sessions, double Ass
         TaskColumn.Sessions => this with { Sessions = width },
         TaskColumn.Assignee => this with { Assignee = width },
         TaskColumn.Age => this with { Age = width },
+        TaskColumn.Cost => this with { Cost = width },
         _ => this with { Workspace = width },
     };
 
-    /// <summary>The five widths in the order the columns stand.</summary>
-    [JsonIgnore] public IReadOnlyList<double> InOrder => [Status, Sessions, Assignee, Age, Workspace];
+    /// <summary>The six widths in the order the columns stand (the Cost column between Age and Workspace).</summary>
+    [JsonIgnore] public IReadOnlyList<double> InOrder => [Status, Sessions, Assignee, Age, Cost, Workspace];
 
     /// <summary>
     /// What a drag of the divider on <paramref name="column"/>'s LEFT edge makes of the widths. The line is anchored on

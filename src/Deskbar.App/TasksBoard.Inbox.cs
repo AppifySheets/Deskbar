@@ -163,6 +163,11 @@ public sealed partial class TasksBoard
                     view.Places.Where(p => !p.IsGroup && !p.Recent && p.Workspace.HasValue).Select(p => p.Workspace.Value).Distinct().ToArray()),
             };
         }
+        // THE SORT (task b6afd4f1, TaskSorts): each caption's lines ordered by the time they show or by their task's cost,
+        // after the workspace runs are made, so a sort never mixes two workspaces' captions. The List sorted its own groups
+        // by age (View); the Inbox's time is the line's, how long it has been in its state.
+        var costs = tasks.Board.Tasks.ToDictionary(t => t.Id, TaskSorts.DollarsOf);
+        inbox = TaskSorts.Sorted(inbox, PanelState.Sort, id => costs.GetValueOrDefault(id));
         return view with
         {
             Inbox = inbox,

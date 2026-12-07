@@ -2702,3 +2702,16 @@ PC2. Ask the session to write a short plan for a small change with the writing-p
 PC3. Untick the box (or `claude-plan-choice off`) and repeat PC2 in a new session: the plan ends with the skill's usual question, Subagent-driven or Native. settings.json did not change.
 PC4. Untick "Claude Code sessions keep their tasks": the plan box greys and unticks, and the Skill entry leaves settings.json with the other task hooks. Tick it again: the plan box comes back as it was.
 PC5. In a new session type `/superpowers:writing-plans` followed by a small change: the plan ends the same way as in PC2, with the pick named and no question about the approach (the typed command loads the skill without the Skill tool, so the prompt hook says the line).
+
+## The tasks panel sorts by cost or age, and Stats shows the costliest tasks
+
+([Deskbar task b6afd4f1](https://deskbar.app/task#b6afd4f1-1b41-4948-af50-c8b58d18054f).) Needs a few tasks with costs (any Claude task that has run), the panel at least 850 DIP wide for the full line.
+
+CS1. On the List, the full line has a Cost column between Age and the workspace chip, its figures right-aligned. A task with no sessions leaves it empty. Hover a figure: the same split as the task window's cost chip.
+CS2. Click the Cost header: it reads "Cost ▼" in the line's ink, and each group's lines go costliest first. The groups keep their order, a subtask stays under its parent, and tasks with no cost sit at the end of each group. Click again: "Cost ▲", cheapest first, no-cost lines still last. A third click: "Cost", your own order back.
+CS3. Click the Age header: "Age ▼", oldest first; again, newest first. Then click Cost: the Age arrow goes and Cost takes over (one sort at a time).
+CS4. With a sort on, press a line and drag it: nothing moves. Turn the sort off: the drag works again. Switch to the Matrix with a sort on: lines drag between cells as before, in their own order.
+CS5. Switch to the Inbox: a Sort button sits beside Filter, and each line shows its cost under its time. Pick Sort → Costliest first: the button reads "Costliest ▾" with a blue edge, and the lines under each caption go dearest first. Longest first and Most recent first sort by the time the line shows. Back on the List the Cost header shows the same sort.
+CS6. `deskbar.cmd tasks-window sort recent` replies with the sort and the panel follows; `sort foo` is refused with the usage. Restart Deskbar: the sort is still on.
+CS7. Open Stats: a fifth tile "Spent, 7 days" with whole dollars, and under the day lists "Costliest, 7 days" with up to 8 tasks, closed ones included, each with its dollars at the right. Click one: the panel goes to it. `deskbar.cmd task stats` has `spentLast7Days` and `costliestLast7Days`.
+CS8. With a sort on, narrow the panel under 850 DIP: the slim line has no Cost column and no header, the List is back in your own order and lines drag again; the Inbox still shows the cost under each line's time.

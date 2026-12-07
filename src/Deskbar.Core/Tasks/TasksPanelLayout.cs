@@ -28,6 +28,13 @@ public static class TasksPanelLayout
     //     has less (a closed task's Reopen on show, a subtask's line inside its parent's thread, text columns dragged
     //     wide), the title's floor gives way a little so "⋯" stays on the line (TasksWindow.FitTitleFloor).
     //
+    // THE COST COLUMN TAKES ITS 46 DIP FROM THE TITLE AT THIS WIDTH (task b6afd4f1). The sortable Cost column made the
+    // text columns six, 342 DIP by default, so the Claude-task case above comes to about 536 and its title gets about 282
+    // DIP here instead of 320 (about 44 characters a line instead of 50); a list of notes still leaves the title over
+    // 370. Raising SlimBelow to keep 320 would put the full line, and with it the Cost header that sorts, out of reach on
+    // the 853 DIP panel below, which is what option A was rejected for, so the floor gives way by the Cost column's width
+    // instead. The window test measures FullTitleReadable less TaskColumnWidths.DefaultCost.
+    //
     // 850 is also under what the panel can be on a 2560 pixel screen at 150% (half the screen, 853 DIP), Petre's own, so
     // the column header and resizable columns stay reachable there. Option A, a 940 DIP threshold with the strip keeping
     // its buttons, was rejected because it made them unreachable on that screen.
