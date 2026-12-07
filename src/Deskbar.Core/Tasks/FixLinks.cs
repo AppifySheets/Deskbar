@@ -25,8 +25,11 @@ namespace Deskbar.Core.Tasks;
 public static class FixLinks
 {
     // The words that make a line, or the list under it, a claim of a fix. Case does not matter.
-    // "Fixed by <task>" is the opposite claim (this one is the FIXED task), so "by" right after the word rules it out.
-    static readonly Regex Claim = new(@"^(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\b(?!\W*by\b)",RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // "Fixed by <task>" is the opposite claim (this one is the FIXED task), and "Fixed in <task>", "Closed in favour of",
+    // "Fixes a regression from" name a task that is not being fixed, so those words right after rule the line out
+    // (review finding).
+    static readonly Regex Claim = new(@"^(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\b(?!\W*(?:by|in|from|since|after|with|a\s+regression)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // A line that is only the claim word (with a colon, bold or heading marks around it): the start of a section.
     static readonly Regex SectionHead = new(@"^(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s*:?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -34,6 +37,10 @@ public static class FixLinks
     // What may come before a line's first word: spaces, list markers ("-", "*", "+", "1.", "1)"), quote marks, heading
     // marks, and bold or italic marks.
     static readonly Regex Lead = new(@"^(?:\s|[-*+>#_]|\d+[.)])*", RegexOptions.CultureInvariant);
+
+    // A line that starts with a claim word, whatever follows: a section item like "- Fixed by <task>" fails Claim and
+    // must not count as a plain item of the "Fixes:" list either (review finding).
+    static readonly Regex ClaimWord = new(@"^(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // A list item: what may follow the claim line inside its section.
     static readonly Regex ListItem = new(@"^\s*(?:[-*+]|\d+[.)])\s", RegexOptions.CultureInvariant);
@@ -56,7 +63,8 @@ public static class FixLinks
                 if (Claim.IsMatch(words))
                     return (SectionHead.IsMatch(words.Replace("*", "").Replace("_", "")), state.Found.Concat(TasksOn(line)));
                 // Inside a section a list item counts and a blank line keeps it open; anything else, or a heading, ends it.
-                if (state.InSection && !heading && ListItem.IsMatch(line)) return (true, state.Found.Concat(TasksOn(line)));
+                if (state.InSection && !heading && ListItem.IsMatch(line))
+                    return (true, ClaimWord.IsMatch(words) ? state.Found : state.Found.Concat(TasksOn(line)));
                 return (state.InSection && !heading && string.IsNullOrWhiteSpace(line), state.Found);
             })
             .Found.Distinct().ToArray();
