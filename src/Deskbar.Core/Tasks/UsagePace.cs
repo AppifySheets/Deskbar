@@ -272,6 +272,21 @@ public static class UsagePace
             ? Maybe.From(inside)
             : Maybe<PaceDecision>.None;
 
+    /// <summary>
+    /// The pace the usage alone gives while the machine is busy (Deskbar task c200edf4): <paramref name="current"/>'s
+    /// pace when the machine is not what holds it, else what Target says with the busy input left out. The usage watch's
+    /// hold and the reserves still give 0 here; only the PC's load is set aside.
+    /// </summary>
+    /// <remarks>
+    /// WHY. The busy hold is about the PC, and some of Deskbar's own work does not load it: a finished task's wrap-up (its
+    /// pull request merged; a release to follow, a deploy to check, a thread to answer) and a session's deploy check, which
+    /// reads one version page. Petre, 2026-12-08: "for a finished task, it shouldn't be limited by resources. same for the
+    /// version check". BusyPause and CommentWaker give that work the slots this pace leaves (ClaudeSessions.FreeSlotsBesideBusy).
+    /// No rise guard: a spell's 0 says nothing about how fast the usage may climb, and the wrap-up is a handful of turns.
+    /// </remarks>
+    public static int BesideBusy(PaceDecision current, PaceInput input) =>
+        current.Mode == PaceMode.Busy ? Target(input with { Busy = Maybe<string>.None }).Pace : current.Pace;
+
     /// <summary>What the sum says, before the guards (see the header). ChangedAt is <c>At</c>.</summary>
     public static PaceDecision Target(PaceInput input)
     {

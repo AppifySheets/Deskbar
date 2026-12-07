@@ -2022,7 +2022,10 @@ public sealed partial class ClaudeSessions : IDisposable
             holdAsks: AtCap(),
             // ...and only when the pace, not the plain setting, holds the slots: with pacing off the old rule stands.
             askInTurn: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) },
-            ownJob: ownJob);
+            ownJob: ownJob,
+            // The deploy checks are not held by the busy machine (Deskbar task c200edf4, UsagePace.BesideBusy): while it is
+            // what holds the pace they wait only for the slots the usage would leave; otherwise for the cap, as the asks.
+            holdDeployChecks: CurrentPace().Mode == PaceMode.Busy ? FreeSlotsBesideBusy() <= 0 : AtCap());
         // Held starts live in memory only, so a "Waits to start" line no waiting start stands behind was left by a run before
         // a Deskbar restart (ReleaseStarts, StartAnyway and Hold all take the line back in the same step that takes the start
         // out). Since task baf83d68 (item 8, "a held start keeps its place over a Deskbar restart") the line IS the record:

@@ -488,6 +488,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             : task.Deployed.Any(d => d.Key == l.Key));
     }
 
+    /// <summary>
+    /// Whether an open task's work is finished as the machine-busy hold reads it (Deskbar task c200edf4, BusyPause's
+    /// FINISHED TASKS): Done, or its work merged (Merged). What is left then is the wrap-up, which the busy machine does
+    /// not hold. A task reopened for new work on top of a merged pull request reads as finished until its new pull request
+    /// is recorded, as Merged reads it for the close refusal; the cost is one spell's builds not told to wait.
+    /// </summary>
+    public bool Finished(Guid id) =>
+        Board.Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } task && (task.Status == TaskStatus.Done || Merged(task));
+
     public Result Reopen(Guid id) => Apply(Board.Reopen(id, now(), Zone));
 
     public Result SetStatus(Guid id, TaskStatus status) => Apply(Board.SetStatus(id, status, now(), Zone));
@@ -1606,13 +1615,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </param>
     /// <param name="holdAsks">The cap on running task sessions is reached: no stalled ask, no hand-back and no deploy check this poll (StalledTasks.Step, DeployWaits.Step).</param>
     /// <param name="askInTurn">The usage pace holds the slots: at the cap a quiet task is still asked, and the ask waits its turn for a slot (StalledTasks.Step).</param>
+    /// <param name="holdDeployChecks">
+    /// No deploy check this poll (DeployWaits.Step); none: as <paramref name="holdAsks"/>. Apart from it since Deskbar task
+    /// c200edf4: the busy machine holds the asks but not the deploy checks, which only read a version page.
+    /// </param>
     // turnHeld (task 5c939199): the sessions whose resume the keeper will make in turn, or that wait for the reserve's
     // carry-on; a went-quiet task whose latest session is one of them goes back to Claude (StalledTasks.Step).
     // ownJob (Deskbar task 8a915875): the sessions of polledBusy whose turn is over and that only wait on a background job
     // of their own. Only the stalled step reads them apart (asked after StalledTasks.AfterOwnJob); the other rules here still
     // see them busy, as before.
     public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false,
-        bool askInTurn = false, IReadOnlySet<string>? turnHeld = null, IReadOnlySet<string>? ownJob = null)
+        bool askInTurn = false, IReadOnlySet<string>? turnHeld = null, IReadOnlySet<string>? ownJob = null, bool? holdDeployChecks = null)
     {
         // A session just handed a Stop nudge through its inbox (task 8710ac09, RemoteControl.Nudge) is idle for a second or
         // two until its waiter wakes it. Counted busy for NudgeGrace, so a poll in that gap does not take it for a session
@@ -1684,7 +1697,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         firstPoll ??= now();
         // Held at the cap and on a usage limit like the stalled ask above (DeployWaits' A SLOT IS HELD): a check now could
         // only wait unread in a session nothing resumes.
-        var checks = DeployWaits.Step(step.Board, busy, arrivals, SelfChecked, now(), firstPoll.Value, deployChecked, limitHeld, holdAsks);
+        var checks = DeployWaits.Step(step.Board, busy, arrivals, SelfChecked, now(), firstPoll.Value, deployChecked, limitHeld, holdDeployChecks ?? holdAsks);
         deployChecked = checks.Nudged;
         checks.Nudge.ToList().ForEach(id =>
         {

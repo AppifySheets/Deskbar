@@ -102,6 +102,8 @@ public sealed class CommentWakerTests : IDisposable
         endHold: id => heldByHand.Remove(id),
         pending: pendingComments,
         paceStopped: () => paceStopped,
+        freeSlotsBesideBusy: () => besideBusy ?? (atCap ? 0 : 1),
+        finished: finishedTasks.Contains,
         startNew: task =>
         {
             startedNew.Add(task.Id);
@@ -527,6 +529,58 @@ public sealed class CommentWakerTests : IDisposable
     // The pace is 0 (the reserve, the usage watch's hold), not merely full: a rebase nudge waits then too (task ce120532).
     bool paceStopped;
     readonly List<string> wokenAt = [];
+
+    // The slots the usage would leave if the machine were calm (Deskbar task c200edf4); null: the same as freeSlots.
+    int? besideBusy;
+
+    // The tasks TaskService.Finished calls finished (their work merged, or Done).
+    readonly HashSet<Guid> finishedTasks = [];
+
+    // Deskbar task c200edf4 (2026-12-08): the busy machine set the pace to 0 and a merged and deployed task's watch nudge
+    // waited five minutes with 23 others. A finished task's message now goes on the slots the usage would leave; an
+    // unfinished task's still waits, and goes on them too once its task finishes.
+    [Fact]
+    public void While_the_machine_is_busy_a_finished_tasks_message_goes_on_the_slots_beside_it()
+    {
+        var working = ClaudeTask("aaaaaaaa-1");
+        var merged = ClaudeTask("bbbbbbbb-2");
+        inbox.Register("aaaaaaaa-1");
+        inbox.Register("bbbbbbbb-2");
+        atCap = true;
+        besideBusy = 2;
+        finishedTasks.Add(merged);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(working, "the base moved"));
+        tasks.SendWatchNudge(new WatchNudge(merged, "your merge's runs finished"));
+
+        Assert.Contains("your merge's runs finished", Assert.Single(resumed).Message);
+        Assert.Equal(1, waker.HeldCount);
+
+        finishedTasks.Add(working);
+        live.OnNext([]);
+        Assert.Equal(0, waker.HeldCount);
+        Assert.Contains("the base moved", resumed[1].Message);
+    }
+
+    // The usage still holds it: with no slot beside the busy machine either (the reserve, the watch's hold), it waits.
+    [Fact]
+    public void A_finished_tasks_message_still_waits_when_the_usage_leaves_no_slot()
+    {
+        var merged = ClaudeTask("bbbbbbbb-2");
+        inbox.Register("bbbbbbbb-2");
+        atCap = true;
+        besideBusy = 0;
+        finishedTasks.Add(merged);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(merged, "your merge's runs finished"));
+
+        Assert.Empty(resumed);
+        Assert.Equal(1, waker.HeldCount);
+    }
 
     // Usage pacing step 3 (section 4): at the cap a message Deskbar wrote for a session that does not run waits in the
     // waker, not in an inbox nothing reads, and goes by a resume once a slot frees. The user's own comment is not held.

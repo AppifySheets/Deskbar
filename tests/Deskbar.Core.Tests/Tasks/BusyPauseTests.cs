@@ -15,12 +15,15 @@ public sealed class BusyPauseTests
 
     static BusyCandidate Candidate(bool background = true, bool inTurn = true, string line = "building", DateTimeOffset? own = null,
         DateTimeOffset? told = null, bool landed = true, bool sent = false, bool delivered = false, bool pauseTurn = false,
-        bool done = false) =>
+        bool done = false, bool finished = false) =>
         new(TaskA, "s1", background, inTurn, line, own is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None,
-            told is { } t ? Maybe.From(t) : Maybe<DateTimeOffset>.None, told.HasValue && landed, sent, delivered, pauseTurn, done);
+            told is { } t ? Maybe.From(t) : Maybe<DateTimeOffset>.None, told.HasValue && landed, sent, delivered, pauseTurn, done,
+            Finished: finished);
 
-    static IReadOnlyList<BusyStep> Plan(BusyCandidate candidate, bool busy = true, bool mayCarryOn = false, IReadOnlySet<string>? inFlight = null) =>
-        BusyPause.Plan(busy ? Maybe.From(Spell) : Maybe<DateTimeOffset>.None, mayCarryOn, [candidate], inFlight ?? None);
+    static IReadOnlyList<BusyStep> Plan(BusyCandidate candidate, bool busy = true, bool mayCarryOn = false, IReadOnlySet<string>? inFlight = null,
+        bool finishedMayCarryOn = false) =>
+        BusyPause.Plan(busy ? Maybe.From(Spell) : Maybe<DateTimeOffset>.None, mayCarryOn, [candidate], inFlight ?? None,
+            finishedMayCarryOn: finishedMayCarryOn);
 
     [Fact]
     public void A_working_background_session_is_told_to_pause_while_the_machine_is_busy() =>
@@ -246,4 +249,42 @@ public sealed class BusyPauseTests
         Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: false, told: told, pauseTurn: true), busy: false, mayCarryOn: true));
         Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")], Plan(Candidate(inTurn: false, line: BusyPause.Line, pauseTurn: true), busy: false, mayCarryOn: true));
     }
+
+    // --- finished tasks (Deskbar task c200edf4) ----------------------------------------------------------------------------
+    // 2026-12-08: an iam.ge task whose pull request had merged and deployed, its session answering a problem report, was
+    // told to pause at 00:01 and 00:07 and marked twice. Petre: "for a finished task, it shouldn't be limited by resources".
+
+    [Fact]
+    public void A_finished_tasks_session_is_never_told_to_pause() =>
+        Assert.Empty(Plan(Candidate(finished: true), finishedMayCarryOn: true));
+
+    // Paused before its pull request merged: told to carry on while the machine is still busy, without a Mark first.
+    [Fact]
+    public void A_finished_task_whose_pause_landed_is_carried_on_at_once_without_a_mark() =>
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")],
+            Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1), finished: true), finishedMayCarryOn: true));
+
+    [Fact]
+    public void A_finished_task_already_marked_is_carried_on_while_the_machine_is_busy() =>
+        Assert.Equal([new BusyStep.CarryOn(TaskA, "s1")],
+            Plan(Candidate(inTurn: false, line: BusyPause.Line, finished: true), finishedMayCarryOn: true));
+
+    // The usage still holds it (the reserve, the watch's hold): marked as before, carried on once the usage allows.
+    [Fact]
+    public void A_finished_task_waits_when_the_usage_holds_Deskbars_work()
+    {
+        Assert.Equal([new BusyStep.Mark(TaskA, "s1")], Plan(Candidate(inTurn: false, told: Spell.AddMinutes(1), finished: true)));
+        Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.Line, finished: true)));
+    }
+
+    // Unfinished work still waits out the spell, whatever the usage allows.
+    [Fact]
+    public void An_unfinished_task_still_waits_out_the_spell() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.Line), finishedMayCarryOn: true));
+
+    // A low-memory stop waits for memory to have room even on a finished task: Claude Code would only stop it again.
+    [Fact]
+    public void A_finished_task_waiting_on_a_low_memory_stop_still_waits_for_room() =>
+        Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.ReapLine, finished: true) with { Reaped = Maybe.From(Spell) },
+            finishedMayCarryOn: true));
 }

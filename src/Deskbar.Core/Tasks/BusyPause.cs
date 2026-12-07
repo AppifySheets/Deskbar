@@ -43,6 +43,16 @@ namespace Deskbar.Core.Tasks;
 //     memory average under the release threshold, a whole window after the stop) the session gets ReapCarryOnMessage on
 //     the same road as CarryOnMessage (CarryOn with Reaped), and the line becomes CarryOnLine as for any carry-on. A task
 //     marked Line whose session also waits on such a stop waits for the room too, and gets the reap's words.
+//   * FINISHED TASKS ARE NOT HELD (Deskbar task c200edf4). Petre, 2026-12-08, on an iam.ge task whose pull request had
+//     merged and deployed and whose session only had a problem-report thread left to answer: "for a finished task, it
+//     shouldn't be limited by resources". It was told to pause at 00:01 and again at 00:07, marked twice, and its
+//     repository watch's nudge waited five minutes for a slot. A task whose work is merged (the candidate's Finished) is
+//     never paused, and one marked before it finished (or a pause that landed just before the merge) is told to carry on
+//     at once, busy or not, as long as the usage would let Deskbar's work go if the machine were calm
+//     (Plan's finishedMayCarryOn: UsagePace.BesideBusy above 0). The usage reserve and the watch's hold still hold it: they
+//     are about the subscription, not the PC. A low-memory stop (Reaped) still waits for memory to have room, since Claude
+//     Code would only stop the command again. CommentWaker lets the carry-on, and every other message of Deskbar's to a
+//     finished task, past the busy machine the same way (its PastBusy).
 //
 // A PURE CLASS, like ReserveStop: the verdict, the candidates and what was sent in, the steps out.
 
@@ -64,9 +74,14 @@ namespace Deskbar.Core.Tasks;
 /// </param>
 /// <param name="Done">Whether the task is Done: a session that finished its work during the spell is not waiting for anything.</param>
 /// <param name="Reaped">When Claude Code stopped the session's background command for low memory, while the session still waits to run it again (MemoryReap.Waiting); none otherwise.</param>
+/// <param name="Finished">
+/// Whether the task's work is merged (TaskService.Merged) while the task is still open: what is left is the wrap-up (a
+/// release to follow, a deploy to check, a thread to answer), which the busy machine does not hold (see FINISHED TASKS).
+/// </param>
 public sealed record BusyCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
     Maybe<DateTimeOffset> OwnWakeAt, Maybe<DateTimeOffset> Told = default, bool PauseDelivered = false, bool CarryOnSent = false,
-    bool CarryOnDelivered = false, bool PauseTurn = false, bool Done = false, Maybe<DateTimeOffset> Reaped = default);
+    bool CarryOnDelivered = false, bool PauseTurn = false, bool Done = false, Maybe<DateTimeOffset> Reaped = default,
+    bool Finished = false);
 
 /// <summary>
 /// Whether memory has room for a command Claude Code stopped for low memory (see BusyPause's header): Room says the machine
@@ -160,16 +175,20 @@ public static class BusyPause
     /// <param name="candidates">The latest session of every open Claude task.</param>
     /// <param name="inFlight">Sessions something is already being done to this poll.</param>
     /// <param name="room">Whether memory has room for a command Claude Code stopped (ReapRoom); none when left out.</param>
+    /// <param name="finishedMayCarryOn">
+    /// Whether Deskbar's own work could go now if the machine were calm (UsagePace.BesideBusy above 0): a finished task's
+    /// carry-on goes then, busy spell or not (see FINISHED TASKS in the header).
+    /// </param>
     public static IReadOnlyList<BusyStep> Plan(Maybe<DateTimeOffset> spell, bool mayCarryOn, IEnumerable<BusyCandidate> candidates,
-        IReadOnlySet<string> inFlight, ReapRoom? room = null) =>
+        IReadOnlySet<string> inFlight, ReapRoom? room = null, bool finishedMayCarryOn = false) =>
         candidates
             .Where(c => !inFlight.Contains(c.SessionId))
-            .Select(c => Step(spell, mayCarryOn, room ?? ReapRoom.None, c))
+            .Select(c => Step(spell, mayCarryOn, finishedMayCarryOn, room ?? ReapRoom.None, c))
             .Where(step => step.HasValue)
             .Select(step => step.Value)
             .ToList();
 
-    static Maybe<BusyStep> Step(Maybe<DateTimeOffset> spell, bool mayCarryOn, ReapRoom room, BusyCandidate c)
+    static Maybe<BusyStep> Step(Maybe<DateTimeOffset> spell, bool mayCarryOn, bool finishedMayCarryOn, ReapRoom room, BusyCandidate c)
     {
         var marked = c.StatusLine.StartsWith(Line, StringComparison.Ordinal);
         var told = c.StatusLine.StartsWith(CarryOnLine, StringComparison.Ordinal);
@@ -190,15 +209,20 @@ public static class BusyPause
             // marked (its turn now is the pause's own), nor one in the turn the pause started.
             var toldThisSpell = c.Told.Map(at => at >= since).GetValueOrDefault(false);
             var own = c.OwnWakeAt.Map(at => at >= since).GetValueOrDefault(false);
-            return toldThisSpell || own || marked || told || c.PauseTurn ? Maybe<BusyStep>.None : new BusyStep.Pause(c.TaskId, c.SessionId);
+            // Nor a finished task's (FINISHED TASKS in the header): its wrap-up is not held by the busy machine.
+            return toldThisSpell || own || marked || told || c.PauseTurn || c.Finished ? Maybe<BusyStep>.None : new BusyStep.Pause(c.TaskId, c.SessionId);
         }
         // Told to pause, the message landed, and its turn is over: the record goes on its task, busy or not (it is waiting
         // for "carry on"). A message CommentWaker dropped (the turn ended before it could land) marks nothing: that session
         // finished on its own and is not waiting for anything.
         // Never over another record: the reserve stop's lines or Petre's hold (ReserveStop) say more, and their own roads
         // bring the session back.
+        // A finished task (the header) is not marked when its carry-on may go now: it is told to carry on straight away, so
+        // its thread does not say it waits out the busy machine a moment before the carry-on says it no longer does.
         if (c.Told.HasValue && c.PauseDelivered && !c.InTurn && !marked && !told && !reapMarked && !OtherRecord(c.StatusLine))
-            return new BusyStep.Mark(c.TaskId, c.SessionId);
+            return c.Finished && finishedMayCarryOn && c.Reaped.HasNoValue
+                ? new BusyStep.CarryOn(c.TaskId, c.SessionId)
+                : new BusyStep.Mark(c.TaskId, c.SessionId);
         // Claude Code stopped its background command for low memory and its turn is over: the record goes on its task, so
         // the carry-on below is due once memory has room. Never over another record, as Mark. Only a background session,
         // as the pause (review of the branch): in an interactive one Petre is at the keyboard and decides himself.
@@ -212,8 +236,12 @@ public static class BusyPause
         // If the session really is in a turn, the carry-on goes into its inbox and is read at that turn's Stop.
         // A session waiting to run again what Claude Code stopped for low memory waits for the room too (ReapRoom), and is
         // told that in so many words (CarryOn's Reaped); a CarryOnLine sent again after a restart picks the same words.
+        // A FINISHED TASK (the header) is told to carry on while the machine is still busy, as soon as the usage alone would
+        // let Deskbar's work go (finishedMayCarryOn): a session that paused before its pull request merged, or one whose
+        // pause landed just before, does not wait out the spell for its wrap-up.
         var reaped = c.Reaped.HasValue;
-        if ((marked || reapMarked || (told && !c.CarryOnSent)) && spell.HasNoValue && mayCarryOn && (!c.InTurn || c.PauseTurn)
+        var calm = spell.HasNoValue && mayCarryOn || c.Finished && finishedMayCarryOn;
+        if ((marked || reapMarked || (told && !c.CarryOnSent)) && calm && (!c.InTurn || c.PauseTurn)
             && (!reaped || room.For(c.Reaped.Value)))
             return new BusyStep.CarryOn(c.TaskId, c.SessionId, reaped);
         return Maybe<BusyStep>.None;

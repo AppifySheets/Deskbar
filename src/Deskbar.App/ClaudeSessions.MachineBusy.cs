@@ -163,15 +163,19 @@ public sealed partial class ClaudeSessions
                     // (MemoryReap, Deskbar task c8277135); read from the transcript's tail, cached per file state. A stop
                     // this run already sent back is not waiting (reapSent): the ledger calls the carry-on delivered before
                     // the transcript holds its words, and in between the stop would read as untold (review of the branch).
-                    ReapWaitingTripping(item.Task, item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at));
+                    ReapWaitingTripping(item.Task, item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at),
+                    // Its work is merged (Deskbar task c200edf4, BusyPause's FINISHED TASKS): never paused, carried on at once.
+                    tasks.Merged(item.Task));
             })
             .ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
         // and while the load since Deskbar started has not yet covered a window (MachineLoadState.Measuring, Deskbar task
         // d2952322): until then "not busy" is only the empty start, and a restart mid-spell sent four carry-ons into a CPU
         // at 82%.
+        // A finished task's carry-on waits only for the usage (Deskbar task c200edf4): the pace with the machine's load set
+        // aside (PaceBesideBusy), and no measuring window, since how busy the machine is does not matter to it.
         var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window), candidates,
-            reserveStopping.Union(reserveStopped.Keys), ReapRoomNow(now));
+            reserveStopping.Union(reserveStopped.Keys), ReapRoomNow(now), finishedMayCarryOn: PaceBesideBusy() > 0);
         var paused = steps.OfType<BusyStep.Pause>().Count();
         if (paused > 0) NotePauseForProbe(paused, now);
         steps.ToList().ForEach(step => TakeBusyStep(step, now));
@@ -268,6 +272,9 @@ public sealed partial class ClaudeSessions
                 break;
             case BusyStep.CarryOn carryOn:
                 busyCarriedOn = busyCarriedOn.SetItem(carryOn.SessionId, now);
+                // A finished task is carried on without a Mark first (BusyPause's FINISHED TASKS), so the pause is forgotten
+                // here; after a Mark it is gone already.
+                busyTold = busyTold.Remove(carryOn.SessionId);
                 // The stop it sends back, so the same stop is never marked or sent again this run (see the candidates).
                 if (carryOn.Reaped)
                     LatestOfOpenTask(carryOn.SessionId).Bind(LatestSession).Bind(session => ReapWaiting(session, now))
