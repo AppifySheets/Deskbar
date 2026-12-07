@@ -971,6 +971,14 @@ that finished its turn and stopped by itself is woken too, with a message tellin
 lifted or resets. One whose task waits on your answer is left for your answer. A resumed session is told that the
 limit is over, and one that keeps waiting for the reset time although its own requests go through again is told to
 carry on.
+When Claude Code's login expires, every turn ends at once on "Login expired · Please run /login". Deskbar treats
+such a session like one stopped on the usage limit: its task's status line says "Stopped: Claude login expired",
+it gets no "has it gone quiet" question and no other message from Deskbar, and the bar's usage line turns into a
+red "Claude login expired · run /login". Deskbar's own starts wait meanwhile, and their line says so; a start you
+click goes. Run `/login` in any Claude window, or `claude /login` in a terminal. Deskbar's next usage reading (within
+a few minutes) sees the login working, and every session that stopped on it is resumed as after a usage limit, a
+few at a time, and told that the login works again. A session in a VS Code panel or a terminal cannot be restarted
+from outside, so you type in it.
 A session that keeps stopping straight after being woken, whose transcript Claude Code no longer keeps, or
 whose resume fails (Claude's message goes into the thread), is left alone and its task waits on you with the
 reason until you act on it: set its status and it tries again, or double-click it to bring the session back

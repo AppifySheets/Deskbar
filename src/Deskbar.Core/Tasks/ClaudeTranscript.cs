@@ -148,7 +148,12 @@ public static class ClaudeTranscript
                     { } text when LocalCommandPrefixes.Any(p => text.StartsWith(p, StringComparison.Ordinal)) => null,
                     _ => new Turn(false),
                 },
-                "assistant" when IsTrue(root, "isApiErrorMessage") => new Turn(false, new TurnError(ResetsAtOf(root)) { At = TimestampOf(root) }),
+                // A dead login (task f106a9d2) is one such error, told apart by its "error" (ClaudeLogin's header).
+                "assistant" when IsTrue(root, "isApiErrorMessage") => new Turn(false, new TurnError(ResetsAtOf(root))
+                {
+                    At = TimestampOf(root),
+                    Login = root.TryGetProperty("error", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == ClaudeLogin.ErrorCode,
+                }),
                 "assistant" => new Turn(root.TryGetProperty("message", out var message)
                     && message.ValueKind == JsonValueKind.Object
                     && message.TryGetProperty("stop_reason", out var reason)
@@ -227,4 +232,10 @@ public sealed record TurnError(Maybe<DateTimeOffset> ResetsAt)
     /// probe's model does not share, say), and only the reset moment wakes it now. Set by the app, never read from a file.
     /// </summary>
     public bool IgnoreLift { get; init; }
+
+    /// <summary>
+    /// The error was Claude Code's "Login expired" ("error": "authentication_failed", task f106a9d2): the session waits for
+    /// the login to work again, which only the usage probe's next good answer proves (ClaudeLogin).
+    /// </summary>
+    public bool Login { get; init; }
 }

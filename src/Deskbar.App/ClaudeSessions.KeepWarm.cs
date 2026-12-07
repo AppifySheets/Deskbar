@@ -121,7 +121,8 @@ public sealed partial class ClaudeSessions
         // Rounds are kept as long as an ask can be (KeepWarmSaved.KeptFor), since its cost limit counts them all.
         keptRounds = keptRounds.RemoveAll(r => now - r.At > KeepWarmSaved.KeptFor);
         ScanKeepWarmIfDue(now);
-        StartDueRound(now);
+        // No round while the Claude login is dead (task f106a9d2): every call would only fail.
+        if (!LoginDead) StartDueRound(now);
         SaveKeepWarm();
     }
 
