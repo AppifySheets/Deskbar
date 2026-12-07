@@ -180,6 +180,14 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
     /// task's own.
     /// </summary>
     public Maybe<DateTimeOffset> Until { get; init; }
+
+    /// <summary>
+    /// The task the followed session moved on to, as a markdown link in a chat line (TaskService.LinkTo), when
+    /// <see cref="Until"/> is set and that task is still on the board (TaskBoard.MovedTo, Deskbar task 3dba7cb0). The page's
+    /// last line then names it, "This session moved on to [title](link)", so a comment's reply is one click away. Set by
+    /// the task page's chooser (TasksBoard.ChatSourceOf), which has the board; None everywhere else.
+    /// </summary>
+    public Maybe<string> MovedToLink { get; init; }
 }
 
 // WHICH SESSION'S TRANSCRIPT A TASK'S PAGE FOLLOWS. One session, the same one a comment goes to (CommentWake.PlanFor) and a

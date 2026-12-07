@@ -1186,6 +1186,54 @@ public class TaskBoardTests
         Assert.Equal(board.Tasks.Select(t => t.UpdatedAt), marked.Tasks.Select(t => t.UpdatedAt));
     }
 
+    // Deskbar task 3dba7cb0: the page and the thread of a task whose session moved on name the task it went to. A session
+    // that moved on twice is found where it is now, not where it went first.
+    [Fact]
+    public void MovedTo_finds_the_task_the_session_joined_last_after_leaving()
+    {
+        var board = Note(Note(Claudes(TaskBoard.Empty, id1, ws), id2, ws), id3, ws);
+        Later();
+        var once = board.Join(id2, Session("s1"), clock).Value;
+        Assert.Equal(id2, once.MovedTo(id1, "s1").Map(t => t.Id).GetValueOrDefault());
+        Assert.Equal(id2, once.MovedOnTo(id1).Map(t => t.Id).GetValueOrDefault());
+
+        Later();
+        var twice = once.Join(id3, Session("s1"), clock).Value;
+        Assert.Equal(id3, twice.MovedTo(id1, "s1").Map(t => t.Id).GetValueOrDefault());
+        Assert.Equal(id3, twice.MovedOnTo(id1).Map(t => t.Id).GetValueOrDefault());
+        // The task the session is on now has not lost it.
+        Assert.True(twice.MovedOnTo(id3).HasNoValue);
+    }
+
+    // Review of the branch, finding 1: a session that went to a task another session holds is handed over (HandedOver, not
+    // Sessions), and its entry here is still marked moved. MovedTo finds that task too.
+    [Fact]
+    public void MovedTo_finds_a_task_the_session_was_handed_over_to()
+    {
+        var board = Note(Claudes(TaskBoard.Empty, id1, ws), id2, ws);
+        Later();
+        var handed = board.HandOver(id2, Session("s1"), clock).Value;
+
+        Assert.True(Get(handed, id1).Sessions.Single().Moved);
+        Assert.Equal(id2, handed.MovedOnTo(id1).Map(t => t.Id).GetValueOrDefault());
+    }
+
+    // Only the task's LATEST session counts for MovedOnTo: a task that has had a session of its own since the move is not
+    // told its session moved on, and a session that only ended moved nowhere.
+    [Fact]
+    public void MovedOnTo_is_none_when_a_later_session_is_the_tasks_own_or_none_moved()
+    {
+        var board = Note(Claudes(TaskBoard.Empty, id1, ws), id2, ws);
+        Later();
+        var moved = board.Join(id2, Session("s1"), clock).Value;
+        Later();
+        var ownSince = moved.Join(id1, Session("s2"), clock).Value.SessionEnded("s2", clock);
+
+        Assert.True(ownSince.MovedOnTo(id1).HasNoValue);
+        Assert.Equal(id2, ownSince.MovedTo(id1, "s1").Map(t => t.Id).GetValueOrDefault());
+        Assert.True(Claudes(TaskBoard.Empty, id1, ws).SessionEnded("s1", clock).MovedOnTo(id1).HasNoValue);
+    }
+
     // Deskbar task 7aeaa377, review of the branch: after a HandOver a session has no entry on the task it works for, so the
     // entry it left is its newest. Reconcile leaves that one ended rather than bringing it back live.
     [Fact]

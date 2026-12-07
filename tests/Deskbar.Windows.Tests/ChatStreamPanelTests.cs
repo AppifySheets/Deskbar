@@ -376,6 +376,26 @@ public class ChatStreamPanelTests(ITestOutputHelper output)
         Assert.IsNotType<TextBlock>(panel.Children[^1]);
     });
 
+    // Deskbar task 3dba7cb0: the note of a session that moved on names the task it went to, as a link one click opens.
+    [Fact]
+    public void A_notes_markdown_link_is_drawn_as_a_link() => StaThread.Run(() =>
+    {
+        const string moved = "This session moved on to [Claude sessions on the server](https://deskbar.app/task#4c1efc97-0000-0000-0000-000000000000), so a comment here no longer reaches it";
+        var panel = Panel();
+        panel.Apply([Said("done", 0)], moved);
+
+        var last = Assert.IsType<TextBlock>(panel.Children[^1]);
+        Assert.Equal("This session moved on to Claude sessions on the server, so a comment here no longer reaches it",
+            new System.Windows.Documents.TextRange(last.ContentStart, last.ContentEnd).Text);
+        var link = Assert.Single(last.Inlines.OfType<System.Windows.Documents.Hyperlink>());
+
+        // A poll with the same note keeps the same link (no redraw under the pointer); a plain note replaces it.
+        panel.Apply([Said("done", 0)], moved);
+        Assert.Same(link, Assert.Single(Assert.IsType<TextBlock>(panel.Children[^1]).Inlines.OfType<System.Windows.Documents.Hyperlink>()));
+        panel.Apply([Said("done", 0)], "Session ended");
+        Assert.Equal("Session ended", Assert.IsType<TextBlock>(panel.Children[^1]).Text);
+    });
+
     [Fact]
     public void A_day_line_stands_above_the_first_entry_of_each_day() => StaThread.Run(() =>
     {
