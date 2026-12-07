@@ -800,7 +800,14 @@ public partial class TasksWindow : Window
         string.Join('\u0004', r.SessionList.Select(s => $"{s.Id}{s.Joined}{s.State}")) + "|" +
         // Task links: the thread's link lines, and the status words of a closed duplicate.
         string.Join('\u0004', r.Links.Select(l => $"{l.Kind}{l.Id}{l.Title}{l.Status}")) + $"|{r.DuplicateOfTitle}|" +
+        // The page's Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing changes its status on the
+        // fixer's page and nothing else there.
+        FixLinksSignature(r) + "|" +
         string.Join('\u0004', r.Comments.Select(c => $"{c.Id}{c.Author}{c.When}{c.Markdown}{c.Settled}"));
+
+    // The fixed-by link and the fixed tasks as the page's bands draw them (Deskbar task 29187cc1).
+    internal static string FixLinksSignature(TaskRowView r) =>
+        $"{r.FixedBy?.Id}{r.FixedBy?.Title}{r.FixedBy?.Status}|" + string.Join('\u0004', r.Fixes.Select(l => $"{l.Id}{l.Title}{l.Status}"));
 
     // A row's subtask entries, and the whole row of each one open in place (task 0eb943d8). The Matrix's cells read it too:
     // a subtask folded there is in no cell, so opening it in its parent's thread changed nothing the cells' signature
@@ -2481,7 +2488,7 @@ public partial class TasksWindow : Window
               ? string.Join(',', row.PageSubtasks.Select(c => c.Id))
               : string.Join(',', row.Subtasks.Select(c => $"{c.Id}" + (c.Row is { } open ? "[" + ThreadLayoutKey(open) + "]" : "")))) + "/"
           // Task links: the link lines and an open picker sit above the comments, so each moves them.
-          + string.Join(',', row.Links.Select(l => $"{l.Kind}{l.Id}")) + (linking is { } l && l.Task == row.Id ? $"picker{l.Duplicate}" : "")
+          + string.Join(',', row.Links.Select(l => $"{l.Kind}{l.Id}")) + (linking is { } l && l.Task == row.Id ? $"picker{l.Kind}" : "")
           // The subtask box (task 0eb943d8) opens under the row of buttons, and Add subtask leaves the row meanwhile.
           + (subtaskUnder == row.Id ? "subtask-box" : "") + "/"
           // Not a height a comment was dragged to (task 2088e1ed): the lines moved under the pointer while it dragged, so
@@ -2570,7 +2577,7 @@ public partial class TasksWindow : Window
         // to…" has it open on this task.
         row.Links.ToList().ForEach(link => panel.Children.Add(LinkEntry(row.Id, link)));
         if (row.Links.Count > 0) ((FrameworkElement)panel.Children[^1]).Margin = new Thickness(0, 0, 0, 8);
-        if (linking is { } picking && picking.Task == row.Id) panel.Children.Add(LinkPicker(row.Id, picking.Duplicate));
+        if (linking is { } picking && picking.Task == row.Id) panel.Children.Add(LinkPicker(row.Id, picking.Kind));
         var settledCount = row.Comments.Count(c => c.Settled);
         var unfolded = settledOpen.Contains(row.Id);
         var (shown, earlier) = ThreadComments(row);
@@ -3838,10 +3845,15 @@ public partial class TasksWindow : Window
         if (Actions?.LinkCandidates is not null && !row.Closing)
         {
             if (row.DuplicateOfTitle is null)
-                menu.Items.Add(Item(DuplicateOfText, () => Dispatcher.BeginInvoke(() => BeginLink(id, duplicate: true), System.Windows.Threading.DispatcherPriority.Input))
+                menu.Items.Add(Item(DuplicateOfText, () => Dispatcher.BeginInvoke(() => BeginLink(id, LinkPick.Duplicate), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.DuplicateOf));
-            menu.Items.Add(Item(RelatedToText, () => Dispatcher.BeginInvoke(() => BeginLink(id, duplicate: false), System.Windows.Threading.DispatcherPriority.Input))
+            menu.Items.Add(Item(RelatedToText, () => Dispatcher.BeginInvoke(() => BeginLink(id, LinkPick.Related), System.Windows.Threading.DispatcherPriority.Input))
                 .WithIcon(TaskMenuIcons.RelatedTo));
+            // "Fixed by…" (Deskbar task 29187cc1): the task whose work fixed this one. On any line, open or closed, as a
+            // fix is often noticed after the close; picking another fixer replaces the old one (TaskBoard.MarkFixedBy).
+            if (Actions?.MarkFixedBy is not null)
+                menu.Items.Add(Item(FixedByText, () => Dispatcher.BeginInvoke(() => BeginLink(id, LinkPick.FixedBy), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.FixedBy));
         }
         // The goal the task counts toward (goals plan, Task 6): a plain submenu, only while goals exist (ruling G1).
         if (latest?.ShowsGoals == true)

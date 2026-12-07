@@ -628,6 +628,18 @@ public sealed record TaskItem(
     public IReadOnlyList<Guid> Related { get; init; } = [];
 
     /// <summary>
+    /// The task whose work fixed this one, or none (Deskbar task 29187cc1, Petre on a task another task's pull request
+    /// had fixed: "if this is fixed, it should have been closed too" and "both tasks should mention eachother"). Stored on
+    /// the FIXED task only, and read the other way by TaskBoard.FixesOf, as Related is, so the link has one copy. Set by
+    /// a session (`task fixes` from the fixing side, `task fixed-by` from the fixed one), by Petre's "Fixed by…", and by
+    /// Deskbar when a merged pull request's body lists the task on a "Fixes" line (FixLinks). Unlike DuplicateOf it
+    /// survives a reopen: it records what happened, and a fix that did not hold is still the task that tried. When the
+    /// fixing task is reported deployed, this one is marked deployed with the same evidence and closed
+    /// (TaskService.CloseFixed). An init property, stored as an optional `fixedBy`; absent in a file means none.
+    /// </summary>
+    public Maybe<Guid> FixedBy { get; init; }
+
+    /// <summary>
     /// The sessions that joined this task while another running session held it, and handed the user's words to that
     /// session instead of working on it (Deskbar task dc117467, TaskBoard.HandOver). Each with its folder, Joined and
     /// Ended both the moment it stood down.

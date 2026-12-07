@@ -288,7 +288,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // only when true and read tolerantly like the other flags. Still version 2: an older build drops it on its next
         // save, which costs at most one more offer on that task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? MoveOffered = null);
+        bool? MoveOffered = null,
+        // TaskItem.FixedBy (Deskbar task 29187cc1): the id of the task whose work fixed this one, or null. Written only
+        // when set. Still version 2: an older build drops it on its next save, which costs the link and never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? FixedBy = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -454,7 +458,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 ? t.HandedOver.Select(s => new SessionDto(s.Id, s.Folder, s.Joined.ToUniversalTime(), s.Ended.HasValue ? s.Ended.Value.ToUniversalTime() : null)).ToArray()
                 : null,
             t.Batch ? true : null,
-            t.MoveOffered ? true : null);
+            t.MoveOffered ? true : null,
+            t.FixedBy.HasValue ? t.FixedBy.Value : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -586,6 +591,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Batch = d.Batch == true,
             // Deskbar task bfa53bb3: absent, or anything but true, reads as never offered.
             MoveOffered = d.MoveOffered == true,
+            // Deskbar task 29187cc1: absent means fixed by nothing. A link naming a task no longer on the board reads as
+            // none (TaskBoard.FixedByTarget), as a stale duplicateOf does.
+            FixedBy = d.FixedBy is { } fixer ? fixer : Maybe<Guid>.None,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

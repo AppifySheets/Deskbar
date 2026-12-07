@@ -45,6 +45,7 @@ internal static class TaskMenuIcons
     internal const string Close = "";          // a tick
     internal const string Reopen = "";         // an undo arrow
     internal const string DuplicateOf = "";    // stacked layers: the same task twice
+    internal const string FixedBy = "";        // a wrench, Segoe's Repair: the task whose work fixed this one ("Fixed by…", Deskbar task 29187cc1)
     internal const string OpenParent = "";     // an up arrow: one level up the family
     internal const string MarkDeployed = "";   // an arrow up to a bar
     internal const string Goal = "";           // a flag

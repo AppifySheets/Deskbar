@@ -2642,6 +2642,16 @@ DB3. Mark B as a duplicate of A again (`deskbar.cmd task duplicate-of`): no seco
 DB4. Reopen B: its header no longer says "Duplicate of" and the top link lines go, but both chat lines stay.
 DB5. Let Deskbar's triage close a new note as a duplicate (NT1): each chat has the triage's own line with its reason, and not a second "Closed as a duplicate of" line.
 
+## Fixed by: a task another task's work fixes
+
+(Deskbar task 29187cc1.) Three open tasks: F (the fixer) and A and B (fixed by it). F has a pull request recorded on it, in a repository other than Deskbar's own.
+
+FB1. On A's menu pick "Fixed by…" and choose F. A's page shows a green "✓ FIXED BY" band above its title with F's title and status; F's page shows a green "✓ FIXES" block with A. Each opens the other's page. Both chats get a Deskbar line, "Fixed by F" on A and "Fixes A" on F.
+FB2. From F's session run `deskbar.cmd task fixes <B's id> --session <F's session>`: B gets the band and F's block lists A and B.
+FB3. Ask a question on B (`task ask` from B's session). Report F deployed (`task deployed` from F's session): A closes, its Deployed shows F's pull request with F's note, and its chat says "Closed: the fix in F is deployed (...)". B stays open and its chat says it stays open because it still asks you something.
+FB4. Open a pull request on a fourth task G whose body has a line `Fixes [task](https://deskbar.app/task#<C's full id>)` and a line `Not in this pull request: [task](https://deskbar.app/task#<D's full id>)`. Merge it and wait a minute: C shows "Fixed by G", D shows nothing.
+FB5. On A's thread, the "Fixed by" line has a cross: a click removes the link and the band goes; the chat lines stay.
+
 ## The memory investigator frees what a session left behind
 
 (Task 7274780a, `docs/superpowers/specs/2026-12-05-memory-investigator-design.md`.) Needs Claude sessions on and a Deskbar workspace; today's manager for MV6. `memory stop` and `memory alert` only work from the investigator's own folder, so run MV3 to MV6's commands from `<state dir>\memory-investigator` (a Deskbar-started investigator runs from there). MV3 and MV4 need a Claude session whose owner Deskbar can read: start it through a Deskbar task (a task's session, or `task start`), not a plain `claude` in a terminal, since the owner is read from `--session-id`, `--resume` or `--bg-pty-host`. They also need the investigator's own session id (`claude agents --json`, the one named "Deskbar memory investigator") for the `--session` flag. A busy machine is not needed: every step starts the investigation by hand. With no note, a hand-started task is titled "started by hand".

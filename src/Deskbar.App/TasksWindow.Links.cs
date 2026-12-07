@@ -25,12 +25,20 @@ namespace Deskbar.App;
 //     a click picks any, Esc closes the picker. A pick that the board refuses (a duplicate of a task with open subtasks,
 //     Claude still working) leaves the picker open and the problem line says why (TasksBoard.Report).
 //
+// FIXED BY (Deskbar task 29187cc1) joins them: "Fixed by: title · status" in a fixed task's thread, with a cross that
+// removes the link, "Fixes: title · status" in its fixer's (no cross: the link is the fixed task's, removed there), and
+// "Fixed by…" on the line menu opens the same picker. The loud versions sit at the top of the task's page (FixedByBand,
+// FixesBand in TasksWindow.InboxPage.cs); these lines are the thread's own record, as the duplicate ones are.
+//
 // The picker survives a redraw the way the comment box does: the words typed are kept in `linkTyped`, and a box that had
 // the keyboard gets it back with its caret at the end (Draw calls RefocusLink).
+/// <summary>Which link the picker makes: "Duplicate of…", "Related to…" or "Fixed by…" (Deskbar task 29187cc1).</summary>
+internal enum LinkPick { Duplicate, Related, FixedBy }
+
 public partial class TasksWindow
 {
     // The task the picker is open on and which kind of link it makes, or null while it is closed.
-    (Guid Task, bool Duplicate)? linking;
+    (Guid Task, LinkPick Kind)? linking;
 
     // The words typed into the picker, kept across redraws.
     string linkTyped = "";
@@ -45,16 +53,18 @@ public partial class TasksWindow
 
     internal const string RelatedToText = "Related to…";
 
+    internal const string FixedByText = "Fixed by…";
+
     /// <summary>For the tests: the open picker's box, if any.</summary>
     internal TextBox? LinkBox => linkBox;
 
     /// <summary>
-    /// Opens the picker on a task's thread: "Duplicate of…" (<paramref name="duplicate"/>) or "Related to…". The thread
-    /// opens first when it is closed (ShowTask), and the box takes the keyboard once drawn.
+    /// Opens the picker on a task's thread: "Duplicate of…", "Related to…" or "Fixed by…" (<paramref name="kind"/>). The
+    /// thread opens first when it is closed (ShowTask), and the box takes the keyboard once drawn.
     /// </summary>
-    internal void BeginLink(Guid id, bool duplicate)
+    internal void BeginLink(Guid id, LinkPick kind)
     {
-        linking = (id, duplicate);
+        linking = (id, kind);
         linkTyped = "";
         focusLinkBox = true;
         var row = RowFor(id);
@@ -108,6 +118,14 @@ public partial class TasksWindow
             cross.Margin = new Thickness(4, 0, 0, 0);
             line.Children.Add(cross);
         }
+        // A wrong fixed-by link (a session or a pull request body named the wrong task) goes with its cross, on the fixed
+        // task's side only, where the link is stored (TaskItem.FixedBy).
+        if (link.Kind == TaskLinkKind.FixedBy && Actions?.UnmarkFixedBy is { } unfix)
+        {
+            var cross = Small("✕", $"Remove the fixed-by link to {link.Title}", () => unfix(task), "Remove this link");
+            cross.Margin = new Thickness(4, 0, 0, 0);
+            line.Children.Add(cross);
+        }
         return line;
     }
 
@@ -115,12 +133,17 @@ public partial class TasksWindow
     {
         TaskLinkKind.DuplicateOf => $"{TaskViews.DuplicateName} of",
         TaskLinkKind.Duplicate => TaskViews.DuplicateName,
+        TaskLinkKind.FixedBy => "Fixed by",
+        TaskLinkKind.Fixes => "Fixes",
         _ => "Related",
     };
 
     // The picker: its box over the list of matching tasks.
-    UIElement LinkPicker(Guid task, bool duplicate)
+    UIElement LinkPicker(Guid task, LinkPick kind)
     {
+        // A fixer is picked from the same tasks as a duplicate's original: every task but itself and the closed duplicates.
+        var duplicate = kind != LinkPick.Related;
+        var words = kind switch { LinkPick.Duplicate => "Duplicate of", LinkPick.FixedBy => "Fixed by", _ => "Related to" };
         var box = new TextBox
         {
             Text = linkTyped,
@@ -132,10 +155,10 @@ public partial class TasksWindow
             FontSize = 12,
             AcceptsReturn = false,
         };
-        AutomationProperties.SetName(box, duplicate ? "Duplicate of which task" : "Related to which task");
+        AutomationProperties.SetName(box, $"{words} which task");
         var placeholder = new TextBlock
         {
-            Text = duplicate ? "Duplicate of: type part of a title" : "Related to: type part of a title",
+            Text = $"{words}: type part of a title",
             FontSize = 12,
             Foreground = HeaderInk,
             IsHitTestVisible = false,
@@ -149,7 +172,7 @@ public partial class TasksWindow
         {
             shown = Actions?.LinkCandidates?.Invoke(task, box.Text, duplicate) ?? [];
             choices.Children.Clear();
-            shown.ToList().ForEach(choice => choices.Children.Add(LinkChoice(task, duplicate, choice)));
+            shown.ToList().ForEach(choice => choices.Children.Add(LinkChoice(task, kind, choice)));
             if (shown.Count == 0)
                 choices.Children.Add(new TextBlock { Text = "No task matches", FontSize = 11, Foreground = HeaderInk, Margin = new Thickness(4, 1, 4, 1) });
         }
@@ -169,7 +192,7 @@ public partial class TasksWindow
             else if (e.Key is Key.Enter or Key.Return)
             {
                 e.Handled = true;
-                if (shown.Count > 0) PickLink(task, duplicate, shown[0].Id);
+                if (shown.Count > 0) PickLink(task, kind, shown[0].Id);
             }
         };
         linkBox = box;
@@ -194,12 +217,12 @@ public partial class TasksWindow
     }
 
     // One task the picker offers: its title and status; a click picks it.
-    UIElement LinkChoice(Guid task, bool duplicate, TaskLinkView choice)
+    UIElement LinkChoice(Guid task, LinkPick kind, TaskLinkView choice)
     {
         var text = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         text.Inlines.Add(new Run(choice.Title) { Foreground = choice.Finished ? HeaderInk : Ink });
         text.Inlines.Add(new Run($" · {choice.Status}") { Foreground = HeaderInk });
-        var button = Flat(text, $"Link to {choice.Title}", () => PickLink(task, duplicate, choice.Id), new Thickness(4, 1, 4, 1));
+        var button = Flat(text, $"Link to {choice.Title}", () => PickLink(task, kind, choice.Id), new Thickness(4, 1, 4, 1));
         button.Background = Brushes.Transparent;
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.Margin = new Thickness(0, 0, 0, 2);
@@ -207,12 +230,17 @@ public partial class TasksWindow
     }
 
     /// <summary>
-    /// A pick: the duplicate or the related link through the controller. A refusal keeps the picker open, its reason on the
-    /// problem line; one that worked closes it. Internal for the tests.
+    /// A pick: the duplicate, related or fixed-by link through the controller. A refusal keeps the picker open, its reason
+    /// on the problem line; one that worked closes it. Internal for the tests.
     /// </summary>
-    internal void PickLink(Guid task, bool duplicate, Guid other)
+    internal void PickLink(Guid task, LinkPick kind, Guid other)
     {
-        var worked = duplicate ? Actions?.MarkDuplicate?.Invoke(task, other) : Actions?.Relate?.Invoke(task, other);
+        var worked = kind switch
+        {
+            LinkPick.Duplicate => Actions?.MarkDuplicate?.Invoke(task, other),
+            LinkPick.FixedBy => Actions?.MarkFixedBy?.Invoke(task, other),
+            _ => Actions?.Relate?.Invoke(task, other),
+        };
         if (worked == true) EndLink();
     }
 }

@@ -7997,7 +7997,7 @@ public partial class TasksBoardTests
         t.Tasks.AddNote("Unrelated chores", t.Gepha);
         t.Controller.Show();
 
-        t.Window.BeginLink(mine.Id, duplicate: false);
+        t.Window.BeginLink(mine.Id, LinkPick.Related);
         var box = t.Window.LinkBox!;
         box.Text = "claude";
 
@@ -8024,7 +8024,7 @@ public partial class TasksBoardTests
         var copy = t.Tasks.AddNote("Open claude without the task", t.Gepha).Value;
         t.Controller.Show();
 
-        t.Window.BeginLink(copy.Id, duplicate: true);
+        t.Window.BeginLink(copy.Id, LinkPick.Duplicate);
         t.Window.LinkBox!.Text = "button";
         // Enter picks the first match.
         t.Window.LinkBox!.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(t.Window)!, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
@@ -8048,8 +8048,8 @@ public partial class TasksBoardTests
         var original = t.Tasks.AddNote("Original", t.Gepha).Value;
         t.Controller.Show();
 
-        t.Window.BeginLink(parent.Id, duplicate: true);
-        t.Window.PickLink(parent.Id, duplicate: true, original.Id);
+        t.Window.BeginLink(parent.Id, LinkPick.Duplicate);
+        t.Window.PickLink(parent.Id, LinkPick.Duplicate, original.Id);
 
         Assert.NotNull(t.Window.LinkBox);
         Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == parent.Id).IsOpen);
@@ -8080,7 +8080,7 @@ public partial class TasksBoardTests
         using var t = Build();
         var mine = t.Tasks.AddNote("Mine", t.Gepha).Value;
         t.Controller.Show();
-        t.Window.BeginLink(mine.Id, duplicate: false);
+        t.Window.BeginLink(mine.Id, LinkPick.Related);
         var box = t.Window.LinkBox!;
 
         box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(t.Window)!, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });

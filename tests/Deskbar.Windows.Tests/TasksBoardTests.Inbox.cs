@@ -1984,6 +1984,33 @@ public partial class TasksBoardTests
         Assert.Equal(parent, t.Window.InboxPageShown);
     });
 
+    // Deskbar task 29187cc1 (Petre: "it needs to be linked at the top so i can see the task that fixed it. both tasks
+    // should mention eachother"): a fixed task's page shows "Fixed by" in the docked header (FixedByBand), its fixer's page
+    // shows "Fixes" with the fixed task (FixesBand), neither inside the scrolling chat, and each opens the other's page.
+    [Fact]
+    public void A_fixed_task_and_its_fixer_name_each_other_at_the_top_of_their_pages() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var fixer = t.Tasks.AddNote("Operator thread bug reports", t.Gepha).Value.Id;
+        var fixedTask = t.Tasks.AddNote("New message is a plain message", t.Gepha).Value.Id;
+        Assert.True(t.Tasks.MarkFixedBy(fixedTask, fixer).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        Click(LineOf(t.Window, fixedTask));
+
+        var band = Assert.Single(Inside(t.Window.InboxPageContent!).OfType<Button>(), b => Equals(b.Tag, TasksWindow.FixedByBandTag));
+        Assert.DoesNotContain(band, Inside(t.Window.InboxPageScroller!));
+        Assert.Contains(Inside(band).OfType<TextBlock>().Select(b => b.Text), text => text.StartsWith("Operator thread bug reports", StringComparison.Ordinal));
+        Click(band);
+        Assert.Equal(fixer, t.Window.InboxPageShown);
+
+        var fixes = Assert.Single(Inside(t.Window.InboxPageContent!).OfType<Border>(), b => Equals(b.Tag, TasksWindow.FixesBandTag));
+        Assert.DoesNotContain(fixes, Inside(t.Window.InboxPageScroller!));
+        Click(Inside(fixes).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Fixes New message is a plain message"));
+        Assert.Equal(fixedTask, t.Window.InboxPageShown);
+    });
+
     // A real click on a workspace in the chip's move menu moves the task.
     [Fact]
     public void A_click_in_the_chips_move_menu_moves_the_task() => StaThread.Run(() =>

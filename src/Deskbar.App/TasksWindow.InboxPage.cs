@@ -307,6 +307,8 @@ public partial class TasksWindow
             // Its issue chips (task 4c1efc97): a new issue, or one that closed, redraws.
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.Issues).Select(i => i.Link.Key + (i.Closed ? "!" : "")))
             + PermissionSignature(id) + AnswersSignature(view, id)
+            // Its Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing on another page changes this one.
+            + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(FixLinksSignature))
             // A start in flight (task ef2b68c9): the page's play button goes until its session is found (ClaudeAction).
             + (AllRows(view).Any(r => r.Id == id && r.Starting) ? "|starting" : "")
             // A finished task's chat starting or ending a turn (task 6664f5e3, InboxTabs.WithTurnUnderWay): the header's
@@ -757,6 +759,10 @@ public partial class TasksWindow
         var top = new StackPanel();
         // A subtask's parent comes first, above the title (task 9106eaba, ParentBand).
         if (ParentBand(row) is { } parentBand) top.Children.Add(parentBand);
+        // The task whose work fixed this one, and the tasks this one's work fixes, as loud as the parent (Deskbar task
+        // 29187cc1, FixedByBand and FixesBand).
+        if (FixedByBand(row) is { } fixedByBand) top.Children.Add(fixedByBand);
+        if (FixesBand(row) is { } fixesBand) top.Children.Add(fixesBand);
         top.Children.Add(first);
         top.Children.Add(second);
         // WHY IT CANNOT BE CHECKED (task 485ba96b, Petre: "state that the session has no access to logs or whatever else it
@@ -797,13 +803,84 @@ public partial class TasksWindow
     Button? ParentBand(TaskRowView row)
     {
         if (row.ParentId is not { } parentId || row.ParentTitle is not { } parentTitle || Actions?.OpenParent is not { } openParent) return null;
-        var caption = Text($"↑ {SubtaskOfText.ToUpperInvariant()}", 10.5, InboxLook.Blue, FontWeights.Bold, new Thickness(0, 0, 8, 0));
+        var band = Band($"↑ {SubtaskOfText.ToUpperInvariant()}", InboxLook.Blue, parentTitle, $"Parent {parentTitle}", () => openParent(parentId));
+        band.Tag = ParentBandTag;
+        band.ToolTip = $"Open the parent task: {parentTitle}";
+        return band;
+    }
+
+    internal const string FixedByBandTag = "page-fixed-by-band";
+    internal const string FixesBandTag = "page-fixes-band";
+
+    // THE TASK THAT FIXED THIS ONE, AT THE TOP OF ITS PAGE (Deskbar task 29187cc1; Petre, on a task another task's pull
+    // request had fixed: "it needs to be linked at the top so i can see the task that fixed it. both tasks should mention
+    // eachother"). The same band as the parent's (ParentBand), loud and above the title, with a green edge and "✓ FIXED BY"
+    // in green: the fix is good news, and the colour keeps it apart from the blue parent band when a subtask has both. One
+    // click shows the fixing task (Actions.ShowTask, as the thread's link lines do). Null for a task fixed by nothing.
+    Button? FixedByBand(TaskRowView row)
+    {
+        if (row.FixedBy is not { } fixer || Actions?.ShowTask is not { } show) return null;
+        var band = Band("✓ FIXED BY", InboxLook.Green, $"{fixer.Title} · {fixer.Status}", $"Fixed by {fixer.Title}", () => show(fixer.Id));
+        band.Tag = FixedByBandTag;
+        band.ToolTip = $"Show the task whose work fixed this one: {fixer.Title}";
+        return band;
+    }
+
+    // How many fixed tasks the Fixes band lists before it says how many more: the header is docked and never scrolls.
+    const int FixesShown = 6;
+
+    // THE TASKS THIS ONE'S WORK FIXES, AT THE TOP OF ITS PAGE (Deskbar task 29187cc1, the other half of "both tasks should
+    // mention eachother"). A raised block with the same green edge as FixedByBand: "✓ FIXES" in green capitals, then one
+    // line per fixed task, its title in ink and its status dim, each a button that shows that task. A finished one (closed
+    // or Done, as the thread's link lines judge it) is dimmed, so what is still open stands out. Up to FixesShown lines,
+    // then "and N more". Null for a task that fixes nothing.
+    FrameworkElement? FixesBand(TaskRowView row)
+    {
+        if (row.Fixes.Count == 0 || Actions?.ShowTask is not { } show) return null;
+        var lines = new StackPanel();
+        lines.Children.Add(Text("✓ FIXES", 10.5, InboxLook.Green, FontWeights.Bold, new Thickness(4, 0, 0, 3)));
+        row.Fixes.Take(FixesShown).ToList().ForEach(fixedTask =>
+        {
+            var text = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            text.Inlines.Add(new System.Windows.Documents.Run(fixedTask.Title.ReplaceLineEndings(" "))
+                { Foreground = fixedTask.Finished ? InboxLook.Ink2 : InboxLook.Ink, FontWeight = FontWeights.SemiBold });
+            text.Inlines.Add(new System.Windows.Documents.Run($" · {fixedTask.Status}") { Foreground = InboxLook.Ink2 });
+            var line = InboxButton(text, $"Fixes {fixedTask.Title}", () => show(fixedTask.Id), new Thickness(4, 1, 4, 1), Brushes.Transparent, 5,
+                ignoredWhen: ClickIgnored);
+            line.Template = (ControlTemplate)FindResource("LinkButton");
+            line.HorizontalAlignment = HorizontalAlignment.Stretch;
+            line.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            line.ToolTip = $"Show this task: {fixedTask.Title}";
+            lines.Children.Add(line);
+        });
+        if (row.Fixes.Count > FixesShown)
+            lines.Children.Add(Text($"and {row.Fixes.Count - FixesShown} more", 11.5, InboxLook.Ink2, FontWeights.Normal, new Thickness(4, 1, 0, 0)));
+        var block = new Border
+        {
+            Background = InboxLook.Raised,
+            BorderBrush = InboxLook.Green,
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            CornerRadius = new CornerRadius(0, 7, 7, 0),
+            Padding = new Thickness(6, 5, 4, 5),
+            Margin = new Thickness(2, 0, 0, 8),
+            Child = lines,
+            Tag = FixesBandTag,
+        };
+        AutomationProperties.SetName(block, "Fixes");
+        return block;
+    }
+
+    // A band across the top of a page (ParentBand, FixedByBand): a raised button with a coloured edge down its left, the
+    // caption in that colour's capitals, the title in ink cut to one line, a "›" at its end. The whole band is one button.
+    Button Band(string captionText, Brush edge, string title, string automationName, Action click)
+    {
+        var caption = Text(captionText, 10.5, edge, FontWeights.Bold, new Thickness(0, 0, 8, 0));
         caption.VerticalAlignment = VerticalAlignment.Center;
-        var go = Text("›", 15, InboxLook.Blue, FontWeights.Normal, new Thickness(8, 0, 0, 0));
+        var go = Text("›", 15, edge, FontWeights.Normal, new Thickness(8, 0, 0, 0));
         go.VerticalAlignment = VerticalAlignment.Center;
         // The title takes what the caption and the "›" leave, cut with "…" (the full title is in the tooltip); a dock, as
         // OpenSubtaskLink's, because a horizontal stack would let a long title run past the header's edge.
-        var name = Text(parentTitle.ReplaceLineEndings(" "), 13.5, InboxLook.Ink, FontWeights.SemiBold);
+        var name = Text(title.ReplaceLineEndings(" "), 13.5, InboxLook.Ink, FontWeights.SemiBold);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(caption, Dock.Left);
@@ -815,12 +892,12 @@ public partial class TasksWindow
         // The blue edge is a border round the band's face, so the hover fill (InboxButton's) stays inside it.
         var face = new Border
         {
-            BorderBrush = InboxLook.Blue,
+            BorderBrush = edge,
             BorderThickness = new Thickness(3, 0, 0, 0),
             Padding = new Thickness(9, 5, 2, 5),
             Child = parts,
         };
-        var band = InboxButton(face, $"Parent {parentTitle}", () => openParent(parentId), new Thickness(0), InboxLook.Raised, 7, ignoredWhen: ClickIgnored);
+        var band = InboxButton(face, automationName, click, new Thickness(0), InboxLook.Raised, 7, ignoredWhen: ClickIgnored);
         // ACROSS THE WHOLE HEADER, whatever the title's length (review): Flat's FlatButton template centres its content and
         // ignores HorizontalContentAlignment, so a short parent title drew a small chip in the middle. LinkButton is the
         // same template with the content stretched (the Stats view's task links use it). Its hover fills the button's own
@@ -831,11 +908,9 @@ public partial class TasksWindow
         band.MouseLeave += (_, _) => bandFace.Background = InboxLook.Raised;
         // Square at its left, where the blue edge runs, rounded at its right: a rounded corner would cut the edge short.
         bandFace.CornerRadius = new CornerRadius(0, 7, 7, 0);
-        band.Tag = ParentBandTag;
         band.HorizontalAlignment = HorizontalAlignment.Stretch;
         band.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         band.Margin = new Thickness(2, 0, 0, 8);
-        band.ToolTip = $"Open the parent task: {parentTitle}";
         return band;
     }
 

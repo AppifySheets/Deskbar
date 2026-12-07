@@ -274,6 +274,11 @@ public static class ControlUsage
             new("task", "relate <id> --session <session>",
                 "link the session's own task to task <id> as related; both show the link, and a session joining either reads it"),
             new("task", "unrelate <id> --session <session>", "remove the related link between the session's own task and task <id>"),
+            new("task", "fixes <id> --session <session>",
+                "the session's own work fixes task <id> too: both pages show the link, and task <id> closes when this task\n"
+                + "      is reported deployed (unless it still has work of its own)"),
+            new("task", "fixed-by <id> --session <session>",
+                "the session's own task was fixed by task <id>'s work: the same link, made from the fixed side"),
             new("task", "comment-settle <comment-id> --session <session>",
                 "settle one of the session's own comments: it stays but folds away in the tasks window. task answered\n"
                 + "      settles the session's comments written since its question was asked; another session's is refused"),
@@ -310,6 +315,8 @@ public static class ControlUsage
                 + "      duplicate names the original. The rules of close hold (task close)"),
             new("task", "relate <id> <other-id>", "link two tasks as related, as the tasks panel's \"Related to...\" does"),
             new("task", "unrelate <id> <other-id>", "remove the related link between two tasks"),
+            new("task", "fixed-by <id> <by-id>", "record that task <by-id>'s work fixes task <id>, as the tasks panel's \"Fixed by...\" does"),
+            new("task", "unfix <id>", "remove the fixed-by link from a task"),
             new("task", "goal <id> <goal-id>|none",
                 "count a task toward an open goal of any period, as the tasks window's \"...\" menu \"Goal\" does, or toward none"),
             new("task", "snooze <id> 1h|3h|tomorrow|monday|<n>m|<n>h|<n>d",

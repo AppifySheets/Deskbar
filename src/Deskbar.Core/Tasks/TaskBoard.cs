@@ -1410,7 +1410,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? new TaskBoard(Tasks.Where(t => t.Id != id)
                 .Select(t => t.ParentId == id ? t with { ParentId = Maybe<Guid>.None, UpdatedAt = now } : t)
                 .Select(t => t.Related.Contains(id) ? t with { Related = t.Related.Where(r => r != id).ToArray(), UpdatedAt = now } : t)
-                .Select(t => t.DuplicateOf == id ? t with { DuplicateOf = Maybe<Guid>.None, UpdatedAt = now } : t).ToArray())
+                .Select(t => t.DuplicateOf == id ? t with { DuplicateOf = Maybe<Guid>.None, UpdatedAt = now } : t)
+                // A task it fixed keeps whatever the fix did, but not a link naming nothing (Deskbar task 29187cc1).
+                .Select(t => t.FixedBy == id ? t with { FixedBy = Maybe<Guid>.None, UpdatedAt = now } : t).ToArray())
             : Result.Failure<TaskBoard>(NoTask(id.ToString()));
 
     /// <summary>
@@ -1898,13 +1900,65 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public IReadOnlyList<TaskItem> DuplicatesOf(Guid id) =>
         Tasks.Where(t => t.IsDuplicate && t.DuplicateOf.Value == id).OrderByDescending(t => t.UpdatedAt).ToArray();
 
+    // --- fixed by (Deskbar task 29187cc1) -----------------------------------------------------------------------------
+    //
+    // One task's work fixes another: Petre, on a task a pull request of ANOTHER task had fixed, which sat open with no
+    // sign of the fix: "if this is fixed, it should have been closed too" and "it needs to be linked at the top so i can
+    // see the task that fixed it. both tasks should mention eachother". The link lives on the fixed task
+    // (TaskItem.FixedBy) and is read the other way by FixesOf, as Related is, so it has one copy. TaskService writes the
+    // chat lines and closes the fixed tasks once the fixer is reported deployed (CloseFixed); the board only keeps the link.
+
+    /// <summary>
+    /// Records that <paramref name="by"/>'s work fixes <paramref name="id"/>. Refused: an unknown task or fixer, the task
+    /// itself, and a fixer that is itself fixed by <paramref name="id"/> (two tasks each fixing the other is a slip, not a
+    /// fact). The same link again is this same board; a different fixer replaces the old one, the newer word winning, as
+    /// a session that names another fixer knows better than the one before. Only the link and UpdatedAt change, so no
+    /// line moves; closed tasks take it too.
+    /// </summary>
+    public Result<TaskBoard> MarkFixedBy(Guid id, Guid by, DateTimeOffset now) =>
+        Lookup(id).Bind(task => Lookup(by).Bind(fixer =>
+            fixer.Id == id ? Result.Failure<TaskBoard>("A task cannot be fixed by itself")
+            : fixer.FixedBy == id ? Result.Failure<TaskBoard>($"Task {Short(fixer.Id)} is already fixed by {Short(id)}, so it cannot fix it")
+            : task.FixedBy == fixer.Id ? Result.Success(this)
+            : Result.Success(Replaced(task with { FixedBy = fixer.Id, UpdatedAt = now }))));
+
+    /// <summary>
+    /// Removes the fixed-by link from <paramref name="id"/>. A task fixed by nothing is the same board; an unknown task is
+    /// refused.
+    /// </summary>
+    public Result<TaskBoard> UnmarkFixedBy(Guid id, DateTimeOffset now) =>
+        Lookup(id).Map(task => task.FixedBy.HasNoValue ? this : Replaced(task with { FixedBy = Maybe<Guid>.None, UpdatedAt = now }));
+
+    /// <summary>The task whose work fixed <paramref name="task"/>, when it names one still on the board.</summary>
+    public Maybe<TaskItem> FixedByTarget(TaskItem task) =>
+        task.FixedBy.HasValue ? Tasks.TryFirst(t => t.Id == task.FixedBy.Value) : Maybe<TaskItem>.None;
+
+    /// <summary>
+    /// The tasks <paramref name="id"/>'s work fixes, open ones first in the pile's order, then closed ones latest closed
+    /// first, as related tasks are listed.
+    /// </summary>
+    public IReadOnlyList<TaskItem> FixesOf(Guid id) => Listed(Tasks.Where(t => t.Id != id && t.FixedBy == id));
+
+    /// <summary>
+    /// A fixed task inherits its fixer's deploy (TaskService.CloseFixed): each of <paramref name="evidence"/>'s reports
+    /// (the fixer's pull requests, with the fixer's own time and note) that the task does not hold yet is added to its
+    /// TaskItem.Deployed. Unlike MarkDeployed it asks for no pull request of the task's own: the fixed task usually has
+    /// none, since another task's pull request did its work, and the report is the fixer's word, already given. Nothing
+    /// new is this same board; an unknown task is refused.
+    /// </summary>
+    public Result<TaskBoard> InheritDeploy(Guid id, IReadOnlyList<DeployedPullRequest> evidence, DateTimeOffset now) =>
+        Lookup(id).Map(task => evidence.Where(e => task.Deployed.All(d => d.Key != e.Key)).DistinctBy(e => e.Key).ToArray() is { Length: > 0 } fresh
+            ? Replaced(task with { Deployed = [.. task.Deployed, .. fresh], DeployUnknown = Maybe<DeployUnknownReport>.None, UpdatedAt = now })
+            : this);
+
     /// <summary>
     /// Everything linked to a task (<see cref="TaskLinks"/>), or none for an unknown task and for one with no links, so a
     /// caller prints nothing for an unlinked task.
     /// </summary>
     public Maybe<TaskLinks> Links(Guid id) =>
         Tasks.TryFirst(t => t.Id == id).Bind(task =>
-            new TaskLinks(task, DuplicateTarget(task), DuplicatesOf(id), RelatedOf(id)) is var links && !links.IsEmpty
+            new TaskLinks(task, DuplicateTarget(task), DuplicatesOf(id), RelatedOf(id)) { FixedBy = FixedByTarget(task), Fixes = FixesOf(id) } is var links
+            && !links.IsEmpty
                 ? Maybe.From(links)
                 : Maybe<TaskLinks>.None);
 
