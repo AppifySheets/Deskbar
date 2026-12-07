@@ -23,17 +23,24 @@ namespace Deskbar.App;
 // TasksBoard.ShowKind). It never closes the panel: "+N more" / "All tasks" is the toggle. The tooltip names the tasks behind
 // the button, up to KindTipTitles of them, so a glance says what is there without opening anything.
 //
-// THE OLD WAY IS ONE CLICK BACK. The Inbox's Filter sheet has "Claude lines on the bar" (AppState.TasksPanel.ClaudeLinesOnBar);
-// ticked, no button is drawn and the Claude tasks are lines again, with the Waiting on you block, its caption and its fold
-// (FloatingBar.TaskList.cs), exactly as before.
+// ONLY WHEN THE BAR IS FULL (Deskbar task 700c05fa, Deskbar-reports #25: with few tasks the buttons sent every look at a
+// Claude task through the panel). Petre: "by default all tasks live in the main bar, only when the bar gets full Claude's
+// tasks are grouped as they are now", and option B of https://claude.ai/artifact/9uqN4uhJhzMhXUNgQFTCBy, "kind by kind".
+// So the Claude tasks are lines, with the Waiting on you block, its caption and its fold (FloatingBar.TaskList.cs), while
+// they fit; once they do not, the kinds fold into their buttons one at a time, working first and questions last
+// (BarKinds.FoldOrder), until the lines left fit. Which kinds fold is PaintTaskList's call (KindsToFoldNow); a kind not
+// folded has no button, and its lines are on the list. With every kind folded the bar is the one described above.
+//
+// "Keep Claude lines when full" in the Inbox's Filter sheet (AppState.TasksPanel.ClaudeLinesOnBar, the box that used to read
+// "Claude lines on the bar") folds nothing ever: the lines stay and the list scrolls.
 public partial class FloatingBar
 {
     // What a kind button's press does: App points it at TasksBoard.ShowKind. Left null (the bar's own tests), the buttons are
     // drawn and a press does nothing, so the tests can still read them.
     internal Action<BarKind>? OpenKind { get; init; }
 
-    // The Inbox's "Claude lines on the bar" checkbox, as the panel saves it (see the header). No panel state yet is unticked:
-    // the new bar.
+    // The Inbox's "Keep Claude lines when full" checkbox, as the panel saves it (see the header). No panel state yet is
+    // unticked: kinds fold once the bar is full.
     bool ClaudeLinesOnBar => manager.State.TasksPanel?.ClaudeLinesOnBar ?? false;
 
     // How many titles a button's tooltip lists before it says how many more there are.
@@ -65,10 +72,12 @@ public partial class FloatingBar
     }
 
     /// <summary>
-    /// What the kind buttons do with the Claude lines, in the pile's order. <c>Counted</c>: each line a button counts, with
-    /// its kind. <c>OffTheList</c>: the ids of Petre's lines that leave the bar's list, the counted ones and the ones
-    /// "working" no longer counts (below). A line of his in neither stays a line on the bar (PaintTaskList): one whose mark
-    /// has no kind, and one the panel lists among the notes.
+    /// The Claude lines a folded kind takes off the bar, in the pile's order, each with its kind: <c>Counted</c>, its kind's
+    /// button counts it; <c>Mine</c>, it is one of Petre's lines (NeedsYou), so folding its kind takes it off the bar's list.
+    /// A line counted but not his (another assignee's turn in flight) is only ever counted; one of his not counted (under
+    /// "working" with no turn in flight, below) leaves the list with no button. A line of his not here at all stays a line
+    /// whatever folds (PaintTaskList): one whose mark has no kind, and one the panel lists among the notes. Which kinds fold
+    /// is the bar's call (FoldedKindLines, task 700c05fa): none while the lines fit.
     /// </summary>
     // IDLE WITH NO SESSION AT WORK STAYS A LINE (review of task a0dabf4c, finding 3). A Claude task assigned to Petre, in
     // progress or backlog, whose session is not live (he took it back in the panel, or a status change cleared its "went
@@ -98,9 +107,9 @@ public partial class FloatingBar
     // Idle, and it keeps its line). A Done task of his with a turn in flight moves from "finished" to "working" until the
     // turn ends, as its panel line does (InboxTabs.DoneAtWork). With no list the old rules stand, the stepper is hidden
     // then, and only his lines count.
-    (IReadOnlyList<(TaskLine Line, BarKind Kind)> Counted, IReadOnlySet<Guid> OffTheList) KindLinesOf(IEnumerable<TaskLine> claudeLines)
+    IReadOnlyList<KindTaken> KindLinesOf(IEnumerable<TaskLine> claudeLines)
     {
-        if (taskService is not { } service) return NoKindLines;
+        if (taskService is not { } service) return [];
         var byId = service.Board.Tasks.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
         var busy = ClaudeBusyTest;
         bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
@@ -113,15 +122,15 @@ public partial class FloatingBar
                     // Under "working" with no turn in flight: off the list, in no button (see above).
                     ? busy is not null && kind.Value == BarKind.Working && mark != InboxMark.Working ? KindFate.Off : KindFate.CountedAs(kind.Value)
                     : KindFate.LeftAlone;
-        var fates = claudeLines
+        return claudeLines
             .Select(line => (Line: line, Fate: byId.TryGetValue(line.Id, out var task) ? FateOf(line, task) : KindFate.LeftAlone))
-            .Where(x => x.Fate.Taken).ToArray();
-        return (fates.Where(x => x.Fate.Kind.HasValue).Select(x => (x.Line, x.Fate.Kind.Value)).ToArray(),
-            fates.Where(x => NeedsYou(x.Line)).Select(x => x.Line.Id).ToHashSet());
+            .Where(x => x.Fate.Taken)
+            .Select(x => new KindTaken(x.Line, x.Fate.Kind.GetValueOrDefault(BarKind.Working), x.Fate.Kind.HasValue, NeedsYou(x.Line)))
+            .ToArray();
     }
 
-    // What KindLinesOf does with one Claude line: LeftAlone (it stays a line if it is Petre's), Off (it leaves the list and
-    // no button counts it) or CountedAs a kind (it leaves the list and that kind's button counts it).
+    // What KindLinesOf does with one Claude line: LeftAlone (it stays a line if it is Petre's), Off (it leaves the list
+    // with "working" and no button counts it) or CountedAs a kind (it leaves the list with that kind, whose button counts it).
     readonly record struct KindFate(bool Taken, Maybe<BarKind> Kind)
     {
         public static readonly KindFate LeftAlone = new(false, Maybe<BarKind>.None);
@@ -129,9 +138,25 @@ public partial class FloatingBar
         public static KindFate CountedAs(BarKind kind) => new(true, kind);
     }
 
-    // No Claude line counted or taken off: the old lines are on ("Claude lines on the bar"), or no task service.
-    static readonly (IReadOnlyList<(TaskLine Line, BarKind Kind)> Counted, IReadOnlySet<Guid> OffTheList) NoKindLines =
-        ([], System.Collections.Immutable.ImmutableHashSet<Guid>.Empty);
+    /// <summary>One Claude line a kind takes when it folds (see <see cref="KindLinesOf"/>). An Off line's kind is Working.</summary>
+    internal readonly record struct KindTaken(TaskLine Line, BarKind Kind, bool Counted, bool Mine);
+
+    /// <summary>
+    /// What folding <paramref name="folded"/> does: <c>Counted</c>, each line those kinds' buttons count, with its kind;
+    /// <c>OffTheList</c>, the ids of Petre's lines that leave the bar's list with them. No kind folded, nothing either.
+    /// The selected task (<paramref name="keep"/>) keeps its line and is not counted (review of task 700c05fa): a terminal
+    /// brought to the front selects its task (#477), and a line folded into a button could not show that.
+    /// </summary>
+    static (IReadOnlyList<(TaskLine Line, BarKind Kind)> Counted, IReadOnlySet<Guid> OffTheList) FoldedKindLines(
+        IReadOnlyList<KindTaken> taken, IReadOnlySet<BarKind> folded, Maybe<Guid> keep = default)
+    {
+        var goes = taken.Where(t => folded.Contains(t.Kind) && !(t.Mine && keep.HasValue && t.Line.Id == keep.Value)).ToArray();
+        return (goes.Where(t => t.Counted).Select(t => (t.Line, t.Kind)).ToArray(),
+            goes.Where(t => t.Mine).Select(t => t.Line.Id).ToHashSet());
+    }
+
+    // No kind folds: the lines fit, or "Keep Claude lines when full" is ticked.
+    static readonly IReadOnlySet<BarKind> NoKindsFolded = System.Collections.Immutable.ImmutableHashSet<BarKind>.Empty;
 
     // A Claude line's mark for its kind: the bar's own mark (BarMarkOf) plus the panel's one extra fact, whether Petre's
     // reply is the last word on the question (task 1500626c, RepliedTasks). The panel moves such a question to the Claude

@@ -173,7 +173,10 @@ public partial class FloatingBar
         // and the highlight below then finds it.
         // And the other way round (review finding 2): a line drawn only because it was selected folds as soon as the
         // selection leaves it, in answer to that click, not at some later paint that would move the lines on its own.
-        if ((selection.Current is { HasValue: true } picked && waitingFold.Folded.Any(l => l.Id == picked.Value)) || waitingFold.KeptSelected)
+        // The same both ways for a kind folded into its button (task 700c05fa, FoldedKindLines' `keep`): while any kind is
+        // folded, a change of selection repaints, which is cheap when it moves nothing (the paint's shape check).
+        if ((selection.Current is { HasValue: true } picked && waitingFold.Folded.Any(l => l.Id == picked.Value)) || waitingFold.KeptSelected
+            || kindsFolded)
             PaintTaskList();
         (taskLinesPanel?.Children.OfType<Button>() ?? []).Where(b => b.Tag is TaskLine).ToList().ForEach(button =>
         {
@@ -348,11 +351,80 @@ public partial class FloatingBar
     /// <summary>The pass itself (see above), internal so the tests can run it after their own layout.</summary>
     internal void FitTaskListToFreeHeight()
     {
-        var slots = SizeToContent == SizeToContent.Manual ? LinesThatFit().GetValueOrDefault(taskListSlots) : TaskListSlots;
-        if (slots == taskListSlots || TaskListMustWait) return;
+        var docked = SizeToContent == SizeToContent.Manual;
+        var slots = docked ? LinesThatFit().GetValueOrDefault(taskListSlots) : TaskListSlots;
+        // The room is remembered as well, for the kinds' fold (KindsToFoldNow, task 700c05fa): a room that grew or shrank
+        // can unfold a kind or fold one more with the slot count unchanged. Half a DIP of change is layout rounding.
+        var room = docked ? LineRoom() : null;
+        var roomMoved = room is { } r && (taskLineRoom is not { } was || Math.Abs(r - was) > 0.5);
+        if ((slots == taskListSlots && !roomMoved) || TaskListMustWait) return;
         taskListSlots = slots;
+        if (room is not null) taskLineRoom = room;
         PaintTaskList();
     }
+
+    // The room the lines had at the last fit pass on a docked bar (LineRoom), or none before one ran or on a floating bar.
+    double? taskLineRoom;
+
+    // Whether the last paint folded any kind into its button (KindsToFoldNow), its buttons on show or not: a selected line it
+    // kept leaves no button, and the selection moving off it must still fold it (PaintTaskSelection).
+    bool kindsFolded;
+
+    // WHICH KINDS FOLD (task 700c05fa; BarKinds.FoldOrder, FloatingBar.KindButtons.cs): none while every line fits, else
+    // the fewest, least urgent first, after which the lines left fit. "Fit" is the list as it would be drawn, the Waiting on
+    // you fold and its group line included, against the room:
+    //   - a floating bar, or a docked one before its first fit pass, has its slot count (three floating), and the lines
+    //     fit when they are no more than that;
+    //   - a docked bar fits them in the room its last fit pass measured (taskLineRoom), each line at its own remembered
+    //     height and one never drawn at the tallest one known, as LinesThatFit counts them; three lines always "fit", the
+    //     list's floor.
+    // WHY IT SETTLES (the C-1 freeze of 187cf4a is the warning: a count that flips on every pass queues passes for ever).
+    // The room does not depend on which lines are drawn (LineRoom), only on the kind buttons' row above them: folding
+    // shows that row, which leaves less room, which can only fold more; unfolding hides it, which leaves more, which can
+    // only keep the lines. And a folded line's height is not forgotten (foldHeightKeys): were it forgotten, a guess
+    // lower than its real height could unfold it, its real height fold it again, and so on.
+    // The list weighed is the one the paint draws: the lines in their undo window among them (WithPendingCloses), so
+    // closing a line on a full bar does not unfold a kind above it while its Undo is under the pointer (Ruling 10); and
+    // the selected line never folds into a button (FoldedKindLines' `keep`), as FoldSubtasks and FoldWaiting keep it too.
+    IReadOnlySet<BarKind> KindsToFoldNow(IReadOnlyList<TaskLine> mine, IReadOnlyList<KindTaken> taken, IReadOnlySet<Guid> underOpenParent)
+    {
+        // Each line's height key worked out once for the whole decision: the same line comes up in up to six lists.
+        var keyOf = new Dictionary<TaskLine, string>();
+        return BarKinds.KindsToFold(kinds =>
+        {
+            var off = FoldedKindLines(taken, kinds, selection.Current).OffTheList;
+            var flat = mine.Where(l => !off.Contains(l.Id)).ToArray();
+            var lines = FoldSubtasks(WithPendingCloses(flat, pendingCloses), Subtasks, underOpenParent, selection.Current);
+            return LinesFit(FoldWaiting(lines, WaitingKept, selection.Current), line => keyOf.TryGetValue(line, out var key) ? key : keyOf[line] = HeightKeyOf(line));
+        });
+    }
+
+    // Whether these lines, as the Waiting on you fold leaves them, fit the list (see KindsToFoldNow).
+    //
+    // A LINE NOT MEASURED YET COUNTS AT THE SHORTEST HEIGHT KNOWN (review of task 700c05fa, finding 1). Its kind is
+    // folded, so it is never drawn and its height is never learnt: counted at the tallest (a note wrapped onto two
+    // lines), a kind could stay folded for good with room for all its lines. Counted short, the kind unfolds, its lines
+    // are drawn and measured (foldHeightKeys keeps them), and if they do not fit after all it folds again: one flip.
+    bool LinesFit(WaitingFold fold, Func<TaskLine, string> keyOf)
+    {
+        var lines = WithGroupStarts(fold.Lines);
+        var count = lines.Count + (fold.Any ? 1 : 0);
+        var docked = SizeToContent == SizeToContent.Manual;
+        if (count <= TaskListSlots) return true;
+        if (!docked || taskLineRoom is not { } room) return count <= TaskSlotsNow;
+        var keys = lines.Select(keyOf).ToArray();
+        foldHeightKeys.UnionWith(keys);
+        var known = keys.Select(key => taskLineHeights.TryGetValue(key, out var h) ? h : (double?)null).ToList();
+        if (fold.Any) known.Insert(Math.Min(fold.At, known.Count), waitingGroupHeight);
+        var shortest = known.OfType<double>().Where(h => h > 0).DefaultIfEmpty(0).Min();
+        // Nothing measured yet: no answer from heights, so the slot count decides until the first lines are laid out.
+        if (shortest <= 0) return count <= TaskSlotsNow;
+        return known.Sum(h => h ?? shortest) <= room + 0.01;
+    }
+
+    // The height keys of every line the last fold decision weighed, so RememberLineHeights keeps the heights of lines a
+    // folded kind took off the list (see KindsToFoldNow, WHY IT SETTLES).
+    readonly HashSet<string> foldHeightKeys = [];
 
     // How many lines fit in the room (see above), or none when nothing can be measured yet (no layout, no line drawn):
     // the count then stays as it is. While the list is expanded in place every line is on show and the count is moot.
@@ -404,7 +476,8 @@ public partial class FloatingBar
     {
         (taskLinesPanel?.Children.OfType<Button>() ?? []).Where(b => b.Tag is TaskLine && b.ActualHeight > 0).ToList()
             .ForEach(b => taskLineHeights[HeightKeyOf((TaskLine)b.Tag)] = b.ActualHeight + b.Margin.Top + b.Margin.Bottom);
-        var current = allTaskLines.Select(HeightKeyOf).ToHashSet();
+        // The lines drawn, and the ones a folded kind took off (task 700c05fa, foldHeightKeys).
+        var current = allTaskLines.Select(HeightKeyOf).Concat(foldHeightKeys).ToHashSet();
         taskLineHeights.Keys.Where(key => !current.Contains(key)).ToList().ForEach(key => taskLineHeights.Remove(key));
         // The group line's height (one line of text, so its words never change it; the text size does, and the next
         // layout reads it again).
@@ -1179,22 +1252,26 @@ public partial class FloatingBar
                 OpensClaudeSession is { } opens ? t => t.Assignee.IsMe && opens(t) : null)
             .ToArray();
         var mine = everyLine.Where(NeedsYou).ToArray();
-        // ONLY NOTES, UNLESS "Claude lines on the bar" IS TICKED (task a0dabf4c, FloatingBar.KindButtons.cs): the Claude
-        // lines leave the list and are counted in the kind buttons above it. Everything below (subtasks, the fold, the
-        // slots, "+N more") then works on the notes alone, so "+N more" counts notes. A Claude line KindLinesOf neither
-        // counts nor takes off (an idle one the panel lists among the notes) keeps its line, so it does not go missing.
-        var kindLines = ClaudeLinesOnBar ? NoKindLines : KindLinesOf(everyLine.Where(l => l.Claudes));
-        var claudeLines = kindLines.Counted;
-        // Claude's tasks running or about to run, any assignee (task bb7c200c, FloatingBar.RunChip.cs): the chip after the
-        // kind buttons, drawn whether or not "Claude lines on the bar" is ticked.
-        var runs = RunEntriesNow();
-        var flat = mine.Where(l => !kindLines.OffTheList.Contains(l.Id)).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
         // Warehouse parent and its subtasks under it: "same checkbox"). One setting, saved by the panel, so the bar and
         // the panel never disagree; a state pulse rebuilds the bar, and the rebuild repaints this list.
         // Every subtask with an open parent folds, its parent on the bar or not (task 4c01747c: a snoozed parent, or one
         // assigned to Claude, is never on the bar, and Petre still expects its subtasks gone; see FoldSubtasks).
         var underOpenParent = TaskViews.UnderOpenParent(taskService.Board);
+        // CLAUDE LINES UNTIL THE BAR IS FULL, THEN ONE KIND AT A TIME (task 700c05fa, FloatingBar.KindButtons.cs). The
+        // kinds folded leave the list and are counted in their buttons above it (task a0dabf4c); everything below
+        // (subtasks, the Waiting on you fold, the slots, "+N more") then works on the lines left. A Claude line
+        // KindLinesOf never takes (an idle one the panel lists among the notes) keeps its line whatever folds.
+        IReadOnlyList<KindTaken> taken = ClaudeLinesOnBar ? [] : KindLinesOf(everyLine.Where(l => l.Claudes));
+        foldHeightKeys.Clear();
+        var folded = taken.Count == 0 ? NoKindsFolded : KindsToFoldNow(mine, taken, underOpenParent);
+        var kindLines = FoldedKindLines(taken, folded, selection.Current);
+        kindsFolded = folded.Count > 0;
+        var claudeLines = kindLines.Counted;
+        // Claude's tasks running or about to run, any assignee (task bb7c200c, FloatingBar.RunChip.cs): the chip after the
+        // kind buttons, drawn whatever folds.
+        var runs = RunEntriesNow();
+        var flat = mine.Where(l => !kindLines.OffTheList.Contains(l.Id)).ToArray();
         var open = FoldSubtasks(UnderParents(flat), Subtasks, underOpenParent, selection.Current);
         // A closed line whose task is open again (reopened from the pipe, say) is not pending any more: the task is back
         // in the pile under its own line.
@@ -2126,6 +2203,8 @@ public partial class FloatingBar
     internal void FoldTaskListForFloating()
     {
         taskListSlots = TaskListSlots;
+        // A floating bar has no measured room: its three slots decide which kinds fold (LinesFit).
+        taskLineRoom = null;
         lastTaskListShape = null;
         PaintTaskList(evenUnderPress: true);
     }

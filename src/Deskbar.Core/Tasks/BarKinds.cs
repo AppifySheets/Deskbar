@@ -8,6 +8,8 @@ namespace Deskbar.Core.Tasks;
 // bar used to draw as a line (the ones assigned to him: Ruling 57, FloatingBar.NeedsYou) is counted instead, by what it
 // waits on, and each kind with at least one task is one small button above the notes: "9 questions", "15 to merge",
 // "9 to deploy", "58 finished", "30 working". A press opens the tasks panel at that kind's section (FloatingBar.KindButtons.cs).
+// Since task 700c05fa a kind folds into its button only once the bar is full, one kind at a time (FoldOrder, below);
+// until then its tasks are lines like the notes.
 //
 // THE KIND COMES FROM THE LINE'S MARK (InboxTabs.MarkOf, the mark the bar's own lines and the panel's Inbox already draw),
 // so a button can never count a task under a word its line in the panel contradicts. The mapping:
@@ -75,6 +77,25 @@ public static class BarKinds
         BarKind.Finished => InboxMark.Finished,
         _ => InboxMark.Working,
     };
+
+    // LINES UNTIL THE BAR IS FULL, THEN ONE KIND AT A TIME (Deskbar task 700c05fa, Deskbar-reports #25; Petre: "by default
+    // all tasks live in the main bar, only when the bar gets full Claude's tasks are grouped as they are now", then option
+    // B of the mockup, https://claude.ai/artifact/9uqN4uhJhzMhXUNgQFTCBy: "kind by kind"). Every Claude task that needs
+    // him is a line while the lines fit. Once they do not, the kinds fold into their buttons one at a time, the least
+    // urgent first, so what stops work stays readable longest and one task more folds one kind, not the whole bar:
+    // working, finished, to deploy, to merge, and questions last. That is the enum's order backwards.
+
+    /// <summary>The order the kinds fold into their buttons when the bar is full: the least urgent first.</summary>
+    public static IReadOnlyList<BarKind> FoldOrder { get; } = Enum.GetValues<BarKind>().Reverse().ToArray();
+
+    /// <summary>
+    /// The kinds to fold: the shortest run of <see cref="FoldOrder"/> (none first) after which <paramref name="fits"/>
+    /// says the bar's lines fit, or every kind when even that leaves them too many (the notes alone overflow).
+    /// </summary>
+    public static IReadOnlySet<BarKind> KindsToFold(Func<IReadOnlySet<BarKind>, bool> fits) =>
+        Enumerable.Range(0, FoldOrder.Count + 1)
+            .Select(n => (IReadOnlySet<BarKind>)FoldOrder.Take(n).ToHashSet())
+            .FirstOrDefault(fits) ?? FoldOrder.ToHashSet();
 
     /// <summary>The Inbox tab a kind's tasks are listed under: Claude for the ones still working, Needs you for the rest.</summary>
     public static InboxTab TabOf(BarKind kind) => kind == BarKind.Working ? InboxTab.Claude : InboxTab.NeedsYou;

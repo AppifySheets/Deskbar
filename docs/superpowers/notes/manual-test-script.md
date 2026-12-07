@@ -1644,7 +1644,8 @@ DR9. A task that is not Done yet but whose pull request merged (task 1afbd44f), 
 
 ## Only notes on the bar, Claude's tasks as kind buttons
 
-(Task a0dabf4c.) A docked bar, the tasks panel on the Inbox and closed, **Claude lines on the bar** unticked (the default).
+(Task a0dabf4c.) A docked bar, the tasks panel on the Inbox and closed, **Keep Claude lines when full** unticked (the
+default), and more tasks than the bar has room for, so every kind has folded (task 700c05fa, KF1-KF4).
 
 KB1. With Claude tasks waiting on you (a plain question, a question asking to merge a pull request, one waiting for a
      deploy), a Done Claude task and two notes: the bar's lines are the two notes alone. Above them, under the add row,
@@ -1656,15 +1657,30 @@ KB3. Click "1 to deploy": the tasks panel opens on Needs you, scrolled so the To
      pill: the page closes and the list shows.
 KB4. A session asks a new question: "1 question" becomes "2 questions" without the notes moving. Answer and settle it:
      the count goes back down; a kind that reaches zero loses its pill.
-KB5. Tick **Claude lines on the bar** in the Inbox's Filter sheet: the pills go and the Claude tasks are lines again,
+KB5. Tick **Keep Claude lines when full** in the Inbox's Filter sheet: the pills go and the Claude tasks are lines again,
      with the NEEDS YOU caption and the fold of WG1 below. Untick it: back to KB1. Restart Deskbar: the box keeps its
      state.
 KB6. On a floating bar: the pills stay in sight above the three-line view whatever is scrolled.
 
+## Claude lines until the bar is full, then kind by kind
+
+(Task 700c05fa, Deskbar-reports #25.) The tasks panel closed, **Keep Claude lines when full** unticked (the default).
+
+KF1. A floating bar with one note and one Claude question: both are lines, the question with its mark and the NEEDS YOU
+     caption; no pill above them.
+KF2. Add a Done Claude task and a working one of yours (in progress, its session at work): four lines do not fit the
+     floating bar's three, so a "1 working" pill appears and the working line goes; the question and the Done task stay
+     lines. Add a note: "1 finished" joins it and the Done line goes. Close that note: "1 finished" goes, its line is back.
+KF3. Dock the bar to a screen edge with the same tasks: with the screen's height free every task is a line and no pill
+     shows. Drag the bar's rows up (add workspaces, or make the screen shorter) until the lines no longer fit: kinds fold
+     one at a time, working first and questions last, and the bar does not flicker between two looks.
+KF4. Tick **Keep Claude lines when full** in the Inbox's Filter sheet: no pill, every Claude task a line, the list
+     scrolls. Untick it: back to KF2.
+
 ## The bar's waiting block folds after three
 
-(Task 39f4cc8a.) A docked bar, the tasks panel closed, Subtasks ticked, **Claude lines on the bar** ticked (task
-a0dabf4c: unticked, the bar has no waiting block, KB1).
+(Task 39f4cc8a.) A docked bar, the tasks panel closed, Subtasks ticked, **Keep Claude lines when full** ticked (task
+700c05fa: unticked, a full bar folds kinds out of the block, KF2).
 
 WG1. With six tasks waiting on you (questions or Done) and one important note: the bar shows three waiting lines,
      then one line "+3 more waiting on you", then the important note right under it. The group line is orange when a
@@ -1749,7 +1765,7 @@ AS3c. Make a start fail (a workspace whose one folder is untrusted): Enter still
      offer, no window opens, and the chip drops the task once the start has given up.
 AS3d. Manage, Settings: under "Claude Code sessions keep their tasks in the task list" there is no "Open a started
      task in its own window" box any more (task bb7c200c). A profile that had it unticked still starts as before.
-AS3e. Tick "Claude lines on the bar" in the Inbox's Filter sheet: the chip stays, still counting Claude's own tasks.
+AS3e. Tick "Keep Claude lines when full" in the Inbox's Filter sheet: the chip stays, still counting Claude's own tasks.
      With no session running and nothing waiting to start, the chip is gone.
 AS4. In a workspace whose tasks know several folders (or none), the button adds the note and opens the folder pick
      list at the pointer, as "Start Claude on this" does. Esc on the list leaves a plain note.
