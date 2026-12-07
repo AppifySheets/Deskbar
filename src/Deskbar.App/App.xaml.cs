@@ -1144,12 +1144,15 @@ public partial class App : Application
     // the count of Deskbar's own work waiting for a slot added once ClaudeSessions is built (UsagePace.WithPace). UI thread.
     // With no reading kept and a last attempt that got none, the line is a faint "5h ?" whose tooltip says why
     // (UsageAttempts.MissingLine, Deskbar-reports #31), without the pace: a pace worked out with no reading says nothing.
+    // While the Claude login is dead, its red line goes first (ClaudeSessions.LoginLine, task f106a9d2): the meter's last
+    // reading says nothing then, and this is the one place Petre is told.
     Maybe<Core.Tasks.UsageLine> UsageLineNow() =>
-        Core.Tasks.UsageMeter.Line(manager!.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local)
+        (claudeSessions is { } dead && dead.LoginLine() is { HasValue: true } login ? login : Maybe<Core.Tasks.UsageLine>.None)
+        .Or(() => Core.Tasks.UsageMeter.Line(manager!.State.Usage, DateTimeOffset.Now, TimeZoneInfo.Local)
             .Map(line => claudeSessions is { } sessions
                 ? Core.Tasks.UsagePace.WithPace(line, sessions.CurrentPace(), sessions.Waiting(), TimeZoneInfo.Local)
                 : line)
-            .Or(() => Core.Tasks.UsageAttempts.MissingLine(manager.State.Usage, claudeSessions?.LastUsageAttempt, TimeZoneInfo.Local));
+            .Or(() => Core.Tasks.UsageAttempts.MissingLine(manager.State.Usage, claudeSessions?.LastUsageAttempt, TimeZoneInfo.Local)));
 
     // The debug dump's "Claude usage meter" section (UsageAttempts.Describe): the reading kept and the last attempt.
     string UsageForDump() =>

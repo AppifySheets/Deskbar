@@ -663,7 +663,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 : Result.Failure<string>("The start did not go.")), TaskContinuationOptions.ExecuteSynchronously);
             return went;
         }
-        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts())) return Launch(task, folder, model, reason);
+        // Task f106a9d2: nor while the Claude login is dead (LoginHoldsStarts); his click (uncapped) still goes.
+        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts() && !LoginHoldsStarts())) return Launch(task, folder, model, reason);
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason, scheduler.Now));
         tasks.SetStatusLine(task.Id, StartQueuedLine + StartHeldBecause())
@@ -941,7 +942,7 @@ public sealed partial class ClaudeSessions : IDisposable
         });
         if (held.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => held.All(pair => pair.Pending != pending)));
         pendingStarts = ImmutableQueue.CreateRange(StartOrder.Of(pendingStarts, pending => Current(pending.TaskId), pending => pending.Asked));
-        while (!pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts())
+        while (!pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts() && !LoginHoldsStarts())
         {
             pendingStarts = pendingStarts.Dequeue(out var next);
             var task = Current(next.TaskId);
@@ -2022,9 +2023,12 @@ public sealed partial class ClaudeSessions : IDisposable
                 AbsentSince,
                 // Task daeaa26c: a session stopped on a usage limit waits for the reset, then is woken (a listed one is
                 // stopped first). Read from the transcript's tail, cached until the file changes (LastTurnError).
-                resuming ? LimitError : null,
+                // Task f106a9d2: a session stopped on a dead login is handed over the same way (KeeperError)...
+                resuming ? KeeperError : null,
                 // Task e948b383: or sooner, once a transcript shows the API answering again after its error.
-                resuming ? LimitLifted : Maybe<DateTimeOffset>.None)
+                resuming ? LimitLifted : Maybe<DateTimeOffset>.None,
+                // ...and woken once the usage probe has answered after its error (ClaudeSessions.Login.cs).
+                resuming ? loginBackAt : Maybe<DateTimeOffset>.None)
             // A task the caller leaves alone (a resting usage investigator, `leaveAlone`) gets no resume, nor the give-up
             // that only follows resumes.
             .Where(step => step switch
@@ -2046,6 +2050,8 @@ public sealed partial class ClaudeSessions : IDisposable
         // ...and the folders of those still waiting are kept for a restart (task 6ea4e6fb).
         SaveWaitingStarts();
         NoteLimits(listed, now, resuming);
+        // Task f106a9d2: the same for sessions stopped on a dead Claude login (ClaudeSessions.Login.cs).
+        NoteLogins(listed, resuming);
         // Task 777a8519: a resume the cap holds says so on its task, and the line goes once it is no longer queued. After
         // NoteLimits, which takes back a "Stopped on the usage limit" line at the reset, so the poll that clears that line
         // writes this one at once instead of one poll later.
@@ -2286,8 +2292,11 @@ public sealed partial class ClaudeSessions : IDisposable
     /// Whether the session is stopped on a usage limit whose reset, plus SessionKeeper.LimitMargin, is still ahead (A4 and
     /// A5 of the limit-resume fix). A wake Deskbar authors for such a session goes to its inbox, and its task is not stalled.
     /// </summary>
+    /// A session stopped on a dead Claude login is held the same way until the probe sees the login work (HeldByLogin,
+    /// task f106a9d2).
     public bool HeldByLimit(TaskSession session) =>
-        LimitedUntil(session).Map(resetsAt => scheduler.Now < SessionKeeper.WakeAfterLimit(resetsAt)).GetValueOrDefault(false);
+        LimitedUntil(session).Map(resetsAt => scheduler.Now < SessionKeeper.WakeAfterLimit(resetsAt)).GetValueOrDefault(false)
+        || HeldByLogin(session);
 
     // The latest sessions of open Claude tasks that are held by the usage limit (A4).
     IReadOnlySet<string> LimitHeldSessions() =>
@@ -2647,7 +2656,8 @@ public sealed partial class ClaudeSessions : IDisposable
         // Deskbar's own messages held for a slot (CommentWaker, usage pacing step 3) wait too, and so do sessions stopped for
         // the usage limits (StoppedForLimitsWait, task baf83d68): with every session stopped and nothing running, nothing
         // else would read, and an account switch or a reset by hand would go unseen until the old window's reset.
-        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0 || StoppedForLimitsWait();
+        // Sessions stopped on a dead login wait too (task f106a9d2): the probe's next good answer is what wakes them.
+        var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0 || StoppedForLimitsWait() || LoginStops().Count > 0;
         var reason = UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait));
         if (reason.HasNoValue) return;
         probeRunning = true;
@@ -2689,6 +2699,9 @@ public sealed partial class ClaudeSessions : IDisposable
                         trace?.Invoke($"claude sessions: usage reading threw {ex.GetType().Name}: {ex.Message}; output: {Clip(text)}".ReplaceLineEndings(" "));
                         LastUsageAttempt = UsageAttempt.Failure(scheduler.Now, reason.Value, $"reading the output threw {ex.GetType().Name}: {ex.Message}");
                     }
+                    // What the answer says about the Claude login (task f106a9d2): dead on "authentication_failed", working
+                    // when it read the meter or reached the API.
+                    NoteLogin(text, answered || LastUsageAttempt?.Outcome == UsageAttemptOutcome.Read);
                 },
                 error =>
                 {
@@ -3109,7 +3122,7 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         var session = resume.Session;
         var resumedAt = scheduler.Now;
-        resumeCall.Disposable = OffThread(() => cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit), session.Folder, LaunchTimeout))
+        resumeCall.Disposable = OffThread(() => cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit, resume.AfterLogin), session.Folder, LaunchTimeout))
             .Subscribe(
                 result =>
                 {
@@ -3118,7 +3131,7 @@ public sealed partial class ClaudeSessions : IDisposable
                     // The keeper's resume carries no --chrome, so the process it starts has no Claude in Chrome.
                     if (result.IsSuccess) Chromed(session.Id, false);
                     if (result.IsSuccess && hadWindow) reopen = reopen.SetItem(session.Id, (resume.TaskId, scheduler.Now));
-                    Answered(resume.TaskId, session.Id, cutOff, result, resume.AfterLimit, compacted: compaction.Sizes);
+                    Answered(resume.TaskId, session.Id, cutOff, result, resume.AfterLimit, compacted: compaction.Sizes, afterLogin: resume.AfterLogin);
                     // The keeper's resume carries a prompt (Continue) only after a limit or for a cut-off session
                     // (ResumeArguments); a bare one starts no turn.
                     ResumeRecorded(resume.TaskId, session, KeeperReason(resume), resumedAt, prompted: cutOff || resume.AfterLimit, result);
@@ -3332,7 +3345,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 && LatestSession(t).Map(s => s.Id == resume.Session.Id && !s.EndedByUser).GetValueOrDefault(false)
                 // A restart: its window still not in front (task 2eeb5589), and still stopped on the limit (Petre may have
                 // typed in it since).
-                && (resume.StopFirst.HasNoValue || (!windowInFront(t) && LimitedUntil(resume.Session).HasValue)))
+                && (resume.StopFirst.HasNoValue || (!windowInFront(t) && (LimitedUntil(resume.Session).HasValue || LoginError(resume.Session).HasValue))))
             .GetValueOrDefault(false)
         && (resume.StopFirst.HasValue
             ? lastLive.All(agent => agent.SessionId != resume.Session.Id || !agent.Busy)
@@ -3340,7 +3353,7 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // `compacted`: the conversation was compacted before this resume (task c14566d4, Compact), from and to these sizes.
     void Answered(Guid taskId, string sessionId, bool cutOff, Result<string> result, bool afterLimit = false, bool withMessage = false,
-        Maybe<(long Before, long After)> compacted = default)
+        Maybe<(long Before, long After)> compacted = default, bool afterLogin = false)
     {
         // Kept for a click within the grace (WakeNow), so it hands this back instead of looking for a session that never started.
         failedWith = result.IsSuccess ? failedWith.Remove(sessionId) : failedWith.SetItem(sessionId, result.Error);
@@ -3351,6 +3364,7 @@ public sealed partial class ClaudeSessions : IDisposable
             // to continue: it woke to that message, whatever its last turn was (2026-11-28: every stalled ask's resume
             // said "Its last turn was cut off, so it was told to continue", which was untrue).
             Say(taskId, (withMessage ? "Resumed with the message sent to it."
+                : afterLogin ? ClaudeLogin.ResumedNote
                 : afterLimit ? "Resumed, since the usage limit it stopped on is over. It was told to continue."
                 : cutOff ? "Resumed. Its last turn was cut off, so it was told to continue." : "Resumed.")
                 + compacted.Map(sizes => " " + ResumeCompaction.Note(sizes.Before, sizes.After)).GetValueOrDefault(""));
@@ -3361,6 +3375,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 // and puts the status line back, instead of leaving the line it just cleared empty.
                 limitNoted = limitNoted.Where(noted => noted.SessionId != sessionId).ToImmutableHashSet();
             }
+            // Task f106a9d2: the same for a login stop's line (ClaudeSessions.Login.cs).
+            if (afterLogin) LoginWoken(taskId, sessionId);
             return;
         }
 
@@ -3399,8 +3415,9 @@ public sealed partial class ClaudeSessions : IDisposable
     internal static IReadOnlyList<string> MessageArguments(string sessionId, string message, bool chrome) =>
         chrome ? ["--bg", "--chrome", "--resume", sessionId, message] : ["--bg", "--resume", sessionId, message];
 
-    static IReadOnlyList<string> ResumeArguments(Guid taskId, string sessionId, bool cutOff, bool afterLimit = false) =>
-        afterLimit || cutOff ? ["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit)] : ["--bg", "--resume", sessionId];
+    // `afterLogin`: the session stopped on a dead Claude login (task f106a9d2), told so (SessionKeeper.LoginContinueMessage).
+    static IReadOnlyList<string> ResumeArguments(Guid taskId, string sessionId, bool cutOff, bool afterLimit = false, bool afterLogin = false) =>
+        afterLimit || cutOff ? ["--bg", "--resume", sessionId, SessionKeeper.Continue(taskId, afterLimit, afterLogin)] : ["--bg", "--resume", sessionId];
 
     // THE WAKE LEDGER'S ENTRY FOR A RESUME (WakeLedger; review of its branch), the one funnel every resume answer goes
     // through. Three rules, each from a review finding:

@@ -168,8 +168,10 @@ public sealed partial class ClaudeSessions
     // The words after "Waits to start: ": the pace's or the cap's (HeldBecause), but the reserve's own words while the
     // reserve holds the queue with pacing off (ReserveHoldsStarts), so the task's line says "usage reserve until the 14:50
     // reset" and the Inbox files it under Usage limit, not under Waiting for a slot.
+    // While the Claude login is dead, the login's words (task f106a9d2, LoginHoldsStarts): no slot or pace frees the start then.
     string StartHeldBecause() =>
-        CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
+        LoginHoldsStarts() ? ClaudeLogin.StartReason
+        : CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
             ? HeldBecause("starts")
             : InReserve() is { HasValue: true } reserve
                 ? UsagePace.QueuedReason(reserve.Value, HeldUntil(reserve.Value.Mode), TimeZoneInfo.Local)

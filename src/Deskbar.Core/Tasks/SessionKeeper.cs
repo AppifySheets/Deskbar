@@ -43,6 +43,7 @@ namespace Deskbar.Core.Tasks;
 //     within ResumeLedger.LimitHitWithin is not a crash and does not count (ResumeLedger.Counted): the session waits for
 //     the new error's reset instead.
 //   * last turn died on a usage limit that has not reset yet (task daeaa26c): nothing yet, see LimitMargin.
+//   * last turn died on a dead Claude login (task f106a9d2, ClaudeLogin): nothing until the usage probe answers after it.
 //   * last turn finished, not cut off and not on a usage limit (task 5c939199): nothing, see ONLY WORK THAT WAS CUT OFF.
 //   * otherwise a resume, with the continue message (or the limit's, after a usage limit).
 //
@@ -140,6 +141,15 @@ public static class SessionKeeper
         + "The limit is over now, so do " + UsageLimitSigns.ToldMarker + ": carry on with your task.";
 
     /// <summary>
+    /// The message a session stopped on a dead Claude login is resumed with once the login works again
+    /// (KeeperStep.Resume.AfterLogin, task f106a9d2). Its transcript ends on Claude Code's "Login expired · Please run
+    /// /login", which a session woken with the bare ContinueMessage could take as something it must still ask Petre to do.
+    /// </summary>
+    public const string LoginContinueMessage =
+        "Continue from where you left off. Note: this session was resumed by Deskbar after it stopped because Claude Code's "
+        + "login had expired. The login works again now: carry on with your task.";
+
+    /// <summary>
     /// The words both resume messages open with (<see cref="ContinueMessage"/> and <see cref="LimitContinueMessage"/>), so
     /// the prompt hook knows them for Deskbar's (SessionBriefing.DeliveredByDeskbar) and `task new` refuses them as a title.
     /// </summary>
@@ -160,8 +170,8 @@ public static class SessionKeeper
     /// The message the keeper resumes a session of <paramref name="taskId"/> with: <see cref="LimitContinueMessage"/> after
     /// a usage limit, else <see cref="ContinueMessage"/>, then <see cref="TaskLine"/> (see the comment above).
     /// </summary>
-    public static string Continue(Guid taskId, bool afterLimit) =>
-        (afterLimit ? LimitContinueMessage : ContinueMessage) + "\n" + TaskLine(taskId);
+    public static string Continue(Guid taskId, bool afterLimit, bool afterLogin = false) =>
+        (afterLogin ? LoginContinueMessage : afterLimit ? LimitContinueMessage : ContinueMessage) + "\n" + TaskLine(taskId);
 
     /// <summary>
     /// What a session holding itself on a limit its own replies prove gone is told (UsageLimitSigns.HeldAfterLift). It
@@ -233,6 +243,11 @@ public static class SessionKeeper
     /// e948b383). A session whose limit error is older than that is woken now, before the reset its error named: Petre
     /// lifted the limit early. Left out, only the reset moment wakes.
     /// </param>
+    /// <param name="loginBack">
+    /// The usage probe's latest good answer (task f106a9d2, ClaudeLogin): a session whose last turn ended on a dead login
+    /// (TurnError.Login, passed through <paramref name="limitedUntil"/> like a limit error) is woken once this is later
+    /// than its error, and never before. Left out, a login stop is never woken.
+    /// </param>
     public static IReadOnlyList<KeeperStep> Plan(
         TaskBoard board,
         IReadOnlyCollection<ClaudeAgent> live,
@@ -242,7 +257,8 @@ public static class SessionKeeper
         DateTimeOffset now,
         Func<string, DateTimeOffset>? absentSince = null,
         Func<TaskSession, Maybe<TurnError>>? limitedUntil = null,
-        Maybe<DateTimeOffset> limitLifted = default)
+        Maybe<DateTimeOffset> limitLifted = default,
+        Maybe<DateTimeOffset> loginBack = default)
     {
         var listed = live.Select(agent => agent.SessionId).ToHashSet();
         var missingSince = absentSince ?? (_ => DateTimeOffset.MinValue);
@@ -269,7 +285,7 @@ public static class SessionKeeper
             .Where(pair => !pair.Session.Replaced && !pair.Session.EndedByUser)
             // Ruling 18: missing for less than Settle, it may still come back by itself.
             .Where(pair => now - missingSince(pair.Session.Id) >= Settle)
-            .Select(pair => StepFor(pair.Task, pair.Session, ledger, transcriptExists, cutOff, limited, limitLifted, now))
+            .Select(pair => StepFor(pair.Task, pair.Session, ledger, transcriptExists, cutOff, limited, limitLifted, loginBack, now))
             .Where(step => step.HasValue)
             .Select(step => step.Value);
 
@@ -289,7 +305,7 @@ public static class SessionKeeper
             .Select(pair => (pair.Task, pair.Session, Agent: live.FirstOrDefault(agent => agent.SessionId == pair.Session.Id)))
             .Where(triple => triple.Agent is { Background: true, Busy: false, ShortId.HasValue: true })
             .DistinctBy(triple => triple.Session.Id)
-            .Select(triple => RestartFor(triple.Task, triple.Session, triple.Agent!, ledger, limited, limitLifted, now))
+            .Select(triple => RestartFor(triple.Task, triple.Session, triple.Agent!, ledger, limited, limitLifted, loginBack, now))
             .Where(step => step.HasValue)
             .Select(step => step.Value);
 
@@ -466,7 +482,7 @@ public static class SessionKeeper
     static Maybe<KeeperStep> StepFor(
         TaskItem task, TaskSession session, ResumeLedger ledger,
         Func<TaskSession, bool> transcriptExists, Func<TaskSession, bool> cutOff,
-        Func<TaskSession, Maybe<TurnError>> limited, Maybe<DateTimeOffset> lifted, DateTimeOffset now)
+        Func<TaskSession, Maybe<TurnError>> limited, Maybe<DateTimeOffset> lifted, Maybe<DateTimeOffset> loginBack, DateTimeOffset now)
     {
         // Sticky: a task the keeper has given up on gets no step at all, not even a resume once the loop window has
         // passed and the ledger's count has fallen. It waits for Petre; see the comment on Forget.
@@ -475,7 +491,7 @@ public static class SessionKeeper
         var limit = limited(session);
         // Woken before its usage limit resets, it only hits the limit again (and three of those in ten minutes would end
         // in a loop give-up). It waits, and the first poll after the reset wakes it.
-        if (limit.Map(error => !MayWake(error, session, ledger, lifted, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
+        if (limit.Map(error => !MayWake(error, session, ledger, lifted, loginBack, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
         // ONLY WORK THAT WAS CUT OFF (task 5c939199, see the header): a session that finished its turn is left ended, and
         // whatever needs it later (a comment, a watch's nudge, the manager) resumes it then. Asked after the limit, since a
         // session stopped on a usage limit is woken after the reset whether or not its transcript reads as cut off. A session
@@ -485,20 +501,21 @@ public static class SessionKeeper
         return string.IsNullOrEmpty(session.Folder) ? GiveUp(task, NoFolder)
             : !transcriptExists(session) ? GiveUp(task, TranscriptGone)
             : ledger.Counted(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
-            : new KeeperStep.Resume(task.Id, session, SendContinue: true) { AfterLimit = limit.HasValue };
+            : new KeeperStep.Resume(task.Id, session, SendContinue: true) { AfterLimit = limit.HasValue, AfterLogin = limit.Map(error => error.Login).GetValueOrDefault(false) };
     }
 
     // The restart of a listed session stopped on a usage limit (see the header). Nothing for one not limited, or limited
     // until later; the same grace and loop guard as a resume, since a restart is a resume with a stop before it.
     static Maybe<KeeperStep> RestartFor(
         TaskItem task, TaskSession session, ClaudeAgent agent, ResumeLedger ledger,
-        Func<TaskSession, Maybe<TurnError>> limited, Maybe<DateTimeOffset> lifted, DateTimeOffset now)
+        Func<TaskSession, Maybe<TurnError>> limited, Maybe<DateTimeOffset> lifted, Maybe<DateTimeOffset> loginBack, DateTimeOffset now)
     {
         if (GivenUp(task) || ledger.Within(session.Id, now, Grace) > 0) return Maybe<KeeperStep>.None;
-        if (!limited(session).Map(error => MayWake(error, session, ledger, lifted, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
+        var limit = limited(session);
+        if (!limit.Map(error => MayWake(error, session, ledger, lifted, loginBack, now)).GetValueOrDefault(false)) return Maybe<KeeperStep>.None;
         return string.IsNullOrEmpty(session.Folder) ? GiveUp(task, NoFolder)
             : ledger.Counted(session.Id, now, LoopWindow) >= MaxResumesInWindow ? GiveUp(task, LoopGaveUp)
-            : new KeeperStep.Resume(task.Id, session, SendContinue: true) { StopFirst = agent.ShortId, AfterLimit = true };
+            : new KeeperStep.Resume(task.Id, session, SendContinue: true) { StopFirst = agent.ShortId, AfterLimit = true, AfterLogin = limit.Value.Login };
     }
 
     // A session stopped on a usage limit may be woken once the limit has reset (plus LimitMargin), or as soon as a
@@ -508,8 +525,13 @@ public static class SessionKeeper
     // means the wake has not taken effect yet, and a second one would stop a session that is only starting up (the
     // restart's `claude stop` on a resume in progress). The ledger keeps resumes for LoopWindow, so a wake that truly
     // wrote nothing is tried again ten minutes later, not every Grace.
-    static bool MayWake(TurnError error, TaskSession session, ResumeLedger ledger, Maybe<DateTimeOffset> lifted, DateTimeOffset now) =>
-        (error.ResetsAt.Map(resetsAt => now >= WakeAfterLimit(resetsAt)).GetValueOrDefault(false) || (!error.IgnoreLift && LiftedSince(error, lifted)))
+    //
+    // A LOGIN STOP (TurnError.Login, task f106a9d2) names no reset and is not over on a usage-limit proof: only the usage
+    // probe answering after the error (`loginBack`, ClaudeLogin) shows the login works again.
+    static bool MayWake(TurnError error, TaskSession session, ResumeLedger ledger, Maybe<DateTimeOffset> lifted, Maybe<DateTimeOffset> loginBack, DateTimeOffset now) =>
+        (error.Login
+            ? LiftedSince(error, loginBack)
+            : error.ResetsAt.Map(resetsAt => now >= WakeAfterLimit(resetsAt)).GetValueOrDefault(false) || (!error.IgnoreLift && LiftedSince(error, lifted)))
         && error.At.Map(at => ledger.Within(session.Id, now, now - at) == 0).GetValueOrDefault(true);
 
     /// <summary>
@@ -612,6 +634,12 @@ public abstract record KeeperStep
 
         /// <summary>The session's last turn died on a usage limit that has since reset; the thread says so.</summary>
         public bool AfterLimit { get; init; }
+
+        /// <summary>
+        /// The session's last turn died on a dead Claude login that works again (task f106a9d2). AfterLimit is set too, so
+        /// the stop-first restart and the limit's other handling apply; this only changes the words (LoginContinueMessage).
+        /// </summary>
+        public bool AfterLogin { get; init; }
     }
 
     /// <summary>Stop trying for this task and tell Petre why, as the task's question.</summary>
