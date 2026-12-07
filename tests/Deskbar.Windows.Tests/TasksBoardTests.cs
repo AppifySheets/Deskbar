@@ -109,7 +109,10 @@ public partial class TasksBoardTests
         // The Stop button (task e58a63c4): whether a task has a turn to stop, and the stop itself. None: no Stop is drawn.
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         // "Start when there's room" (Deskbar task a535cefa): the waiting start under Start Claude on this. None: no item.
-        Action<Guid>? startWhenRoom = null)
+        Action<Guid>? startWhenRoom = null,
+        // The mode line under a page's box (Deskbar task 423db406): what it shows and the menu's switch. None: no line.
+        Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
+        Func<TaskItem, string, SessionMode, Result>? switchMode = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -146,7 +149,8 @@ public partial class TasksBoardTests
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, startClaudeAndOpen: startClaudeAndOpen, shootWindow: shootWindow,
             enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
-            stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom)
+            stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
+            sessionModeOf: sessionModeOf, switchMode: switchMode)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,

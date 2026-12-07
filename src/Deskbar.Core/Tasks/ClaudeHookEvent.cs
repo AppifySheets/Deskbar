@@ -162,6 +162,13 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     /// </summary>
     public bool FromSubagent { get; init; }
 
+    /// <summary>
+    /// The hook's permission_mode as a mode (task 423db406, SessionModes.FromSetting), or none when the hook has none or names
+    /// one this Deskbar does not know. Claude Code puts it on the hooks Deskbar takes (measured 2026-12-06 on 2.1.337), so a
+    /// mode changed by hand in a terminal or VS Code reaches the task's page with the session's next hook.
+    /// </summary>
+    public Maybe<SessionMode> Mode { get; init; }
+
     static readonly System.Text.RegularExpressions.Regex SafeAgentId = new("^[A-Za-z0-9_-]{1,64}$");
 
     public static Result<ClaudeHookEvent> Parse(string json, string? entrypoint, string? attended, string? job = null)
@@ -217,6 +224,7 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                 McpServer = Text(root, "mcp_server_name"),
                 AgentId = Text(root, "agent_id").Where(SafeAgentId.IsMatch),
                 FromSubagent = root.TryGetProperty("agent_id", out var agent) && agent.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined),
+                Mode = Text(root, "permission_mode").Bind(SessionModes.FromSetting),
             };
         }
         catch (JsonException e)

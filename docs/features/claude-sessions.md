@@ -243,6 +243,20 @@ A comment written in the page's comment box while the plan waits is posted as a 
 
 Some of Claude Code's prompts cannot be answered from Deskbar, because no hook can see them: "Session paused" (pick a fallback model or use credits), a sandboxed command asking for network access, Claude asking to use your browser or computer, and anything Claude Code asks before a session starts, such as trusting a folder or approving a project's MCP servers. For those the task says "Answer in the session" and the terminal is the place.
 
+### The session's permission mode
+
+A task's page shows the permission mode of its running session under the comment box, the way Claude Code's terminal prints it under its prompt: "⏸ manual mode on", "⏵⏵ accept edits on", "⏸ plan mode on", "⏵⏵ auto mode on" or "⏵⏵ bypass permissions on" ([Deskbar task 423db406](https://deskbar.app/task#423db406-d3ea-43f7-bb2b-7b8446534d28)). The mode comes from the session's hooks, so a change made with Shift+Tab in a terminal or in VS Code shows on the page when the session's next turn starts or ends.
+
+Click the line to change the mode. The menu lists Manual, Accept edits, Plan, Auto and Bypass permissions, with a line on what each lets Claude do and the current one ticked. Deskbar switches the running session as Shift+Tab does: it attaches to the session out of sight, presses Shift+Tab until the session shows the mode you picked, and lets go. The session keeps running, also in the middle of a turn. While it switches, the line says "switching to plan mode…"; if the switch fails, the task's thread says why.
+
+Deskbar can switch only a background session it can attach to. The line says so instead of offering the menu in these cases:
+
+- A session in VS Code or in a terminal of its own: press Shift+Tab there.
+- A Deskbar terminal window is open on the session: Claude Code lets one window attach at a time, so a switch from the page would close it. Press Shift+Tab in that window instead.
+- A permission question or a dialog waits in the session: answer it first.
+
+Sessions Deskbar starts are started with `--allow-dangerously-skip-permissions`, which only adds bypass permissions to the Shift+Tab cycle. They still start in your own default mode. A session started before this change has no bypass in its cycle, and picking Bypass permissions there fails with that reason.
+
 ### Your comments wake the session
 
 While it is on, a comment you post on a Claude task reaches that task's session and wakes it if it sits idle, so you can hand it a screenshot or a correction from the tasks panel without finding its window. A comment goes to one session: the task's live one, or else its newest. How it gets there depends on the session:

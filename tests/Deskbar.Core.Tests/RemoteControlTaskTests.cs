@@ -1391,6 +1391,8 @@ public class RemoteControlTaskTests
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",
+             // Task 423db406: the mode menu's twin.
+             "mode <id> manual|acceptEdits|plan|auto|bypass",
              // Deskbar-reports #32: End and End all sessions' twin.
              "end-sessions <id> [<session>]", "reopen <id>",
              "status <id> <backlog|in-progress|waiting|done>", "rename <id> <title>|-", "move <id> <workspace>|none",
@@ -1474,6 +1476,8 @@ public class RemoteControlTaskTests
             StopAndClose = t => (Tasks?.Close(t.Id, stoppingClaude: true) ?? Result.Success()).Bind(() => Done($"stop-and-close:{t.Title}")),
             // `task stop-claude` (task e58a63c4): the fake records the stop, or refuses as the app does with no turn running.
             StopTurn = t => StopRefusal is { } refusal ? Result.Failure(refusal) : Done($"stop-turn:{t.Title}"),
+            // `task mode` (task 423db406): the fake records the mode asked for.
+            SwitchMode = (t, mode) => Done($"mode:{t.Title}:{mode}"),
             // The session line's and the manager page's Compact and Clear (task 3cd6deba): each records its call.
             CompactSession = (t, session) => Done($"compact:{t.Title}:{session}"),
             ClearSession = (t, session) => Done($"clear:{t.Title}:{session}"),
@@ -1578,6 +1582,28 @@ public class RemoteControlTaskTests
         Assert.NotEqual(0, refused.ExitCode);
         Assert.Contains("not working", refused.Output);
         Assert.Empty(idle.Calls);
+    }
+
+    // Task 423db406: `task mode <id> <mode>`, the mode menu's twin, reaches the app with the mode by any of its names; an
+    // unknown mode is refused and calls nothing.
+    [Fact]
+    public void Task_mode_switches_the_sessions_mode_through_the_app()
+    {
+        var manager = Started();
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None,
+            new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var prefix = id.ToString()[..6];
+        var commands = new FakeSessionCommands { Tasks = tasks };
+
+        Ok(RunWith(manager, commands, "task", "mode", prefix, "plan"));
+        Ok(RunWith(manager, commands, "task", "mode", prefix, "bypass"));
+        Ok(RunWith(manager, commands, "task", "mode", prefix, "acceptEdits"));
+        Assert.Equal(["mode:Fix the bar:Plan", "mode:Fix the bar:Bypass", "mode:Fix the bar:AcceptEdits"], commands.Calls);
+
+        var refused = RunWith(manager, commands, "task", "mode", prefix, "turbo");
+        Assert.NotEqual(0, refused.ExitCode);
+        Assert.Contains("Unknown mode turbo", refused.Output);
+        Assert.Equal(3, commands.Calls.Count);
     }
 
     // Task baf83d68 (items 4 and 5): `task start <id> --anyway` and `task hold <id>` reach the App's commands with the

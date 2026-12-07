@@ -20,7 +20,7 @@ public class ClaudeStartTests
     {
         var task = Task(taskId, "Fix the bar", Maybe<Guid>.None);
 
-        Assert.Equal(["--bg", "--model", "sonnet", "--autocompact", "400000", "--settings", ClaudeStart.RemoteControlOff, "--name=Fix the bar", ClaudeStart.FirstMessage(task)],
+        Assert.Equal(["--bg", "--model", "sonnet", "--autocompact", "400000", "--settings", ClaudeStart.RemoteControlOff, ClaudeStart.BypassInCycle, "--name=Fix the bar", ClaudeStart.FirstMessage(task)],
             ClaudeStart.Arguments(task, "sonnet"));
         Assert.Equal("opus", ClaudeStart.DefaultModel);
     }

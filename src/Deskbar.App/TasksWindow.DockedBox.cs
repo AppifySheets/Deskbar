@@ -79,13 +79,16 @@ public partial class TasksWindow
         if (dockedBox is { } box && dockedBoxFor == row.Id)
         {
             commentBoxes.TryGetValue(row.Id, out text);
+            // The session's permission mode right under the box, as the terminal prints it under its prompt (task 423db406,
+            // TasksWindow.SessionMode.cs). None for a page that follows no session.
+            var boxed = WithClaudeButton(ClaudeAction(row), box, DockedClaudeExtras(row));
             area.Children.Add(new Border
             {
                 Tag = DockedBoxTag,
                 Padding = new Thickness(10, 6, 10, 8),
                 BorderBrush = InboxLook.Hairline,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Child = WithClaudeButton(ClaudeAction(row), box, DockedClaudeExtras(row)),
+                Child = ModeLineFor(row.Id) is { } mode ? new StackPanel { Children = { boxed, mode } } : boxed,
             });
         }
         dockedBox = null;
