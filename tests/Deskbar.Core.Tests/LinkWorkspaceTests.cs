@@ -28,14 +28,19 @@ public class LinkWorkspaceTests
         return manager;
     }
 
-    LinkWorkspaceOpen Open(string name, Maybe<WindowHandle> companion, string? browser = Edge, bool launchFails = false) =>
+    // How many switches had been asked for when the browser was started: the switch must come first.
+    readonly List<int> switchesAtLaunch = [];
+
+    LinkWorkspaceOpen Open(string name, Maybe<WindowHandle> companion, string? browser = Edge, bool launchFails = false,
+        Func<WindowInfo, bool>? isAppWindow = null) =>
         new(name, companion, Link, browser is null ? Maybe<string>.None : browser,
             program =>
             {
                 launched.Add(program);
+                switchesAtLaunch.Add(desktops.Switches.Count);
                 return launchFails ? Result.Failure<int?>("no browser") : Result.Success<int?>(null);
             },
-            _ => false,
+            isAppWindow ?? (_ => false),
             uri =>
             {
                 openedAsUsual.Add(uri);
@@ -82,6 +87,27 @@ public class LinkWorkspaceTests
         Assert.Equal(Edge, launched.Single().Program);
         Assert.Equal(["--new-window", Link.AbsoluteUri], launched.Single().Arguments);
         Assert.Empty(openedAsUsual);
+        // The browser starts AFTER the switch, so a window it opens on the desktop in front opens in the new workspace.
+        Assert.True(switchesAtLaunch.Single() > 0 && desktops.Switches[switchesAtLaunch.Single() - 1] == made.Value.DesktopId);
+    }
+
+    // A PWA of the same browser is neither "the browser is running" nor the window the link opens in.
+    [Fact]
+    public void A_pwa_window_of_the_browser_is_not_taken_for_the_links_window()
+    {
+        var manager = Started();
+        manager.AddWorkspace("Deskbar");
+        manager.AddWorkspace("Browsing");
+        StandOn(manager, "Deskbar");
+        Appear(manager, EdgeWindow(0x30), "Browsing");
+        var pwa = EdgeWindow(0x40);
+
+        var made = manager.OpenLinkInNewWorkspace(Open("Fix the login page", Maybe<WindowHandle>.None, isAppWindow: w => w.Handle == pwa.Handle));
+        Appear(manager, pwa, "Browsing");
+        Appear(manager, EdgeWindow(0x31), "Browsing");
+
+        Assert.Equal(DesktopOf(manager, "Browsing"), desktops.WindowPlacements[pwa.Handle]);
+        Assert.Equal(made.Value.DesktopId, desktops.WindowPlacements[new WindowHandle(0x31)]);
     }
 
     // A browser already running somewhere opens its new window wherever it likes; the expectation takes it into the new
@@ -165,10 +191,16 @@ public class LinkWorkspaceTests
         StandOn(manager, "Deskbar");
         Appear(manager, TaskWindowInfo, "Deskbar");
 
+        Appear(manager, EdgeWindow(0x30), "Deskbar");
+
         var made = manager.OpenLinkInNewWorkspace(Open("Fix the login page", TaskWindow, launchFails: true));
+        // The expectation was withdrawn with the failed start: a browser window opened by hand later stays where it opens.
+        Appear(manager, EdgeWindow(0x31), "Deskbar");
 
         Assert.True(made.IsFailure);
-        Assert.Contains(manager.State.Workspaces, w => w.Name == "Fix the login page");
+        var workspace = manager.State.Workspaces.Single(w => w.Name == "Fix the login page");
+        Assert.Equal(workspace.DesktopId, desktops.WindowPlacements[TaskWindow]);
+        Assert.Equal(DesktopOf(manager, "Deskbar"), desktops.WindowPlacements[new WindowHandle(0x31)]);
     }
 
     // The name: the task's title made free among the taken names (BreakOutName, whose own tests pin the cut), and "Link"

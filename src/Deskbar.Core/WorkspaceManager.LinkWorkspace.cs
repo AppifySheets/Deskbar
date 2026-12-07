@@ -67,6 +67,8 @@ public sealed partial class WorkspaceManager
     Result GoInto(Workspace workspace, Maybe<WindowHandle> companion)
     {
         var moved = companion.Map(window => AssignWindow(window, workspace.Id, allowFollow: false).Map(() => window));
+        // Not a failure of the whole move (see the header), but the trace says why the task's window stayed behind.
+        moved.Where(m => m.IsFailure).Tap(m => trace?.Invoke($"link workspace: task window not moved: {m.Error}"));
         return moved.HasValue && moved.Value.IsSuccess
             ? SwitchInto(moved.Value.Value, workspace.Id)
             : Switch(workspace.Id);
