@@ -101,7 +101,7 @@ public static class WaitingAtStart
     /// begun. Open asks this (ClaudeTaskActions).
     /// </summary>
     public static bool Waits(TaskSession session, IReadOnlyCollection<ClaudeAgent> listed, Func<TaskSession, bool> unbegun, DateTimeOffset now) =>
-        !session.Replaced
+        !session.Replaced && !session.Moved
         && listed.Any(agent => agent.SessionId == session.Id && !agent.HasProcess && Recent(agent, now))
         && unbegun(session);
 

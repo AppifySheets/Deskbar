@@ -147,7 +147,9 @@ internal sealed class InboxTranscript
         {
             // Another session or file: what was read belongs to the old one. The same session going from running to ended
             // keeps its items (its file is the same), so only the file or the session counts.
-            if (source.Path != Source.Path || source.SessionId != Source.SessionId)
+            // A session that has just moved to another task (ChatSource.Until) is read again too, so what was read before the
+            // move is cut at it (ClaudeChatSource.Cut), since an ended session is otherwise read only once.
+            if (source.Path != Source.Path || source.SessionId != Source.SessionId || !source.Until.Equals(Source.Until))
             {
                 reader = null;
                 Latest = null;
@@ -186,7 +188,8 @@ internal sealed class InboxTranscript
             if (update is not null)
             {
                 var first = Latest is null;
-                Latest = update;
+                // Only up to the move for a session that went on to another task (Deskbar task 7aeaa377).
+                Latest = ClaudeChatSource.Cut(update, Source.Until);
                 if (update.Changed || first) changed();
             }
             Schedule();

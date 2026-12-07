@@ -1678,7 +1678,8 @@ public sealed partial class TasksBoard : IDisposable
         // feature off CommentWaker takes no comment to any session). Elsewhere the page keeps "Session ended".
         return chosen with
         {
-            Wakes = chosen.Kind == ChatSourceKind.Ended && knowsActivity() && chosen.SessionId is { } sid
+            // Never one that moved to another task (ChatSource.Until, Deskbar task 7aeaa377): a comment does not go to it.
+            Wakes = chosen.Kind == ChatSourceKind.Ended && chosen.Until.HasNoValue && knowsActivity() && chosen.SessionId is { } sid
                 && states.GetValueOrDefault(sid) == SessionState.Ended,
         };
     }

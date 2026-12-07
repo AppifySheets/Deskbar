@@ -886,4 +886,23 @@ public sealed class JsonTaskStoreTests : IDisposable
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    // Deskbar task 7aeaa377: the moved mark survives a restart, and a session without it writes no field.
+    [Fact]
+    public void A_moved_session_round_trips_and_others_write_nothing()
+    {
+        var store = new JsonTaskStore(dir);
+        var moved = T0.AddMinutes(3);
+        var board = new TaskBoard(Sample().Tasks.Select((t, i) => i == 1
+            ? t with { Sessions = t.Sessions.Select(s => s.Id == "s1" ? s with { MovedAt = moved } : s).ToArray() }
+            : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value.Tasks[1].Sessions;
+
+        Assert.Equal(moved, loaded.Single(s => s.Id == "s1").MovedAt.GetValueOrDefault());
+        Assert.False(loaded.Single(s => s.Id == "s2").Moved);
+        Assert.Single(Directory.GetFiles(dir, "tasks.json").Select(File.ReadAllText),
+            text => text.Split("movedAt").Length == 2);
+    }
 }

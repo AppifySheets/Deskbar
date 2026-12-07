@@ -88,6 +88,22 @@ public sealed record TaskSession(string Id, string Folder, DateTimeOffset Joined
 
     /// <summary>Whether the user ended this session (<see cref="EndedByUserAt"/>).</summary>
     public bool EndedByUser => EndedByUserAt.HasValue;
+
+    /// <summary>
+    /// When the session JOINED ANOTHER TASK and so left this one (Deskbar task 7aeaa377). Set only by
+    /// TaskBoard.WithoutSessionElsewhere, together with <see cref="Ended"/>, and on load for an entry saved before the
+    /// mark existed (TaskBoard.WithMovesMarked). The session goes on working, just not here: on 2026-12-02 a session
+    /// joined the task "Plan: run Claude sessions on an always-on server" by mistake, rejoined its own task two minutes
+    /// later and spent the day on ecom-briefs, and the plan task's page went on showing all of that ecom-briefs chat, took
+    /// seven usage-reserve stops for it and offered to wake it with a comment. So a moved entry is the task's history, no
+    /// longer its session: nothing picks it to resume, stop, keep warm, wake or open (each picker skips it as it skips
+    /// <see cref="Replaced"/>), and the page's chat shows it only up to this moment (ClaudeChatSource.Choose). A rejoin
+    /// replaces the entry with a fresh one (TaskBoard.Rejoined), which carries no mark. Absent in a file means none.
+    /// </summary>
+    public Maybe<DateTimeOffset> MovedAt { get; init; }
+
+    /// <summary>Whether the session left this task for another one (<see cref="MovedAt"/>).</summary>
+    public bool Moved => MovedAt.HasValue;
 }
 
 /// <summary>

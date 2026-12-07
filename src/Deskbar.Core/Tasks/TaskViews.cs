@@ -338,8 +338,9 @@ public static class TaskViews
         SessionsToGoTo(task).TryFirst(opens).Or(() => SessionToGoTo(task));
 
     // Every session of the task, the one a click goes to first (SessionToGoTo's order).
+    // Not one that moved to another task (TaskSession.Moved, Deskbar task 7aeaa377): Open would land in that task's work.
     static IEnumerable<TaskSession> SessionsToGoTo(TaskItem task) =>
-        task.Sessions.OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments);
+        task.Sessions.Where(s => !s.Moved).OrderByDescending(s => s.IsLive).ThenByLastWord(task.Comments);
 
     /// <summary>
     /// The first non-blank line of a markdown text as plain text, for the bar's one-line description: leading list, quote
@@ -399,7 +400,10 @@ public static class TaskViews
         task.Sessions
             .OrderByDescending(s => s.Joined)
             .Select(s => new SessionView(s.Id, s.Joined, listed.Match(
-                list => waking?.Invoke(s.Id) == true ? SessionState.Working
+                // A session that moved to another task (TaskSession.Moved, Deskbar task 7aeaa377) runs for THAT task: here
+                // it is over, whatever Claude Code lists, or this task would show it working on the other task's turns.
+                list => s.Moved ? Gone(s, transcriptExists)
+                    : waking?.Invoke(s.Id) == true ? SessionState.Working
                     : list.FirstOrDefault(a => a.SessionId == s.Id) is { } agent
                     ? (working?.Contains(s.Id) ?? agent.Busy) ? SessionState.Working : SessionState.Idle
                     : Gone(s, transcriptExists),

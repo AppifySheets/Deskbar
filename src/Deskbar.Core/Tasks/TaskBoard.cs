@@ -2254,10 +2254,32 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Select(t => t.Id != except && t.IsOpen && LiveOn(t, sessionId)
                 ? t with
                 {
-                    Sessions = t.Sessions.Select(s => s.Id == sessionId && s.IsLive ? s with { Ended = now } : s).ToArray(),
+                    // Marked moved too (TaskSession.MovedAt, Deskbar task 7aeaa377): the session works on, on the task it
+                    // joined, so this task's pickers pass it over and its page shows it only up to now.
+                    Sessions = t.Sessions.Select(s => s.Id == sessionId && s.IsLive ? s with { Ended = now, MovedAt = now } : s).ToArray(),
                     UpdatedAt = now,
                 }
                 : t).ToArray());
+
+    /// <summary>
+    /// The board with every entry that a session LEFT FOR ANOTHER TASK before <see cref="TaskSession.MovedAt"/> existed
+    /// marked moved (Deskbar task 7aeaa377), for the store's load. An entry counts when it is on an open task (the tasks
+    /// <see cref="WithoutSessionElsewhere"/> marks), has ended, carries no other end mark (moved, /clear, the user's End),
+    /// and the same session has a LATER join on another task: joining another task is the only way an entry is ended
+    /// while its session goes on, and a later rejoin here would have restamped this entry's Joined past the other one.
+    /// It is marked moved at the moment it ended. Nothing else changes, UpdatedAt included, so a load is not an edit.
+    /// </summary>
+    public TaskBoard WithMovesMarked() =>
+        Tasks.SelectMany(t => t.Sessions.Select(s => (Task: t.Id, s.Id, s.Joined))).ToArray() is var joins
+            ? new TaskBoard(Tasks.Select(t => t.IsOpen && t.Sessions.Any(s => LeftForLater(s, t.Id, joins))
+                ? t with { Sessions = t.Sessions.Select(s => LeftForLater(s, t.Id, joins) ? s with { MovedAt = s.Ended } : s).ToArray() }
+                : t).ToArray())
+            : this;
+
+    // An ended entry, with no end mark of its own, whose session joined another task after it joined this one.
+    static bool LeftForLater(TaskSession session, Guid task, IReadOnlyList<(Guid Task, string Id, DateTimeOffset Joined)> joins) =>
+        session is { IsLive: false, Moved: false, Replaced: false, EndedByUser: false }
+        && joins.Any(j => j.Id == session.Id && j.Task != task && j.Joined > session.Joined);
 
     // The task holds nothing but this session: adopted for it, no other session, no comment.
     static bool OnlyAdoptedFor(TaskItem task, string sessionId) =>

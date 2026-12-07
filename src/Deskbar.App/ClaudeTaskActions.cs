@@ -826,7 +826,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     public IReadOnlyList<TaskSession> Endable(TaskItem task) =>
         task.Sessions
-            .Where(s => !s.EndedByUser && !s.Replaced && (s.IsLive || Latest.Map(list => list.Any(a => a.SessionId == s.Id)).GetValueOrDefault(false)))
+            .Where(s => !s.EndedByUser && !s.Replaced && !s.Moved && (s.IsLive || Latest.Map(list => list.Any(a => a.SessionId == s.Id)).GetValueOrDefault(false)))
             .ToList();
 
     // The session a name means: its full id, or the one session whose id starts with it.

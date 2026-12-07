@@ -173,6 +173,13 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
     /// whether Deskbar takes comments to sessions at all now (the Claude feature in effect). False everywhere else.
     /// </summary>
     public bool Wakes { get; init; }
+
+    /// <summary>
+    /// When the followed session LEFT THIS TASK for another one (TaskSession.MovedAt, Deskbar task 7aeaa377): the page shows
+    /// its chat only up to this moment, with no working line, and says it moved on. None for every session still the
+    /// task's own.
+    /// </summary>
+    public Maybe<DateTimeOffset> Until { get; init; }
 }
 
 // WHICH SESSION'S TRANSCRIPT A TASK'S PAGE FOLLOWS. One session, the same one a comment goes to (CommentWake.PlanFor) and a
@@ -180,6 +187,11 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
 // newest joined (SessionRank, Deskbar task 34de1617; `comments`, none for the manager's page); a session /clear replaced
 // (TaskSession.Replaced) is over and its id lives on in the new one, so it is skipped. Running is the LISTED state
 // (Working or Idle, TaskViews.SessionList), the one the thread's session lines show.
+//
+// A SESSION THAT MOVED TO ANOTHER TASK (TaskSession.Moved, Deskbar task 7aeaa377) comes last and never counts as running:
+// it runs for that other task. It is still followed when the task has nothing better, since what it did here is the
+// task's own history, but only up to the move (ChatSource.Until): on 2026-12-02 a plan task's page showed a whole day of
+// another task's ecom-briefs chat from a session that had been on the plan task for two minutes.
 //
 // A running session whose file is not there yet is still the one to follow: a session that has just started writes its
 // transcript with its first turn ("never cache a lookup failure that can succeed later", CLAUDE.md), so it is Live with no
@@ -191,16 +203,36 @@ public static class ClaudeChatSource
     {
         var candidates = sessions.Where(s => !s.Replaced)
             .Select(s => (Session: s, State: stateOf(s)))
-            .OrderByDescending(x => x.State is SessionState.Working or SessionState.Idle)
-            .ThenByLastWord(x => x.Session, x => x.State is SessionState.Working or SessionState.Idle, comments ?? [])
+            .OrderByDescending(x => Running(x.Session, x.State))
+            .ThenBy(x => x.Session.Moved)
+            .ThenByLastWord(x => x.Session, x => Running(x.Session, x.State), comments ?? [])
             .ToList();
         if (candidates.Count == 0) return ChatSource.Nothing;
         foreach (var (session, state) in candidates)
         {
-            var live = state is SessionState.Working or SessionState.Idle;
-            if (pathOf(session).TryGetValue(out var path)) return new ChatSource(live ? ChatSourceKind.Live : ChatSourceKind.Ended, path, session.Id);
+            var live = Running(session, state);
+            if (pathOf(session).TryGetValue(out var path))
+                return new ChatSource(live ? ChatSourceKind.Live : ChatSourceKind.Ended, path, session.Id) { Until = session.MovedAt };
             if (live) return new ChatSource(ChatSourceKind.Live, null, session.Id);
         }
         return new ChatSource(ChatSourceKind.Expired, null, null);
     }
+
+    /// <summary>
+    /// What the page shows of a session that moved to another task (<see cref="ChatSource.Until"/>, Deskbar task 7aeaa377):
+    /// its chat up to the move, in the transcript's own order, so the first item past the moment ends it (an item with no
+    /// time stays only before that), and no turn or to-do list, which are the other task's now. Unchanged with no moment.
+    /// </summary>
+    public static ChatUpdate Cut(ChatUpdate update, Maybe<DateTimeOffset> until) =>
+        until.HasValue
+            ? update with
+            {
+                Items = update.Items.TakeWhile(item => item.At.Map(at => at <= until.Value).GetValueOrDefault(true)).ToList(),
+                Progress = ChatProgress.None,
+            }
+            : update;
+
+    // Running for this task: listed as working or idle, and not a session that moved to another task (see the header).
+    static bool Running(TaskSession session, SessionState state) =>
+        !session.Moved && state is SessionState.Working or SessionState.Idle;
 }

@@ -407,6 +407,9 @@ public static class ReserveStop
     /// </summary>
     public static Maybe<TaskSession> SessionToStop(IEnumerable<TaskSession> sessions, IReadOnlyCollection<ClaudeAgent> listed) =>
         sessions
+            // Never one that moved to another task (TaskSession.Moved, Deskbar task 7aeaa377): it runs for that task, and
+            // on 2026-12-02 the task it had left took seven reserve stops and their thread lines for it.
+            .Where(session => !session.Moved)
             .OrderByDescending(session => listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
             .ThenByDescending(session => listed.Any(agent => agent.SessionId == session.Id))
             .ThenByDescending(session => session.Joined)

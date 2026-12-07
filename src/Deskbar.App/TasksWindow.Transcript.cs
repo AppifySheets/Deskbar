@@ -200,9 +200,13 @@ public partial class TasksWindow
     // whose folder is gone, or any session while the Claude feature is off, keeps "Session ended". The manager's page
     // never sets it: its box sends a message, not a comment, and how that reaches a manager with no process is the
     // manager's own business (ManagerSession).
+    //
+    // A session that went on to another task (ChatSource.Until, Deskbar task 7aeaa377) says so, since its chat stops at the
+    // move: a comment here does not reach it (CommentWake.Chosen passes it over), and it is not "ended" either.
     static string? NoteOf(InboxTranscript poll) => poll.Source.Kind switch
     {
         ChatSourceKind.Expired => "This session's record has expired, so its steps are not shown.",
+        ChatSourceKind.Ended when poll.Source.Until.HasValue => "This session moved on to another task",
         ChatSourceKind.Ended when poll.Latest is { Items.Count: > 0 } => poll.Source.Wakes ? "Asleep, a comment wakes it" : "Session ended",
         _ => null,
     };

@@ -116,7 +116,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoppedTurn = null,
         // EndedByUser: TaskSession.EndedByUserAt (Deskbar-reports #32), when the user ended the session with End. Left out
         // unless set, like ReplacedAt; an older build drops it, and its keeper may then resume a session the user ended.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? EndedByUser = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? EndedByUser = null,
+        // MovedAt: TaskSession.MovedAt (Deskbar task 7aeaa377), when the session joined another task and left this one.
+        // Left out unless set, like ReplacedAt; an older build drops it, and the next load marks the entry again from the
+        // sessions' join times (TaskBoard.WithMovesMarked).
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? MovedAt = null);
 
     // Asks: TaskComment.Asks (task 968c2216), the question an ask wrote into the thread. Left out of the file unless set,
     // so every other comment is written as before and an older build simply drops it (the comment stays, as a plain one).
@@ -364,7 +368,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             ? new Parsed(new TaskBoard((JsonSerializer.Deserialize<Version1FileDto>(text, Options)?.Tasks ?? []).Select(FromVersion1).ToArray()), true)
             : new Parsed(new TaskBoard((JsonSerializer.Deserialize<FileDto>(text, Options)?.Tasks ?? []).Select(FromDto)
                 // Set-aside lines whose question is long gone fold on load too (task aa42794f), not only at the next change.
-                .Select(t => t.WithSetAsideNotesFolded()).ToArray()), false);
+                .Select(t => t.WithSetAsideNotesFolded()).ToArray())
+                // A session that left a task for another before TaskSession.MovedAt existed is marked so on load too
+                // (Deskbar task 7aeaa377), or the old task would keep picking it until it next moves.
+                .WithMovesMarked(), false);
 
     // Which file the migrated board came from. DurableFile.Read parses tasks.json when it can; when it cannot, it
     // moves tasks.json aside and parses tasks.json.previous. So a tasks.json still in place is the one that was read.
@@ -403,7 +410,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.ReplacedAt.HasValue ? s.ReplacedAt.Value.ToUniversalTime() : null,
                 s.FirstJoined.HasValue ? s.FirstJoined.Value.ToUniversalTime() : null,
                 s.StoppedTurn.HasValue ? s.StoppedTurn.Value : null,
-                s.EndedByUserAt.HasValue ? s.EndedByUserAt.Value.ToUniversalTime() : null)).ToArray(),
+                s.EndedByUserAt.HasValue ? s.EndedByUserAt.Value.ToUniversalTime() : null,
+                s.MovedAt.HasValue ? s.MovedAt.Value.ToUniversalTime() : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
                 c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null,
                 c.OffersMove.HasValue ? c.OffersMove.Value : null)).ToArray(),
@@ -502,6 +510,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 FirstJoined = s.FirstJoined is { } first ? first.ToUniversalTime() : Maybe<DateTimeOffset>.None,
                 StoppedTurn = string.IsNullOrWhiteSpace(s.StoppedTurn) ? Maybe<string>.None : s.StoppedTurn,
                 EndedByUserAt = s.EndedByUser is { } byUser ? byUser.ToUniversalTime() : Maybe<DateTimeOffset>.None,
+                MovedAt = s.MovedAt is { } moved ? moved.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
             { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false,
