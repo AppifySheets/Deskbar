@@ -106,16 +106,18 @@ sealed class ArrivalLabel : Window
 
     const long WS_EX_NOACTIVATE = 0x08000000;
 
-    // Centred at the top of `tile` (physical pixels), `inset` pixels down from its top edge. In two steps, both in
+    // Centred at the top of `tile` (physical pixels), `insetDip` DIPs down from its top edge. In two steps, both in
     // pixels through SetWindowPos (RingFrame.Place has the reason): first onto the tile's screen, so Windows rescales
-    // the label for that screen's DPI, then centred by the size it has there.
-    public void Place(NativeMethods.RECT tile, int inset)
+    // the label for that screen's DPI, then centred by the size it has there, the inset at that screen's scale too.
+    public void Place(NativeMethods.RECT tile, int insetDip)
     {
         var hwnd = Handle;
         const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER;
-        NativeMethods.SetWindowPos(hwnd, 0, tile.Left + inset, tile.Top + inset, 0, 0, flags);
+        NativeMethods.SetWindowPos(hwnd, 0, tile.Left + insetDip, tile.Top + insetDip, 0, 0, flags);
         UpdateLayout();
         if (!NativeMethods.GetWindowRect(hwnd, out var size)) return;
+        var dpi = NativeMethods.GetDpiForWindow(hwnd);
+        var inset = (int)Math.Round(insetDip * (dpi == 0 ? 96 : dpi) / 96.0);
         var width = size.Right - size.Left;
         NativeMethods.SetWindowPos(hwnd, 0, tile.Left + (tile.Right - tile.Left - width) / 2, tile.Top + inset, 0, 0, flags);
     }

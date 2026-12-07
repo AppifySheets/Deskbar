@@ -749,9 +749,13 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     bool LivesOn(WindowHandle window, Workspace workspace) =>
         manager.WorkspaceOf(window).Map(w => w.Id == workspace.Id).GetValueOrDefault(false);
 
-    // Everything else a window needs to be in a grid: on the taskbar, not minimized, tileable, and not maximized.
+    // Everything else a window needs to be in a grid: on the taskbar, not minimized, tileable, not maximized, and not
+    // floated by the user (Tiler.Float.cs). The floating check is here as well as in Tileable because OnWindowMoved and
+    // InTile ask this one: without it a floated window brought back to the workspace was placed, then dropped by the
+    // next evaluate, flapping in and out of a tile (review of task 33cb17a9).
     bool Eligible(WindowHandle window) =>
-        monitor.IsListed(window) && !surface.IsMinimized(window) && surface.CanTile(window) && !SetAside(window);
+        !floating.Contains(window)
+        && monitor.IsListed(window) && !surface.IsMinimized(window) && surface.CanTile(window) && !SetAside(window);
 
     // `everyScreen` re-tiles every screen whatever changed (the screens themselves changed). Otherwise only the
     // screens whose window list changed are re-tiled, unless the context changed (see `context`).
