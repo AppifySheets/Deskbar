@@ -61,7 +61,8 @@ public sealed class LinkServer : IAsyncDisposable
     // the same machine apart (a stale socket and its replacement).
     sealed record Peer(long Id, WebSocket Socket, string Machine, string Version, DateTimeOffset LastSeen);
 
-    LinkServer(TcpListener listener, X509Certificate2 certificate, LinkIdentity me, ISecretStore secrets, LinkTimings timings, string endpoint)
+    LinkServer(TcpListener listener, X509Certificate2 certificate, LinkIdentity me, ISecretStore secrets, LinkTimings timings, string endpoint,
+        string? pairedMachine)
     {
         this.listener = listener;
         this.certificate = certificate;
@@ -69,7 +70,7 @@ public sealed class LinkServer : IAsyncDisposable
         this.secrets = secrets;
         this.timings = timings;
         this.endpoint = endpoint;
-        pairedMachine = ClientKeys.From(secrets).Clients.FirstOrDefault()?.Machine;
+        this.pairedMachine = pairedMachine;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         Fingerprint = LinkCertificate.Fingerprint(certificate);
         status = new LatestStatus(Snapshot);
@@ -78,15 +79,22 @@ public sealed class LinkServer : IAsyncDisposable
 
     // Loads the certificate (making and saving one the first time), binds, and starts accepting.
     // The only expected failures are a store that will not save and an address that will not bind.
-    public static Result<LinkServer> Start(IPAddress address, int port, LinkIdentity me, ISecretStore secrets, LinkTimings timings) =>
-        LoadCertificate(secrets).Bind(certificate => Listen(address, port).Match(
+    //
+    // Everything that can THROW (reading the stored client keys and the certificate: a secret store may let an IO error
+    // propagate) is done BEFORE the port is bound. A throw after Listen would leak the bound socket, and every retry
+    // 30 s later would then report "in use" until a garbage collection. After Listen nothing here throws.
+    public static Result<LinkServer> Start(IPAddress address, int port, LinkIdentity me, ISecretStore secrets, LinkTimings timings)
+    {
+        var pairedMachine = ClientKeys.From(secrets).Clients.FirstOrDefault()?.Machine;
+        return LoadCertificate(secrets).Bind(certificate => Listen(address, port).Match(
             listener => Result.Success(new LinkServer(listener, certificate, me, secrets, timings,
-                new LinkEndpoint(address.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port).ToString())),
+                new LinkEndpoint(address.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port).ToString(), pairedMachine)),
             error =>
             {
                 certificate.Dispose();
                 return Result.Failure<LinkServer>(error);
             }));
+    }
 
     // The stored certificate, or a new one saved for next time. Bytes that no longer load (a
     // damaged file) are replaced rather than refused: the server must come up, and a paired client
