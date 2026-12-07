@@ -794,6 +794,21 @@ public sealed partial class RemoteControl
         // it must not be dropped because the turn was told to end.
         + "A message from the user that arrives with this comes first: answer it before you end the turn.";
 
+    // `TASK LATER`'S REPLY SAYS PICKUP WILL START IT (Deskbar task 54139aa1, Core's TaskPickup). A follow-up used to be a record
+    // that waited for a click; now Deskbar starts a session on it once the filing task is no longer being worked on. In
+    // the case behind that task (the operator-thread reports) the filing session went on to fix seven of the nine tasks
+    // it had filed, and Petre: "a session that filed a new task and then fixed them all should record it on the task".
+    // So the session hears it here, as it files, in a `pickup` field beside the task: the briefing had no room for it.
+    public const string LaterPickupText =
+        "Deskbar starts a session on this task by itself once your own task is no longer being worked on. If you do this work yourself meanwhile, say so on it (deskbar task comment <id> -) and finish it (deskbar task status <id> done), so no second session starts on finished work.";
+
+    ControlReply LaterReply(TaskItem task)
+    {
+        var json = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject();
+        json["pickup"] = LaterPickupText.Replace("<id>", task.Id.ToString("D"), StringComparison.Ordinal);
+        return Success(json);
+    }
+
     ControlReply AskedReply(TaskBoard board, TaskItem task, bool gaveOptions)
     {
         var deploy = DeployHint(board, task);
@@ -1188,8 +1203,10 @@ public sealed partial class RemoteControl
                 .Bind(c => service.SettleComment(c.Id, true, session).Map(() => service.Board.Tasks.First(t => t.Comments.Any(x => x.Id == c.Id))))),
             // The follow-up is linked as related to the session's own task, when it has one (task fa1e6a74), so the note
             // says where it came from and the task lists what it left behind.
-            ["later", var title] => Changed(TaskText.ForSession(title)
-                .Bind(text => service.AddNoteFrom(session, text.Title, Here(), description: text.Description))),
+            // Its reply says Deskbar starts it, and what to do with one the session then does itself (LaterReply).
+            ["later", var title] => TaskText.ForSession(title)
+                .Bind(text => service.AddNoteFrom(session, text.Title, Here(), description: text.Description))
+                .Match(t => LaterReply(service.Board.Tasks.First(x => x.Id == t.Id)), ControlReply.Fail),
             // `task add` with --session: the script form with its flags, linked the same way as `later` (TaskAdd).
             ["add", .. var more] => TaskAdd(service, more, from, session),
             // A pull request by its URL (task e7aa49b1). Anything that is not one GitHub pull request link is refused

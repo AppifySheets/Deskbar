@@ -2087,6 +2087,9 @@ public sealed partial class ClaudeSessions : IDisposable
         queue = ImmutableQueue.CreateRange(SessionKeeper.QueueOrder(queue, resume => Current(resume.TaskId), resume => ReloadOf(resume.Session.Id)));
         // Starts waiting for a slot go before the queued resumes: each was asked for (C3).
         ReleaseStarts();
+        // Then, with no start waiting and a slot free, the next of Claude's backlog tasks nobody started (task 54139aa1,
+        // ClaudeSessions.Pickup.cs): after the queue, since a start somebody asked for goes before one Deskbar chose.
+        PickUp();
         // ...and the folders of those still waiting are kept for a restart (task 6ea4e6fb).
         SaveWaitingStarts();
         NoteLimits(listed, now, resuming);

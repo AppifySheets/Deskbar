@@ -2744,6 +2744,9 @@ public partial class App : Application
         // A start that waited when Deskbar closed goes back in the queue in its task's one folder (task baf83d68, item 8,
         // ClaudeSessions.RequeueStart). Read through the field, since claudeActions is made just below.
         claudeSessions.FoldersOf = task => claudeActions?.Folders(task) ?? [];
+        // Claude's backlog tasks nobody started get a session by themselves when a slot is free (task 54139aa1,
+        // ClaudeSessions.Pickup.cs); off in the tests' ClaudeSessions, on in the app.
+        claudeSessions.PickUpTasks = true;
         claudeActions = new ClaudeTaskActions(tasks!, manager, claudeSessions.Live, new ClaudeTaskSeams(
                 // Every start waits for a free slot under the cap on running task sessions (C3 of the limit-resume
                 // fix), except the user's own click below.
