@@ -22,6 +22,15 @@ public class LinkEndpointTests
     [InlineData("server:0")]
     [InlineData("server:70000")]
     [InlineData("server:x")]
+    // A host a URI cannot hold: the client would otherwise throw building wss://host:port.
+    [InlineData("my pc")]
+    [InlineData("my pc:47821")]
+    [InlineData("my%pc")]
+    [InlineData("server/x")]
+    // The port is plain digits only: no sign, no spaces, no thousands separator.
+    [InlineData("server:+80")]
+    [InlineData("server: 80")]
+    [InlineData("server:4,000")]
     public void Bad_endpoints_fail(string text) => Assert.True(LinkEndpoint.Parse(text).IsFailure);
 
     [Fact]

@@ -145,8 +145,9 @@ public class LinkLoopbackTests
         Assert.All(seenByClient.Concat(seenByServer), s => Assert.NotNull(s));
     }
 
+    // The server closing its end (here by being disposed) is noticed at once, not after the silence limit.
     [Fact]
-    public async Task Client_notices_a_silent_server_and_redials()
+    public async Task Client_notices_a_server_that_closes_and_redials()
     {
         var serverSecrets = new MemorySecretStore();
         var clientSecrets = new MemorySecretStore();
@@ -162,6 +163,45 @@ public class LinkLoopbackTests
         var back = await Reach(client.Status, s => s.State == LinkState.Connected);
         Assert.Equal(ServerMe.Machine, back.PeerMachine);
         await Reach(again.Status, s => s.State == LinkState.Connected);
+    }
+
+    // The sleep or pulled-cable case: both sockets stay open, nothing more arrives. A relay between
+    // client and server is frozen (it keeps reading but forwards nothing), so no close or reset
+    // ever reaches the client; only its silence watchdog can notice.
+    [Fact]
+    public async Task Client_notices_a_silent_server_and_redials()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+        await using var relay = new FreezableRelay(server.Port);
+        await using var client = new LinkClient(ClientMe, new MemorySecretStore(), Fast);
+        var (code, _) = server.NewPairingCode(DateTimeOffset.UtcNow);
+        Assert.True((await client.Pair(new LinkEndpoint("127.0.0.1", relay.Port), code)).IsSuccess);
+        await Reach(client.Status, s => s.State == LinkState.Connected);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        relay.Freeze();
+        var left = await Reach(client.Status, s => s.State != LinkState.Connected);
+        var noticedAfter = clock.Elapsed;
+
+        Assert.Equal(LinkState.Connecting, left.State);
+        // Not before the silence limit could have run (the last message heard came at most one
+        // heartbeat before the freeze), and not long after it.
+        Assert.InRange(noticedAfter, Fast.SilenceLimit - Fast.HeartbeatEvery * 2, Fast.SilenceLimit + TimeSpan.FromSeconds(1));
+
+        // The network comes back: the redial that was waiting in the relay goes through.
+        relay.Thaw();
+        var back = await Reach(client.Status, s => s.State == LinkState.Connected);
+        Assert.Equal(ServerMe.Machine, back.PeerMachine);
+    }
+
+    // A server address that LinkEndpoint.Parse would refuse can still reach Pair through the
+    // record's constructor; it must come back as a failure, not a UriFormatException.
+    [Fact]
+    public async Task A_server_address_a_uri_cannot_hold_is_a_failure_not_a_throw()
+    {
+        await using var client = new LinkClient(ClientMe, new MemorySecretStore(), Fast);
+        var paired = await client.Pair(new LinkEndpoint("my pc", 47821), PairingCode.Format(PairingCode.New()));
+        Assert.Equal("That server address is not valid.", paired.Error);
     }
 
     [Fact]
@@ -297,11 +337,14 @@ public class LinkLoopbackTests
         await using var server = StartServer(new MemorySecretStore());
         var key = await PairOnly(server, clientSecrets);
 
-        // A client that says Hello and then nothing at all, not even heartbeats.
+        // A client that says Hello and then nothing at all, not even heartbeats. The wait for its
+        // Connected is subscribed BEFORE the Hello: the server drops it after 400 ms, and a test
+        // thread that stalled that long would otherwise only ever see the Listening after it.
         using var ws = await RawSocket(server);
+        var connected = Reach(server.Status, s => s.State == LinkState.Connected && s.PeerMachine == "QUIET");
         await Send(ws, new Hello(LinkProtocol.Version, key, "QUIET", "1.0"));
         Assert.IsType<Welcome>(await Receive(ws));
-        await Reach(server.Status, s => s.State == LinkState.Connected && s.PeerMachine == "QUIET");
+        await connected;
 
         // Listening names the client as it was paired (from ClientKeys), with its last-seen time.
         var dropped = await Reach(server.Status, s => s.State == LinkState.Listening);
@@ -312,20 +355,98 @@ public class LinkLoopbackTests
     [Fact]
     public async Task A_new_client_replaces_the_one_connected()
     {
+        // A long heartbeat and silence limit, so neither a ping nor the watchdog can explain what
+        // happens to the first socket in the next two seconds: only the replacement can.
+        var slow = Fast with { HeartbeatEvery = TimeSpan.FromSeconds(20), SilenceLimit = TimeSpan.FromSeconds(60) };
         var clientSecrets = new MemorySecretStore();
-        await using var server = StartServer(new MemorySecretStore());
+        await using var server = LinkServer.Start(IPAddress.Loopback, 0, ServerMe, new MemorySecretStore(), slow).Value;
         var key = await PairOnly(server, clientSecrets);
 
         using var first = await RawSocket(server);
+        var firstConnected = Reach(server.Status, s => s.State == LinkState.Connected && s.PeerMachine == "FIRST");
         await Send(first, new Hello(LinkProtocol.Version, key, "FIRST", "1.0"));
         Assert.IsType<Welcome>(await Receive(first));
+        await firstConnected;
+
         using var second = await RawSocket(server);
+        var secondConnected = Reach(server.Status, s => s.State == LinkState.Connected && s.PeerMachine == "SECOND");
         await Send(second, new Hello(LinkProtocol.Version, key, "SECOND", "1.0"));
         Assert.IsType<Welcome>(await Receive(second));
+        await secondConnected;
 
-        await Reach(server.Status, s => s.State == LinkState.Connected && s.PeerMachine == "SECOND");
-        // The first socket is dropped by the server: draining it ends in a close or an error.
-        await Assert.ThrowsAnyAsync<Exception>(async () => { while (true) await Receive(first); });
+        Assert.True(await EndsWithin(first, TimeSpan.FromSeconds(2)), "the replaced socket stayed open");
+        Assert.Equal(WebSocketState.Open, second.State);
+    }
+
+    // True when the socket is closed or cut by the other side within the time; false when it is
+    // still open at the end (our own timeout is told apart from the peer's close or abort).
+    static async Task<bool> EndsWithin(ClientWebSocket ws, TimeSpan within)
+    {
+        using var timeout = new CancellationTokenSource(within);
+        var buffer = new byte[64 * 1024];
+        try
+        {
+            while (true)
+                if ((await ws.ReceiveAsync(buffer, timeout.Token)).MessageType == WebSocketMessageType.Close)
+                    return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (WebSocketException)
+        {
+            return !timeout.IsCancellationRequested;
+        }
+    }
+
+    [Fact]
+    public async Task Pre_pairing_connections_beyond_sixteen_are_closed_at_once()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+
+        // Sixteen connections that never start TLS hold every slot for the opening limit.
+        var idle = new List<TcpClient>();
+        try
+        {
+            for (var i = 0; i < 16; i++)
+            {
+                var tcp = new TcpClient();
+                await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+                idle.Add(tcp);
+            }
+
+            // The seventeenth is accepted by the OS and closed by the server straight away: a read
+            // sees the end (0 bytes or a reset) long before the 10 s opening limit would end it.
+            using var extra = new TcpClient();
+            await extra.ConnectAsync(IPAddress.Loopback, server.Port);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                Assert.Equal(0, await extra.GetStream().ReadAsync(new byte[1], timeout.Token));
+            }
+            catch (IOException)
+            {
+                // A reset is a close too.
+            }
+        }
+        finally
+        {
+            idle.ForEach(t => t.Dispose());
+        }
+
+        // The idle ones gone, their slots free again and pairing works. The server notices each
+        // close asynchronously, so the first tries may still meet a full house.
+        await using var client = new LinkClient(ClientMe, new MemorySecretStore(), Fast);
+        var (code, _) = server.NewPairingCode(DateTimeOffset.UtcNow);
+        var deadline = DateTime.UtcNow + Ceiling;
+        var paired = await client.Pair(EndpointOf(server), code);
+        while (paired.IsFailure && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+            paired = await client.Pair(EndpointOf(server), code);
+        }
+        Assert.True(paired.IsSuccess, paired.IsFailure ? paired.Error : "");
     }
 
     [Fact]

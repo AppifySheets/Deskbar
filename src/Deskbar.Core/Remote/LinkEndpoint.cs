@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -40,9 +41,14 @@ public sealed record LinkEndpoint(string Host, int Port)
         };
     }
 
+    // The host must be something a URI can carry as its host (a DNS name, IPv4 or IPv6), because the
+    // client dials wss://host:port; "my pc" or "my%pc" would only fail later, inside the dial. The
+    // port is plain ASCII digits (NumberStyles.None, invariant): no sign, spaces or separators.
     static Result<LinkEndpoint> WithPort(string host, string port) =>
         host.Length == 0 ? Result.Failure<LinkEndpoint>("The address has no host.")
-        : !int.TryParse(port, out var p) || p is < 1 or > 65535 ? Result.Failure<LinkEndpoint>("The port must be a number from 1 to 65535.")
+        : Uri.CheckHostName(host) == UriHostNameType.Unknown ? Result.Failure<LinkEndpoint>("That is not a valid host name or address.")
+        : !int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var p) || p is < 1 or > 65535
+            ? Result.Failure<LinkEndpoint>("The port must be a number from 1 to 65535.")
         : Result.Success(new LinkEndpoint(host, p));
 
     // IPv6 goes back into brackets so the port stays unambiguous.

@@ -25,6 +25,15 @@ public sealed class LinkServer : IAsyncDisposable
     // streams headers forever.
     const int MaxHead = 8 * 1024;
 
+    // Connections not yet past their first message (TLS, upgrade, Hello or PairRequest). Each may
+    // sit for up to OpeningLimit, so without a cap anyone who can reach the port could hold
+    // sockets and tasks open by the thousand without ever proving anything. One real client needs
+    // one slot at a time; 16 leaves room for retries and a pairing at once.
+    const int MaxOpening = 16;
+
+    // The pause after a failed accept (see AcceptLoop).
+    static readonly TimeSpan AcceptRetry = TimeSpan.FromMilliseconds(250);
+
     readonly TcpListener listener;
     readonly X509Certificate2 certificate;
     readonly LinkIdentity me;
@@ -38,6 +47,7 @@ public sealed class LinkServer : IAsyncDisposable
     // Connections in flight, so DisposeAsync can wait for them. Keyed by a running number.
     readonly ConcurrentDictionary<long, Task> connections = new();
     long nextConnection;
+    int opening;
     int disposed;
 
     // Guarded by gate.
@@ -174,15 +184,35 @@ public sealed class LinkServer : IAsyncDisposable
             {
                 tcp = await listener.AcceptTcpClientAsync(stopping.Token).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException
-                                      || (e is SocketException && stopping.IsCancellationRequested))
+            catch (Exception) when (stopping.IsCancellationRequested)
             {
+                // Stopping. Whatever the accept threw: cancellation, a disposed socket, or the
+                // InvalidOperationException of a listener that DisposeAsync stopped between the
+                // loop's check and this call.
                 return;
             }
-            catch (SocketException)
+            catch (Exception)
             {
-                // A connection that was reset before we accepted it. The next one may be fine:
-                // one bad caller must never stop the listener.
+                // A connection reset before we accepted it, or something unforeseen. The next
+                // accept may be fine, and one bad caller must never stop the listener. The pause
+                // keeps an error that repeats on every accept from spinning a core on the
+                // always-on server.
+                try
+                {
+                    await Task.Delay(AcceptRetry, stopping.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                continue;
+            }
+
+            // Over the cap: closed at once, before TLS costs anything.
+            if (Interlocked.Increment(ref opening) > MaxOpening)
+            {
+                Interlocked.Decrement(ref opening);
+                tcp.Dispose();
                 continue;
             }
 
@@ -194,9 +224,16 @@ public sealed class LinkServer : IAsyncDisposable
     }
 
     // One connection from start to end. Never throws: whatever goes wrong here ends this connection
-    // only, never the accept loop or the process.
+    // only, never the accept loop or the process. It holds one of the MaxOpening slots until its
+    // first message is in (or it ends), so a paired client in a long conversation holds none.
     async Task Serve(TcpClient tcp)
     {
+        var released = 0;
+        void Release()
+        {
+            if (Interlocked.Exchange(ref released, 1) == 0) Interlocked.Decrement(ref opening);
+        }
+
         try
         {
             using (tcp)
@@ -205,7 +242,7 @@ public sealed class LinkServer : IAsyncDisposable
                 var opened = await Open(ssl).ConfigureAwait(false);
                 if (opened.IsFailure) return;
                 using var ws = opened.Value;
-                await Converse(ws).ConfigureAwait(false);
+                await Converse(ws, Release).ConfigureAwait(false);
             }
         }
         catch (Exception)
@@ -213,6 +250,10 @@ public sealed class LinkServer : IAsyncDisposable
             // Expected network failures (TLS refused by a client that pins another certificate, a
             // reset mid-handshake) and anything unforeseen alike: the connection is over, the
             // server is not. There is no log in Core; the client side shows what went wrong.
+        }
+        finally
+        {
+            Release();
         }
     }
 
@@ -260,7 +301,9 @@ public sealed class LinkServer : IAsyncDisposable
     }
 
     // The first message decides what this connection is. It must come within OpeningLimit.
-    async Task Converse(WebSocket ws)
+    // firstMessageIn frees the connection's opening slot: from here on it is either answered at once
+    // (a refusal, a pairing) or authenticated.
+    async Task Converse(WebSocket ws, Action firstMessageIn)
     {
         Result<string> first;
         using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token))
@@ -268,6 +311,7 @@ public sealed class LinkServer : IAsyncDisposable
             limit.CancelAfter(LinkWire.OpeningLimit);
             first = await LinkWire.ReceiveText(ws, limit.Token).ConfigureAwait(false);
         }
+        firstMessageIn();
         if (first.IsFailure) return;
 
         // The protocol number is checked before anything else is looked at, before the message is
@@ -374,9 +418,11 @@ public sealed class LinkServer : IAsyncDisposable
         }
 
         replaced?.Socket.Abort();
-        status.Publish();
         try
         {
+            // Inside the try: if a subscriber throws here, the finally below still clears current,
+            // so Status cannot be left showing a Connected client that is gone.
+            status.Publish();
             if ((await LinkWire.Send(ws, new Welcome(me.MachineId, me.Machine, me.AppVersion), stopping.Token).ConfigureAwait(false)).IsSuccess)
                 await LinkWire.Converse(ws, timings, () => Heard(peer.Id), stopping.Token).ConfigureAwait(false);
         }
