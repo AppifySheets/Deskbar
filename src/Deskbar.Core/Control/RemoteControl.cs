@@ -62,6 +62,9 @@ namespace Deskbar.Core.Control;
 // tile"; Tiler.Lock.cs). The lock is the Tiler's, which lives in the app, so the app hands in how; left null,
 // `lock-tile` refuses.
 //
+// `setFloating` floats a window out of tiling or tiles it again (`float <hwnd> on|off`, the twin of the icon menu's
+// "Float this window" and of Undo on the arrival label; Tiler.Float.cs). Left null, `float` refuses.
+//
 // `setTasksWindow` shows or hides the tasks panel (`tasks-window show|hide`, the twin of the bar's "All tasks";
 // TasksBoard in the app). The panel is the app's, so the app hands in how; left null, `tasks-window` refuses.
 //
@@ -86,6 +89,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     Func<bool>? isPro = null,
     TaskService? tasks = null,
     Func<WindowHandle, bool, Result>? setTileLocked = null,
+    Func<WindowHandle, bool, Result>? setFloating = null,
     Func<bool, Result>? setTasksWindow = null,
     Func<string, string>? longPath = null,
     GoalService? goals = null,
@@ -232,6 +236,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("restore-title", [var hwnd]) => RestoreTitle(hwnd),
         ("break-out", [var hwnd]) => BreakOut(hwnd),
         ("lock-tile", [var hwnd, var onOff]) => LockTile(hwnd, onOff),
+        ("float", [var hwnd, var onOff]) => Float(hwnd, onOff),
         ("keep-clear", []) => KeepClearList(),
         ("keep-clear", [var screen, var onOff]) => KeepClear(screen, onOff),
         ("keep-clear", [var screen, var allowOrNot, var app]) => KeepClearApp(screen, allowOrNot, app),

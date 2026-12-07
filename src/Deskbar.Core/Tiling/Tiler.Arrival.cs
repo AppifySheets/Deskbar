@@ -186,13 +186,17 @@ public sealed partial class Tiler
         WindowHandle window, int own, Maybe<WindowHandle> recent, bool aimed)
     {
         var target = aimed ? own : ScreenFor(workspace, screens, board, window, recent, own);
+        // What the screen looks like before, for the arrival notice (Tiler.Float.cs); only a free arrival is announced.
+        var before = aimed ? new Dictionary<WindowHandle, WindowRect>() : SlotsBefore(workspace, screens, board, target, window);
         // An aimed window never takes the "empty screen" path: its screen is its own whatever it holds, and an empty one
         // is joined by Landed anyway. Lazy (Or with a function), so an opening is never filled when the empty screen
         // already answered.
-        return (aimed ? Maybe<TileBoard>.None : IntoEmptyScreen(workspace, screens, board, window, target))
+        var placed = (aimed ? Maybe<TileBoard>.None : IntoEmptyScreen(workspace, screens, board, window, target))
             .Or(() => IntoOpeningOn(workspace, screens, board, window, target,
                 aimed ? "the screen it stays on" : "the screen you work on"))
             .GetValueOrDefault(() => Landed(workspace, screens, board, window, target));
+        if (!aimed) Announce(workspace, screens, target, before, placed, window);
+        return placed;
     }
 
     // THE SCREEN YOU WORK ON (task 33cb17a9, 2026-12-07), for a window free to move:

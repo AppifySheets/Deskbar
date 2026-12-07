@@ -260,6 +260,8 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         Guarded("dispose", () => WatchOnly(new HashSet<WindowHandle>()));
         // From here on nothing runs: Refresh and any queued handler are ignored (see `disposed`).
         disposed = true;
+        // The arrival notices end with the Tiler (Tiler.Float.cs).
+        arrivals.OnCompleted();
         pending.Clear();
     }
 
@@ -370,6 +372,8 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             ForgetUsed(e.Window.Handle);
             // Its lock too (Tiler.Lock.cs): a recycled handle must not come back locked.
             ForgetLock(e.Window.Handle);
+            // And whether it floats (Tiler.Float.cs), for the same reason.
+            ForgetFloating(e.Window.Handle);
             // And its learned minimum (Tiler.Minimums.cs), for the same reason.
             ForgetMinimum(e.Window.Handle);
         }
@@ -732,8 +736,10 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         Tileable(window, workspace) && !SetAside(window);
 
     // Everything Qualifies asks except the maximized question: the window would tile if it were not maximized.
+    // A window the user floated (Undo on the arrival label, "Float this window", Tiler.Float.cs) never tiles.
     bool Tileable(WindowHandle window, Workspace workspace) =>
-        monitor.IsListed(window) && !surface.IsMinimized(window) && LivesOn(window, workspace) && surface.CanTile(window);
+        !floating.Contains(window)
+        && monitor.IsListed(window) && !surface.IsMinimized(window) && LivesOn(window, workspace) && surface.CanTile(window);
 
     // Maximized, and not by the Tiler's own restore still landing: it gives its slot up.
     bool SetAside(WindowHandle window) =>

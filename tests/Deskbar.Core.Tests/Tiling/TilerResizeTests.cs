@@ -319,12 +319,13 @@ public sealed class TilerResizeTests : IDisposable
         tiler.Refresh();
         Assert.Single(surface.Placed);
 
-        // A third window splits the largest tile, W(1), into two columns and stores the new shape (predictable
-        // placement, change 2: it used to refit to three windows, the right column gaining a row).
+        // A third window stacks below W(2) in the right-hand column (the landing column, TileLanding) and stores the new
+        // shape: still two columns, the right one gaining a row (it used to refit to three windows the same way).
         // The Appeared evaluate asks of the three windows once; the store's pulse asks nothing more.
         asked = surface.CanTileCalls;
         Opens(W(3), alpha);
-        Assert.Equal(3, ((TileBranch)Stored(AreaKey).Root).Children.Count);
+        Assert.Equal(2, ((TileBranch)Stored(AreaKey).Root).Children.Count);
+        Assert.Equal(0.5, Stored(AreaKey).Root.ShareAt(1, 0), 9);
         Assert.Equal(3, surface.CanTileCalls - asked);
     }
 
@@ -556,8 +557,9 @@ public sealed class TilerResizeTests : IDisposable
         ResizedByHand(W(1), new WindowRect(8, 8, 1337, 1032));
         Echo();
 
-        // W(2) is the tile last used, so W(3) splits it (predictable placement, change 2; it used to join the end).
-        monitor.Subject.OnNext(new WindowEvent(WindowEventKind.Activated, Info(W(2)), 1000));
+        // W(1) is the tile last used, so W(3) stacks below W(2) in the right-hand column (TileLanding; it used to join the
+        // end). Had W(2) been the tile last used, W(3) would have gone below W(1) in the left-hand column.
+        monitor.Subject.OnNext(new WindowEvent(WindowEventKind.Activated, Info(W(1)), 1000));
         Opens(W(3), alpha);
 
         // The left column keeps its width; the right column splits into two equal rows.
@@ -597,7 +599,7 @@ public sealed class TilerResizeTests : IDisposable
     }
 
     // The same with a window that closes for good: the entry stays exactly as the drag left it while one window is
-    // left. The next window to open then splits the remaining tile, like any arrival.
+    // left. The next window to open then gets a new third-wide column beside the remaining tile, like any arrival.
     [Fact]
     public void Closing_down_to_one_window_keeps_the_sizes_while_one_is_left()
     {
@@ -613,10 +615,11 @@ public sealed class TilerResizeTests : IDisposable
         Opens(W(3), alpha);
         Echo();
 
-        // The new window takes half of W(1), the tile on screen (predictable placement, change 2). The old count
-        // rule put it back at the closed window's split; keeping that place is now change 3's opt-in kept space.
+        // W(1) is one column, so the new window opens a third-wide column at the right edge and W(1) keeps two thirds
+        // (TileLanding). The old count rule put it back at the closed window's split; keeping that place is change 3's
+        // opt-in kept space.
         Assert.Equal([W(1), W(3)], tiler.Board.On(1));
-        Assert.Equal(GridLayout.Arrange(Area, 2, Gap), FramesOf([W(1), W(3)]));
+        Assert.Equal(GridLayout.Arrange(Area, 2, Gap, Tree(Across(C(L, 1 - TileLanding.ColumnShare), C(L, TileLanding.ColumnShare)))), FramesOf([W(1), W(3)]));
     }
 
     // Eight windows: columns of 2, 3 and 3. W(4) holds the middle row of the middle column, whose rows are

@@ -414,6 +414,11 @@ public partial class App : Application
             inputs: new System.Reactive.Concurrency.SynchronizationContextScheduler(
                 new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
         tiler.Start();
+        // Every newcomer the Tiler places by its own rule is shown on screen (task 33cb17a9): the ring, the outlines of
+        // the tiles it moved and the "opened here · Undo" label (FloatingBar.ArrivalFlash.cs). The notice is raised on
+        // the UI thread during the evaluate; the bar is read when it arrives, so a bar not built yet, or none at all in
+        // compatibility mode, shows nothing. Disposed with the Tiler, whose Dispose completes the stream.
+        tiler.Arrivals.Subscribe(notice => floatingBar?.ShowArrival(notice));
     }
 
     // Fire-and-forget on purpose: nothing waits for the answer and nothing reports its absence.
@@ -2270,6 +2275,8 @@ public partial class App : Application
             // `lock-tile`, the icon menu's "Don't split this tile" (Tiler.Lock.cs). `tiler` is read when the command
             // arrives: requests run on the UI thread after startup, and a copy with no Tiler refuses.
             setTileLocked: (window, on) => tiler?.SetTileLocked(window, on) ?? Result.Failure("Tiling is not running."),
+            // `float`, the icon menu's "Float this window" and the arrival label's Undo (Tiler.Float.cs), read the same way.
+            setFloating: (window, on) => tiler?.SetFloating(window, on) ?? Result.Failure("Tiling is not running."),
             // `tasks-window show|hide`, the twin of the bar's "All tasks" and the panel's ×: shows or hides the tasks
             // panel (TasksBoard.Show, Hide). Read when the command arrives: the panel is built later, with quick find,
             // and is missing in compatibility mode.
@@ -3094,6 +3101,9 @@ public partial class App : Application
                 // The icon menu's "Don't split this tile" (FloatingBar.Tiling.cs, Tiler.Lock.cs), read the same way.
                 TileLockOf = handle => tiler?.TileLockOf(handle) ?? Maybe<bool>.None,
                 SetTileLocked = (handle, on) => tiler?.SetTileLocked(handle, on) ?? Result.Failure("Tiling is not running."),
+                // "Float this window" and the arrival label's Undo (FloatingBar.ArrivalFlash.cs, Tiler.Float.cs), the same way.
+                FloatOf = handle => tiler?.FloatOf(handle) ?? Maybe<bool>.None,
+                SetFloating = (handle, on) => tiler?.SetFloating(handle, on) ?? Result.Failure("Tiling is not running."),
                 Volume = new Windows.Audio.SystemVolume(),
                 // ...and the device list its click opens (FloatingBar.Volume.cs).
                 AudioOutputs = new Windows.Audio.AudioDevices(),

@@ -8411,6 +8411,8 @@ public partial class FloatingBar : Window
         // the second is about this tile and shows only while the window is one.
         if (!IsOwnWindow(row.Window.Handle.Value) && !frameHost) menu.Items.Add(SplitLastItem(row.Window, menu));
         menu.Items.Add(TileLockItem(row.Window.Handle, menu));
+        // "Float this window" (FloatingBar.ArrivalFlash.cs, Tiler.Float.cs): shown while the window is a tile or floats.
+        menu.Items.Add(FloatItem(row.Window.Handle, menu));
 
         // CLOSING, at the bottom and behind a separator, away from the renames above. Petre: "right clicking an
         // app should have close and force close", then "also, close all", "so i can kill all vscode or edge
