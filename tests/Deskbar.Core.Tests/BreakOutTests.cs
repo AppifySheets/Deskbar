@@ -185,6 +185,46 @@ public class BreakOutTests
         Assert.Equal(2, manager.State.Workspaces.Count);
     }
 
+    // An elevated window refuses the move: the new workspace would be empty, so it goes again and nothing switches.
+    [Fact]
+    public void A_break_out_that_moves_nothing_leaves_no_workspace_behind()
+    {
+        var manager = Started((code, Here, OnLeft));
+        desktops.RejectMoveFor.Add(code.Handle);
+
+        var made = manager.BreakOutWindow(code.Handle);
+
+        Assert.True(made.IsFailure);
+        Assert.Equal(["Work", "Other"], manager.State.Workspaces.Select(w => w.Name));
+        Assert.Equal(2, desktops.Desktops.Count);
+        Assert.Empty(desktops.Switches);
+    }
+
+    // One window refusing does not stop the rest: they land, you go with them, and the reply names the refusal.
+    [Fact]
+    public void A_screen_break_out_moves_what_it_can_and_says_what_it_could_not()
+    {
+        var manager = Started((code, Here, OnLeft), (mail, Here, OnLeft));
+        desktops.RejectMoveFor.Add(mail.Handle);
+
+        var made = manager.BreakOutScreen(1, code.Handle);
+
+        Assert.True(made.IsFailure);
+        var broken = Assert.Single(manager.State.Workspaces, w => w.Name == "TaskSpaces");
+        Assert.Equal(broken.DesktopId, desktops.WindowPlacements[code.Handle]);
+        Assert.Equal(broken.DesktopId, desktops.Switches.Last());
+    }
+
+    [Fact]
+    public void A_cut_never_splits_an_emoji()
+    {
+        // 30 letters, then an emoji (two UTF-16 units) across the cut at 31.
+        var name = BreakOutName.For(new string('a', 30) + "\U0001F600 and more", "msedge", []);
+
+        Assert.DoesNotContain(name, char.IsSurrogate);
+        Assert.EndsWith("…", name);
+    }
+
     [Theory]
     [InlineData("TaskSpaces", "Code", "TaskSpaces")]
     [InlineData("  padded  ", "Code", "padded")]

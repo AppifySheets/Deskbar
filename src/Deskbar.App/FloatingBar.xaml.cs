@@ -7182,7 +7182,10 @@ public partial class FloatingBar : Window
             // No window drag from a row's icon while arranging: the mode's press is for rows (FloatingBar.Arrange.cs).
             // The bar-level press handler already swallows that press, so this is the belt to that pair of braces. A
             // strip's tab keeps its drag (WindowDragAllowed).
-            canStart: () => WindowDragAllowed(onStrip),
+            // Nor from a press on a strip tab's break-out button (FloatingBar.Strips.cs, StripTab): that press tunnels
+            // through this button's Preview handlers first, so without this a small slip of the pointer while clicking
+            // the button started a window drag and the break-out never happened.
+            canStart: () => WindowDragAllowed(onStrip) && !pressOnBreakOut,
             onDragStarting: () =>
             {
                 ClearInfo();

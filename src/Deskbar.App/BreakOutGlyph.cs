@@ -13,8 +13,9 @@ namespace Deskbar.App;
 //
 // A Border with its own click rather than a Button: the strips forward every press to the bar's press bookkeeping
 // (FloatingBar.NoteStripPress), and a Button nested in a tab's IconButton would also have to stand off that button's
-// click, drag and orphan-release handling. A Border on top of the tab, beside it in the tree, takes the press itself
-// and leaves the tab alone.
+// click and orphan-release handling. The Border handles its press, so the tab's Click never runs. The tab's DRAG is
+// another matter: it listens on the tab's Preview events, which reach the tab before this Border, so StripTab tells
+// the drag to stand down while a press is on the button (FloatingBar.pressOnBreakOut).
 static class BreakOutGlyph
 {
     // The window (a square) and the arrow leaving its top-right corner, in a 16 x 16 box, as in the mockup's SVG.
@@ -55,14 +56,28 @@ static class BreakOutGlyph
             ToolTip = tooltip,
             Cursor = Cursors.Hand,
         };
+        // A click is a press AND its release on the button. Without a capture the release only reaches the button while
+        // the pointer is over it, so IsMouseOver would let a press made elsewhere (the name tag) and released here count
+        // as a click (review of the first draft). Leaving forgets the press.
+        var pressed = false;
         button.MouseEnter += (_, _) => (button.Background, path.Stroke) = (FillHot, InkHot);
-        button.MouseLeave += (_, _) => (button.Background, path.Stroke) = (Brushes.Transparent, InkRest);
+        button.MouseLeave += (_, _) =>
+        {
+            (button.Background, path.Stroke) = (Brushes.Transparent, InkRest);
+            pressed = false;
+        };
         // Handled on the press as well as the release, so neither travels on to a tab or the strip underneath.
-        button.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        button.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            pressed = true;
+        };
         button.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            if (button.IsMouseOver) click();
+            if (!pressed) return;
+            pressed = false;
+            click();
         };
         return button;
     }
