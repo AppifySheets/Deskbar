@@ -1,0 +1,98 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// PICKUP: DESKBAR STARTS CLAUDE'S BACKLOG BY ITSELF (Deskbar task 54139aa1, 2026-12-05 to 12-07).
+//
+// Until this, nothing started a task nobody clicked for: a task a session filed (`task later`, `task add --session`,
+// `task subtask --no-start`), one the user assigned to Claude, or one the triage sorted, all sat in the backlog as "Claude's.
+// Not started yet" until the user or the manager ran `task start`. Petre: "shouldn't those tasks get started automatically
+// by deskbar if there's resources available", then "i think backlog tasks should start on their own".
+//
+// What he decided, question by question on the task:
+//   * WHOSE TASKS. Every task assigned to Claude, whoever filed it. Never a note of his ("my tasks are notes, not tasks,
+//     let's differentiate"): a task assigned to him is his personal reminder (treat hernia, a declaration), which no
+//     session can do. He assigns one to Claude, or clicks Start, to hand it over.
+//   * NO LIMIT ON WHAT WAITS ON HIM. A cap on how many picked-up tasks may wait on his answer was offered and turned down
+//     ("let my list of things to answer run away", "no limit"). What holds pickup back is what holds every start nobody
+//     clicked for: the usage pace, the 85% reserve, a busy machine (both through the pace), a dead login and the cap on
+//     running sessions (ClaudeSessions.ReleaseStarts' loop condition). Pickup goes only when a start would go at once,
+//     so it never fills the start queue with "Waits to start" lines.
+//   * THE TASK IT CAME FROM GOES FIRST. In the case that started this (the operator-thread reports, 610c4b07), the filing
+//     session went on to fix seven of the nine tasks it had filed itself; starting all nine at once would have put
+//     sessions on pages it was changing. So a filed task waits while the task it was filed from is being worked on (in
+//     progress, with a live session). The briefing tells that session to say so on a filed task it does itself and finish
+//     it (SessionBriefing, `task later`). Petre: "a session that filed a new task and then fixed them all should record it
+//     on the task". Once the filer hands back (waiting on him, done or closed), what is left is eligible.
+//   * ORDER. Board order (TaskBoard.Pile): quadrant I first, then his order within it. Subtasks of one parent go one at a
+//     time, oldest first, since phases filed in order usually depend on each other (the GPH warehouse phases 1a..3c). A
+//     duplicate never starts: marking one closes it.
+//   * THE OLD BACKLOG JOINS TOO. Each picked-up session is told to check first that the work is still needed (the
+//     "Picked up" status line, which its first message carries), since stale tasks sit among the old ones.
+//
+// What is left out, each on purpose:
+//   * a recurring task: RecurringRunner starts its runs on its schedule;
+//   * a subtask of a batch: its parent's session does it (ClaudeTaskActions.Start refuses one);
+//   * a snoozed task: the snooze says "not before then";
+//   * a task he held ("Held by you"): the hold says "not now" to every start nobody clicked for;
+//   * a task whose start already waits in the queue ("Waits to start"): it goes from there.
+// Which FOLDER it starts in is the App's (ClaudeSessions.PickupFolder): the folder of the task it was filed from first,
+// then the task's own one known folder; with several or none it is skipped, and its status line says so.
+public static class TaskPickup
+{
+    /// <summary>
+    /// The status line a picked-up task carries as its session starts. The first message carries the status line
+    /// (ClaudeStart.FirstMessage), so this is how the session hears that nobody asked for this start just now, and the
+    /// board shows why a session appeared on it.
+    /// </summary>
+    public const string PickedUpLine = "Picked up by Deskbar: first check it is still needed";
+
+    /// <summary>
+    /// The status line on a task pickup cannot start because no one folder is known for it (ClaudeSessions.PickupFolder).
+    /// Written only over an empty line; a start, by pickup or by hand, replaces it.
+    /// </summary>
+    public const string NoFolderLine = "Not picked up: no one folder known, Start it to pick one";
+
+    /// <summary>
+    /// The tasks pickup may start now, in the order it starts them (board order, see the header). The App still checks
+    /// what only it knows: a start in flight, a running holder, the folder.
+    /// </summary>
+    public static IEnumerable<TaskItem> Candidates(TaskBoard board) =>
+        board.Pile().Where(task => Eligible(board, task));
+
+    /// <summary>Whether pickup may start <paramref name="task"/> (see the header for each rule).</summary>
+    public static bool Eligible(TaskBoard board, TaskItem task) =>
+        task is { IsOpen: true, Status: TaskStatus.Backlog, IsClaudes: false, IsSnoozed: false, Repeat.HasValue: false }
+        && task.Assignee.IsClaude
+        && !ReserveStop.HeldByHand(task.StatusLine)
+        && !task.StatusLine.StartsWith(UsagePace.StartQueuedLine, StringComparison.Ordinal)
+        && board.BatchOf(task.Id).HasNoValue
+        && Filers(board, task).All(filer => !BeingWorked(filer))
+        && !EarlierSiblingOpen(board, task);
+
+    /// <summary>
+    /// The tasks <paramref name="task"/> may have been filed from: its parent (`task subtask`, `task add --parent`), and the
+    /// tasks on its own related list. `task later` links the new task to the session's own task there (TaskBoard.AddNoteFrom),
+    /// and a task that never had a session made no other links of its own. The triage may have linked it to a related task
+    /// too; that one waits the same way, which only delays it while that task is worked on.
+    /// </summary>
+    public static IEnumerable<TaskItem> Filers(TaskBoard board, TaskItem task) =>
+        (task.ParentId.HasValue ? [task.ParentId.Value] : Array.Empty<Guid>()).Concat(task.Related)
+            .Distinct()
+            .Select(id => board.Tasks.TryFirst(t => t.Id == id))
+            .Where(found => found.HasValue)
+            .Select(found => found.Value);
+
+    // Being worked on: in progress with a live session. In progress with every session gone is a task nobody is on (its
+    // session ended without handing back), so it holds nothing back.
+    static bool BeingWorked(TaskItem task) => task is { Status: TaskStatus.InProgress, HasLiveSession: true };
+
+    // An older sibling under the same parent is still open and not finished: subtasks go one at a time, oldest first.
+    // Done counts as finished (it only waits for its release or his close).
+    static bool EarlierSiblingOpen(TaskBoard board, TaskItem task) =>
+        task.ParentId.HasValue && board.Tasks.Any(sibling => sibling.Id != task.Id
+            && sibling.ParentId == task.ParentId
+            && sibling.IsOpen
+            && sibling.Status != TaskStatus.Done
+            && (sibling.Created, sibling.Id).CompareTo((task.Created, task.Id)) < 0);
+}

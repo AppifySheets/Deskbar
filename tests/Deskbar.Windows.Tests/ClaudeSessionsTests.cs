@@ -2589,6 +2589,44 @@ public class ClaudeSessionsTests
         Assert.Equal("", rig.Task(note.Id).StatusLine);
     }
 
+    // Task 54139aa1: pickup starts a Claude task nobody started once a slot is free, in its one folder, and the session's
+    // first message carries the "Picked up" line; a note of the user's never starts, nor anything while the cap is full.
+    [Fact]
+    public void Pickup_starts_an_unstarted_claude_task_when_a_slot_frees_and_leaves_a_note_alone()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var filed = rig.Tasks.AddNote("Filed by a session", Maybe<Guid>.None).Value;
+        Assert.True(rig.Tasks.Assign(filed.Id, Assignee.Claude).IsSuccess);
+        rig.Tasks.AddNote("treat hernia", Maybe<Guid>.None);
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"6{++starts:D7}-0000-4000-8000-000000000000";
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        sessions.FoldersOf = _ => [@"E:\repos\Work"];
+        sessions.PickUpTasks = true;
+
+        // The one slot is taken: nothing is picked up, and no "Waits to start" line is written.
+        rig.RunTo(Seconds(40));
+        Assert.Equal(0, starts);
+        Assert.Equal("", rig.Task(filed.Id).StatusLine);
+
+        // The slot frees: the Claude task goes, the note does not.
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(100));
+
+        var start = Assert.Single(rig.Cli.Calls, c => c.Arguments is ["--bg", "--model", ..]);
+        Assert.Equal(@"E:\repos\Work", start.Folder);
+        Assert.Contains(TaskPickup.PickedUpLine, start.Arguments[^1]);
+        Assert.Contains("Filed by a session", start.Arguments[^1]);
+    }
+
     // Review of the fix: one task with a start already waiting gets that same start back, not a second one.
     [Fact]
     public void A_second_capped_start_of_one_task_gets_the_waiting_one_back()

@@ -1120,7 +1120,11 @@ public static class SessionBriefing
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
-        $"  {Shim} task later - --session {sessionId}   (a follow-up for Claude on your workspace, linked as related)",
+        // PICKUP STARTS IT (Deskbar task 54139aa1, TaskPickup): a follow-up is no longer a record that waits for a click, a
+        // session starts on it once the filing task is no longer worked on. The line says so in as few words as the old one
+        // took (the worst case was 3 characters under Claude Code's 10,000); what to do with one the filer then does itself
+        // is in `task later`'s reply (RemoteControl.LaterReply), where it is read at the moment it matters.
+        $"  {Shim} task later - --session {sessionId}   (work left for later, linked as related; Deskbar starts it)",
         // SESSIONS REPORT DESKBAR'S OWN BUGS (Deskbar task 97354d8c, Petre: "whenever a bug or inconsistency in deskbar is
         // identified by a task, file a bug report in deskbar. tell sessions to look for inconsistencies and file bugs
         // automatically, without user's involvement, let them know if they want to know"). Every task session drives

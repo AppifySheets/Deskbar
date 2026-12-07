@@ -1,0 +1,120 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// TaskPickup decides which of Claude's backlog tasks Deskbar starts by itself (Deskbar task 54139aa1). Each test is a
+// board and the titles pickup would start, in the order it would start them.
+public class TaskPickupTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+    // A Claude task in the backlog that never had a session, the kind pickup starts; `rank` is its place in its quadrant.
+    static TaskItem Claudes(string title, double rank = 0, int createdMinutesAgo = 60) =>
+        new(Guid.NewGuid(), title, Maybe<Guid>.None, TaskStatus.Backlog, "", Maybe<string>.None, Now.AddMinutes(-createdMinutesAgo),
+            Now.AddMinutes(-createdMinutesAgo), Now.AddMinutes(-createdMinutesAgo), [], Array.Empty<TaskComment>())
+        { Assignee = Assignee.Claude, Rank = rank };
+
+    static TaskSession Live(string id) => new(id, @"E:\repos\X", Now.AddHours(-1), Maybe<DateTimeOffset>.None);
+    static TaskSession Ended(string id) => new(id, @"E:\repos\X", Now.AddHours(-2), Now.AddHours(-1));
+
+    static IReadOnlyList<string> Picked(params TaskItem[] tasks) =>
+        TaskPickup.Candidates(new TaskBoard(tasks)).Select(task => task.Title).ToList();
+
+    [Fact]
+    public void A_claude_task_with_no_session_in_the_backlog_is_picked_up()
+    {
+        Assert.Equal(["filed"], Picked(Claudes("filed")));
+    }
+
+    [Fact]
+    public void A_note_of_the_users_is_never_picked_up()
+    {
+        // "my tasks are notes, not tasks, let's differentiate": treat hernia, a declaration.
+        Assert.Empty(Picked(Claudes("treat hernia") with { Assignee = Assignee.Me }));
+    }
+
+    [Fact]
+    public void A_task_that_had_a_session_or_is_not_in_the_backlog_is_left_alone()
+    {
+        Assert.Empty(Picked(
+            Claudes("had one") with { Sessions = [Ended("s1")] },
+            Claudes("waiting on him") with { Status = TaskStatus.WaitingOnYou },
+            Claudes("in progress") with { Status = TaskStatus.InProgress },
+            Claudes("done") with { Status = TaskStatus.Done },
+            Claudes("closed") with { Status = TaskStatus.Closed }));
+    }
+
+    [Fact]
+    public void A_held_snoozed_recurring_or_already_queued_task_is_left_alone()
+    {
+        Assert.Empty(Picked(
+            Claudes("held") with { StatusLine = ReserveStop.HeldLine },
+            Claudes("snoozed") with { SnoozedUntil = Now.AddHours(3) },
+            Claudes("recurring") with { Repeat = new TaskRepeat(new RepeatSchedule.Daily(new TimeOnly(9, 0)), "sonnet", @"E:\repos\X") },
+            Claudes("queued") with { StatusLine = UsagePace.StartQueuedLine + "3 task sessions are running" }));
+    }
+
+    [Fact]
+    public void A_task_whose_line_says_it_was_skipped_for_its_folder_is_tried_again()
+    {
+        Assert.Equal(["no folder"], Picked(Claudes("no folder") with { StatusLine = TaskPickup.NoFolderLine }));
+    }
+
+    [Fact]
+    public void Tasks_go_in_board_order_quadrant_I_first_then_the_users_order()
+    {
+        var picked = Picked(
+            Claudes("IV second", rank: 2),
+            Claudes("IV first", rank: 1),
+            Claudes("I", rank: 5) with { Important = true, Urgent = true });
+
+        Assert.Equal(["I", "IV first", "IV second"], picked);
+    }
+
+    [Fact]
+    public void A_filed_task_waits_while_the_task_it_was_filed_from_is_being_worked_on()
+    {
+        // The operator-thread case: the filing session went on to fix most of what it filed itself.
+        var filer = Claudes("operator thread reports") with { Status = TaskStatus.InProgress, Sessions = [Live("s1")] };
+        var filed = Claudes("messages page counters") with { Related = [filer.Id] };
+
+        Assert.Empty(Picked(filer, filed));
+    }
+
+    [Fact]
+    public void A_filed_task_goes_once_its_filer_hands_back_or_its_session_is_gone()
+    {
+        var handedBack = Claudes("handed back") with { Status = TaskStatus.WaitingOnYou, Sessions = [Live("s1")] };
+        var abandoned = Claudes("abandoned") with { Status = TaskStatus.InProgress, Sessions = [Ended("s2")] };
+        var fromHandedBack = Claudes("from handed back", rank: 1) with { Related = [handedBack.Id] };
+        var fromAbandoned = Claudes("from abandoned", rank: 2) with { Related = [abandoned.Id] };
+
+        Assert.Equal(["from handed back", "from abandoned"], Picked(handedBack, abandoned, fromHandedBack, fromAbandoned));
+    }
+
+    [Fact]
+    public void A_subtask_waits_for_its_parent_and_for_its_older_siblings()
+    {
+        // The GPH warehouse phases: filed in order, each building on the one before.
+        var parent = Claudes("warehouse") with { Status = TaskStatus.WaitingOnYou };
+        var first = Claudes("phase 1a", rank: 3, createdMinutesAgo: 30) with { ParentId = parent.Id };
+        var second = Claudes("phase 1c", rank: 1, createdMinutesAgo: 20) with { ParentId = parent.Id };
+        var third = Claudes("phase 2", rank: 2, createdMinutesAgo: 10) with { ParentId = parent.Id };
+
+        Assert.Equal(["phase 1a"], Picked(parent, first, second, third));
+        // Phase 1a finished: 1c goes next, 2 still waits.
+        Assert.Equal(["phase 1c"], Picked(parent, first with { Status = TaskStatus.Done }, second, third));
+        // The parent worked on again holds them all.
+        Assert.Empty(Picked(parent with { Status = TaskStatus.InProgress, Sessions = [Live("s1")] }, first, second, third));
+    }
+
+    [Fact]
+    public void A_subtask_of_a_batch_is_left_to_its_parents_session()
+    {
+        var batch = Claudes("batch") with { Batch = true, Status = TaskStatus.WaitingOnYou };
+
+        Assert.Empty(Picked(batch, Claudes("part") with { ParentId = batch.Id }));
+    }
+}

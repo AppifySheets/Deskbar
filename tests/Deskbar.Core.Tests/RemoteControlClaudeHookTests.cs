@@ -1259,6 +1259,22 @@ public class RemoteControlClaudeHookTests
         Assert.Equal(IdOf(manager, "iam.ge"), Titled("Rename the guard").WorkspaceId.Value);
     }
 
+    // Task 54139aa1: Deskbar starts a follow-up by itself (TaskPickup), so `later`'s reply tells the filing session, with
+    // the new task's id, how to finish one it then does itself.
+    [Fact]
+    public void A_note_for_later_says_deskbar_starts_it_and_how_to_finish_it_yourself()
+    {
+        var manager = Started();
+        var source = tasks.AddNote("Fix the strip", IdOf(manager, "iam.ge")).Value;
+        Said(manager, "s1", @"C:\scratch\probe", "join", source.Id.ToString());
+
+        var reply = Said(manager, "s1", @"C:\scratch\probe", "later", "Rename the guard");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("\"pickup\"", reply.Output);
+        Assert.Contains($"deskbar task status {Titled("Rename the guard").Id:D} done", reply.Output);
+    }
+
     // Task fa1e6a74: a note a session adds while it works says where it came from. `later` links it as related to the
     // session's own task, stored on the note and read both ways, so the task lists the note too.
     [Fact]

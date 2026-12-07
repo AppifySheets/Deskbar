@@ -2715,3 +2715,14 @@ CS5. Switch to the Inbox: a Sort button sits beside Filter, and each line shows 
 CS6. `deskbar.cmd tasks-window sort recent` replies with the sort and the panel follows; `sort foo` is refused with the usage. Restart Deskbar: the sort is still on.
 CS7. Open Stats: a fifth tile "Spent, 7 days" with whole dollars, and under the day lists "Costliest, 7 days" with up to 8 tasks, closed ones included, each with its dollars at the right. Click one: the panel goes to it. `deskbar.cmd task stats` has `spentLast7Days` and `costliestLast7Days`.
 CS8. With a sort on, narrow the panel under 850 DIP: the slim line has no Cost column and no header, the List is back in your own order and lines drag again; the Inbox still shows the cost under each line's time.
+
+## Claude's backlog starts by itself
+
+([Deskbar task 54139aa1](https://deskbar.app/task#54139aa1-1264-4f34-95c1-c0e163a288ee).) Needs Claude Code installed, a Deskbar workspace with one folder, and a free slot under **Run at most**.
+
+PU1. Assign a fresh note on that workspace to Claude (its ⋯ menu, Assign to → Claude). Within about 15 seconds its line says "Picked up by Deskbar: first check it is still needed", a background session starts on it with no window, and the session's first turn checks whether the work is still needed.
+PU2. Set **Run at most** to the number of sessions already running. Assign another note to Claude: nothing starts and it gets no "Waits to start" line. Raise the limit by one: it starts within a poll.
+PU3. From a session on a task in progress, run `task later` with a title: the reply carries a `pickup` field naming `task status <id> done`. The new task does not start while that session's task is in progress. Once that task waits on you (its session asks something), the new one starts.
+PU4. A note of your own (assigned to you) never starts, nor does a held one, a snoozed one, or a subtask of a batch.
+PU5. Add three subtasks to one parent that waits on you, all assigned to Claude: only the oldest starts. Mark it done: the next one starts.
+PU6. On a workspace with no folder and several repos, assign a note to Claude: its line says "Not picked up: no one folder known, Start it to pick one", and Start Claude on this asks for the folder.
