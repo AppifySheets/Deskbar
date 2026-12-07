@@ -88,6 +88,10 @@ public static class StalledTasks
     /// <summary>How long a Claude task may sit with no session working on it before it is handed back to Petre.</summary>
     public static readonly TimeSpan After = TimeSpan.FromMinutes(15);
 
+    // The task's latest session that is still its own: not an entry its session left for another task (TaskSession.Moved,
+    // Deskbar task 7aeaa377), whose limit hold or turn belongs to that other task. Null when there is none.
+    static TaskSession? OwnLatest(TaskItem task) => task.Sessions.Where(s => !s.Moved).MaxBy(s => s.Joined);
+
     /// <summary>
     /// How long a session must have been listed before its busy counts: a session just resumed reports busy for up to
     /// 30 seconds while idle (measured, ClaudeAgents), and that must not take a task back.
@@ -171,7 +175,7 @@ public static class StalledTasks
         var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();
         // The tasks waiting for the usage limit (see limitHeld): their latest session is held by it.
         var waitingForLimit = watched
-            .Where(t => t.Sessions.Count > 0 && held.Contains(t.Sessions.MaxBy(s => s.Joined)!.Id))
+            .Where(t => OwnLatest(t) is { } latest && held.Contains(latest.Id))
             .Select(t => t.Id).ToHashSet();
         var asked = (nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty).RemoveRange(waitingForLimit);
         // Only LIVE entries count: a session that moved to another task (Join, Create) leaves an ended entry with the same
@@ -226,8 +230,8 @@ public static class StalledTasks
         // that the keeper resumes when its turn comes, and it shows in the Claude tab instead of under "Went quiet". Not one
         // taken back above already (working again).
         var waitsItsTurn = watched
-            .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe && t.Sessions.Count > 0
-                && turn.Contains(t.Sessions.MaxBy(s => s.Joined)!.Id) && !settled.Contains(t.Id))
+            .Where(t => t.HandedBack.HasValue && t.Assignee.IsMe
+                && OwnLatest(t) is { } latest && turn.Contains(latest.Id) && !settled.Contains(t.Id))
             .Select(t => t.Id).ToArray();
         // A WENT-QUIET TASK NEVER ASKED GETS ITS ONE ASK (Deskbar task bb52a87a, see the header). Handed back without the
         // mark that an ask came first (TaskItem.HandBackAsked), so its session was never asked: it goes back to Claude to be

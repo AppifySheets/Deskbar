@@ -277,13 +277,16 @@ public static class SessionKeeper
             .ThenByDescending(task => task.Important)
             .ThenByDescending(task => task.UpdatedAt)
             .Select(task => (Task: task, Session: task.Sessions.MaxBy(session => session.Joined)!))
+            // Not a task whose latest entry is one its session left for another task (TaskSession.Moved, Deskbar task
+            // 7aeaa377): that task's own keeping covers the session. Dropped BEFORE one task per session is kept below,
+            // or the task it left could win that pick and the task it is on would never be resumed (review of the branch).
+            .Where(pair => !pair.Session.Moved)
             // A session on two tasks belongs to the first in the ordering; the later task is not looked at.
             .DistinctBy(pair => pair.Session.Id)
             // /clear ended that conversation for good (Ruling 19): never resumed, and no give-up either, since nothing
             // went wrong. The fresh session that followed joins the task by its own hook. Nor one the user ended with End
-            // (TaskSession.EndedByUser, Deskbar-reports #32): ending it was his act, and only his Open brings it back. Nor
-            // one that moved to another task (TaskSession.Moved, Deskbar task 7aeaa377): that task's own keeping covers it.
-            .Where(pair => !pair.Session.Replaced && !pair.Session.EndedByUser && !pair.Session.Moved)
+            // (TaskSession.EndedByUser, Deskbar-reports #32): ending it was his act, and only his Open brings it back.
+            .Where(pair => !pair.Session.Replaced && !pair.Session.EndedByUser)
             // Ruling 18: missing for less than Settle, it may still come back by itself.
             .Where(pair => now - missingSince(pair.Session.Id) >= Settle)
             .Select(pair => StepFor(pair.Task, pair.Session, ledger, transcriptExists, cutOff, limited, limitLifted, loginBack, now))
