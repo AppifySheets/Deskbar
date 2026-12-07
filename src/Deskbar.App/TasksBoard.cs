@@ -1013,9 +1013,16 @@ public sealed partial class TasksBoard : IDisposable
                 // A window Petre closed (or whose task was deleted) is not reopened; RememberOpenWindows does nothing once
                 // the app is shutting down, so the windows closing with it stay listed (see Shutdown).
                 RememberOpenWindows();
+                // Its glow on the bar goes with it (task 65ddc874).
+                ForgetWindowGlow(id);
             };
-            // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage).
-            shown.Activated += (_, _) => lastTaskWindow = id;
+            // The window used last is the manager's "current task" while tasks open in windows (OpenInboxPage). Looking at
+            // it also answers its glow on the bar (task 65ddc874, SeeWindow).
+            shown.Activated += (_, _) =>
+            {
+                lastTaskWindow = id;
+                SeeWindow(id);
+            };
             shown.Present(DetailOf(task.Value));
             // The new window opens on the desktop in front, click or quiet open alike, and is moved to the task's workspace
             // once the shell has placed it (BringTaskWindowForward or ShowTaskWindowHere below); a click then switches
@@ -1028,6 +1035,9 @@ public sealed partial class TasksBoard : IDisposable
             shown.Open(restore?.Place ?? manager.State.TaskWindow, cascade: cascade, activate: activate,
                 minimized: restore?.Minimized ?? false);
             RememberOpenWindows();
+            // Its handle exists now, so a window opened on a task that already waits on Petre glows from the start
+            // (task 65ddc874), unless it opened in front of him and so was seen as it came.
+            SyncWindowGlow();
             // And once more when the App has put it on its workspace (see RememberAfterPlacing).
             _ = undoTimer(RememberAfterPlacing, RememberOpenWindows);
         }
@@ -1216,11 +1226,15 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>For the tests: the task's open window, if any.</summary>
     internal TaskDetailWindow? WindowOf(Guid id) => taskWindows.GetValueOrDefault(id);
 
-    // Each open task window drawn again from the board; one whose task is gone (deleted) closes.
-    void RefreshTaskWindows() =>
+    // Each open task window drawn again from the board; one whose task is gone (deleted) closes. Then which of them glow on
+    // the bar, from the same board (task 65ddc874, TasksBoard.WindowGlow.cs).
+    void RefreshTaskWindows()
+    {
         taskWindows.ToList().ForEach(pair => tasks.Board.Tasks.TryFirst(t => t.Id == pair.Key).Match(
             task => pair.Value.Present(DetailOf(task)),
             () => pair.Value.CloseForGood()));
+        SyncWindowGlow();
+    }
 
     // What a task window draws: the task's line with its thread open (comments, sessions, subtasks), the workspaces for
     // its "Move to…" menu, and the clock its times are told against.

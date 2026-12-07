@@ -13,6 +13,8 @@ Supervising coding agents is not one task in one editor. Each agent you run want
 
 When a session finishes a reply, or waits for a permission, while you are on another workspace, that workspace's name and colour rail flash orange on the bar and the session's VS Code icon glows. The row stops once you go there. The window's border then blinks orange for five seconds so you can see which one asked, and the glow ends with it, or as soon as you click or type in that window. A window whose taskbar button flashed, a chat message for example, blinks the same way.
 
+A task open in a window of its own glows the same way while it waits on you: a question, a permission, a pull request to merge, a deploy, a session that went quiet, or a finished task to try. That is the session's window when it runs in the background with no VS Code. The glow ends when you bring the task's window forward, or when the task stops waiting on you, and its next question lights it again. A window you are in when the question arrives does not glow.
+
 Deskbar finds the session's window by its folder. When several VS Code windows show the same folder, say one repo open in a few worktree sessions, it picks the one whose title starts with the session's name, which is there while the session's Claude tab is the active tab in its window. If no title says, the row still blinks but no icon glows, rather than lighting the wrong one.
 
 To go there, click the workspace's row on the bar, or hold `Win+Ctrl` and tap `Tab`. The chord walks your workspaces in most-recently-used order, so when you are alternating between two sessions, one tap takes you back to the other. You land in the window you were last using in that workspace, so you arrive typing.

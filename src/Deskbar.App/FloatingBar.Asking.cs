@@ -55,8 +55,19 @@ public partial class FloatingBar
     // answered by replying to it, which clears the line (ManagerQuestion.AfterPrompt), and the glow with it. The same line
     // carries the manager's unread answer to the user's message (task 2c5de076), and that one does go when the window is
     // activated (ManagerQuestion.Seen, wired in the App), since looking at the window is reading the answer.
+    //
+    // And a task window while its task waits on the user (task 65ddc874, Petre: "blink these windows as did vscode for a
+    // question or waiting on me"): the board decides (TasksBoard.WindowGlow.cs, until the window is looked at or the task
+    // stops waiting) and asks for a rebuild when its answer changes.
     internal bool Glows(WindowRow row) =>
-        row.Asks || row.WantsAttention || (ManagerAsks?.Invoke() is not null && IsManagerWindow(row));
+        row.Asks || row.WantsAttention || (ManagerAsks?.Invoke() is not null && IsManagerWindow(row))
+        || TaskWindowAsks?.Invoke(row.Window.Handle.Value) == true;
+
+    /// <summary>
+    /// Whether a window is a task window whose task waits on the user and has not been looked at since (task 65ddc874,
+    /// TasksBoard.WindowAsks). None in the tests and before the board exists: no task window glows then.
+    /// </summary>
+    internal Func<nint, bool>? TaskWindowAsks { get; init; }
 
     // Whether a row is the manager's window (ManagerSession.IsWindow: the one rule the icon, ring, glow and pin share).
     internal static bool IsManagerWindow(WindowRow row) => ManagerSession.IsWindow(row.Window.ProcessPath, row.Window.Title);

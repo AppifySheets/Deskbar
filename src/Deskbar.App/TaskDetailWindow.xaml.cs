@@ -195,6 +195,12 @@ public partial class TaskDetailWindow : Window
     // This window's own entry in openHandles, kept so OnClosed removes exactly what OnSourceInitialized added.
     nint listedHandle;
 
+    /// <summary>
+    /// The window's handle once it exists, 0 before (TasksBoard.WindowGlow.cs reads it without creating one, since an
+    /// early handle would run OnSourceInitialized before Open placed the window).
+    /// </summary>
+    internal nint ListedHandle => listedHandle;
+
     // --- showing ---------------------------------------------------------------------------------------------------
 
     /// <summary>

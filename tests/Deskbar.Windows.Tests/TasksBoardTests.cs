@@ -112,7 +112,9 @@ public partial class TasksBoardTests
         Action<Guid>? startWhenRoom = null,
         // The mode line under a page's box (Deskbar task 423db406): what it shows and the menu's switch. None: no line.
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
-        Func<TaskItem, string, SessionMode, Result>? switchMode = null)
+        Func<TaskItem, string, SessionMode, Result>? switchMode = null,
+        // A task window starting or stopping to glow on the bar (task 65ddc874). None: nobody is told.
+        Action? glowingChanged = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -162,6 +164,7 @@ public partial class TasksBoardTests
             OpenUri = openUri ?? (_ => { }),
             // Whether a repeat's folder still exists (task 0b78269e, final review, item 4); the disk's answer by default.
             FolderExists = folderExists ?? Directory.Exists,
+            GlowingWindowsChanged = glowingChanged,
         };
         if (askRepeat is not null) window.AskRepeat = askRepeat;
         return new Board { Harness = harness, Window = window, Controller = controller, Panel = panel, Tasks = tasks, Timers = timers, WentTo = went };

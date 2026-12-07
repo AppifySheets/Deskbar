@@ -3167,6 +3167,10 @@ public partial class App : Application
                 SetSessionCap = manager.SetClaudeMaxSessions,
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
                 ManagerAsks = () => ManagerAskOf(manager.State.Manager, PermissionDesk.OfManager),
+                // A task window whose task waits on the user glows as an asking VS Code window does (task 65ddc874,
+                // TasksBoard.WindowGlow.cs). Read through the field: the board is built later, with quick find; it asks
+                // for a rebuild when the set changes (GlowingWindowsChanged, wired where the board is made).
+                TaskWindowAsks = hwnd => tasksBoard?.WindowAsks(hwnd) == true,
                 // ...and whether the panel is shown, for that line's "on" look: the relay the panel feeds once it exists.
                 TasksPanelShown = tasksPanelShown,
                 // A line's single click (Ruling 54): the panel on that task, picked and expanded. A double-click goes.
@@ -3795,6 +3799,12 @@ public partial class App : Application
                 ManagerChat = ManagerChatSource,
                 // Allow / Deny from a task's page: the questions on show, as cards on the page and the Inbox's mark.
                 Permissions = PermissionDesk,
+                // A task window starting or stopping to glow (task 65ddc874): the bar draws its window rows again, since a
+                // task change alone repaints only its task lines. Wired before RestoreWindows below, so reopened windows
+                // on waiting tasks glow from the start. Posted, not run inline: the change can come from a task window's
+                // activation, which a click on the bar's own icon sends synchronously, and a rebuild inside that click
+                // would replace the row whose mouse-up is still bubbling (see MarkPressConsumed in FloatingBar).
+                GlowingWindowsChanged = () => floatingBar?.Dispatcher.BeginInvoke(() => floatingBar?.RequestRebuild()),
             };
 
             // A panel left open at the last exit (AppState.TasksPanel, saved open by TasksBoard.Shutdown) opens again,
