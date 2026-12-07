@@ -63,6 +63,8 @@ $ts = "$env:APPDATA\Deskbar\deskbar.cmd"
 
 When a Claude Code session finishes a reply or waits for a permission while you are on another workspace, that workspace's name and colour rail flash orange on the bar and the session's VS Code icon glows. When you go there, the window's own border blinks orange for five seconds, or until you click or type in it, so you can tell which window asked. A window whose taskbar button flashed blinks the same way. See [Claude Code sessions](claude-sessions.md).
 
+A task open in a window of its own glows the same way while it waits on you: a question, a permission, a pull request to merge, a deploy, a session that went quiet, or a finished task to try. That is the session's window when it runs in the background with no VS Code. The glow ends when you bring the task's window forward, or when the task stops waiting on you, and its next question lights it again. A window you are in when the question arrives does not glow.
+
 ## Related
 
 - [Strips and pinned workspaces](strips.md): the window list along the top of every screen.

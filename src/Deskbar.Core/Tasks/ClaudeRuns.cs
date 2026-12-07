@@ -45,11 +45,18 @@ public sealed record RunEntry(Guid Id, string Title, RunPhase Phase, string Word
 public static class ClaudeRuns
 {
     // The marks that mean the task waits on Petre: each has its kind button (BarKinds.KindOf), so this chip leaves it out.
-    static readonly IReadOnlySet<InboxMark> WaitsOnYou = new HashSet<InboxMark>
+    static readonly IReadOnlySet<InboxMark> WaitsOnYouMarks = new HashSet<InboxMark>
     {
         InboxMark.Asks, InboxMark.AsksPermission, InboxMark.WentQuiet, InboxMark.ReadyToMerge, InboxMark.WaitsForDeploy,
         InboxMark.Finished, InboxMark.FinishedNotRunning, InboxMark.DeployUnchecked,
     };
+
+    /// <summary>
+    /// Whether a line with this mark waits on the user: a question, a permission, a merge, a deploy, a session that went
+    /// quiet, or a finished task to try. The chip leaves such a task out; a task window glows on the bar while its task
+    /// wears one (task 65ddc874, TasksBoard.WindowGlow.cs).
+    /// </summary>
+    public static bool WaitsOnYou(InboxMark mark) => WaitsOnYouMarks.Contains(mark);
 
     /// <summary>
     /// The task's line in the chip's list, or none when the chip does not count it (see the header). <paramref name="mark"/>
@@ -65,7 +72,7 @@ public static class ClaudeRuns
     public static Maybe<RunPhase> PhaseOf(TaskItem task, InboxMark mark, bool starting, bool waitsForSlot) =>
         !task.IsOpen || task.IsSnoozed ? Maybe<RunPhase>.None
         : starting ? RunPhase.Pending
-        : WaitsOnYou.Contains(mark) ? Maybe<RunPhase>.None
+        : WaitsOnYou(mark) ? Maybe<RunPhase>.None
         // The machine hold before the slot: a carry-on it keeps back also waits in CommentWaker for a slot, and the machine
         // is the reason it does (task e543e92e, see the header).
         : mark is InboxMark.UsageLimit or InboxMark.MachineBusy || waitsForSlot ? RunPhase.Pending
