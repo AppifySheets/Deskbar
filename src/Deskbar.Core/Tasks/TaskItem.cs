@@ -383,6 +383,13 @@ public sealed record TaskItem(
     public bool Batch { get; init; }
 
     /// <summary>
+    /// Pickup leaves this task for a start by hand (Deskbar task 54139aa1, TaskPickup): `task subtask --no-start` sets it,
+    /// since the briefing has a session add --no-start only when the user asked for the piece to wait. Any start (his
+    /// click, `task start`, Start when there's room) still goes. A stored optional flag.
+    /// </summary>
+    public bool StartsByHand { get; init; }
+
+    /// <summary>
     /// When a session of this task last ended a turn that began after the open question was asked, or none: the session's
     /// answer in its reply, which leaves no comment (RepliedTasks.LastWordIsYours, "THE SESSION'S WORD"; set by
     /// TaskBoard.AnsweredInReply when TaskService hears the turn end). Stored so a Deskbar restart does not forget it: the

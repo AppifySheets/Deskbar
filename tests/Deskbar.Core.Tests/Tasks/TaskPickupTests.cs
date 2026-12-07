@@ -111,6 +111,26 @@ public class TaskPickupTests
     }
 
     [Fact]
+    public void An_older_sibling_nobody_will_start_does_not_hold_the_next_one_back()
+    {
+        // A note of his, a held task, or one left for a start by hand is not worked on, so it holds nothing back.
+        var parent = Claudes("parent") with { Status = TaskStatus.WaitingOnYou };
+        var note = Claudes("his note", createdMinutesAgo: 30) with { ParentId = parent.Id, Assignee = Assignee.Me };
+        var held = Claudes("held", createdMinutesAgo: 25) with { ParentId = parent.Id, StatusLine = ReserveStop.HeldLine };
+        var byHand = Claudes("by hand", createdMinutesAgo: 20) with { ParentId = parent.Id, StartsByHand = true };
+        var next = Claudes("next", createdMinutesAgo: 10) with { ParentId = parent.Id };
+
+        Assert.Equal(["next"], Picked(parent, note, held, byHand, next));
+    }
+
+    [Fact]
+    public void A_subtask_left_for_a_start_by_hand_is_not_picked_up()
+    {
+        // `task subtask --no-start`: the user asked for the piece to wait.
+        Assert.Empty(Picked(Claudes("wait for me") with { StartsByHand = true }));
+    }
+
+    [Fact]
     public void A_subtask_of_a_batch_is_left_to_its_parents_session()
     {
         var batch = Claudes("batch") with { Batch = true, Status = TaskStatus.WaitingOnYou };

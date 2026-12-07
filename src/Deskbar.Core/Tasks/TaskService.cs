@@ -486,6 +486,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // Ruling 57: Petre's hand-over from the tasks window or `task assign`; the same assignee saves and pulses nothing.
     public Result Assign(Guid id, Assignee assignee) => ApplyIfChanged(Board.Assign(id, assignee, now()));
 
+    // `task subtask --no-start` (Deskbar task 54139aa1): pickup leaves the subtask for a start by hand.
+    public Result LeaveForStartByHand(Guid id) => ApplyIfChanged(Board.LeaveForStartByHand(id));
+
     public Result Rename(Guid id, string title) => Apply(Board.Rename(id, title, now()));
 
     // Ruling 58: Petre's description and his own comments. The same text saves and pulses nothing.

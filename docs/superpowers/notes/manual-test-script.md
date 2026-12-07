@@ -2720,9 +2720,9 @@ CS8. With a sort on, narrow the panel under 850 DIP: the slim line has no Cost c
 
 ([Deskbar task 54139aa1](https://deskbar.app/task#54139aa1-1264-4f34-95c1-c0e163a288ee).) Needs Claude Code installed, a Deskbar workspace with one folder, and a free slot under **Run at most**.
 
-PU1. Assign a fresh note on that workspace to Claude (its ⋯ menu, Assign to → Claude). Within about 15 seconds its line says "Picked up by Deskbar: first check it is still needed", a background session starts on it with no window, and the session's first turn checks whether the work is still needed.
+PU1. Assign a fresh note on that workspace to Claude (its ⋯ menu, Assign to → Claude). Within about 15 seconds (two minutes after a Deskbar start) a background session starts on it with no window. Its first message carries "Picked up by Deskbar: first check it is still needed", and its first turn checks whether the work is still needed.
 PU2. Set **Run at most** to the number of sessions already running. Assign another note to Claude: nothing starts and it gets no "Waits to start" line. Raise the limit by one: it starts within a poll.
 PU3. From a session on a task in progress, run `task later` with a title: the reply carries a `pickup` field naming `task status <id> done`. The new task does not start while that session's task is in progress. Once that task waits on you (its session asks something), the new one starts.
-PU4. A note of your own (assigned to you) never starts, nor does a held one, a snoozed one, or a subtask of a batch.
+PU4. A note of your own (assigned to you) never starts, nor does a held one, a snoozed one, a subtask of a batch, or a subtask made with `task subtask --no-start`.
 PU5. Add three subtasks to one parent that waits on you, all assigned to Claude: only the oldest starts. Mark it done: the next one starts.
 PU6. On a workspace with no folder and several repos, assign a note to Claude: its line says "Not picked up: no one folder known, Start it to pick one", and Start Claude on this asks for the folder.

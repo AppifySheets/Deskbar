@@ -28,22 +28,26 @@ namespace Deskbar.Core.Tasks;
 //     time, oldest first, since phases filed in order usually depend on each other (the GPH warehouse phases 1a..3c). A
 //     duplicate never starts: marking one closes it.
 //   * THE OLD BACKLOG JOINS TOO. Each picked-up session is told to check first that the work is still needed (the
-//     "Picked up" status line, which its first message carries), since stale tasks sit among the old ones.
+//     "Picked up" line in its first message, PickedUpLine), since stale tasks sit among the old ones.
 //
 // What is left out, each on purpose:
 //   * a recurring task: RecurringRunner starts its runs on its schedule;
 //   * a subtask of a batch: its parent's session does it (ClaudeTaskActions.Start refuses one);
 //   * a snoozed task: the snooze says "not before then";
 //   * a task he held ("Held by you"): the hold says "not now" to every start nobody clicked for;
-//   * a task whose start already waits in the queue ("Waits to start"): it goes from there.
+//   * a task whose start already waits in the queue ("Waits to start"): it goes from there;
+//   * a subtask made with `task subtask --no-start` (TaskItem.StartsByHand): the briefing has a session add --no-start
+//     only when the user asked for the piece to wait;
+//   * an investigator's task (the usage and memory investigators keep their own daily cap, model and brief): the App
+//     leaves those out (ClaudeSessions.PickUp).
 // Which FOLDER it starts in is the App's (ClaudeSessions.PickupFolder): the folder of the task it was filed from first,
 // then the task's own one known folder; with several or none it is skipped, and its status line says so.
 public static class TaskPickup
 {
     /// <summary>
-    /// The status line a picked-up task carries as its session starts. The first message carries the status line
-    /// (ClaudeStart.FirstMessage), so this is how the session hears that nobody asked for this start just now, and the
-    /// board shows why a session appeared on it.
+    /// The status line a picked-up task's session is launched with, in its first message only (ClaudeStart.FirstMessage
+    /// carries the status line; ClaudeSessions.PickUp never stores it): how the session hears that nobody asked for this
+    /// start just now and that it checks first whether the work is still needed.
     /// </summary>
     public const string PickedUpLine = "Picked up by Deskbar: first check it is still needed";
 
@@ -62,7 +66,7 @@ public static class TaskPickup
 
     /// <summary>Whether pickup may start <paramref name="task"/> (see the header for each rule).</summary>
     public static bool Eligible(TaskBoard board, TaskItem task) =>
-        task is { IsOpen: true, Status: TaskStatus.Backlog, IsClaudes: false, IsSnoozed: false, Repeat.HasValue: false }
+        task is { IsOpen: true, Status: TaskStatus.Backlog, IsClaudes: false, IsSnoozed: false, Repeat.HasValue: false, StartsByHand: false }
         && task.Assignee.IsClaude
         && !ReserveStop.HeldByHand(task.StatusLine)
         && !task.StatusLine.StartsWith(UsagePace.StartQueuedLine, StringComparison.Ordinal)
@@ -88,11 +92,22 @@ public static class TaskPickup
     static bool BeingWorked(TaskItem task) => task is { Status: TaskStatus.InProgress, HasLiveSession: true };
 
     // An older sibling under the same parent is still open and not finished: subtasks go one at a time, oldest first.
-    // Done counts as finished (it only waits for its release or his close).
+    // Done counts as finished (it only waits for its release or his close). Only a sibling that is or will be worked on
+    // counts (review of the branch): one that has had a session, or one pickup would start but for its turn. An older
+    // sibling that is his note, snoozed, held, recurring or left for a start by hand would otherwise hold every later one
+    // back for as long as it stays so, with nothing saying why.
     static bool EarlierSiblingOpen(TaskBoard board, TaskItem task) =>
         task.ParentId.HasValue && board.Tasks.Any(sibling => sibling.Id != task.Id
             && sibling.ParentId == task.ParentId
             && sibling.IsOpen
             && sibling.Status != TaskStatus.Done
+            && (sibling.IsClaudes || WouldRun(sibling))
             && (sibling.Created, sibling.Id).CompareTo((task.Created, task.Id)) < 0);
+
+    // A task that never had a session and that pickup would start once its turn comes: everything in Eligible but the
+    // waits on other tasks.
+    static bool WouldRun(TaskItem task) =>
+        task is { IsSnoozed: false, Repeat.HasValue: false, StartsByHand: false }
+        && task.Assignee.IsClaude
+        && !ReserveStop.HeldByHand(task.StatusLine);
 }

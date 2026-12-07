@@ -1194,6 +1194,13 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// stays readable history, as moving and commenting do). Only the assignee and UpdatedAt change, so the line keeps
     /// its place; the assignee it already has returns this same board.
     /// </summary>
+    /// <summary>
+    /// Marks a task to be left for a start by hand (TaskItem.StartsByHand, `task subtask --no-start`); already marked
+    /// returns this same board.
+    /// </summary>
+    public Result<TaskBoard> LeaveForStartByHand(Guid id) =>
+        Lookup(id).Map(task => task.StartsByHand ? this : Replaced(task with { StartsByHand = true }));
+
     public Result<TaskBoard> Assign(Guid id, Assignee assignee, DateTimeOffset now) =>
         // Handing it over is an edit only Petre makes, so it clears the adopted mark (Ruling 11b).
         // A handed-back task (StalledTasks) he assigns, even to himself, is his decision from now on, so the mark goes and a
