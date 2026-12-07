@@ -241,6 +241,42 @@ public class MisfiledTasksTests
         Assert.Empty(Offers());
     }
 
+    [Fact]
+    public void A_task_s_own_subtasks_do_not_outvote_its_move_and_move_with_it()
+    {
+        Worked("One", CoreApi, CoreApisCheckout, "gepha-geo/core-apis");
+        Worked("Two", CoreApi, CoreApisCheckout, "gepha-geo/core-apis");
+        Worked("Three", Gph, CoreApisCheckout, "gepha-geo/core-apis");
+        var parent = Worked("Misfiled parent", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
+        var subtasks = new[] { "Step 1", "Step 2" }
+            .Select(title => Worked(title, Deskbar, DeskbarCheckout, "gepha-geo/core-apis"))
+            .ToArray();
+        subtasks.ToList().ForEach(s => Assert.True(tasks.SetParent(s.Id, parent.Id).IsSuccess));
+
+        // Counted with the subtasks, three of five votes is under two thirds; without them it is three of three.
+        var offer = Assert.Single(Offers());
+        Assert.Equal(parent.Id, offer.TaskId);
+
+        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
+        var line = tasks.Board.Tasks.Single(t => t.Id == parent.Id).Comments.Single(c => c.OffersMove.HasValue);
+        Assert.True(tasks.AnswerMoveOffer(line.Id, true, "core-api").IsSuccess);
+
+        Assert.All(subtasks, s => Assert.Equal(CoreApi, tasks.Board.Tasks.Single(t => t.Id == s.Id).WorkspaceId.Value));
+    }
+
+    [Fact]
+    public void An_offer_leaves_the_task_s_last_change_where_it_was()
+    {
+        GephaHistory();
+        var cartu = Worked("Cartu", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
+        var before = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).UpdatedAt;
+        clock = clock.AddHours(1);
+
+        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
+
+        Assert.Equal(before, tasks.Board.Tasks.Single(t => t.Id == cartu.Id).UpdatedAt);
+    }
+
     [Theory]
     [InlineData("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/AppifySheets/Deskbar.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", "appifysheets/deskbar")]
     [InlineData("[remote \"origin\"]\n  url = git@github.com:gepha-geo/core-apis.git\n", "gepha-geo/core-apis")]

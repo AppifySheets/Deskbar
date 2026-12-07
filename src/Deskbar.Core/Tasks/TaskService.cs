@@ -505,10 +505,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// is told of it: the offer is the user's to answer, and the task's work goes on as it was. Nothing is saved when there
     /// is nothing to offer, which is every sweep but the rare one that finds a task.
     /// </summary>
+    // All of one sweep's offers are one change and one save (review finding 4): the first sweep after this shipped finds
+    // every misfiled task on the board at once, and a save and redraw per offer would stall the UI thread.
     public Result OfferMoves(IReadOnlyList<WorkspaceHome> workspaces) =>
-        Result.Combine(MisfiledTasks.Offers(Board, workspaces)
-            .Select(offer => Apply(Board.OfferMove(offer.TaskId, offer.To, offer.Markdown, now(), makeId())))
-            .ToArray());
+        MisfiledTasks.Offers(Board, workspaces) is { Count: > 0 } offers
+            ? Apply(offers.Aggregate(Result.Success(Board), (board, offer) =>
+                board.Bind(b => b.OfferMove(offer.TaskId, offer.To, offer.Markdown, now(), makeId()))))
+            : Result.Success();
 
     /// <summary>
     /// The user's answer to a move offer (TaskComment.OffersMove): <paramref name="move"/> moves the task to the workspace
@@ -522,7 +525,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         {
             var at = now();
             var noteId = makeId();
-            return Apply((move ? Board.MoveTo(open.Task.Id, open.To, at) : Result.Success(Board))
+            // Its open subtasks move with it (review finding 1): they took its workspace only because they were made under
+            // it, and they are never offered a move of their own.
+            var family = Board.Tasks.Where(t => t.IsOpen && t.ParentId.HasValue && t.ParentId.Value == open.Task.Id)
+                .Select(t => t.Id).Prepend(open.Task.Id).ToArray();
+            return Apply((move
+                    ? family.Aggregate(Result.Success(Board), (board, id) => board.Bind(b => b.MoveTo(id, open.To, at)))
+                    : Result.Success(Board))
                 .Bind(board => board.SettleComment(commentId, true, null, at))
                 .Bind(board => board.Comment(open.Task.Id, TaskComment.DeskbarAuthor,
                     move ? $"Moved to **{toName}**." : "Kept in this workspace.", at, noteId))

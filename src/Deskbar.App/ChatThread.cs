@@ -127,8 +127,8 @@ static class ChatThread
         && comment.Day == next.Day && comment.Settled == next.Settled;
 
     // A bubble, not an event line: everything but Deskbar's own lines, and a question Deskbar asked is a bubble too
-    // (task 968c2216), as both thread hosts decide it.
-    static bool IsBubble(TaskCommentView comment) => comment.Who != CommentAuthor.Deskbar || comment.Asks;
+    // (task 968c2216), and so is its offer to move the task (Deskbar task bfa53bb3), as both thread hosts decide it.
+    static bool IsBubble(TaskCommentView comment) => comment.Who != CommentAuthor.Deskbar || comment.Asks || comment.MoveOffer is not null;
 
     /// <summary>
     /// A bubble that <see cref="Message"/> drew, signed again in place as a run decides now: its author's name shown or

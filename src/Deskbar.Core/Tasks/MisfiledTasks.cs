@@ -54,8 +54,10 @@ public static class MisfiledTasks
             .SelectMany(t => FoldersOf(t).Select(folder => (Key: folder, Vote: new Vote(t.Id, t.WorkspaceId.Value))))
             .ToLookup(v => v.Key, v => v.Vote, StringComparer.OrdinalIgnoreCase);
         var context = new Context(board, byId, GroupOf, pullVotes, folderVotes);
+        // An adopted task is a placeholder for a session that may yet join its real task; a comment on it would keep it
+        // from being cleaned up then (TaskBoard.OnlyAdoptedFor needs it commentless), so it is left alone.
         return placed
-            .Where(t => t.IsOpen && !t.MoveOffered && t.ParentId.HasNoValue)
+            .Where(t => t.IsOpen && !t.MoveOffered && t.ParentId.HasNoValue && !t.Adopted)
             .Select(t => OfferFor(t, context))
             .Where(offer => offer.HasValue)
             .Select(offer => offer.Value)
@@ -85,14 +87,18 @@ public static class MisfiledTasks
     {
         var here = context.GroupOf(task.WorkspaceId.Value);
         var repos = task.PullRequests.Select(RepoOf).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return repos.Length > 0 ? ByPullRequests(task, repos, here, context) : ByRelatedAndFolder(task, here, context);
+        // The task's own subtasks do not vote on where it belongs: they sit in its workspace only because they were made
+        // under it, so they would outvote its move with its own misfiling (review finding 2).
+        var own = context.Board.Tasks.Where(t => t.ParentId.HasValue && t.ParentId.Value == task.Id).Select(t => t.Id)
+            .Append(task.Id).ToHashSet();
+        return repos.Length > 0 ? ByPullRequests(task, repos, here, own, context) : ByRelatedAndFolder(task, here, own, context);
     }
 
     // Pull requests decide (see the top of the file). The offer names the workspace most of the repositories call home.
-    static Maybe<MoveOffer> ByPullRequests(TaskItem task, IReadOnlyList<string> repos, Guid here, Context context)
+    static Maybe<MoveOffer> ByPullRequests(TaskItem task, IReadOnlyList<string> repos, Guid here, IReadOnlySet<Guid> own, Context context)
     {
         var homes = repos
-            .Select(repo => Home(task.Id, context.PullVotes[repo],
+            .Select(repo => Home(own, context.PullVotes[repo],
                 context.Workspaces.Values.Where(w => w.FolderRepo.Map(r => r.Equals(repo, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
                 context.GroupOf))
             .ToArray();
@@ -109,17 +115,21 @@ public static class MisfiledTasks
     }
 
     // No pull requests: the related tasks and the session's folders must agree on one group (see the top of the file).
-    static Maybe<MoveOffer> ByRelatedAndFolder(TaskItem task, Guid here, Context context)
+    static Maybe<MoveOffer> ByRelatedAndFolder(TaskItem task, Guid here, IReadOnlySet<Guid> own, Context context)
     {
-        var related = context.Board.RelatedOf(task.Id)
+        // The cheap tests first: this runs for every open task without pull requests on every sweep, and the board's
+        // RelatedOf sorts the whole board (TaskBoard.Listed), so the links are read straight off the tasks instead.
+        var folders = FoldersOf(task).ToArray();
+        if (folders.Length == 0) return Maybe<MoveOffer>.None;
+        var related = context.Board.Tasks
+            .Where(t => t.Id != task.Id && (task.Related.Contains(t.Id) || t.Related.Contains(task.Id)))
             .Where(r => r.WorkspaceId.HasValue && context.Workspaces.ContainsKey(r.WorkspaceId.Value))
             .ToArray();
-        var folders = FoldersOf(task).ToArray();
-        if (related.Length == 0 || folders.Length == 0) return Maybe<MoveOffer>.None;
+        if (related.Length == 0) return Maybe<MoveOffer>.None;
         var relatedGroups = related.Select(r => context.GroupOf(r.WorkspaceId.Value)).Distinct().ToArray();
         if (relatedGroups.Length != 1 || relatedGroups[0] == here) return Maybe<MoveOffer>.None;
         var homes = folders
-            .Select(folder => Home(task.Id, context.FolderVotes[folder],
+            .Select(folder => Home(own, context.FolderVotes[folder],
                 context.Workspaces.Values.Where(w => w.FolderRoot.Map(r => r.Equals(folder, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
                 context.GroupOf))
             .ToArray();
@@ -138,12 +148,12 @@ public static class MisfiledTasks
     // (the user set it); two such workspaces in different groups say nothing. Otherwise the other tasks vote, one vote each,
     // and the home needs MinVotes of them with two thirds in one group; within that group the workspace with the most votes
     // is the home (the first one counted on a tie).
-    static Maybe<Guid> Home(Guid self, IEnumerable<Vote> votes, IEnumerable<WorkspaceHome> named, Func<Guid, Guid> groupOf)
+    static Maybe<Guid> Home(IReadOnlySet<Guid> own, IEnumerable<Vote> votes, IEnumerable<WorkspaceHome> named, Func<Guid, Guid> groupOf)
     {
         var chosen = named.Select(w => w.Id).ToArray();
         if (chosen.Length > 0)
             return chosen.Select(groupOf).Distinct().Count() == 1 ? chosen[0] : Maybe<Guid>.None;
-        var counted = votes.Where(v => v.Task != self).Select(v => v.Workspace).ToArray();
+        var counted = votes.Where(v => !own.Contains(v.Task)).Select(v => v.Workspace).ToArray();
         if (counted.Length < MinVotes) return Maybe<Guid>.None;
         var biggest = counted.GroupBy(groupOf).OrderByDescending(g => g.Count()).First();
         return biggest.Count() * 3 >= counted.Length * 2 ? MostNamed(biggest) : Maybe<Guid>.None;
