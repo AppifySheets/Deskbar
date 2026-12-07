@@ -159,15 +159,18 @@ internal static class MarkdownBlocks
     /// null, a small tooltip at the mouse pointer (see "The note at the pointer" in the header).</remarks>
     /// <param name="taskOf">The board's lookup for a task named by its id in the plain text (task 1789d0e3, see "Task
     /// ids" in the header): each id it knows becomes a link to that task. Left null, ids stay text.</param>
+    /// <param name="openInNewWorkspace">The hover button on a web link (Deskbar task 05724df6, LinkWorkspaceButton): given
+    /// the address and the handle of the window the link is shown in, opens it in a new workspace of its own. Left null,
+    /// links have no such button.</param>
     public static FlowDocument Render(string markdown, Action<Uri>? open = null, Action<string>? copy = null,
-        Action<string>? note = null, Func<string, Maybe<TaskItem>>? taskOf = null)
+        Action<string>? note = null, Func<string, Maybe<TaskItem>>? taskOf = null, Action<Uri, nint>? openInNewWorkspace = null)
     {
         // A copy handed in by a caller (the tests) always succeeds; the clipboard can be busy (CopyToClipboard).
         var put = copy is null ? (Action<string, Action<string>>)CopyToClipboard : (text, done) => { copy(text); done(CopiedNote); };
         var tell = note is null ? (Action<TextElement, string>)ShowNote : (_, text) => note(text);
         var copier = new Copier(put, tell);
         // The same copier serves a link's "Copy link" (see LinkMenuOf), so the tests' copy sees that too.
-        var reading = new Reading(open ?? Open, copier, copier, TaskOf: taskOf);
+        var reading = new Reading(open ?? Open, copier, copier, TaskOf: taskOf, NewWorkspace: openInNewWorkspace);
         var document = new FlowDocument { PagePadding = new Thickness(0), FontFamily = TextFont, TextAlignment = TextAlignment.Left };
         Blocks((markdown ?? "").Replace("\r\n", "\n").Split('\n'), reading).ToList().ForEach(document.Blocks.Add);
         return document;
@@ -194,7 +197,10 @@ internal static class MarkdownBlocks
     // link's own text is read: a bare address there stays text, because WPF throws when a Hyperlink is placed anywhere
     // inside another one (task 7f151ba3, [https://...](https://...) closed the app); a task id there stays text for the
     // same reason. TaskOf is the board's lookup for a task id in plain text (task 1789d0e3); null, ids stay text.
-    sealed record Reading(Action<Uri> Open, Copier? Copy, Copier LinkCopy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null)
+    // NewWorkspace is the hover button's opener on a web link (task 05724df6, LinkWorkspaceButton); null, no button. Only
+    // Render passes one: a TextBlock's links (InlinesOf, a task line) sit on a line whose press picks the task.
+    sealed record Reading(Action<Uri> Open, Copier? Copy, Copier LinkCopy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null,
+        Action<Uri, nint>? NewWorkspace = null)
     {
         public Reading InsideLink => this with { Copy = null, InLink = true };
     }
@@ -643,6 +649,9 @@ internal static class MarkdownBlocks
         // markdown link to the task's address, so two links that look alike copy alike.
         var address = copied ?? TaskMarkdownOf(uri) ?? FileLink.LocalPath(uri).GetValueOrDefault(uri.AbsoluteUri);
         linkMenus.AddOrUpdate(link, () => CopyLinkMenu(link, address, reading.LinkCopy));
+        // The hover button (task 05724df6) on a web address only: a file's program often reuses a window it already has,
+        // so there may be no new window to put in the new workspace, and a task's link opens the task's own window.
+        if (reading.NewWorkspace is { } newWorkspace && IsWebPage(uri)) LinkWorkspaceButton.Attach(link, uri, newWorkspace);
         link.ContextMenuOpening += (_, e) =>
         {
             // Taken here, on the link, before the event bubbles on to the box the text sits in: a read-only RichTextBox
@@ -654,6 +663,10 @@ internal static class MarkdownBlocks
         };
         return link;
     }
+
+    // A web page, not a task's address (which opens the task's window, not a browser).
+    static bool IsWebPage(Uri uri) =>
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && !TaskLink.TaskIdOf(uri.OriginalString).HasValue;
 
     // The markdown link of a task's address ([Deskbar task 30a1e404](https://deskbar.app/task#...)), as TaskLinkClipboard
     // copies it; null for any other address. A link naming the task by a start of its id keeps the address as written.

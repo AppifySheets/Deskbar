@@ -49,11 +49,25 @@ internal static class OwnToolTips
     // Puts every open tooltip back on top of the topmost band, oldest first so the newest ends on top. Called by each
     // ReclaimTopmost after its own climb. SWP_NOACTIVATE for the reason the climbs carry it: the focus stays where the
     // user put it. A tooltip whose popup has no window (yet, or any more) is skipped.
+    // Open popups of the app's own that behave like hover text are lifted after the tooltips, so the newest thing the
+    // pointer brought up ends on top.
     public static void Lift() =>
-        Open
-            .Select(tip => PresentationSource.FromVisual(tip) is HwndSource source ? source.Handle : 0)
+        Open.Select(tip => (System.Windows.Media.Visual)tip)
+            .Concat(Tracked.Where(p => p.IsOpen && p.Child is not null).Select(p => (System.Windows.Media.Visual)p.Child))
+            .Select(visual => PresentationSource.FromVisual(visual) is HwndSource source ? source.Handle : 0)
             .Where(hwnd => hwnd != 0)
             .ToList()
             .ForEach(hwnd => NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
                 NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE));
+
+    // POPUPS THAT HOVER LIKE TOOLTIPS (Deskbar task 05724df6): a Popup the pointer brings up and that has to stay
+    // clickable, which a ToolTip cannot be, has no owner window either, so the climbs cover it the same way. A caller
+    // tracks it once, when it makes it, and Lift lifts it while it is open. Kept per thread, as the tooltips are, and
+    // only the handful a thread makes, each reused (LinkWorkspaceButton's pill is one per thread).
+    [ThreadStatic] static ImmutableList<System.Windows.Controls.Primitives.Popup>? tracked;
+
+    static ImmutableList<System.Windows.Controls.Primitives.Popup> Tracked => tracked ?? [];
+
+    public static void Track(System.Windows.Controls.Primitives.Popup popup) =>
+        tracked = Tracked.Remove(popup).Add(popup);
 }

@@ -2158,6 +2158,11 @@ public partial class TasksWindow : Window
     // workspace before opening it. Null without a controller, so MarkdownBlocks opens it on the desktop in front.
     Action<Uri>? LinkOpener(Guid taskId) => Actions?.OpenLink is { } open ? uri => open(taskId, uri) : null;
 
+    // The hover button on a web link in one task's text (task 05724df6, LinkWorkspaceButton): the link in a new workspace
+    // of its own. Null without a controller, so links have no button.
+    Action<Uri, nint>? NewWorkspaceOpener(Guid taskId) =>
+        Actions?.OpenLinkInNewWorkspace is { } open ? (uri, host) => open(taskId, uri, host) : null;
+
     internal const string ShowAllText = "Show all in window";
     internal const string ShowAllTag = "task-show-all";
 
@@ -2206,7 +2211,8 @@ public partial class TasksWindow : Window
     RichTextBox DescriptionBlock(TaskRowView row)
     {
         // The text alone: its pictures are the row under it (TaskImageRow), never a path shown as text.
-        var document = MarkdownBlocks.Render(TaskImages.Split(row.Description).Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf);
+        var document = MarkdownBlocks.Render(TaskImages.Split(row.Description).Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf,
+            openInNewWorkspace: NewWorkspaceOpener(row.Id));
         document.FontSize = 11;
         document.Foreground = DimInk;
         return new RichTextBox
@@ -3006,7 +3012,7 @@ public partial class TasksWindow : Window
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
         var timeInBody = isEvent && split.Images.Count == 0 && ChatThread.TimeFitsInline(split.Text);
         var document = MarkdownBlocks.Render(timeInBody ? $"{split.Text.Trim()} · {comment.Time}" : split.Text, LinkOpener(taskId),
-            taskOf: Actions?.TaskOf);
+            taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId));
         if (FullBubbles) InboxLook.Reading(document, isEvent ? InboxLook.ChatSmall : InboxLook.ChatText);
         else document.FontSize = isEvent ? 10.5 : 11.5;
         // The question waiting on Petre (task 968c2216) reads as it did on the line: orange, semibold.
