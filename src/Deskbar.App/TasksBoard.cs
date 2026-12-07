@@ -1367,9 +1367,9 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
-    /// The Inbox's "Claude lines on the bar" checkbox in the Filter sheet (task a0dabf4c): ticked, the bar draws the Claude
-    /// tasks assigned to the user as lines among the notes, as it always did; unticked (the default), the bar lists only the
-    /// notes and counts those Claude tasks in one small button per kind (FloatingBar.KindButtons.cs). Saved at once and kept
+    /// The Inbox's "Keep Claude lines when full" checkbox in the Filter sheet (task a0dabf4c, 700c05fa): ticked, the bar draws the Claude
+    /// tasks assigned to the user as lines among the notes even when it is full; unticked (the default), they are lines while
+    /// they fit and fold into one small button per kind once the bar is full (FloatingBar.KindButtons.cs). Saved at once and kept
     /// across opens and restarts (AppState.TasksPanel.ClaudeLinesOnBar); the save pulses the state, which rebuilds the bar.
     /// </summary>
     public void ShowClaudeLinesOnBar(bool on)

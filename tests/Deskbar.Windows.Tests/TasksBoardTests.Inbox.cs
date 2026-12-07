@@ -1033,12 +1033,12 @@ public partial class TasksBoardTests
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
         Assert.False(TasksPanelState.Default.ClaudeLinesOnBar);
         Assert.False(t.Window.ClaudeLinesOn);
-        Assert.Equal("unchecked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Claude lines on the bar")));
+        Assert.Equal("unchecked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, TasksWindow.ClaudeLinesBoxText)));
 
         t.Controller.ShowClaudeLinesOnBar(true);
         Assert.True(t.Harness.Manager.State.TasksPanel?.ClaudeLinesOnBar);
         Assert.True(t.Window.ClaudeLinesOn);
-        Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, "Claude lines on the bar")));
+        Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, TasksWindow.ClaudeLinesBoxText)));
     });
 
     // An add box's task the usage reserve's No kept unstarted (task b120db86) is shown in the panel, on its page

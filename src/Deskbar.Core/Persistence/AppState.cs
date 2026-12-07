@@ -1083,11 +1083,11 @@ public sealed record TasksPanelState(bool Open, double Width)
     // the other checkboxes of the Filter sheet. An init property, so an older file loads as false: today's page.
     public bool TasksInWindows { get; init; }
 
-    // Whether the Inbox's "Claude lines on the bar" checkbox is ticked (task a0dabf4c, Petre: "only show notes in my main
-    // bar, give tasks a button with a number and summary"). Unticked, the default, the bar lists only his notes and counts
-    // the Claude tasks it used to draw as lines in one small button per kind (Tasks.BarKinds, FloatingBar.KindButtons.cs).
-    // Ticked, the bar draws them as lines again, as it did before. Stored as the old way's switch so an older file, which
-    // loads it as false, gets the new bar.
+    // Whether the Inbox's "Keep Claude lines when full" checkbox is ticked (task 700c05fa; task a0dabf4c added it as
+    // "Claude lines on the bar"). Unticked, the default, the bar draws the Claude tasks that need him as lines while they
+    // fit and, once it is full, folds them kind by kind into one small button per kind (Tasks.BarKinds.FoldOrder,
+    // FloatingBar.KindButtons.cs). Ticked, it never folds them. An older file loads it as false: the folding bar. The
+    // name is the switch's first meaning, kept so a saved tick still means "lines".
     public bool ClaudeLinesOnBar { get; init; }
 
     // GONE: StartedTaskStaysInPanel, Manage's "Open a started task in its own window" unticked (Deskbar task bf20f870).

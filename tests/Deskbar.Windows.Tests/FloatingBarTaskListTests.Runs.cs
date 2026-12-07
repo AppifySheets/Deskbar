@@ -20,6 +20,8 @@ public partial class FloatingBarTaskListTests
         using var t = Build(knowsActivity: () => true, claudeBusy: task => task.Sessions.Any(s => s.Id == "s1"),
             claudeStarting: task => starting.Contains(task.Title));
         ClaudeLines(t, on: false);
+        // A full bar, so every kind has folded into its button (task 700c05fa).
+        FillBar(t);
         var busy = t.Tasks.Create("Cache the icon lookups", t.Gepha, Session("s1")).Value.Id;
         var idle = t.Tasks.Create("Quick find typing lag", t.Gepha, Session("s2")).Value.Id;
         new[] { busy, idle }.ToList().ForEach(id => t.Tasks.SetStatus(id, Deskbar.Core.Tasks.TaskStatus.InProgress));

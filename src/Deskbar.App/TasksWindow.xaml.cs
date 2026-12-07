@@ -284,8 +284,12 @@ public partial class TasksWindow : Window
     // Whether the Inbox's "Open in windows" checkbox is ticked, as last drawn (task 2d8215a1), for the tests.
     internal bool InWindowsOn { get; private set; }
 
-    // For the tests: whether the "Claude lines on the bar" checkbox was last drawn ticked (task a0dabf4c).
+    // For the tests: whether the "Keep Claude lines when full" checkbox was last drawn ticked (task a0dabf4c, 700c05fa).
     internal bool ClaudeLinesOn { get; private set; }
+
+    // The Filter sheet's box that keeps Claude's tasks as lines on a full bar (task 700c05fa; it read "Claude lines on the
+    // bar" while unticked meant no Claude lines at all).
+    internal const string ClaudeLinesBoxText = "Keep Claude lines when full";
     internal bool AddBoxShown => AddRow.Visibility == Visibility.Visible;
     internal string? Problem => ProblemText.Visibility == Visibility.Visible ? ProblemText.Text : null;
     internal bool ThreadShown(Guid id) => authors.ContainsKey(id);
@@ -919,19 +923,20 @@ public partial class TasksWindow : Window
             Filters.Children.Add(inWindows);
         }
         InWindowsOn = view.OpensTasksInWindows;
-        // "Claude lines on the bar", after "Open in windows" (task a0dabf4c; Petre: "only show notes in my main bar, give
-        // tasks a button with a number and summary"). Unticked, the default, the bar lists only notes and counts Claude's
-        // tasks in one small button per kind; ticked, it draws them as lines as it used to. A setting of the bar kept here
-        // because the Filter sheet is where the other "how do I like my tasks" boxes are, and it is one click from the bar.
+        // "Keep Claude lines when full", after "Open in windows" (task a0dabf4c, which added it as "Claude lines on the
+        // bar"; task 700c05fa gave it this meaning). Unticked, the default, the bar draws Claude's tasks as lines while they
+        // fit and, once it is full, folds them into one small button per kind, the least urgent kind first; ticked, it
+        // never folds them and the list scrolls. A setting of the bar kept here because the Filter sheet is where the other
+        // "how do I like my tasks" boxes are, and it is one click from the bar.
         if (view.Inbox is not null && Actions?.ClaudeLinesOnBar is { } claudeLines)
         {
             var on = view.ShowsClaudeLinesOnBar;
-            var lines = Flat(CheckContent(on, "Claude lines on the bar"), "Claude lines on the bar", () => claudeLines(!on), new Thickness(6, 2, 8, 2));
+            var lines = Flat(CheckContent(on, ClaudeLinesBoxText), ClaudeLinesBoxText, () => claudeLines(!on), new Thickness(6, 2, 8, 2));
             Picked(lines, on);
             lines.Margin = new Thickness(0, 0, 6, ChipRowGap);
             lines.ToolTip = on
-                ? "The bar lists Claude's tasks that need you as lines among your notes. Untick to list only notes there, with one button per kind of Claude task"
-                : "The bar lists only your notes, and Claude's tasks are counted in one button per kind above them. Tick to list them as lines again";
+                ? "Claude's tasks that need you stay lines on the bar even when it is full, and the list scrolls. Untick to fold them into one button per kind once the bar is full"
+                : "Claude's tasks that need you are lines on the bar while they fit. Once it is full they fold into one button per kind, working first and questions last. Tick to keep them as lines";
             AutomationProperties.SetItemStatus(lines, on ? "checked" : "unchecked");
             Filters.Children.Add(lines);
         }

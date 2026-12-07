@@ -54,4 +54,18 @@ public class BarKindsTests
         Assert.Equal(InboxTab.Claude, BarKinds.TabOf(BarKind.Working));
         Assert.Equal(InboxTab.NeedsYou, BarKinds.TabOf(BarKind.Questions));
     }
+
+    // Task 700c05fa, option B: the least urgent kind folds first, questions last.
+    [Fact]
+    public void Kinds_fold_working_first_and_questions_last() =>
+        Assert.Equal([BarKind.Working, BarKind.Finished, BarKind.ToDeploy, BarKind.ToMerge, BarKind.Questions], BarKinds.FoldOrder);
+
+    // Nothing folds while the lines fit; else the shortest run of the order that makes them fit; else every kind.
+    [Fact]
+    public void Kinds_to_fold_is_the_shortest_run_that_fits()
+    {
+        Assert.Empty(BarKinds.KindsToFold(_ => true));
+        Assert.True(BarKinds.KindsToFold(kinds => kinds.Count >= 2).SetEquals([BarKind.Working, BarKind.Finished]));
+        Assert.Equal(5, BarKinds.KindsToFold(_ => false).Count);
+    }
 }
