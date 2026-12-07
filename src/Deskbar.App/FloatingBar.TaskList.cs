@@ -206,6 +206,12 @@ public partial class FloatingBar
     // not shown at all, so there is never a button that does nothing.
     internal Action? OpenManager { get; init; }
 
+    /// <summary>
+    /// The usage line's audit button (FloatingBar.InboxFooter.cs, UsageInvestigationActions.Audit): "" audits the current
+    /// five-hour window, "previous" the one before, "explain" starts the Haiku explainer on the last audit. Null: no button.
+    /// </summary>
+    internal Action<string>? AuditUsage { get; init; }
+
     // Whether the tasks panel is shown, from the App (TasksPanel.Shown, relayed because the panel is built after the
     // bar). While it says true the "All tasks" button looks on (PaintTaskMoreLook), so the line that opened the panel
     // reads as the one that closes it (spec "Opening and closing": its "on" look is the builder's call; the mockup

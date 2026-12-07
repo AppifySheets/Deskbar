@@ -271,6 +271,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // RemoteControl.Usage.cs): a trip by hand, the investigator's one alert, and its two settings.
         ("usage", ["investigate", .. var note]) => UsageInvestigate(note),
         ("usage", ["alert", .. var words]) => UsageAlert(words),
+        // The usage audit (task 1fa9d1fd, RemoteControl.Usage.cs): where a window's points went, the bar button's twin.
+        ("usage", ["audit", .. var range]) => UsageAuditCommand(range),
         // The usage log (task 3206e543): what happened to usage and throttling, when and why.
         ("usage", ["log", .. var options]) => UsageLogCommand(options),
         ("usage-investigator-model", []) => UsageInvestigatorModel(Maybe<string>.None),

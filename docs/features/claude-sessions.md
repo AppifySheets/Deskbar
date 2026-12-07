@@ -120,6 +120,23 @@ Once Deskbar has read the session list, the same line also shows `3/8` between t
 
 Deskbar reads the meter with one tiny Haiku request (about $0.0006, no session kept): once when it starts, every minute while any Claude session is working (so a window climbing a point a minute cannot get far between readings), every three minutes while work waits for a free slot, about every half minute once the five-hour window is past 85%, right after a window resets, and every five minutes while a session is stopped on the limit. When nothing runs and nothing waits it does not ask, which also keeps a request from starting a new five-hour window at a quiet moment. An hour with sessions working is about 60 readings, under four cents, so a ten-hour day is about 36 cents; an hour spent past 85% adds about 60 more, about four cents. The request never counts as one of your running sessions. `deskbar.cmd usage` prints the last reading. The reading is only shown for now; a later version paces Deskbar's own resumes and starts by it.
 
+#### The usage audit
+
+([Deskbar task 1fa9d1fd](https://deskbar.app/task#1fa9d1fd-6d61-48ab-82f4-ed8efb108bc3).) The small magnifier at the right end of the usage line audits the current five-hour window: where its points went. One click adds a task called "Usage audit 15:30 to 19:30" in your Deskbar workspace, assigned to you, and opens its page. A few seconds later Deskbar writes a table on it, worked out from this computer's transcripts and its usage log, with no Claude session spent:
+
+- the points by side: Deskbar's own automation (its resumes, wakes, keep-warm pings, compactions, the manager's event wakes) against your own work (what you typed, your comments, the manager relaying you);
+- the points by cause and by task, biggest first;
+- what looks avoidable: a cold reload of a big conversation that a keep-warm ping an hour earlier should have kept warm, a big reload Deskbar woke without compacting first, and a session woken for almost nothing;
+- a line each on keep-warm (pings, their points, how many missed), compaction (how many, what the resumes after them wrote, what they saved) and the pace (what each side spent after the window passed 85%). Keep-warm pings are nearly free, a few hundredths of a point each. A compaction's own call leaves nothing in the transcripts, so its cost shows only in the gap between the meter and this computer's total.
+
+The points come from cache writes, about 9.7 points of the five-hour window per million tokens; reading a warm cache costs next to nothing. The meter counts your whole account, so when it rose more than this computer's transcripts explain, the table says how much came from elsewhere (claude.ai, another computer) rather than scaling it away. A call before the wake ledger began (it keeps 14 days) is "unknown" rather than guessed.
+
+Click again in the same window and the new table is a line on the same task, as long as that task is open. Right-click for **Audit the previous window** and **Explain the last audit (Haiku)**. The explainer is a short Haiku session on the audit's task: it reads the table and the tails of the transcripts behind the biggest avoidable rows, and asks you on the task, in a few lines, what happened and what to change, with up to three choices. It cannot change anything but its own task, and Deskbar stops it once its question is up, as it does the investigator.
+
+From the pipe: `deskbar.cmd usage audit` for the current window, `usage audit previous`, `usage audit 16:00 21:00` (local times; a start later than the end is yesterday's) or `usage audit 2026-12-01 16:00 2026-12-01 21:00`. Add `--explain` to start the explainer once the table is written; `usage audit --explain` alone explains the last audit. The reply names the task at once; the table follows.
+
+The usage investigator's task gets the same audit of its window under its digest, so both read the same numbers.
+
 #### The usage investigator
 
 `deskbar.cmd usage investigate` (with an optional note) asks Deskbar to look into what is spending your usage. It adds a task called "Usage alarm" with the time, in your Deskbar workspace, and writes a digest of the five-hour window as the first line of its thread: which sessions spent the most, what woke each of their calls, and how much went on reloading big conversations. Then it starts one small Sonnet session in its own folder to read the digest and the transcripts. That session can read and use a few `deskbar.cmd` commands, and nothing else: no editing, no web, no other tools.

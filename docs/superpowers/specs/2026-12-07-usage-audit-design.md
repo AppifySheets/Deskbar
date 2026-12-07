@@ -2,7 +2,15 @@
 
 [Deskbar task 1fa9d1fd](https://deskbar.app/task#1fa9d1fd-6d61-48ab-82f4-ed8efb108bc3). Asked for on 2026-11-29 ("create a
 button which will audit this whole usage thing"); the shape (a table Deskbar computes, plus an optional explainer on a
-cheap model) was picked on 2026-12-07.
+cheap model) was picked on 2026-12-07, and button A below the same day.
+
+As built (2026-12-08), where it differs from the text below: the explainer's model is a constant, Haiku
+(`UsageAudits.ExplainerModel`), with no setting until one is asked for; it ends with a `task ask`, which is what lets
+the keeper stop it, and it may add a backlog task or mark its own task done when the user picks that. The pipe answers
+at once with the task and does not print the table (the table needs the transcripts read off the UI thread, a few
+seconds); a session reads it with `task show`. `--explain` alone explains the last audit without a new table. The
+click opens the task's page straight away, and the table arrives as Deskbar's line a few seconds later, with no
+"reading transcripts" placeholder. The investigator keeps its digest and gets the audit as a second line under it.
 
 ## Why
 

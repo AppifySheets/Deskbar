@@ -2726,3 +2726,14 @@ PU3. From a session on a task in progress, run `task later` with a title: the re
 PU4. A note of your own (assigned to you) never starts, nor does a held one, a snoozed one, a subtask of a batch, or a subtask made with `task subtask --no-start`.
 PU5. Add three subtasks to one parent that waits on you, all assigned to Claude: only the oldest starts. Mark it done: the next one starts.
 PU6. On a workspace with no folder and several repos, assign a note to Claude: its line says "Not picked up: no one folder known, Start it to pick one", and Start Claude on this asks for the folder.
+
+## The usage audit says where the five-hour window went
+
+([Deskbar task 1fa9d1fd](https://deskbar.app/task#1fa9d1fd-6d61-48ab-82f4-ed8efb108bc3).) Needs a usage reading (the bar's usage line showing), a "Deskbar" workspace, and a few sessions that worked in the window. The trace log on helps (`usage audit:`, `usage explainer:`).
+
+UA1. Click the magnifier at the right end of the usage line: a task "Usage audit HH:mm to HH:mm" appears in the Deskbar workspace, assigned to you, and its page opens. Within a few seconds Deskbar's line on it has the table: Who (Deskbar's own, Yours), Cause, Task, the avoidable list, and the keep-warm, compaction and pace lines. The points add up to about this computer's share of the meter's rise; any gap is "from elsewhere".
+UA2. Click it again in the same window: no new task, the new table is a second line on the same one. Close that task and click again: a new task.
+UA3. Right-click the magnifier: Audit this window, Audit the previous window, Explain the last audit (Haiku). Pick the previous window: a task titled after the window before (its reset as the usage log's last reading before this window named it).
+UA4. Pick Explain the last audit: a Haiku session joins the last audit's task, reads the table, and asks you on the task in a few lines with up to three choices. About a minute after the question is up, `claude agents` no longer lists it. Answer "nothing to do": it comes back and marks the task done.
+UA5. Run `deskbar.cmd usage audit 2026-12-01 16:00 2026-12-01 21:00`: the reply names a task "Usage audit 12-01 16:00 to 21:00" at once, and the panel does not move. Its table should show Deskbar's own spend well ahead of yours after 19:00 (the stall-ask, reserve-resume and machine-busy-resume wakes of that evening), if the logs reach back that far. `usage audit 22:00 23:00` later than now and `usage audit yesterday` are refused with the usage.
+UA6. Run `deskbar.cmd usage investigate test`: the investigation's task has the digest as its first line and the audit table as its second.

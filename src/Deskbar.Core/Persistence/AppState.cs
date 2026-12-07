@@ -457,6 +457,14 @@ public sealed record AppState(
     [JsonIgnore] public int MemoryInvestigationsPerDayInEffect =>
         MemoryInvestigationsPerDay switch { 0 => Tasks.MemoryInvestigations.PerDay, < 0 => 0, var n => n };
 
+    // THE USAGE AUDIT (docs/superpowers/specs/2026-12-07-usage-audit-design.md, UsageAudits in Core): which task holds the
+    // audit of which range, so a second audit of the same window adds a line to the same task; and the explainers' records,
+    // the investigators' kind (UsageInvestigation) for the keeper that stops them, kept apart from the investigations so an
+    // explainer never counts as an open investigation. Audits kept 14 days, explainers two like the investigations; null
+    // in every state.json that predates them.
+    public IReadOnlyList<Tasks.UsageAuditRecord>? UsageAudits { get; init; }
+    public IReadOnlyList<Tasks.UsageInvestigation>? UsageExplainers { get; init; }
+
     // THE USAGE ALARM (step 1 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, section 2; UsageAlarm in Core):
     // the thresholds Petre set by hand with `usage-alarm <signal> <value>|off|default`, by signal name ("fast-burn"). A
     // signal not named here trips at its default (UsageAlarm.Defaults), one named with null is off. Null in every

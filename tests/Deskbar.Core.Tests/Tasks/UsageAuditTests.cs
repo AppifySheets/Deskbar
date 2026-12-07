@@ -1,0 +1,259 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The usage audit (UsageAudit; docs/superpowers/specs/2026-12-07-usage-audit-design.md), on a fixture shaped like the evening
+// of 2026-12-01 that task 7b445bda audited by hand: a window from 16:00 to 21:00 (UTC here, so times read as written), the
+// meter at 76% by 19:07 and 95% by 19:54, Deskbar's own wakes reloading cold sessions one after another, a keep-warm ping
+// and a compaction the ledger cannot name, the user's own comment, and a call from before the wake ledger began.
+public sealed class UsageAuditTests
+{
+    static readonly DateTimeOffset From = new(2026, 12, 1, 16, 0, 0, TimeSpan.Zero);
+    static readonly DateTimeOffset To = From.AddHours(5);
+    static readonly DateTimeOffset LedgerFrom = From.AddMinutes(30);
+    const string Opus = "claude-opus-5-5";
+
+    static readonly Guid TaskA = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+    static readonly Guid TaskB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
+    static readonly Guid TaskC = Guid.Parse("cccccccc-0000-0000-0000-000000000003");
+    static readonly Guid TaskD = Guid.Parse("dddddddd-0000-0000-0000-000000000004");
+
+    static DateTimeOffset At(int hour, int minute) => new(2026, 12, 1, hour, minute, 0, TimeSpan.Zero);
+
+    static DigestCall Call(string session, DateTimeOffset at, long written, string cause, DateTimeOffset? woken = null) =>
+        new(session, new UsageCall($"{session}-{at:HHmmss}-{written}", at, Opus, 0, 0, written, 0, 0, false), cause,
+            woken is { } w ? Maybe.From(w) : Maybe<DateTimeOffset>.None);
+
+    static UsageEvent Event(DateTimeOffset at, UsageEventKind kind, Guid? task, string text) =>
+        new(at, kind, task is { } id ? Maybe.From(id) : Maybe<Guid>.None, text);
+
+    static AuditInput Evening(bool wholeWindow = true, IReadOnlyList<UsageEvent>? events = null) =>
+        new(From, To, wholeWindow,
+            [
+                new AuditSession("a1", "aaaaaaaa \"Reserve resumed\"", Maybe.From(TaskA), "a1.jsonl"),
+                new AuditSession("b1", "bbbbbbbb \"Kept warm\"", Maybe.From(TaskB), "b1.jsonl"),
+                new AuditSession("c1", "cccccccc \"Compacted\"", Maybe.From(TaskC), "c1.jsonl"),
+                new AuditSession("d1", "dddddddd \"Your work\"", Maybe.From(TaskD), "d1.jsonl"),
+                new AuditSession("m1", "manager", Maybe<Guid>.None, "m1.jsonl"),
+            ],
+            [
+                // Before the ledger: 100K typed, which is "unknown".
+                Call("d1", At(16, 10), 100_000, WakeLedger.Typed),
+                // A reserve resume at 19:10 that reloads 300K cold and stops after two more calls: not compacted, and
+                // nothing to do. 300K is 2.91 points.
+                Call("a1", At(19, 10), 300_000, "reserve-resume", At(19, 10)),
+                Call("a1", At(19, 11), 0, "reserve-resume", At(19, 10)),
+                Call("a1", At(19, 12), 0, "reserve-resume", At(19, 10)),
+                // A keep-warm ping's turn at 18:00 (typed in the ledger's eyes), then a cold 200K reload at 18:40 on a
+                // stall ask: keep-warm missed it.
+                Call("b1", At(18, 0), 10_000, WakeLedger.Typed),
+                Call("b1", At(18, 40), 200_000, "stall-ask", At(18, 40)),
+                Call("b1", At(18, 41), 50_000, "stall-ask", At(18, 40)),
+                .. Enumerable.Range(2, 10).Select(i => Call("b1", At(18, 40 + i), 0, "stall-ask", At(18, 40))),
+                // A compaction's 180K at 19:30, recorded under the wake that asked for it, as ClaudeSessions.RunCompaction
+                // does (so not "typed"), then the resume writes 20K and works on.
+                Call("c1", At(19, 30), 180_000, "machine-busy-resume", At(19, 30)),
+                Call("c1", At(19, 33), 20_000, "machine-busy-resume", At(19, 33)),
+                .. Enumerable.Range(1, 10).Select(i => Call("c1", At(19, 33 + i), 5_000, "machine-busy-resume", At(19, 33))),
+                // The user's comment at 19:50: 500K over two calls.
+                Call("d1", At(19, 50), 400_000, "user-comment", At(19, 50)),
+                Call("d1", At(19, 51), 100_000, "user-comment", At(19, 50)),
+                // The manager, woken at 17:00.
+                Call("m1", At(17, 0), 100_000, "manager-wake", At(17, 0)),
+                // Outside the range: not counted.
+                Call("a1", To.AddMinutes(5), 1_000_000, "reserve-resume", To.AddMinutes(5)),
+            ],
+            events ??
+            [
+                Event(At(16, 5), UsageEventKind.Reading, null, "Read 2% of the five-hour window (resets 21:00), week 40%"),
+                Event(At(19, 7), UsageEventKind.Reading, null, "Read 76% of the five-hour window (resets 21:00), week 60%"),
+                Event(At(19, 20), UsageEventKind.Reading, null, "Read 86% of the five-hour window (resets 21:00), week 61%"),
+                Event(At(19, 54), UsageEventKind.Reading, null, "Read 95% of the five-hour window (resets 21:00), week 62%"),
+                Event(At(18, 0), UsageEventKind.KeepWarm, TaskB, "Keep-warm ping to Kept warm, its cache would go cold otherwise: about 0.1 points until its reply is read"),
+                Event(At(18, 0).AddSeconds(5), UsageEventKind.KeepWarm, TaskB, "Keep-warm ping to Kept warm cost 0.1 points: read 190000, wrote 10000 of 200000 tokens"),
+                Event(At(19, 32), UsageEventKind.Compact, TaskC, "Compacted: compacted before its resume, 180000 to 20000 tokens"),
+            ],
+            Maybe.From(LedgerFrom));
+
+    [Fact]
+    public void Points_are_cache_writes_at_the_fit()
+    {
+        Assert.Equal(9.7, UsageAudit.PointsOf(1_000_000), 6);
+        Assert.Equal(2.91, UsageAudit.PointsOf(300_000), 6);
+    }
+
+    [Fact]
+    public void The_ledgers_blind_spots_are_named_from_the_usage_log()
+    {
+        var calls = UsageAudit.Counted(Evening());
+
+        Assert.Equal(UsageAudit.Unknown, calls.Single(c => c.Call.At == At(16, 10)).Cause);
+        Assert.Equal(UsageAudit.KeepWarm, calls.Single(c => c.SessionId == "b1" && c.Call.At == At(18, 0)).Cause);
+        Assert.Equal(UsageAudit.Compaction, calls.Single(c => c.SessionId == "c1" && c.Call.At == At(19, 30)).Cause);
+        // A call the ledger named keeps its name, and nothing outside the range is counted.
+        Assert.Equal("user-comment", calls.Single(c => c.SessionId == "d1" && c.Call.At == At(19, 50)).Cause);
+        Assert.DoesNotContain(calls, c => c.Call.At > To);
+    }
+
+    [Fact]
+    public void Without_a_ledger_every_typed_call_is_unknown()
+    {
+        var calls = UsageAudit.Counted(Evening() with { LedgerFrom = Maybe<DateTimeOffset>.None, Events = [] });
+
+        // The 18:00 ping's call is typed in the ledger's eyes; with no ledger and no usage log to name it, it is unknown.
+        Assert.Equal(UsageAudit.Unknown, calls.Single(c => c.SessionId == "b1" && c.Call.At == At(18, 0)).Cause);
+    }
+
+    [Fact]
+    public void Deskbar_own_spend_is_set_against_yours()
+    {
+        var report = UsageAudit.Build(Evening());
+
+        // Yours: the comment's 500K. Unknown: the pre-ledger 100K. Deskbar's: everything else.
+        Assert.Equal(UsageAudit.PointsOf(500_000), report.PointsOf(AuditSide.Yours), 6);
+        Assert.Equal(UsageAudit.PointsOf(100_000), report.PointsOf(AuditSide.Unknown), 6);
+        Assert.Equal(report.Explained - report.PointsOf(AuditSide.Yours) - report.PointsOf(AuditSide.Unknown),
+            report.PointsOf(AuditSide.Deskbar), 6);
+        Assert.Equal(AuditSide.Deskbar, UsageAudit.SideOf(UsageAudit.KeepWarm));
+        Assert.Equal(AuditSide.Yours, UsageAudit.SideOf("manager-relay"));
+    }
+
+    [Fact]
+    public void The_meter_of_a_whole_window_rose_by_its_last_reading()
+    {
+        Assert.Equal(95, UsageAudit.MeterRose(Evening()).Value);
+        // A range that is not a whole window rises from its first reading.
+        Assert.Equal(93, UsageAudit.MeterRose(Evening(wholeWindow: false)).Value);
+    }
+
+    [Fact]
+    public void A_reset_inside_a_range_starts_the_next_stretch_from_zero()
+    {
+        var input = Evening(wholeWindow: false, events:
+        [
+            Event(At(16, 0), UsageEventKind.Reading, null, "Read 60% of the five-hour window (resets 17:00)"),
+            Event(At(16, 50), UsageEventKind.Reading, null, "Read 80% of the five-hour window (resets 17:00)"),
+            Event(At(17, 10), UsageEventKind.Reading, null, "Read 5% of the five-hour window (resets 22:05)"),
+            Event(At(18, 0), UsageEventKind.Reading, null, "Read 30% of the five-hour window (resets 22:05)"),
+        ]);
+
+        Assert.Equal(20 + 30, UsageAudit.MeterRose(input).Value);
+    }
+
+    [Fact]
+    public void A_ranges_rise_starts_at_the_last_reading_before_it()
+    {
+        // Readings are logged only when the figure moves: the 50% at 15:30 is where the range's first stretch starts.
+        var input = Evening(wholeWindow: false, events:
+        [
+            Event(From.AddMinutes(-30), UsageEventKind.Reading, null, "Read 50% of the five-hour window (resets 17:00)"),
+            Event(From.AddMinutes(50), UsageEventKind.Reading, null, "Read 80% of the five-hour window (resets 17:00)"),
+        ]);
+
+        Assert.Equal(30, UsageAudit.MeterRose(input).Value);
+    }
+
+    [Fact]
+    public void The_tasks_carry_their_reloads_and_compactions()
+    {
+        var report = UsageAudit.Build(Evening());
+
+        var compacted = report.ByTask.Single(r => r.Label.StartsWith("cccccccc", StringComparison.Ordinal));
+        Assert.Equal(1, compacted.Compactions);
+        // The compaction's own 180K write is not a cold reload.
+        Assert.Equal(0, compacted.Reloads);
+        var resumed = report.ByTask.Single(r => r.Label.StartsWith("aaaaaaaa", StringComparison.Ordinal));
+        Assert.Equal(1, resumed.Reloads);
+        Assert.Equal("reserve-resume", resumed.Cause);
+        Assert.Equal(report.ByTask.Max(r => r.Points), report.ByTask[0].Points);
+    }
+
+    [Fact]
+    public void The_avoidable_list_names_each_kind_of_suspect()
+    {
+        var avoidable = UsageAudit.Build(Evening()).Avoidable;
+
+        var missed = Assert.Single(avoidable, a => a.Kind == AuditSuspect.KeepWarmMissed);
+        Assert.Equal(At(18, 40), missed.At);
+        Assert.Equal(200_000, missed.Written);
+        var notCompacted = Assert.Single(avoidable, a => a.Kind == AuditSuspect.NotCompacted);
+        Assert.Equal("a1", notCompacted.SessionId);
+        // a1's reserve resume also found nothing to do, but its reload is listed already: each call counts once.
+        Assert.DoesNotContain(avoidable, a => a.Kind == AuditSuspect.NothingToDo);
+        // The user's comment is never avoidable, however large its reload, and the busy resume after the compaction did work.
+        Assert.DoesNotContain(avoidable, a => a.SessionId is "d1" or "c1");
+    }
+
+    [Fact]
+    public void A_wake_that_found_nothing_to_do_is_listed_once_and_never_a_compaction()
+    {
+        var evening = Evening();
+        var input = evening with
+        {
+            Calls =
+            [
+                .. evening.Calls,
+                // A watch nudge at 17:30 that writes 110K over two calls and stops: nothing to do, and no other suspect.
+                Call("b1", At(17, 30), 110_000, "watch-nudge", At(17, 30)),
+                Call("b1", At(17, 31), 0, "watch-nudge", At(17, 30)),
+            ],
+        };
+
+        var empty = Assert.Single(UsageAudit.Build(input).Avoidable, a => a.Kind == AuditSuspect.NothingToDo);
+
+        Assert.Equal(("b1", 2, "watch-nudge"), (empty.SessionId, empty.Calls, empty.Cause));
+    }
+
+    [Fact]
+    public void The_guards_get_a_line_each()
+    {
+        var report = UsageAudit.Build(Evening());
+
+        // Keep-warm's cost is its ping's own call (10K written), not the log's rounded "cost 0.1 points".
+        Assert.Equal(new AuditKeepWarm(1, 1, UsageAudit.PointsOf(10_000), 0), report.KeepWarm);
+        Assert.Equal(1, report.Compaction.Count);
+        // The compaction's own call (180K) where one shows, plus the resume's first call after it (20K at 19:33).
+        Assert.Equal(UsageAudit.PointsOf(200_000), report.Compaction.Points, 6);
+        Assert.Equal(UsageAudit.PointsOf(160_000), report.Compaction.Saved, 6);
+        // The meter first read 85% or more at 19:20; after it Deskbar's own spent the compaction and the busy resume
+        // (180K + 20K + 50K) and you the comment (500K).
+        Assert.Equal(At(19, 20), report.Pace.CrossedAt.Value);
+        Assert.Equal(UsageAudit.PointsOf(250_000), report.Pace.DeskbarPast, 6);
+        Assert.Equal(UsageAudit.PointsOf(500_000), report.Pace.YoursPast, 6);
+    }
+
+    [Fact]
+    public void The_markdown_says_what_a_person_needs()
+    {
+        var text = UsageAudit.Markdown(UsageAudit.Build(Evening()), "Usage audit 12-01 16:00 to 21:00", TimeZoneInfo.Utc);
+
+        Assert.StartsWith("Usage audit 12-01 16:00 to 21:00 (last read 95%).", text);
+        Assert.Contains("9.7 points per million", text);
+        Assert.Contains("the meter rose 95.0, so", text);
+        Assert.Contains("| Deskbar's own |", text);
+        Assert.Contains("| Unknown (before the wake ledger) |", text);
+        Assert.Contains("| reserve-resume | Deskbar |", text);
+        Assert.Contains("1 cold reload keep-warm should have caught", text);
+        Assert.Contains("1 large reload not compacted first", text);
+        // a1's reserve resume is listed as the reload it was, not a second time as a wake with nothing to do.
+        Assert.DoesNotContain("19:10 reserve-resume woke aaaaaaaa", text);
+        // The ping's own call, 10K written: 0.097 points, to two decimals.
+        Assert.Contains("Keep-warm: 1 ping to 1 task, 0.10 points; 1 cold reload it should have caught (above).", text);
+        Assert.Contains("Compaction: 1 before a resume", text);
+        Assert.Contains("their cost is in the meter's gap", text);
+        Assert.Contains("Pace: the meter read 85% or more from 19:20", text);
+        Assert.DoesNotContain("—", text);
+    }
+
+    [Fact]
+    public void An_empty_range_says_so()
+    {
+        var input = Evening() with { Calls = [], Events = [] };
+
+        var text = UsageAudit.Markdown(UsageAudit.Build(input), "Usage audit 16:00 to 21:00", TimeZoneInfo.Utc);
+
+        Assert.Contains("no reading in this range", text);
+        Assert.EndsWith("No calls on this machine in this range.", text);
+    }
+}

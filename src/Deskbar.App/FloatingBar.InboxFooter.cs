@@ -149,6 +149,40 @@ public partial class FloatingBar
         return button;
     }
 
+    // THE USAGE AUDIT'S BUTTON (UsageInvestigationActions.Audit.cs, docs/superpowers/specs/2026-12-07-usage-audit-design.md):
+    // a round magnifier after the week on the usage line. A click audits the current five-hour window at once (its table lands
+    // on a task in the Deskbar workspace, whose page opens); the right-click menu offers the window before and the Haiku
+    // explainer of the last audit. It is the stepper's look (InboxCapStepTemplate), so the line keeps one kind of button. With
+    // no AuditUsage wired (the tests' bars) it is not shown at all, so nothing offers a click that does nothing.
+    Button AuditButton()
+    {
+        var button = TaskButton("Audit this usage window", InboxMarks.Icon("search", Math.Round(Text(8)), InboxLook.Ink),
+            () => AuditUsage?.Invoke(""));
+        button.Template = InboxCapStepTemplate;
+        button.Background = InboxFooterFill;
+        button.Margin = new Thickness(6, 0, 0, 0);
+        button.ToolTip = "Audit this five-hour window: where its points went, Deskbar's own against yours, and what was avoidable.\n"
+            + "Right-click for the previous window or a plain-words explanation.";
+        // Init properties are set after the constructor that builds this row, so the check waits for the button to load.
+        button.Visibility = Visibility.Collapsed;
+        button.Loaded += (_, _) => button.Visibility = AuditUsage is null ? Visibility.Collapsed : Visibility.Visible;
+        // The word each item hands AuditUsage: "" the current window, "previous" the one before, "explain" the last audit.
+        MenuItem Item(string header, string word)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => AuditUsage?.Invoke(word);
+            return item;
+        }
+        LazyMenu(button, menu =>
+        {
+            menu.Items.Add(Item("Audit this window", ""));
+            menu.Items.Add(Item("Audit the previous window", "previous"));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item("Explain the last audit (Haiku)", "explain"));
+        });
+        return button;
+    }
+
     // The stepper as the count says now; collapsed while there is none. Sizes follow the bar's text size like the usage words.
     void PaintSessionCap(CSharpFunctionalExtensions.Maybe<ClaudeSlots> slots)
     {
@@ -270,11 +304,14 @@ public partial class FloatingBar
         };
         AutomationProperties.SetName(inboxCap, "Claude sessions at once");
         Grid.SetColumn(inboxCap, 1);
+        // The audit's button after the week (THE USAGE AUDIT'S BUTTON above).
+        var audit = AuditButton();
+        Grid.SetColumn(audit, 3);
         inboxUsage = new Grid
         {
             // The five-hour words take what the stepper and the week leave, so on a narrow bar they trim first.
-            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } },
-            Children = { inboxUsageLeft, inboxCap, inboxUsageRight },
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { inboxUsageLeft, inboxCap, inboxUsageRight, audit },
             Margin = new Thickness(4, 0, 4, 5),
             Background = Brushes.Transparent, // so the tooltip shows over the gap between the two words too
             Visibility = Visibility.Collapsed,

@@ -8,6 +8,9 @@ namespace Deskbar.Core.Control;
 //
 //   usage investigate [<note>]          a trip by hand: the digest on a new task, and an investigator session on it
 //   usage alert <text>|- --session <id> the investigator's one alert, which wakes the manager to put it to the user
+//   usage audit [previous|<from> <to>] [--explain]
+//                                       where a window's points went (task 1fa9d1fd): the table on a task, and with
+//                                       --explain a Haiku session that puts it to the user in words
 //   usage-investigator-model [<model>]  the investigator's model (sonnet until set)
 //   usage-investigations-per-day [<n>]  the sessions a day's trips may start (4 until set, 0 for digests only)
 //
@@ -18,6 +21,15 @@ public sealed partial class RemoteControl
     // answers at once with what it decided, and gathers the transcripts and starts the session off the pipe's thread.
     ControlReply UsageInvestigate(string[] note) =>
         WithSessions(c => c.UsageInvestigate(string.Join(' ', note).Trim())
+            .Match(said => Success(new { usage = said }), ControlReply.Fail));
+
+    // `usage audit [previous|<from> <to>] [--explain]` (docs/superpowers/specs/2026-12-07-usage-audit-design.md): the bar's
+    // audit button by pipe. The App picks the range (UsageAudits.Parse), opens or finds the window's task, answers at once
+    // with it, and reads the transcripts and writes the table off the pipe's thread, as `usage investigate` does. A
+    // session that wants the table reads the task with `task show` a few seconds later.
+    ControlReply UsageAuditCommand(string[] words) =>
+        WithSessions(c => c.UsageAudit(words.Where(w => !w.Equals("--explain", StringComparison.OrdinalIgnoreCase)).ToList(),
+                words.Any(w => w.Equals("--explain", StringComparison.OrdinalIgnoreCase)))
             .Match(said => Success(new { usage = said }), ControlReply.Fail));
 
     // `usage alert <text>|- --session <id>` (section 4, "Telling the manager"; Petre: "if abnormality is found by the
