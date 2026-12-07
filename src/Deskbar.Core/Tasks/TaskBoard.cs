@@ -1156,6 +1156,33 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         Change(id, t => t with { WorkspaceId = workspace, UpdatedAt = now, Adopted = false });
 
     /// <summary>
+    /// Deskbar's offer to move a task to <paramref name="workspace"/> (Deskbar task bfa53bb3, MisfiledTasks): a Deskbar line
+    /// in its chat carrying the workspace (TaskComment.OffersMove), and the mark that it was offered (TaskItem.MoveOffered),
+    /// so it is never offered again. Nothing else changes: no status, no assignee, no question, no session woken. Refused
+    /// for a task already offered, so two sweeps that race cannot write two offers.
+    /// </summary>
+    public Result<TaskBoard> OfferMove(Guid id, Guid workspace, string markdown, DateTimeOffset now, Guid newId) =>
+        Tasks.TryFirst(t => t.Id == id) is { HasValue: true, Value.MoveOffered: true }
+            ? Result.Failure<TaskBoard>("A move was already offered on this task")
+            : Comment(id, TaskComment.DeskbarAuthor, markdown, now, newId)
+                .Bind(board => board.Change(id, t => t with
+                {
+                    MoveOffered = true,
+                    Comments = t.Comments.Select(c => c.Id == newId ? c with { OffersMove = workspace } : c).ToArray(),
+                }));
+
+    /// <summary>
+    /// The offer in comment <paramref name="commentId"/>, while it is unsettled: the task it is on and the workspace it
+    /// names. A settled offer has had its answer, so a second click (two pages open, a stale redraw) finds nothing.
+    /// </summary>
+    public Result<(TaskItem Task, Guid To)> OpenMoveOffer(Guid commentId) =>
+        Tasks.SelectMany(t => t.Comments.Where(c => c.Id == commentId).Select(c => (Task: t, Comment: c))).TryFirst() is { HasValue: true } found
+            ? found.Value.Comment is { OffersMove.HasValue: true, Settled.HasValue: false } offer
+                ? (found.Value.Task, offer.OffersMove.Value)
+                : Result.Failure<(TaskItem, Guid)>(found.Value.Comment.OffersMove.HasValue ? "This offer was already answered" : "That comment offers no move")
+            : Result.Failure<(TaskItem, Guid)>($"No comment with id {commentId}");
+
+    /// <summary>
     /// Petre hands a task to someone (Ruling 57), in the tasks window or by `task assign`. Any task, closed ones too (it
     /// stays readable history, as moving and commenting do). Only the assignee and UpdatedAt change, so the line keeps
     /// its place; the assignee it already has returns this same board.

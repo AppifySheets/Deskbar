@@ -645,8 +645,9 @@ public partial class TaskDetailWindow : Window
             () => Actions?.SettleComment(comment.Id, !comment.Settled), new Thickness(5, 0, 5, 1),
             tip: comment.Settled ? "Show it with the thread again" : "Fold this comment away, keeping it"));
         actions.ForEach(button => button.Background = Brushes.Transparent);
-        // A question Deskbar asked is a bubble like a session's, not an event line (task 968c2216).
-        var isEvent = comment.Who == CommentAuthor.Deskbar && !comment.Asks;
+        // A question Deskbar asked is a bubble like a session's, not an event line (task 968c2216), and so is its offer to
+        // move the task (Deskbar task bfa53bb3), which carries buttons.
+        var isEvent = comment.Who == CommentAuthor.Deskbar && !comment.Asks && comment.MoveOffer is null;
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
         var timeInBody = isEvent && split.Images.Count == 0 && ChatThread.TimeFitsInline(split.Text);
         var parts = new StackPanel();
@@ -670,6 +671,20 @@ public partial class TaskDetailWindow : Window
             parts.Children.Add(body);
         }
         if (TaskImageRow.Of(StateDir, split.Images, OpenImage) is { } pictures) parts.Children.Add(pictures);
+        // Deskbar's offer to move the task, while unanswered (Deskbar task bfa53bb3, TasksWindow.MoveOffer.cs): the same two
+        // answers as on the panel's page.
+        if (comment is { MoveOffer: { } toName, Settled: false })
+            parts.Children.Add(new WrapPanel
+            {
+                Margin = new Thickness(0, 6, 0, 0),
+                Children =
+                {
+                    Flat($"Move to {toName}", "Move offer: move", () => Actions?.AnswerMoveOffer?.Invoke(comment.Id, true),
+                        tip: $"Move this task to the {toName} workspace"),
+                    Flat("Keep it here", "Move offer: keep", () => Actions?.AnswerMoveOffer?.Invoke(comment.Id, false),
+                        tip: "Leave the task where it is. Deskbar will not offer this again."),
+                },
+            });
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions) : ChatThread.Message(comment, parts, actions);
         placed.Tag = CommentTag;
         // A settled comment, when unfolded, is dim: it is history.

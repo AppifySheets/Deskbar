@@ -2961,8 +2961,9 @@ public partial class TasksWindow : Window
             // On its task's page a settled comment stays in place, dimmed (ThreadComments, task 5ee182cf): the hints say so.
             comment.Settled ? OnItsPage(taskId) ? "Show it undimmed again" : "Show it with the thread again"
             : OnItsPage(taskId) ? "Dim this comment as settled, keeping it in place" : "Fold this comment away, keeping it"));
-        // A question Deskbar asked is a bubble like a session's, not an event line (task 968c2216).
-        var isEvent = comment.Who == CommentAuthor.Deskbar && !comment.Asks;
+        // A question Deskbar asked is a bubble like a session's, not an event line (task 968c2216), and so is its offer to
+        // move the task (Deskbar task bfa53bb3): both carry buttons, which a small centred event line has no room for.
+        var isEvent = comment.Who == CommentAuthor.Deskbar && !comment.Asks && comment.MoveOffer is null;
         // Images in tasks: the body renders the comment's text alone; its pictures are a row of their own after it
         // (TaskImageRow), outside the clipped box, so folding to six lines cuts text, never a picture.
         var split = TaskImages.Split(comment.Markdown);
@@ -3058,6 +3059,8 @@ public partial class TasksWindow : Window
             };
         if (isEvent) more.HorizontalAlignment = HorizontalAlignment.Center;
         if (comment.AsksNow && AnswerButtons(taskId) is { } answers) parts.Children.Add(answers);
+        // Deskbar's offer to move the task, while unanswered (TasksWindow.MoveOffer.cs).
+        if (comment is { MoveOffer: { } toName, Settled: false }) parts.Children.Add(MoveOfferButtons(comment.Id, toName));
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions) : ChatThread.Message(comment, parts, actions);
         // A settled comment, when unfolded or on its task's page (task 5ee182cf), is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;

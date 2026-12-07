@@ -588,6 +588,7 @@ public sealed partial class TasksBoard : IDisposable
             PermissionsOf = PermissionsOf, AnswerPermission = AnswerPermission, AnswerSuggestion = AnswerSuggestion,
             AnswerDialog = AnswerDialog, AnswerPlan = AnswerPlan,
             AnswerWithOption = AnswerWithOption,
+            AnswerMoveOffer = AnswerMoveOffer,
         };
 
         // Taken before the subscriptions below exist, so the first StateChanged pulse is compared with this state
@@ -1764,6 +1765,16 @@ public sealed partial class TasksBoard : IDisposable
     public Result MoveTo(Guid id, Maybe<Guid> workspace) => Report(Moving(() => tasks.MoveTo(id, workspace)), id);
 
     /// <summary>
+    /// "Move to …" or "Keep it here" under Deskbar's move offer (Deskbar task bfa53bb3, TaskService.AnswerMoveOffer). A
+    /// move goes through Moving, as the Move menu's does, so the line keeps its place while the panel redraws it elsewhere.
+    /// </summary>
+    public Result AnswerMoveOffer(Guid comment, bool move) =>
+        Report(tasks.Board.OpenMoveOffer(comment)
+            .Bind(open => move
+                ? Moving(() => tasks.AnswerMoveOffer(comment, true, NameOf(open.To)))
+                : tasks.AnswerMoveOffer(comment, false, NameOf(open.To))), TaskOfComment(comment));
+
+    /// <summary>
     /// The "Assign to" menu (Ruling 57): hands the task to Petre or to Claude. Only here and in `task assign`, never on
     /// the bar. Nothing else about the task changes, so its line keeps its place.
     /// </summary>
@@ -2518,6 +2529,9 @@ public sealed partial class TasksBoard : IDisposable
             AsksNow = liveQuestion.HasValue && liveQuestion.Value == comment.Id,
             Asks = comment.Asks,
             At = comment.At,
+            // Deskbar's offer to move the task (Deskbar task bfa53bb3): the workspace it names, which the page puts on the
+            // Move button while the offer is unsettled.
+            MoveOffer = comment.OffersMove.HasValue ? NameOf(comment.OffersMove) : null,
         };
     }
 
@@ -2661,6 +2675,13 @@ internal sealed record TaskCommentView(Guid Id, string Author, bool ByClaude, st
 
     /// <summary>The moment it was written: where it goes among a session's messages and steps (ClaudeChatStream).</summary>
     public DateTimeOffset At { get; init; }
+
+    /// <summary>
+    /// Deskbar's offer to move the task to another workspace (Deskbar task bfa53bb3, TaskComment.OffersMove): that
+    /// workspace's name, or null for any other comment. While the offer is unsettled the page draws "Move to …" and
+    /// "Keep it here" under it.
+    /// </summary>
+    public string? MoveOffer { get; init; }
 }
 
 /// <summary>What the small line under a chat bubble says (ChatThread.Grouped decides it, task da1e1188).</summary>
