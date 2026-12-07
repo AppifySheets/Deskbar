@@ -121,19 +121,16 @@ public sealed partial class Tiler
 
     // Places windows that just arrived on the workspace's board. `board` already holds them, each on the screen it
     // opened on (Reconciled or TileBoard.Join put it at the end there); they are taken off and placed again, one at a
-    // time in the order given, so each later one sees the earlier ones in their new places (and the counts the
-    // fewest-windows rule reads). Only the first is offered the tile last used on the screen it goes to; the rest split
-    // the largest tile of theirs.
+    // time in the order given, so each later one sees the earlier ones in their new places (a second newcomer stacks
+    // below the first in the landing column).
     //
     // Layouts are stored here, before the caller hands the board to Keep, so the re-tile lays the new shape out. An
     // opening is filled HERE as well (step 3), so nothing later fills it twice.
     //
     // AN AIMED ARRIVAL STAYS ON ITS SCREEN. A window a by-hand move aimed at a screen (a drop on one screen's half of
-    // the row, WorkspaceManager.TakeAimedScreen) has that screen as its own, whatever it opened on, and is offered
-    // only the tile last used ON THAT SCREEN; the fewest-windows rule never carries it to another one. Petre: "let's respect which
-    // monitor i put it to", after a window dropped on the left screen split the last-used tile on the right. With
-    // no tile used on that screen it splits the screen's largest tile (step 4). It is offered its screen's last-used
-    // tile whatever its place among the arrivals, because the user named the screen for this window in particular.
+    // the row, WorkspaceManager.TakeAimedScreen) has that screen as its own, whatever it opened on; the screen rule
+    // never carries it to another one. Petre: "let's respect which monitor i put it to". On its screen it lands in the
+    // landing column like any other newcomer.
     TileBoard Arrived(Workspace workspace, TileBoard board, IReadOnlyList<WindowHandle> arrivals)
     {
         if (arrivals.Count == 0) return board;
@@ -144,92 +141,100 @@ public sealed partial class Tiler
         var own = arrivals.ToDictionary(w => w,
             w => aimed[w].GetValueOrDefault(board.ScreenOf(w).GetValueOrDefault(surface.ScreenOf(w))));
         var without = arrivals.Aggregate(board, (b, w) => b.Leave(w));
-        // The tile the user last activated, anywhere. It breaks a tie between screens with equally few windows (the
-        // screen you work on wins), for every arrival of this evaluate; only the first is offered it to split.
+        // The tile the user last activated, anywhere on this workspace: its screen is where every free arrival of this
+        // evaluate goes (step 2).
         var recent = LastUsed(without, arrivals[0]);
         aimed.Where(a => a.Value.HasValue).ToList()
             .ForEach(a => trace?.Invoke($"tile: {workspace.Name}: {a.Key.Value:X} was dropped on screen {a.Value.Value}, it stays there"));
         // Each arrival is remembered with the screen as it was before it (Joining, Tiler.Rejoin.cs), so the window
-        // leaving again puts that layout back.
-        return arrivals
-            .Select((window, i) => (Window: window, Offered: i == 0))
-            .Aggregate(without, (b, a) => Joining(workspace, b, a.Window,
-                () => Arrive(workspace, screens, b, a.Window, own[a.Window], recent, a.Offered,
-                    aimed[a.Window].HasValue)));
+        // leaving again puts that layout back. That is also what Undo on the arrival label does (Float).
+        return arrivals.Aggregate(without, (b, window) => Joining(workspace, b, window,
+            () => Arrive(workspace, screens, b, window, own[window], recent, aimed[window].HasValue)));
     }
 
     // The window whose restore from minimized raised the evaluate running now (set and cleared around it by
     // HandleWindowEvent). Petre: "i had a chrome window in the deskbar workspace minimized in the left screen; i
     // clicked on it and it moved to the right screen". It had been minimized since before this Deskbar started, so
-    // there was no remembered place (Tiler.Minimize.cs) and the restore arrived like a new window, which splits the
-    // tile last used on whatever screen that is. A restored window is not new: the user knows which screen it was
-    // on, so it is treated as aimed at the screen Windows restored it to.
+    // there was no remembered place (Tiler.Minimize.cs) and the restore arrived like a new window. A restored window is
+    // not new: the user knows which screen it was on, so it is treated as aimed at the screen Windows restored it to.
     Maybe<WindowHandle> unminimized = Maybe<WindowHandle>.None;
 
     // The screen an arrival must stay on: the one a by-hand move aimed it at (taken from the manager, so one drop
     // decides one arrival), or, for a window just restored from minimized, the screen it is on.
     //
     // A third kind of window keeps its screen too (task c32c28bc, WorkspaceManager.KeptClear.cs): one that opened on a
-    // KEPT-CLEAR screen whose app is allowed there (the teleprompter opening on its screen). Free to move, the
-    // fewest-windows rule would carry it off a screen it belongs on.
+    // KEPT-CLEAR screen whose app is allowed there (the teleprompter opening on its screen). Free to move, the screen
+    // rule would carry it off a screen it belongs on.
     Maybe<int> KeptScreenOf(WindowHandle window) =>
         manager.TakeAimedScreen(window)
             .Or(() => unminimized == window ? surface.ScreenOf(window) : Maybe<int>.None)
             .Or(() => surface.ScreenOf(window) is var s && manager.KeptClearScreenNumbers().Contains(s) && manager.MayStayOn(window, s)
                 ? Maybe<int>.From(s) : Maybe<int>.None);
 
-    // The tile last used among those on screen `number` (LastUsed's rules otherwise), for an aimed arrival.
+    // The tile last used among those on screen `number` (LastUsed's rules otherwise): the tile the landing column keeps
+    // clear of (TileLanding, rule 2).
     Maybe<WindowHandle> LastUsedOn(TileBoard board, WindowHandle except, int number) =>
         used.Select(u => u.Window)
             .Where(w => w != except && board.ScreenOf(w) == number && !surface.IsMaximized(w))
             .TryFirst();
 
     // One window's arrival. First the screen: an `aimed` window (dropped on a screen or restored from minimized,
-    // KeptScreenOf) keeps its own; a window that is free to move goes to the screen with the FEWEST windows of the
-    // workspace (FewestWindows). Then, on that screen only: all of it when it is empty, its kept opening when it has one,
-    // and otherwise a split (SplitSomewhere, which looks at another screen only when every tile there is locked,
-    // protected, or the screen shows only a maximized window). The split is offered the tile last used ON THAT SCREEN,
-    // for the first arrival of an evaluate and for every aimed one; the others split the largest tile there.
-    //
-    // THE FEWEST WINDOWS DECIDE (task c32c28bc, 2026-12-04). Petre: "when opening a new window in a tiled workspace, it
-    // should go to the screen with the least amount of windows". This replaces the 2026-11-22 rule (spec
-    // 2026-11-22-tile-lock-and-other-screens, steps 3 to 5), where a window split the tile last used on THAT tile's
-    // screen and only went elsewhere for a kept opening or an empty screen. Asked whether a kept opening on a busier
-    // screen should still come first, he chose B: no, the count always decides, and an opening on another screen waits
-    // for a later window that is sent there. An empty screen holds no window, so it still wins whenever there is one.
-    //
-    // Each later arrival of one evaluate sees the board the earlier ones left (Arrived folds over them), so windows that
-    // open together spread over the screens instead of all taking the one that was emptiest before them.
+    // KeptScreenOf) keeps its own; a window that is free to move goes to the screen you work on (ScreenFor). Then, on
+    // that screen only: all of it when it is empty, its kept opening when it has one, and otherwise the landing column
+    // (Landed, TileLanding).
     TileBoard Arrive(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, int own, Maybe<WindowHandle> recent, bool offered, bool aimed)
+        WindowHandle window, int own, Maybe<WindowHandle> recent, bool aimed)
     {
-        var target = aimed ? own : FewestWindows(workspace, screens, board, window, recent.Bind(board.ScreenOf), own);
-        var lastUsed = aimed || offered ? LastUsedOn(board, window, target) : Maybe<WindowHandle>.None;
+        var target = aimed ? own : ScreenFor(workspace, screens, board, window, recent, own);
         // An aimed window never takes the "empty screen" path: its screen is its own whatever it holds, and an empty one
-        // is joined by Split below anyway. Lazy (Or with a function), so an opening is never filled when the empty
-        // screen already answered.
+        // is joined by Landed anyway. Lazy (Or with a function), so an opening is never filled when the empty screen
+        // already answered.
         return (aimed ? Maybe<TileBoard>.None : IntoEmptyScreen(workspace, screens, board, window, target))
             .Or(() => IntoOpeningOn(workspace, screens, board, window, target,
-                aimed ? "the screen it stays on" : "the screen with the fewest windows"))
-            .GetValueOrDefault(() => SplitSomewhere(workspace, screens, board, window, target, lastUsed, aimed));
+                aimed ? "the screen it stays on" : "the screen you work on"))
+            .GetValueOrDefault(() => Landed(workspace, screens, board, window, target));
     }
 
-    // The screen a free arrival goes to: the one with the fewest windows of this workspace, counting its tiles on the
-    // board and any maximized window of the workspace set aside there (`aside`: off the board, but it is a window the
-    // user sees on that screen). On a tie, the screen of the tile last used anywhere (`recentScreen`, the screen the
-    // user works on), then the screen the window opened on (`own`), then the lowest screen number. With no screen
-    // reported at all, its own (Split traces that and joins the end there).
+    // THE SCREEN YOU WORK ON (task 33cb17a9, 2026-12-07), for a window free to move:
     //
-    // A BLOCKED screen comes after all the others, whatever its count (review of this change, finding 3): one that shows
-    // only a maximized window, or whose every tile is locked or protected (BlockedReason), and that keeps no opening to
-    // fill. Chosen anyway, SplitSomewhere would send the window on by the largest free tile in PIXELS, not by count, so
-    // a big screen with four tiles could take it while a small one held a single window.
+    //   1. the screen of the tile you used last on this workspace (`recent`);
+    //   2. with no such tile, the screen the window opened on (`own`);
+    //   3. a screen that cannot take it (kept clear, not reported, or showing only a maximized window of the workspace
+    //      with no tile) is passed over, and with both passed over, the fewest-windows rule picks (FewestWindows).
+    //
+    // This replaces the fewest-windows rule of 2026-12-04 (task c32c28bc) as the first answer. Petre on the result:
+    // "new windows appear randomly and i can't follow what just happened"; on his trace that day 14 of 31 newcomers
+    // went to a screen he was not working on. The rule stays as the last resort, where it still beats guessing.
+    int ScreenFor(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
+        WindowHandle window, Maybe<WindowHandle> recent, int own)
+    {
+        // Asked once: each answer is an EnumDisplayDevices sweep.
+        var clear = manager.KeptClearScreenNumbers();
+        bool Takes(int n) =>
+            screens.ContainsKey(n) && !clear.Contains(n)
+            && !(board.On(n).Count == 0 && aside.Any(w => surface.ScreenOf(w) == n));
+        var recentScreen = recent.Bind(board.ScreenOf);
+        return recentScreen.Where(Takes)
+            .Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, it goes to screen {n}, where {recent.Value.Value:X} was used last"))
+            .Or(() => Takes(own) && recentScreen.HasNoValue
+                ? Maybe.From(own).Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, no tile used yet, it stays on screen {n} where it opened"))
+                : Maybe<int>.None)
+            .GetValueOrDefault(() => FewestWindows(workspace, screens, board, window, recentScreen, own));
+    }
+
+    // The last resort of ScreenFor: the screen with the fewest windows of this workspace, counting its tiles on the
+    // board and any maximized window of the workspace set aside there (`aside`: off the board, but it is a window the
+    // user sees on that screen). On a tie, the screen of the tile last used anywhere (`recentScreen`), then the screen
+    // the window opened on (`own`), then the lowest screen number. With no screen reported at all, its own (Landed
+    // traces that and joins the end there).
+    //
+    // A BLOCKED screen comes after all the others, whatever its count: one that shows only a maximized window, or whose
+    // every tile is locked or protected (BlockedReason), and that keeps no opening to fill. A KEPT-CLEAR screen comes
+    // after every other one, blocked ones included: a new window goes there only when every screen is kept clear.
     int FewestWindows(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
         WindowHandle window, Maybe<int> recentScreen, int own)
     {
         var guarded = ProtectedAmong(board);
-        // A KEPT-CLEAR screen (task c32c28bc, WorkspaceManager.KeptClear.cs) comes after every other one, blocked ones
-        // included: a new window goes there only when every screen is kept clear.
         var clear = manager.KeptClearScreenNumbers();
         var counts = screens.Keys.Order()
             .Select(n => (Number: n, Windows: board.On(n).Count + aside.Count(w => surface.ScreenOf(w) == n),
@@ -266,49 +271,10 @@ public sealed partial class Tiler
         return board.Join(number, window);
     }
 
-    // EVERY TILE ON THE TARGET SCREEN LOCKED (Tiler.Lock.cs; spec 2026-11-22, behaviour step 6). Splitting there would
-    // either halve a locked tile or ignore the lock, so a window that is free to move goes to another screen with an
-    // unlocked tile instead: the screen whose largest unlocked tile is largest in pixels (screens differ in size, so
-    // the layout's fractions cannot compare them), the lower screen number on a tie. It splits that screen's largest
-    // unlocked tile; the tile last used is on the locked screen, so none is offered. With no such screen, or for an
-    // aimed window, the split happens on the target as before, and TileArrival.Choose, finding every tile skipped,
-    // ignores the skip: a window always has to go somewhere.
-    //
-    // The same redirect for two more targets the final review found (it measured both):
-    //   - every tile there is locked OR maximized (a tile the Tiler is un-maximizing itself keeps its slot but is never
-    //     split), with at least one locked: Choose would find every tile skipped and halve a locked one anyway.
-    //   - no tile there, but a maximized window of this workspace is set aside there (`aside`): the screen is not empty
-    //     (IntoEmptyScreen says so), and joining it would put the window under or over the maximized one. This target
-    //     comes up whenever that screen has the fewest windows (the maximized one counts as one), or wins a tie.
-    // With no other screen to go to (no unlocked tile anywhere else), the window goes to the target as before.
-    TileBoard SplitSomewhere(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, int target, Maybe<WindowHandle> lastUsed, bool aimed)
-    {
-        var here = board.On(target);
-        var guarded = ProtectedAmong(board);
-        var blocked = BlockedReason(board, target, guarded);
-        if (aimed || blocked is null)
-            return Split(workspace, screens, board, window, target, lastUsed);
-        // A second look elsewhere that counts protected tiles too, when this screen has none of its own to give (it is
-        // all locked, or shows only a maximized window): the spec splits a protected tile before a locked one, and never
-        // lands a window under a maximized one (final review, I1). A screen WITH a protected tile keeps the window, and
-        // TileArrival splits the oldest protected tile there.
-        var protectedHere = here.Any(w => guarded.Contains(w) && !locked.Contains(w) && !surface.IsMaximized(w));
-        return FreeElsewhere(workspace, screens, board, target, guarded)
-            .Or(() => protectedHere ? Maybe<int>.None : FreeElsewhere(workspace, screens, board, target, new HashSet<WindowHandle>()))
-            .Match(
-            other =>
-            {
-                trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, screen {target} {blocked}, it goes to screen {other}");
-                return Split(workspace, screens, board, window, other, Maybe<WindowHandle>.None);
-            },
-            () => Split(workspace, screens, board, window, target, lastUsed));
-    }
-
     // Why screen `number` cannot take a split, or null when it can: it shows only a maximized window of the workspace
     // (set aside, off the board), or every tile on it is locked, protected or still being restored from maximized, with
-    // at least one locked or protected. Read by SplitSomewhere (to send the window elsewhere) and by FewestWindows (to
-    // rank such a screen after every screen that can take the window).
+    // at least one locked or protected. Read by FewestWindows, to rank such a screen after every screen that can take
+    // the window.
     string? BlockedReason(TileBoard board, int number, IReadOnlySet<WindowHandle> guarded)
     {
         var here = board.On(number);
@@ -320,40 +286,7 @@ public sealed partial class Tiler
                 : null;
     }
 
-    // The other screen whose largest FREE tile is the largest, in pixels: not locked, not protected (Tiler.SplitLast.cs),
-    // not maximized (still restoring; TileArrival never splits those either).
-    Maybe<int> FreeElsewhere(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board, int except,
-        IReadOnlySet<WindowHandle> guarded) =>
-        // Never a kept-clear screen (task c32c28bc): the redirect is for a window free to move, which never goes there.
-        // Asked once, outside the filter: each answer is an EnumDisplayDevices sweep.
-        manager.KeptClearScreenNumbers() is var clear
-            ? FreeElsewhere(workspace, screens, board, except, guarded, clear)
-            : Maybe<int>.None;
-
-    Maybe<int> FreeElsewhere(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board, int except,
-        IReadOnlySet<WindowHandle> guarded, IReadOnlySet<int> clear) =>
-        screens.Values
-            .Where(s => s.Number != except && !clear.Contains(s.Number))
-            .Select(s => (s.Number, Area: LargestFreeArea(workspace, s, board.On(s.Number), guarded)))
-            .Where(c => c.Area.HasValue)
-            .OrderByDescending(c => c.Area.Value)
-            .ThenBy(c => c.Number)
-            .Select(c => c.Number)
-            .TryFirst();
-
-    Maybe<long> LargestFreeArea(Workspace workspace, TileScreen screen, IReadOnlyList<WindowHandle> order,
-        IReadOnlySet<WindowHandle> guarded)
-    {
-        if (order.Count == 0) return Maybe<long>.None;
-        var slots = SlotsOf(screen, order, ShownLayout(workspace, screen, order.Count));
-        var areas = order
-            .Where(w => !locked.Contains(w) && !guarded.Contains(w) && !surface.IsMaximized(w) && slots.ContainsKey(w))
-            .Select(w => (long)slots[w].Width * slots[w].Height)
-            .ToList();
-        return areas.Count > 0 ? areas.Max() : Maybe<long>.None;
-    }
-
-    // Step 2: the screen's opening, when its stored layout keeps one for the windows it has. Filled the way Keep's
+    // Step 3: the screen's opening, when its stored layout keeps one for the windows it has. Filled the way Keep's
     // IntoOpenings fills one (TileArrange.Filled), the layout stored first. None when the screen has no opening.
     Maybe<TileBoard> IntoOpeningOn(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
         WindowHandle window, int number, string where)
@@ -372,75 +305,62 @@ public sealed partial class Tiler
         return into;
     }
 
-    // Steps 3 and 4: TileArrival.Choose picks the tile (the last-used one when both halves keep a quarter of the
-    // screen, otherwise the largest) and the side, and TileArrange.Drop makes the split exactly as a drop on that
-    // tile's edge would. Laid out with the layout the screen shows now (ShownLayout), which is what the user sees.
+    // Step 4: the landing column (TileLanding). What it keeps clear of: the tile you used last on this screen, the
+    // screen's locked tiles (Tiler.Lock.cs), the latest windows of a split-last app (Tiler.SplitLast.cs) and any tile
+    // still being restored from maximized (it covers the screen until its restore lands). Laid out with the layout the
+    // screen shows now (ShownLayout), which is what the user sees.
     //
-    // The window joins the end of the screen instead in two cases, each traced: the screen is empty (nothing to
-    // split), or its grid does not fit the work area (SlotsOf is empty, controller ruling 1), where RetileScreen's
-    // too-small guard then skips the screen as it always has.
-    TileBoard Split(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, int number, Maybe<WindowHandle> lastUsed)
+    // The window joins the end of the screen instead in three cases, each traced: the screen is not reported (unplugged
+    // mid-evaluate), it is empty (nothing to land beside), or its grid does not fit the work area (SlotsOf is empty,
+    // controller ruling 1), where RetileScreen's too-small guard then skips the screen as it always has.
+    TileBoard Landed(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
+        WindowHandle window, int number)
     {
         if (!screens.TryGetValue(number, out var screen))
         {
-            // Every arrival decision leaves a trace line, this one too (final review, M2): the screen it was meant for
-            // is not reported (unplugged mid-evaluate), and the next evaluate re-homes it like the screen's others.
             trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, which is not reported, joined the end");
             return board.Join(number, window);
         }
         var order = board.On(number);
+        if (order.Count == 0)
+        {
+            trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, which was empty, joined it");
+            return board.Join(number, window);
+        }
         var layout = ShownLayout(workspace, screen, order.Count);
-        var slots = SlotsOf(screen, order, layout);
-        if (order.Count > 0 && slots.Count == 0)
+        if (SlotsOf(screen, order, layout).Count == 0)
         {
             trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, the grid does not fit the work area, joined the end");
             return board.Join(number, window);
         }
 
-        // The screen's maximized tiles are never split (TileArrival has the reason): the newcomer would sit behind one.
-        // Nor are its locked tiles (Tiler.Lock.cs): that is what a lock is for. When every tile here is skipped,
-        // Choose ignores the skip, because a window has to go somewhere.
-        var skipped = order.Where(surface.IsMaximized).Concat(LockedAmong(order)).ToHashSet();
-        // The three latest windows of a split-last app are avoided rather than skipped (Tiler.SplitLast.cs): split only
-        // when no tile here is free, the oldest of them first.
-        var guarded = ProtectedAmong(board).Where(w => !skipped.Contains(w)).ToHashSet();
-        return TileArrival.Choose(order, layout, order.Select(w => slots[w]).ToList(), lastUsed, skipped, guarded, AgeOf).Match(
-            split =>
-            {
-                var (next, splitLayout) = TileArrange.Drop(order, layout, window, split.Target, split.Side);
-                var into = board.Into(number, next);
-                // Drop hands its input back unchanged when it cannot split (it always can here, by construction); the
-                // window must never be lost from the board for that, so it joins the end instead.
-                if (!into.ScreenOf(window).HasValue)
-                {
-                    trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, splitting {split.Target.Value:X} {split.Side} made no room, joined the end");
-                    return board.Join(number, window);
-                }
-                StoreLayout(workspace, KeyOf(screen), splitLayout)
-                    .Tap(() => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, split {split.Target.Value:X} {split.Side} ({Why(split, lastUsed, locked, guarded)}), sizes {Show(splitLayout)}"))
-                    .TapError(error => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, storing the split failed: {error}"));
-                return into;
-            },
-            () =>
-            {
-                trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, which was empty, joined it");
-                return board.Join(number, window);
-            });
+        var lastUsed = LastUsedOn(board, window, number);
+        var keep = order.Where(surface.IsMaximized)
+            .Concat(LockedAmong(order))
+            .Concat(ProtectedAmong(board).Where(order.Contains))
+            .Concat(lastUsed.HasValue ? [lastUsed.Value] : Array.Empty<WindowHandle>())
+            .ToHashSet();
+        var (next, landed, where) = TileLanding.Land(order, layout, window, keep);
+        var into = board.Into(number, next);
+        // Into hands the board back unchanged when the order does not fit; the window must never be lost from the board
+        // for that, so it joins the end instead.
+        if (!into.ScreenOf(window).HasValue)
+        {
+            trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, landing {where} made no room, joined the end");
+            return board.Join(number, window);
+        }
+        StoreLayout(workspace, KeyOf(screen), landed)
+            .Tap(() => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, landed in {Describe(where)}{(lastUsed.HasValue ? $" (used last: {lastUsed.Value.Value:X})" : "")}, sizes {Show(landed)}"))
+            .TapError(error => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived on screen {number}, storing the landing failed: {error}"));
+        return into;
     }
 
-    // Which rule chose the split's tile, for the trace.
-    static string Why(TileSplit split, Maybe<WindowHandle> lastUsed, IReadOnlySet<WindowHandle> locked,
-        IReadOnlySet<WindowHandle> guarded) =>
-        guarded.Contains(split.Target)
-            ? "the oldest protected tile, no tile here is free"
-            : lastUsed.HasValue
-                ? split.Target == lastUsed.Value
-                    ? locked.Contains(split.Target) ? "the tile last used, every tile here is locked" : "the tile last used"
-                    : guarded.Contains(lastUsed.Value)
-                        ? $"the largest free tile, the tile last used ({lastUsed.Value.Value:X}) is protected"
-                        : locked.Contains(lastUsed.Value)
-                            ? $"the largest unlocked tile, the tile last used ({lastUsed.Value.Value:X}) is locked"
-                            : $"the largest tile, the tile last used ({lastUsed.Value.Value:X}) is too small to split"
-                : "the largest tile, no tile last used";
+    // TileLanding's rule in words, for the trace.
+    static string Describe(TileLanding.Where where) =>
+        where switch
+        {
+            TileLanding.Where.RightColumn => "the right-hand column",
+            TileLanding.Where.LeftColumn => "the left-hand column, the right-hand one holds a tile to keep",
+            _ => "a new column at the right edge"
+        };
 }
