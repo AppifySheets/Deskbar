@@ -431,7 +431,7 @@ public partial class App : Application
         var held = tiler;
         Observable.Timer(TilingHoldLimit)
             .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
-            .Subscribe(_ => held.Release());
+            .Subscribe(_ => held.Release($"the {TilingHoldLimit.TotalSeconds:0} s limit ran out"));
     }
 
     // The longest the Tiler is held at start (see StartTiling). The reopen itself took about seven seconds for seventeen
@@ -3705,7 +3705,13 @@ public partial class App : Application
                     .Where(w => w.ProcessId != Environment.ProcessId && !(managerDock?.Follows(w.Handle) ?? false))
                     .Select(w => w.Handle)
                     .Where(w => facts.ZOrder.ContainsKey(w) && !facts.Minimized.Contains(w) && !ScreenLayout.IsShellArranged(w)
-                                && !(tiler?.Board.ScreenOf(w).HasValue ?? false))
+                                && !(tiler?.Board.ScreenOf(w).HasValue ?? false)
+                                // While the Tiler is held at start (its HELD AT START, task 848f34a0) its board is empty,
+                                // so a window of a tiled workspace is passed over the same way: nudged now, it would give
+                                // the first fill a frame that is not its tile's.
+                                && !(tiler is { Held: true } && manager.WorkspaceOf(w)
+                                    .Map(ws => Core.Tiling.TilingGate.Acts(ws, Core.Tiling.TilingGate.Allowed(Entitlement.Current.IsPro)))
+                                    .GetValueOrDefault(false)))
                     .SelectMany(w => panelLayout.RectOf(w).Map(rect => (Window: w, Rect: rect)).ToList())
                     .ToList();
             }
