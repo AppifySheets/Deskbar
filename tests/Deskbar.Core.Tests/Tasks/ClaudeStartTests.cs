@@ -25,6 +25,20 @@ public class ClaudeStartTests
         Assert.Equal("opus", ClaudeStart.DefaultModel);
     }
 
+    // Task 99dd709f: Claude Code's refusal of the bypass flag on a machine that never accepted its disclaimer is told
+    // apart from other failures, and the retry's arguments are the start's own without that flag alone.
+    [Fact]
+    public void A_bypass_disclaimer_refusal_is_recognised_and_the_retry_drops_only_the_bypass_flag()
+    {
+        var task = Task(taskId, "Fix the bar", Maybe<Guid>.None);
+        var arguments = ClaudeStart.Arguments(task, "opus");
+
+        Assert.True(ClaudeStart.BypassRefused("claude exited with code 1.\n--bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions` once interactively."));
+        Assert.False(ClaudeStart.BypassRefused("claude exited with code 1.\nNot logged in."));
+        Assert.Equal(arguments.Where(a => a != ClaudeStart.BypassInCycle), ClaudeStart.WithoutBypass(arguments));
+        Assert.Equal(arguments.Count - 1, ClaudeStart.WithoutBypass(arguments).Count);
+    }
+
     // Tasks 1dd62279 and bb2edec8: every start carries the 400K auto-compaction window, a recurring run's start (runsSkill) too, and
     // the resume does not: a bare resume keeps the start's options, and any flag on it would fork the session.
     [Fact]

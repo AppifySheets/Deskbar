@@ -1734,6 +1734,52 @@ public class ClaudeSessionsTests
         Assert.Single(rig.Tasks.Board.Tasks);
     }
 
+    // Task 99dd709f: on a machine that never accepted the bypass disclaimer, Claude Code refuses a start carrying
+    // ClaudeStart.BypassInCycle with exit code 1. The start is tried once more without the flag, and the session joins.
+    [Fact]
+    public async Task Start_refused_for_the_bypass_disclaimer_is_tried_again_without_the_bypass_flag()
+    {
+        using var rig = new Rig();
+        const string fullId = "7a1b2c3d-0d8f-4a51-9a3e-1c2b3d4e5f60";
+        var note = rig.Tasks.AddNote("Fix the login page", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            if (starts++ == 0)
+                return Result.Failure<string>("claude exited with code 1.\n--bg with bypassPermissions requires accepting the disclaimer first. "
+                    + "Run `claude --dangerously-skip-permissions` once interactively.");
+            rig.Clock.Schedule(Seconds(3), () => rig.Cli.Listed.Add(new Row(fullId, folder ?? "", "Fix the login page")));
+            return Result.Success("backgrounded · 7a1b2c3d · Fix the login page");
+        };
+        var sessions = rig.Begin();
+
+        var started = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(30));
+
+        Assert.Equal(fullId, (await started).Value);
+        var tries = rig.Cli.Calls.Where(c => c.Arguments is ["--bg", "--model", ..]).ToList();
+        Assert.Equal(2, tries.Count);
+        Assert.Contains(ClaudeStart.BypassInCycle, tries[0].Arguments);
+        Assert.Equal(ClaudeStart.WithoutBypass(tries[0].Arguments), tries[1].Arguments);
+        Assert.Equal(fullId, rig.Task(note.Id).Sessions.Single().Id);
+    }
+
+    // Task 99dd709f: any other start failure is not tried again.
+    [Fact]
+    public async Task Start_failing_for_another_reason_is_not_tried_again()
+    {
+        using var rig = new Rig();
+        var note = rig.Tasks.AddNote("Fix the login page", Maybe<Guid>.None).Value;
+        rig.Cli.Start = (_, _) => Result.Failure<string>("claude exited with code 1.\nNot logged in.");
+        var sessions = rig.Begin();
+
+        var started = sessions.Start(note, @"E:\repos\Work");
+        rig.RunTo(Seconds(30));
+
+        Assert.True((await started).IsFailure);
+        Assert.Single(rig.Cli.Calls, c => c.Arguments is ["--bg", "--model", ..]);
+    }
+
     // Task e52e33cb: the setting names the model of every start, and a model given for one start wins over it.
     [Fact]
     public void Start_names_the_model_from_the_setting_unless_one_is_given()
