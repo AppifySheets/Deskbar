@@ -276,17 +276,23 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     /// as an unheld start does, and the desktop in front is tiled. Does nothing when the Tiler is not held, so the App may
     /// call it more than once (once the reopened windows are back, and again when its time limit runs out).
     /// </summary>
-    public void Release()
+    public void Release(string why = "the windows reopened at start are back")
     {
         if (!held || disposed) return;
         held = false;
-        trace?.Invoke("tile: released, the windows reopened at start are back");
+        trace?.Invoke($"tile: released, {why}");
         Run("remember screens", RememberScreens);
         Refresh();
     }
 
     // While true, Run drops every input (see HELD AT START above Start).
     bool held;
+
+    /// <summary>
+    /// Whether the Tiler is still held at start (see HELD AT START): its board is empty then, so a caller that asks the
+    /// board whether a window is in a tile must ask about the window's workspace instead.
+    /// </summary>
+    public bool Held => held;
 
     public void Dispose()
     {
