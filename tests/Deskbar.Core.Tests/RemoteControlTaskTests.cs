@@ -266,6 +266,30 @@ public class RemoteControlTaskTests
         Assert.Equal("you", thread[1].GetProperty("by").GetString());
     }
 
+    // The reserved author ids are no session's (task 942ed8f3, TaskComment.IsReservedAuthor): a join or a comment under
+    // `--session manager` or `--session deskbar` would put lines in the thread that show as the manager's or Deskbar's own.
+    // Refused before anything is stored, in any case, so the task keeps no session and no comment.
+    [Theory]
+    [InlineData("join", "manager")]
+    [InlineData("join", "deskbar")]
+    [InlineData("join", "Manager")]
+    [InlineData("comment", "manager")]
+    [InlineData("comment", " deskbar ")]
+    public void A_reserved_author_id_is_refused_as_a_session(string form, string session)
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        string[] args = form is "join" ? ["task", "join", id, "--session", session] : ["task", "comment", "x", "--session", session];
+
+        var reply = Run(manager, args);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("not a session's id", reply.Output);
+        var task = tasks.Board.Find(id).Value;
+        Assert.Empty(task.Sessions);
+        Assert.Empty(task.Comments);
+    }
+
     // A comment wakes its session (docs/superpowers/plans/2026-11-24-comment-wakes-session.md, Task 2): Petre's own
     // `task comment <id>` is announced for waking; the same command run inside a Claude session (the client sees CLAUDECODE
     // and adds --from-claude) is stored the same but announced to no one, so one session cannot wake another.

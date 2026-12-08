@@ -161,6 +161,17 @@ public sealed record TaskComment(Guid Id, Maybe<string> SessionId, DateTimeOffse
     public bool ByManager => SessionId.HasValue && SessionId.Value == ManagerAuthor;
 
     /// <summary>
+    /// Whether <paramref name="session"/> is one of the reserved author ids above, which no real session has (Claude Code's
+    /// ids are GUIDs). The pipe refuses them as a `--session` (RemoteControl.Task, task 942ed8f3): a session that typed
+    /// `task join &lt;id&gt; --session manager` and then `task comment - --session manager` would otherwise write lines the
+    /// thread shows as the manager's or Deskbar's own. Compared ignoring case, so "Manager" is refused too: it is no GUID
+    /// either, and refusing it costs nothing.
+    /// </summary>
+    public static bool IsReservedAuthor(string session) =>
+        string.Equals(session, DeskbarAuthor, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(session, ManagerAuthor, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Deskbar's line saying it set a question aside (RepliedTasks.Note), in today's wording or the longer one before
     /// task aa42794f. TaskBoard folds these once the question is settled or back on the line, when they say nothing new.
     /// </summary>

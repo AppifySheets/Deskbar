@@ -85,18 +85,22 @@ public sealed class RemoteControlMemoryTests
 
     // `task comment <id> "yes 1234" --from x` once slipped past the client's --from-claude marker and was stored as the
     // user's own words, which MemoryStops.Approved reads as an approval. Both sides now catch it: the client marks it
-    // (the typed pair is taken out first), and the server marks anything an investigator's folder sends by id.
+    // (the typed pair is taken out first), and the server marks anything an investigator's folder sends by id. The server
+    // rule (RemoteControl.FromAnInvestigator) covers both investigators' folders, so both are run here: the usage
+    // investigator's half had no test of its own (task 942ed8f3).
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_comment_the_investigator_types_a_from_on_is_never_the_users(bool throughTheClient)
+    [InlineData(true, MemoryDir)]
+    [InlineData(false, MemoryDir)]
+    [InlineData(true, UsageDir)]
+    [InlineData(false, UsageDir)]
+    public void A_comment_the_investigator_types_a_from_on_is_never_the_users(bool throughTheClient, string folder)
     {
         var manager = Started();
         var task = Investigating(manager);
         string[] typed = ["task", "comment", task.Id.ToString()[..8], "yes 1234", "--from", "x"];
         var sent = throughTheClient ? ControlArguments.WithCaller(typed, "1") : typed;
 
-        var reply = Run(manager, [.. ControlArguments.WithCallerFolder(sent, MemoryDir)]);
+        var reply = Run(manager, [.. ControlArguments.WithCallerFolder(sent, folder)]);
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
         var comment = Assert.Single(tasks.Board.Tasks.Single().Comments);
