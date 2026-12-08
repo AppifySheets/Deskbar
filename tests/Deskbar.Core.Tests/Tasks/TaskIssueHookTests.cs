@@ -109,4 +109,27 @@ public sealed class TaskIssueHookTests
         Assert.All(Issues(), i => Assert.Equal(IssueSide.Picked, i.Side));
         Assert.Contains(Url3, Ran(manager, "task", "list").Output);
     }
+
+    // `--filed` (task cee0092e) adds an issue the task's own side filed that the hook never recorded (filed before its
+    // Deskbar knew to): as the filing side, from comment 0, so the other side's comments already on it are delivered.
+    // Without --session the session's form is refused rather than read as a task id.
+    [Fact]
+    public void The_filed_flag_adds_an_issue_as_the_filing_side()
+    {
+        var manager = Started();
+        var id = tasks.Board.Tasks.Single().Id.ToString()[..8];
+
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "issue", Url3, "--filed", "--session", "s1").ExitCode);
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "issue", id, "https://github.com/octo-org/briefs/issues/4", "--filed").ExitCode);
+        var refused = Ran(manager, "task", "issue", "https://github.com/octo-org/briefs/issues/5", "--filed");
+
+        Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
+        Assert.Contains("needs --session", refused.Output);
+        Assert.Equal(["octo-org/briefs#3", "octo-org/briefs#4"], Issues().Select(i => i.Link.Key));
+        Assert.All(Issues(), i =>
+        {
+            Assert.Equal(IssueSide.Filed, i.Side);
+            Assert.Equal(0, i.LastComment);
+        });
+    }
 }

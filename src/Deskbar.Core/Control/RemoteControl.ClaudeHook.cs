@@ -1067,7 +1067,8 @@ public sealed partial class RemoteControl
 //                                           told to the session once and settles no question (task 1565789d)
 //   task issue <url> --session <sid>        a GitHub issue the session picked up, on its own task: Deskbar watches it and
 //                                           wakes the session on the other side's comments (task 4c1efc97; the hook
-//                                           records `gh issue create` by itself, as the filing side)
+//                                           records `gh issue create` by itself, as the filing side; `--filed` adds one
+//                                           the session filed that the hook missed, task cee0092e)
     //   task deployed <note> --session <sid>    the session's own task's change was seen running where its app is deployed,
     //                                           the note the evidence (task 8470d176, phase 2; TaskBoard.MarkDeployed)
     //   task deployed <reason> --unknown --session <sid>
@@ -1231,6 +1232,12 @@ public sealed partial class RemoteControl
             // already on it count as read. One the session filed itself with `gh issue create` is recorded by the hook.
             ["issue", var url] => TaskIssues.In(url) is [var issue]
                 ? Changed(Own().Bind(t => service.AddIssue(t.Id, issue, IssueSide.Picked).Map(() => t)))
+                : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
+            // An issue the session FILED that the hook did not record (task cee0092e): filed before its Deskbar recorded
+            // `gh issue create`, by another command, or in an earlier session. It goes on as the filing side, from comment
+            // 0, so the other side's comments already on it are delivered as news, the way the hook's record would have.
+            ["issue", var url, "--filed"] => TaskIssues.In(url) is [var issue]
+                ? Changed(Own().Bind(t => service.AddIssue(t.Id, issue, IssueSide.Filed).Map(() => t)))
                 : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
             // A DEPLOY SEEN RUNNING (task 8470d176, phase 2; RunningChanges' header). The session checked the deployed
             // app's logs, health page or deploy output for the version carrying its merge, and the note is what it saw

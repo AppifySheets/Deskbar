@@ -151,7 +151,7 @@ public sealed partial class RemoteControl
                 "task deployed <reason> --unknown is a session's form and needs --session <id>; for a task by its id it is task deployed <id> <reason>|- --unknown"),
             // A session's form typed without its --session: it cannot know whose task is meant.
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
-                or ["issue", _] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
+                or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
                 or ["fixes", _] or ["fixed-by", _]
                 or ["batch"] or ["batch", "--off"] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
@@ -258,6 +258,12 @@ public sealed partial class RemoteControl
             // Deskbar watch it for that task, the link read before the task is looked up.
             ["issue", var id, var url] => TaskIssues.In(url) is [var issue]
                 ? TaskChange(service, id, t => service.AddIssue(t.Id, issue, IssueSide.Picked))
+                : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
+            // The same for an issue the task's side FILED (task cee0092e): one filed before Deskbar knew to record it (a
+            // Deskbar older than 2.6.142, or a `gh issue create` its hook did not see). It starts at comment 0 like one the
+            // hook recorded, so the other side's comments already on it reach the session as news.
+            ["issue", var id, var url, "--filed"] => TaskIssues.In(url) is [var issue]
+                ? TaskChange(service, id, t => service.AddIssue(t.Id, issue, IssueSide.Filed))
                 : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
             // A deploy seen running, by the task (task 8470d176, phase 2): the remote twin of "Mark deployed" on a line's
             // menu, and the user's or the manager's way to report one a session could not (TaskBoard.MarkDeployed).
