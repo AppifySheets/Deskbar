@@ -776,10 +776,24 @@ public sealed partial class ClaudeSessions : IDisposable
                 return Observable.Return((Arguments: ClaudeStart.Arguments(briefed, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
                     ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)), Issued: scheduler.Now));
             })
-            .SelectMany(prepared => OffThread(() => cli.Run(prepared.Arguments, folder, LaunchTimeout)).Select(launched => (Launched: launched, prepared.Issued)))
-            .SelectMany(started => Launched(task, folder, started.Launched, (started.Issued, reason)))
+            .SelectMany(prepared => OffThread(() => RunStart(prepared.Arguments, folder)).Select(run => (run, prepared.Issued)))
+            .Do(started => { if (started.run.WithoutBypass) trace?.Invoke($"claude sessions: task {task.Id} start retried without {ClaudeStart.BypassInCycle}, because this machine has not accepted the bypass disclaimer ({(started.run.Launched.IsSuccess ? "the retry started" : "the retry failed too")})"); })
+            .SelectMany(started => Launched(task, folder, started.run.Launched, (started.Issued, reason)))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."));
+
+    // A task's `claude --bg` start, tried once more without ClaudeStart.BypassInCycle when Claude Code refuses that flag
+    // because this machine never accepted the bypass disclaimer (ClaudeStart.BypassRefused, task 99dd709f). Without the
+    // retry no task could start on such a machine. Runs off the UI thread (OffThread); WithoutBypass tells the caller,
+    // back on the UI thread, to note the second try in the trace. Any other failure, and a retry's own failure, go on as
+    // they are.
+    async Task<(Result<string> Launched, bool WithoutBypass)> RunStart(IReadOnlyList<string> arguments, string folder)
+    {
+        var first = await cli.Run(arguments, folder, LaunchTimeout);
+        if (first.IsSuccess || !ClaudeStart.BypassRefused(first.Error) || !arguments.Contains(ClaudeStart.BypassInCycle))
+            return (first, false);
+        return (await cli.Run(ClaudeStart.WithoutBypass(arguments), folder, LaunchTimeout), true);
+    }
 
     /// <summary>
     /// The usage investigator's start (usage watch step 2, UsageInvestigationActions): `claude` with

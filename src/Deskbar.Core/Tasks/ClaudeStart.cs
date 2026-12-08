@@ -283,6 +283,29 @@ public static class ClaudeStart
     /// <summary>The flag that lets a task session be switched to bypass permissions (see above).</summary>
     public const string BypassInCycle = "--allow-dangerously-skip-permissions";
 
+    // A MACHINE THAT NEVER ACCEPTED THE BYPASS DISCLAIMER (Deskbar task 99dd709f, a screenshot from a colleague's machine).
+    // The probe above ran where the disclaimer had long been accepted. Where it never was, `claude --bg` with BypassInCycle
+    // starts nothing: it exits with code 1 and says "--bg with bypassPermissions requires accepting the disclaimer first.
+    // Run `claude --dangerously-skip-permissions` once interactively." So since the mode menu shipped, every task start
+    // on such a machine failed, for a flag that only adds a choice to a menu. The start therefore tries once more without
+    // the flag (ClaudeSessions.RunStart): the session starts in the user's default mode as before, and only the mode
+    // menu's Bypass is missing for it, which fails with its own reason if picked. Nothing is remembered between starts,
+    // because the user may accept the disclaimer at any time, and a failure cached past that would keep the menu short for
+    // good (CLAUDE.md: never cache a failure that can succeed later). The cost is one quick failed `claude` per start.
+
+    /// <summary>
+    /// Whether a failed start's text is Claude Code's refusal of <see cref="BypassInCycle"/> on a machine that never
+    /// accepted the bypass disclaimer (see above), so the start can be tried again with <see cref="WithoutBypass"/>.
+    /// Only the word "disclaimer" is matched, so a later Claude Code that rewords the line still gets the retry; the
+    /// caller retries only a start that carried the flag, and a wrong match costs one more start without it.
+    /// </summary>
+    public static bool BypassRefused(string error) =>
+        error.Contains("disclaimer", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Start <paramref name="arguments"/> with <see cref="BypassInCycle"/> taken out (see <see cref="BypassRefused"/>).</summary>
+    public static IReadOnlyList<string> WithoutBypass(IReadOnlyList<string> arguments) =>
+        [.. arguments.Where(argument => argument != BypassInCycle)];
+
     // THE SESSION IS NAMED AFTER ITS TASK (task 3ed1c569, Petre: "title of terminal window should match the title of the
     // task", with a screenshot of a session window titled "◑ deskbar task 7e106e51" over a task called something else).
     // Without a name Claude Code makes one up from the first message, which starts "Deskbar task <id>: ...", and uses it
