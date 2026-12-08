@@ -199,8 +199,28 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             && Eligible(window);
     }
 
-    public void Start()
+    // HELD AT START (Deskbar task 848f34a0, Petre: "restarting deskbar should give me all windows in their positions, in
+    // tiled and not"). Deskbar's own task windows close with it and are reopened a few seconds into the next start
+    // (TasksBoard.RestoreWindows), each at the place it was left, but with a new handle. Started straight away, the Tiler
+    // built the board of the workspace in front from the windows there before those came back, and then took each
+    // reopened one for a window just opened: it split the tile last used, one window after another, and the whole screen
+    // came out in a fresh shape (the trace of 2026-12-08 10:08 has five task windows "arrived" on one workspace, each
+    // splitting a tile, 13 seconds after the start). So the App starts the Tiler held: every input is dropped, nothing is
+    // tiled and no hook is installed, until Release. By then each reopened window sits at its old place on its
+    // workspace, so the first evaluate sees every window of the workspace at once, and its first fill matches them to the
+    // cells of the layout stored for that many windows (TileBoard.FirstFill): the shape and sizes the screen had before
+    // the restart. Nothing is lost by dropping the inputs: the first evaluate reads the windows, the desktop and the
+    // state afresh.
+    public void Start() => Start(held: false);
+
+    /// <summary>
+    /// Starts listening. With <paramref name="held"/> the Tiler does nothing at all until <see cref="Release"/> (see HELD
+    /// AT START above).
+    /// </summary>
+    public void Start(bool held)
     {
+        this.held = held;
+        if (held) trace?.Invoke("tile: held until the windows reopened at start are back in their places");
         // Ruling 1: the Tiler listens to the manager itself, so a workspace tiled or untiled or the gap changed
         // (all persisted through WorkspaceManager, all pulsing StateChanged) take
         // effect without the App relaying them. The App only calls Refresh after a licence refresh, because
@@ -251,6 +271,23 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         Evaluate(everyScreen: false);
     });
 
+    /// <summary>
+    /// Ends the hold a held <see cref="Start(bool)"/> began (see HELD AT START): the screens there are now are remembered,
+    /// as an unheld start does, and the desktop in front is tiled. Does nothing when the Tiler is not held, so the App may
+    /// call it more than once (once the reopened windows are back, and again when its time limit runs out).
+    /// </summary>
+    public void Release()
+    {
+        if (!held || disposed) return;
+        held = false;
+        trace?.Invoke("tile: released, the windows reopened at start are back");
+        Run("remember screens", RememberScreens);
+        Refresh();
+    }
+
+    // While true, Run drops every input (see HELD AT START above Start).
+    bool held;
+
     public void Dispose()
     {
         if (disposed) return;
@@ -277,7 +314,9 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // not reached yet (a handler can dispose the Tiler mid-loop only in theory, but the check costs nothing).
     void Run(string what, Action act)
     {
-        if (disposed) return;
+        // Held at start, every input is dropped rather than queued: the first evaluate after Release reads everything
+        // afresh, and old window events replayed then would only stir a board built a moment earlier.
+        if (disposed || held) return;
         pending.Enqueue((what, act));
         if (running) return;
         running = true;

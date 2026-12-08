@@ -1093,8 +1093,10 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>
     /// Reopens the task windows open when the app was last left (AppState.OpenTaskWindows), each where it was, without
     /// taking the keyboard. A window whose task has been deleted since is dropped from the list. Called once at start.
+    /// Returns how many windows it reopened, so the App knows whether the held Tiler has anything to wait for (Tiler's
+    /// HELD AT START, Deskbar task 848f34a0).
     /// </summary>
-    public void RestoreWindows()
+    public int RestoreWindows()
     {
         var reopened = manager.State.OpenTaskWindows.Where(w => tasks.Board.Tasks.Any(t => t.Id == w.Task)).ToList();
         // Not listed again one by one while they open: a window just shown sits on the desktop in front until it is put
@@ -1111,6 +1113,7 @@ public sealed partial class TasksBoard : IDisposable
         // The list as it was, less the windows whose task is gone. Not when the board holds no task at all: that is a
         // tasks.json that could not be read (the App only traces it), and saving would forget every window for good.
         if (tasks.Board.Tasks.Count > 0) _ = manager.SaveOpenTaskWindows(reopened);
+        return reopened.Count;
     }
 
     // Set while RestoreWindows reopens the windows (see there).
