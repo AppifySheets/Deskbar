@@ -109,7 +109,7 @@ public partial class TasksWindow
     {
         Func<Action>[] marks =
         [
-            Since(menuButtons), Since(lineButtons), Since(dragLines), Since(dragEntries), Since(commentBoxes), Since(ages),
+            Since(menuButtons), Since(lineButtons), Since(dragLines), Since(dragEntries), Since(commentBoxes), Since(commentFeet), Since(ages),
             Since(slimTips), Since(selectionFrames), Since(authors), Since(shownComments), Since(closing), Since(pendingRows),
             // A kept thread's scroller, frame and line (task ee9bd3fc, TasksWindow.ThreadCap.cs), so its scroll is read
             // at the next draw and ScrollToSelected can show it with its line.

@@ -184,7 +184,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // A turn its hooks saw start or end (task 94b4a204) changes what WorkingCount and SessionsOf say by the hooks'
             // word (ClaudeActivity.TurnBeganSinceList), so the header, the marks and the session lines redraw then too.
             tasks.Turns.ObserveOn(scheduler).Subscribe(_ => changed.OnNext(Unit.Default)),
-            // A session's permission mode its hooks reported (task 423db406): the task's page redraws its mode line.
+            // A session's permission mode its hooks reported (task 423db406): the task's page redraws its mode pill.
             tasks.ModeChanges.ObserveOn(scheduler).Subscribe(_ => changed.OnNext(Unit.Default)));
     }
 
@@ -896,27 +896,28 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // ---- THE SESSION'S PERMISSION MODE ON THE TASK'S PAGE (Deskbar task 423db406) ----------------------------------------
     //
-    // The page shows the mode of the running session it follows under its comment box, the terminal's footer line ("⏵⏵ auto
-    // mode on"), and a click opens a menu of modes (look A, picked on 2026-12-07). Which mode: the session's hooks' word
+    // The page shows the mode of the running session it follows as a pill at the right end of its comment box's tick row
+    // ("⏵⏵ Auto mode ▾", TasksWindow.SessionMode.cs; first the terminal's footer line under the box, look A picked on 2026-12-07,
+    // a pill since task afeee4ef), and a click opens a menu of modes. Which mode: the session's hooks' word
     // (TaskService.ModeOf), else the transcript's last (ChatProgress.Mode, after a restart until the next hook). A switch is
     // offered only where Deskbar can make it: a background session it can attach to, with a process, no question waiting
     // in it, and NO Deskbar terminal window open on it. The owner chose that last rule ("A, and leave an open window
-    // alone"): Claude Code lets one window attach at a time, so the hidden attach would close his window; the line then
-    // says to press Shift+Tab there instead.
+    // alone"): Claude Code lets one window attach at a time, so the hidden attach would close his window; the pill then
+    // has no caret and its tooltip says to press Shift+Tab there instead.
 
-    /// <summary>The line's words when the session is not a background one: a VS Code panel or a terminal of its own.</summary>
+    /// <summary>The pill's tooltip says this when the session is not a background one: a VS Code panel or a terminal of its own.</summary>
     public const string ModeInTerminal = "in VS Code or a terminal: press Shift+Tab there";
 
-    /// <summary>The line's words while a Deskbar terminal window is open on the session (see above).</summary>
+    /// <summary>The pill's tooltip says this while a Deskbar terminal window is open on the session (see above).</summary>
     public const string ModeWindowOpen = "a terminal window is open on it: press Shift+Tab there";
 
     /// <summary>
-    /// The line's words while a permission question or a dialog waits in the session: Shift+Tab would land in the dialog
+    /// The pill's tooltip says this while a permission question or a dialog waits in the session: Shift+Tab would land in the dialog
     /// (in a permission dialog it picks an answer), so nothing is pressed until it is answered.
     /// </summary>
     public const string ModeQuestionWaits = "a question waits in the session: answer it first";
 
-    /// <summary>The line's words with no list of sessions to judge by (the feature off, `claude` unreadable).</summary>
+    /// <summary>The pill's tooltip says this with no list of sessions to judge by (the feature off, `claude` unreadable).</summary>
     public const string ModeNoList = "Deskbar cannot read Claude Code's sessions now";
 
     // Sessions a switch is under way in, and the mode each is heading for. UI thread only.
@@ -932,7 +933,7 @@ public sealed class ClaudeTaskActions : IDisposable
                 modeSwitches.TryGetValue(sessionId, out var heading) ? heading : Maybe<SessionMode>.None)
             : null;
 
-    // The agent to attach to when the page can switch this session's mode, or why it cannot (the line's words).
+    // The agent to attach to when the page can switch this session's mode, or why it cannot (the pill's tooltip).
     Result<ClaudeAgent> ModeAgent(TaskItem task, string sessionId) =>
         Latest.GetValueOrDefault() is not { } list ? Result.Failure<ClaudeAgent>(ModeNoList)
         : list.TryFirst(agent => agent.SessionId == sessionId) is not { HasValue: true } listed
@@ -947,7 +948,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <summary>
     /// Switches the running background session <paramref name="sessionId"/> of <paramref name="task"/> to
     /// <paramref name="wanted"/> through a hidden `claude attach` (ModeSwitch, ClaudeTaskSeams.Attach). A refusal comes back
-    /// at once; how the switch went lands later: the line shows the new mode, or the task's thread says why not.
+    /// at once; how the switch went lands later: the pill shows the new mode, or the task's thread says why not.
     /// </summary>
     public Result SwitchMode(TaskItem task, string sessionId, SessionMode wanted)
     {

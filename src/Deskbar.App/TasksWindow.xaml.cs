@@ -149,6 +149,9 @@ public partial class TasksWindow : Window
     // The drafts outlive a redraw, so a comment half typed survives a change arriving from a session.
     readonly Dictionary<Guid, Button> menuButtons = [];
     readonly Dictionary<Guid, TextBox> commentBoxes = [];
+    // Each comment box's foot row (task afeee4ef, CommentFootRow): the tick's row, which a task page's permission mode joins as
+    // a pill at its right end (TasksWindow.SessionMode.cs). Registered with the box and cleared with it.
+    readonly Dictionary<Guid, CommentFootRow> commentFeet = [];
     // Each comment box's "/" list of Claude Code skills (task 29bdd158, SkillCompletion), by task: kept so the window's
     // Esc can close an open list before it does anything else (Escape), and for the tests. Cleared with the boxes.
     readonly Dictionary<Guid, SkillCompletion> commentSkills = [];
@@ -475,7 +478,7 @@ public partial class TasksWindow : Window
     {
         Presents++;
         latest = view;
-        // The mode line under a page's box follows every view, drawn or not (task 423db406): a hook's mode, or a switch
+        // The mode pill on a page's box foot follows every view, drawn or not (task 423db406): a hook's mode, or a switch
         // starting or ending, pulses the board without changing anything the page's signature holds. In place, no draw.
         ShowModeLine();
         // A view arriving in the middle of a draw (a pulse pumped by something the draw did) is held, and drawn by the
@@ -596,6 +599,7 @@ public partial class TasksWindow : Window
         dragLines.Clear();
         dragEntries.Clear();
         commentBoxes.Clear();
+        commentFeet.Clear();
         commentSkills.Clear();
         ages.Clear();
         slimTips.Clear();
@@ -3335,6 +3339,10 @@ public partial class TasksWindow : Window
             Grid.SetColumn(stop, 1);
             inside.Children.Add(stop);
         }
+        // The tick's row, always built (task afeee4ef): a task page's mode pill joins the tick there (DockBottom, ModeLineFor).
+        // With nothing joining it, it lays out as the tick alone did.
+        var foot = new CommentFootRow { Children = { StopTickRow(id, tick && !toManager, stop is not null) } };
+        commentFeet[id] = foot;
         return new StackPanel
         {
             Margin = new Thickness(0, 4, 0, 0),
@@ -3351,8 +3359,9 @@ public partial class TasksWindow : Window
                 },
                 // The pictures waiting to go with the comment, each with its x (TasksWindow.Images.cs).
                 PendingRow(id),
-                // "Stop Claude's turn and send now" (task 060f6502), on every task Claude works on (StopTickRow).
-                StopTickRow(id, tick && !toManager, stop is not null),
+                // "Stop Claude's turn and send now" (task 060f6502), on every task Claude works on (StopTickRow), with the page's
+                // permission mode at the row's right end (task afeee4ef).
+                foot,
             },
         };
     }

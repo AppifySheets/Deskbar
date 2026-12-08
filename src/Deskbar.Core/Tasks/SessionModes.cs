@@ -5,10 +5,10 @@ namespace Deskbar.Core.Tasks;
 
 // A SESSION'S PERMISSION MODE, AS CLAUDE CODE SHOWS IT (Deskbar task 423db406; the owner: "print session mode as with
 // terminal/vscode and allow switching, auto, manual, bypass, etc."; look A picked on 2026-12-07: the terminal's footer line
-// under the page's comment box, opening a menu).
+// under the page's comment box, opening a menu; task afeee4ef, 2026-12-08, made it a pill: see Label and Pill).
 //
 // Claude Code's terminal prints the mode under its prompt, and this file holds the one list of modes and their words, so
-// the page's line, its menu and the switch that reads the terminal agree. Measured on 2026-12-06 with Claude Code 2.1.337,
+// the page's pill, its menu and the switch that reads the terminal agree. Measured on 2026-12-06 with Claude Code 2.1.337,
 // throwaway background sessions on haiku:
 //
 //   * THE FOOTER. `claude attach <short id>` redraws the whole footer line on every change, escape codes around it:
@@ -21,8 +21,9 @@ namespace Deskbar.Core.Tasks;
 //     with --allow-dangerously-skip-permissions (ClaudeStart.BypassInCycle), then auto again. "Don't ask" is never in it: it
 //     is shown when a session runs in it, and offered nowhere.
 //
-// A MODE IS A SHAPE AND A WORD (the owner is colourblind; the Inbox's rule): the terminal's own glyph (⏸ for a mode that
-// stops to ask or to plan, ⏵⏵ for one that goes ahead) and its words, never colour alone.
+// A MODE IS A SHAPE AND A WORD (the owner is colourblind; the Inbox's rule): a picture of its own on the page's pill and in
+// its menu (TasksWindow.ModeIcon in the app; the terminal's own two marks, ⏸ and ⏵⏵, are Glyph) and its words, never colour
+// alone.
 public enum SessionMode
 {
     Manual,
@@ -35,11 +36,11 @@ public enum SessionMode
 
 /// <summary>
 /// What a task's page shows of its running session's mode (ClaudeTaskActions.ModeOf in the app): the mode, why it cannot
-/// be switched from the page (none: it can, the line opens the menu), and the mode a switch under way is heading for.
+/// be switched from the page (none: it can, the pill opens the menu), and the mode a switch under way is heading for.
 /// </summary>
 public sealed record SessionModeView(SessionMode Mode, Maybe<string> Blocked, Maybe<SessionMode> SwitchingTo)
 {
-    /// <summary>Whether a click on the line opens the menu: nothing blocks a switch and none is under way.</summary>
+    /// <summary>Whether a click on the pill opens the menu: nothing blocks a switch and none is under way.</summary>
     public bool Switchable => Blocked.HasNoValue && SwitchingTo.HasNoValue;
 }
 
@@ -80,8 +81,14 @@ public static class SessionModes
             _ => Maybe<SessionMode>.None,
         });
 
+    /// <summary>
+    /// Whether Claude stops in the mode, to ask or to plan (manual, plan) and does not go ahead. The rule behind the
+    /// terminal's glyph (<see cref="Glyph"/>).
+    /// </summary>
+    public static bool Stops(SessionMode mode) => mode is SessionMode.Manual or SessionMode.Plan;
+
     /// <summary>The terminal's glyph for the mode: ⏸ where Claude stops (to ask, or to plan), ⏵⏵ where it goes ahead.</summary>
-    public static string Glyph(SessionMode mode) => mode is SessionMode.Manual or SessionMode.Plan ? "⏸" : "⏵⏵";
+    public static string Glyph(SessionMode mode) => Stops(mode) ? "⏸" : "⏵⏵";
 
     /// <summary>The footer's words for the mode, as the terminal prints them ("auto mode on").</summary>
     public static string Footer(SessionMode mode) => mode switch
@@ -125,14 +132,21 @@ public static class SessionModes
         @"(?:⏸|⏵⏵)\s+(manual mode|accept edits|plan mode|auto mode|bypass permissions|don't ask mode) on", RegexOptions.Compiled);
 
     /// <summary>
-    /// The mode line under a task page's comment box (look A, task 423db406): the terminal's footer, then what a click does
-    /// or why it cannot. "⏵⏵ auto mode on · change ▾"; "⏸ plan mode on · switching to auto mode…"; "⏸ manual mode on ·
-    /// in VS Code or a terminal: press Shift+Tab there".
+    /// The mode's words on the page's pill: the footer's words without " on", the first letter in upper case ("Auto mode",
+    /// "Accept edits", "Bypass permissions"). Taken from <see cref="Footer"/>, so the file keeps one list of words.
     /// </summary>
-    public static string Line(SessionModeView view) =>
-        $"{Glyph(view.Mode)} {Footer(view.Mode)} · " + view.SwitchingTo.Match(
-            to => $"switching to {Name(to).ToLowerInvariant()} mode…",
-            () => view.Blocked.GetValueOrDefault("change ▾"));
+    public static string Label(SessionMode mode)
+    {
+        var words = Footer(mode)[..^" on".Length];
+        return char.ToUpperInvariant(words[0]) + words[1..];
+    }
+
+    /// <summary>
+    /// What the page's pill says (task afeee4ef): the mode's <see cref="Label"/>, or, while a switch is under way, where it is
+    /// heading ("Switching to plan…"). Why a mode cannot be switched is not in these words: it is the pill's tooltip.
+    /// </summary>
+    public static string Pill(SessionModeView view) =>
+        view.SwitchingTo.Match(to => $"Switching to {Name(to).ToLowerInvariant()}…", () => Label(view.Mode));
 
     /// <summary>
     /// The last footer in what an attached terminal printed, escape codes and all, or none when there is none yet.

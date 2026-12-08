@@ -55,17 +55,38 @@ public sealed class SessionModeTests
         Assert.True(SessionModes.FooterIn("\u001b[2J> hello\r\n").HasNoValue);
     }
 
-    // The page's line (look A): the terminal's footer, then what a click does or why it cannot.
+    // The page's pill (task afeee4ef): the footer's words without "on", then what a switch under way says. Why a mode cannot be
+    // switched is the pill's tooltip, not part of its words.
+    [Theory]
+    [InlineData(SessionMode.Manual, "Manual mode")]
+    [InlineData(SessionMode.AcceptEdits, "Accept edits")]
+    [InlineData(SessionMode.Plan, "Plan mode")]
+    [InlineData(SessionMode.Auto, "Auto mode")]
+    [InlineData(SessionMode.Bypass, "Bypass permissions")]
+    [InlineData(SessionMode.DontAsk, "Don't ask mode")]
+    public void A_modes_label_is_the_terminals_footer_words_without_on(SessionMode mode, string label) =>
+        Assert.Equal(label, SessionModes.Label(mode));
+
     [Fact]
-    public void The_line_reads_as_the_terminals_footer_with_what_a_click_does()
+    public void The_pill_says_the_mode_or_where_a_switch_under_way_is_heading()
     {
-        Assert.Equal("⏵⏵ auto mode on · change ▾", SessionModes.Line(new SessionModeView(SessionMode.Auto, Maybe<string>.None, Maybe<SessionMode>.None)));
-        Assert.Equal("⏸ plan mode on · switching to auto mode…",
-            SessionModes.Line(new SessionModeView(SessionMode.Plan, Maybe<string>.None, SessionMode.Auto)));
-        Assert.Equal("⏸ manual mode on · in VS Code: press Shift+Tab there",
-            SessionModes.Line(new SessionModeView(SessionMode.Manual, "in VS Code: press Shift+Tab there", Maybe<SessionMode>.None)));
+        Assert.Equal("Auto mode", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, Maybe<SessionMode>.None)));
+        Assert.Equal("Manual mode", SessionModes.Pill(new SessionModeView(SessionMode.Manual, "in VS Code: press Shift+Tab there", Maybe<SessionMode>.None)));
+        Assert.Equal("Switching to plan…", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, SessionMode.Plan)));
+        Assert.Equal("Switching to bypass permissions…", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, SessionMode.Bypass)));
         Assert.False(new SessionModeView(SessionMode.Auto, "why", Maybe<SessionMode>.None).Switchable);
         Assert.False(new SessionModeView(SessionMode.Auto, Maybe<string>.None, SessionMode.Plan).Switchable);
+        Assert.True(new SessionModeView(SessionMode.Auto, Maybe<string>.None, Maybe<SessionMode>.None).Switchable);
+    }
+
+    // The mark and the terminal's glyph share one rule: Claude stops in manual and plan, and goes ahead in the others.
+    [Fact]
+    public void Manual_and_plan_stop_and_the_other_modes_go_ahead()
+    {
+        Assert.All(new[] { SessionMode.Manual, SessionMode.Plan }, mode => Assert.True(SessionModes.Stops(mode)));
+        Assert.All(new[] { SessionMode.AcceptEdits, SessionMode.Auto, SessionMode.Bypass, SessionMode.DontAsk }, mode => Assert.False(SessionModes.Stops(mode)));
+        Assert.Equal("⏸", SessionModes.Glyph(SessionMode.Plan));
+        Assert.Equal("⏵⏵", SessionModes.Glyph(SessionMode.Auto));
     }
 
     // ---- the Shift+Tab loop ---------------------------------------------------------------------------------------------

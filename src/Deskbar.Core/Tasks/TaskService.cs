@@ -1373,7 +1373,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // both come at the same turn boundaries, and the hooks also between them (a permission request, a dialog).
     ImmutableDictionary<string, SessionMode> modes = ImmutableDictionary<string, SessionMode>.Empty;
 
-    // Pulses a session's id when its mode changed, so the task's page redraws its mode line then.
+    // Pulses a session's id when its mode changed, so the task's page redraws its mode pill then.
     readonly Subject<string> modeChanges = new();
 
     /// <summary>A session's hook, or Deskbar's own switch, says it is in this mode now.</summary>
