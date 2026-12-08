@@ -2726,7 +2726,9 @@ public partial class App : Application
         runningChangeWatch = Core.Tasks.RunningBuild.Of(Core.Tasks.RunningBuild.DeskbarOwner, Core.Tasks.RunningBuild.DeskbarRepo, UpdateService.RunningVersion)
             .Map(build => new Core.Tasks.RunningChangeWatch(tasks!, build, Deskbar.Windows.Claude.GitHubCli.Arrival,
                 new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
-                trace: ClickTrace.On ? ClickTrace.Write : null))
+                trace: ClickTrace.On ? ClickTrace.Write : null,
+                // Task 4d890f8c: whether the user may merge in each repository, once per repository per run (MergePermissions).
+                canPush: Deskbar.Windows.Claude.GitHubCli.CanPush))
             .GetValueOrDefault();
         if (runningChangeWatch is null && ClickTrace.On)
             ClickTrace.Write($"running changes: no watch, the version {UpdateService.RunningVersion} names no commit");

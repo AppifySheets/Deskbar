@@ -260,7 +260,24 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result RewordQuestion(Guid id, string from, string to) => ApplyIfChanged(Board.RewordQuestion(id, from, to, now()));
 
     // A pull request the task's session opened (task e7aa49b1); one it already lists saves and pulses nothing.
-    public Result AddPullRequest(Guid id, PullRequestLink link) => ApplyIfChanged(Board.AddPullRequest(id, link, now()));
+    // Task 4d890f8c: a pull request newly on the task is announced after the save (PullRequestsAdded), so RunningChangeWatch
+    // looks at it at once instead of at its next minute.
+    public Result AddPullRequest(Guid id, PullRequestLink link)
+    {
+        var before = Board;
+        var result = ApplyIfChanged(Board.AddPullRequest(id, link, now()));
+        if (!ReferenceEquals(before, Board)) pullRequestsAdded.OnNext(Unit.Default);
+        return result;
+    }
+
+    readonly Subject<Unit> pullRequestsAdded = new();
+
+    /// <summary>
+    /// A pull request was newly recorded on a task (AddPullRequest: a session's `gh pr create` or `task pr`), after the
+    /// save. RunningChangeWatch looks at once on it (task 4d890f8c), so the pull request's state and its repository's
+    /// permission are known within seconds, before the session's next `task ask`.
+    /// </summary>
+    public IObservable<Unit> PullRequestsAdded => pullRequestsAdded;
 
     /// <summary>
     /// PR comment watch: the own pull requests of open, not Done tasks that have no watched thread yet become threads that
@@ -644,6 +661,22 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public Maybe<PullRequestState> StateOf(PullRequestLink link) =>
         arrivals.TryGetValue(link.Key, out var arrival) ? arrival.State : Maybe<PullRequestState>.None;
+
+    // Whether the signed-in gh user may push to (and so merge in) each repository, keyed by PullRequestLink.Repository
+    // (task 4d890f8c, MergePermissions). Written by RunningChangeWatch, once per repository per run; in memory only, as
+    // arrivals are, so a restart asks again. Read by rule 1 (PullRequestWatch, `task ask`) and rule 2 (Stalled); no view
+    // draws it, so a change pulses nothing.
+    ImmutableDictionary<string, bool> pushable = ImmutableDictionary<string, bool>.Empty;
+
+    /// <summary>
+    /// Whether GitHub says the user can merge in <paramref name="link"/>'s repository (task 4d890f8c): none until
+    /// RunningChangeWatch has asked. Only a known false changes anything (MergePermissions).
+    /// </summary>
+    public Maybe<bool> CanMerge(PullRequestLink link) =>
+        pushable.TryGetValue(link.Repository, out var push) ? push : Maybe<bool>.None;
+
+    /// <summary>What GitHub said about the user's push access to <paramref name="link"/>'s repository (RunningChangeWatch).</summary>
+    public void Permitted(PullRequestLink link, bool push) => pushable = pushable.SetItem(link.Repository, push);
 
     /// <summary>
     /// Whether "Mark deployed" belongs on the task's menu (task 8470d176, phase 2): its change is merged but not running
@@ -1684,8 +1717,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         });
         // A task whose merge Deskbar follows is quiet on purpose and is neither asked nor handed back (Deskbar task c8e6967d).
         // The tasks whose wake waits for a slot (Deskbar task bb52a87a) wait their turn and are not quiet.
+        // A Claude task in progress waiting for a merge the user cannot make (task 4d890f8c, MergePermissions.Awaits: its own
+        // pull request known open, in a repository GitHub gives the user no push access to) is quiet on purpose too.
+        var othersMerge = Board.Tasks
+            .Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude && MergePermissions.Awaits(t, StateOf, CanMerge))
+            .Select(t => t.Id).ToHashSet();
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge);
         lastBusy = step.LastBusy;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long

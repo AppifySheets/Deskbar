@@ -95,6 +95,16 @@ namespace Deskbar.Core.Tasks;
 // whose session has nothing running keeps After. An ask wakes the session with a prompt, which makes it busy in the
 // usual sense again (the prompt is later than its Stop), so the Answer window and the hand-back work as for any task.
 //
+// A TASK WAITING FOR A MERGE THE USER CANNOT MAKE IS QUIET ON PURPOSE (task 4d890f8c, 2026-12-08; MergePermissions). A
+// contributor's pull request waits on the repository's owner. Its session rightly asks nothing, yet this rule had no
+// exception for it: quiet for 15 minutes, the session was asked, and the ask's first option ("the next move is the
+// user's (a pull request they merge ...)") pushed it to ask the user for a merge they cannot make. A status-line answer
+// only restarted the clock, so it was asked again every 15 minutes, and a session that could not be reached had its task
+// handed to the user as "Went quiet". So a Claude task in progress whose own pull request GitHub says is open, in a
+// repository where GitHub gives the user no push access (othersMerge), is left alone like a followed one. Only known facts
+// count: an unknown permission or state, or a merge, puts it back under the usual rule. A task already handed back before
+// this stays with the user: no existing take-back fits it (the turn-held one would say its session waits its turn).
+//
 // THIS IS A PURE FUNCTION: the clocks (LastBusy, Nudged, Heard) come in, "now" comes in, the next clocks go out.
 // TaskService keeps them in memory between polls; nothing about them is written to disk, because UpdatedAt already stands
 // in for the quiet clock after a restart, and a restart that forgets an ask only means the session is asked again.
@@ -176,11 +186,19 @@ public static class StalledTasks
     /// the header, Deskbar task 8a915875), so they are taken out of <paramref name="busy"/> and <paramref name="working"/>
     /// here, and their task is asked after <see cref="AfterOwnJob"/>. Left out, none is, and the sets count as given.
     /// </param>
+    /// <param name="othersMerge">
+    /// The tasks waiting for a merge the user cannot make (task 4d890f8c, MergePermissions.Awaits, worked out by
+    /// TaskService.Stalled from what the watches know): one of their own pull requests is known open in a repository where
+    /// GitHub gives the user no push access. Quiet on purpose, as a followed task is: nothing is the user's to do, and the
+    /// merge wakes the session (RepoWatch). Neither asked nor handed back while that holds. Once the pull request merges or
+    /// closes, or nothing is known, the task drops out of the set and the usual rule applies. Left out, none is.
+    /// </param>
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
         ImmutableDictionary<Guid, DateTimeOffset>? nudged = null, IReadOnlyDictionary<Guid, DateTimeOffset>? heard = null,
         IReadOnlySet<Guid>? following = null, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false, bool askInTurn = false,
-        IReadOnlySet<string>? turnHeld = null, IReadOnlySet<Guid>? waitsForSlot = null, IReadOnlySet<string>? ownJob = null)
+        IReadOnlySet<string>? turnHeld = null, IReadOnlySet<Guid>? waitsForSlot = null, IReadOnlySet<string>? ownJob = null,
+        IReadOnlySet<Guid>? othersMerge = null)
     {
         // Deskbar task 8a915875: a session waiting only on its own job is not busy for this rule (see the header and ownJob).
         // From here on `inTurn` and `inTurnWorking` stand where the raw sets stood.
@@ -199,9 +217,11 @@ public static class StalledTasks
         // board, so a recipe that matches or is dropped puts the task back under the usual rule at once.
         // A parent whose Done was refused for an unfinished subtask (Deskbar task a23a93e4, SubtaskWait.Waits) is quiet on
         // purpose as well: it waits for its subtasks, which its status line says, and the last one to finish wakes it.
+        // So is one waiting for a merge the user cannot make (task 4d890f8c, othersMerge).
         var followed = (following ?? new HashSet<Guid>())
             .Union(board.Tasks.Where(t => t.IsOpen && t.HasLiveRecipe).Select(t => t.Id))
             .Union(board.Tasks.Where(t => SubtaskWait.Waits(board, t)).Select(t => t.Id))
+            .Union(othersMerge ?? new HashSet<Guid>())
             .ToHashSet();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
         var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();
