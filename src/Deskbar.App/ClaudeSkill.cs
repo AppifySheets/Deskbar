@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using Deskbar.Windows.Control;
 
 namespace Deskbar.App;
 
@@ -67,7 +68,14 @@ static class ClaudeSkill
     // Task 4), on Stop beside the ask entry while sessions keep their tasks. Its own name for the same reason as the task
     // script's: an older Deskbar neither claims its entry nor rewrites it, and the verb it calls, claude-wait, is one an
     // older Deskbar refuses, so the script then exits 0 and nothing happens.
-    internal const string WaitHookScriptName = "claude-wait-hook.cmd";
+    // Since task 10b92dfd the waiter waits inside its client, under a new name and verb (WaitScript says why): this one.
+    internal const string WaitHookScriptName = "claude-hold-hook.cmd";
+
+    // The waiter's script before task 10b92dfd, whose ping loop polled the inbox itself. Its entries still count as
+    // Deskbar's (ClaudeHooks.IsOurs), so Sync replaces them with the new script's, but the file itself is never rewritten
+    // and only removed when the hooks are switched off: waiters already running it read it line by line as they loop, and
+    // finish as they were.
+    internal const string OldWaitHookScriptName = "claude-wait-hook.cmd";
 
     // The permission hook's script (Allow / Deny from a task's page; PermissionScript), on PermissionRequest while the
     // setting is on (AppState.ClaudePermissions). Its own name for the task script's reason: an older Deskbar neither
@@ -121,6 +129,7 @@ static class ClaudeSkill
                 {
                     RemoveTaskScript(scripts.Task);
                     RemoveTaskScript(scripts.Wait);
+                    RemoveTaskScript(Path.Combine(deskbarFolder, OldWaitHookScriptName));
                     RemoveTaskScript(scripts.Permission);
                     RemoveTaskScript(scripts.Mail);
                 }
@@ -224,60 +233,114 @@ static class ClaudeSkill
     // when a session starts (ClaudeHooks.Sync's `startWaiter`), so a session resumed with nothing to do has one before its
     // first turn; the script is the same, and RemoteControl.ClaudeWait decides which starts register. What it does:
     //
-    //   1. Asks Deskbar ONCE, `deskbar.cmd claude-wait` with the hook's JSON on stdin (passed through, as for the other
-    //      scripts), and reads its one-line answer, "<session id> <generation>" (CommentInbox), with `for /f`, which
-    //      takes the client's LF line endings as well as CRLF (`set /p` does not: the final review's C1, measured). No
-    //      answer (Deskbar not running, a headless session, the task events off) ends it. It never asks Deskbar again, so
-    //      a Deskbar restarted while it waits (every release restarts it) does not disturb it, and it never holds the
-    //      control pipe, which serves one client at a time. That one ask is patient (task 40820b17): the client gives
-    //      claude-wait the ordinary 2 s connect wait and asks a silent Deskbar again for up to a minute
-    //      (ControlClient.WaiterPatience), because a waiter that gave up on a busy pipe left its session with no waiter
-    //      and the user's comments unread.
-    //   2. Builds the session's two paths ITSELF, in claude-inbox beside the shim (%~dp0, the state folder, where
-    //      CommentInbox keeps them): a path read back through a file would reach cmd garbled when the profile has a letter
-    //      outside ASCII (I2, measured), and cmd fills in %~dp0 in whatever letters it has. The answer is ASCII only.
-    //   3. The answer goes through a folder of its own, claude-inbox\wait-<n>-<n>, taken with `mkdir` (atomic: only one
-    //      waiter can create it) and retried with the next random numbers if another waiter has it. %RANDOM% is seeded by
-    //      the second, so waiters started together draw the same numbers and once shared one file (I1, measured).
-    //   4. Every 2 seconds: if the gen file is gone (the session ended) or holds another number (a later turn started a
-    //      newer waiter), it exits 0 and leaves the inbox to the newer one. If the inbox file is there, it claims it by
-    //      renaming it to <inbox>.<generation> (a rename only one waiter can win), types it to stderr, deletes it and
-    //      exits 2: the session wakes with the comment.
+    //   1. Asks Deskbar ONCE, through `deskbar.cmd claude-hold` with the hook's JSON on stdin (passed through, as for the
+    //      other scripts). The client registers the waiter as `claude-wait` always did (WaiterHold) and then WAITS ITSELF
+    //      (task 10b92dfd; CommentInbox.Hold and WaiterHold have the rest): it watches the session's files, its Claude
+    //      process and the running Deskbar, and never asks Deskbar again, so it never holds the control pipe, which serves
+    //      one client at a time. That one ask is patient (task 40820b17): the client gives it the ordinary 2 s connect wait
+    //      and asks a silent Deskbar again for up to a minute (ControlClient.WaiterPatience), because a waiter that gave up
+    //      on a busy pipe left its session with no waiter and the user's comments unread.
+    //   2. The client's exit code is what the script acts on. The codes are the client's own, above every code a reply
+    //      can carry (ControlReply's 0 to 3), so no other answer can pass for one: an older exe behind the shim refuses
+    //      the verb, or says Deskbar is not running with ITS 2, and either way the script exits 0 (review of the branch).
+    //      Once registered, the client writes "<session id> <generation>" to reply.txt before it waits.
+    //        10 (WaiterHold.Woke)  a comment was claimed and the client has written it to words.txt, its stderr: the
+    //           script types it to its own stderr, as the old loop did, and exits 2, and the session wakes with it. A file
+    //           rather than the script's stderr itself (second review of the branch): the client can tell that the words
+    //           were written, and puts them back in the inbox when they were not, where the stderr of a GUI exe started
+    //           from a script is not something to count on.
+    //        11 (WaiterHold.Away)  Deskbar went away (an update, a restart, a Debug build being rebuilt). A waiting client
+    //           keeps its own exe file open, so it steps aside at once; the script then waits, with `ping`, until Deskbar
+    //           is back (it holds claude-inbox\deskbar.running open while it runs, CommentInbox.DeskbarMarkName, so
+    //           appending to that file fails while it is up), and calls again through the shim, now whichever exe started,
+    //           with `--held` and the two words from reply.txt, so nothing is registered again. Those pings are the old
+    //           loop's, but only for as long as Deskbar is down.
+    //        0: the end (a newer waiter, the session or its Claude process gone, Deskbar not running at the start).
+    //        anything else, with a waiter in reply.txt: the client was killed or crashed while it waited (a Store update
+    //           closes the package's processes): treated as Away, so the session keeps a waiter, up to five times per
+    //           turn (counted in the answer folder: a client that crashes every time must not spin). Without a waiter in
+    //           reply.txt (an older exe's refusal, cmd's 9009 for a missing exe): exit 0.
+    //      Until then the waiter polled the files itself every 2 seconds with `ping -n 3 127.0.0.1`, which on 2026-12-05
+    //      meant 29 waiters starting about 870 ping.exe processes a minute.
+    //   3. The session's paths are the client's (CommentInbox), from the folder the script hands it, claude-inbox beside
+    //      the shim, which cmd fills in as %~dp0 in whatever letters it has (a path read back through a file would reach
+    //      cmd garbled when the profile has a letter outside ASCII: I2, measured).
+    //   4. The client's answer goes through a folder of its own, claude-inbox\hold-<n>-<n>, taken with `mkdir` (atomic:
+    //      only one waiter can create it) and retried with the next random numbers if another waiter has it. %RANDOM% is
+    //      seeded by the second, so waiters started together draw the same numbers and once shared one file (I1,
+    //      measured).
     //
-    // The hook's variables are passed inside quotes on the one command line, as WriteHookScript does, so an & in one of
-    // them is text, not a second command (M1). The sleep is `ping -n 3 127.0.0.1`: cmd's own `timeout` refuses a
-    // redirected stdin, which a hook always has. Measured: twenty such waiters used under one second of CPU in thirty
-    // seconds. Pure ASCII and no absolute path, for the reason WriteHookScript gives.
+    // A NEW NAME AND A NEW VERB, AND THE REST IN ONE BLOCK (review of the branch). cmd reads a running batch file again
+    // from the byte where it stopped for every line it runs, and Deskbar rewrites its scripts in place whenever their text
+    // changes, so a waiter that was running an older text when a new Deskbar started went on reading the new one from the
+    // middle of a line. So:
+    //   * This script is claude-hold-hook.cmd, calling claude-hold. The previous one, claude-wait-hook.cmd and its ping
+    //     loop, is never rewritten or deleted while Deskbar runs (only when the hooks are switched off), so the waiters
+    //     already running it finish as they were; each session's next turn registers through this one. An older Deskbar
+    //     neither claims this script's entry nor knows its verb, so the script then exits 0 and nothing happens.
+    //   * Everything that follows a call is inside the same parenthesised block as the call, which cmd read whole before
+    //     running it, so a rewrite while the client waits changes nothing until the next `goto`. Labels are looked up in
+    //     the file as it is then, so a later version must keep :hold, :back, :woke and :quiet, and the variables box,
+    //     answer and held. The exits are outside the blocks, reached by `goto`: measured, an `exit /b 2` run inside a
+    //     block left the cmd /c that ran the script with exit code 0, and the session was never woken.
+    //     In a block %...% is filled in once, as it is read, which is why the exit code is tested with `if errorlevel`
+    //     before any `set` (in a .cmd file a `set` clears it) and the outcome is kept in variables tested with `if
+    //     defined`.
+    //
+    // The words after --held are the registration's own answer (RemoteControl.ClaudeWait: a plain session id, refused by
+    // the inbox otherwise, and digits), so no character in them means anything to cmd.
+    //
+    // The hook's variables are passed inside quotes on the one command line, as WriteHookScript does, so an & or a
+    // parenthesis in one of them is text, not a second command or the end of the block (M1). Pure ASCII and no absolute
+    // path, for the reason WriteHookScript gives.
     internal static string WaitScript()
     {
-        var call = $"call \"%~dp0{ControlCommandLine.ShimName}\" claude-wait --entry \"%CLAUDE_CODE_ENTRYPOINT%\" --attended \"%CLAUDE_CODE_SESSION_ATTENDED%\" --job \"%CLAUDE_JOB_DIR%\"";
+        var call = $"call \"%~dp0{ControlCommandLine.ShimName}\" {WaiterHold.Verb} {WaiterHold.InboxOption} \"%box%\" --entry \"%CLAUDE_CODE_ENTRYPOINT%\" --attended \"%CLAUDE_CODE_SESSION_ATTENDED%\" --job \"%CLAUDE_JOB_DIR%\"";
         return string.Join("\r\n",
         "@rem Written by Deskbar for Claude Code's hooks: after each turn, waits for your comment on the session's task and wakes the session with it. Do not edit.",
-        "@setlocal EnableExtensions DisableDelayedExpansion",
-        "@set \"box=%~dp0claude-inbox\"",
-        "@if not exist \"%box%\" mkdir \"%box%\" >nul 2>&1",
-        "@set /a tries=0",
+        "@echo off",
+        "setlocal EnableExtensions DisableDelayedExpansion",
+        "set \"box=%~dp0claude-inbox\"",
+        "if not exist \"%box%\" mkdir \"%box%\" >nul 2>&1",
+        "set /a tries=0",
         ":pick",
-        "@set /a tries+=1",
-        "@if %tries% gtr 50 exit /b 0",
-        "@set \"answer=%box%\\wait-%RANDOM%-%RANDOM%\"",
-        "@mkdir \"%answer%\" >nul 2>&1 || goto pick",
-        $"@if defined CLAUDE_PROJECT_DIR ({call} --from \"%CLAUDE_PROJECT_DIR%\" > \"%answer%\\reply.txt\" 2>nul) else ({call} > \"%answer%\\reply.txt\" 2>nul)",
-        "@set \"sid=\"",
-        "@set \"mine=\"",
-        "@for /f \"usebackq tokens=1,2\" %%a in (\"%answer%\\reply.txt\") do @(set \"sid=%%a\" & set \"mine=%%b\")",
-        "@rd /s /q \"%answer%\" >nul 2>&1",
-        "@if not defined mine exit /b 0",
-        "@set \"inbox=%box%\\%sid%.md\"",
-        "@set \"gen=%box%\\%sid%.gen\"",
-        ":wait",
-        "@if not exist \"%gen%\" exit /b 0",
-        "@set \"now=\"",
-        "@set /p now=< \"%gen%\"",
-        "@if not \"%now%\"==\"%mine%\" exit /b 0",
-        "@if exist \"%inbox%\" (move /y \"%inbox%\" \"%inbox%.%mine%\" >nul 2>&1 && (type \"%inbox%.%mine%\" 1>&2 & del \"%inbox%.%mine%\" >nul 2>&1 & exit /b 2))",
-        "@ping -n 3 127.0.0.1 >nul",
-        "@goto wait",
+        "set /a tries+=1",
+        "if %tries% gtr 50 exit /b 0",
+        "set \"answer=%box%\\hold-%RANDOM%-%RANDOM%\"",
+        "mkdir \"%answer%\" >nul 2>&1 || goto pick",
+        "set \"held=\"",
+        ":hold",
+        "(",
+        "  set \"woke=\"",
+        "  set \"again=\"",
+        "  set \"crash=\"",
+        $"  if defined CLAUDE_PROJECT_DIR ({call} --from \"%CLAUDE_PROJECT_DIR%\" %held% > \"%answer%\\reply.txt\" 2> \"%answer%\\words.txt\") else ({call} %held% > \"%answer%\\reply.txt\" 2> \"%answer%\\words.txt\")",
+        // One statement, so only one branch runs and no `set` clears the code before the others are tested. Below 0 is a
+        // crash too (an unhandled exception's 0xE0434352); exactly 0 sets nothing, the quiet end.
+        $"  if errorlevel {WaiterHold.Away + 1} (set \"crash=1\") else if errorlevel {WaiterHold.Away} (set \"again=1\") else if errorlevel {WaiterHold.Woke} (set \"woke=1\") else if errorlevel 1 (set \"crash=1\") else if not errorlevel 0 (set \"crash=1\")",
+        "  if defined crash set \"again=1\"",
+        "  if defined crash echo x>>\"%answer%\\crashes\"",
+        "  set \"held=\"",
+        $"  if defined again for /f \"usebackq tokens=1,2\" %%a in (\"%answer%\\reply.txt\") do set \"held={WaiterHold.HeldOption} %%a %%b\"",
+        // Each crash adds three bytes ("x" and CRLF), so the fifth gives up.
+        "  if defined crash for %%f in (\"%answer%\\crashes\") do if %%~zf geq 15 set \"held=\"",
+        "  if defined held goto back",
+        "  if defined woke goto woke",
+        "  goto quiet",
+        ")",
+        ":back",
+        "(",
+        "  ping -n 3 127.0.0.1 >nul",
+        $"  (>>\"%box%\\{Core.Tasks.CommentInbox.DeskbarMarkName}\" call ) 2>nul && goto back",
+        "  goto hold",
+        ")",
+        ":woke",
+        "type \"%answer%\\words.txt\" 1>&2",
+        "rd /s /q \"%answer%\" >nul 2>&1",
+        "exit /b 2",
+        ":quiet",
+        "rd /s /q \"%answer%\" >nul 2>&1",
+        "exit /b 0",
         "");
     }
 

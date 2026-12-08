@@ -109,7 +109,7 @@ public sealed class ClaudeSkillTests : IDisposable
         var json = File.ReadAllText(Settings);
         // With the task events on, Stop also holds the comment waiter after the ask entry.
         Assert.Equal([@"cmd.exe /c C:\bell.bat", ClaudeSkill.HookCommand(Path.Combine(Deskbar, "claude-hook.cmd")),
-                ClaudeSkill.HookCommand(Path.Combine(Deskbar, "claude-wait-hook.cmd"))],
+                ClaudeSkill.HookCommand(Path.Combine(Deskbar, "claude-hold-hook.cmd"))],
             Commands(json, "Stop"));
     }
 
@@ -512,7 +512,7 @@ public sealed class ClaudeSkillTests : IDisposable
 
     static System.Text.Json.Nodes.JsonNode? WaitHook(string json) =>
         System.Text.Json.Nodes.JsonNode.Parse(json)!["hooks"]?["Stop"]?.AsArray()
-            .Select(e => e!["hooks"]![0]!).FirstOrDefault(h => h["command"]!.GetValue<string>().Contains("claude-wait-hook.cmd"));
+            .Select(e => e!["hooks"]![0]!).FirstOrDefault(h => h["command"]!.GetValue<string>().Contains("claude-hold-hook.cmd"));
 
     // While sessions keep their tasks, Stop holds the user's own hooks, Deskbar's ask entry, and the waiter: asyncRewake,
     // so Claude Code wakes the session when it exits 2, and a month's timeout, so it outlives a long idle.
@@ -530,8 +530,8 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.Equal(2592000, wait["timeout"]!.GetValue<long>());
         // Task 8710ac09: the wake shows as one line of Deskbar's, not "Stop hook feedback" (a phrase since task 0a2ec478).
         Assert.Equal("Deskbar woke this session", wait["rewakeSummary"]!.GetValue<string>());
-        Assert.True(File.Exists(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
-        Assert.Contains("claude-wait", File.ReadAllText(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
+        Assert.True(File.Exists(Path.Combine(Deskbar, "claude-hold-hook.cmd")));
+        Assert.Contains("claude-hold", File.ReadAllText(Path.Combine(Deskbar, "claude-hold-hook.cmd")));
     }
 
     // Task 9884f7ec: with `startWaiter`, the same waiter entry also follows the task entry on SessionStart, so a session
@@ -548,9 +548,9 @@ public sealed class ClaudeSkillTests : IDisposable
         var start = Commands(File.ReadAllText(Settings), "SessionStart");
         Assert.Equal(2, start.Length);
         Assert.Contains("claude-task-hook.cmd", start[0]);
-        Assert.Contains("claude-wait-hook.cmd", start[1]);
+        Assert.Contains("claude-hold-hook.cmd", start[1]);
         var wait = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["SessionStart"]!.AsArray()
-            .Select(e => e!["hooks"]![0]!).Single(h => h["command"]!.GetValue<string>().Contains("claude-wait-hook.cmd"));
+            .Select(e => e!["hooks"]![0]!).Single(h => h["command"]!.GetValue<string>().Contains("claude-hold-hook.cmd"));
         Assert.True(wait["asyncRewake"]!.GetValue<bool>());
         Assert.Equal("Deskbar woke this session", wait["rewakeSummary"]!.GetValue<string>());
 
@@ -585,7 +585,7 @@ public sealed class ClaudeSkillTests : IDisposable
 
         Assert.Null(WaitHook(File.ReadAllText(Settings)));
         Assert.Equal(2, Commands(File.ReadAllText(Settings), "Stop").Length);
-        Assert.False(File.Exists(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
+        Assert.False(File.Exists(Path.Combine(Deskbar, "claude-hold-hook.cmd")));
     }
 
     [Fact]
@@ -600,7 +600,7 @@ public sealed class ClaudeSkillTests : IDisposable
         var json = File.ReadAllText(Settings);
         Assert.Null(WaitHook(json));
         Assert.Equal(2, Commands(json, "Stop").Length);
-        Assert.False(File.Exists(Path.Combine(Deskbar, "claude-wait-hook.cmd")));
+        Assert.False(File.Exists(Path.Combine(Deskbar, "claude-hold-hook.cmd")));
     }
 
     [Fact]
@@ -614,6 +614,31 @@ public sealed class ClaudeSkillTests : IDisposable
         var commands = Commands(File.ReadAllText(Settings), "Stop");
         Assert.Equal(2, commands.Length);
         Assert.DoesNotContain(commands, c => c.Contains("C:/old/"));
+        Assert.Contains(commands, c => c.Contains(ClaudeSkill.WaitHookScriptName));
+    }
+
+    // Task 10b92dfd: the waiter before it, claude-wait-hook.cmd, is still run by the waiters of sessions that were idle when
+    // this Deskbar started, and cmd reads a running batch file line by line, so the file is left exactly as it was while
+    // its entry is moved to claude-hold-hook.cmd. Only switching the hooks off takes it away.
+    [Fact]
+    public void The_ping_loop_waiters_script_is_left_alone_while_its_entry_moves_to_the_new_one()
+    {
+        Directory.CreateDirectory(Path.Combine(home, ".claude"));
+        Directory.CreateDirectory(Deskbar);
+        var old = Path.Combine(Deskbar, ClaudeSkill.OldWaitHookScriptName);
+        File.WriteAllText(old, "@rem Written by Deskbar: the old loop\r\n");
+        File.WriteAllText(Settings, $$$"""{"hooks":{"Stop":[{"hooks":[{"type":"command","command":{{{System.Text.Json.JsonSerializer.Serialize(ClaudeSkill.HookCommand(old))}}}}]}]}}""");
+
+        ClaudeSkill.Sync(true, true, home, Deskbar);
+
+        Assert.Equal("@rem Written by Deskbar: the old loop\r\n", File.ReadAllText(old));
+        var commands = Commands(File.ReadAllText(Settings), "Stop");
+        Assert.DoesNotContain(commands, c => c.Contains(ClaudeSkill.OldWaitHookScriptName));
+        Assert.Contains(commands, c => c.Contains(ClaudeSkill.WaitHookScriptName));
+
+        ClaudeSkill.Sync(false, true, home, Deskbar);
+
+        Assert.False(File.Exists(old));
     }
 
     // --- the Read rule for pasted images (images in tasks) -------------------------------------------------------------

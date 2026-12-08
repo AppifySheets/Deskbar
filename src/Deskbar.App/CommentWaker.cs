@@ -8,7 +8,7 @@ namespace Deskbar.App;
 
 // PETRE'S COMMENT REACHES THE TASK'S CLAUDE SESSION, waking it if it is idle. Plan:
 // docs/superpowers/plans/2026-11-24-comment-wakes-session.md, Task 5; the roads are CommentWake's (in Core), the inbox is
-// CommentInbox's, and the waiter that reads it is claude-wait-hook.cmd (ClaudeSkill.WaitScript).
+// CommentInbox's, and the waiter that reads it is claude-hold-hook.cmd (ClaudeSkill.WaitScript).
 //
 // For each of Petre's own comments (TaskService.Commented, which leaves out a session's comments, Deskbar's own lines and
 // his command run from inside a session), on a task that has had a Claude session:

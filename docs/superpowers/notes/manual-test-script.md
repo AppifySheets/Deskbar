@@ -1216,6 +1216,15 @@ CW8. A terminal session started before CW7's build (or with Deskbar exited at it
      task. The thread says once that the session cannot be woken from here and to type in its window; a second
      comment within ten minutes adds no second line. Type anything in the window: Claude reads both comments.
 CW7. Restart Deskbar while a session sits idle, then comment: it still wakes.
+CW9. (Task 10b92dfd.) With sessions idle, Task Manager's Details tab shows one `Deskbar*.exe` per idle session
+     (its command line has `claude-hold`) and no `ping.exe` coming and going. Comment on one idle
+     session's task: it wakes within a second or two. Sessions that were already idle when this build first started
+     keep their old ping loop (claude-wait-hook.cmd) until their next turn, and a comment still wakes them.
+CW10. Exit Deskbar from the tray while sessions sit idle: within a few seconds every waiting `Deskbar*.exe` ends
+     (a worktree's Debug build can now be rebuilt) and a `ping.exe` comes and goes every 2 seconds per idle session.
+     Start Deskbar again: within a few seconds the pings stop, each idle session has a `Deskbar*.exe` again, from the
+     exe that started ("Open file location"), and a comment still wakes its session. The same after an update.
+CW11. Close an idle session's Claude window: its waiting `Deskbar*.exe` ends within a few seconds.
 
 ## Windows a hidden session opens
 
