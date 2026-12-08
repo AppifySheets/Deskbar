@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reactive.Concurrency;
+using System.Reactive.Linq;
 using System.Runtime.InteropServices;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
@@ -101,6 +103,8 @@ public static class WaiterHold
         var runs = claudeRuns ?? Both(ClaudeRuns(tree), ScriptRuns(tree));
         var deskbar = deskbarRuns ?? (() => DeskbarRuns(inbox, tree));
         TrimMemory();
+        // Again every minute for as long as the hold lasts (TrimMemory has why), on a pool thread beside the hold's own.
+        using var trims = Observable.Interval(TrimEvery, TaskPoolScheduler.Default).Subscribe(_ => TrimMemory());
 
         var held = Task.Run(() => inbox.Hold(sessionId, generation, runs, deskbar, tick ?? CommentInbox.HoldTick))
             .GetAwaiter().GetResult();
@@ -168,14 +172,30 @@ public static class WaiterHold
             output.Flush();
         }).IsSuccess;
 
+    /// <summary>How often a holding client gives its memory back again (see <see cref="TrimMemory"/>).</summary>
+    public static readonly TimeSpan TrimEvery = TimeSpan.FromMinutes(1);
+
     // The hold is long and idle, so what starting the client took (the runtime's start-up, the registration's pipe and
-    // JSON) is given back first: a full collection, then the working set handed to Windows, which pages back in only what
-    // the loop touches.
+    // JSON) is given back first, and then again every TrimEvery while it holds: an AGGRESSIVE full collection, then the
+    // working set handed to Windows, which pages back in only what the loop touches.
+    //
+    // Why aggressive, and why again (task 46e9b000, measured on 2026-12-08 against the installed 2.6.185): a plain
+    // GC.Collect frees the objects but keeps the memory they took COMMITTED for the next allocations, so a client that had
+    // just registered sat at about 34 MB private, and every look (a few file reads, two process reads, the watcher's
+    // events) then allocated until the collector's gen0 budget was committed too: 50 MB private an hour later, steady, for
+    // each of about twenty idle sessions. Nudged with file changes so it looked many times a second, the same client
+    // reached that 45 to 50 MB within 15 seconds and stayed there, which is the budget, not a leak. GCCollectionMode.
+    // Aggressive decommits what the heap no longer uses (the DOTNET_GC environment knobs, conserve memory and gen0 size
+    // among them, changed nothing measured). Measured with this change, a published single-file build side by side with
+    // 2.6.185 for five minutes at the real 2-second tick: this one stayed at 26.4 to 26.9 MB private and about 6 MB working
+    // set, flat, while 2.6.185 climbed from 29.0 to 30.2 MB private with a 33 MB working set, on its way to the 50; nudged,
+    // each minute's trim took it from 45 back to 27. What is left, about 27 MB, is the single-file exe's own floor: the
+    // compressed bundle's assemblies, unpacked into private memory (the same build published uncompressed held 9 to 11 MB).
+    // A full collection of a heap this small, once a minute, costs well under a millisecond.
     static void TrimMemory()
     {
-        GC.Collect();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
-        GC.Collect();
         using var self = Process.GetCurrentProcess();
         SetProcessWorkingSetSize(self.Handle, -1, -1);
     }
