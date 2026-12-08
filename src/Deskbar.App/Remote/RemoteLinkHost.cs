@@ -217,7 +217,10 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         running is { } r
             ? Result.Success(Compose(r))
             : Result.Failure<(string, string, DateTimeOffset)>(manager.State.RemoteServer
-                ? $"The server is not running yet. {serverState.Problem ?? serverState.State.ToString()}"
+                ? serverState.Problem is { } problem
+                    ? $"The server is not running yet. {problem}"
+                    // Status is still Off for a moment after the switch, while the server is brought up: say so, not "Off".
+                    : "The server is starting. Try again in a moment."
                 : "Turn on \"Run Claude sessions for another PC\" first, so this PC listens for the other one.");
 
     (string Code, string Endpoint, DateTimeOffset Until) Compose(Running r)

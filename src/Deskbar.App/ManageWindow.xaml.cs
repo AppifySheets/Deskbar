@@ -7,6 +7,7 @@ using CSharpFunctionalExtensions;
 using Deskbar.Core;
 using Deskbar.Core.Domain;
 using Deskbar.Core.Persistence;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Time;
 using Deskbar.App.Startup;
 using Deskbar.Windows.Packaging;
@@ -36,12 +37,14 @@ public partial class ManageWindow : Window
     // `claudeListProblem` is ClaudeSessions.ListProblem (Ruling 20): why Claude Code's list of sessions cannot be read,
     // shown in one line under the resume box while it lasts. Optional for the same reason as `pro`.
     public ManageWindow(WorkspaceManager manager, bool compatibilityMode, TimeTracker? timeTracker = null, Func<bool>? taskbarAutoHides = null,
-        ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null)
+        ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null,
+        IRemoteLink? remote = null)
     {
         this.manager = manager;
         this.timeTracker = timeTracker;
         this.pro = pro;
         this.tools = tools;
+        this.remote = remote;
         this.taskbarAutoHides = taskbarAutoHides ?? (() => TaskbarFlashingSwitch.TaskbarAutoHides);
         InitializeComponent();
         if (compatibilityMode) CompatBanner.Visibility = Visibility.Visible;
@@ -112,6 +115,8 @@ public partial class ManageWindow : Window
         // comes back to the front, so a setup finished in its terminal shows without reopening Manage.
         ShowTools();
         Activated += (_, _) => ShowTools();
+        // The remote link section (ManageWindow.Remote.cs): boxes filled once, status lines kept fresh until the window closes.
+        StartRemote();
         // Ruling 20. ClaudeSessions publishes on the UI thread, where this window lives, and gives its current value
         // first, so the line is right from the moment the window opens; the subscription ends with the window.
         if (claudeListProblem is not null)
@@ -400,6 +405,7 @@ public partial class ManageWindow : Window
         ShowClaudeKeepWarm();
         ShowClaudePermissions();
         ShowKeepManagerRunning();
+        ShowRemote();
         ShowClaudePlanChoice();
     }
 

@@ -42,6 +42,17 @@ The Windows on the desktop section has the outline around the window you are in,
 
 Some settings have a command: `see-through on|off`, `previous-workspace on|off`, `claude-skill off`, `claude-tasks on|off` and `claude-resume on|off`. Manage itself deliberately has no command.
 
+## Claude sessions on another PC
+
+A section at the end of the Settings tab pairs this PC with an always-on Windows machine over your private network and shows whether the two are connected. Sessions do not run on the other PC yet: this is the link itself, step 1 of the design in `docs/superpowers/specs/2026-12-07-remote-sessions-design.md`. Deskbar sends no Claude credential over it.
+
+It has two halves, and one PC can be both.
+
+- **This PC** is the one you work on. **Root folder for my repos** is the folder your repositories live in, and **Apply** stores it. Under it, type the other PC's address in **Server** (for example `100.88.1.2:47821`) and the code it shows in **Code**, then press **Pair**. Once paired, those boxes give way to **Unpair**. A status line says, for example, "Connected to WINSERVER, Deskbar 2.6.190. Last heard just now." If a pairing fails, the reason shows under it. This PC always dials the other one; it never waits for a call.
+- **Run Claude sessions for another PC** turns this PC into the always-on machine. Windows may ask whether Deskbar may accept connections: allow it. **Root folder for remote work** is where work for the other PC will live. **Listen on** picks the private address to accept connections on, and **Port** the port (47821 unless you change it); **Apply** stores both. Deskbar never listens on every interface, only on the address you pick. **Show pairing code** makes a code that works once, for ten minutes, and shows it with the address to dial. **Forget paired PC** makes the other PC pair again. One PC can be paired at a time.
+
+[Tailscale](https://tailscale.com) is the recommended network: its address is the default when this PC has one, it works across networks, and nothing is opened to the internet. A plain home network address works for two PCs on the same network. The connection is encrypted, and the pairing code is checked without being sent. Both sides send a heartbeat every 20 seconds, and the status lines refresh on their own.
+
 ## With Claude sessions
 
 **Teach Claude Code about Deskbar** installs the skill and hooks that make the bar flash when a session needs you and send a session's links and windows to its own workspace. **Claude Code sessions keep their tasks in the task list**, under it, adds the hooks that tie each session to a task, and **Resume the sessions of open tasks after a restart or a crash**, under that, wakes the session of an open task that is no longer running. See [Claude Code sessions](claude-sessions.md) and [Tasks](tasks.md#settings).

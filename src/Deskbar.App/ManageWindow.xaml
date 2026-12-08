@@ -209,6 +209,56 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="Once you have used the manager, Deskbar brings it back whenever Claude Code stops it, so it stays in the Claude app on your phone. This spends no usage."/>
+                        <!-- CLAUDE SESSIONS ON ANOTHER PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan task 8;
+                             ManageWindow.Remote.cs). Two halves on one machine: "This PC" is the client that dials a server, the
+                             checkbox below it makes this PC the always-on server. Status lines are LinkStatusText, refreshed on the
+                             link's Changed and every 30 s. Text boxes apply with their button, like the session cap above. -->
+                        <StackPanel x:Name="RemoteSection">
+                        <TextBlock Text="Claude sessions on another PC" FontWeight="SemiBold" Margin="40,14,0,0"/>
+                        <TextBlock Text="This PC" Margin="40,6,0,0" Opacity="0.75"/>
+                        <StackPanel Orientation="Horizontal" Margin="60,4,0,0">
+                            <TextBlock Text="Root folder for my repos" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RemoteReposBox" Width="260" Margin="8,0,0,0"/>
+                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteRepos"/>
+                        </StackPanel>
+                        <StackPanel x:Name="RemotePairRow" Orientation="Horizontal" Margin="60,6,0,0">
+                            <TextBlock Text="Server" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RemoteServerBox" Width="170" Margin="8,0,0,0"/>
+                            <TextBlock Text="Code" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="RemoteCodeBox" Width="130" Margin="8,0,0,0"/>
+                            <Button x:Name="RemotePairButton" Content="Pair" Margin="8,0,0,0" Padding="12,0" Click="OnRemotePair"/>
+                        </StackPanel>
+                        <Button x:Name="RemoteUnpairButton" Content="Unpair" HorizontalAlignment="Left" Margin="60,6,0,0" Padding="12,0" Click="OnRemoteUnpair"/>
+                        <TextBlock x:Name="RemoteClientText" TextWrapping="Wrap" Margin="60,6,0,0"/>
+                        <TextBlock x:Name="RemotePairResult" TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"/>
+                        <CheckBox x:Name="RemoteServerOnBox" Margin="40,10,0,0" Checked="OnRemoteServerToggled" Unchecked="OnRemoteServerToggled">
+                            <TextBlock TextWrapping="Wrap" Text="Run Claude sessions for another PC"/>
+                        </CheckBox>
+                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
+                                   Text="Turn this on on the always-on machine. This PC then accepts one paired PC over your private network. Windows may ask whether Deskbar may accept connections: allow it. Sessions do not run there yet."/>
+                        <StackPanel x:Name="RemoteServerPanel">
+                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
+                                <TextBlock Text="Root folder for remote work" VerticalAlignment="Center"/>
+                                <TextBox x:Name="RemoteWorkRootBox" Width="260" Margin="8,0,0,0"/>
+                                <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteWorkRoot"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
+                                <TextBlock Text="Listen on" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="RemoteAddressBox" Width="230" Margin="8,0,0,0"/>
+                                <TextBlock Text="Port" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                <TextBox x:Name="RemotePortBox" Width="80" Margin="8,0,0,0"/>
+                                <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteListen"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
+                                <Button x:Name="RemoteShowCodeButton" Content="Show pairing code" Padding="12,0" Click="OnRemoteShowCode"/>
+                                <TextBlock x:Name="RemoteCodeText" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="True"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
+                                <TextBlock x:Name="RemoteServerText" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                <Button x:Name="RemoteForgetButton" Content="Forget paired PC" Margin="12,0,0,0" Padding="12,0" Click="OnRemoteForget"/>
+                            </StackPanel>
+                        </StackPanel>
+                        </StackPanel>
                         <!-- "Open a started task in its own window" (task bf20f870) stood here until task bb7c200c: an add
                              box's start now opens nothing, and the bar's "running · pending" chip lists the task. -->
 
