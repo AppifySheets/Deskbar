@@ -10,7 +10,9 @@ namespace Deskbar.Core.Tasks;
 // a pull request it does nothing at all, so a machine without such questions, or without `gh`, never runs anything.
 // Otherwise it asks GitHub about each linked pull request once, off the UI thread, and back on it settles every question
 // AskedPullRequests.Settlements names (TaskService.SettleQuestion, which re-checks that the task still waits on the very
-// question that was read).
+// question that was read). With the same answers it takes back a question that only waits for merges the user cannot
+// make (task 4d890f8c, AskedPullRequests.OthersMerge), reading the repositories' permissions RunningChangeWatch learned
+// (TaskService.CanMerge); this watch asks GitHub nothing more for it.
 //
 // Half a minute between looks: Petre merges and then glances at the bar, and a minute of a task still sitting there as
 // waiting on him is the thing being fixed. A look is one `gh api repos/o/r/pulls/n` per linked pull request (REST, not GraphQL, task 5edf0e00: AskedPullRequests.RestJq), a second or so each
@@ -92,6 +94,14 @@ public sealed class PullRequestWatch : IDisposable
         AskedPullRequests.Settlements(tasks.Board, facts, tasks.Now).ToList().ForEach(settlement =>
         {
             trace?.Invoke($"pull requests: settled the question of task {settlement.TaskId}: {settlement.Note}");
+            tasks.SettleQuestion(settlement);
+        });
+        // Then the questions that only wait for merges the user cannot make (task 4d890f8c, AskedPullRequests.OthersMerge),
+        // read from the board as the merges above left it. The two never meet: those need every link open, a merge's
+        // settling needs none. Its Settlement ends nothing, so SettleQuestion records nothing and wakes no session.
+        AskedPullRequests.OthersMerge(tasks.Board, facts, tasks.CanMerge).ToList().ForEach(settlement =>
+        {
+            trace?.Invoke($"pull requests: took back the question of task {settlement.TaskId}, the user cannot merge: {settlement.Note}");
             tasks.SettleQuestion(settlement);
         });
     }

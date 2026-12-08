@@ -575,7 +575,10 @@ public static class SessionBriefing
         + $"- the next move is the user's (a pull request they merge, something to try, a decision): run {Shim} task ask - --session <your session id>, what they must do on stdin, with the pull request or page as a markdown link to click\n"
         // Task a87891ca: a person's deploy is a hand-over, not a question, so it has its own flag.
         + $"- only the user's deploy is left (merged and built): the same with --deploy, {Shim} task ask - --deploy --session <your session id>\n"
-        + $"- you are waiting on something else (a CI run, a release, a deploy you can watch, a background job, another session, a time): run {Shim} task status-line - --session <your session id> with what and until when, even if the line already says it\n"
+        // Task 4d890f8c: a merge the user cannot make (a contributor's pull request waits on the repository's owner) is
+        // something else, not the user's move. Worded from the user's side, never "someone else's merge": to a session its
+        // user IS someone else, and an owner's session must keep asking its user for the merge.
+        + $"- you are waiting on something else (a CI run, a release, a deploy you can watch, a merge that is not the user's to make, a background job, another session, a time): run {Shim} task status-line - --session <your session id> with what and until when, even if the line already says it\n"
         // Task 59d0aac1: done comes after the deploy, as in the briefing's order, not at the merge.
         + $"- the work is finished and deployed (or has nothing to deploy): run {Shim} task done --session <your session id>, with what to try in the status line\n"
         + "Then stop without saying anything more.\n";
@@ -748,6 +751,13 @@ public static class SessionBriefing
     // session decides to watch. Said without waiting for the first poll (IsWatched needs one): gh just worked for the
     // session on this machine, and the poll asks within a minute. If gh breaks later, the prompt line drops WatchedHint
     // and the briefing's fallback applies, as before. The issues half carries IssuesHint's words for `gh issue create`.
+    // A MERGE THAT IS NOT THE USER'S IS NOT ASKED (task 4d890f8c, 2026-12-08). A user, with a screenshot: a session that had
+    // just opened a pull request in a repository where the user cannot merge asked "Wait for the owner to merge [#18]",
+    // and the task read "Waits for your answer". The pull request sentence now says that such a merge is not asked: said
+    // always, not only once Deskbar knows the repository's permission (MergePermissions), because at `gh pr create` that
+    // look has usually not answered yet, and the sentence holds for any reviewer's merge. Worded from the user's side ("not
+    // the user's to make"), never "someone else's merge": to a session its user IS someone else, and an owner's session must
+    // keep asking its user for the merge.
     /// <summary>
     /// What a session hears right after its `gh pr create`, `gh issue create` or `gh pr comment` put links on its own task
     /// in flight: that Deskbar watches them, so it runs no loop of its own, and for a pull request it asked on, which
@@ -763,7 +773,8 @@ public static class SessionBriefing
         string.Join(" ", new[]
         {
             pullRequests.Count > 0
-                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when GitHub cannot rebase and merge it or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`."
+                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when GitHub cannot rebase and merge it or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`. "
+                  + "If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges."
                 : "",
             issues.Count > 0
                 ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
@@ -1049,6 +1060,9 @@ public static class SessionBriefing
         // contributor's pull request waits on the repository's owner, and a session that asked anyway put "Waits for your
         // answer" on a task with nothing for the user to do; Deskbar shows such a task as "Waits for merge" by itself
         // (InboxMark.WaitsForMerge). The two characters came from "they answer it on the task", now "they answer on the task".
+        // Sessions still asked (task 4d890f8c), so where GitHub says the user cannot merge, Deskbar takes such a question
+        // back or never raises it (AskedPullRequests.WaitsOnOthersMerge), and Opened says it right after `gh pr create`. This
+        // line kept its words: the briefing had no room (SessionBriefingTests' size tests).
         // BUTTONS OVER TYPING (task bd2642d9, Petre: "when asking questions, prefer showing buttons i can click, instead of
         // typing"). The --options form was taken out of this line once for room (1f30239d) and taught only in the ask's
         // reply, which comes after the question went out without buttons, so sessions kept asking A or B as prose. It is

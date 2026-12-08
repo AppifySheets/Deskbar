@@ -96,7 +96,9 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // who started the task, and such a task used to read "Claude is idle" among the idle lines, or sat in its quadrant once its
 // session had ended, so the tasks waiting on a merge were nowhere together. It is Claude's work, so it sits in the Claude
 // tab, below Working now (those still move) and above Idle (those have nothing pending anywhere). Placed by the mark
-// (ForMerge), as Deploys is, so the section never disagrees with the line's glyph.
+// (ForMerge), as Deploys is, so the section never disagrees with the line's glyph. A session's ask that only waits for a
+// merge the user cannot make (task 4d890f8c, AskedPullRequests.WaitsOnOthersMerge) is taken back or never raised, so its
+// task lands here rather than under Questions; MarkOf needs no rule of its own for it.
 // NotStarted (task 72358c2f, Petre: "when claude creates subtasks, they shouldn't be notes; notes are for me only"): a task
 // assigned to Claude that no session has taken up yet (NotStarted below): a session's `task later`, `task add --session`
 // or `task subtask --no-start`, or a note he assigned to Claude himself. With no session the List draws it in its

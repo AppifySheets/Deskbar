@@ -42,6 +42,10 @@ namespace Deskbar.Core.Tasks;
 // FailuresBeforeBackoff looks in a row have failed: a timeout or a refused call is tried again at the next Poll, and
 // the never-pushed commit still costs only a few calls before it waits.
 //
+// The same look also asks, once per repository per run, whether the user may merge there (task 4d890f8c, THE
+// REPOSITORY'S PERMISSION below), and a pull request just recorded on a task is looked at at once rather than at the next
+// Poll.
+//
 // Threads: `scheduler` is where the board is read and TaskService is told (the UI thread in the app, a TestScheduler in
 // the tests), `background` is where `look` is started (the thread pool unless a test says otherwise), as PullRequestWatch
 // does it.
@@ -91,26 +95,62 @@ public sealed class RunningChangeWatch : IDisposable
     /// What GitHub says about one pull request (GitHubCli.Arrival in the app), given the running commit for a pull request
     /// of this build's repository and none for another's (see the header).
     /// </param>
+    /// <param name="canPush">
+    /// Whether GitHub gives the user push access to a pull request's repository (GitHubCli.CanPush in the app; task
+    /// 4d890f8c, MergePermissions); none asks nothing (see THE REPOSITORY'S PERMISSION).
+    /// </param>
     public RunningChangeWatch(TaskService tasks, RunningBuild build, Func<PullRequestLink, Maybe<string>, Task<Result<PullRequestArrival>>> look,
-        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null)
+        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<PullRequestLink, Task<Result<bool>>>? canPush = null)
     {
         this.tasks = tasks;
         this.build = build;
         this.look = look;
+        this.canPush = canPush;
         this.scheduler = scheduler;
         this.background = background ?? TaskPoolScheduler.Default;
         this.trace = trace;
         subscriptions.Add(Observable.Interval(Poll, scheduler).StartWith(scheduler, 0L).Subscribe(_ => Look()));
+        // A pull request just recorded on a task (its session's `gh pr create`) is looked at at once, not at the next
+        // minute (task 4d890f8c, see THE REPOSITORY'S PERMISSION). Moved to the scheduler, so the links the hook records
+        // together are all on the board when the look reads it, and they make one look; the `looking` gate and newOnly
+        // stop a second.
+        subscriptions.Add(tasks.PullRequestsAdded.ObserveOn(scheduler).Subscribe(_ => Look(newOnly: true)));
         subscriptions.Add(lookCall);
     }
 
-    void Look()
+    readonly Func<PullRequestLink, Task<Result<bool>>>? canPush;
+
+    // When each repository's last permission look failed, and how many failed in a row, keyed by
+    // PullRequestLink.Repository: the same backoff as the pull requests' (FailuresBeforeBackoff, FailureBackoff), kept apart
+    // so a repository's failure never counts as a pull request's (TaskService's unreachable keys, `blind`).
+    ImmutableDictionary<string, DateTimeOffset> permissionFailedAt = ImmutableDictionary<string, DateTimeOffset>.Empty;
+    ImmutableDictionary<string, int> permissionFailuresInARow = ImmutableDictionary<string, int>.Empty;
+
+    // THE REPOSITORY'S PERMISSION (task 4d890f8c; the rules are in MergePermissions). Whether the user may merge in a
+    // repository is asked here, in the look that already runs for the pull requests of open tasks, so it needs no timer of
+    // its own: one `gh api repos/o/r --jq .permissions` per repository whose permission TaskService does not know yet, for
+    // the repositories of this look's pull requests, after them in the same one-after-another chain. Once known it is never
+    // asked again in this run, so it costs one call per repository per Deskbar start. A failed one is asked again at the
+    // next Poll, and after FailuresBeforeBackoff in a row only every FailureBackoff, as a pull request is.
+    //
+    // AT ONCE WHEN A PULL REQUEST IS RECORDED (newOnly). A session typically opens its pull request and asks a few seconds
+    // later; seen in the report that started this, "Wait for the owner to merge [#18]" came right after `gh pr create`. If
+    // the facts waited for the next minute, `task ask` would not know them yet, and the question would be raised, chime and
+    // blink, then taken back half a minute later. So a newly recorded pull request starts a look straight away, when no
+    // look is out and it has not been asked yet: its state and its repository's permission land a second or two later.
+    // A look already out when it is recorded leaves it to the next Poll, as before.
+    void Look(bool newOnly = false)
     {
         if (looking) return;
         var now = scheduler.Now;
-        var links = RunningChanges.ToLook(tasks.Board, build, known)
+        var toLook = RunningChanges.ToLook(tasks.Board, build, known);
+        if (newOnly && !toLook.Any(l => !known.ContainsKey(l.Key) && !failedAt.ContainsKey(l.Key))) return;
+        var links = toLook
             .Where(l => !BackingOff(l, now))
             .ToArray();
+        var repositories = canPush is null
+            ? []
+            : MergePermissions.ToAsk(toLook, tasks.CanMerge).Where(r => !PermissionBackingOff(r, now)).ToArray();
         // The pull requests already failing before this look: the trace names only the ones that start failing in it.
         var wasFailing = failedAt.Keys.ToImmutableHashSet();
         // The views learn which build runs before anything is asked (a no-op once they know), so a Done task whose pull
@@ -118,24 +158,30 @@ public sealed class RunningChangeWatch : IDisposable
         // 8db4c78e, RunningChanges' header). A task decided by deploy reports alone needs no look, and this gives it its
         // hover line too.
         tasks.Arrived(build, known, failedAt.Keys, blind);
-        if (links.Length == 0) return;
+        if (links.Length == 0 && repositories.Length == 0) return;
         looking = true;
         // ONE AFTER ANOTHER (see the header), and each answer handed over AS IT LANDS (task 8db4c78e): at a start the list
         // can be a dozen pull requests at a second or two each, and a task must not wait in Checking for the others.
         // A fault `look` did not turn into a Result would otherwise escape on the dispatcher and leave `looking` set, so
         // nothing would ever be looked at again (as in PullRequestWatch).
+        // The repositories' permissions come last in the same chain (task 4d890f8c), each answer handed over as it lands.
         var failures = new List<(PullRequestLink Link, Result<PullRequestArrival> Arrival)>();
+        var wasFailingPermission = permissionFailedAt.Keys.ToImmutableHashSet();
         lookCall.Disposable = links.ToObservable()
-            .Select(link => Observable.FromAsync(() => look(link, CommitFor(link))).Select(arrival => (Link: link, Arrival: arrival)))
+            .Select(link => Observable.FromAsync(() => look(link, CommitFor(link)))
+                .Select(arrival => (Action)(() =>
+                {
+                    if (arrival.IsFailure) failures.Add((link, arrival));
+                    Heard((link, arrival));
+                })))
+            .Concat(repositories.ToObservable()
+                .Select(repository => Observable.FromAsync(() => canPush!(repository))
+                    .Select(push => (Action)(() => Permitted(repository, push, wasFailingPermission)))))
             .Concat()
             .SubscribeOn(background)
             .ObserveOn(scheduler)
             .Subscribe(
-                answer =>
-                {
-                    if (answer.Arrival.IsFailure) failures.Add(answer);
-                    Heard(answer);
-                },
+                answer => answer(),
                 error =>
                 {
                     looking = false;
@@ -147,11 +193,35 @@ public sealed class RunningChangeWatch : IDisposable
                     Traced(failures, wasFailing);
                     // Every pull request asked failed: this machine cannot ask GitHub (gh missing, signed out, offline),
                     // so a task that turns Done keeps the full disc rather than a ring until its own look fails too
-                    // (RunningChanges' header). The next look with any answer clears it.
-                    blind = failures.Count == links.Length;
+                    // (RunningChanges' header). The next look with any answer clears it. A look that asked only for
+                    // permissions (task 4d890f8c) says nothing about the pull requests, so it leaves `blind` as it was.
+                    if (links.Length > 0) blind = failures.Count == links.Length;
                     tasks.Arrived(build, known, failedAt.Keys, blind);
                 });
     }
+
+    // One repository's permission answer (task 4d890f8c): a success goes to TaskService (CanMerge) and clears the failure;
+    // a failure counts for the backoff, and is traced once per run of failures.
+    void Permitted(PullRequestLink repository, Result<bool> push, ImmutableHashSet<string> wasFailing)
+    {
+        var key = repository.Repository;
+        if (push.IsSuccess)
+        {
+            tasks.Permitted(repository, push.Value);
+            permissionFailedAt = permissionFailedAt.Remove(key);
+            permissionFailuresInARow = permissionFailuresInARow.Remove(key);
+            return;
+        }
+        permissionFailedAt = permissionFailedAt.SetItem(key, scheduler.Now);
+        permissionFailuresInARow = permissionFailuresInARow.SetItem(key, permissionFailuresInARow.GetValueOrDefault(key) + 1);
+        if (!wasFailing.Contains(key)) trace?.Invoke($"running changes: could not ask the permissions of {key} ({push.Error})");
+    }
+
+    // Whether a repository's permission waits out the backoff, as BackingOff does for a pull request.
+    bool PermissionBackingOff(PullRequestLink repository, DateTimeOffset now) =>
+        permissionFailedAt.TryGetValue(repository.Repository, out var at)
+        && permissionFailuresInARow.GetValueOrDefault(repository.Repository) >= FailuresBeforeBackoff
+        && now - at < FailureBackoff;
 
     // The running commit for a pull request of this build's repository; none for another's, whose look reads its state alone.
     Maybe<string> CommitFor(PullRequestLink link) => build.Builds(link) ? build.Commit : Maybe<string>.None;

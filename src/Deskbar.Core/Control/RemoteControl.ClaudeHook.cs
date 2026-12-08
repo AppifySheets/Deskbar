@@ -837,6 +837,15 @@ public sealed partial class RemoteControl
         return Success(json);
     }
 
+    // A `task ask` not raised because it only waits for merges the user cannot make (task 4d890f8c, SessionTask's NotAsked):
+    // the task as it stands, unchanged, and `notAsked` with why and what to do instead (AskedPullRequests.NotAskedText).
+    ControlReply NotAskedReply(TaskItem task, string question)
+    {
+        var json = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject();
+        json["notAsked"] = AskedPullRequests.NotAskedText(AskedPullRequests.In(question));
+        return Success(json);
+    }
+
     ControlReply AskedReply(TaskBoard board, TaskItem task, bool gaveOptions)
     {
         var deploy = DeployHint(board, task);
@@ -1127,7 +1136,26 @@ public sealed partial class RemoteControl
         // A question that gave no options but lists lettered choices ("A: ...", "B (my pick): ...") gets a button per letter
         // (AnswerOptions.Lettered, task bd2642d9); a deploy hand-over is no choice and never does. `Gave` stays the
         // session's own list, so the reply still teaches --options to a session that leaned on the letters.
-        ControlReply Ask(string text, bool deploy) => AnswerOptions.Split(text)
+        // A MERGE THE USER CANNOT MAKE IS NEVER ASKED (task 4d890f8c; AskedPullRequests.WaitsOnOthersMerge holds the rule).
+        // When Deskbar already knows that the question only waits for the task's own open pull requests in repositories
+        // where GitHub gives the user no push access, the question is not raised at all: no "Waits for your answer", no
+        // chime, no blink. The reply's `notAsked` tells the session why and what to do instead. Only that exact rule skips
+        // the ask, and only on a task in progress with no question set aside (one already waiting on another question asks
+        // the normal way and the poll takes it back), so an ask about anything else, a "?" or a button among them, is
+        // raised as before. With a question set aside the ask goes through service.Ask as before: the same text puts the
+        // old question back (the watch leaves a question that came back alone, AskedPullRequests.WaitsOnOthersMerge),
+        // another text replaces it and the watch may take that one back. Answering notAsked there would leave the
+        // set-aside question to come back at the end of the turn.
+        Maybe<ControlReply> NotAsked(string text, bool deploy) =>
+            AnswerOptions.Split(text) is { IsSuccess: true } split && Own() is { IsSuccess: true } own
+            && own.Value is { IsOpen: true, Status: TaskStatus.InProgress, QuestionSetAside.HasNoValue: true }
+            && DialogQuestion.WithoutLead(split.Value.Question) is var question
+            && AskedPullRequests.WaitsOnOthersMerge(question,
+                split.Value.Options.Count > 0 || deploy ? split.Value.Options.Count : AnswerOptions.Lettered(question).Count,
+                deploy, own.Value.PullRequests, service.StateOf, service.CanMerge)
+                ? Maybe.From(NotAskedReply(own.Value, question))
+                : Maybe<ControlReply>.None;
+        ControlReply Ask(string text, bool deploy) => NotAsked(text, deploy) is { HasValue: true } notAsked ? notAsked.Value : AnswerOptions.Split(text)
             // A dialog's lead copied into the ask is dropped (task 28fd8550, DialogQuestion.WithoutLead).
             .Map(asked => (Question: DialogQuestion.WithoutLead(asked.Question), asked.Options))
             .Bind(asked => Own().Bind(t => service.Ask(t.Id, asked.Question, session,

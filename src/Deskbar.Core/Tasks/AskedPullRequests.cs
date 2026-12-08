@@ -27,6 +27,10 @@ namespace Deskbar.Core.Tasks;
 // line says which it was. A pull request GitHub cannot tell about (gh missing, offline, no access) blocks the settling:
 // unknown is never read as closed.
 //
+// A question that only waits for a merge the user CANNOT make (GitHub gives them no push access there) is settled too,
+// while its pull requests are still open, and without waking its session (task 4d890f8c, see A MERGE THE USER CANNOT
+// MAKE IS TAKEN BACK below).
+//
 // Only GitHub pull request links count, the form `https://github.com/<owner>/<repo>/pull/<n>` (anything after the
 // number, "/files" or "#issuecomment-1", is ignored). A bare "#504" names no repository and is left alone.
 public static class AskedPullRequests
@@ -197,6 +201,104 @@ public static class AskedPullRequests
                 x.Ended.Select(link => (link, facts[link.Key].State)).ToArray()))
             .ToArray();
 
+    // A MERGE THE USER CANNOT MAKE IS TAKEN BACK (task 4d890f8c; the fact and the reasons are in MergePermissions). A user,
+    // 2026-12-08: a task whose session asked "Wait for the owner to merge [#18](...), or tell him it is there. Nothing else
+    // is needed from you." read "Waits for your answer", in a repository where GitHub gives the user no push access. Such
+    // a question is not one for the user (WaitsOnOthersMerge) when all of these hold:
+    //   * it links at least one GitHub pull request, every one is one of the task's OWN recorded pull requests
+    //     (TaskItem.PullRequests), known open, and in a repository where the user is known not to be able to merge. Own
+    //     ones only: HasOpenPullRequest reads only those, so only then does the task show
+    //     "Waits for merge" once taken back, the stall rule leave it alone (MergePermissions.Awaits) and RepoWatch wake its
+    //     session at the merge. A linked pull request of another task's would leave it idle and asked again in 15 minutes;
+    //   * it asks nothing else: no "?" outside its links (AsksSomethingElse), no answer buttons, not a deploy hand-over;
+    //   * its opening (the text before its first link) is about the merge and never speaks to the user: it opens with the
+    //     bare word merge (OnlyMerge: "Merge ..."), or with wait, waits or waiting and names the merge in that opening
+    //     ("Wait for the owner to merge", "Waiting for the merge of"). Any "you" or "your" in the opening (YouWord)
+    //     asks them for something and stays a question ("Wait for your OK to merge", "Merge your branch first, then"),
+    //     and so does a "X and merge" opening ("Review and merge", "Try the build and merge"): it asks the user to do X,
+    //     which needs no merge right (review finding). MergeOpening itself is wider on purpose, it drives the other mark.
+    // A KNOWN LIMIT, shared with AsksMerge: a merge-only ask that also offers something else without a "?" ("Merge [#18],
+    // or say 'staging'") is taken back like any merge-only ask when the user cannot merge. Not solved here on purpose.
+    // Deskbar settles it (PullRequestWatch, through TaskService.SettleQuestion, as a merge settles a "merge this" question)
+    // with a Settlement whose Ended is empty: the task goes back to In progress and to Claude with OthersMergeNote in its
+    // thread, nothing is recorded as ended, and its session is NOT woken: it has nothing to do until the merge, which
+    // RepoWatch tells it. Known before the ask, the question is never raised (`task ask` answers with NotAskedText).
+    // Unknown facts take nothing back: the question waits for the user, as before.
+    static readonly Regex WaitOpening = new(@"^\W*wait(?:s|ing)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // The merge named in a wait's opening.
+    static readonly Regex MergeWord = new(@"\bmerg(?:e|ed|es|ing)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // An opening that starts with the bare word merge, without MergeOpening's "X and merge" form.
+    static readonly Regex OnlyMerge = new(@"^\W*merge\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // "you", "your" or "yours" in the opening: it speaks to the user, so it asks them for something. The report
+    // behind this rule named the owner in its opening; its "you" came after the link ("Nothing else is needed from you").
+    static readonly Regex YouWord = new(@"\byou(?:rs?)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether a question is not one for the user because it only waits for merges the user cannot make (see above):
+    /// <paramref name="options"/> answer buttons and <paramref name="deploy"/> (a hand-over) rule it out; every link must be
+    /// in <paramref name="own"/>, known open by <paramref name="stateOf"/>, and in a repository <paramref name="canMerge"/>
+    /// knows the user cannot merge in.
+    /// </summary>
+    public static bool WaitsOnOthersMerge(string question, int options, bool deploy, IReadOnlyList<PullRequestLink> own,
+        Func<PullRequestLink, Maybe<PullRequestState>> stateOf, Func<PullRequestLink, Maybe<bool>> canMerge)
+    {
+        var links = In(question);
+        var opening = Opening(question);
+        return options == 0 && !deploy && links.Count > 0
+            && links.All(link => own.Any(o => o.Key == link.Key)
+                && stateOf(link) is { HasValue: true, Value: PullRequestState.Open }
+                && MergePermissions.CannotMerge(link, canMerge))
+            && !AsksSomethingElse(question)
+            && !YouWord.IsMatch(opening)
+            && (OnlyMerge.IsMatch(opening) || (WaitOpening.IsMatch(opening) && MergeWord.IsMatch(opening)));
+    }
+
+    // A question that was set aside and came back (TaskBoard.Restored, through `task ask --again` or Deskbar's own restore)
+    // is never taken back: it lost its answer buttons on the way (TaskItem.QuestionOptions), so Deskbar cannot know it was
+    // not a choice. A fresh ask sets Raised and WaitingSince together; Restored moves Raised and keeps WaitingSince.
+    static bool CameBack(TaskItem task) => task.WaitingSince.HasValue && task.Raised > task.WaitingSince.Value;
+
+    /// <summary>Whether a waiting task's open question only waits for merges the user cannot make (WaitsOnOthersMerge).</summary>
+    public static bool WaitsOnOthersMerge(TaskItem task, Func<PullRequestLink, Maybe<PullRequestState>> stateOf, Func<PullRequestLink, Maybe<bool>> canMerge) =>
+        task is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
+        && !CameBack(task)
+        && WaitsOnOthersMerge(task.Question.Value, task.QuestionOptions.Count, task.AwaitsDeploy, task.PullRequests, stateOf, canMerge);
+
+    /// <summary>
+    /// The questions to take back now because they only wait for merges the user cannot make (see above), from the board,
+    /// what GitHub said about the pull requests (<paramref name="facts"/>, keyed by <see cref="PullRequestLink.Key"/>) and
+    /// the repositories' permissions (<paramref name="canMerge"/>, TaskService.CanMerge). Each Settlement's Ended is empty.
+    /// </summary>
+    public static IReadOnlyList<Settlement> OthersMerge(TaskBoard board, IReadOnlyDictionary<string, PullRequestFacts> facts, Func<PullRequestLink, Maybe<bool>> canMerge) =>
+        Watched(board)
+            .Select(x => x.Task)
+            .Where(task => WaitsOnOthersMerge(task,
+                link => facts.TryGetValue(link.Key, out var f) ? f.State : Maybe<PullRequestState>.None, canMerge))
+            .Select(task => new Settlement(task.Id, task.Question.Value, OthersMergeNote(In(task.Question.Value)), []))
+            .ToArray();
+
+    /// <summary>
+    /// Deskbar's line in the thread when it takes such a question back: "Not a question for you: GitHub says you cannot
+    /// merge [Deskbar #18](...). The task waits for its merge." Several links are joined as <see cref="Note"/> joins them.
+    /// </summary>
+    public static string OthersMergeNote(IReadOnlyList<PullRequestLink> links) =>
+        $"Not a question for you: GitHub says you cannot merge {Joined(links.Select(link => $"[{link.Label}]({link.Url})").ToArray())}. The task waits for its {(links.Count == 1 ? "merge" : "merges")}.";
+
+    /// <summary>
+    /// What `task ask` answers a session whose question was not raised because it only waits for merges the user cannot
+    /// make (see above): why, and what to do instead.
+    /// </summary>
+    public static string NotAskedText(IReadOnlyList<PullRequestLink> links) =>
+        $"Not asked: GitHub says the user cannot merge {Joined(links.Select(link => link.Label).ToArray())}, so it is not theirs to do. "
+        + "Say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges.";
+
+    // "a", "a and b", "a, b and c".
+    static string Joined(IReadOnlyList<string> parts) =>
+        parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
+
     // A SETTLED QUESTION WAKES ITS SESSION (task ede8dbe8, 2026-11-27). Seen on a colleague's task: the session asked for a
     // stock pull request to be marked ready, it merged, this watch settled the question, and the session sat idle for
     // seven minutes until the manager commented, though it had the deploy check and `task done` still to do. Settling only
@@ -302,6 +404,9 @@ public sealed record PullRequestLink(string Owner, string Repo, int Number)
     public string Url => $"https://github.com/{Owner}/{Repo}/pull/{Number}";
 
     public string Label => $"{Repo} #{Number}";
+
+    /// <summary>The lower-cased "owner/repo" its repository's facts are kept by (MergePermissions, task 4d890f8c).</summary>
+    public string Repository => $"{Owner}/{Repo}".ToLowerInvariant();
 }
 
 /// <summary>Where a pull request stands on GitHub.</summary>
@@ -313,5 +418,7 @@ public sealed record PullRequestFacts(PullRequestState State, Maybe<DateTimeOffs
 /// <summary>
 /// A question to settle: the task, the question as it was read, Deskbar's line for the thread, and every pull request the
 /// question links with the state that settled it (merged or closed), so the session can be told and the merged ones recorded.
+/// Empty for a question taken back because the user cannot make the merge it asks for (AskedPullRequests.OthersMerge, task
+/// 4d890f8c): nothing ended, so nothing is recorded and the session is not woken.
 /// </summary>
 public sealed record Settlement(Guid TaskId, string Question, string Note, IReadOnlyList<(PullRequestLink Link, PullRequestState State)> Ended);

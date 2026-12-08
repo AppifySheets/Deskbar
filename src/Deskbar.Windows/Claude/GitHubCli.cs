@@ -63,6 +63,17 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<PullRequestArrival>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>
+    /// Whether the signed-in user may push to (and so merge in) a pull request's repository (task 4d890f8c; MergePermissions
+    /// holds the rules): <c>gh api repos/o/r --jq .permissions</c>, read by MergePermissions.ParsePush. REST, as Pull is
+    /// (task 5edf0e00). A failure when gh cannot be found or run, or prints anything but the expected JSON.
+    /// </summary>
+    public static Task<Result<bool>> CanPush(PullRequestLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", MergePermissions.RestPath(link), "--jq", MergePermissions.RestJq], null, Timeout)
+                .Bind(MergePermissions.ParsePush)
+            : Task.FromResult(Result.Failure<bool>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
     /// What GitHub says about the given pull requests of one repository, in ONE request (Deskbar task c8e6967d, RepoWatch
     /// holds the rules): <c>gh api graphql -f query=&lt;RepoWatch.Query&gt;</c>, read by RepoWatch.ParseRepository. The query
     /// is a single argument of the argument list, so it needs no shell quoting. A failure when gh cannot be found or
