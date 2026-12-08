@@ -76,10 +76,13 @@ public partial class ManageWindow
         if (remote is not { } link) return;
         var now = DateTimeOffset.Now;
 
-        // Paired means a stored key exists: the client is dialling, connected, or refused. Before that the Server and Code
-        // boxes are shown; once paired they give way to Unpair.
+        // Paired means a stored key exists: the client is dialling, connected, or refused. Unpair shows whenever one does.
+        // The Server and Code boxes show whenever pairing is the next step: before any pairing, and while Refused, whose
+        // status line ends "Pair again." (the server forgot this PC, its certificate changed, or the protocols differ).
+        // Refused is the one state with both: Pair replaces the dead pairing, Unpair just clears it.
         var paired = link.Client.State is LinkState.Connecting or LinkState.Connected or LinkState.Refused;
-        RemotePairRow.Visibility = paired ? Visibility.Collapsed : Visibility.Visible;
+        var canPair = link.Client.State is not (LinkState.Connecting or LinkState.Connected);
+        RemotePairRow.Visibility = canPair ? Visibility.Visible : Visibility.Collapsed;
         RemoteUnpairButton.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
         RemoteClientText.Text = LinkStatusText.Describe(link.Client, now);
 

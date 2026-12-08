@@ -61,6 +61,25 @@ public class ManageRemoteTests
         window.Close();
     });
 
+    // A refused client (the server forgot it, its certificate changed, or it speaks another protocol) is told "Pair again",
+    // so the boxes to pair again with have to be there, beside Unpair, which still clears the dead pairing.
+    [Fact]
+    public void Refused_shows_the_pair_boxes_beside_unpair() => StaThread.Run(() =>
+    {
+        var link = new FakeLink { Client = new(LinkState.Refused, "100.88.1.2:47821", Problem: "The server no longer knows this PC. Pair again.") };
+        var window = new ManageWindow(Built(), compatibilityMode: false, remote: link);
+
+        Assert.Equal(Visibility.Visible, Named<StackPanel>(window, "RemotePairRow").Visibility);
+        Assert.Equal(Visibility.Visible, Named<Button>(window, "RemoteUnpairButton").Visibility);
+        Assert.Equal("Refused: The server no longer knows this PC. Pair again.", Named<TextBlock>(window, "RemoteClientText").Text);
+
+        Named<TextBox>(window, "RemoteServerBox").Text = "100.88.1.2:47821";
+        Named<TextBox>(window, "RemoteCodeBox").Text = "ABCDE-FGHJK";
+        Click(Named<Button>(window, "RemotePairButton"));
+        Assert.Equal([("100.88.1.2:47821", "ABCDE-FGHJK")], link.Pairs);
+        window.Close();
+    });
+
     [Fact]
     public void Paired_shows_unpair_and_the_status_line_and_the_role_box_drives_the_setting() => StaThread.Run(() =>
     {

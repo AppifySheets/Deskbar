@@ -50,6 +50,36 @@ public class LinkSecretsTests
         Assert.Equal(At, read.Find(K1).Value.PairedAt);
     }
 
+    // A record written before LastSeen existed still loads, as a client never seen.
+    [Fact]
+    public void A_client_record_without_last_seen_still_loads()
+    {
+        var store = new MemorySecretStore();
+        var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(K1));
+        store.Save(SecretNames.ClientKeys, Encoding.UTF8.GetBytes(
+            $"{{\"clients\":[{{\"keyHash\":\"{hash}\",\"machine\":\"A\",\"pairedAt\":\"2026-12-07T12:00:00+00:00\"}}]}}"));
+
+        var read = ClientKeys.From(store).Find(K1).Value;
+
+        Assert.Equal("A", read.Machine);
+        Assert.Null(read.LastSeen);
+    }
+
+    // Seen updates only the record of that key hash, survives the store, and gives nothing to write
+    // for a hash that is no longer paired.
+    [Fact]
+    public void Last_seen_is_kept_with_the_client_record()
+    {
+        var store = new MemorySecretStore();
+        var keys = new ClientKeys([]).Pair("A", K1, At);
+        var seen = At.AddHours(3);
+
+        Assert.True(keys.Seen(keys.Clients[0].KeyHash, seen).Value.SaveTo(store).IsSuccess);
+
+        Assert.Equal(seen, ClientKeys.From(store).Find(K1).Value.LastSeen);
+        Assert.True(keys.Seen("no such hash", seen).HasNoValue);
+    }
+
     [Fact]
     public void Missing_or_unreadable_client_keys_read_as_empty()
     {

@@ -9,8 +9,8 @@ public class LinkMessagesTests
     {
         LinkMessage[] all =
         [
-            new PairRequest(1, "cHJvb2Y=", "DESK-A", "2.6.1"),
-            new PairGranted(Guid.Parse("11111111-2222-3333-4444-555555555555"), "DESK-B", "2.6.1", "a2V5"),
+            new PairRequest(1, "cHJvb2Y=", "bm9uY2U=", "DESK-A", "2.6.1"),
+            new PairGranted(Guid.Parse("11111111-2222-3333-4444-555555555555"), "DESK-B", "2.6.1", "a2V5", "c2VydmVy"),
             new Hello(1, "a2V5", "DESK-A", "2.6.1"),
             new Welcome(Guid.Parse("11111111-2222-3333-4444-555555555555"), "DESK-B", "2.6.1"),
             new Refused("protocol", 1, "DESK-B"),
