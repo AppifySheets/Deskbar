@@ -48,6 +48,18 @@ public sealed class WakeLedgerTests : IDisposable
         Assert.Equal("2026-11-29T12:00:00.0000000+00:00\tmgr\t-\tmanager-wake", WakeLedger.Line(manager));
     }
 
+    // Task b99ae6c5: an entry that landed in a running turn carries a fifth field and reads back marked; every other line
+    // keeps its four fields, so a file written before the mark reads as it did.
+    [Fact]
+    public void An_entry_that_landed_in_a_running_turn_keeps_its_mark()
+    {
+        var intoTurn = new WakeEntry(clock, "abc-1", Maybe.From(Task), WakeReason.ReserveResume, IntoTurn: true);
+
+        Assert.Equal($"2026-11-29T12:00:00.0000000+00:00\tabc-1\t{Task:D}\treserve-resume\tinto-turn", WakeLedger.Line(intoTurn));
+        Assert.Equal(intoTurn, WakeLedger.Parse(WakeLedger.Line(intoTurn)).Value);
+        Assert.False(WakeLedger.Parse("2026-11-29T12:00:00.0000000+00:00\ts1\t-\tparked").Value.IntoTurn);
+    }
+
     // A line cut short by a crash, edited by hand, or written by a later build with a reason this one does not know is
     // skipped, never fatal.
     [Theory]
@@ -57,6 +69,7 @@ public sealed class WakeLedgerTests : IDisposable
     [InlineData("2026-11-29T12:00:00.0000000+00:00\t\t-\tparked")]
     [InlineData("2026-11-29T12:00:00.0000000+00:00\ts1\tnot-a-guid\tparked")]
     [InlineData("2026-11-29T12:00:00.0000000+00:00\ts1\t-\tsome-later-reason")]
+    [InlineData("2026-11-29T12:00:00.0000000+00:00\ts1\t-\tparked\tsome-later-mark")]
     public void A_line_that_is_not_an_entry_is_skipped(string line) =>
         Assert.True(WakeLedger.Parse(line).HasNoValue);
 
