@@ -7,7 +7,7 @@ using Deskbar.Windows.Monitoring;
 
 namespace Deskbar.App;
 
-// THE "<app> OPENED HERE · Undo" LABEL ON A NEW TILE (task 33cb17a9; FloatingBar.ArrivalFlash.cs shows and hides it).
+// THE "<app> OPENED HERE · Break out · Undo" LABEL ON A NEW TILE (task 33cb17a9; FloatingBar.ArrivalFlash.cs shows and hides it).
 // Petre picked the label ON the new tile over the screen's strip, from the mockup
 // (https://claude.ai/artifact/AR8nmykiwBx2XQEXxc1RLo): the ring, the label and the window sit in one spot, where the eye
 // already goes.
@@ -15,20 +15,28 @@ namespace Deskbar.App;
 // Look, as drawn in the mockup: a dark pill (#11141B) with a 1 px edge in the workspace's colour, 13 DIP text, and an
 // Undo button filled with that colour. It is a window of its own because it sits over another program's window.
 //
+// BREAK OUT (Deskbar task ac32dd7a, Petre: "with this message, add a breakout to its own workspace"). A second button
+// between the text and Undo: "Break out", with the break-out glyph the strips use (BreakOutGlyph), an outlined pill
+// with an edge in the workspace's colour, so Undo stays the filled, main one and keeps its place at the right end. It runs the same
+// move as "Break out to a new workspace" on a window icon's menu (WorkspaceManager.BreakOutWindow): the new window goes
+// to a workspace of its own, right below this one, and you go with it. The screen it left gets its layout from before
+// the arrival back, as for any window that leaves right after joining (Tiler.Rejoin.cs).
+//
 // It must not get in the way, so it is:
-//   * never activated (ShowActivated false, WS_EX_NOACTIVATE): clicking Undo does not take focus from the window you
+//   * never activated (ShowActivated false, WS_EX_NOACTIVATE): clicking Undo or Break out does not take focus from the window you
 //     work in, and showing it never does;
 //   * never on the taskbar, in Alt+Tab, in the bar's window list or tiled (ShowInTaskbar false, WS_EX_TOOLWINDOW: the
 //     Tiler and the bar only take taskbar candidates);
 //   * topmost while it is up, a few seconds at most, so a window raised over the new tile cannot hide it.
-// Unlike RingFrame it is NOT click-through: the Undo button has to take the click.
+// Unlike RingFrame it is NOT click-through: its two buttons have to take the click.
 sealed class ArrivalLabel : Window
 {
     protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new QuietWindowPeer(this);
 
-    readonly Button undo;
+    readonly Button undo, breakOut;
 
-    public ArrivalLabel(string text, Color colour, Action onUndo)
+    // `onUndo` floats the window and puts the tiles back; `onBreakOut` moves the window to a new workspace of its own.
+    public ArrivalLabel(string text, Color colour, Action onUndo, Action onBreakOut)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -63,6 +71,48 @@ sealed class ArrivalLabel : Window
         };
         undo.Click += (_, _) => onUndo();
 
+        // The outlined twin of Undo: same height, corners and font, the edge in the workspace colour, the text and the
+        // glyph in the label's light ink. A transparent fill (not null) so the whole pill takes the pointer.
+        var ink = Frozen(new SolidColorBrush(Color.FromRgb(0xF2, 0xF4, 0xF8)));
+        breakOut = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children =
+                {
+                    new System.Windows.Shapes.Path
+                    {
+                        Data = BreakOutGlyph.Shape,
+                        Stroke = ink,
+                        StrokeThickness = 1.4,
+                        Stretch = Stretch.Uniform,
+                        Width = 11,
+                        Height = 11,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 6, 0),
+                        SnapsToDevicePixels = true,
+                    },
+                    new TextBlock { Text = "Break out", VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ink,
+            Background = Brushes.Transparent,
+            BorderBrush = edge,
+            BorderThickness = new Thickness(1),
+            // One DIP less than Undo's padding all round, for the edge, so both pills are the same height.
+            Padding = new Thickness(11, 3, 11, 3),
+            MinHeight = 26,
+            Margin = new Thickness(0, 0, 6, 0),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+            ToolTip = "Move this window to a new workspace of its own, and go with it",
+            Template = PillButton(),
+        };
+        breakOut.Click += (_, _) => onBreakOut();
+
         Content = new Border
         {
             Background = Frozen(new SolidColorBrush(Color.FromRgb(0x11, 0x14, 0x1B))),
@@ -85,6 +135,7 @@ sealed class ArrivalLabel : Window
                         MaxWidth = 360,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     },
+                    breakOut,
                     undo,
                 },
             },
@@ -93,6 +144,8 @@ sealed class ArrivalLabel : Window
 
     // For the tests.
     internal Button UndoButton => undo;
+
+    internal Button BreakOutButton => breakOut;
 
     public nint Handle => new WindowInteropHelper(this).EnsureHandle();
 
@@ -130,6 +183,11 @@ sealed class ArrivalLabel : Window
         border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(Button.Background))
             { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         border.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding(nameof(Button.Padding))
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        // The edge, for the outlined Break out; Undo sets a thickness of 0, so it has none.
+        border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding(nameof(Button.BorderBrush))
+            { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding(nameof(Button.BorderThickness))
             { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
         content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);

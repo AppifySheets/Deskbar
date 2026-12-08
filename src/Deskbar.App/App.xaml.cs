@@ -420,7 +420,7 @@ public partial class App : Application
             inputs: new System.Reactive.Concurrency.SynchronizationContextScheduler(
                 new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
         // Every newcomer the Tiler places by its own rule is shown on screen (task 33cb17a9): the ring, the outlines of
-        // the tiles it moved and the "opened here · Undo" label (FloatingBar.ArrivalFlash.cs). The notice is raised on
+        // the tiles it moved and the "opened here · Break out · Undo" label (FloatingBar.ArrivalFlash.cs). The notice is raised on
         // the UI thread during the evaluate; the bar is read when it arrives, so a bar not built yet, or none at all in
         // compatibility mode, shows nothing. Disposed with the Tiler, whose Dispose completes the stream.
         tiler.Arrivals.Subscribe(notice => floatingBar?.ShowArrival(notice));

@@ -19,7 +19,8 @@ namespace Deskbar.App;
 static class BreakOutGlyph
 {
     // The window (a square) and the arrow leaving its top-right corner, in a 16 x 16 box, as in the mockup's SVG.
-    static readonly Geometry Shape = Frozen(Geometry.Parse("M1.5,4.5 H11.5 V14.5 H1.5 Z M8,1.5 H14.5 V8 M14.5,1.5 L7.5,8.5"));
+    // Internal for the "opened here" label's Break out button (ArrivalLabel, task ac32dd7a), which draws it in its pill.
+    internal static readonly Geometry Shape = Frozen(Geometry.Parse("M1.5,4.5 H11.5 V14.5 H1.5 Z M8,1.5 H14.5 V8 M14.5,1.5 L7.5,8.5"));
 
     // The ink at rest and under the pointer, and the hover fill: the strip's quiet grey, white, and one step above the
     // strip's surface, as the mockup drew them.

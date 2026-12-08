@@ -11,8 +11,8 @@ namespace Deskbar.Core.Tiling;
 //
 //   * Arrivals announces every newcomer the Tiler placed by its own rule: the window, its screen, and every tile's
 //     rectangle on that screen before and after. The app (ArrivalFlash) rings the newcomer, draws a dashed outline
-//     where each moved tile was sliding to where it is, and puts "<app> opened here · Undo" on the new tile. The
-//     rectangles are the SLOTS the Tiler computed (SlotsOf), not read back from Windows: the windows move a moment
+//     where each moved tile was sliding to where it is, and puts "<app> opened here · Break out · Undo" on the new
+//     tile. The rectangles are the SLOTS the Tiler computed (SlotsOf), not read back from Windows: the windows move a moment
 //     later, and the flash shows where they are going, which is the point.
 //   * Not announced: an AIMED arrival (dropped on a screen by hand, restored from minimized, allowed on a kept-clear
 //     screen; Tiler.Arrival.cs, KeptScreenOf), a window coming back to its remembered place, and the first fill when

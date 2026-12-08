@@ -8,7 +8,7 @@ using Xunit.Abstractions;
 
 namespace Deskbar.Windows.Tests;
 
-// The "<app> opened here · Undo" label a new tile carries for a few seconds (ArrivalLabel, task 33cb17a9). Rendered
+// The "<app> opened here · Break out · Undo" label a new tile carries for a few seconds (ArrivalLabel, task 33cb17a9). Rendered
 // off-screen (RenderTargetBitmap), so no window is shown: the label's content is laid out and drawn on its own.
 public class ArrivalLabelTests(ITestOutputHelper output)
 {
@@ -19,11 +19,26 @@ public class ArrivalLabelTests(ITestOutputHelper output)
         var calls = 0;
         StaThread.Run(() =>
         {
-            var label = new ArrivalLabel("Microsoft Edge opened here", Color.FromRgb(0xFF, 0x5A, 0x5F), () => calls++);
+            var label = new ArrivalLabel("Microsoft Edge opened here", Color.FromRgb(0xFF, 0x5A, 0x5F), () => calls++, () => { });
             label.UndoButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             label.Close();
         });
         Assert.Equal(1, calls);
+    }
+
+    // Break out (task ac32dd7a) calls its own callback once and leaves Undo's alone: the two are different moves, one
+    // floats the window here, the other takes it to a new workspace.
+    [Fact]
+    public void Break_out_calls_back_and_not_undo()
+    {
+        var (undos, breakOuts) = (0, 0);
+        StaThread.Run(() =>
+        {
+            var label = new ArrivalLabel("Microsoft Edge opened here", Color.FromRgb(0xFF, 0x5A, 0x5F), () => undos++, () => breakOuts++);
+            label.BreakOutButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            label.Close();
+        });
+        Assert.Equal((0, 1), (undos, breakOuts));
     }
 
     // The pill draws: its content has a size and ink in the workspace colour (the Undo fill) and in the dark ground. The
@@ -34,7 +49,7 @@ public class ArrivalLabelTests(ITestOutputHelper output)
         var (width, height, red, dark) = (0.0, 0.0, 0, 0);
         StaThread.Run(() =>
         {
-            var label = new ArrivalLabel("Microsoft Edge opened here", Color.FromRgb(0xFF, 0x5A, 0x5F), () => { });
+            var label = new ArrivalLabel("Microsoft Edge opened here", Color.FromRgb(0xFF, 0x5A, 0x5F), () => { }, () => { });
             var content = (FrameworkElement)label.Content;
             content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             content.Arrange(new Rect(content.DesiredSize));
@@ -57,7 +72,8 @@ public class ArrivalLabelTests(ITestOutputHelper output)
             output.WriteLine($"label {width:0}x{height:0} DIP, saved to {path}");
             label.Close();
         });
-        Assert.InRange(width, 120, 420);
+        // Wider since the Break out button sits beside Undo (task ac32dd7a).
+        Assert.InRange(width, 200, 520);
         Assert.InRange(height, 26, 48);
         Assert.True(red > 100, $"Undo fill pixels: {red}");
         Assert.True(dark > 100, $"dark ground pixels: {dark}");

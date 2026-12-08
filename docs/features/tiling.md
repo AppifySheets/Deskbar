@@ -42,6 +42,8 @@ When a window lands, a thick ring in the workspace colour pulses round it twice 
 
 **Undo** on that label puts the tiles back as they were and leaves the new window floating where it is, on top. To float a window later, right-click its icon and tick **Float this window**; untick it to tile the window again. A floating window stays out of tiling until it closes or Deskbar restarts.
 
+**Break out**, beside Undo, moves the new window to a workspace of its own, right below the one you are on, and takes you there. The tiles it left go back as they were. It is the same move as **Break out to a new workspace** on a window icon's menu.
+
 ## Settings
 
 The gap between tiled windows is in the Windows on the desktop section of Manage's Settings tab. It takes effect when you press Apply.

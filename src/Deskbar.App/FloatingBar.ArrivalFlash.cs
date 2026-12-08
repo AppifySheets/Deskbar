@@ -18,9 +18,11 @@ namespace Deskbar.App;
 //     two seconds; the ordinary focus ring (WindowRings) stays after it.
 //   * GHOSTS: for each tile the newcomer moved or shrank, a dashed grey outline at its old rectangle that slides to its
 //     new one in a quarter of a second (GhostSlide), then fades (by GhostGone).
-//   * LABEL: "<app> opened here · Undo" at the top of the new tile (ArrivalLabel) for six seconds (LabelFor), longer
-//     while the pointer is over it. Undo floats the window (Tiler.SetFloating), which hands the screen its layout from
-//     before the arrival back (Tiler.Rejoin.cs) and leaves the window where it is, free.
+//   * LABEL: "<app> opened here · Break out · Undo" at the top of the new tile (ArrivalLabel) for six seconds
+//     (LabelFor), longer while the pointer is over it. Undo floats the window (Tiler.SetFloating), which hands the
+//     screen its layout from before the arrival back (Tiler.Rejoin.cs) and leaves the window where it is, free. Break
+//     out (task ac32dd7a) moves the window to a new workspace of its own and takes you there
+//     (WorkspaceManager.BreakOutWindow); the screen it left gets its old layout back the same way.
 //
 // One flash at a time: a newer arrival ends the older one's at once, so two windows opening together never leave a ring
 // on the first that no longer means anything. The rectangles are the Tiler's slots (TileArrivalNotice), the place the
@@ -124,7 +126,7 @@ public partial class FloatingBar
             .ToList();
 
         arrivalLabel = new ArrivalLabel($"{AppNameOf(notice.Window)} opened here",
-            (Color)ColorConverter.ConvertFromString(colour), () => UndoArrival(notice.Window));
+            (Color)ColorConverter.ConvertFromString(colour), () => UndoArrival(notice.Window), () => BreakOutArrival(notice.Window));
         arrivalLabel.Show();
         arrivalLabel.Place(RectOf(slot), LabelInsetDip);
         if (ClickTrace.On)
@@ -177,6 +179,16 @@ public partial class FloatingBar
         if (ClickTrace.On) ClickTrace.Write($"arrival undo {window.Value:X}");
         EndArrival();
         Report(SetFloating(window, true));
+    }
+
+    // Break out on the label (task ac32dd7a): end the flash, then the menu's "Break out to a new workspace" move, which
+    // makes a workspace below this one, moves the window there and switches you into it. The flash ends first so no
+    // ring or label is left over the screen you are leaving.
+    void BreakOutArrival(WindowHandle window)
+    {
+        if (ClickTrace.On) ClickTrace.Write($"arrival break-out {window.Value:X}");
+        EndArrival();
+        Report(manager.BreakOutWindow(window));
     }
 
     // Closes whatever is left of the flash and stops its clock. Safe to call with nothing up.
