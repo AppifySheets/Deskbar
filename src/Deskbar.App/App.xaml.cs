@@ -419,12 +419,41 @@ public partial class App : Application
             // Tiler's class header has the measurement). Without this, tiles never heard a hand resize or a move.
             inputs: new System.Reactive.Concurrency.SynchronizationContextScheduler(
                 new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
-        tiler.Start();
         // Every newcomer the Tiler places by its own rule is shown on screen (task 33cb17a9): the ring, the outlines of
         // the tiles it moved and the "opened here · Undo" label (FloatingBar.ArrivalFlash.cs). The notice is raised on
         // the UI thread during the evaluate; the bar is read when it arrives, so a bar not built yet, or none at all in
         // compatibility mode, shows nothing. Disposed with the Tiler, whose Dispose completes the stream.
         tiler.Arrivals.Subscribe(notice => floatingBar?.ShowArrival(notice));
+        // Held until the task windows left open at the last exit are back in their places (Tiler's HELD AT START, Deskbar
+        // task 848f34a0): ReleaseTilingAfterRestore lets go once TasksBoard.RestoreWindows has reopened them, or, if that
+        // never comes (it throws, or this start takes another path), the limit below does, so tiling cannot stay off.
+        tiler.Start(held: true);
+        var held = tiler;
+        Observable.Timer(TilingHoldLimit)
+            .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+            .Subscribe(_ => held.Release());
+    }
+
+    // The longest the Tiler is held at start (see StartTiling). The reopen itself took about seven seconds for seventeen
+    // windows in the trace of 2026-12-08; this leaves room for a slow start without leaving tiling off for long.
+    static readonly TimeSpan TilingHoldLimit = TimeSpan.FromSeconds(30);
+
+    // Lets the Tiler go once the windows TasksBoard.RestoreWindows has just reopened have been put on their workspaces
+    // (Tiler's HELD AT START). Each one is put back by BringTaskWindowHere, which asks the shell again up to
+    // TaskWindowPlaceTries times, TaskWindowPlaceRetry apart, until it has placed the window; so two retries past the
+    // last of those, every reopened window sits where it was left, on its own desktop, and the first fill sees them all.
+    // With no window to reopen there is nothing to wait for.
+    void ReleaseTilingAfterRestore(int reopened)
+    {
+        if (tiler is not { } held) return;
+        if (reopened == 0)
+        {
+            held.Release();
+            return;
+        }
+        Observable.Timer(TimeSpan.FromTicks(TaskWindowPlaceRetry.Ticks * (TaskWindowPlaceTries + 2)))
+            .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+            .Subscribe(_ => held.Release());
     }
 
     // Fire-and-forget on purpose: nothing waits for the answer and nothing reports its absence.
@@ -3886,8 +3915,9 @@ public partial class App : Application
             if (manager.State.ManagerDockOpen) tasksBoard.RestoreManager();
             // The task windows open at the last exit (AppState.OpenTaskWindows, Deskbar task de17bc89, "open tasks should
             // return to their places after deskbar is restarted") open again, each at its place and on its workspace,
-            // without the keyboard.
-            tasksBoard.RestoreWindows();
+            // without the keyboard. The Tiler, held since it started, is let go once they are back, so a tiled workspace
+            // keeps the shape it had (Tiler's HELD AT START, Deskbar task 848f34a0).
+            ReleaseTilingAfterRestore(tasksBoard.RestoreWindows());
 
             hotkeys = new HotkeyService(direction => switcher.Step(direction), boundSwitcher,
                 () => quickFind.Show(), boundQuickFind);

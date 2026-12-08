@@ -96,7 +96,7 @@ public sealed partial class TilerTests : IDisposable
     // `layout` gives the manager a screen layout, for a test that needs its monitor identities (the kept-clear
     // screens); every other test runs without one, as before.
     void Start(bool alphaTiled = true, bool betaTiled = false, IScheduler? inputs = null, int gap = Gap,
-        ValueList<ScreenTileLayout>? layouts = null, FakeScreenLayout? layout = null)
+        ValueList<ScreenTileLayout>? layouts = null, FakeScreenLayout? layout = null, bool held = false)
     {
         new[] { alpha, beta }.ToList().ForEach(w => desktops.Desktops.Add(new DesktopInfo(w.DesktopId!.Value, w.Name)));
         desktops.CurrentDesktopId = alpha.DesktopId!.Value;
@@ -108,7 +108,7 @@ public sealed partial class TilerTests : IDisposable
         manager = new WorkspaceManager(desktops, monitor, titles, store, screenLayout: layout);
         Assert.True(manager.Start().IsSuccess);
         tiler = new Tiler(manager, desktops, monitor, surface, () => pro, traced.Add, () => time, dropping.Contains, inputs);
-        tiler.Start();
+        tiler.Start(held);
     }
 
     void SwitchTo(Workspace workspace)
@@ -625,6 +625,40 @@ public sealed partial class TilerTests : IDisposable
 
         Start(gap: 0, layouts: [new ScreenTileLayout("0,0,1000,600", Tree(Down(C(Across(C(L, .5), C(L, .5)), .5), C(L, .5))))]);
 
+        Assert.Equal([W(1), W(3), W(2)], tiler.Board.On(1));
+        Assert.Empty(surface.Placed);
+    }
+
+    // Deskbar task 848f34a0 ("restarting deskbar should give me all windows in their positions, in tiled and not"). Deskbar's
+    // own task windows come back a few seconds into a start, with new handles, at the places they were left. Unheld, the
+    // Tiler had already built the board from the one window there, took each reopened window for a new one and split
+    // tiles until the screen had a fresh shape. Held until they are back, the first fill sees all three in the cells of
+    // the stored shape, so nothing moves.
+    [Fact]
+    public void A_tiler_held_at_start_keeps_the_stored_shape_for_windows_reopened_meanwhile()
+    {
+        surface.ScreenList[0] = FakeTileSurface.Screen(1, new WindowRect(0, 0, 1000, 600));
+        Exists(W(1), alpha);
+        surface.Frames[W(1)] = new WindowRect(0, 0, 500, 300);
+
+        Start(gap: 0, layouts: [new ScreenTileLayout("0,0,1000,600", Tree(Down(C(Across(C(L, .5), C(L, .5)), .5), C(L, .5))))],
+            held: true);
+
+        // Held: nothing tiled, nothing moved, even as the reopened windows appear.
+        Assert.Empty(tiler.Board.On(1));
+        Opens(W(3), alpha);
+        surface.Frames[W(3)] = new WindowRect(500, 0, 1000, 300);
+        Opens(W(2), alpha);
+        surface.Frames[W(2)] = new WindowRect(0, 300, 1000, 600);
+        Assert.Empty(tiler.Board.On(1));
+        Assert.Empty(surface.Placed);
+
+        tiler.Release();
+
+        Assert.Equal([W(1), W(3), W(2)], tiler.Board.On(1));
+        Assert.Empty(surface.Placed);
+        // A second release (the App's time limit running out after the restore let go) changes nothing.
+        tiler.Release();
         Assert.Equal([W(1), W(3), W(2)], tiler.Board.On(1));
         Assert.Empty(surface.Placed);
     }
