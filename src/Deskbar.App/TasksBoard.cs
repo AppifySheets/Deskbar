@@ -1201,6 +1201,11 @@ public sealed partial class TasksBoard : IDisposable
         Close = id => CloseFromWindow(windowTask, id, () => Close(id)),
         StopClaudeAndClose = id => CloseFromWindow(windowTask, id, () => Close(id, stopClaude: true)),
         CloseAnyway = id => CloseFromWindow(windowTask, id, () => Close(id, anyway: true)),
+        // A link clicked in this window opens in the workspace the window is on (Deskbar task ffb4737e, see OpenLink).
+        // The handle is looked up at the click, so a window broken out or moved since it opened is read where it is now.
+        OpenLink = (id, uri) => OpenLink(id, uri, taskWindows.GetValueOrDefault(windowTask) is { } shown
+            ? Maybe.From(new WindowHandle(shown.EnsureHandle()))
+            : Maybe<WindowHandle>.None),
     };
 
     // One close from a task window: the close itself, then the window, when it was the window's own task and it is now
@@ -1611,7 +1616,20 @@ public sealed partial class TasksBoard : IDisposable
     // Stays as before when there is nowhere to go: a note on no workspace, or a task already in the current workspace. A
     // switch that fails (the workspace's desktop was lost, say) is said on the problem line, and the link still opens
     // where Petre is, since a link that opens on the wrong desktop is better than one that does not open at all.
-    void OpenLink(Guid id, Uri uri)
+    //
+    // A LINK IN A TASK WINDOW (Deskbar task ffb4737e, Petre: "opening a link from this window which was upgraded to its own
+    // workspace, should open the link in the current workspace"). The rule above was made for the tasks panel, which is
+    // pinned to every desktop and lists every workspace's tasks. A task window lives on one desktop: it opens on its
+    // task's workspace (task 6fd73502), so there the two rules agree, but "Break out to a new workspace" (task 5cdf68d4)
+    // or a drag can put it in a workspace of its own, and a click in it then went back to the task's workspace and left
+    // the window behind. So a click in a task window (`host`) opens the link where Petre is, with no switch: a window he
+    // can click is on the desktop in front, whatever workspace that is, named or not. Not read from the window's
+    // desktop, which the placement cache may remember from before a drag in Task View (review of this change). A
+    // window pinned to every desktop is in front everywhere, so it says nothing about where the link belongs: it goes
+    // to the task's workspace, as the panel (pinned the same way) does. `host` is None for the panel.
+    void OpenLink(Guid id, Uri uri) => OpenLink(id, uri, Maybe<WindowHandle>.None);
+
+    void OpenLink(Guid id, Uri uri, Maybe<WindowHandle> host)
     {
         // A TASK LINK (task 5016d533, TaskLink): https://deskbar.app/task#<id> in a task's text, pasted from a pull request
         // or written by a session, opens that task here, in its window, as the link does from a browser. Going out to the
@@ -1625,7 +1643,9 @@ public sealed partial class TasksBoard : IDisposable
         }
 
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
-        var target = task.Bind(t => t.WorkspaceId);
+        // A click in an unpinned task window stays where Petre is (A LINK IN A TASK WINDOW above); otherwise the task's.
+        var inWindow = host.HasValue && !manager.IsPinned(host.Value);
+        var target = inWindow ? Maybe<Guid>.None : task.Bind(t => t.WorkspaceId);
         var standing = manager.CurrentWorkspaceId;
         var elsewhere = target.HasValue && standing.Map(current => current != target.Value).GetValueOrDefault(true);
         var switched = elsewhere ? Report(manager.Switch(target.Value), id) : Result.Success();
@@ -1635,7 +1655,8 @@ public sealed partial class TasksBoard : IDisposable
         // was asked for and how it went. With the "arrived" lines around it (WorkspaceManager.OnDesktopChanged) a wrong landing
         // names its cause: the wrong task, the wrong workspace, a refused switch, or something after the switch moving the desktop.
         ClickTrace.Write($"task link {uri.Host}{uri.AbsolutePath}: task {id.ToString()[..8]} " +
-                         $"\"{task.Map(t => t.Title).GetValueOrDefault("(not on the board)")}\" on {NameOf(target)}, " +
+                         $"\"{task.Map(t => t.Title).GetValueOrDefault("(not on the board)")}\" on {NameOf(task.Bind(t => t.WorkspaceId))}" +
+                         (inWindow ? ", clicked in its window" : host.HasValue ? ", clicked in its pinned window" : "") + ", " +
                          $"standing in {NameOf(standing)}, " +
                          (elsewhere ? $"switch {(switched.IsSuccess ? "ok" : "refused: " + switched.Error)}" : "no switch"));
         OpenUri(uri);

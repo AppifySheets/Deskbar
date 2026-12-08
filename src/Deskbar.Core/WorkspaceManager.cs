@@ -245,6 +245,10 @@ public sealed partial class WorkspaceManager(
 
     // The workspace a window LIVES in, or None for a window on an unnamed desktop, a pinned one, or one
     // that closed mid-question. Answered the way the bar answers it (see WindowsByWorkspace).
+    // Whether a window is pinned to every desktop, false when the OS cannot say (a window that closed mid-question). For
+    // TasksBoard.OpenLink (Deskbar task ffb4737e): a link clicked in a pinned task window goes to the task's workspace.
+    public bool IsPinned(WindowHandle window) => desktops.IsPinned(window).GetValueOrDefault(false);
+
     public Maybe<Workspace> WorkspaceOf(WindowHandle window) =>
         desktops.IsPinned(window).GetValueOrDefault(false)
             ? Maybe<Workspace>.None
