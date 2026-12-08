@@ -166,8 +166,9 @@ public partial class TaskDetailWindow : Window
     // For the tests: the comment box's "/" list of skills (task 29bdd158).
     internal SkillCompletion CommentSkills => commentSkills;
 
-    // A click on a link in this task's text (task 26f15d70): the controller's OpenLink, which goes to the task's workspace
-    // before opening it. The task's id is read at the click, not when the link was drawn. Without a controller (a test
+    // A click on a link in this task's text (task 26f15d70): the controller's OpenLink, which opens it where this
+    // window is (task ffb4737e, TasksBoard.WindowActions), or goes to the task's workspace first when the window is pinned
+    // to every desktop. The task's id is read at the click, not when the link was drawn. Without a controller (a test
     // that builds the window alone), MarkdownBlocks' own default: the desktop in front.
     void OpenLink(Uri uri)
     {

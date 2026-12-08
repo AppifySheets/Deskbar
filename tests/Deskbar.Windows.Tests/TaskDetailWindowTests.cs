@@ -7,6 +7,7 @@ using CSharpFunctionalExtensions;
 using Deskbar.App;
 using Deskbar.Core.Persistence;
 using Deskbar.Core.Tasks;
+using WindowHandle = Deskbar.Core.Domain.WindowHandle;
 
 namespace Deskbar.Windows.Tests;
 
@@ -186,9 +187,11 @@ public class TaskDetailWindowTests
         Assert.Empty(t.Harness.Desktops.Switched);
     });
 
-    // Task 26f15d70: a link in the task window's description goes to the task's workspace first, as in the panel.
+    // Task 26f15d70 sent a link in the task window to the task's workspace first, as in the panel; task ffb4737e keeps it
+    // where the window is. Here the window is on no named workspace (the fake desktops do not know it, as an unnamed
+    // desktop), and still nothing switches: Petre is looking at the window, so the link opens beside it.
     [Fact]
-    public void A_link_in_the_window_opens_in_the_tasks_workspace() => StaThread.Run(() =>
+    public void A_link_in_the_window_opens_where_the_window_is_even_off_any_workspace() => StaThread.Run(() =>
     {
         using var t = Build();
         var sparrow = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow");
@@ -198,9 +201,59 @@ public class TaskDetailWindowTests
 
         var description = Inside(t.Board.WindowOf(id)!).OfType<RichTextBox>().Single(box => Equals(box.Tag, TaskDetailWindow.DescriptionTag));
         var link = Assert.Single(description.Document.Blocks.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<Hyperlink>()));
+        var switchedBefore = t.Harness.Desktops.Switched.Count;
         link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
 
-        Assert.Equal([sparrow.DesktopId!.Value], t.Harness.Desktops.Switched);
+        Assert.Equal(switchedBefore, t.Harness.Desktops.Switched.Count);
+        Assert.Equal([new Uri("https://example.com/browse/SHAR-13")], t.Opened);
+    });
+
+    // Deskbar task ffb4737e: a task window broken out to a workspace of its own (here: on GEPHA, where Petre stands, while
+    // the task is Sparrow's) opens its links where the window is, with no switch back to the task's workspace.
+    [Fact]
+    public void A_link_in_a_window_on_another_workspace_opens_where_the_window_is() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var sparrow = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow");
+        var gepha = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "GEPHA");
+        var id = t.Tasks.AddNote("Services ticket", sparrow.Id).Value.Id;
+        Assert.True(t.Tasks.Describe(id, "The [ticket](https://example.com/browse/SHAR-13).").IsSuccess);
+        Assert.True(t.Board.OpenWindow(id).IsSuccess);
+        var window = t.Board.WindowOf(id)!;
+        t.Harness.Desktops.Placements[new WindowHandle(window.EnsureHandle())] = gepha.DesktopId!.Value;
+        t.Harness.Desktops.CurrentId = gepha.DesktopId!.Value;
+        var switchedBefore = t.Harness.Desktops.Switched.Count;
+
+        var description = Inside(window).OfType<RichTextBox>().Single(box => Equals(box.Tag, TaskDetailWindow.DescriptionTag));
+        var link = Assert.Single(description.Document.Blocks.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<Hyperlink>()));
+        link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+
+        Assert.Equal(switchedBefore, t.Harness.Desktops.Switched.Count);
+        Assert.Equal([new Uri("https://example.com/browse/SHAR-13")], t.Opened);
+    });
+
+    // A task window pinned to every desktop has no workspace of its own, so its link goes to the task's workspace, as a
+    // link in the panel (pinned the same way) does.
+    [Fact]
+    public void A_link_in_a_pinned_window_opens_in_the_tasks_workspace() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var sparrow = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow");
+        var gepha = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "GEPHA");
+        var id = t.Tasks.AddNote("Services ticket", sparrow.Id).Value.Id;
+        Assert.True(t.Tasks.Describe(id, "The [ticket](https://example.com/browse/SHAR-13).").IsSuccess);
+        Assert.True(t.Board.OpenWindow(id).IsSuccess);
+        var window = t.Board.WindowOf(id)!;
+        var handle = new WindowHandle(window.EnsureHandle());
+        t.Harness.Desktops.Placements[handle] = gepha.DesktopId!.Value;
+        t.Harness.Desktops.PinnedWindows.Add(handle);
+        t.Harness.Desktops.CurrentId = gepha.DesktopId!.Value;
+
+        var description = Inside(window).OfType<RichTextBox>().Single(box => Equals(box.Tag, TaskDetailWindow.DescriptionTag));
+        var link = Assert.Single(description.Document.Blocks.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<Hyperlink>()));
+        link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+
+        Assert.Equal(sparrow.DesktopId!.Value, t.Harness.Desktops.Switched.Last());
         Assert.Equal([new Uri("https://example.com/browse/SHAR-13")], t.Opened);
     });
 

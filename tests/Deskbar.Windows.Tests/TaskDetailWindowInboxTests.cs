@@ -556,9 +556,10 @@ public partial class TaskDetailWindowInboxTests
         Assert.True(window.IsVisible);
     });
 
-    // A link in the description goes to the task's workspace first, as in the panel and the old window.
+    // A link in the page's description opens where the window is, with no switch to the task's workspace (Deskbar task
+    // ffb4737e, TasksBoard.OpenLink): the page in a window goes through the window's own actions, as the old look does.
     [Fact]
-    public void A_link_in_the_page_opens_in_the_tasks_workspace() => StaThread.Run(() =>
+    public void A_link_in_the_page_opens_where_the_window_is() => StaThread.Run(() =>
     {
         using var t = Build();
         var id = t.Tasks.AddNote("Services ticket", t.Sparrow).Value.Id;
@@ -568,7 +569,7 @@ public partial class TaskDetailWindowInboxTests
         var link = Inside(window).OfType<RichTextBox>().SelectMany(b => b.Document.Blocks.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<Hyperlink>())).Single();
         link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
 
-        Assert.Equal([t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow").DesktopId!.Value], t.Harness.Desktops.Switched);
+        Assert.Empty(t.Harness.Desktops.Switched);
         Assert.Equal([new Uri("https://example.com/browse/SHAR-13")], t.Opened);
     });
 
