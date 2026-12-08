@@ -403,6 +403,10 @@ public static class ClaudeChat
                 && usage.TryGetProperty("output_tokens", out var output) && output.ValueKind == JsonValueKind.Number && output.TryGetInt64(out var tokens))
                 lane.Spent(messageId, tokens);
             if (isError || Str(message, "stop_reason") is "end_turn" or "stop_sequence" or "refusal") lane.EndTurn(at);
+            // Whether the API answers this session (task c068d020): a usage-limit error (one naming its reset) says it does
+            // not; a real reply, or an error of another kind, says it does. The Lane's "held by the usage limit" section has why.
+            if (isError && ClaudeTranscript.ResetsAtOf(root).HasValue) lane.LimitStopped(at);
+            else lane.Answered(at);
         }
 
         static void AddUser(Lane lane, JsonElement root)
@@ -793,7 +797,10 @@ public static class ClaudeChat
 
         public void StartTurn(Maybe<DateTimeOffset> at)
         {
-            if (working) return;
+            // A turn held by the usage limit was never sent (see "held by the usage limit"), so a prompt during the hold
+            // (Deskbar's wake, the owner's words) starts the turn afresh at its own time; otherwise the clock would count
+            // the whole hold once the first reply lifts it.
+            if (working && !held) return;
             working = true;
             since = at;
             spent.Clear();
@@ -814,6 +821,44 @@ public static class ClaudeChat
             if (at.HasValue && since.HasValue && at.Value < since.Value) return;
             working = false;
         }
+
+        // ---- held by the usage limit (task c068d020) ------------------------------------------------------------------
+        //
+        // "working, or limited?" (Petre, 2026-12-08, a screenshot): a task's page said "Working · thinking · turn 8 m 47 s"
+        // right under Claude Code's "You've hit your 5-hour limit · resets 5:30pm". Measured in that session's transcript:
+        // the limit's error ended the turn at 12:56:37.765, and 59 ms later Claude Code wrote a finished subagent's report
+        // as a user line. A report starts a turn (AddUser), but Claude Code sent nothing: no request, no reply and no second
+        // error followed until Deskbar woke the session 39 minutes later, and only then did the report go out with the wake.
+        // A prompt typed after a limit stop is different (measured over this machine's transcripts the same day): Claude
+        // Code sends it, and the refusal comes back in under a second.
+        // So a turn started after a limit stop is not shown as work until the API has answered again: the first reply, or
+        // an error that is not the limit's, ends the hold, and another limit error keeps it. While held, Progress says the
+        // session is not working, which hides the page's working line and plan (ChatProgressPanel) and keeps a finished
+        // task's page from reading as Claude working (InboxTabs.WithTurnUnderWay). The cost is a few seconds after a
+        // resume, between Deskbar's prompt and the first reply line, when the page shows no working line yet.
+        // Claude Code re-appends earlier lines (the file's comment on lines written twice), so a copy is placed by its time:
+        // a limit error older than the last answer, or an answer older than the last limit error, changes nothing.
+        bool held;
+        Maybe<DateTimeOffset> heldAt;
+        Maybe<DateTimeOffset> answeredAt;
+
+        public void LimitStopped(Maybe<DateTimeOffset> at)
+        {
+            if (at.HasValue && answeredAt.HasValue && at.Value < answeredAt.Value) return;
+            held = true;
+            heldAt = Latest(heldAt, at);
+        }
+
+        public void Answered(Maybe<DateTimeOffset> at)
+        {
+            if (at.HasValue && heldAt.HasValue && at.Value < heldAt.Value) return;
+            held = false;
+            answeredAt = Latest(answeredAt, at);
+        }
+
+        // Each moment only moves forward: a line with no time, or an older one, keeps the one already known.
+        static Maybe<DateTimeOffset> Latest(Maybe<DateTimeOffset> known, Maybe<DateTimeOffset> at) =>
+            !at.HasValue ? known : !known.HasValue || at.Value > known.Value ? at : known;
 
         public void Spent(string? messageId, long tokens)
         {
@@ -1078,7 +1123,8 @@ public static class ClaudeChat
             public Maybe<DateTimeOffset> EndedAt { get; init; }
         }
 
-        public ChatProgress Progress() => new(working, since, spent.Values.Sum() + spentUnnamed,
+        // A turn held by the usage limit is not work (see "held by the usage limit").
+        public ChatProgress Progress() => new(working && !held, since, spent.Values.Sum() + spentUnnamed,
             plan.Select(p => new PlanItem(p.Text, p.State)).ToList())
         {
             StepCount = stepCount,
