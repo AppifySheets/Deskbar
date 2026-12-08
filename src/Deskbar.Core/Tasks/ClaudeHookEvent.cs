@@ -189,6 +189,11 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
             var session = Text(root, "session_id");
             if (hookEvent.HasNoValue) return Result.Failure<ClaudeHookEvent>("the hook's JSON has no hook_event_name");
             if (session.HasNoValue) return Result.Failure<ClaudeHookEvent>("the hook's JSON has no session_id");
+            // The reserved author ids are no session's (task 942ed8f3, TaskComment.IsReservedAuthor): Claude Code's ids are
+            // GUIDs, so a hook carrying "manager" or "deskbar" was written by hand, and acting on it could join a task as that
+            // author and then post a question the thread shows as the manager's or Deskbar's own. Refused like a hook with no id.
+            if (TaskComment.IsReservedAuthor(session.Value.Trim()))
+                return Result.Failure<ClaudeHookEvent>($"the hook's session_id {session.Value} is a name Deskbar keeps for its own lines");
 
             return new ClaudeHookEvent(hookEvent.Value, session.Value, Text(root, "cwd").GetValueOrDefault(""),
                 Text(root, "source"), IsHeadless(entrypoint, attended, job, session.Value), Text(root, "transcript_path"))

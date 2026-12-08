@@ -46,6 +46,19 @@ public class ClaudeHookEventTests
         Assert.Equal(@"C:\repos\hookproj", end.Folder);
     }
 
+    // A hook whose session_id is a reserved author id (task 942ed8f3) is refused: Claude Code never sends one, and acting on
+    // it could join a task as the manager or Deskbar and post a question under that name.
+    [Theory]
+    [InlineData("manager")]
+    [InlineData("deskbar")]
+    [InlineData("Manager")]
+    public void A_hook_naming_a_reserved_author_id_is_refused(string session)
+    {
+        var json = $$"""{"session_id":"{{session}}","cwd":"C:\\repos\\hookproj","hook_event_name":"UserPromptSubmit","prompt":"x"}""";
+
+        Assert.True(ClaudeHookEvent.Parse(json, "claude-vscode", "1").IsFailure);
+    }
+
     // The folder is kept exactly as Claude Code sent it. The SDK run in the probes reported an 8.3 short path; matching
     // it against a VS Code window's title is Task 8's job, which normalises both sides first.
     [Fact]
