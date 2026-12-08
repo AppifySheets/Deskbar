@@ -189,8 +189,9 @@ public static class WaiterHold
     // among them, changed nothing measured). Measured with this change, a published single-file build side by side with
     // 2.6.185 for five minutes at the real 2-second tick: this one stayed at 26.4 to 26.9 MB private and about 6 MB working
     // set, flat, while 2.6.185 climbed from 29.0 to 30.2 MB private with a 33 MB working set, on its way to the 50; nudged,
-    // each minute's trim took it from 45 back to 27. What is left, about 27 MB, is the single-file exe's own floor: the
-    // compressed bundle's assemblies, unpacked into private memory (the same build published uncompressed held 9 to 11 MB).
+    // each minute's trim took it from 45 back to 27. Those 27 MB were the single-file exe's own floor: the compressed
+    // bundle's assemblies, unpacked into private memory. The same build published uncompressed held 9 to 11 MB, so the
+    // release is published uncompressed since (release.yml's publish step).
     // A full collection of a heap this small, once a minute, costs well under a millisecond.
     static void TrimMemory()
     {

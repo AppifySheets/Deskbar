@@ -13,7 +13,7 @@ namespace Deskbar.App;
 // dialog for exactly that reason, and progress has to travel the same road.
 //
 // The tray tooltip it replaces was worse than nothing here: it only appears if you happen to hover the
-// tray icon, which nobody does while waiting for something they just asked for. A ~75MB download over a
+// tray icon, which nobody does while waiting for something they just asked for. A ~190 MB download over a
 // slow link is long enough to look like a click that did nothing, which is the complaint that started this
 // whole flow.
 //

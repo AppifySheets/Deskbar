@@ -173,12 +173,15 @@ git clone https://github.com/AppifySheets/Deskbar.git
 cd Deskbar
 dotnet publish src/Deskbar.App/Deskbar.App.csproj -c Release -r win-x64 `
   --self-contained true -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true `
   -o artifacts/publish
 ```
 
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download). The result is a single exe
-of roughly 75 MB in `artifacts/publish`. It is not trimmed, because WPF is not trim-safe.
+of roughly 190 MB in `artifacts/publish`. It is not trimmed, because WPF is not trim-safe, and not
+compressed, because a compressed exe unpacks itself into the private memory of every process it
+starts as, including each Claude Code hook's `ctl` (the release workflow's publish step has the
+numbers).
 
 ## The bar
 

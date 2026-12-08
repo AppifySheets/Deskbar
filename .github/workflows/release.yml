@@ -371,8 +371,19 @@ jobs:
         #                           does NOT need to install anything first. That matters more
         #                           than file size for an app being handed to colleagues.
         #   PublishSingleFile       one file to download, copy and run.
-        #   EnableCompressionInSingleFile  cuts the result from ~175 MB to ~74 MB. Costs a
-        #                           little startup time while it decompresses.
+        #   NOT compressed          EnableCompressionInSingleFile=false, on purpose (task
+        #                           46e9b000). Compression cut the exe from ~190 MB to ~80 MB,
+        #                           but every process this exe starts as then unpacked its
+        #                           assemblies into its OWN private memory, and this exe starts
+        #                           many: a `ctl` for every Claude Code hook, and one waiting
+        #                           comment-waiter client per idle Claude session. Measured on
+        #                           2026-12-08, same commit both ways: a waiting client held
+        #                           about 27 MB private compressed against 9 to 11 MB
+        #                           uncompressed (whose assemblies are mapped from the file and
+        #                           shared), and a `ctl help` started in about 160 ms against
+        #                           100 ms. Twenty idle sessions are ~350 MB of RAM; the price is
+        #                           a bigger download per update. Do not turn it back on without
+        #                           weighing that again.
         #   IncludeNativeLibrariesForSelfExtract  WPF drags native libraries along; without
         #                           this they would sit beside the exe instead of inside it,
         #                           which defeats the point of a single file.
@@ -387,7 +398,7 @@ jobs:
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true
+          -p:EnableCompressionInSingleFile=false
           -p:DebugType=none
           -o artifacts/publish
 

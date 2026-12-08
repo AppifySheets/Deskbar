@@ -142,7 +142,7 @@ public static class UpdateService
     // github.com's answer, for when the API refused (WebFallback has the reasoning and the two requests).
     // Both are HEADs on a client that does NOT follow redirects, because the redirect itself is the answer:
     // where releases/latest points names the tag, and whether the download URL redirects says the exe is on
-    // the release. Following them would fetch a release page and then 75 MB of exe to learn the same two
+    // the release. Following them would fetch a release page and then 190 MB of exe to learn the same two
     // facts.
     internal static Task<Result<ReleaseInfo>> LatestFromWebAsync(CancellationToken cancel) =>
         Guarded(async () =>
@@ -225,7 +225,7 @@ public static class UpdateService
                 if (!response.IsSuccessStatusCode)
                     return Result.Failure<string>($"download returned {(int)response.StatusCode}");
 
-                // Streamed rather than buffered: the asset is ~75 MB, and ReadAsByteArrayAsync
+                // Streamed rather than buffered: the asset is ~190 MB, and ReadAsByteArrayAsync
                 // would hold all of it in memory before a byte reaches disk.
                 await using var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
                 await using var file = File.Create(partial);
@@ -251,7 +251,7 @@ public static class UpdateService
     // indeterminate for the whole download because this used Stream.CopyToAsync, which reports nothing, so the
     // progress callback the window was built around was never once called.
     //
-    // Reported about ten times a second rather than on every 80 KB chunk, which for a 75 MB file would be a
+    // Reported about ten times a second rather than on every 80 KB chunk, which for a 190 MB file would be a
     // thousand dispatcher calls, and always once at the end so the bar reaches the full width.
     internal static async Task CopyWithProgress(Stream source, Stream target, long total, Action<long, long>? onProgress, CancellationToken cancel)
     {

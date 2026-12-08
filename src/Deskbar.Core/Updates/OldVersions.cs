@@ -5,7 +5,7 @@ namespace Deskbar.Core.Updates;
 // Which published exes beside the running one are old enough to delete.
 //
 // An update is a NEW FILE downloaded next to the running exe (UpdateService.DownloadAsync), and nothing
-// ever removed the old ones: at 74 MB each a folder of releases grew without end. So when a published
+// ever removed the old ones: at 80 to 190 MB each a folder of releases grew without end. So when a published
 // version starts it clears the versions older than the one it replaced, and KEEPS that one, so a person
 // who dislikes the new version can still go back a step. With 1, 2 and 3 in the folder, starting 3
 // deletes 1 and leaves 2 and 3.
