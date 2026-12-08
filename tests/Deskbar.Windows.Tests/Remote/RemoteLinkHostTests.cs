@@ -96,6 +96,25 @@ public sealed class RemoteLinkHostTests
         }
     }
 
+    // Right after the role is switched on the server is still being brought up and its status is still Off, which read as
+    // "not running yet. Off" and looked like the switch had not taken. The wording must say it is starting instead.
+    [Fact]
+    public async Task A_code_asked_for_just_after_switching_on_says_the_server_is_starting_not_off()
+    {
+        await using var h = new Harness([Lan]);
+        h.Manager.SetRemoteListen(null, h.Port);
+        h.Manager.SetRemoteServer(true);
+
+        var asked = h.Host.NewPairingCode();
+
+        // The server may already be up on a fast machine; only a refusal has wording to check.
+        if (asked.IsFailure)
+        {
+            Assert.DoesNotContain(". Off", asked.Error);
+            Assert.Contains("starting", asked.Error);
+        }
+    }
+
     [Fact]
     public async Task A_server_on_a_lan_address_moves_to_tailscale_when_it_appears()
     {

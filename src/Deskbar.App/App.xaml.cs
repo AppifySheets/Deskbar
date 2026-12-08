@@ -4158,7 +4158,9 @@ public partial class App : Application
             // Task eb28fb28: the tools Deskbar's sessions need, found or missing, and the button that installs the missing.
             tools: new ManageWindow.ToolActions(
                 Deskbar.Windows.Claude.ToolLocator.Missing,
-                () => claudeActions?.InstallTools() ?? Result.Failure("Claude sessions are not ready yet. Try again in a moment.")));
+                () => claudeActions?.InstallTools() ?? Result.Failure("Claude sessions are not ready yet. Try again in a moment.")),
+            // Plan task 8: the "Claude sessions on another PC" section pairs, shows and sets up the remote link.
+            remote: remoteLink);
         manageWindow.Closed += (_, _) => manageWindow = null;
         manageWindow.Show();
     }
