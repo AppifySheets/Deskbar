@@ -213,6 +213,70 @@ public class ClaudeChatProgressTests
         Assert.False(ProgressOf(Human("Go"), limit).Working);
     }
 
+    // ---- held by the usage limit (task c068d020) ---------------------------------------------------------------------
+    //
+    // The limit's error in the shape measured on 2026-12-08 (Claude Code 2.1.339): an API error line naming its reset in
+    // apiErrorParams.rate_limit_info.resetsAt. Ids, times and words made up.
+
+    static string LimitError(string at = "2026-01-02T03:04:06Z") =>
+        $$$"""{"type":"assistant","uuid":{{{J("l-" + at)}}},"timestamp":{{{J(at)}}},"isApiErrorMessage":true,"error":"rate_limit","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1767330000}},"message":{"id":{{{J("lm-" + at)}}},"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"You've hit your 5-hour limit"}]}}""";
+
+    static string Reply(string text, string at) =>
+        $$$"""{"type":"assistant","uuid":{{{J("a-" + text)}}},"timestamp":{{{J(at)}}},"message":{"id":{{{J("m-" + text)}}},"model":"claude-test","stop_reason":"end_turn","usage":{"output_tokens":3},"content":[{"type":"text","text":{{{J(text)}}}}]}}""";
+
+    // The case in the screenshot: a subagent's report written right after the limit's error starts a turn Claude Code
+    // never sends, so the page must not say "Working" under the limit's message.
+    [Fact]
+    public void A_report_written_after_a_limit_stop_is_not_work() =>
+        Assert.False(ProgressOf(Human("Go"), LimitError(), Notification("a1", "completed", "2026-01-02T03:04:07Z")).Working);
+
+    [Fact]
+    public void A_prompt_after_a_limit_stop_is_not_work_until_the_api_answers()
+    {
+        Assert.False(ProgressOf(Human("Go"), LimitError(), Human("Carry on", "2026-01-02T03:30:00Z")).Working);
+        // Refused again: still held.
+        Assert.False(ProgressOf(Human("Go"), LimitError(), Human("Carry on", "2026-01-02T03:30:00Z"), LimitError("2026-01-02T03:30:01Z")).Working);
+    }
+
+    [Fact]
+    public void A_reply_after_a_limit_stop_shows_the_turn_again() =>
+        Assert.True(ProgressOf(Human("Go"), LimitError(),
+            Human("Carry on", "2026-01-02T05:00:00Z"),
+            Tool("t1", "Read", Input(new { file_path = @"C:\work\app\a.cs" }), at: "2026-01-02T05:00:04Z")).Working);
+
+    // The review of task c068d020: the turn the wake starts is timed from the wake, not from the report the hold hid.
+    [Fact]
+    public void A_wake_after_a_held_report_times_the_turn_from_the_wake()
+    {
+        var progress = ProgressOf(Human("Go"), LimitError(), Notification("a1", "completed", "2026-01-02T03:04:07Z"),
+            Human("Carry on", "2026-01-02T03:45:00Z"),
+            Tool("t1", "Read", Input(new { file_path = @"C:\work\app\a.cs" }), at: "2026-01-02T03:45:04Z"));
+
+        Assert.True(progress.Working);
+        Assert.Equal(DateTimeOffset.Parse("2026-01-02T03:45:00Z"), progress.Since.Value);
+    }
+
+    // Claude Code re-appends earlier lines: an old reply copied after the limit's error does not lift the hold, and an old
+    // limit error copied after a later reply does not bring it back.
+    [Fact]
+    public void Copies_of_older_lines_leave_the_hold_as_it_is()
+    {
+        Assert.False(ProgressOf(Human("Go"), LimitError("2026-01-02T03:04:06Z"), Reply("Old", "2026-01-02T03:00:00Z"),
+            Notification("a1", "completed", "2026-01-02T03:04:07Z")).Working);
+        Assert.True(ProgressOf(Human("Go"), LimitError("2026-01-02T03:04:06Z"),
+            Human("Carry on", "2026-01-02T05:00:00Z"),
+            Tool("t1", "Read", Input(new { file_path = @"C:\work\app\a.cs" }), at: "2026-01-02T05:00:04Z"),
+            LimitError("2026-01-02T03:04:06Z")).Working);
+    }
+
+    // An error that is not the limit's (an overloaded server) means the API answers: the next prompt is work at once.
+    [Fact]
+    public void An_error_of_another_kind_holds_nothing()
+    {
+        const string overloaded = """{"type":"assistant","uuid":"e1","timestamp":"2026-01-02T03:04:06Z","isApiErrorMessage":true,"message":{"id":"m5","model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}]}}""";
+        Assert.True(ProgressOf(Human("Go"), overloaded, Human("Again", "2026-01-02T03:05:00Z")).Working);
+    }
+
     // An old end line written again later carries its old time: it must not end the turn under way.
     [Fact]
     public void A_copy_of_an_earlier_end_line_leaves_the_turn_alone() =>
