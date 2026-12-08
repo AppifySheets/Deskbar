@@ -123,10 +123,15 @@ public sealed partial class RemoteControl
         // finish a task, and join, ask, answered, comment --session and the rest would answer another session's question
         // or speak as that session. Its own ids come from `task show`, so it can name any session.
         if (byManager && session is not null) return ControlReply.Fail(args is ["done"] ? ManagerSession.Refusal : ManagerSession.JoinRefusal);
+        // The reserved author ids (TaskComment.IsReservedAuthor) are refused before anything is looked up or stored: no real
+        // session has one, and a session form under one would join a task as "manager" or "deskbar" and then comment, ask
+        // or settle under that name, so its lines would show as the manager's or Deskbar's own (task 942ed8f3).
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
                 ? ControlReply.Fail("--session needs the session's id")
-                : SessionTask(service, args, session.Trim(), from);
+                : TaskComment.IsReservedAuthor(session.Trim())
+                    ? ControlReply.Fail($"--session {session.Trim()} is a name Deskbar keeps for its own lines, not a session's id. Pass your own session id, the one your briefing gives.")
+                    : SessionTask(service, args, session.Trim(), from);
         return args switch
         {
             // The manager's own question (task 61e4d143, ManagerQuestion): `task ask -` from its folder, with no --session
