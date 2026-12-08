@@ -25,11 +25,15 @@ public static class LinkProtocol
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
-// Proof is base64 of HMAC-SHA256(key: normalized code, data: the certificate fingerprint the client saw).
-public sealed record PairRequest(int Protocol, string Proof, string Machine, string AppVersion) : LinkMessage;
+// Nonce is base64 of 16 random bytes the client drew for this one attempt; Proof is base64 of
+// PairingProof.Client (the code over "client", the certificate fingerprint the client saw and Nonce).
+public sealed record PairRequest(int Protocol, string Proof, string Nonce, string Machine, string AppVersion) : LinkMessage;
 
 // Server to client, pairing accepted. ClientKey is base64 of 32 random bytes the client keeps for later Hellos.
-public sealed record PairGranted(Guid ServerId, string Machine, string AppVersion, string ClientKey) : LinkMessage;
+// ServerProof is base64 of PairingProof.Server: the code over "server", the server's fingerprint, the
+// client's Nonce and every other field of this grant. The client checks it before it stores anything,
+// so a machine that answers the dial without knowing the code cannot get itself pinned.
+public sealed record PairGranted(Guid ServerId, string Machine, string AppVersion, string ClientKey, string ServerProof) : LinkMessage;
 
 // Client to server on every later connection, authenticated by the key from PairGranted.
 public sealed record Hello(int Protocol, string ClientKey, string Machine, string AppVersion) : LinkMessage;

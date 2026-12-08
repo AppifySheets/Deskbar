@@ -9,7 +9,8 @@ namespace Deskbar.Core.Remote;
 //
 // Pairing is trust on first use, guarded by the code: the first connection accepts whatever
 // certificate the server shows, proves the code against that certificate's fingerprint, and pins
-// the fingerprint. Every later connection accepts only that certificate.
+// the fingerprint only once the server has proved the code back (ServerProof in the grant, bound to
+// a fresh nonce). Every later connection accepts only that certificate.
 //
 // Threads: dialing and the conversation run on the thread pool. State lives behind one lock and is
 // published outside it through LatestStatus. Each dial loop carries a generation number; Pair and
@@ -78,15 +79,24 @@ public sealed class LinkClient : IAsyncDisposable
             var connected = await Connect(ws, uri.Value, disposing.Token).ConfigureAwait(false);
             if (connected.IsFailure || seen is null) return Result.Failure<Pairing>(NoAnswer(endpoint.ToString()));
 
-            var proof = Convert.ToBase64String(PairingProof.Of(code.Value, seen));
-            if ((await LinkWire.Send(ws, new PairRequest(LinkProtocol.Version, proof, me.Machine, me.AppVersion), disposing.Token).ConfigureAwait(false)).IsFailure)
+            // A fresh nonce per attempt, so the server's proof in the grant is good for this attempt
+            // only and a proof recorded from an earlier pairing cannot be replayed (see PairingProof).
+            var nonce = RandomNumberGenerator.GetBytes(16);
+            var proof = Convert.ToBase64String(PairingProof.Client(code.Value, seen, nonce));
+            var request = new PairRequest(LinkProtocol.Version, proof, Convert.ToBase64String(nonce), me.Machine, me.AppVersion);
+            if ((await LinkWire.Send(ws, request, disposing.Token).ConfigureAwait(false)).IsFailure)
                 return Result.Failure<Pairing>(NoAnswer(endpoint.ToString()));
 
             var answer = await ReceiveFirst(ws, disposing.Token).ConfigureAwait(false);
             await LinkWire.Close(ws, disposing.Token).ConfigureAwait(false);
             return (answer.IsSuccess ? answer.Value : null) switch
             {
-                PairGranted g => Keep(new Pairing(endpoint.ToString(), Convert.ToBase64String(seen), g.ClientKey, g.ServerId, g.Machine)),
+                // The grant is kept only when it proves the code for THIS attempt's nonce, checked
+                // before anything is stored. Accepting any certificate above only authenticated us
+                // to the server; this is what authenticates the server to us.
+                PairGranted g when ServerProved(g, code.Value, seen, nonce) =>
+                    Keep(new Pairing(endpoint.ToString(), Convert.ToBase64String(seen), g.ClientKey, g.ServerId, g.Machine)),
+                PairGranted => Result.Failure<Pairing>(ServerUnproved),
                 Refused r => Result.Failure<Pairing>(Explain(r)),
                 _ => Result.Failure<Pairing>($"{endpoint} did not answer the pairing."),
             };
@@ -96,6 +106,18 @@ public sealed class LinkClient : IAsyncDisposable
             return Result.Failure<Pairing>(NoAnswer(endpoint.ToString()));
         }
     }
+
+    // Whoever answered the dial got any certificate accepted, so a grant on its own proves nothing:
+    // a spoofed or mistyped address, or a hostile peer on the same network, could send one without
+    // knowing the code and have its certificate pinned. Only a machine that was shown the code can
+    // make ServerProof for our fingerprint and nonce (PairingProof.Server). A proof that is not even
+    // base64 is as wrong as any other; ServerMatches compares in fixed time.
+    static bool ServerProved(PairGranted g, string code, byte[] fingerprint, byte[] nonce) =>
+        LinkWire.FromBase64(g.ServerProof).Match(
+            proof => PairingProof.ServerMatches(proof, code, fingerprint, nonce, g),
+            () => false);
+
+    const string ServerUnproved = "That PC did not prove it showed this code. Check the address and try again.";
 
     Result<Pairing> Keep(Pairing pairing) =>
         pairing.SaveTo(secrets).Map(() => pairing).Tap(p => Dial(p));

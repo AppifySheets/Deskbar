@@ -34,6 +34,11 @@ public sealed class LinkServer : IAsyncDisposable
     // The pause after a failed accept (see AcceptLoop).
     static readonly TimeSpan AcceptRetry = TimeSpan.FromMilliseconds(250);
 
+    // How often a connected client's last-seen time is written to the store while it stays
+    // connected. Every connect writes at once; heartbeats (every 20 s) write at most this often, so
+    // a restart loses at most this much of "last seen" and the disk is not touched three times a minute.
+    static readonly TimeSpan SeenWriteEvery = TimeSpan.FromMinutes(5);
+
     readonly TcpListener listener;
     readonly X509Certificate2 certificate;
     readonly LinkIdentity me;
@@ -56,13 +61,16 @@ public sealed class LinkServer : IAsyncDisposable
     Peer? current;
     string? pairedMachine;
     DateTimeOffset? lastSeen;
+    // When last seen was last written to the store (see SeenWriteEvery).
+    DateTimeOffset seenWritten;
 
     // The client on the other end of an authenticated connection. Id tells two connections from
-    // the same machine apart (a stale socket and its replacement).
-    sealed record Peer(long Id, WebSocket Socket, string Machine, string Version, DateTimeOffset LastSeen);
+    // the same machine apart (a stale socket and its replacement). KeyHash names its stored record,
+    // which is where its last-seen time is written.
+    sealed record Peer(long Id, WebSocket Socket, string Machine, string Version, DateTimeOffset LastSeen, string KeyHash);
 
     LinkServer(TcpListener listener, X509Certificate2 certificate, LinkIdentity me, ISecretStore secrets, LinkTimings timings, string endpoint,
-        string? pairedMachine)
+        PairedClient? paired)
     {
         this.listener = listener;
         this.certificate = certificate;
@@ -70,7 +78,10 @@ public sealed class LinkServer : IAsyncDisposable
         this.secrets = secrets;
         this.timings = timings;
         this.endpoint = endpoint;
-        this.pairedMachine = pairedMachine;
+        // The paired client as stored, last-seen time included, so a restarted server still says
+        // when it was last seen instead of "has not connected yet".
+        pairedMachine = paired?.Machine;
+        lastSeen = paired?.LastSeen;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         Fingerprint = LinkCertificate.Fingerprint(certificate);
         status = new LatestStatus(Snapshot);
@@ -85,10 +96,10 @@ public sealed class LinkServer : IAsyncDisposable
     // 30 s later would then report "in use" until a garbage collection. After Listen nothing here throws.
     public static Result<LinkServer> Start(IPAddress address, int port, LinkIdentity me, ISecretStore secrets, LinkTimings timings)
     {
-        var pairedMachine = ClientKeys.From(secrets).Clients.FirstOrDefault()?.Machine;
+        var paired = ClientKeys.From(secrets).Clients.FirstOrDefault();
         return LoadCertificate(secrets).Bind(certificate => Listen(address, port).Match(
             listener => Result.Success(new LinkServer(listener, certificate, me, secrets, timings,
-                new LinkEndpoint(address.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port).ToString(), pairedMachine)),
+                new LinkEndpoint(address.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port).ToString(), paired)),
             error =>
             {
                 certificate.Dispose();
@@ -345,10 +356,10 @@ public sealed class LinkServer : IAsyncDisposable
     Task Refuse(WebSocket ws, string reason) =>
         LinkWire.SendAndClose(ws, new Refused(reason, LinkProtocol.Version, me.Machine), stopping.Token);
 
-    // A client that wants to pair. Its proof is HMAC(code, the fingerprint it saw); checking it
-    // against OUR fingerprint is what defeats a man in the middle, who would have shown the client
-    // a different certificate. The window counts wrong tries and locks after five, so the 50-bit
-    // code cannot be guessed online.
+    // A client that wants to pair. Its proof is the code over "client", the fingerprint it saw and
+    // its nonce (PairingProof); checking it against OUR fingerprint is what defeats a man in the
+    // middle, who would have shown the client a different certificate. The window counts wrong
+    // tries and locks after five, so the 50-bit code cannot be guessed online.
     async Task Pair(WebSocket ws, PairRequest request)
     {
         PairingWindow? open;
@@ -364,7 +375,10 @@ public sealed class LinkServer : IAsyncDisposable
         // against the window like any other wrong proof (an empty array never matches). Check must
         // not get a null array, and the reader guarantees Proof is not null.
         var proof = LinkWire.FromBase64(request.Proof).GetValueOrDefault([]);
-        var checkedProof = open.Check(proof, Fingerprint, DateTimeOffset.UtcNow);
+        // The same for a nonce that is not base64: the client signed whatever bytes it sent, so a
+        // nonce we cannot read makes its proof unverifiable, which is a wrong proof.
+        var nonce = LinkWire.FromBase64(request.Nonce).GetValueOrDefault([]);
+        var checkedProof = open.Check(proof, Fingerprint, nonce, DateTimeOffset.UtcNow);
         if (checkedProof.IsFailure)
         {
             await Refuse(ws, checkedProof.Error).ConfigureAwait(false);
@@ -395,9 +409,14 @@ public sealed class LinkServer : IAsyncDisposable
             await Refuse(ws, "store").ConfigureAwait(false);
             return;
         }
+        // The grant carries our half of the proof: the code over our fingerprint, the client's nonce
+        // and every field of the grant, so the client can tell this answer came from the PC that
+        // shows the code (see PairingProof). It is made over the grant with an empty proof and then
+        // filled in; Server ignores the ServerProof field, so the two agree.
+        var unsigned = new PairGranted(me.MachineId, me.Machine, me.AppVersion, Convert.ToBase64String(key), "");
+        var grant = unsigned with { ServerProof = Convert.ToBase64String(open.ServerProof(Fingerprint, nonce, unsigned)) };
         // The client closes this connection after storing the key, then dials again with Hello.
-        await LinkWire.SendAndClose(ws, new PairGranted(me.MachineId, me.Machine, me.AppVersion, Convert.ToBase64String(key)), stopping.Token)
-            .ConfigureAwait(false);
+        await LinkWire.SendAndClose(ws, grant, stopping.Token).ConfigureAwait(false);
     }
 
     // A paired client coming back. Its key is checked against the stored hash; a match makes this
@@ -405,21 +424,23 @@ public sealed class LinkServer : IAsyncDisposable
     async Task Welcome(WebSocket ws, Hello hello)
     {
         var key = LinkWire.FromBase64(hello.ClientKey);
-        var peer = new Peer(Interlocked.Increment(ref nextConnection), ws, hello.Machine, hello.AppVersion, DateTimeOffset.UtcNow);
+        Peer? peer = null;
         Peer? replaced = null;
-        var known = false;
         // The key check and becoming current happen under one lock, so Forget cannot run between them.
         lock (gate)
         {
-            known = key.HasValue && ClientKeys.From(secrets).Find(key.Value).HasValue;
-            if (known)
+            var keys = ClientKeys.From(secrets);
+            if (key.HasValue && keys.Find(key.Value).TryGetValue(out var known))
             {
+                peer = new Peer(Interlocked.Increment(ref nextConnection), ws, hello.Machine, hello.AppVersion, DateTimeOffset.UtcNow, known.KeyHash);
                 replaced = current;
                 current = peer;
                 lastSeen = peer.LastSeen;
+                // Every connect is written at once: it is rare, and it is the moment a restart must not lose.
+                WriteSeen(keys, peer);
             }
         }
-        if (!known)
+        if (peer is null)
         {
             await Refuse(ws, "key").ConfigureAwait(false);
             return;
@@ -452,8 +473,29 @@ public sealed class LinkServer : IAsyncDisposable
     {
         lock (gate)
             if (current?.Id == id)
+            {
                 current = current with { LastSeen = DateTimeOffset.UtcNow };
+                // A heartbeat writes only once SeenWriteEvery has passed since the last write.
+                if (current.LastSeen - seenWritten >= SeenWriteEvery) WriteSeen(ClientKeys.From(secrets), current);
+            }
         status.Publish();
+    }
+
+    // Writes the peer's last-seen time into its stored record. Called under gate, so it cannot race
+    // Forget or a new pairing: a record that is gone by now (Seen gives None) is not written back.
+    // Best effort: a store that will not save, or will not read (DPAPI may let an IO error through),
+    // only costs the time after a restart, so it must not end the connection that is being served.
+    void WriteSeen(ClientKeys keys, Peer peer)
+    {
+        try
+        {
+            keys.Seen(peer.KeyHash, peer.LastSeen).Tap(k => k.SaveTo(secrets));
+            seenWritten = peer.LastSeen;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Tried again at the next heartbeat past SeenWriteEvery, or at the next connect.
+        }
     }
 
     // Stops listening (the port is free when this returns), cuts every connection, and waits a few

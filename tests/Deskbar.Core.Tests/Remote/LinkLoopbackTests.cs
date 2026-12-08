@@ -289,7 +289,7 @@ public class LinkLoopbackTests
         server.NewPairingCode(DateTimeOffset.UtcNow);
         using var ws = await RawSocket(server);
 
-        await Send(ws, new PairRequest(LinkProtocol.Version, "not base64 at all!", "STRANGER", "1.0"));
+        await Send(ws, new PairRequest(LinkProtocol.Version, "not base64 at all!", "AAAAAAAAAAAAAAAAAAAAAA==", "STRANGER", "1.0"));
 
         Assert.Equal(new Refused("code", LinkProtocol.Version, ServerMe.Machine), await Receive(ws));
     }
@@ -350,6 +350,59 @@ public class LinkLoopbackTests
         var dropped = await Reach(server.Status, s => s.State == LinkState.Listening);
         Assert.Equal(ClientMe.Machine, dropped.PeerMachine);
         Assert.NotNull(dropped.LastSeen);
+    }
+
+    // The server is the always-on PC, and it reboots for updates. Its last-seen time must survive
+    // that, or Manage says "<PC> has not connected yet" about a client that connected an hour ago.
+    [Fact]
+    public async Task A_restarted_server_remembers_when_its_client_was_last_seen()
+    {
+        var serverSecrets = new MemorySecretStore();
+        var before = DateTimeOffset.UtcNow;
+        await using (var first = StartServer(serverSecrets))
+        await using (await PairedClient(first, new MemorySecretStore()))
+        {
+        }
+        var after = DateTimeOffset.UtcNow;
+
+        await using var second = StartServer(serverSecrets);
+        var listening = await Reach(second.Status, s => s.State == LinkState.Listening);
+
+        Assert.Equal(ClientMe.Machine, listening.PeerMachine);
+        Assert.NotNull(listening.LastSeen);
+        Assert.InRange(listening.LastSeen.Value, before, after);
+    }
+
+    // Last seen is written on connect, not on every heartbeat: a client that stays connected
+    // through a dozen heartbeats costs the store one write for the pairing and one for the connect.
+    [Fact]
+    public async Task Last_seen_is_written_on_connect_not_on_every_heartbeat()
+    {
+        var serverSecrets = new CountingStore(new MemorySecretStore());
+        await using var server = StartServer(serverSecrets);
+        await using var client = await PairedClient(server, new MemorySecretStore());
+
+        await Task.Delay(TimeSpan.FromMilliseconds(1200));
+
+        Assert.Equal(LinkState.Connected, (await Reach(server.Status, _ => true)).State);
+        Assert.Equal(2, serverSecrets.Saves(SecretNames.ClientKeys));
+    }
+
+    // Counts the saves per name, to see how often the server writes to disk.
+    sealed class CountingStore(ISecretStore inner) : ISecretStore
+    {
+        readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> saves = new();
+
+        public int Saves(string name) => saves.GetValueOrDefault(name);
+
+        public CSharpFunctionalExtensions.Result Save(string name, byte[] bytes)
+        {
+            saves.AddOrUpdate(name, 1, (_, n) => n + 1);
+            return inner.Save(name, bytes);
+        }
+
+        public CSharpFunctionalExtensions.Maybe<byte[]> Load(string name) => inner.Load(name);
+        public CSharpFunctionalExtensions.Result Delete(string name) => inner.Delete(name);
     }
 
     [Fact]

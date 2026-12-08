@@ -66,7 +66,10 @@ public sealed record Pairing(string Endpoint, string Fingerprint, string ClientK
 }
 
 // One paired client as the server knows it: only a hash of its key, never the key.
-public sealed record PairedClient(string KeyHash, string Machine, DateTimeOffset PairedAt);
+// LastSeen is when it last connected or was heard, kept here so the always-on server still knows
+// after a restart (otherwise Manage would say the client "has not connected yet"). It is optional
+// with a default so a record written before the field existed still loads, as never seen.
+public sealed record PairedClient(string KeyHash, string Machine, DateTimeOffset PairedAt, DateTimeOffset? LastSeen = null);
 
 // The server's list of paired clients. It holds a list so more than one can come later, but Pair
 // keeps one for now.
@@ -97,6 +100,14 @@ public sealed record ClientKeys(IReadOnlyList<PairedClient> Clients)
         var wanted = SHA256.HashData(key);
         return Clients.FirstOrDefault(c => Matches(c.KeyHash, wanted)) is { } found ? found : Maybe<PairedClient>.None;
     }
+
+    // The same list with the client of that key hash seen at a time. None when no client has that
+    // hash (it was forgotten or replaced meanwhile), so the caller has nothing to write back and
+    // cannot resurrect a deleted record.
+    public Maybe<ClientKeys> Seen(string keyHash, DateTimeOffset at) =>
+        Clients.Any(c => c.KeyHash == keyHash)
+            ? new ClientKeys(Clients.Select(c => c.KeyHash == keyHash ? c with { LastSeen = at } : c).ToList())
+            : Maybe<ClientKeys>.None;
 
     static string Hash(byte[] key) => Convert.ToBase64String(SHA256.HashData(key));
 
