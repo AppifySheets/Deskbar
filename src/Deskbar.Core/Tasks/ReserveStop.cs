@@ -314,14 +314,40 @@ public static class ReserveStop
     /// on purpose when usage spikes, usually just before the reserve, and must never be stopped by it (task baf83d68
     /// moved the cut-off from the window's start to the reserve's, which would otherwise catch it).
     /// </summary>
-    public static Maybe<DateTimeOffset> ExemptWakeAt(IEnumerable<WakeEntry> entries, string sessionId, DateTimeOffset now) =>
+    /// <param name="entries">The wake ledger's entries.</param>
+    /// <param name="sessionId">The session.</param>
+    /// <param name="now">Now, the investigators' answer.</param>
+    /// <param name="turnEnded">
+    /// When the session's hooks last reported a Stop that ended a turn (TaskService.TurnsEnded); none when not known (after a
+    /// restart). Decides how long an entry that landed in a running turn stays out of the way (see the remarks).
+    /// </param>
+    /// <remarks>
+    /// MESSAGES THAT LAND IN A RUNNING TURN DO NOT OWN IT (Deskbar task b99ae6c5). Measured on 2026-12-08 between 09:50 and
+    /// 10:19 (+04:00), with the week inside its reserve: the user's comment, his Reevaluate press and the manager's relay of
+    /// his words each resumed a session that the reserve stop had stopped earlier, and every one of those turns was stopped
+    /// again 14 to 30 seconds later. Each time the stop's own carry-on, held for a slot since the first stop, went into the
+    /// turn the user had just started (CommentWaker's INTO A TURN ALREADY RUNNING), was recorded as the session's latest
+    /// wake, and so stood in front of his. Eight nudged tasks, his "push it baby" and his "rebase" all ended that way. So an
+    /// entry of Deskbar's marked IntoTurn is passed over here while the turn it landed in runs: no Stop after it
+    /// (<paramref name="turnEnded"/> before it, or not known). Once that turn has ended the entry counts again, since the
+    /// session's next turn is the one it wakes (WakeLedger's CauseOf), and that turn is Deskbar's work. The user's own words
+    /// landing in a turn (an exempt reason) are never passed over: they say he wants the turn running, as before.
+    /// </remarks>
+    public static Maybe<DateTimeOffset> ExemptWakeAt(IEnumerable<WakeEntry> entries, string sessionId, DateTimeOffset now,
+        Maybe<DateTimeOffset> turnEnded = default) =>
         // The machine-busy pause (task c454d19a) is left out: it lands inside a running turn and starts none, so it must not
         // stand in front of the wake that did start the turn (review: Petre's own turn lost its exemption to it).
-        entries.Where(entry => entry.SessionId == sessionId && entry.Reason != WakeReason.MachineBusyPause)
+        entries.Where(entry => entry.SessionId == sessionId && entry.Reason != WakeReason.MachineBusyPause
+                && !InRunningTurn(entry, turnEnded))
             .OrderByDescending(entry => entry.At)
             .TryFirst()
             .Where(entry => Exempt.Contains(entry.Reason))
             .Map(entry => entry.Reason is WakeReason.UsageInvestigation or WakeReason.MemoryInvestigation ? now : entry.At);
+
+    // Deskbar's own message that landed in a turn still running (see ExemptWakeAt's remarks): marked IntoTurn, not one of
+    // the exempt reasons, and no Stop heard since it landed.
+    static bool InRunningTurn(WakeEntry entry, Maybe<DateTimeOffset> turnEnded) =>
+        entry.IntoTurn && !Exempt.Contains(entry.Reason) && turnEnded.Map(ended => ended < entry.At).GetValueOrDefault(true);
 
     /// <summary>
     /// The steps for this poll.

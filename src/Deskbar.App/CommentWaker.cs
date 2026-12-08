@@ -824,7 +824,13 @@ sealed class CommentWaker : IDisposable
                 // A retry's words were recorded when they first landed (Strand), so they are not recorded again.
                 else
                 {
-                    Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, turnBegan: midTurn);
+                    // Into a turn already running (task b99ae6c5): the mid-turn file, or the inbox of a session in a turn
+                    // by the cap's rule (InTurn). Marked so in the wake ledger, so the reserve stop does not let it take
+                    // that turn away from the wake that started it (ReserveStop.ExemptWakeAt).
+                    var intoTurn = midTurn.HasValue
+                        || listed.Any(agent => agent.SessionId == sessionId && InTurn(agent));
+                    Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, turnBegan: midTurn,
+                        intoTurn: intoTurn);
                     // Into the inbox of a running session with a live waiter: that waiter takes it within seconds and ends.
                     if (midTurn.HasNoValue && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess))
                         waiterTook = waiterTook.SetItem(sessionId, DateTimeOffset.UtcNow);
@@ -1723,12 +1729,15 @@ sealed class CommentWaker : IDisposable
     // seconds of a turn goes to the inbox, which is the old way, and one in the seconds after such an end still goes to
     // the mid-turn file, read at the next turn's first tool call or at its end. The ledger records it as landing now, so
     // the turn after it is charged to it as before; a mid-turn hand-over starts no turn of its own.
-    void Into(Guid taskId, string sessionId, string message, WakeReason reason, bool recorded = true, Maybe<DateTimeOffset> turnBegan = default)
+    // `intoTurn`: the session was in a turn when the words landed (task b99ae6c5, WakeEntry.IntoTurn), so the entry is marked
+    // as one that did not start the turn running now.
+    void Into(Guid taskId, string sessionId, string message, WakeReason reason, bool recorded = true, Maybe<DateTimeOffset> turnBegan = default,
+        bool intoTurn = false)
     {
         var landed = DateTimeOffset.UtcNow;
         (turnBegan.TryGetValue(out var began) ? inbox.DeliverNow(sessionId, message, began) : inbox.Deliver(sessionId, message))
             .Tap(() => trace?.Invoke($"comment waker: a comment is in {sessionId}'s {(turnBegan.HasValue ? "mid-turn file" : "inbox")}"))
-            .Tap(() => { if (recorded) recordWake(new WakeEntry(landed, sessionId, Maybe.From(taskId), reason)); })
+            .Tap(() => { if (recorded) recordWake(new WakeEntry(landed, sessionId, Maybe.From(taskId), reason, intoTurn)); })
             .TapError(e => tasks.Note(taskId, e));
     }
 

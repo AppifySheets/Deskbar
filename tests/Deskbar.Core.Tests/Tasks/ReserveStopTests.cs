@@ -231,6 +231,43 @@ public sealed class ReserveStopTests
     public void A_later_automatic_wake_takes_the_exemption_away() =>
         Assert.True(ReserveStop.ExemptWakeAt([Wake(10, WakeReason.UserStart), Wake(150, WakeReason.WatchNudge)], "s1", Now).HasNoValue);
 
+    static WakeEntry IntoTurn(int minutes, WakeReason reason) => Wake(minutes, reason) with { IntoTurn = true };
+
+    // Task b99ae6c5, measured 2026-12-08: the user's comment resumed a session the reserve had stopped, the stop's own held
+    // carry-on went into that turn 12 seconds later, and the next poll stopped the user's turn. A message of Deskbar's that
+    // landed in the running turn does not take it away from the wake that started it.
+    [Fact]
+    public void A_message_landing_in_the_users_turn_leaves_it_exempt() =>
+        Assert.Equal(WindowStart.AddMinutes(150),
+            ReserveStop.ExemptWakeAt([Wake(150, WakeReason.UserComment), IntoTurn(151, WakeReason.ReserveResume)], "s1", Now).Value);
+
+    // So does a Stop heard BEFORE the message landed: that was the end of an earlier turn, not of the one it landed in.
+    [Fact]
+    public void A_stop_before_the_message_landed_does_not_end_its_turn() =>
+        Assert.Equal(WindowStart.AddMinutes(150),
+            ReserveStop.ExemptWakeAt([Wake(150, WakeReason.UserComment), IntoTurn(152, WakeReason.WatchNudge)], "s1", Now,
+                Maybe.From(WindowStart.AddMinutes(151))).Value);
+
+    // Once the turn it landed in has ended, the message counts again: the waiter wakes the next turn with it, and that turn
+    // is Deskbar's own work, which the reserve stops.
+    [Fact]
+    public void Once_that_turn_ended_the_message_owns_the_next_one() =>
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(150, WakeReason.UserComment), IntoTurn(151, WakeReason.ReserveResume)], "s1", Now,
+            Maybe.From(WindowStart.AddMinutes(160))).HasNoValue);
+
+    // Only Deskbar's own messages stand aside: the user's own words landing in a turn of Deskbar's still say he wants it
+    // running, as before.
+    [Fact]
+    public void The_users_words_landing_in_a_turn_still_exempt_it() =>
+        Assert.Equal(WindowStart.AddMinutes(151),
+            ReserveStop.ExemptWakeAt([Wake(150, WakeReason.WatchNudge), IntoTurn(151, WakeReason.ManagerRelay)], "s1", Now).Value);
+
+    // An unmarked automatic wake (a resume, which starts a turn of its own) still takes the exemption away.
+    [Fact]
+    public void A_turn_deskbar_started_is_still_stopped() =>
+        Assert.True(ReserveStop.ExemptWakeAt([Wake(150, WakeReason.UserComment), IntoTurn(151, WakeReason.WatchNudge),
+            Wake(152, WakeReason.ReserveResume)], "s1", Now).HasNoValue);
+
     [Fact]
     public void A_latest_own_wake_exempts_the_session() =>
         Assert.Equal(WindowStart.AddMinutes(150),

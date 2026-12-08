@@ -84,7 +84,7 @@ public sealed partial class ClaudeSessions
                 item.Task.StatusLine,
                 // A Deskbar terminal attached to the session (`claude attach`) is where Petre types, and a prompt typed
                 // there leaves no wake in the ledger: an open window counts as his own work, now.
-                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now),
+                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now, TurnEndedOf(item.Session.Id)),
                 carriedOn.ContainsKey(item.Session.Id),
                 carriedOn.TryGetValue(item.Session.Id, out var sentAt)
                     && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue,
@@ -133,6 +133,12 @@ public sealed partial class ClaudeSessions
             return false;
         }
     }
+
+    // When the session's hooks last heard a Stop that ended a turn, for ReserveStop.ExemptWakeAt (task b99ae6c5): a message
+    // of Deskbar's that landed in the turn running since does not take that turn away from the wake that started it. Used
+    // by the reserve stop here and by the machine-busy pause (ClaudeSessions.MachineBusy.cs), which share the exemption.
+    Maybe<DateTimeOffset> TurnEndedOf(string sessionId) =>
+        tasks.TurnsEnded.TryGetValue(sessionId, out var ended) ? Maybe.From(ended) : Maybe<DateTimeOffset>.None;
 
     static Maybe<DateTimeOffset> LatestWake(IReadOnlyList<WakeEntry> entries, string sessionId, Func<WakeEntry, bool> which) =>
         entries.Where(entry => entry.SessionId == sessionId && which(entry))

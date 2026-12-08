@@ -149,7 +149,7 @@ public sealed partial class ClaudeSessions
                     item.Agent.Map(agent => ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded)).GetValueOrDefault(false),
                     item.Task.StatusLine,
                     // As the reserve stop: a Deskbar terminal on it is where Petre types, his own work now.
-                    WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now),
+                    WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now, TurnEndedOf(item.Session.Id)),
                     told,
                     told.HasValue && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= toldAt).HasValue,
                     busyCarriedOn.ContainsKey(item.Session.Id),

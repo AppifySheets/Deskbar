@@ -115,7 +115,13 @@ public enum WakeReason
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
-public sealed record WakeEntry(DateTimeOffset At, string SessionId, Maybe<Guid> TaskId, WakeReason Reason);
+/// <param name="IntoTurn">
+/// The words landed in a turn that was already running (Deskbar task b99ae6c5): the session's inbox or mid-turn file while
+/// it worked, so this entry did not start the turn it landed in. The reserve stop does not let such an entry of Deskbar's
+/// take that turn away from the wake that started it (ReserveStop.ExemptWakeAt). The turn after it is still charged to it
+/// (CauseOf, the header's rule), as before.
+/// </param>
+public sealed record WakeEntry(DateTimeOffset At, string SessionId, Maybe<Guid> TaskId, WakeReason Reason, bool IntoTurn = false);
 
 /// <summary>The pure half of the wake ledger: names, the file's line format, pruning and attribution.</summary>
 public static class WakeLedger
@@ -178,27 +184,42 @@ public static class WakeLedger
     // THE FILE'S LINE: the time (UTC, round-trip format), the session, the task ("-" for none) and the reason's name,
     // separated by tabs. A session id is a plain name (CommentInbox takes nothing else) and a reason's name has no tab, so
     // no field can contain the separator.
+    // An entry that landed in a running turn (WakeEntry.IntoTurn, task b99ae6c5) has a fifth field, IntoTurnMark; every
+    // other line keeps the four fields it always had. A build older than that skips a five-field line (Parse's rule for a
+    // line it cannot read), which only matters after a downgrade, for a week at most.
     const char Separator = '\t';
+
+    /// <summary>The fifth field of a line whose entry landed in a running turn (WakeEntry.IntoTurn).</summary>
+    public const string IntoTurnMark = "into-turn";
 
     /// <summary>One entry as a line of the ledger's file (no line ending).</summary>
     public static string Line(WakeEntry entry) =>
-        string.Join(Separator,
+        string.Join(Separator, new[]
+        {
             entry.At.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             entry.SessionId,
             entry.TaskId.Map(id => id.ToString("D")).GetValueOrDefault("-"),
-            Name(entry.Reason));
+            Name(entry.Reason),
+        }.Concat(entry.IntoTurn ? [IntoTurnMark] : []));
 
     /// <summary>
     /// The entry a line of the file holds; none for a line that is not one (cut short by a crash mid-write, edited by
     /// hand, or written by a later build with a reason this one does not know). Such a line is skipped, never fatal.
     /// </summary>
     public static Maybe<WakeEntry> Parse(string line) =>
-        line.Split(Separator) is [var at, var session, var task, var reason]
-        && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)
+        line.Split(Separator) switch
+        {
+            [var at, var session, var task, var reason] => Parse(at, session, task, reason, intoTurn: false),
+            [var at, var session, var task, var reason, IntoTurnMark] => Parse(at, session, task, reason, intoTurn: true),
+            _ => Maybe<WakeEntry>.None,
+        };
+
+    static Maybe<WakeEntry> Parse(string at, string session, string task, string reason, bool intoTurn) =>
+        DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)
         && session.Length > 0
         && (task == "-" || Guid.TryParse(task, out _))
             ? ReasonNamed(reason).Map(known => new WakeEntry(when, session,
-                task == "-" ? Maybe<Guid>.None : Maybe.From(Guid.Parse(task)), known))
+                task == "-" ? Maybe<Guid>.None : Maybe.From(Guid.Parse(task)), known, intoTurn))
             : Maybe<WakeEntry>.None;
 
     /// <summary>The entries of the file's lines, the ones that cannot be read left out.</summary>
@@ -302,7 +323,7 @@ public sealed class WakeLog
     /// <summary>One wake, as the App's roads hand it over (their `recordWake`); see the other overload.</summary>
     public void Record(WakeEntry entry)
     {
-        trace?.Invoke($"wakes: {WakeLedger.Name(entry.Reason)} {entry.SessionId}{entry.TaskId.Map(id => $" on {id}").GetValueOrDefault(" (no task)")} issued at {entry.At.ToUniversalTime():HH:mm:ss}");
+        trace?.Invoke($"wakes: {WakeLedger.Name(entry.Reason)} {entry.SessionId}{entry.TaskId.Map(id => $" on {id}").GetValueOrDefault(" (no task)")} issued at {entry.At.ToUniversalTime():HH:mm:ss}{(entry.IntoTurn ? ", into its running turn" : "")}");
         lock (gate)
         {
             entries = entries.Add(entry);
