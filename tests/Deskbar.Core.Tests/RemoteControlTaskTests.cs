@@ -1490,7 +1490,7 @@ public class RemoteControlTaskTests
              // Task 1565789d: a deploy pull request the session did not open.
              "pr <url> --deploy --session <session>",
              // Task 4c1efc97: an issue the session picked up, watched for the other side's comments.
-             "issue <url> --session <session>",
+             "issue <url> [--filed] --session <session>",
              // Task 8470d176, phase 2: a session reports the deploy it checked.
              "deployed <note>|- --session <session>",
              "deployed <reason>|- --unknown --session <session>",
@@ -1521,7 +1521,7 @@ public class RemoteControlTaskTests
              "pr <id> <url>",
              // Task 1565789d: a deploy pull request on a task by hand.
              "pr <id> <url> --deploy",
-             "issue <id> <url>",
+             "issue <id> <url> [--filed]",
              // Task 8470d176, phase 2: "Mark deployed"'s twin.
              "deployed <id> <note>|-",
              "deployed <id> <reason>|- --unknown",
