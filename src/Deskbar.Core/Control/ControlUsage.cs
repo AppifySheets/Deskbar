@@ -56,6 +56,11 @@ public static class ControlUsage
                 + "      registers the session's comment waiter and prints the inbox file it watches, its gen file and\n"
                 + "      its generation, one per line, so a comment you post on the session's task wakes it. Prints\n"
                 + "      nothing for a headless session or with the task events off"),
+            new("claude-hold", "--inbox <folder> [--held <session> <generation>] [the claude-wait options]",
+                "what claude-hold-hook.cmd runs after each of a session's turns: registers as claude-wait (unless\n"
+                + "      --held names one registered earlier), then waits in this process, asking Deskbar nothing more.\n"
+                + "      Exits 10 with your comment on stderr, 11 with \"<session> <generation>\" once Deskbar has gone\n"
+                + "      (run it again with --held when Deskbar is back), 0 otherwise. Never sent to Deskbar itself"),
             new("claude-mail", "[--entry <value>] [--attended <value>] [--job <value>] [--from <folder>] --claimed <name>",
                 "what claude-mail-hook.cmd runs after a tool call once it has claimed the comment that arrived during\n"
                 + "      the session's turn, with the hook's JSON on stdin: prints it as the hook's additionalContext, so\n"

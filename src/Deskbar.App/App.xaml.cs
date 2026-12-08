@@ -129,6 +129,10 @@ public partial class App : Application
     readonly Core.Tasks.CommentInbox commentInbox = new(Path.Combine(AppPaths.NewStateDir, Core.Tasks.CommentInbox.FolderName), () => DateTimeOffset.UtcNow,
         new ProcessTree());
 
+    // The running mark in the inbox folder (task 10b92dfd; set where the control pipe starts), held open until the process
+    // ends. Only referenced, never read: the reference keeps the stream from being collected and closed.
+    IDisposable? runningMark;
+
     // Where the hooks (RemoteControl, through TaskSessionCommands.KeepWarm) and ClaudeSessions meet over a keep-warm round
     // (task c7626c04, KeepWarmDesk): one for the process, made here since the pipe is built before the sessions are.
     readonly Core.Tasks.KeepWarmDesk keepWarmDesk = new();
@@ -2481,6 +2485,26 @@ public partial class App : Application
         }
         catch (Exception ex) { ClickTrace.Write($"control shim not written: {ex.Message}"); }
 
+        // THE RUNNING MARK (task 10b92dfd, CommentInbox.DeskbarMarkName): this Deskbar's pid and start, kept open in the
+        // inbox folder for as long as it runs. A comment waiter waiting inside its client watches it and steps aside
+        // within 2 seconds of this process ending, so its client no longer holds this exe's file (an update can clean the
+        // old release, a Debug build can be rebuilt), and its script starts it again, through the shim, once a Deskbar
+        // holds the mark again. So the mark comes AFTER the shim (review of the branch): a script that saw it first would
+        // start its client through the previous exe, which would then stay held. Off the UI thread and retried for as long
+        // as it takes (a waiter can hold the file for an instant, and on a restart handover the copy before this one holds
+        // it until it exits), since every waiter that stepped aside waits for it. Kept in a field: a collected stream would
+        // close the mark.
+        _ = Task.Run(async () =>
+        {
+            var self = new ProcessTree().Of(Environment.ProcessId)
+                .Bind(facts => facts.Started is { } started
+                    ? Maybe.From(new Core.Tasks.ClaudeProcess(facts.ProcessId, started.ToUnixTimeMilliseconds()))
+                    : Maybe<Core.Tasks.ClaudeProcess>.None)
+                .Or(() => new Core.Tasks.ClaudeProcess(Environment.ProcessId,
+                    new DateTimeOffset(System.Diagnostics.Process.GetCurrentProcess().StartTime).ToUnixTimeMilliseconds()));
+            runningMark = await commentInbox.MarkRunning(self.Value, ClickTrace.Write);
+        });
+
         // ...and the Claude Code skill that tells sessions about all of the above (ClaudeSkill), kept in step with the
         // setting now and whenever the state changes, so Manage's checkbox and `claude-skill on|off` take effect at once.
         // The task setting rides along (`claude-tasks on|off`, Manage's box under it): it adds or removes the three
@@ -4523,6 +4547,7 @@ public partial class App : Application
         permissionKeeper?.Dispose();
         promptSettle?.Dispose();
         orphanSweep?.Dispose();
+        runningMark?.Dispose();
         pullRequestWatch?.Dispose();
         runningChangeWatch?.Dispose();
         deployRecipeWatch?.Dispose();

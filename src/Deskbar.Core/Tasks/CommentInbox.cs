@@ -47,7 +47,7 @@ namespace Deskbar.Core.Tasks;
 //
 // `processes` reads whether a waiter's Claude process still runs (ClaudeProcess.RunsIn). Without it (tests that do not
 // need it) no waiter counts as orphaned, which is how the inbox behaved before the process was recorded.
-public sealed class CommentInbox(string folder, Func<DateTimeOffset> now, IProcessTree? processes = null)
+public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now, IProcessTree? processes = null)
 {
     /// <summary>How long a waiter lives: the Stop hook entry's "timeout" (measured accepted, 2026-11-24).</summary>
     public static readonly TimeSpan WaiterTimeout = TimeSpan.FromSeconds(2592000);

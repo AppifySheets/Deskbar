@@ -1,0 +1,239 @@
+using System.Text;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// A comment waiter's hold inside its client (CommentInbox.Hold, task 10b92dfd): the old cmd loop's rules, now in C#, and the
+// running Deskbar's mark the hold watches. Each test registers a waiter for real (so the gen file is what Deskbar writes)
+// and holds it in a scratch folder.
+public sealed class CommentInboxHoldTests : IDisposable
+{
+    readonly string folder = Path.Combine(Path.GetTempPath(), "deskbar-hold-" + Guid.NewGuid().ToString("N"));
+
+    CommentInbox Inbox() => new(folder, () => DateTimeOffset.UtcNow);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+    }
+
+    // A short tick for the tests that need the timer, and a long one for those that prove the watcher wakes the hold.
+    static readonly TimeSpan Short = TimeSpan.FromMilliseconds(50);
+    static readonly TimeSpan Long = TimeSpan.FromMinutes(1);
+
+    static CancellationToken Within(TimeSpan limit) => new CancellationTokenSource(limit).Token;
+
+    Task<CommentInbox.Held> Held(long generation, TimeSpan tick, Func<bool>? claudeRuns = null, Func<bool>? deskbarRuns = null,
+        CancellationToken token = default) =>
+        Inbox().Hold("s1", generation, claudeRuns ?? (() => true), deskbarRuns ?? (() => true), tick,
+            token == default ? Within(TimeSpan.FromSeconds(20)) : token);
+
+    [Fact]
+    public async Task A_waiting_message_wakes_with_its_bytes_unchanged_and_leaves_nothing_behind()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        var words = Encoding.UTF8.GetBytes("Deskbar: the user commented\n\nგამარჯობა & <ok>\n");
+        File.WriteAllBytes(waiter.InboxPath, words);
+
+        var held = await Held(waiter.Generation, Short);
+
+        Assert.Equal(CommentInbox.HoldEnd.Woke, held.End);
+        Assert.Equal(words, held.Words);
+        Assert.False(File.Exists(waiter.InboxPath));
+        Assert.Empty(Directory.GetFiles(folder, "s1.md.*"));
+    }
+
+    // The watcher, not the tick, wakes it: the tick is a minute, and the message is handed over in seconds.
+    [Fact]
+    public async Task A_message_that_arrives_while_it_holds_wakes_it_without_waiting_for_the_tick()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        var hold = Held(waiter.Generation, Long);
+        await Task.Delay(300);
+        Assert.False(hold.IsCompleted);
+
+        File.WriteAllText(waiter.InboxPath, "later comment\n");
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CommentInbox.HoldEnd.Woke, held.End);
+        Assert.Equal("later comment\n", Encoding.UTF8.GetString(held.Words));
+    }
+
+    // A later turn's waiter registered: this one ends and leaves the message to it.
+    [Fact]
+    public async Task A_newer_waiter_ends_it_and_keeps_the_message()
+    {
+        var inbox = Inbox();
+        var old = inbox.Register("s1").Value;
+        await Task.Delay(5);
+        inbox.Register("s1");
+        File.WriteAllText(old.InboxPath, "for the newer waiter\n");
+
+        var held = await Held(old.Generation, Short);
+
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+        Assert.True(File.Exists(old.InboxPath));
+    }
+
+    // The hold reads the gen file SHARED (review of the branch): registrations writing it while a hold looks as fast as it
+    // can all go through.
+    [Fact]
+    public async Task Registrations_while_it_holds_all_write_the_gen_file()
+    {
+        var inbox = Inbox();
+        var old = inbox.Register("s1").Value;
+        var hold = Held(old.Generation, TimeSpan.FromMilliseconds(1));
+
+        var registered = Enumerable.Range(0, 200).Select(_ => inbox.Register("s1")).ToList();
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.All(registered, r => Assert.True(r.IsSuccess));
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+    }
+
+    // The session ended (its gen file gone) while it held: it ends and leaves the message.
+    [Fact]
+    public async Task A_forgotten_session_ends_it_through_the_watcher()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        var hold = Held(waiter.Generation, Long);
+        await Task.Delay(300);
+
+        File.Delete(waiter.GenPath);
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+    }
+
+    // The session's Claude process went (task adccefa9): it ends, and a message still to come stays for the next waiter.
+    [Fact]
+    public async Task Its_Claude_process_gone_ends_it()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        var runs = true;
+        var hold = Held(waiter.Generation, Short, claudeRuns: () => runs);
+        await Task.Delay(200);
+        Assert.False(hold.IsCompleted);
+
+        runs = false;
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+    }
+
+    // A message already there is handed over even when the Claude process, or Deskbar, has just gone: the claim comes first.
+    [Fact]
+    public async Task A_waiting_message_is_handed_over_before_anything_gone_ends_it()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        File.WriteAllText(waiter.InboxPath, "last words\n");
+
+        var held = await Held(waiter.Generation, Short, claudeRuns: () => false, deskbarRuns: () => false);
+
+        Assert.Equal(CommentInbox.HoldEnd.Woke, held.End);
+    }
+
+    // Deskbar went (an update, a Debug build stopped to be rebuilt): the client steps aside, and the registration stays for
+    // the restart.
+    [Fact]
+    public async Task Deskbar_gone_sends_it_away_and_leaves_the_registration()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        var up = true;
+        var hold = Held(waiter.Generation, Short, deskbarRuns: () => up);
+        await Task.Delay(200);
+        Assert.False(hold.IsCompleted);
+
+        up = false;
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CommentInbox.HoldEnd.Away, held.End);
+        Assert.Equal(waiter.Generation.ToString(), File.ReadAllText(waiter.GenPath).Trim());
+    }
+
+    // An empty inbox is nothing to wake a session for: it is taken away and the hold goes on.
+    [Fact]
+    public async Task An_empty_message_does_not_wake_it()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        File.WriteAllText(waiter.InboxPath, "");
+
+        var held = await Held(waiter.Generation, Short, token: Within(TimeSpan.FromMilliseconds(500)));
+
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+        Assert.False(File.Exists(waiter.InboxPath));
+    }
+
+    [Fact]
+    public async Task A_session_id_that_names_no_file_ends_it_at_once()
+    {
+        var held = await Inbox().Hold("..\\s1", 1, () => true, () => true, Long, Within(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+    }
+
+    // The running mark (CommentInbox.DeskbarMarkName): the clients read it, and a writer is kept out while it is held,
+    // which is how the waiter script tells that Deskbar is back.
+    [Fact]
+    public async Task The_running_mark_names_Deskbar_and_keeps_writers_out_while_it_is_held()
+    {
+        var inbox = Inbox();
+        var mark = await inbox.MarkRunning(new ClaudeProcess(1234, 5678), _ => { }, Within(TimeSpan.FromSeconds(5)));
+        var path = Path.Combine(folder, CommentInbox.DeskbarMarkName);
+
+        Assert.Equal(new ClaudeProcess(1234, 5678), inbox.RunningDeskbar().Value);
+        Assert.Throws<IOException>(() => new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite).Dispose());
+
+        mark.Dispose();
+        new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite).Dispose();
+        Assert.Equal(new ClaudeProcess(1234, 5678), inbox.RunningDeskbar().Value);
+    }
+
+    // A Deskbar starting while the copy before it, or a waiter script's append, holds the mark waits its turn, however
+    // long that takes (second review of the branch), and says so now and then.
+    [Fact]
+    public async Task Marking_waits_for_whoever_holds_the_mark()
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, CommentInbox.DeskbarMarkName);
+        var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        var traced = new List<string>();
+        var marking = Inbox().MarkRunning(new ClaudeProcess(1, 2), line => { lock (traced) traced.Add(line); }, Within(TimeSpan.FromSeconds(30)));
+        await Task.Delay(TimeSpan.FromSeconds(7));
+        Assert.False(marking.IsCompleted);
+
+        writer.Dispose();
+        var mark = await marking.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.NotEmpty(traced);
+        mark.Dispose();
+    }
+
+    // A claim of this generation left behind (its client killed before the words were out) is handed over before the
+    // inbox is claimed over it, and the inbox waits for the next waiter (second review of the branch).
+    [Fact]
+    public async Task A_claim_left_behind_is_handed_over_before_the_inbox_is_claimed_over_it()
+    {
+        var waiter = Inbox().Register("s1").Value;
+        File.WriteAllText($"{waiter.InboxPath}.{waiter.Generation}", "claimed before the restart\n");
+        File.WriteAllText(waiter.InboxPath, "arrived since\n");
+
+        var held = await Held(waiter.Generation, Short);
+
+        Assert.Equal("claimed before the restart\n", Encoding.UTF8.GetString(held.Words));
+        Assert.Equal("arrived since\n", File.ReadAllText(waiter.InboxPath));
+    }
+
+    // Words a client could not write go back as the inbox, unless a newer message is there.
+    [Fact]
+    public void Words_put_back_become_the_inbox_unless_a_newer_one_is_there()
+    {
+        var inbox = Inbox();
+        var waiter = inbox.Register("s1").Value;
+
+        Assert.True(inbox.PutBack("s1", Encoding.UTF8.GetBytes("put back\n")));
+        Assert.Equal("put back\n", File.ReadAllText(waiter.InboxPath));
+        Assert.False(inbox.PutBack("s1", Encoding.UTF8.GetBytes("second\n")));
+        Assert.Equal("put back\n", File.ReadAllText(waiter.InboxPath));
+    }
+}

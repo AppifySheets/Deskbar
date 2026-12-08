@@ -36,16 +36,29 @@ public static class ControlConsole
         string? callerFolder = null,
         TextReader? stdin = null)
     {
-        var forwarded = ControlArguments.WithInput(
-            ControlArguments.WithCallerFolder(ControlArguments.WithCaller(args, Environment.GetEnvironmentVariable("CLAUDECODE")), callerFolder ?? Environment.CurrentDirectory),
-            () => stdin?.ReadToEnd() ?? ReadStandardInput());
-        // Waited for synchronously on a pool thread: a console Main has no sync context to deadlock,
-        // but the Task.Run keeps that true if a caller ever has one. A `task deploy-check` reads its pages first and is
-        // refused, never sent, when one holds no commit (SendChecked).
-        var reply = ControlArguments.HookReply(forwarded, SendChecked(forwarded, () => send(pipeName, forwarded)));
+        // A comment waiter's `claude-hold` (task 10b92dfd): registered through this same road, then held here, and
+        // only what its script reads is written, as raw bytes on the real streams (WaiterHold): a TextWriter would encode
+        // the user's comment in the console's code page.
+        if (WaiterHold.Wants(args) is { HasValue: true } hold)
+            return WaiterHold.Run(hold.Value, rest => Asked(rest, pipeName, send, callerFolder, stdin).Reply,
+                Console.OpenStandardOutput, Console.OpenStandardError);
+        var (forwarded, reply) = Asked(args, pipeName, send, callerFolder, stdin);
         if (!Silent(forwarded, reply))
             (reply.ExitCode == ControlReply.Ok ? stdout : stderr).WriteLine(reply.Output);
         return reply.ExitCode;
+    }
+
+    // The command with the caller's folder and its stdin added, sent, and its reply shaped as a hook's when it is one.
+    // Waited for synchronously on a pool thread: a console Main has no sync context to deadlock,
+    // but the Task.Run keeps that true if a caller ever has one. A `task deploy-check` reads its pages first and is
+    // refused, never sent, when one holds no commit (SendChecked).
+    static (IReadOnlyList<string> Forwarded, ControlReply Reply) Asked(IReadOnlyList<string> args, string pipeName,
+        Func<string, IReadOnlyList<string>, Task<ControlReply>> send, string? callerFolder, TextReader? stdin)
+    {
+        var forwarded = ControlArguments.WithInput(
+            ControlArguments.WithCallerFolder(ControlArguments.WithCaller(args, Environment.GetEnvironmentVariable("CLAUDECODE")), callerFolder ?? Environment.CurrentDirectory),
+            () => stdin?.ReadToEnd() ?? ReadStandardInput());
+        return (forwarded, ControlArguments.HookReply(forwarded, SendChecked(forwarded, () => send(pipeName, forwarded))));
     }
 
     // A DEPLOY RECIPE'S PAGES ARE READ BY THE CLIENT (Deskbar task 30a1e404, spec

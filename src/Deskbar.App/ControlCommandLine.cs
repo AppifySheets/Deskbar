@@ -41,22 +41,33 @@ static class ControlCommandLine
     // Runs the command and returns the process exit code. Called first thing in Program.Main, before the WPF
     // Application exists: before the single-instance guard, which this process would otherwise trip (it IS a second
     // instance, by definition), and before any window, tray icon, hook or resource dictionary is loaded.
-    public static int Run(IReadOnlyList<string> args)
+    // A comment waiter's `claude-hold` registers through the same road, then waits in this process and prints only
+    // what its script reads (WaiterHold, task 10b92dfd); every other command is asked and printed as before.
+    public static int Run(IReadOnlyList<string> args) =>
+        WaiterHold.Wants(args.Skip(1).ToList()) is { HasValue: true } hold
+            ? WaiterHold.Run(hold.Value, rest => Asked(rest).Reply, Console.OpenStandardOutput, Console.OpenStandardError)
+            : Printed(Asked(args.Skip(1).ToList()));
+
+    // Off the UI thread and waited for synchronously. Nothing in the client needs the dispatcher,
+    // and blocking the UI thread on async work that captured it would deadlock.
+    // `open` and its kind are told which folder the caller is in (ControlArguments.WithCallerFolder), and
+    // `claude-hook` gets its stdin as --json, and a task text form its stdin in place of `-` (WithInput); nothing
+    // else changes.
+    // A `task deploy-check` reads its pages here first and is refused, never sent, when one holds no commit
+    // (ControlConsole.SendChecked; Deskbar task 30a1e404): the server answers on the UI thread and must not wait on a page.
+    static (IReadOnlyList<string> Forwarded, ControlReply Reply) Asked(IReadOnlyList<string> command)
     {
-        // Off the UI thread and waited for synchronously. Nothing in the client needs the dispatcher,
-        // and blocking the UI thread on async work that captured it would deadlock.
-        // `open` and its kind are told which folder the caller is in (ControlArguments.WithCallerFolder), and
-        // `claude-hook` gets its stdin as --json, and a task text form its stdin in place of `-` (WithInput); nothing
-        // else changes.
         var forwarded = ControlArguments.WithInput(
-            ControlArguments.WithCallerFolder(ControlArguments.WithCaller(args.Skip(1).ToList(), Environment.GetEnvironmentVariable("CLAUDECODE")), Environment.CurrentDirectory),
+            ControlArguments.WithCallerFolder(ControlArguments.WithCaller(command, Environment.GetEnvironmentVariable("CLAUDECODE")), Environment.CurrentDirectory),
             ControlConsole.ReadStandardInput);
-        // A `task deploy-check` reads its pages here first and is refused, never sent, when one holds no commit
-        // (ControlConsole.SendChecked; Deskbar task 30a1e404): the server answers on the UI thread and must not wait on a page.
-        var reply = ControlArguments.HookReply(forwarded,
-            ControlConsole.SendChecked(forwarded, () => ControlClient.RunAsync(ClientPipeName, forwarded)));
-        if (!ControlConsole.Silent(forwarded, reply)) Print(reply);
-        return reply.ExitCode;
+        return (forwarded, ControlArguments.HookReply(forwarded,
+            ControlConsole.SendChecked(forwarded, () => ControlClient.RunAsync(ClientPipeName, forwarded))));
+    }
+
+    static int Printed((IReadOnlyList<string> Forwarded, ControlReply Reply) asked)
+    {
+        if (!ControlConsole.Silent(asked.Forwarded, asked.Reply)) Print(asked.Reply);
+        return asked.Reply.ExitCode;
     }
 
     // This is a WinExe, so Windows gives it no console of its own. Two cases matter:

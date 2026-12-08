@@ -68,7 +68,7 @@ static class ClaudeHooks
     // folder and nothing else. It is recognised as Deskbar's by its shape (Read(// ... /Deskbar/task-images/**)), so a
     // rule for an older state folder is replaced and the user's own rules, task-images ones included, are never touched.
     //
-    // `waitCommand` runs claude-wait-hook.cmd: a SECOND entry of Deskbar's on Stop, beside the ask entry, on the same terms
+    // `waitCommand` runs claude-hold-hook.cmd (claude-wait-hook.cmd before task 10b92dfd): a SECOND entry of Deskbar's on Stop, beside the ask entry, on the same terms
     // as the task events (a comment wakes its session; plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md,
     // Task 4). It carries `"asyncRewake": true`, so Claude Code lets it run on after the turn and wakes the session when
     // it exits 2, and `"timeout"` a month (CommentInbox.WaiterTimeout, measured accepted), so the waiter outlives an idle
@@ -369,6 +369,7 @@ static class ClaudeHooks
         && (command.Contains(ClaudeSkill.HookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.TaskHookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.WaitHookScriptName, StringComparison.OrdinalIgnoreCase)
+            || command.Contains(ClaudeSkill.OldWaitHookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.PermissionHookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.MailHookScriptName, StringComparison.OrdinalIgnoreCase))
         && command.Contains("Deskbar", StringComparison.OrdinalIgnoreCase);
