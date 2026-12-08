@@ -2502,7 +2502,15 @@ public partial class App : Application
         // within 2 seconds, and stops starting a ping.exe every 2 seconds for as long as the machine runs.
         // The same tick prunes the marks retires leave (task 26b050e2, CommentInbox.PruneRetired) once they are older than any
         // late ask can be, on the UI thread with the registrations that read them.
+        // The same tick, still off the UI thread, deletes the answer folders of waiter scripts that were killed before their
+        // own `rd` (task 46e9b000, CommentInbox.SweepHoldFolders): never the session's current waiter's, so a script waiting
+        // through this very restart keeps its folder.
         orphanSweep = Observable.Timer(TimeSpan.FromSeconds(10), Core.Tasks.CommentInbox.OrphanSweep, System.Reactive.Concurrency.TaskPoolScheduler.Default)
+            .Do(_ =>
+            {
+                if (commentInbox.SweepHoldFolders() is { Count: > 0 } swept)
+                    ClickTrace.Write($"comment waiters: {swept.Count} leftover answer folder(s) deleted");
+            })
             .Select(_ => commentInbox.Orphans())
             .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
             .Do(_ => commentInbox.PruneRetired())
