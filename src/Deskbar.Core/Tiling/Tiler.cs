@@ -421,6 +421,8 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             ForgetFloating(e.Window.Handle);
             // And its learned minimum (Tiler.Minimums.cs), for the same reason.
             ForgetMinimum(e.Window.Handle);
+            // And that it was ever a tile (Tiler.Arrival.cs, tiledBefore): a recycled handle is a new window.
+            tiledBefore.Remove(e.Window.Handle);
         }
         if (e.Kind == WindowEventKind.Activated)
         {
@@ -466,8 +468,8 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // drop on one of the bar's workspace rows as the bar's gesture, and the grid it leaves closes up.
     // WorkspaceOf is asked once, for this window only:
     //   - on the board and no longer living here: it leaves and its screen re-tiles without it;
-    //   - not on the board, living here now and eligible: it arrives like a new window (Tiler.Arrival.cs), into an
-    //     on the screen with the fewest windows, which can be another screen than the one it is on, unless the
+    //   - not on the board, living here now and eligible: it arrives like a new window (Tiler.Arrival.cs),
+    //     on the screen ScreenFor picks (an empty one first, then the screen used last), unless the
     //     drop aimed it at a screen, which it then keeps (WorkspaceManager.TakeAimedScreen, Tiler.Arrival.cs);
     //   - anything else: nothing.
     void OnWindowMoved(WindowHandle window)
@@ -899,6 +901,9 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
                 arrivals);
         }
         Keep(workspace, board, returned);
+        // Every tile, and every maximized window set aside, is no longer new to tiling (Tiler.Arrival.cs, tiledBefore):
+        // only a window never seen here may take an empty screen. Noted AFTER Arrived, which read it for this evaluate.
+        tiledBefore.UnionWith(board.Screens.Values.SelectMany(w => w).Concat(aside));
 
         var changed = full || before is null
             ? board.Screens.Keys.ToList()

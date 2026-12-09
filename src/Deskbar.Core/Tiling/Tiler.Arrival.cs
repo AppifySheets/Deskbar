@@ -147,11 +147,39 @@ public sealed partial class Tiler
         var recent = LastUsed(without, arrivals[0]);
         aimed.Where(a => a.Value.HasValue).ToList()
             .ForEach(a => trace?.Invoke($"tile: {workspace.Name}: {a.Key.Value:X} was dropped on screen {a.Value.Value}, it stays there"));
+        // For the empty-screen rule (ScreenFor, step 0): which arrivals are NEW (never a tile before), and which screens
+        // hold something of this workspace the board does not show. Asked once per evaluate, and only when it matters.
+        var fresh = arrivals.Where(w => !tiledBefore.Contains(w)).ToHashSet();
+        var occupied = fresh.Count == 0 ? new HashSet<int>() : OccupiedOffBoard(workspace, arrivals);
         // Each arrival is remembered with the screen as it was before it (Joining, Tiler.Rejoin.cs), so the window
         // leaving again puts that layout back. That is also what Undo on the arrival label does (Float).
         return arrivals.Aggregate(without, (b, window) => Joining(workspace, b, window,
-            () => Arrive(workspace, screens, b, window, own[window], recent, aimed[window].HasValue)));
+            () => Arrive(workspace, screens, b, window, own[window], recent, aimed[window].HasValue,
+                fresh.Contains(window), occupied)));
     }
+
+    // Every window that has been a tile on any workspace's board (or was set aside there as maximized) since this Deskbar
+    // started, filled at the end of each Evaluate and forgotten when the window closes (its handle may be recycled). A
+    // window NOT in here is new to tiling: it just opened, or it was never tileable before. Only a new window may take an
+    // empty screen (ScreenFor, step 0); a window coming back from floating, from the tray or from being maximized is
+    // not new, and the empty-screen rule would carry it away from where the user left it (review of task e4c54e09).
+    readonly HashSet<WindowHandle> tiledBefore = [];
+
+    // The screens that hold something of `workspace` the board does not show, so that a screen with no tile is not
+    // EMPTY for ScreenFor's step 0 (review of task e4c54e09):
+    //   - a MINIMIZED tile remembers its place there (`away`, Tiler.Minimize.cs). Filling the screen would cost it that
+    //     place when it is restored: it would come back beside the newcomer instead of where it was;
+    //   - a visible window of the workspace is there that is not a tile: floated (Tiler.Float.cs: Undo on the arrival
+    //     label floats a newcomer that took an empty screen, and the next one must not fill that screen again), one
+    //     that cannot tile, or one maximized (also `aside`).
+    // Pinned windows do not count: they show on every workspace, so they live on none (LivesOn), and the bar's own
+    // windows are among them. The arrivals themselves are left out: each sits on the screen it opened on until placed.
+    HashSet<int> OccupiedOffBoard(Workspace workspace, IReadOnlyList<WindowHandle> arrivals) =>
+        away.Values.Where(a => a.Workspace == workspace.Id).Select(a => a.Screen)
+            .Concat(manager.KnownWindows.Select(w => w.Handle)
+                .Where(h => !arrivals.Contains(h) && monitor.IsListed(h) && !surface.IsMinimized(h) && LivesOn(h, workspace))
+                .Select(surface.ScreenOf))
+            .ToHashSet();
 
     // The window whose restore from minimized raised the evaluate running now (set and cleared around it by
     // HandleWindowEvent). Petre: "i had a chrome window in the deskbar workspace minimized in the left screen; i
@@ -184,9 +212,9 @@ public sealed partial class Tiler
     // that screen only: all of it when it is empty, its kept opening when it has one, and otherwise the landing column
     // (Landed, TileLanding).
     TileBoard Arrive(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, int own, Maybe<WindowHandle> recent, bool aimed)
+        WindowHandle window, int own, Maybe<WindowHandle> recent, bool aimed, bool fresh, IReadOnlySet<int> occupied)
     {
-        var target = aimed ? own : ScreenFor(workspace, screens, board, window, recent, own);
+        var target = aimed ? own : ScreenFor(workspace, screens, board, window, recent, own, fresh, occupied);
         // What the screen looks like before, for the arrival notice (Tiler.Float.cs); only a free arrival is announced.
         var before = aimed ? new Dictionary<WindowHandle, WindowRect>() : SlotsBefore(workspace, screens, board, target, window);
         // An aimed window never takes the "empty screen" path: its screen is its own whatever it holds, and an empty one
@@ -203,9 +231,12 @@ public sealed partial class Tiler
     // THE SCREEN YOU WORK ON (task 33cb17a9, 2026-12-07), for a window free to move, AFTER AN EMPTY SCREEN (task
     // e4c54e09, 2026-12-09):
     //
-    //   0. an EMPTY screen: no tile of this workspace on it and no maximized window of the workspace set aside there,
-    //      and not kept clear (Takes). The screen the window opened on first when it is one of them, then the lowest
-    //      number. The window then takes all of it (IntoEmptyScreen, in Arrive);
+    //   0. for a NEW window only (`fresh`: never a tile before, see tiledBefore), an EMPTY screen: no tile of this
+    //      workspace on it, nothing else of the workspace there either (`occupied`, OccupiedOffBoard: a minimized tile
+    //      remembering its place, a floated, untileable or maximized window), not kept clear (Takes), and not a screen
+    //      that just came back (InGrace: its windows are still on their way back to it, one at a time). The screen the
+    //      window opened on first when it is one of them, then the lowest number. The window then takes all of it
+    //      (IntoEmptyScreen, in Arrive);
     //   1. the screen of the tile you used last on this workspace (`recent`);
     //   2. with no such tile, the screen the window opened on (`own`);
     //   3. a screen that cannot take it (kept clear, not reported, or showing only a maximized window of the workspace
@@ -222,7 +253,7 @@ public sealed partial class Tiler
     // in does not shrink. Only the first newcomer takes it; once it holds a tile, steps 1 to 3 decide again. A window
     // dropped on a screen or restored from minimized (`aimed` in Arrive) still never comes here.
     int ScreenFor(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, Maybe<WindowHandle> recent, int own)
+        WindowHandle window, Maybe<WindowHandle> recent, int own, bool fresh, IReadOnlySet<int> occupied)
     {
         // Asked once: each answer is an EnumDisplayDevices sweep.
         var clear = manager.KeptClearScreenNumbers();
@@ -230,9 +261,10 @@ public sealed partial class Tiler
             screens.ContainsKey(n) && !clear.Contains(n)
             && !(board.On(n).Count == 0 && aside.Any(w => surface.ScreenOf(w) == n));
         var recentScreen = recent.Bind(board.ScreenOf);
-        // Step 0. Takes already passes over a screen that only shows a maximized window, so "no tile" here means empty.
+        // Step 0. The board is the one this evaluate's earlier arrivals were placed on, so only the first newcomer
+        // takes an empty screen.
         var empty = screens.Keys
-            .Where(n => board.On(n).Count == 0 && Takes(n))
+            .Where(n => fresh && board.On(n).Count == 0 && !occupied.Contains(n) && Takes(n) && !InGrace(KeyOf(screens[n])))
             .OrderBy(n => n == own ? 0 : 1)
             .ThenBy(n => n)
             .TryFirst();

@@ -84,7 +84,7 @@ public sealed partial class TilerTests
     }
 
     // Screen 1 shows only a maximized window (set aside, off the board), so a window opening there with no tile used
-    // cannot stay on it. The fewest-windows rule decides: screens 2 and 3 are both empty, and the lowest number is taken.
+    // cannot stay on it. The empty-screen rule decides: screens 2 and 3 are both empty, and the lowest number is taken.
     [Fact]
     public void Of_several_other_empty_screens_the_lowest_numbered_is_taken()
     {
@@ -417,5 +417,87 @@ public sealed partial class TilerTests
 
         Assert.Equal([W(1)], tiler.Board.On(1));
         Assert.Equal([W(100)], tiler.Board.On(2));
+    }
+
+    // WHAT IS NOT AN EMPTY SCREEN (review of task e4c54e09).
+
+    // A screen whose tiles are all minimized is theirs: W2 and W3 on screen 2 are minimized, W4 opens and goes beside
+    // W1 on screen 1, and the two come back to screen 2 as they were, with no newcomer in their way.
+    [Fact]
+    public void A_screen_whose_tiles_are_minimized_is_not_empty()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Exists(W(2), alpha, screen: 2);
+        Exists(W(3), alpha, screen: 2);
+        Start();
+        var shape = surface.Frames[W(2)];
+        Minimizes(W(2), minimized: true);
+        Minimizes(W(3), minimized: true);
+        Uses(W(1));
+
+        Opens(W(4), alpha, screen: 1);
+
+        AssertArranged([W(1), W(4)], NewColumn);
+        Assert.Empty(tiler.Board.On(2));
+
+        Minimizes(W(2), minimized: false);
+        Minimizes(W(3), minimized: false);
+
+        Assert.Equal([W(2), W(3)], tiler.Board.On(2).OrderBy(w => w.Value).ToList());
+        Assert.Equal(shape, surface.Frames[W(2)]);
+    }
+
+    // Undo on the arrival label floats a newcomer that took the empty screen; it is still there, full size. The next
+    // new window does not fill that screen again under it: it goes beside W1.
+    [Fact]
+    public void A_screen_showing_a_floated_window_of_the_workspace_is_not_empty()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Start();
+        Uses(W(1));
+        Opens(W(2), alpha, screen: 1);
+        Assert.Equal([W(2)], tiler.Board.On(2));
+        surface.ScreenOfWindow[W(2)] = 2;
+
+        Assert.True(tiler.SetFloating(W(2), true).IsSuccess);
+        Opens(W(3), alpha, screen: 1);
+
+        AssertArranged([W(1), W(3)], NewColumn);
+        Assert.Empty(tiler.Board.On(2));
+    }
+
+    // Tiling a floated window again is not a new window opening: it goes to the screen used last, not the empty one.
+    [Fact]
+    public void A_window_tiled_again_does_not_take_the_empty_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Exists(W(2), alpha, screen: 1);
+        Start();
+        Assert.True(tiler.SetFloating(W(2), true).IsSuccess);
+        Uses(W(1));
+
+        Assert.True(tiler.SetFloating(W(2), false).IsSuccess);
+
+        Assert.Equal([W(1), W(2)], tiler.Board.On(1).OrderBy(w => w.Value).ToList());
+        Assert.Empty(tiler.Board.On(2));
+    }
+
+    // Of two empty screens, neither of them the one the window opened on, the lower number is taken.
+    [Fact]
+    public void Of_two_empty_screens_the_lower_number_is_taken()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        surface.ScreenList.Add(FakeTileSurface.Screen(3, Area3));
+        Exists(W(1), alpha, screen: 1);
+        Start();
+        Uses(W(1));
+
+        Opens(W(2), alpha, screen: 1);
+
+        Assert.Equal([W(2)], tiler.Board.On(2));
+        Assert.Empty(tiler.Board.On(3));
     }
 }

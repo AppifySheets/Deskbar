@@ -12,7 +12,7 @@ namespace Deskbar.Core;
 //     kept clear (KeepNewWindowOff, from OnAppeared). The move is MoveWindowToMonitor's private overload, without
 //     taking the focus, and the window then stays under watch for ScreenWatch, against an app that restores its own
 //     saved bounds after showing (WatchKeptOff, on the resync tick), exactly as a start that named a screen is.
-//   - In a tiled workspace you are standing on, the manager leaves the window to the Tiler, whose fewest-windows rule
+//   - In a tiled workspace you are standing on, the manager leaves the window to the Tiler, whose screen rule (ScreenFor)
 //     never picks a kept-clear screen (Tiler.Arrival.cs). Both acting on one arrival made it jump twice, to two
 //     different screens when the screen used last was not the emptiest (review, 2026-12-04).
 //   - What Petre puts there himself stays, and teaches: a window dragged there by hand (its move-size loop ends on the
