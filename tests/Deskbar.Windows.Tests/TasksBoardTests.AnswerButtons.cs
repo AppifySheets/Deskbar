@@ -23,8 +23,11 @@ public partial class TasksBoardTests
         return (t, id);
     }
 
+    // The answers drawn in the page's own chat or bubble, not the copy docked above the box while the question is out of
+    // view (TasksWindow.PinnedQuestion.cs; its tests are TasksBoardTests.PinnedQuestion.cs).
     static StackPanel AnswerRow(Board t) =>
-        Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.AnswerButtonsTag));
+        Inside(t.Window.InboxPageContent!).OfType<StackPanel>()
+            .Single(p => Equals(p.Tag, TasksWindow.AnswerButtonsTag) && !Inside(PinnedCard(t)).Contains(p));
 
     [Fact]
     public void The_answers_show_under_the_question_in_the_chat_and_a_click_posts_one() => StaThread.Run(() =>

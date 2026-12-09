@@ -3123,6 +3123,9 @@ public partial class TasksWindow : Window
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions) : ChatThread.Message(comment, parts, actions);
         // A settled comment, when unfolded or on its task's page (task 5ee182cf), is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;
+        // The question the task waits on now is marked, so the page can tell whether it is on screen and, while it is not,
+        // dock a copy above the comment box (TasksWindow.PinnedQuestion.cs, task 0ff2091c). The row's Tag is the host's.
+        if (comment.AsksNow) placed.Tag = LiveQuestionTag;
         return placed;
     }
 

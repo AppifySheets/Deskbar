@@ -138,6 +138,8 @@ public partial class TaskDetailWindow : Window
         PreviewKeyDown += (_, e) => e.Handled = Press(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
         SizeChanged += (_, _) => PlaceSide();
         StateChanged += (_, _) => SavePlace();
+        // The header carries the question again while its bubble is scrolled out of view (DrawDetail, task 0ff2091c).
+        MainScroller.ScrollChanged += (_, e) => QuestionOnShowChanged(e);
     }
 
     /// <summary>Every click goes back through these, the panel's own (TasksBoard hands them in).</summary>
@@ -554,9 +556,47 @@ public partial class TaskDetailWindow : Window
     // THE QUESTION IS IN THE CHAT (task 968c2216, Petre: "when i open chat, hide the question from the main bar"): this
     // window's thread is always open and shows every unsettled comment, so once the ask wrote the question into it
     // (TaskCommentView.AsksNow) the box leaves the question to the chat and keeps only the rest of the detail, plain.
+    //
+    // BUT ONLY WHILE THE CHAT SHOWS IT ON SCREEN (task 0ff2091c, Petre: "when there's a question and if convo moves, those
+    // questions may hide and they shouldn't"). The chat keeps moving after the ask, and a long description or a long chat
+    // puts the question's bubble out of view, so the box carries the question again until the bubble is at least half in
+    // the window's view (TasksWindow.BubbleOnShow, the rule the panel's page docks its copy of the question by). The box is
+    // drawn again whenever the scroller moves the bubble across that line (QuestionOnShowChanged).
+    // The chat's bubble of the question waiting now (CommentOf), and whether DrawDetail last found it on screen.
+    FrameworkElement? questionBubble;
+    bool questionShown = true;
+
+    // Whether the question's bubble is on screen in the main scroller. A bubble not drawn or not laid out yet counts as on
+    // show, as before task 0ff2091c: the first draw makes the header before the thread, and the layout that follows moves
+    // the scroller, which measures it (QuestionOnShowChanged). Visible, not Loaded: the first layout's ScrollChanged comes
+    // before Loaded, and a bubble under a collapsed reading panel (the description editor) keeps a stale size.
+    // Measured against the steady view (TasksWindow.PinnedQuestion.cs explains why): the scroller's view plus the room the
+    // question takes in the header while the header carries it (the box's height now, less its height without the question,
+    // DetailRoomWithout), so the header growing cannot flip the answer back.
+    bool QuestionOnShow() =>
+        questionBubble is not { IsVisible: true, ActualHeight: > 0 } bubble || !bubble.IsDescendantOf(MainScroller)
+        || TasksWindow.BubbleOnShow(bubble.TransformToAncestor(MainScroller).Transform(new Point(0, 0)).Y, bubble.ActualHeight,
+            MainScroller.ViewportHeight + (questionShown ? 0 : Math.Max(0, DetailRoom() - detailRoomWithout)));
+
+    // The room the header's detail box takes (none while collapsed), and what it took when it last did not carry the question.
+    double DetailRoom() => DetailBox.Visibility == Visibility.Visible ? DetailBox.ActualHeight + DetailBox.Margin.Top : 0;
+    double detailRoomWithout;
+
+    // The scroller moved, its content changed or its view did: the header is drawn again when the question's bubble came
+    // into view or left it.
+    void QuestionOnShowChanged(ScrollChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, MainScroller) || latest is not { } view) return;
+        // Laid out now: while the header leaves the question out, its box's room is the "without" the steady view subtracts.
+        if (questionShown) detailRoomWithout = DetailRoom();
+        if (QuestionOnShow() == questionShown) return;
+        DrawDetail(view.Row);
+    }
+
     void DrawDetail(TaskRowView row)
     {
-        var inChat = row.DetailInThread is not null && row.Comments.Any(c => c.AsksNow);
+        questionShown = QuestionOnShow();
+        var inChat = row.DetailInThread is not null && row.Comments.Any(c => c.AsksNow) && questionShown;
         var detail = inChat ? row.DetailInThread! : row.Detail;
         DetailBox.Visibility = detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var waits = row.Status == TaskStatus.WaitingOnYou && !row.Closing && !inChat;
@@ -618,6 +658,7 @@ public partial class TaskDetailWindow : Window
     void DrawThread(TaskRowView row)
     {
         ThreadHost.Children.Clear();
+        questionBubble = null;
         var shown = row.Comments.Where(c => !c.Settled).ToArray();
         var settled = row.Comments.Count(c => c.Settled);
         ThreadHost.Children.Add(new TextBlock
@@ -711,6 +752,8 @@ public partial class TaskDetailWindow : Window
         placed.Tag = CommentTag;
         // A settled comment, when unfolded, is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;
+        // The question waiting now, kept so the header can tell whether it is on screen (DrawDetail, task 0ff2091c).
+        if (comment.AsksNow) questionBubble = placed;
         return placed;
     }
 
