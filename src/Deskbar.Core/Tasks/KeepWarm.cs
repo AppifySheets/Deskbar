@@ -211,13 +211,24 @@ public static class KeepWarm
     /// FinishRound stops the session after its reply as on the Resume road. A message already in such a session's inbox
     /// still refuses the round: CommentWaker's stranded retry owns that inbox and restarts the session with it.
     /// </para>
+    /// <para>
+    /// A BACKGROUND SESSION LISTED WITHOUT A PROCESS is restarted for the round too (task 81fda3d1). Measured on 2026-12-09:
+    /// at 22:51 Claude Code's daemon retired 17 idle background sessions at once for low memory ("bg retire ...: idle-prompt
+    /// [low memory]" in ~/.claude/daemon.log). Most dropped off `claude agents`, and their rounds went by a resume. Three
+    /// stayed listed with no pid, which this road refused as "listed, but not idle in a running process", exactly as a busy
+    /// one, so their caches went cold; one of them, a 226K-token session, was compacted when the user answered it at 00:04.
+    /// Such a row runs nothing (ClaudeAgents.Runs, task 7e59e27c), so it is reached the way CommentWake reaches it
+    /// (WakePlan.StopThenResume): stopped, which takes it off the list and is harmless on a session with no process, then
+    /// resumed. Only a session a process runs counts as busy. A message in its inbox still refuses the round, as above.
+    /// </para>
     /// </summary>
     public static Result<KeepWarmRoad> RoadOf(Maybe<ClaudeAgent> listed, Func<bool> waiterAlive, Func<bool> inboxEmpty) =>
         listed.HasNoValue ? KeepWarmRoad.Resume
         : !listed.Value.Background ? Result.Failure<KeepWarmRoad>("it runs in a window (a VS Code panel or a terminal), where the round would show")
-        : !listed.Value.HasProcess || listed.Value.Busy ? Result.Failure<KeepWarmRoad>("it is listed, but not idle in a running process")
+        : listed.Value is { HasProcess: true, Busy: true } ? Result.Failure<KeepWarmRoad>("it is listed as busy in a turn")
         : !inboxEmpty() ? Result.Failure<KeepWarmRoad>("a message already waits in its inbox")
-        : !waiterAlive() ? KeepWarmRoad.Restart
+        // No process (a retired background session Claude Code still lists) or no live waiter: stop, then resume.
+        : !listed.Value.HasProcess || !waiterAlive() ? KeepWarmRoad.Restart
         : KeepWarmRoad.Inbox;
 
     /// <summary>

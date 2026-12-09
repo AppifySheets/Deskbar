@@ -274,7 +274,7 @@ public sealed partial class ClaudeSessions
                         // Deskbar window attached to it (Open Claude's `claude attach`), and nothing would reopen it. The
                         // reserve stop and the machine-busy pause skip such a session for the same reason (WindowOpenOn).
                         .Ensure(chosen => chosen != KeepWarmRoad.Restart || !WindowOpenOn(plan.Candidate.TaskId),
-                            "it has no live waiter, and a window is open on it, which a stop would close");
+                            "it needs a stop first (no live waiter, or listed without a process), and a window is open on it, which a stop would close");
                     if (road.IsFailure)
                     {
                         keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
@@ -310,7 +310,8 @@ public sealed partial class ClaudeSessions
     }
 
     // A session that does not run: resumed with the message, plain (see the header). With `stopFirst` (KeepWarmRoad.Restart)
-    // the session runs idle with no live waiter, and is stopped first, since a resume of a running session starts a copy.
+    // the session runs idle with no live waiter, or Claude Code still lists it with no process (task 81fda3d1), and it is
+    // stopped first: a resume of a running session starts a copy, and the stop takes a process-less row off the list.
     void Resume(KeepWarmPlan plan, bool stopFirst)
     {
         var session = plan.Candidate.Session;
@@ -322,7 +323,7 @@ public sealed partial class ClaudeSessions
         keepWarmInboxHad = inbox?.Waiting(session.Id) ?? false;
         // As before every resume: a waiter orphaned by the session's ended process must not claim its inbox (task daeaa26c).
         retireWaiter(session.Id);
-        Issued(plan, call, stopFirst ? "by a stop and a resume, it had no live waiter" : "by a resume");
+        Issued(plan, call, stopFirst ? "by a stop and a resume, it had no live waiter or no process" : "by a resume");
         var message = SessionBriefing.KeepWarm(plan.Candidate.TaskId);
         OffThread(async () =>
             {
