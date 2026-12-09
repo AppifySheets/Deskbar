@@ -53,6 +53,12 @@ namespace Deskbar.Core.Tasks;
 /// keeps for good. A new day reuses the job only while they are what this Deskbar would start with; null, unknown, so a
 /// record from before this starts one new manager first.</item>
 /// </list>
+/// And the task the manager's question is about (task 189617bf, ManagerQuestion.SettledOnTask), optional for the same reason:
+/// <list type="bullet">
+/// <item><paramref name="QuestionTask"/>: the task `task ask - --task &lt;id&gt;` named, so the user's answer on THAT task
+/// settles the manager line too; null for a question about no one task, which only a reply to the manager or its own
+/// `task answered` clears.</item>
+/// </list>
 /// A new day's record is a new record, so it starts without yesterday's question (or messages: a cleared or new session is
 /// a new chat), whether its manager is new (StartNew, Claim) or yesterday's job cleared (Reuse).
 /// </summary>
@@ -60,7 +66,8 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
     IReadOnlyList<Guid>? HandedBack = null, string? Question = null, DateTimeOffset? AskedAt = null,
     bool Replying = false, string? Answer = null, DateTimeOffset? AnsweredAt = null,
     IReadOnlyList<ManagerMessage>? Messages = null, DateTimeOffset? RelayedThrough = null,
-    IReadOnlyList<string>? RelayedQuestions = null, string? ResumeId = null, string? StartedWith = null)
+    IReadOnlyList<string>? RelayedQuestions = null, string? ResumeId = null, string? StartedWith = null,
+    Guid? QuestionTask = null)
 {
     /// <summary>
     /// The id every resume, stop and find of the manager's background job goes by: ResumeId, else SessionId. The
@@ -89,12 +96,14 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
         // Task 7290502b: the relay's mark, so a relay wake's record is saved.
         && RelayedThrough == other.RelayedThrough && (RelayedQuestions ?? []).SequenceEqual(other.RelayedQuestions ?? [])
         // Task b0a3537d: the job a new day reuses, so a cleared manager's record is saved.
-        && ResumeId == other.ResumeId && StartedWith == other.StartedWith;
+        && ResumeId == other.ResumeId && StartedWith == other.StartedWith
+        // Task 189617bf: the task the question is about, so a question tied to one (or untied) is saved.
+        && QuestionTask == other.QuestionTask;
 
     public override int GetHashCode() =>
         HashCode.Combine(HashCode.Combine(SessionId, Day, Since, Unread, (HandedBack ?? []).Count, Question, AskedAt),
             Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough, (RelayedQuestions ?? []).Count,
-            HashCode.Combine(ResumeId, StartedWith));
+            HashCode.Combine(ResumeId, StartedWith, QuestionTask));
 }
 
 /// <summary>
@@ -578,7 +587,10 @@ public static class ManagerSession
             + "and the tasks it holds for the load and how: answer why a session waits or idles from them.",
         $"- {shim} task comment <id> - : post a comment; the text goes on stdin.",
         // Task 61e4d143 (ManagerQuestion): the manager's one road to the user that does not wait for them to open it.
-        $"- {shim} task ask - : your own question to the user, on stdin. It shows above every task's question; a new one replaces the last.",
+        // Task 189617bf: --task ties the question to the task it points the user at, so their answer there clears the line
+        // (ManagerQuestion.SettledOnTask). Joined onto this line, under the 40 line cap.
+        $"- {shim} task ask - : your own question to the user, on stdin. It shows above every task's question; a new one replaces the last. "
+            + "When it sends the user to one task to answer there, add --task <id>: their answer on that task clears your question.",
         $"- {shim} task answered : clear your question once it is settled.",
         "Ask rarely: only a call no task's session can make (two tasks that look like one job, which waiting thing comes first,",
         // Task 7290502b: a task's question reaches the phone only through the manager, and only while the user is away

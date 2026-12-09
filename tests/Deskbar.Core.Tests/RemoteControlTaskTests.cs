@@ -400,6 +400,51 @@ public class RemoteControlTaskTests
         Assert.Null(manager.State.Manager.AskedAt);
     }
 
+    // Task 189617bf: `--task <id>` ties the manager's question to the task it sends the user to, in either order.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Manager_ask_with_a_task_ties_the_question_to_it(bool taskFirst)
+    {
+        var manager = WithManagerRecord(Started());
+        var id = Added(manager);
+
+        var reply = taskFirst
+            ? RunAsManager(manager, "task", "ask", "--task", Prefix(id), "Answer on that task")
+            : RunAsManager(manager, "task", "ask", "Answer on that task", "--task", Prefix(id));
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("Answer on that task", manager.State.Manager!.Question);
+        Assert.Equal(Only.Id, manager.State.Manager.QuestionTask);
+    }
+
+    [Fact]
+    public void Manager_ask_naming_an_unknown_task_fails_and_keeps_the_old_question()
+    {
+        var manager = WithManagerRecord(Started());
+        RunAsManager(manager, "task", "ask", "old");
+
+        var reply = RunAsManager(manager, "task", "ask", "new", "--task", "deadbeef");
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Equal("old", manager.State.Manager!.Question);
+        Assert.Null(manager.State.Manager.QuestionTask);
+    }
+
+    [Fact]
+    public void Manager_ask_naming_a_closed_task_fails()
+    {
+        var manager = WithManagerRecord(Started());
+        var id = Added(manager);
+        Assert.True(tasks.Close(Only.Id, anyway: true).IsSuccess);
+
+        var reply = RunAsManager(manager, "task", "ask", "new", "--task", Prefix(id));
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("is closed", reply.Output);
+        Assert.Null(manager.State.Manager!.Question);
+    }
+
     [Fact]
     public void Manager_ask_with_no_record_stored_fails_and_changes_nothing()
     {
@@ -1480,7 +1525,7 @@ public class RemoteControlTaskTests
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.
              "join <id> --session <session>", "new <title>|- --session <session>", "status-line <text>|- --session <session>",
              "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "ask --again --session <session>", "answered --session <session>",
-             "ask <question>|-   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
+             "ask <question>|- [--task <id>]   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
              "done --session <session>", "comment <markdown>|- --session <session>",
              "later <title>|- --session <session>",
              // Subtasks: a session splits its work and reads its family.

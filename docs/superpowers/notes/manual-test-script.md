@@ -1525,6 +1525,10 @@ MQ4. Answer the manager in its window: the line goes from both places at once.
 MQ5. Have it ask twice in a row: only the second question shows.
 MQ6. Open the panel's Stats view: no manager line over it. Back to the list: the line is there again.
 MQ7. The next day, click Manager: the new manager starts without yesterday's question, and the line is gone.
+MQ8. (Task 189617bf.) Pick a throwaway task that waits on you (a question or Done) and tell the manager: "Ask me with task ask - --task <its short id>
+     to answer on that task." The violet line shows. Comment on that task yourself, without writing to the manager:
+     within about fifteen seconds the line goes from the bar and the panel. Ask again the same way and close the task
+     instead: the line goes too. A question asked without --task stays after a comment on any task.
 
 The manager's window set apart (task f171bca6):
 

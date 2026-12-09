@@ -19,6 +19,8 @@ namespace Deskbar.Core.Tasks;
 //     the stored session id) that is not one of Deskbar's own wakes. The briefing tells the manager to ask again when
 //     the reply left the question open, the same deal a task session gets when Deskbar sets its question aside.
 //   * `task answered` from the manager's folder clears it too, for a question the manager settled itself.
+//   * A question asked with `--task <id>` also clears once the user answers on that task, or it closes (task 189617bf,
+//     SettledOnTask below).
 //   * A new manager (a new day, a claim) is a new record, so yesterday's question goes with yesterday's session.
 //
 // THE MANAGER'S ANSWER asks for the user's attention too (task 2c5de076; the user: "does the manager answer my question by
@@ -49,11 +51,48 @@ public static class ManagerQuestion
     /// <summary>The longest question kept, so a pasted page cannot blow up the bar's line or state.json.</summary>
     public const int MaxLength = 2000;
 
-    /// <summary>The manager's question, replacing any earlier one, asked now.</summary>
-    public static Result<ManagerRecord> Ask(Maybe<ManagerRecord> stored, string text, DateTimeOffset now) =>
+    /// <summary>
+    /// The manager's question, replacing any earlier one, asked now. <paramref name="about"/> is the task it sends the user
+    /// to (`task ask - --task &lt;id&gt;`, see SettledOnTask); a question without one replaces a tied one and is tied to nothing.
+    /// </summary>
+    public static Result<ManagerRecord> Ask(Maybe<ManagerRecord> stored, string text, DateTimeOffset now, Maybe<Guid> about = default) =>
         stored.ToResult(NoManager)
             .Ensure(_ => !string.IsNullOrWhiteSpace(text), Empty)
-            .Map(record => record with { Question = Trimmed(text), AskedAt = now });
+            .Map(record => record with { Question = Trimmed(text), AskedAt = now, QuestionTask = about.HasValue ? about.Value : null });
+
+    // A MANAGER QUESTION THAT SENDS THE USER TO A TASK (task 189617bf, "stuck at the top", Petre's screenshot of the line
+    // "Manager asks: Memory is at 89% and the WSL VM holds 16 GB. The details and options are on "Memory 03:41: ..."
+    // (f95d0280)", six hours old). The usage and memory alerts (ManagerWakes.UsageAlert, MemoryAlert) tell the manager to
+    // put the alert to the user with its task ask, naming the investigation's task "so they answer there". The user did:
+    // they answered on that task ("cap wsl memory", "do it") at 06:02, and the line stayed, because only a message to the
+    // manager or the manager's own `task answered` cleared it, and the manager was never told the answer had come. The
+    // question pointed somewhere else and nothing watched that place.
+    //
+    // So a question asked with `--task <id>` remembers the task (ManagerRecord.QuestionTask), and the line goes once:
+    //   * the user replied on that task after the question was asked: their own comment, or one the manager relayed for
+    //     them from the phone (MemoryStops.IsUsersReply, the one rule for "the user's words on a task"); or
+    //   * the task no longer waits on the user: it is back in progress or in the backlog (its session ran `task answered`,
+    //     or the user answered by typing into its terminal, which leaves no comment), closed, or gone (deleted). This
+    //     also covers an answer the user gave on the task BEFORE the manager asked: the alert reaches the manager a tick
+    //     or more after the investigator asked, and a comment from that gap is older than AskedAt (review finding).
+    // A task merely Done does NOT settle it: the memory alert's "freed it" ending is sent for a finished investigation, and
+    // the line is how the user hears of it, so it stays until they look (a comment, a close) or message the manager.
+    // Checked on each manager tick (ManagerActions.Tick), which already holds the record and the board, and skipped there
+    // while tasks.json did not load: the empty board would read as every task deleted.
+
+    /// <summary>
+    /// The record with its question cleared when the task it sends the user to has been answered there or closed (see
+    /// above), or nothing to store: no question, a question tied to no task, or one still open on its task.
+    /// </summary>
+    public static Maybe<ManagerRecord> SettledOnTask(ManagerRecord record, TaskBoard board) =>
+        record is { Question: not null, QuestionTask: { } id }
+        && board.Tasks.FirstOrDefault(t => t.Id == id) is var task
+        && (task is null
+            // Waiting on you is a question or Done work (TaskStatusPinning); anything else, Closed included, waits on no one.
+            || !task.Status.IsPinned()
+            || task.Comments.Any(comment => comment.At > record.AskedAt.GetValueOrDefault(DateTimeOffset.MinValue) && MemoryStops.IsUsersReply(comment)))
+            ? Cleared(record)
+            : Maybe<ManagerRecord>.None;
 
     /// <summary>The record with no question open, or the same record when none was.</summary>
     public static Result<ManagerRecord> Answered(Maybe<ManagerRecord> stored) =>
@@ -102,7 +141,7 @@ public static class ManagerQuestion
     /// <summary>The longest first line kept: the bar shows two lines of it, the panel all of it, and the reply is a click away.</summary>
     public const int AnswerLength = 300;
 
-    static ManagerRecord Cleared(ManagerRecord record) => record with { Question = null, AskedAt = null };
+    static ManagerRecord Cleared(ManagerRecord record) => record with { Question = null, AskedAt = null, QuestionTask = null };
 
     static ManagerRecord Read(ManagerRecord record) => record with { Answer = null, AnsweredAt = null };
 

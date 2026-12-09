@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 
 namespace Deskbar.Core.Tests.Tasks;
 
@@ -215,4 +216,90 @@ public class ManagerQuestionTests
         Assert.NotEqual(Record(), Answered());
         Assert.NotEqual(Answered(), Answered() with { AnsweredAt = at.AddHours(1) });
     }
+
+    // --- a question that sends the user to a task (task 189617bf, ManagerQuestion.SettledOnTask) ---
+
+    static readonly Guid Investigation = new("f95d0280-9329-46de-ad1b-654ccbb2e1ed");
+
+    static TaskItem Investigating(TaskStatus status = TaskStatus.WaitingOnYou, params TaskComment[] comments) =>
+        new(Investigation, "Memory 03:41: a command stopped for low memory", Maybe<Guid>.None, status, "", Maybe<string>.None,
+            at.AddHours(-1), at.AddHours(-1), at.AddHours(-1), [], comments);
+
+    static TaskComment UserSays(DateTimeOffset when, string text = "cap wsl memory") => new(Guid.NewGuid(), Maybe<string>.None, when, text);
+
+    static ManagerRecord Tied() => ManagerQuestion.Ask(Stored(), "Memory is at 89%. Options on f95d0280.", at, Investigation).Value;
+
+    [Fact]
+    public void Ask_with_a_task_ties_the_question_to_it() =>
+        Assert.Equal(Investigation, Tied().QuestionTask);
+
+    [Fact]
+    public void A_later_ask_without_a_task_unties_the_question() =>
+        Assert.Null(ManagerQuestion.Ask(Tied(), "Which first?", at.AddMinutes(1)).Value.QuestionTask);
+
+    [Fact]
+    public void The_users_reply_on_the_task_after_the_ask_clears_the_question()
+    {
+        // Petre's case: the line sent him to the memory task, he answered there, and the line stayed for six hours.
+        var kept = ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([Investigating(comments: UserSays(at.AddHours(5)))])).Value;
+
+        Assert.Null(kept.Question);
+        Assert.Null(kept.AskedAt);
+        Assert.Null(kept.QuestionTask);
+    }
+
+    [Fact]
+    public void The_managers_relay_of_the_user_on_the_task_clears_it_too() =>
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([Investigating(comments:
+            new TaskComment(Guid.NewGuid(), Maybe<string>.From(TaskComment.ManagerAuthor), at.AddMinutes(3), $"{ManagerSession.QuoteMarker} do it"))])).HasValue);
+
+    [Fact]
+    public void A_reply_from_before_the_ask_leaves_the_question_open() =>
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([Investigating(comments: UserSays(at.AddMinutes(-1)))])).HasNoValue);
+
+    [Fact]
+    public void Sessions_deskbar_and_the_managers_own_words_on_the_task_leave_it_open()
+    {
+        var board = new TaskBoard([Investigating(comments:
+        [
+            new TaskComment(Guid.NewGuid(), Maybe<string>.From("9576d353-3d68-499b-b363-9ddb3ec113b8"), at.AddMinutes(1), "Memory is at 89%"),
+            new TaskComment(Guid.NewGuid(), Maybe<string>.From(TaskComment.DeskbarAuthor), at.AddMinutes(2), "Tripped again at 04:11"),
+            new TaskComment(Guid.NewGuid(), Maybe<string>.From(TaskComment.ManagerAuthor), at.AddMinutes(3), "Please look at this"),
+            UserSays(at.AddMinutes(4), "another session's task comment by id") with { FromClaude = true },
+        ])]);
+
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), board).HasNoValue);
+    }
+
+    [Fact]
+    public void A_closed_or_deleted_task_clears_the_question()
+    {
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([Investigating(TaskStatus.Closed)])).HasValue);
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([])).HasValue);
+    }
+
+    // The task's question settled with no comment of the user's (its session's `task answered`, a reply typed in its
+    // terminal), or answered before the manager asked: the task is back at work and asks nothing.
+    [Theory]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.Backlog)]
+    public void A_task_that_no_longer_waits_on_the_user_clears_the_question(TaskStatus status) =>
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([Investigating(status)])).HasValue);
+
+    [Fact]
+    public void A_done_task_alone_leaves_the_question_open() =>
+        // The memory alert's "freed it" ending is sent for a finished investigation: the line is how the user hears of it.
+        Assert.True(ManagerQuestion.SettledOnTask(Tied(), new TaskBoard([Investigating(TaskStatus.Done)])).HasNoValue);
+
+    [Fact]
+    public void A_question_tied_to_no_task_is_never_settled_by_the_board() =>
+        Assert.True(ManagerQuestion.SettledOnTask(Record("open"), new TaskBoard([])).HasNoValue);
+
+    [Fact]
+    public void Answering_the_manager_unties_the_question_as_well() =>
+        Assert.Null(ManagerQuestion.Answered(Tied()).Value.QuestionTask);
+
+    [Fact]
+    public void Record_equality_covers_the_task_the_question_is_about() =>
+        Assert.NotEqual(Record("q"), Record("q") with { QuestionTask = Investigation });
 }
