@@ -426,6 +426,24 @@ public sealed partial class TilerTests : IDisposable
         Assert.Equal([W(3)], surface.Restored);
     }
 
+    // A workspace BORN tiled is not one turned tiled (Deskbar task 1c19c921): breaking a maximized window out of a tiled
+    // workspace makes a tiled one for it (WorkspaceManager.TakeSettings), and the window stays maximized there, as it
+    // was over the grid it came from. Only a workspace that existed untiled and then turned tiled un-maximizes.
+    [Fact]
+    public void A_maximized_window_broken_out_of_a_tiled_workspace_stays_maximized()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        surface.Maximized.Add(W(2));
+        Start();
+
+        var made = manager.BreakOutWindow(W(2));
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.True(made.Value.Tiled);
+        SwitchTo(made.Value);
+        Assert.Empty(surface.Restored);
+    }
+
     // Petre: "opening a new window in a tiled bar should automatically unmaximize it and put it into the tile". A
     // browser that remembers being maximized opens maximized; on a tiled workspace it is restored into its slot.
     // Maximizing a tile by hand later still keeps it maximized (A_maximized_window_keeps_its_slot_and_is_not_placed).

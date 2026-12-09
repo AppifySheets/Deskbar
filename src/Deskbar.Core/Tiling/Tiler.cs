@@ -147,7 +147,15 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // already tiled when Deskbar starts were not "just turned on" and a restart restores nothing. A workspace that
     // turns on waits in `restoreOnArrival` until the Tiler acts on it, because un-maximizing a window on another
     // desktop makes Windows follow it there (spec, anti-goals). It is restored once; untiling it first cancels it.
+    //
+    // `knownLast` is every workspace at the last evaluate, tiled or not. A workspace that was not there yet and turns up
+    // already tiled was BORN tiled, not turned on: a break-out from a tiled workspace (WorkspaceManager.TakeSettings,
+    // Deskbar task 1c19c921) makes one, and its windows arrive the way a drop on a tiled row brings them, so a maximized
+    // one stays maximized there as it did in the workspace it came from. Only a workspace that existed untiled and then
+    // turned tiled un-maximizes. Found by the review of that task's diff: without this, breaking a screen out of a tiled
+    // workspace un-maximized the browser that had been left maximized over the grid.
     Maybe<IReadOnlySet<Guid>> tiledLast = Maybe<IReadOnlySet<Guid>>.None;
+    IReadOnlySet<Guid> knownLast = new HashSet<Guid>();
     readonly HashSet<Guid> restoreOnArrival = [];
 
     // The last trace line per workspace and screen, so the trace writes only when a layout changed.
@@ -987,9 +995,10 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     void NoteTiledJustNow(AppState state)
     {
         var tiledNow = state.Workspaces.Where(w => w.Tiled).Select(w => w.Id).ToHashSet();
-        tiledLast.Tap(last => tiledNow.Where(id => !last.Contains(id)).ToList().ForEach(id => restoreOnArrival.Add(id)));
+        tiledLast.Tap(last => tiledNow.Where(id => !last.Contains(id) && knownLast.Contains(id)).ToList().ForEach(id => restoreOnArrival.Add(id)));
         restoreOnArrival.RemoveWhere(id => !tiledNow.Contains(id));
         tiledLast = Maybe.From<IReadOnlySet<Guid>>(tiledNow);
+        knownLast = state.Workspaces.Select(w => w.Id).ToHashSet();
     }
 
     // The workspace's maximized tileable windows are un-maximized, once, the first time the Tiler acts on a

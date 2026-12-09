@@ -45,7 +45,7 @@ When a window lands, a thick ring in the workspace colour pulses round it twice 
 
 To put a floating window back in the tiles, drag it with the mouse. While you drag, a filled rectangle shows where it will go, and it goes there when you let go, by the same rules as a tile: beside a tile when you let go near that tile's edge, a whole side of the screen near the screen's edge, half of an empty screen near one of its edges. Let go on the middle of a tile and the window splits that tile and takes the half you let go in. A floating window that moves by itself, or that you move with the keyboard, stays floating.
 
-**Break out**, beside Undo, moves the new window to a workspace of its own, right below the one you are on, and takes you there. The tiles it left go back as they were. It is the same move as **Break out to a new workspace** on a window icon's menu.
+**Break out**, beside Undo, moves the new window to a workspace of its own, right below the one you are on, and takes you there. The new workspace is tiled too, and starts from the automatic grid. The tiles it left go back as they were. It is the same move as **Break out to a new workspace** on a window icon's menu.
 
 ## Settings
 
