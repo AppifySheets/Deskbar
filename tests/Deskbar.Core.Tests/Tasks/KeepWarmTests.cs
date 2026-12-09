@@ -375,6 +375,21 @@ public class KeepWarmTests
     public void A_session_without_a_waiter_and_a_message_in_its_inbox_gets_no_round() =>
         Assert.Contains("inbox", KeepWarm.RoadOf(Listed(), () => false, () => false).Error);
 
+    // Task 81fda3d1: Claude Code's daemon retired idle background sessions for low memory, and some stayed listed with no
+    // pid. Each was refused as if busy until its cache went cold. It runs nothing, so it is stopped and resumed, even with
+    // a waiter Deskbar still counts as alive (that waiter's process is gone with the session's).
+    [Fact]
+    public void A_background_session_listed_without_a_process_is_restarted_for_its_round()
+    {
+        var retired = Listed() with { HasProcess = false };
+        Assert.Equal(KeepWarmRoad.Restart, KeepWarm.RoadOf(retired, () => false, () => true).Value);
+        Assert.Equal(KeepWarmRoad.Restart, KeepWarm.RoadOf(retired, () => true, () => true).Value);
+        // A stale busy flag on a row with no process does not make it busy: nothing runs a turn.
+        Assert.Equal(KeepWarmRoad.Restart, KeepWarm.RoadOf(Listed(busy: true) with { HasProcess = false }, () => true, () => true).Value);
+        // Its inbox is still CommentWaker's.
+        Assert.Contains("inbox", KeepWarm.RoadOf(retired, () => true, () => false).Error);
+    }
+
     // A window's session is never restarted for a round either: the stop would close what the user reads.
     [Fact]
     public void An_interactive_session_without_a_waiter_gets_no_round() =>
