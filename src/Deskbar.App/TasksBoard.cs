@@ -317,6 +317,16 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     internal Func<string, Maybe<WindowHandle>, Uri, Result>? OpenInOwnWorkspace { get; init; }
 
+    /// <summary>
+    /// What a command's Run button does (Deskbar task 5b367f87): given the task's id and the command, the App's
+    /// ClaudeTaskActions.RunCommand opens the terminal and answers with the run's end, the reply its output makes. None
+    /// (the tests that do not ask about it): commands have no button.
+    /// </summary>
+    internal Func<Guid, CommandToRun, Result<IObservable<string>>>? RunCommandIn { get; init; }
+
+    /// <summary>The Run button's hover text for a command on a task (ClaudeTaskActions.DescribeRun): shell, folder, where the output goes.</summary>
+    internal Func<Guid, CommandToRun, string>? DescribeRun { get; init; }
+
     // What Undo gives back (Ruling 31): the status, the question of a task that waited on Petre, the selection, and the
     // thread when it was open (task 44605767: a close folds it, see Close).
     sealed record PendingClose(TaskStatus Was, IDisposable Timer)
@@ -568,6 +578,10 @@ public sealed partial class TasksBoard : IDisposable
             OpenLink = OpenLink,
             // A web link's hover button opens it in a workspace of its own (task 05724df6, OpenLinkInNewWorkspace).
             OpenLinkInNewWorkspace = OpenLinkInNewWorkspace,
+            // A command's Run button (Deskbar task 5b367f87, RunCommand). Set here in the constructor, before the App's
+            // init properties are, so both read RunCommandIn and DescribeRun at the click and the hover.
+            RunCommand = RunCommand,
+            DescribeRun = (id, run) => DescribeRun?.Invoke(id, run) ?? $"Run in {CommandRun.NameOf(run.Shell)}, in a new terminal",
             // A task id in a task's text is a link to that task (task 1789d0e3). The board is read at each lookup, since
             // tasks.Board is replaced on every change.
             TaskOf = id => TaskMentions.On(tasks.Board)(id),
@@ -1677,6 +1691,22 @@ public sealed partial class TasksBoard : IDisposable
         Report(OpenInOwnWorkspace is { } open
             ? open(title, companion, uri)
             : Result.Failure("Opening a link in a new workspace is not available here."), id);
+    }
+
+    // A command's Run button (Deskbar task 5b367f87; CommandRun in Core has the story). The terminal opens at once; when
+    // the command ends its output is posted as Petre's comment on the task, as if he had pasted it, so it reaches the
+    // session the way any reply does (Comment, the usage reserve's question included). A window that will not open says
+    // why on the task's line.
+    void RunCommand(Guid id, CommandToRun run)
+    {
+        ClickTrace.Write($"task command run: task {id.ToString()[..8]}, {CommandRun.NameOf(run.Shell)}, {run.Command.Length} characters");
+        var started = RunCommandIn is { } runIn
+            ? runIn(id, run)
+            : Result.Failure<IObservable<string>>("Running a command is not available here.");
+        started.Tap(ended => ended.Subscribe(
+            reply => OnUiThread(() => Comment(id, reply)),
+            e => ClickTrace.Write($"task command run on {id.ToString()[..8]} ended without a reply: {e.Message}")));
+        Report(started.Map(_ => true), id);
     }
 
     // A workspace's name for the link trace, "none" for no workspace and the id for one that is gone.
@@ -3501,6 +3531,15 @@ internal sealed partial record TasksWindowActions(
     /// link sits in. None (a window built without a controller), links have no such button.
     /// </summary>
     public Action<Guid, Uri, nint>? OpenLinkInNewWorkspace { get; init; }
+
+    /// <summary>
+    /// A command's Run button in a task's text (Deskbar task 5b367f87, TasksBoard.RunCommand): given the task's id and the
+    /// command, runs it in a new terminal and sends its output back as a reply when it ends. None, commands have no button.
+    /// </summary>
+    public Action<Guid, CommandToRun>? RunCommand { get; init; }
+
+    /// <summary>The Run button's hover text for a command on a task: the shell, the folder, and where the output goes. None, a plain one.</summary>
+    public Func<Guid, CommandToRun, string>? DescribeRun { get; init; }
 
     /// <summary>
     /// The board's lookup for a task named by its id in a task's text (task 1789d0e3, TaskMentions): the one task an

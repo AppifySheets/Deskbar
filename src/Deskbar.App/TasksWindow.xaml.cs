@@ -2170,6 +2170,14 @@ public partial class TasksWindow : Window
     Action<Uri, nint>? NewWorkspaceOpener(Guid taskId) =>
         Actions?.OpenLinkInNewWorkspace is { } open ? (uri, host) => open(taskId, uri, host) : null;
 
+    // The Run button beside a command in one task's text (Deskbar task 5b367f87, MarkdownBlocks.RunButton): the command
+    // runs for that task, in its session's folder, and its output comes back to the task as a reply. Null without a
+    // controller, so commands have no button, and on the manager's page, which is no task to run for or reply to.
+    CommandRunner? RunnerOf(Guid taskId) =>
+        Actions?.RunCommand is { } run && taskId != ManagerSession.PageId
+            ? new CommandRunner(command => run(taskId, command), command => Actions?.DescribeRun?.Invoke(taskId, command) ?? "")
+            : null;
+
     internal const string ShowAllText = "Show all in window";
     internal const string ShowAllTag = "task-show-all";
 
@@ -2219,6 +2227,8 @@ public partial class TasksWindow : Window
     {
         // The text alone: its pictures are the row under it (TaskImageRow), never a path shown as text.
         var document = MarkdownBlocks.Render(TaskImages.Split(row.Description).Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf,
+            // No Run button here (Deskbar task 5b367f87): on the List's line this box takes no clicks, so a button would
+            // be drawn that a click falls through to the line (code review). The task's page and window have it.
             openInNewWorkspace: NewWorkspaceOpener(row.Id));
         document.FontSize = 11;
         document.Foreground = DimInk;
@@ -3019,7 +3029,7 @@ public partial class TasksWindow : Window
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
         var timeInBody = isEvent && split.Images.Count == 0 && ChatThread.TimeFitsInline(split.Text);
         var document = MarkdownBlocks.Render(timeInBody ? $"{split.Text.Trim()} · {comment.Time}" : split.Text, LinkOpener(taskId),
-            taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId));
+            taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId), run: RunnerOf(taskId));
         if (FullBubbles) InboxLook.Reading(document, isEvent ? InboxLook.ChatSmall : InboxLook.ChatText);
         else document.FontSize = isEvent ? 10.5 : 11.5;
         // The question waiting on Petre (task 968c2216) reads as it did on the line: orange, semibold.

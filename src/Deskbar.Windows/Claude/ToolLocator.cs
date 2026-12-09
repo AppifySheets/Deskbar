@@ -37,6 +37,38 @@ public static class ToolLocator
             .TryFirst(File.Exists);
 
     /// <summary>
+    /// Git for Windows' bash.exe, for a command's Run button (Deskbar task 5b367f87, CommandRun): the bash.exe of the Git
+    /// that git.exe belongs to, found by walking up from git.exe (it sits in cmd, bin or mingw64\bin), then the two folders
+    /// Git for Windows installs in. Never the bash.exe on the PATH, which on most machines is WSL's in System32 and would
+    /// run the command in Linux. None without Git for Windows.
+    /// </summary>
+    public static Maybe<string> GitBash() =>
+        Git().Map(git => Ancestors(Path.GetDirectoryName(git)).Take(3)
+                .SelectMany(folder => new[] { Path.Combine(folder, "bin", "bash.exe"), Path.Combine(folder, "bash.exe") }))
+            .GetValueOrDefault([])
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe"))
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ToolSetup.GitFolder, "bin", "bash.exe"))
+            .Where(path => !path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase))
+            .TryFirst(File.Exists);
+
+    // A folder and the folders above it, nearest first.
+    static IEnumerable<string> Ancestors(string? folder)
+    {
+        for (var at = folder; !string.IsNullOrEmpty(at); at = Path.GetDirectoryName(at)) yield return at;
+    }
+
+    /// <summary>
+    /// The PowerShell a command's Run button drives its run with (CommandRun): PowerShell 7's pwsh.exe on the PATH or in
+    /// its own install folder, else Windows PowerShell, which every Windows has.
+    /// </summary>
+    public static string PowerShell() =>
+        SearchFolders()
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7"))
+            .Select(folder => Path.Combine(folder, "pwsh.exe"))
+            .TryFirst(File.Exists)
+            .GetValueOrDefault("powershell.exe");
+
+    /// <summary>
     /// The folders of Deskbar's own PATH, then of the user's and the machine's as the registry holds them now (Environment
     /// reads those from the registry on each call, %VARS% expanded), quotes and blanks dropped. Repeats are harmless: the
     /// first folder that holds the program wins.

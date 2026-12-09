@@ -572,4 +572,54 @@ public class MarkdownBlocksTests
         Assert.NotEqual(MarkdownBlocks.TaskLinkTag, outer.Tag);
         Assert.Contains(outer.Inlines.OfType<Run>(), run => Equals(run.Tag, MarkdownBlocks.CodeTag) && run.Text == "30a1e404");
     });
+
+    // THE RUN BUTTON (Deskbar task 5b367f87): after a shell fence and a "! " line or span, never on other code, and only
+    // where the caller gave a runner.
+
+    static IReadOnlyList<System.Windows.Controls.Border> RunButtons(FlowDocument document) =>
+        InlinesOf(document).SelectMany(Deep).OfType<InlineUIContainer>().Distinct()
+            .Select(c => c.Child).OfType<System.Windows.Controls.Border>()
+            .Where(b => Equals(b.Tag, MarkdownBlocks.RunButtonTag)).ToList();
+
+    static (CommandRunner Runner, List<Deskbar.Core.Tasks.CommandToRun> Ran) Runner()
+    {
+        var ran = new List<Deskbar.Core.Tasks.CommandToRun>();
+        return (new CommandRunner(ran.Add, run => "Run in " + run.Shell), ran);
+    }
+
+    [Fact]
+    public void A_shell_fence_and_a_bang_line_get_the_run_button_and_run_their_command() => StaThread.Run(() =>
+    {
+        var (runner, ran) = Runner();
+        var document = MarkdownBlocks.Render("In the Claude terminal, type:\n\n! cd \"C:/x\" && dotnet script roles.csx\n\n```pwsh\ngh run list\n```",
+            note: _ => { }, run: runner);
+
+        var buttons = RunButtons(document);
+        Assert.Equal(2, buttons.Count);
+        // A press then a release on each, as a click is; a release alone runs nothing.
+        buttons.ToList().ForEach(b => new[] { UIElement.MouseLeftButtonDownEvent, UIElement.MouseLeftButtonUpEvent }.ToList().ForEach(routed =>
+            b.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+                System.Windows.Input.MouseButton.Left) { RoutedEvent = routed })));
+        Assert.Equal([new("cd \"C:/x\" && dotnet script roles.csx", Deskbar.Core.Tasks.CommandShell.GitBash),
+            new Deskbar.Core.Tasks.CommandToRun("gh run list", Deskbar.Core.Tasks.CommandShell.PowerShell)], ran);
+    });
+
+    [Fact]
+    public void A_bang_code_span_gets_the_button_and_other_code_does_not() => StaThread.Run(() =>
+    {
+        var (runner, _) = Runner();
+        var document = MarkdownBlocks.Render("type `! git status` or see `MarkdownBlocks.cs`\n\n```json\n{ }\n```", note: _ => { }, run: runner);
+        Assert.Single(RunButtons(document));
+    });
+
+    [Fact]
+    public void Without_a_runner_no_text_gets_a_button() => StaThread.Run(() =>
+        Assert.Empty(RunButtons(MarkdownBlocks.Render("! ls\n\n```bash\nls\n```\n\n`! ls`"))));
+
+    [Fact]
+    public void Inside_a_link_a_bang_span_gets_no_button() => StaThread.Run(() =>
+    {
+        var (runner, _) = Runner();
+        Assert.Empty(RunButtons(MarkdownBlocks.Render("[`! ls`](https://example.com)", run: runner)));
+    });
 }
