@@ -9,17 +9,18 @@ namespace Deskbar.Core.Tests.Tiling;
 // free to move goes to the screen of the tile used last on the workspace; with no tile used, to the screen it opened on;
 // only when those cannot take it (a kept-clear screen, or a screen showing only a maximized window of the workspace)
 // does the old rule decide, the screen with the fewest windows, the lowest number winning a tie. A window dropped on a
-// screen, or restored from minimized, still never leaves its screen. An empty screen is taken whole only by a window
-// that stays on it (it opened there with no tile used); a window that goes to a screen with tiles lands in its landing
-// column (TileLanding). The tests assert on the whole board through the arrival helpers (TilerTests.Arrival.cs).
+// screen, or restored from minimized, still never leaves its screen. Since 2026-12-09 (task e4c54e09) an EMPTY screen
+// comes before all of that: a window free to move takes all of it, the screen it opened on first, then the lowest
+// number. A window that goes to a screen with tiles lands in its landing column (TileLanding). The tests assert on the whole board through the arrival helpers (TilerTests.Arrival.cs).
 public sealed partial class TilerTests
 {
     static readonly WindowRect Area3 = new(3840, 0, 5760, 1040);
 
-    // Screen 2 is empty, but W1, the tile used last, is on screen 1: the window goes to screen 1 and opens a new column
-    // beside W1, and screen 2 stays empty.
+    // Task e4c54e09, Petre: "another screen is empty, this is crammed and browser opened in this". Screen 2 is empty
+    // and W1, the tile used last, is on screen 1: the window takes all of screen 2, and W1 keeps all of screen 1. (Until
+    // 2026-12-09 this test said the opposite: the window went beside W1 and screen 2 stayed empty.)
     [Fact]
-    public void A_new_window_goes_to_the_screen_of_the_tile_used_last_even_when_another_screen_is_empty()
+    public void A_new_window_goes_to_an_empty_screen_before_the_screen_of_the_tile_used_last()
     {
         surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
         Exists(W(1), alpha, screen: 1);
@@ -28,7 +29,40 @@ public sealed partial class TilerTests
 
         Opens(W(2), alpha, screen: 1);
 
-        AssertArranged([W(1), W(2)], NewColumn);
+        Assert.Equal([W(1)], tiler.Board.On(1));
+        Assert.Equal([W(2)], tiler.Board.On(2));
+    }
+
+    // Petre's screen as it was: five tiles on screen 1 and nothing on screen 2. Edge opening on the crowded screen goes
+    // to the empty one, and the five keep their places.
+    [Fact]
+    public void A_window_opening_on_a_crowded_screen_goes_to_the_empty_one()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Enumerable.Range(1, 5).ToList().ForEach(i => Exists(W(i), alpha, screen: 1));
+        Start();
+        Uses(W(5));
+        var before = Enumerable.Range(1, 5).Select(i => surface.Frames[W(i)]).ToList();
+
+        Opens(W(6), alpha, screen: 1);
+
+        Assert.Equal([W(6)], tiler.Board.On(2));
+        Assert.Equal(before, Enumerable.Range(1, 5).Select(i => surface.Frames[W(i)]).ToList());
+    }
+
+    // Of two empty screens, the one the window opened on wins over the lower number.
+    [Fact]
+    public void Of_two_empty_screens_the_one_the_window_opened_on_is_taken()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        surface.ScreenList.Add(FakeTileSurface.Screen(3, Area3));
+        Exists(W(1), alpha, screen: 1);
+        Start();
+        Uses(W(1));
+
+        Opens(W(2), alpha, screen: 3);
+
+        Assert.Equal([W(2)], tiler.Board.On(3));
         Assert.Empty(tiler.Board.On(2));
     }
 
@@ -320,10 +354,11 @@ public sealed partial class TilerTests
         Assert.Empty(tiler.Board.On(2));
     }
 
-    // Review focus 1. Both open while the user is away, so they arrive in one evaluate on the way back. W1, used last, is
-    // on screen 1, so both go there (W2 opens a new column, W3 stacks below it) and the empty screen 2 is taken by neither.
+    // Review focus 1, as it stands since task e4c54e09. Both open while the user is away, so they arrive in one evaluate
+    // on the way back. The first takes the empty screen 2; screen 2 is then no longer empty, so the second goes to the
+    // screen of W1, used last, and opens a new column beside it. Only one newcomer takes an empty screen.
     [Fact]
-    public void Two_windows_in_one_evaluate_do_not_take_the_empty_screen_while_a_tile_is_used_elsewhere()
+    public void Of_two_windows_in_one_evaluate_only_the_first_takes_the_empty_screen()
     {
         surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
         Exists(W(1), alpha, screen: 1);
@@ -335,9 +370,8 @@ public sealed partial class TilerTests
         Opens(W(3), alpha, screen: 1);
         SwitchTo(alpha);
 
-        AssertArranged([W(1), W(2), W(3)],
-            Tree(Across(C(L, 1 - TileLanding.ColumnShare), C(Down(C(L, .5), C(L, .5)), TileLanding.ColumnShare))));
-        Assert.Empty(tiler.Board.On(2));
+        AssertArranged([W(1), W(3)], NewColumn);
+        Assert.Equal([W(2)], tiler.Board.On(2));
     }
 
     // KEPT-CLEAR SCREENS (task c32c28bc, WorkspaceManager.KeptClear.cs). The manager gets monitor identities for screens 1

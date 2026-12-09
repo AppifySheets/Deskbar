@@ -9,8 +9,9 @@ namespace Deskbar.Core.Tiling;
 // tile could move when one window opened. Now a window that arrives takes half of ONE tile and no other tile moves:
 //
 //   1. A minimized tile coming back goes to its old place (Tiler.Minimize.cs, unchanged).
-//   2. The screen: the one with the FEWEST windows of the workspace (since 2026-12-04, task c32c28bc; see Arrive and
-//      FewestWindows), the screen of the tile last used winning a tie, then the screen the window opened on. Not when a
+//   2. The screen: an EMPTY one first (since 2026-12-09, task e4c54e09), then the screen of the tile used last (since
+//      2026-12-07, task 33cb17a9), with the FEWEST-windows rule of 2026-12-04 (task c32c28bc) as the last resort; see
+//      ScreenFor and FewestWindows. Not when a
 //      by-hand move AIMED the window at a screen (a drop on one screen's half of a bar row): that screen is kept. The
 //      same for a window restored from minimized that arrives (it had no remembered place): it keeps the screen
 //      Windows restored it to (`unminimized`).
@@ -199,16 +200,27 @@ public sealed partial class Tiler
         return placed;
     }
 
-    // THE SCREEN YOU WORK ON (task 33cb17a9, 2026-12-07), for a window free to move:
+    // THE SCREEN YOU WORK ON (task 33cb17a9, 2026-12-07), for a window free to move, AFTER AN EMPTY SCREEN (task
+    // e4c54e09, 2026-12-09):
     //
+    //   0. an EMPTY screen: no tile of this workspace on it and no maximized window of the workspace set aside there,
+    //      and not kept clear (Takes). The screen the window opened on first when it is one of them, then the lowest
+    //      number. The window then takes all of it (IntoEmptyScreen, in Arrive);
     //   1. the screen of the tile you used last on this workspace (`recent`);
     //   2. with no such tile, the screen the window opened on (`own`);
     //   3. a screen that cannot take it (kept clear, not reported, or showing only a maximized window of the workspace
     //      with no tile) is passed over, and with both passed over, the fewest-windows rule picks (FewestWindows).
     //
-    // This replaces the fewest-windows rule of 2026-12-04 (task c32c28bc) as the first answer. Petre on the result:
-    // "new windows appear randomly and i can't follow what just happened"; on his trace that day 14 of 31 newcomers
-    // went to a screen he was not working on. The rule stays as the last resort, where it still beats guessing.
+    // Steps 1 to 3 replaced the fewest-windows rule of 2026-12-04 (task c32c28bc) as the first answer. Petre on that
+    // rule: "new windows appear randomly and i can't follow what just happened"; on his trace that day 14 of 31
+    // newcomers went to a screen he was not working on. The rule stays as the last resort, where it still beats guessing.
+    //
+    // Step 0 came two days later, from a screenshot of five tiles on one screen with the other screen empty, Edge having
+    // just landed among the five: "another screen is empty, this is crammed and browser opened in this". The 12-07 rule
+    // had left the empty screen alone on purpose (a test said so); Petre's report overrules that. An empty screen is
+    // not a random place to land: the window fills it whole, the arrival flash shows it there, and the tile you work
+    // in does not shrink. Only the first newcomer takes it; once it holds a tile, steps 1 to 3 decide again. A window
+    // dropped on a screen or restored from minimized (`aimed` in Arrive) still never comes here.
     int ScreenFor(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
         WindowHandle window, Maybe<WindowHandle> recent, int own)
     {
@@ -218,8 +230,16 @@ public sealed partial class Tiler
             screens.ContainsKey(n) && !clear.Contains(n)
             && !(board.On(n).Count == 0 && aside.Any(w => surface.ScreenOf(w) == n));
         var recentScreen = recent.Bind(board.ScreenOf);
-        return recentScreen.Where(Takes)
-            .Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, it goes to screen {n}, where {recent.Value.Value:X} was used last"))
+        // Step 0. Takes already passes over a screen that only shows a maximized window, so "no tile" here means empty.
+        var empty = screens.Keys
+            .Where(n => board.On(n).Count == 0 && Takes(n))
+            .OrderBy(n => n == own ? 0 : 1)
+            .ThenBy(n => n)
+            .TryFirst();
+        return empty
+            .Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, screen {n} is empty, it goes there"))
+            .Or(() => recentScreen.Where(Takes)
+                .Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, it goes to screen {n}, where {recent.Value.Value:X} was used last")))
             .Or(() => Takes(own) && recentScreen.HasNoValue
                 ? Maybe.From(own).Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, no tile used yet, it stays on screen {n} where it opened"))
                 : Maybe<int>.None)
