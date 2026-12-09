@@ -159,23 +159,26 @@ public sealed partial class Tiler
     }
 
     // Every window that has been a tile on any workspace's board (or was set aside there as maximized) since this Deskbar
-    // started, filled at the end of each Evaluate and forgotten when the window closes (its handle may be recycled). A
+    // started, filled by every Keep (Tiler.cs) and forgotten when the window closes (its handle may be recycled). A
     // window NOT in here is new to tiling: it just opened, or it was never tileable before. Only a new window may take an
     // empty screen (ScreenFor, step 0); a window coming back from floating, from the tray or from being maximized is
     // not new, and the empty-screen rule would carry it away from where the user left it (review of task e4c54e09).
+    // Kept for every workspace at once, on purpose: a tile of one workspace moved to another is not a new window either.
     readonly HashSet<WindowHandle> tiledBefore = [];
 
     // The screens that hold something of `workspace` the board does not show, so that a screen with no tile is not
     // EMPTY for ScreenFor's step 0 (review of task e4c54e09):
     //   - a MINIMIZED tile remembers its place there (`away`, Tiler.Minimize.cs). Filling the screen would cost it that
-    //     place when it is restored: it would come back beside the newcomer instead of where it was;
+    //     place when it is restored: it would come back beside the newcomer instead of where it was. Counted only while
+    //     the window still lives on the workspace: an entry outlives a tile moved to an untiled workspace or hidden to
+    //     the tray (a hidden window has no desktop), and would keep the screen from ever being empty again;
     //   - a visible window of the workspace is there that is not a tile: floated (Tiler.Float.cs: Undo on the arrival
     //     label floats a newcomer that took an empty screen, and the next one must not fill that screen again), one
     //     that cannot tile, or one maximized (also `aside`).
     // Pinned windows do not count: they show on every workspace, so they live on none (LivesOn), and the bar's own
     // windows are among them. The arrivals themselves are left out: each sits on the screen it opened on until placed.
     HashSet<int> OccupiedOffBoard(Workspace workspace, IReadOnlyList<WindowHandle> arrivals) =>
-        away.Values.Where(a => a.Workspace == workspace.Id).Select(a => a.Screen)
+        away.Where(a => a.Value.Workspace == workspace.Id && LivesOn(a.Key, workspace)).Select(a => a.Value.Screen)
             .Concat(manager.KnownWindows.Select(w => w.Handle)
                 .Where(h => !arrivals.Contains(h) && monitor.IsListed(h) && !surface.IsMinimized(h) && LivesOn(h, workspace))
                 .Select(surface.ScreenOf))

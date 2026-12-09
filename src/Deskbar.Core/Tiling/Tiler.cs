@@ -469,7 +469,8 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // WorkspaceOf is asked once, for this window only:
     //   - on the board and no longer living here: it leaves and its screen re-tiles without it;
     //   - not on the board, living here now and eligible: it arrives like a new window (Tiler.Arrival.cs),
-    //     on the screen ScreenFor picks (an empty one first, then the screen used last), unless the
+    //     on the screen ScreenFor picks (an empty one first if it was never a tile anywhere, then the screen used
+    //     last), unless the
     //     drop aimed it at a screen, which it then keeps (WorkspaceManager.TakeAimedScreen, Tiler.Arrival.cs);
     //   - anything else: nothing.
     void OnWindowMoved(WindowHandle window)
@@ -959,9 +960,6 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
                 arrivals);
         }
         Keep(workspace, board, returned);
-        // Every tile, and every maximized window set aside, is no longer new to tiling (Tiler.Arrival.cs, tiledBefore):
-        // only a window never seen here may take an empty screen. Noted AFTER Arrived, which read it for this evaluate.
-        tiledBefore.UnionWith(board.Screens.Values.SelectMany(w => w).Concat(aside));
 
         var changed = full || before is null
             ? board.Screens.Keys.ToList()
@@ -1058,6 +1056,11 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         // Before the old board is replaced: the leaf of a window leaving a screen decides which leaf goes.
         NoteLeavers(workspace.Id, board);
         boards[workspace.Id] = board;
+        // Every tile, and every maximized window set aside, is no longer new to tiling (Tiler.Arrival.cs, tiledBefore):
+        // only a window never seen here may take an empty screen. Here, in Keep, because every board change comes
+        // through it (Evaluate, and OnWindowMoved's arrival from a bar drop, which never runs an Evaluate), and every
+        // caller runs Arrived, which reads the set, BEFORE it keeps the board.
+        tiledBefore.UnionWith(board.Screens.Values.SelectMany(w => w).Concat(aside));
 
         // Leaving a grid is a structural change too: a window that comes back starts with a clean put-back count.
         var gridded = boards.Values.SelectMany(b => b.Screens.Values).SelectMany(w => w).ToHashSet();
