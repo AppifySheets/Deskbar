@@ -96,12 +96,112 @@ public sealed partial class WorkspaceManager
                 DeleteWorkspaceIfEmpty(workspace.Id);
                 return Result.Failure<Workspace>(failed.Error);
             }
+            // A throwaway until it is renamed (task 8299224a, see "Throwaway" below). Marked only now that a window is
+            // in it, so the emptiness check, which runs on every close, can never catch it between its creation and
+            // its first window.
+            // Marked on the record as it stands NOW, not the one InsertWorkspace returned: the moves above may have changed
+            // it (the tiler, for one), and writing the older copy back would undo that (review).
+            Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == workspace.Id ? w with { BrokenOut = true } : w).ToList() });
+            heldAWindow.Add(workspace.Id);
+            var marked = State.Workspaces.FirstOrDefault(w => w.Id == workspace.Id) ?? workspace with { BrokenOut = true };
             var into = landed.Contains(front.Handle) ? front.Handle : landed[0];
-            return SwitchInto(into, workspace.Id)
+            var switched = SwitchInto(into, workspace.Id);
+            // Breaking out the last window of an earlier break-out empties that one: it goes now, after the switch, so
+            // you are already off it.
+            RemoveEmptiedBreakOuts();
+            return switched
                 .Bind(() => failed)
-                .Map(() => workspace);
+                .Map(() => marked);
         });
     }
+
+    // THROWAWAY (Deskbar task 8299224a). Petre: "when i close the last window in the broken-out workspace, it should
+    // remove the workspace with it; unless i've renamed the workspace and made it a proper thing, not a throwaway".
+    //
+    // A break-out's workspace carries Workspace.BrokenOut until it is renamed. Whenever a window closes (OnDisappeared),
+    // a by-hand move takes one somewhere else (AssignWindow), a break-out takes the last one into a newer workspace, and
+    // on the 5s sweep (RepairWindowList, which also catches a close whose event was dropped and a last window gone to
+    // the tray), every marked workspace with nothing left in it is removed through RemoveWorkspace, the path Delete takes
+    // for an empty one. Standing on it, you land on the workspace you were last on, usually the one it was broken out of.
+    //
+    // "Nothing left" is the overview's row, as for Delete (DeleteWorkspaceIfEmpty has the reasoning), Deskbar's own
+    // windows INCLUDED: unlike Delete nobody asked for this removal, so a task window broken out on its own keeps its
+    // workspace (review: without that, breaking out a Deskbar window undid itself at once). Removing a desktop that
+    // still has windows on it moves them onto another one without a word, so these guards hold the decision back:
+    //   - its desktop must be in Windows' desktop list as this round reads it. A desktop missing from it (not in the
+    //     list yet, or gone already) is a question nobody can answer this round, not an empty workspace;
+    //   - the window list must be complete: while a listed window is not in it yet (its show event dropped under load,
+    //     or the closing window's successor not seen yet), nothing is decided, and the sweep that adopts it decides;
+    //   - the workspace must have held a window during this run (heldAWindow). After a reboot the desktops are made
+    //     again empty, and a break-out must wait for its windows to come back, not go at the first close anywhere;
+    //   - nothing is decided while an app restart is under way (RestartApp, HoldBreakOuts): its windows close and come
+    //     back as new ones, and the folder tier puts them back into this workspace only while it exists.
+    //
+    // A window minimised to the tray has left the row, so a workspace whose last window went to the tray counts as
+    // empty, as it does for Delete, and goes at the next sweep. Only workspaces Deskbar made this way are touched: one
+    // made by hand, by an older build's break-out, or by the chat link's "Open in a new workspace" is never removed here.
+    //
+    // Never throws: OnDisappeared runs inside the window event subscription, and a throw there would end it. Never runs
+    // inside itself: its COM calls pump messages, and a window event pumped mid-removal would remove the same desktop
+    // a second time.
+    void RemoveEmptiedBreakOuts()
+    {
+        if (removingBreakOuts || now() < breakOutsHeldUntil) return;
+        var marked = State.Workspaces.Where(w => w.BrokenOut && w.DesktopId is not null).Select(w => w.Id).ToList();
+        if (marked.Count == 0) return;
+
+        removingBreakOuts = true;
+        try
+        {
+            if (!desktops.GetDesktops().TryGetValue(out var live)) return;
+            if (!WindowsByWorkspace().TryGetValue(out var overview)) return;
+            var rows = overview.Workspaces
+                .Where(g => marked.Contains(g.Workspace.Id))
+                .Where(g => live.Any(d => d.Id == g.Workspace.DesktopId))
+                .ToList();
+            rows.Where(g => g.Running.Count > 0).ToList().ForEach(g => heldAWindow.Add(g.Workspace.Id));
+            var empty = rows
+                .Where(g => g.Running.Count == 0 && heldAWindow.Contains(g.Workspace.Id))
+                .Select(g => g.Workspace)
+                .ToList();
+            if (empty.Count == 0) return;
+            // Only now, with a removal in sight: a window Windows lists that the list has not taken in yet may be in
+            // one of these. SnapshotOf looks up only those, so this costs one enumeration.
+            if (monitor.SnapshotOf(handle => !knownWindows.ContainsKey(handle)).Any(w => !IsOursByProcess(w)))
+            {
+                trace?.Invoke("break-out emptied: a window is not in the list yet, deciding at the next sweep");
+                return;
+            }
+            empty.ForEach(w =>
+            {
+                trace?.Invoke($"break-out emptied: removing workspace '{w.Name}'");
+                RemoveWorkspace(w.Id).TapError(e => trace?.Invoke($"break-out emptied: could not remove '{w.Name}': {e}"));
+                heldAWindow.Remove(w.Id);
+            });
+        }
+        catch (Exception ex)
+        {
+            trace?.Invoke($"break-out emptied: check failed: {ex.Message}");
+        }
+        finally
+        {
+            removingBreakOuts = false;
+        }
+    }
+
+    bool removingBreakOuts;
+
+    // The marked workspaces seen holding a window during this run (see the guards above). Live-only on purpose: what
+    // a workspace held before a restart of Deskbar or of Windows says nothing about whether its windows are back yet.
+    readonly HashSet<Guid> heldAWindow = [];
+
+    // While an app restart closes its windows and starts it again (RestartApp), emptied break-outs are left alone for
+    // this long, so the windows that come back have their workspace to go to. Generous on purpose: an editor restoring a
+    // dozen windows takes a while, and the cost of waiting is only an empty workspace that goes at the next close after.
+    static readonly TimeSpan BreakOutHold = TimeSpan.FromSeconds(60);
+    DateTimeOffset breakOutsHeldUntil = DateTimeOffset.MinValue;
+
+    void HoldBreakOuts() => breakOutsHeldUntil = now() + BreakOutHold;
 
     // Where a new workspace beside the one in front goes: right below it, in its group. At the end, ungrouped, when the
     // desktop in front is not a workspace (an unnamed desktop) or cannot be read.
