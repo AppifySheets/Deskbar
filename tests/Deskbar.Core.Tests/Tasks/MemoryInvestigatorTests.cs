@@ -32,7 +32,7 @@ public sealed class MemoryInvestigatorTests
     {
         var allowed = Between(Args(), "--allowedTools", "--disallowedTools");
         var verbs = new[] { "task show", "task comment", "task ask", "task status-line", "task done", "task add", "task close",
-            "memory processes", "memory stop", "memory alert" };
+            "task link", "memory processes", "memory stop", "memory alert" };
 
         verbs.ToList().ForEach(verb => Assert.Contains($"Bash({Shim} {verb}:*)", allowed));
         Assert.Contains("Bash(claude agents --json)", allowed);
@@ -106,6 +106,20 @@ public sealed class MemoryInvestigatorTests
         // user may pick must be written without --session (as the usage brief writes it) or it is refused.
         Assert.Contains($"{Shim} task close <task id> --stop-claude`", brief);
         Assert.DoesNotContain("--stop-claude --session", brief);
+    }
+
+    // Task 26df738f: this session linked a task it added as http://deskbar/task/<id>, a form it made up. The brief now
+    // sends it to `task link`, which its allow list carries.
+    [Fact]
+    public void Brief_says_how_to_link_a_task()
+    {
+        var brief = MemoryInvestigator.Brief(Task(), Trip(MemoryInvestigations.BusySignal), Shim, TimeZoneInfo.Utc);
+
+        Assert.Contains(TaskLink.BriefLine(Shim), brief);
+        Assert.Contains($"`{Shim} task link <task id>`", brief);
+        Assert.Contains("https://deskbar.app/task#", brief);
+        // The --session form of task link is refused (the session task forms have no link arm), so the line says so.
+        Assert.Contains("task link takes no --session", brief);
     }
 
     [Fact]

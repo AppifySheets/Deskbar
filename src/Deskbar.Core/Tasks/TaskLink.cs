@@ -38,12 +38,30 @@ public static class TaskLink
     // The markdown a session puts in a pull request or issue: [Deskbar task 5016d533](https://deskbar.app/task#...).
     public static string Markdown(Guid id) => $"[Deskbar task {Short(id)}]({Web(id)})";
 
+    // The line a brief Deskbar writes for one of its own sessions (the usage and memory investigators) carries so that
+    // the session links a task the way every other one does (task 26df738f: the memory investigator, told to add a
+    // backlog task and nothing about linking it, wrote http://deskbar/task/<id>). The full skill's briefing says the
+    // same at more length (ClaudeSkill), but these briefs are all such a session is sure to read. Both investigators'
+    // allow lists carry `task link` so the line names a command they may run. It must be called WITHOUT --session: a
+    // task command with --session goes to the session's own task forms, which have no link arm and refuse it, while
+    // both briefs otherwise say to pass --session to every task command (review of this change).
+    public static string BriefLine(string shim) =>
+        $"To name a task in a reply, comment or question, link it exactly as `{shim} task link <task id>` prints it "
+        + $"([Deskbar task 1a2b3c4d]({WebPage}#<full id>)); task link takes no --session. Never make a link up.";
+
     // deskbar://task/<id>, deskbar:task/<id> (Windows may pass either, and a browser sometimes drops the slashes),
     // with or without a trailing slash, and the web form https://deskbar.app/task#<id> (or /task/#<id>, www. too).
+    //
+    // Two forms nobody should write are read too, because sessions do write them (task 26df738f): the memory
+    // investigator, briefed to add a backlog task but never told how to link one, put
+    // [Cap WSL memory in .wslconfig](http://deskbar/task/7d16ec3b-...) in its reply, and the click took Petre to a
+    // browser tab on a host that does not exist. So http(s)://deskbar/task/<id> (a one-label host, never a real site)
+    // and the path form https://deskbar.app/task/<id> also open the task. The briefs now say to use `task link`.
+    //
     // The id is a whole GUID or a start of one of at least eight hex digits, so nothing else that arrives through
     // the protocol is ever forwarded as a command argument.
     static readonly Regex LinkPattern = new(
-        @"^(?:deskbar:(?://)?task/|https?://(?:www\.)?deskbar\.app/task/?#)" +
+        @"^(?:deskbar:(?://)?task/|https?://(?:(?:www\.)?deskbar\.app/task(?:/?#|/)|deskbar/task/))" +
         @"(?<id>[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?)/?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
