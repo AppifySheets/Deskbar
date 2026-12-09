@@ -1117,6 +1117,12 @@ public partial class App : Application
     // anything else -- which matters because it arrived from the network.
     static void OpenReleasePage(ReleaseInfo release) => OpenUrl(release.PageUrl);
 
+    // Whether a browser window is a PWA's rather than a plain browser window: its AppUserModelID, as LinkWindowSource
+    // reads it. For the two task-link opens (OpenInOwnWorkspace, OpenUri), which must not take a PWA for the browser.
+    static bool IsBrowserAppWindow(WindowInfo window) =>
+        Core.Bookmarks.LinkWindowWatch.IsAppWindow(new Core.Bookmarks.BrowserWindowDetails(
+            window.ProcessPath, IconCache.Shell.AppIdOf(window.Handle), window.CommandLine));
+
     // Where a click on a task goes, from the bar's list and the tasks window alike: its workspace, the switch the rows
     // make, and then its Claude session's window (ClaudeTaskActions.Go, Task 9 of
     // docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md: a background session's terminal brought
@@ -3879,14 +3885,26 @@ public partial class App : Application
                 // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
                 // no switch or activation, so a start does not take the keyboard from where Petre is working.
                 PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
+                // A link in a task's text, once TasksBoard.OpenLink has gone to the task's workspace (Deskbar task 18f7e775):
+                // a web link the browser would put in its window on another desktop, taking Petre there, opens in a new
+                // browser window here instead (WorkspaceManager.OpenLinkHere has the measurement). The trace line says
+                // which way each click went. Without workspaces, and when the start fails, the plain open as before.
+                OpenUri = uri =>
+                {
+                    var opened = manager is { } m
+                        ? m.OpenLinkHere(new LinkHereOpen(uri, DefaultBrowser.Exe(), ProgramStarter.Start, IsBrowserAppWindow,
+                            link => Result.Success().Tap(() => MarkdownBlocks.Open(link))))
+                        : Result.Failure<string>("no workspaces");
+                    ClickTrace.Write($"task link opened {uri.Host}{uri.AbsolutePath}: {(opened.IsSuccess ? opened.Value : "as usual, " + opened.Error)}");
+                    if (opened.IsFailure) MarkdownBlocks.Open(uri);
+                },
                 // A web link's hover button (Deskbar task 05724df6): a new workspace named after the task, the task's
                 // window moved in, and the link in a new window of the default browser there. The browser is started
                 // the way a bookmark's link is when it needs a new window (BookmarkOpener.StartInNewWindow), and a PWA
                 // window of the same browser is told apart by its AppUserModelID, as LinkWindowSource does.
                 OpenInOwnWorkspace = (name, companion, uri) => manager is { } m
                     ? m.OpenLinkInNewWorkspace(new LinkWorkspaceOpen(name, companion, uri, DefaultBrowser.Exe(), ProgramStarter.Start,
-                        window => Core.Bookmarks.LinkWindowWatch.IsAppWindow(new Core.Bookmarks.BrowserWindowDetails(
-                            window.ProcessPath, IconCache.Shell.AppIdOf(window.Handle), window.CommandLine)),
+                        IsBrowserAppWindow,
                         link => Result.Success().Tap(() => MarkdownBlocks.Open(link)))).Bind(_ => Result.Success())
                     : Result.Failure("Workspaces are not available in this mode."),
                 // The workspace a task window sits on, saved with it so a start puts it back there (task de17bc89).

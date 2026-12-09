@@ -304,8 +304,10 @@ public sealed partial class TasksBoard : IDisposable
     internal Func<Result>? ClearManager { get; init; }
 
     /// <summary>
-    /// What finally opens a link once OpenLink has gone to the task's workspace: MarkdownBlocks.Open, the default browser
-    /// for a web address and FileLink's plan for a file. The tests replace it, so a run never starts a browser.
+    /// What finally opens a link once OpenLink has gone to the task's workspace. The App gives WorkspaceManager.OpenLinkHere
+    /// (Deskbar task 18f7e775): a new browser window when the desktop in front has none of the browser's, else
+    /// MarkdownBlocks.Open, the default browser for a web address and FileLink's plan for a file. MarkdownBlocks.Open is
+    /// the default here. The tests replace it, so a run never starts a browser.
     /// </summary>
     internal Action<Uri> OpenUri { get; init; } = MarkdownBlocks.Open;
 
@@ -1609,9 +1611,11 @@ public sealed partial class TasksBoard : IDisposable
     // Why switch-then-open rather than a new browser window started in the background (what `deskbar.cmd open` does for
     // a session in a background workspace, RemoteControl.Open): this is Petre's own click, so he wants to see the page,
     // and a page opened somewhere he is not looking would look like a click that did nothing. Once his desktop is the
-    // task's, the usual open is the right one: a Chromium browser puts the link in its window on the desktop in front, or
-    // opens a new one there when that desktop has none, so the workspace does not gain a browser window per click. A file
-    // link's program or Explorer window opens on the desktop in front in the same way.
+    // task's, OpenUri opens it there: a browser window already on that desktop takes the link as a tab, so the workspace
+    // does not gain a browser window per click. When the desktop has none, Edge does NOT open one there: it put the link
+    // in its last active window on another desktop and Windows followed it (Deskbar task 18f7e775, measured). So the App's
+    // OpenUri starts a new browser window then (WorkspaceManager.OpenLinkHere). A file link's program or Explorer window
+    // opens on the desktop in front.
     //
     // Stays as before when there is nowhere to go: a note on no workspace, or a task already in the current workspace. A
     // switch that fails (the workspace's desktop was lost, say) is said on the problem line, and the link still opens
