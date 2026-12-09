@@ -215,8 +215,9 @@ public static class ControlUsage
             new("task", "answered --session <session>",
                 "the session's question is settled: its task goes back to in progress and the blink stops. A prompt\n"
                 + "      never settles it; the session runs this"),
-            new("task", "ask <question>|-   (the manager session, from its folder)",
-                "the manager's own question: one violet line above every task's question; a new one replaces it"),
+            new("task", "ask <question>|- [--task <id>]   (the manager session, from its folder)",
+                "the manager's own question: one violet line above every task's question; a new one replaces it.\n"
+                + "      --task names the task it sends you to: your answer there, or its close, clears the line too"),
             new("task", "answered   (the manager session, from its folder)",
                 "the manager's question is settled and its line goes; the user's reply to the manager clears it too"),
             new("task", "done --session <session>", "a session marks its own task done; only you close it"),

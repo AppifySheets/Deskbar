@@ -109,7 +109,8 @@ public static class ManagerWakes
         string.Join("\n",
             $"{Prefix} Usage alert: {Cut(finding, 300)}",
             $"Deskbar's usage investigator found this and asked the user on task {Name(investigation)}, where the options are.",
-            "Put it to the user in one line with your task ask, naming that task so they answer there; do not answer it yourself.");
+            // Task 189617bf: --task ties the line to the task, so the user's answer there clears it (ManagerQuestion.SettledOnTask).
+            $"Put it to the user in one line with your task ask - --task {ShortId(investigation)}, naming that task so they answer there; do not answer it yourself.");
 
     /// <summary>
     /// THE MEMORY ALERT (section 6 of docs/superpowers/specs/2026-12-05-memory-investigator-design.md). The memory
@@ -123,7 +124,8 @@ public static class ManagerWakes
             $"Deskbar's memory investigator found this and acted or asked the user on task {Name(investigation)}, where the details and options are.",
             // Two endings send this: "freed it" (the task is done, nothing to answer) and "needs the user" (a question waits),
             // so the words point at the task for both rather than assuming a question.
-            "Put it to the user in one line with your task ask, naming that task, where the details and any question are; do not answer it yourself.");
+            // Task 189617bf: as UsageAlert's, --task so the user's answer on the task (or its close) clears the line.
+            $"Put it to the user in one line with your task ask - --task {ShortId(investigation)}, naming that task, where the details and any question are; do not answer it yourself.");
 
     // ---- THE RELAY WHILE AWAY (Deskbar task 7290502b) ------------------------------------------------------------------
     //
@@ -286,7 +288,9 @@ public static class ManagerWakes
     static string TaskName(TaskBoard board, Guid id) =>
         board.Tasks.TryFirst(t => t.Id == id).Match(Name, () => id.ToString()[..8]);
 
-    static string Name(TaskItem task) => $"{task.Id.ToString()[..8]} \"{Cut(task.Title, 60)}\"";
+    static string Name(TaskItem task) => $"{ShortId(task)} \"{Cut(task.Title, 60)}\"";
+
+    static string ShortId(TaskItem task) => task.Id.ToString()[..8];
 
     // One line, at most `limit` characters, so a long question or a pasted paragraph cannot blow up the wake.
     static string Cut(string text, int limit) =>

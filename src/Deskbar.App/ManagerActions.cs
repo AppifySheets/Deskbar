@@ -645,6 +645,17 @@ public sealed class ManagerActions : IDisposable
     public void Tick(IReadOnlyCollection<ClaudeAgent> listed)
     {
         if (pending || tasks is null || inbox is null || !manager.State.ClaudeTasksInEffect || manager.State.Manager is not { } record) return;
+        // THE QUESTION ANSWERED ON ITS TASK (task 189617bf, ManagerQuestion.SettledOnTask): a manager question asked with
+        // --task, an alert's line sending the user to the investigation's task, goes once the user has answered on that
+        // task or it closed. Stored first, so everything below works on the record with the line gone, and nothing wakes
+        // the manager for it: the user's answer already reached the task's own session. Not while tasks.json failed to load:
+        // the board is then empty, and the tied task would read as deleted (review finding).
+        if (tasks.LoadProblem.HasNoValue && ManagerQuestion.SettledOnTask(record, tasks.Board) is { HasValue: true } settled)
+        {
+            trace?.Invoke($"manager: its question about task {record.QuestionTask.ToString()![..8]} was answered there, the line goes");
+            manager.SetManagerSession(settled.Value);
+            record = settled.Value;
+        }
         // A usage alert goes before the planned wakes and outside their gap (ManagerWakes.UsageAlert). The record is kept
         // as it is: the alert moves no Since, so the event wakes keep their own rhythm. A day turned since it was queued
         // drops it; that manager is not today's any more.

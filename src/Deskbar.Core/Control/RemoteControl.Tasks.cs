@@ -143,6 +143,10 @@ public sealed partial class RemoteControl
             // `task ask --again` (task bcbd8533) puts back a task's set-aside question; the manager has no task, so the
             // flag would otherwise become its question's text.
             ["ask", "--again", ..] or ["ask", _, "--again"] when byManager => ControlReply.Fail("The manager's task ask takes no --again: it puts back a session's set-aside question, on its own task"),
+            // `--task <id>` (task 189617bf): the question sends the user to that task, so their answer there clears it
+            // (ManagerQuestion.SettledOnTask). Either order, as --deploy takes for a session's ask.
+            ["ask", var question, "--task", var about] when byManager => ManagerAskedAbout(service, question, about),
+            ["ask", "--task", var about, var question] when byManager => ManagerAskedAbout(service, question, about),
             ["ask", var question] when byManager =>ManagerAsked(ManagerQuestion.Ask(Maybe.From(manager.State.Manager), question, service.Now)),
             ["answered"] when byManager => ManagerAsked(ManagerQuestion.Answered(Maybe.From(manager.State.Manager))),
             // `task deployed <x> --unknown` without --session is either the session's form or the by-id form with the
@@ -368,6 +372,13 @@ public sealed partial class RemoteControl
             return Success(new { managerQuestion = kept.Question, askedAt = kept.AskedAt });
         },
         ControlReply.Fail);
+
+    // The manager's `task ask - --task <id>`: the task found by its id or prefix (an unknown or ambiguous one refuses, and
+    // nothing is stored), then the question tied to it. A closed task refuses too: the line would clear at the next tick.
+    ControlReply ManagerAskedAbout(TaskService service, string question, string about) =>
+        ManagerAsked(service.Board.Find(about)
+            .Ensure(task => task.IsOpen, $"Task {about} is closed: there is nothing left to answer on it, so ask without --task")
+            .Bind(task => ManagerQuestion.Ask(Maybe.From(manager.State.Manager), question, service.Now, task.Id)));
 
     // `task stats [--days <n>]` (TaskStats): what the panel's Stats view draws, as JSON. Each task is its id, title and
     // status, so a caller can `task show` or `task go` any of them; the median is in hours, rounded to a tenth.
