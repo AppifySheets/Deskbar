@@ -748,6 +748,11 @@ public sealed partial class WorkspaceManager(
         // OnDisappeared pulses for itself, so an adoption is the only change left to announce, and
         // recording its openings above has already announced it through Persist when it wrote anything.
         if (adopted.Count > 0 && !recorded) stateChanged.OnNext(Unit.Default);
+
+        // With the list complete again, an emptied break-out the events could not decide on goes now: one whose last
+        // window went to the tray, or whose close came while a window was not in the list yet (task 8299224a,
+        // RemoveEmptiedBreakOuts). Returns at once while no break-out is marked.
+        RemoveEmptiedBreakOuts();
     }
 
     // Our own windows never enter the list through the event path (see IsOurs), and a repair must not
@@ -1218,6 +1223,10 @@ public sealed partial class WorkspaceManager(
         // workspace header's running-count must drop, even though this path doesn't
         // otherwise call Persist().
         stateChanged.OnNext(Unit.Default);
+
+        // The window that closed may have been the last one in a break-out's workspace, which then goes with it
+        // (task 8299224a, WorkspaceManager.BreakOut.cs). After the bookkeeping above, so this window no longer counts.
+        RemoveEmptiedBreakOuts();
     }
 
     // Returns Result: workspace-lookup and desktop-move failures must reach the caller
@@ -1790,9 +1799,11 @@ public sealed partial class WorkspaceManager(
             .Bind(w => Result.FailureIf(NameTaken(name, excluding: id), $"A workspace named '{name.Trim()}' already exists.")
                 .Map(() => w))
             .Tap(w => { if (w.DesktopId is { } d) desktops.Rename(d, name); })
+            // A rename also ends a break-out's throwaway status (Workspace.BrokenOut, task 8299224a): naming it is
+            // "make it a proper thing", so it stays once its last window closes.
             .Tap(w => Persist(State with
             {
-                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name } : x).ToList(),
+                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false } : x).ToList(),
             }));
 
     // Names a virtual desktop that ALREADY EXISTS, which is the one thing the app could not do
@@ -2955,6 +2966,8 @@ public sealed partial class WorkspaceManager(
         knownWindows.TryGetValue(window, out var info)
             ? Workspace(workspaceId).Bind(WithLiveDesktop)
                 .Bind(_ => Assign(info, workspaceId, monitor, follows: allowFollow && SendingTheWindowYouAreIn(window, workspaceId)))
+                // Moving the last window OUT of a break-out's workspace empties it as a close does (task 8299224a).
+                .Tap(RemoveEmptiedBreakOuts)
             : Result.Failure("Window no longer exists.");
 
     Result Assign(WindowInfo info, Guid workspaceId, int? monitor, bool follows) =>
@@ -4428,6 +4441,9 @@ public sealed partial class WorkspaceManager(
             return Result.Failure("This Store app cannot be restarted from here. Close it and open it again yourself.");
 
         Learn(Seats(w => w.ProcessName.Equals(known.ProcessName, StringComparison.OrdinalIgnoreCase)));
+        // The windows are about to close and come back: a break-out's workspace they leave empty must still be
+        // there for the folder tier to put them back into (task 8299224a, HoldBreakOuts).
+        HoldBreakOuts();
         return activator.EndProcess(window, everyInstance: true, awaitExit: true)
             .Bind(() => (Result)launch(new Control.ProgramLaunch(path, [], Path.GetDirectoryName(path))));
     }

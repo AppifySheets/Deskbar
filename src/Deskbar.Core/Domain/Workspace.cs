@@ -91,6 +91,19 @@ public sealed record Workspace(Guid Id, string Name, Guid? DesktopId, string? Co
     // reason: a state.json without the key loads with no folder, with no migration.
     public string? Folder { get; init; }
 
+    // A THROWAWAY MADE BY A BREAK-OUT (Deskbar task 8299224a, WorkspaceManager.BreakOut.cs). Petre: "when i close the
+    // last window in the broken-out workspace, it should remove the workspace with it; unless i've renamed the
+    // workspace and made it a proper thing, not a throwaway".
+    //
+    // Set when "Break out to a new workspace" makes this workspace, cleared by a rename (RenameWorkspace), which is the
+    // statement that it is meant to stay. While set, the workspace goes away by itself once nothing is left in it
+    // (WorkspaceManager.RemoveEmptiedBreakOuts).
+    //
+    // Persisted, so a break-out made before a restart is still a throwaway after it. An init property defaulting to
+    // false for the reason Folded is: a state.json without the key loads with every workspace kept, with no migration,
+    // and a workspace broken out by an older build is never taken away.
+    public bool BrokenOut { get; init; }
+
     // FOLDERS NOT TO OFFER (Deskbar task fe32c1a1, Petre: "offered folders should allow changing, possibly through right
     // click on the workspace"). While the workspace has no Folder, a task on it with no session yet is offered folders
     // GUESSED from earlier sessions and open editors (ClaudeStart.NewTaskFolders), and one stray session in an odd folder

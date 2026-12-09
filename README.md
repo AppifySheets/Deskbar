@@ -260,7 +260,9 @@ here would do: "move to Work, screen 2".
   Hover a window's tab on a strip for the same arrow at its right edge, or right-click any
   window's icon and pick **Break out to a new workspace**, to do it for that one window. The new
   workspace goes right below the one you were in and is named after the window in front, so a VS
-  Code window named by its folder gives the folder's name. Rename it from its row as usual.
+  Code window named by its folder gives the folder's name. Until you rename it, it is a
+  throwaway: once its last window closes, or you move that window somewhere else, the workspace
+  goes too and you land back where you were. Rename it from its row to keep it.
 - **Right-click an icon** for the renaming items (below). **Right-click a row** for everything
   about that workspace. **Right-click empty bar** for the app-wide items: New workspace, docking,
   the Window list submenu, Minimize bar, Manage, Check for updates, any waiting update, and Exit.
