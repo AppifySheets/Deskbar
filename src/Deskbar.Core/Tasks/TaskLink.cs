@@ -71,6 +71,16 @@ public static class TaskLink
             ? match.Groups["id"].Value.ToLowerInvariant()
             : Maybe<string>.None;
 
+    // What a click on a link says when this PC's board has no task with its id (task df176d67). Every Deskbar keeps its
+    // own board, and its sessions put their task's link atop each pull request and issue they open, so a colleague's
+    // pull request carries a link to a task on THEIR PC. Petre merged one (gepha-geo/stock #730), clicked its link, and
+    // got "No task with id ed73fae0-...", which read as a broken Deskbar rather than as a link that was never his.
+    public static string NotOnThisPc(string id) =>
+        $"Task {id[..Math.Min(8, id.Length)]} is not on this PC's Deskbar.\n\n"
+        + "A task link opens its task on the PC whose Deskbar made it. A link in someone else's pull request or issue "
+        + "names a task on their PC, so it opens only there.\n\n"
+        + "If the task was yours, it is no longer on this PC's task list.";
+
     // Whether a link opens a task, the web form included: Deskbar's own markdown opens it directly rather than going
     // out to the browser and back (MarkdownBlocks).
     public static bool Is(string? link) => TaskIdOf(link).HasValue;
