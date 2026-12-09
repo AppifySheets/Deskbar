@@ -78,19 +78,30 @@ public sealed partial class WorkspaceManager
     Result StartLink(Workspace workspace, LinkWorkspaceOpen open)
     {
         var browser = open.BrowserExe.Where(exe => LinkWindowWatch.IsBrowser(Path.GetFileNameWithoutExtension(exe)));
-        if (!browser.HasValue) return open.OpenAsUsual(open.Link);
+        return browser.HasValue
+            ? StartInNewBrowserWindow(browser.Value, open.Link, open.Launch, open.IsAppWindow, workspace.Id)
+            : open.OpenAsUsual(open.Link);
+    }
 
-        var exe = browser.Value;
+    // The default browser started with --new-window and the link, shared with OpenLinkHere (WorkspaceManager.LinkHere.cs).
+    // While the browser already has a plain window somewhere, an expectation also takes its first NEW plain window into
+    // `expectInto`, whatever desktop it appears on (BookmarkOpener's StartInNewWindow has the reasoning, and why it is
+    // never tied to the started process's id). A browser that is not running starts cold on the desktop in front, and the
+    // expectation is left out so the windows a cold start restores are not herded. No `expectInto` (an unnamed desktop
+    // in front): no expectation, the window opens on the desktop in front.
+    Result StartInNewBrowserWindow(string exe, Uri link, Func<ProgramLaunch, Result<int?>> launch, Func<WindowInfo, bool> isAppWindow,
+        Maybe<Guid> expectInto)
+    {
         var processName = Path.GetFileNameWithoutExtension(exe);
         bool IsPlainBrowserWindow(WindowInfo window) =>
-            string.Equals(window.ProcessName, processName, StringComparison.OrdinalIgnoreCase) && !open.IsAppWindow(window);
+            string.Equals(window.ProcessName, processName, StringComparison.OrdinalIgnoreCase) && !isAppWindow(window);
 
         // Read before the start, so the browser's own new window cannot count as "already running".
         var running = KnownWindows.Any(IsPlainBrowserWindow);
         var expectation = running
-            ? Maybe.From(ExpectAppWindow($"{processName} new window for a link", IsPlainBrowserWindow, workspace.Id))
+            ? expectInto.Map(workspaceId => ExpectAppWindow($"{processName} new window for a link", IsPlainBrowserWindow, workspaceId))
             : Maybe<Guid>.None;
-        return open.Launch(new ProgramLaunch(exe, ["--new-window", open.Link.AbsoluteUri], null))
+        return launch(new ProgramLaunch(exe, ["--new-window", link.AbsoluteUri], null))
             .Bind(_ => Result.Success())
             .TapError(_ => expectation.Tap(CancelExpectation));
     }
