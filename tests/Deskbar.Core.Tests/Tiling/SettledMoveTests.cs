@@ -174,11 +174,67 @@ public class SettledMoveTests
             SettledMove.DecideAt(A, 1010, 300, 2, Board, Slots, there, innerAt: new WindowRect(1000, 0, 2000, 600)));
     }
 
-    // An empty screen has nothing to be beside: a band there is a plain join.
+    // An empty screen has nothing to be beside, so it has no bands; it has HALVES instead (MoveOutcome.IntoHalf).
+    // CHANGED on purpose: this drop, 10 px inside the left edge, was a plain join that took the whole screen. Petre:
+    // "let's also do docking on a half of the screen when the screen is empty".
     [Fact]
-    public void DecideAt_in_a_band_of_an_empty_screen_joins_it() =>
-        Assert.Equal(new MoveOutcome.JoinScreen(2),
+    public void DecideAt_near_the_left_edge_of_an_empty_screen_takes_its_left_half() =>
+        Assert.Equal(new MoveOutcome.IntoHalf(2, TileArrange.Zone.Left),
             SettledMove.DecideAt(A, 1010, 300, 2, Board, Slots, new Dictionary<WindowHandle, WindowRect>(), innerAt: new WindowRect(1000, 0, 2000, 600)));
+
+    // The halves are a tile's drop zones laid over the screen's inner area (TileArrange.ZoneOf): a quarter deep, the
+    // nearer edge winning. The 1000 x 600 screen 2 at x 1000: x 1800 is in the right quarter, y 560 in the bottom
+    // one, and (1500, 300) is the middle, which joins and so takes the whole screen as before.
+    [Fact]
+    public void DecideAt_on_an_empty_screen_reads_its_zones_and_the_middle_joins()
+    {
+        var none = new Dictionary<WindowHandle, WindowRect>();
+        var screen2 = new WindowRect(1000, 0, 2000, 600);
+
+        Assert.Equal(new MoveOutcome.IntoHalf(2, TileArrange.Zone.Right), SettledMove.DecideAt(A, 1800, 300, 2, Board, Slots, none, innerAt: screen2));
+        Assert.Equal(new MoveOutcome.IntoHalf(2, TileArrange.Zone.Bottom), SettledMove.DecideAt(A, 1500, 560, 2, Board, Slots, none, innerAt: screen2));
+        Assert.Equal(new MoveOutcome.JoinScreen(2), SettledMove.DecideAt(A, 1500, 300, 2, Board, Slots, none, innerAt: screen2));
+        // Without the inner area (a screen the surface does not report) there are no halves: a join, as before.
+        Assert.Equal(new MoveOutcome.JoinScreen(2), SettledMove.DecideAt(A, 1010, 300, 2, Board, Slots, none));
+    }
+
+    // --- a floated window let go by hand (Tiler.Float.cs, SettledMove.DecideFloating) --------------------------------
+    //
+    // C floats (on no screen of the board) and is let go over screen 1, A | B, by the rules for a window from another
+    // screen; the middle of a tile splits it across its longer side instead of swapping.
+    static readonly WindowHandle Floated = new(9);
+
+    [Fact]
+    public void A_floated_window_on_a_tiles_edge_goes_beside_it_and_in_a_band_makes_a_column()
+    {
+        Assert.Equal(new MoveOutcome.Beside(B, TileArrange.Zone.Right), SettledMove.DecideFloating(Floated, 900, 300, 1, Slots, Inner));
+        Assert.Equal(new MoveOutcome.AtEdge(1, TileArrange.Zone.Left), SettledMove.DecideFloating(Floated, 10, 300, 1, Slots, Inner));
+    }
+
+    // A and B are 500 x 600, taller than wide: the middle splits them top and bottom, by which half the pointer is in.
+    // A wide tile splits left and right.
+    [Fact]
+    public void A_floated_window_on_the_middle_of_a_tile_splits_it_across_its_longer_side()
+    {
+        Assert.Equal(new MoveOutcome.Beside(B, TileArrange.Zone.Top), SettledMove.DecideFloating(Floated, 750, 280, 1, Slots, Inner));
+        Assert.Equal(new MoveOutcome.Beside(B, TileArrange.Zone.Bottom), SettledMove.DecideFloating(Floated, 750, 320, 1, Slots, Inner));
+
+        var wide = new Dictionary<WindowHandle, WindowRect> { [A] = new(0, 0, 1000, 600) };
+        Assert.Equal(new MoveOutcome.Beside(A, TileArrange.Zone.Left), SettledMove.DecideFloating(Floated, 480, 300, 1, wide, Inner));
+        Assert.Equal(new MoveOutcome.Beside(A, TileArrange.Zone.Right), SettledMove.DecideFloating(Floated, 520, 300, 1, wide, Inner));
+    }
+
+    // Over no tile of a screen that has some (a gap): it joins that screen. On an empty one: a half, or all of it.
+    [Fact]
+    public void A_floated_window_over_no_tile_joins_and_on_an_empty_screen_takes_a_half()
+    {
+        var gapped = new Dictionary<WindowHandle, WindowRect> { [A] = new(0, 0, 400, 600), [B] = new(600, 0, 1000, 600) };
+        Assert.Equal(new MoveOutcome.JoinScreen(1), SettledMove.DecideFloating(Floated, 500, 300, 1, gapped, Inner));
+
+        var none = new Dictionary<WindowHandle, WindowRect>();
+        Assert.Equal(new MoveOutcome.IntoHalf(1, TileArrange.Zone.Left), SettledMove.DecideFloating(Floated, 100, 300, 1, none, Inner));
+        Assert.Equal(new MoveOutcome.JoinScreen(1), SettledMove.DecideFloating(Floated, 500, 300, 1, none, Inner));
+    }
 
     // A tile alone on its screen has nowhere to go but where it is: no band, back to its slot.
     [Fact]

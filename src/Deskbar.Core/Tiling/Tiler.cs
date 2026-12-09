@@ -542,6 +542,9 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // A watched window stopped moving with the buttons up (spec, "By hand"). In order:
     //   0. Its drop on a bar row is pending (see `dropPending`): the bar's gesture wins, so nothing at all. The
     //      move that follows raises WindowMoved, which takes it out of the grid.
+    //   1a. Floated by the user (Undo on the arrival label, "Float this window"): let go by hand, it docks where the
+    //      pointer is, by the rules for a tile dragged in from another screen; moved any other way, it stays floating
+    //      (DockFloating, Tiler.Float.cs).
     //   1. Not on the board: ruling 3, SettledMove.Decide is never asked about it. It joins at the end if it
     //      now qualifies (the bar brought it here, it became tileable), which an ordinary re-evaluate does.
     //   2. No longer qualifies: the bar dropped it on another workspace, it was minimized, it was MAXIMIZED by hand.
@@ -583,6 +586,18 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         if (dropping(window))
         {
             trace?.Invoke($"tile: {window.Value:X} settled during a drop on the bar, ignored");
+            return;
+        }
+        // Step 1a: a FLOATED window (Tiler.Float.cs) is watched only so a drag by hand can dock it again; DockFloating
+        // decides, and a move without the hand leaves it floating. Either way nothing else is owed: a floating window
+        // is on no board, so its move changes no screen (an evaluate here would only re-read every window for nothing,
+        // on every move an app makes of its own floating window).
+        if (floating.Contains(window))
+        {
+            DockFloating(window);
+            // Where it settled is what its next change is judged from (Tiler.Float.cs, MovedAfloat); forgotten when it
+            // docked just now.
+            NoteFloatFrame(window);
             return;
         }
         if (!Acting().TryGetValue(out var workspace) || !Board.ScreenOf(window).HasValue || !Qualifies(window, workspace))
@@ -664,6 +679,24 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         else
             outcome = SettledMove.Decide(window, frame, screenNow, board, slots);
 
+        Drop(workspace, board, screens, window, frame, Checked(outcome), decidedOn, decidedSlots);
+    }
+
+    // An IntoHalf is for a screen that holds no tile (SettledMove.Across reads "no tile" off the slots it was handed).
+    // The one way the slots can be empty while the board is not is a grid too small for its work area (SlotsOf), and
+    // halving such a screen would throw its windows' layout away, so the drop joins it instead, as it did before the
+    // halves. Applied to the outcome by the drop and by the preview alike (Tiler.Drag.cs), so the two never disagree.
+    MoveOutcome Checked(MoveOutcome outcome) =>
+        outcome is MoveOutcome.IntoHalf half && Board.On(half.Screen).Count > 0 ? new MoveOutcome.JoinScreen(half.Screen) : outcome;
+
+    // Carries out a drop's outcome for `window`, let go at `frame`: a tile of `board` (OnSettled), or a floated window
+    // docking (Tiler.Float.cs, DockFloating), which is on no screen of the board and so is handled like a tile dragged
+    // in from another screen. `decidedOn` and `decidedSlots` are the screen and the slots the drop was judged against,
+    // where a tile goes back to when its drop cannot be made; a floated window has no slot there, so for it a drop
+    // that cannot be made moves nothing (DockFloating then floats it again).
+    void Drop(Workspace workspace, TileBoard board, IReadOnlyDictionary<int, TileScreen> screens, WindowHandle window,
+        WindowRect frame, MoveOutcome outcome, int decidedOn, IReadOnlyDictionary<WindowHandle, WindowRect> decidedSlots)
+    {
         switch (outcome)
         {
             // A swap on the same screen, or across two (each takes the other's screen and place): Exchange does both.
@@ -748,6 +781,26 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
                 Keep(workspace, board.Reordered(decidedOn, into.Order));
                 Retile(workspace, [decidedOn]);
                 break;
+            // Into one half of an EMPTY screen (SettledMove.Across; Checked made sure it is empty): the screen's layout
+            // becomes the window's half beside an opening (TileArrange.HalfOfEmpty), stored FIRST, as for the drops
+            // above, so the join that follows lays the window out in its half. Whatever was stored for that screen is
+            // replaced: an empty screen shows none of it, and the drop says what the user wants there now. Keep's
+            // IntoOpenings leaves it alone, because the opening is laid out around the dropped window itself
+            // (HasOpeningFor one window), not around the windows that stayed there (none).
+            case MoveOutcome.IntoHalf half when screens.TryGetValue(half.Screen, out var halfScreen):
+                var halved = TileArrange.HalfOfEmpty(half.Side);
+                var halfFrom = board.ScreenOf(window).GetValueOrDefault(half.Screen);
+                var halfStored = StoreLayout(workspace, KeyOf(halfScreen), halved)
+                    .Tap(() => trace?.Invoke($"tile: {workspace.Name} screen {half.Screen}: {window.Value:X} dropped in the {half.Side} half of the empty screen, the other half kept open, sizes {Show(halved)}"))
+                    .TapError(error => trace?.Invoke($"tile: {workspace.Name} screen {half.Screen}: storing the half drop failed: {error}"));
+                if (halfStored.IsFailure)
+                {
+                    Undropped(window, frame, decidedSlots);
+                    break;
+                }
+                Keep(workspace, board.Join(half.Screen, window));
+                Retile(workspace, [halfFrom, half.Screen]);
+                break;
             case MoveOutcome.JoinScreen join:
                 var from = board.ScreenOf(window).GetValueOrDefault(join.Screen);
                 // Through Keep, like every other board change, so the screen it left notes it as its leaver.
@@ -781,10 +834,15 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         Tileable(window, workspace) && !SetAside(window);
 
     // Everything Qualifies asks except the maximized question: the window would tile if it were not maximized.
-    // A window the user floated (Undo on the arrival label, "Float this window", Tiler.Float.cs) never tiles.
+    // A window the user floated (Undo on the arrival label, "Float this window", Tiler.Float.cs) never tiles, until a
+    // drag by hand docks it again (DockFloating), which takes it out of the floating set first.
     bool Tileable(WindowHandle window, Workspace workspace) =>
-        !floating.Contains(window)
-        && monitor.IsListed(window) && !surface.IsMinimized(window) && LivesOn(window, workspace) && surface.CanTile(window);
+        !floating.Contains(window) && TileableAfloat(window, workspace);
+
+    // Tileable without the floating question: would this window tile if it were not floating? What a floated window
+    // must be for a drag to dock it (Tiler.Float.cs).
+    bool TileableAfloat(WindowHandle window, Workspace workspace) =>
+        monitor.IsListed(window) && !surface.IsMinimized(window) && LivesOn(window, workspace) && surface.CanTile(window);
 
     // Maximized, and not by the Tiler's own restore still landing: it gives its slot up.
     bool SetAside(WindowHandle window) =>
@@ -1011,8 +1069,11 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             });
 
         // The windows set aside for being maximized are watched too: their un-maximize raises no event, so its
-        // Settled is the only way the Tiler hears them come back (see `aside`).
-        WatchOnly(board.Screens.Values.SelectMany(w => w).Concat(aside).ToHashSet());
+        // Settled is the only way the Tiler hears them come back (see `aside`). So are the floated windows that live
+        // here: a drag by hand docks one again (Tiler.Float.cs), and the hook is the only way to hear that drag. They
+        // are few (each one floated by the user, one at a time) and the hook already filters every event to the watched
+        // set before doing anything (TileSurface.OnLocationChange), so a floating window costs what a tile does.
+        WatchOnly(board.Screens.Values.SelectMany(w => w).Concat(aside).Concat(FloatingOn(workspace)).ToHashSet());
     }
 
     // A window that JOINS a screen with an opening (TileLayout.Opening) goes into it rather than to the end. Petre: "keep

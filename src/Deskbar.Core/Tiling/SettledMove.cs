@@ -27,6 +27,13 @@ public abstract record MoveOutcome
     // full-height column or full-width row along that side of the whole screen (TileArrange.DropAtEdge). The screen is
     // named because a band drop on another screen than the window's own has to say which (ruling R6).
     public sealed record AtEdge(int Screen, TileArrange.Zone Side) : MoveOutcome;
+
+    // Dropped in the edge zone on `Side` of screen `Screen`, a screen that holds NO tile: the window takes that half
+    // and the other half is kept as the screen's opening (TileArrange.HalfOfEmpty), room for the next window. Petre:
+    // "let's also do docking on a half of the screen when the screen is empty". The zones are a tile's drop zones
+    // (TileArrange.ZoneOf) laid over the screen's inner area, so a quarter of the screen deep; the middle of an empty
+    // screen is still a plain JoinScreen and takes all of it.
+    public sealed record IntoHalf(int Screen, TileArrange.Zone Side) : MoveOutcome;
 }
 
 // The rule for a settled move, kept out of the Win32 plumbing so it can be tested. It decides by the
@@ -124,7 +131,7 @@ public static class SettledMove
     //     drop there has always filled it), then its OWN slot (back to it), then the band, then the tiles;
     //   - on another screen: the band, then that screen's tiles, then a join at the end.
     // No band when it could change nothing: a tile alone on its own screen has nowhere to go but where it is, and an
-    // empty screen has nothing to be beside (a plain join gives it the whole screen anyway).
+    // empty screen has nothing to be beside (it has halves instead, MoveOutcome.IntoHalf, see Across).
     //
     // Why its own slot comes before the band (whole-branch review, item 1): a title bar lies in the top band, so a
     // window nudged by its title bar and let go over its own tile was read as a top band drop. Measured: A in A | B
@@ -156,19 +163,63 @@ public static class SettledMove
     static bool Contains(WindowRect r, int x, int y) => r.Left <= x && x < r.Right && r.Top <= y && y < r.Bottom;
 
     // On ANOTHER screen the same rules, against that screen's tiles (`slotsThere`): the middle of a tile trades
-    // places with it across the screens, an edge zone puts the window beside it there. Over no tile at all (an
-    // empty screen, a gap) it joins that screen's grid at the end, as before. Petre, dragging across: "on the right
-    // it only highlighted the right circle", because every drop on another screen joined at the end.
+    // places with it across the screens, an edge zone puts the window beside it there. Over no tile at all (a gap,
+    // an opening) it joins that screen's grid at the end, as before (Keep fills the opening when there is one).
+    // Petre, dragging across: "on the right it only highlighted the right circle", because every drop on another
+    // screen joined at the end.
     // A band of that screen comes first, as on the window's own (spec, "Drops", step 1), unless the screen has no tile.
+    //
+    // AN EMPTY SCREEN (no tile at all) has halves instead (MoveOutcome.IntoHalf): let go in the left, right, top or
+    // bottom zone of its inner area and the window takes that half, the other half kept open for the next window;
+    // let go in the middle and it joins, so it has the whole screen, as before. The zones are ZoneOf's, a quarter of
+    // the inner area deep, the same zones a tile has, so "near the edge" means the same on a tile and on a screen.
+    // With the inner area unknown (the screen is not reported) there are no halves and it joins.
     static MoveOutcome Across(WindowHandle moved, int x, int y, int screenAt, IReadOnlyDictionary<WindowHandle, WindowRect> slotsThere,
         Maybe<WindowRect> innerAt) =>
-        slotsThere.Count > 0 && Band(innerAt, x, y).TryGetValue(out var side)
+        slotsThere.Count == 0 && Half(innerAt, x, y).TryGetValue(out var half)
+            ? new MoveOutcome.IntoHalf(screenAt, half)
+            : slotsThere.Count > 0 && Band(innerAt, x, y).TryGetValue(out var side)
             ? new MoveOutcome.AtEdge(screenAt, side)
             : Zoned(At(moved, x, y, slotsThere), x, y, slotsThere) switch
             {
                 MoveOutcome.BackToSlot => new MoveOutcome.JoinScreen(screenAt),
                 var hit => hit,
             };
+
+    // The half of an empty screen the point is in (its edge zone, TileArrange.ZoneOf on the inner area), or None in
+    // the middle or when the inner area is not known.
+    static Maybe<TileArrange.Zone> Half(Maybe<WindowRect> inner, int x, int y) =>
+        inner.Map(area => TileArrange.ZoneOf(area, x, y)).Where(zone => zone != TileArrange.Zone.Middle);
+
+    // A FLOATED window let go by hand (Tiler.Float.cs): Petre, after Undo on the "opened here" label, "it leaves the
+    // window for me to drag around but i can't dock it anymore". He chose that any drag of a floated window docks it,
+    // where it is let go, by the rules a tile dragged in from another screen follows (Across): `screenAt` is the
+    // screen under the pointer and `slotsThere` its tiles, `innerAt` its inner area. So a band makes a column or row
+    // of the whole screen, a tile's edge zone puts it beside that tile, a gap or an opening joins the screen, and an
+    // empty screen gives a half or the whole of it.
+    //
+    // One rule differs, the MIDDLE OF A TILE. A tile from another screen trades places there, but a floated window
+    // has no slot to give the other tile, so a swap would push that tile out of the grid. Instead it SPLITS the tile it
+    // was let go on: the tile is halved across its longer side, as a new window's landing halves one, and the window
+    // takes the half the pointer is in (SplitSide). That is a Beside on that side, so the preview and the drop share
+    // TileArrange.Drop with every other edge drop. Chosen over "the nearest edge" because the middle of a tile is,
+    // by definition, near no edge: a pointer a few pixels either side of the centre would flip between four answers,
+    // where the longer side's halves flip only at the centre line.
+    public static MoveOutcome DecideFloating(WindowHandle floated, int x, int y, int screenAt,
+        IReadOnlyDictionary<WindowHandle, WindowRect> slotsThere, Maybe<WindowRect> innerAt) =>
+        Across(floated, x, y, screenAt, slotsThere, innerAt) switch
+        {
+            MoveOutcome.Swap swap => new MoveOutcome.Beside(swap.With, SplitSide(slotsThere[swap.With], x, y)),
+            var other => other,
+        };
+
+    // The half of `tile` the point is in, the tile cut across its longer side: left or right for a tile wider than it
+    // is tall (a square one counts as wide), top or bottom for a taller one. A point exactly on the centre line goes
+    // right or down, as a point on a shared edge does (At).
+    static TileArrange.Zone SplitSide(WindowRect tile, int x, int y) =>
+        tile.Width >= tile.Height
+            ? x < tile.Left + tile.Width / 2 ? TileArrange.Zone.Left : TileArrange.Zone.Right
+            : y < tile.Top + tile.Height / 2 ? TileArrange.Zone.Top : TileArrange.Zone.Bottom;
 
     // A hit on another tile's EDGE zone puts the window beside it (drop zones, TileArrange); its middle swaps.
     // Only for a drop by hand at the pointer: a window's centre has no aim, so Decide keeps plain swaps.

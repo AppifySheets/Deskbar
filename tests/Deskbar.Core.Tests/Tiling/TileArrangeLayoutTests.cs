@@ -776,4 +776,33 @@ public sealed class TileArrangeLayoutTests
         Assert.Equal(order, result.Order);
         Assert.Equal(layout, result.Layout);
     }
+
+    // HALF OF AN EMPTY SCREEN (SettledMove's IntoHalf): two even leaves along the side's axis, the window's on that side
+    // and the opening on the other, so the one window is laid out in its half and the next arrival fills the rest.
+    [Theory]
+    [InlineData(TileArrange.Zone.Left, "A[L 0.5, L 0.5] open 1")]
+    [InlineData(TileArrange.Zone.Right, "A[L 0.5, L 0.5] open 0")]
+    [InlineData(TileArrange.Zone.Top, "D[L 0.5, L 0.5] open 1")]
+    [InlineData(TileArrange.Zone.Bottom, "D[L 0.5, L 0.5] open 0")]
+    public void Half_of_an_empty_screen_keeps_the_other_half_open(TileArrange.Zone side, string expected)
+    {
+        var half = TileArrange.HalfOfEmpty(side);
+
+        Assert.Equal(expected, Text(half));
+        Assert.True(half.HasOpeningFor(1));
+    }
+
+    // A lone window dragged into the opening beside it trades places with the opening: the layout is kept and the
+    // opening moves to the window's old leaf (it used to remove the window's leaf and fill the last one, the whole
+    // screen).
+    [Fact]
+    public void A_lone_window_into_its_opening_trades_places_with_it()
+    {
+        var window = new WindowHandle(1);
+
+        var (order, layout) = TileArrange.IntoOpening([window], TileArrange.HalfOfEmpty(TileArrange.Zone.Left), window);
+
+        Assert.Equal([window], order);
+        Assert.Equal("A[L 0.5, L 0.5] open 0", Text(layout));
+    }
 }
