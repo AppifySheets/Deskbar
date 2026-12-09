@@ -240,11 +240,40 @@ public static partial class TileArrange
             ? (Insert(order.ToList(), open, newcomer), layout with { Opening = null })
             : (order.Append(newcomer).ToList(), layout);
 
+    // HALF OF AN EMPTY SCREEN (SettledMove's IntoHalf): the layout of a screen whose one window was dropped in the edge
+    // zone on `side`. Two even leaves along that side's axis, the window's on `side` and the opening on the other, so
+    // the screen is laid out exactly as a screen whose second tile closed with "keep the space" on: one window beside
+    // room kept for the next one, which the next arrival fills (Tiler.Arrival.cs, IntoOpeningOn). Built by splitting
+    // the lone leaf on the OPPOSITE side, which makes the new (empty) leaf the opening.
+    public static TileLayout HalfOfEmpty(Zone side)
+    {
+        var (halved, open) = TileLayout.Automatic(1).Insert(0, Opposite(side));
+        return halved with { Opening = open };
+    }
+
+    // The side across from `side`. Middle has no opposite and is returned as it is (Insert refuses it).
+    static Zone Opposite(Zone side) =>
+        side switch
+        {
+            Zone.Left => Zone.Right,
+            Zone.Right => Zone.Left,
+            Zone.Top => Zone.Bottom,
+            Zone.Bottom => Zone.Top,
+            _ => side,
+        };
+
     // A tile of this screen dragged into its opening: its own leaf goes (the tiles around it share the room) and it
     // fills the opening. Unchanged when there is no opening or the window is not on the screen.
+    //
+    // A LONE WINDOW beside the opening (one half of a screen, HalfOfEmpty, dragged into the other half) is different:
+    // removing its leaf leaves the opening as the only leaf, and filling that gave the window the WHOLE screen, while
+    // the preview had drawn the other half (review of the empty-screen halves). So the layout is kept and the two trade
+    // places: the opening moves to the window's old leaf, and the window, the only one laid out, takes the other.
     public static (IReadOnlyList<WindowHandle> Order, TileLayout Layout) IntoOpening(IReadOnlyList<WindowHandle> order, TileLayout layout, WindowHandle window) =>
         layout.HasOpeningFor(order.Count) && order.Contains(window)
-            ? Filled(order.Where(w => w != window).ToList(), layout.Remove(LeafOf(layout, order.ToList().IndexOf(window), order.Count)), window)
+            ? order.Count == 1
+                ? (order, layout with { Opening = LeafOf(layout, 0, 1) })
+                : Filled(order.Where(w => w != window).ToList(), layout.Remove(LeafOf(layout, order.ToList().IndexOf(window), order.Count)), window)
             : (order, layout);
 
     // --- a minimized window coming back to a screen that changed (spec, "Arrival and minimize") --------------------

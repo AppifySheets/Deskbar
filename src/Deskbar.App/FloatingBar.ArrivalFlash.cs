@@ -49,9 +49,9 @@ public partial class FloatingBar
 
     // --- "Float this window", on the window icon menu ------------------------------------------------------------
     //
-    // The menu's twin of Undo, for later: takes the window out of tiling until it closes (Tiler.Float.cs). App hands in
-    // two lambdas that read the Tiler when asked, as for TileLockOf. None when the window is neither a tile nor floating,
-    // which hides the item.
+    // The menu's twin of Undo, for later: takes the window out of tiling until it closes or is dragged back into the
+    // tiles (Tiler.Float.cs). App hands in two lambdas that read the Tiler when asked, as for TileLockOf. None when the
+    // window is neither a tile nor floating, which hides the item.
     internal Func<WindowHandle, Maybe<bool>> FloatOf { get; init; } = _ => Maybe<bool>.None;
 
     internal Func<WindowHandle, bool, Result> SetFloating { get; init; } = (_, _) => Result.Failure("Tiling is not running.");

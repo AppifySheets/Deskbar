@@ -16,6 +16,7 @@ Rearrange the tiles by dragging:
 - Drop a tile on the edge of another to put it above, below or beside that one. It takes half of that tile's room and leaves the rest alone, so two tiles can sit side by side over a third that spans the screen.
 - Drop a tile close to the screen's own edge and it gets that whole side.
 - Drop a tile on the middle of another to swap the two.
+- Drop a tile on a screen that has no tiles yet, close to one of its edges, and it takes that half of the screen. The other half stays open for the next window. Drop it in the middle and it takes the whole screen.
 - Drag the separation between two tiles to resize them. Where two separations cross, the drag moves only the part beside the tile you hold, so in four tiles in a square, widening the top left one leaves the bottom two as they are. Once the separations no longer line up, a separation that ends against another one moves whole.
 
 The layout you make is kept, across restarts too.
@@ -40,7 +41,9 @@ To lock a tile, right-click its icon on the bar and tick **Don't split this tile
 
 When a window lands, a thick ring in the workspace colour pulses round it twice and fades. Each tile it moved or shrank shows a dashed outline of where it was, which slides into its new place and fades. On the new tile, a label says "*App* opened here" for six seconds, longer while the pointer is on it.
 
-**Undo** on that label puts the tiles back as they were and leaves the new window floating where it is, on top. To float a window later, right-click its icon and tick **Float this window**; untick it to tile the window again. A floating window stays out of tiling until it closes or Deskbar restarts.
+**Undo** on that label puts the tiles back as they were and leaves the new window floating where it is, on top. To float a window later, right-click its icon and tick **Float this window**; untick it to tile the window again. A floating window stays out of tiling until it closes or Deskbar restarts, or until you drag it.
+
+To put a floating window back in the tiles, drag it with the mouse. While you drag, a filled rectangle shows where it will go, and it goes there when you let go, by the same rules as a tile: beside a tile when you let go near that tile's edge, a whole side of the screen near the screen's edge, half of an empty screen near one of its edges. Let go on the middle of a tile and the window splits that tile and takes the half you let go in. A floating window that moves by itself, or that you move with the keyboard, stays floating.
 
 **Break out**, beside Undo, moves the new window to a workspace of its own, right below the one you are on, and takes you there. The tiles it left go back as they were. It is the same move as **Break out to a new workspace** on a window icon's menu.
 
