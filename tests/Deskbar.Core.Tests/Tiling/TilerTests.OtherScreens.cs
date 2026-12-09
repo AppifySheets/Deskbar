@@ -448,6 +448,25 @@ public sealed partial class TilerTests
         Assert.Equal(shape, surface.Frames[W(2)]);
     }
 
+    // A minimized tile that has since moved to another workspace no longer holds its old screen: W2, minimized on screen
+    // 2, now lives on beta, so screen 2 is empty for alpha again and W3 takes it.
+    [Fact]
+    public void A_minimized_tile_moved_to_another_workspace_no_longer_holds_its_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Exists(W(2), alpha, screen: 2);
+        Start();
+        Minimizes(W(2), minimized: true);
+        Uses(W(1));
+        desktops.WindowPlacements[W(2)] = beta.DesktopId!.Value;
+
+        Opens(W(3), alpha, screen: 1);
+
+        Assert.Equal([W(3)], tiler.Board.On(2));
+        Assert.Equal([W(1)], tiler.Board.On(1));
+    }
+
     // Undo on the arrival label floats a newcomer that took the empty screen; it is still there, full size. The next
     // new window does not fill that screen again under it: it goes beside W1.
     [Fact]
