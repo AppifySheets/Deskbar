@@ -81,6 +81,27 @@ public class LinkHereTests
         Assert.Equal(DesktopOf(manager, "Deskbar"), desktops.WindowPlacements[newWindow.Handle]);
     }
 
+    // The panel's switch-then-open (TasksBoard.OpenLink): the switch to the task's workspace has returned, but Windows'
+    // notice of it has not arrived yet. The new window is expected in the workspace switched to, not the one left.
+    [Fact]
+    public void Right_after_a_switch_the_new_window_is_expected_where_the_switch_went()
+    {
+        var manager = Started();
+        manager.AddWorkspace("Services");
+        Appear(manager, EdgeWindow(0x3611060), "iam.ge");
+        Assert.True(manager.Switch(manager.State.Workspaces.Single(w => w.Name == "Services").Id).IsSuccess);
+        // In the app the placement cache answers the switched-to desktop at once (PlacementCache.Switch); the fake has
+        // no cache, so it is told directly. The change notice is NOT raised: CurrentWorkspaceId still says Deskbar.
+        desktops.CurrentDesktopId = DesktopOf(manager, "Services");
+
+        manager.OpenLinkHere(Open(Mockup));
+
+        Assert.Single(launched);
+        var newWindow = EdgeWindow(0x20);
+        Appear(manager, newWindow, "iam.ge");
+        Assert.Equal(DesktopOf(manager, "Services"), desktops.WindowPlacements[newWindow.Handle]);
+    }
+
     // The click two minutes earlier that went right: an Edge window was on Deskbar, so the link is a tab in it.
     [Fact]
     public void With_a_browser_window_here_the_link_opens_as_usual()

@@ -58,23 +58,29 @@ public sealed partial class WorkspaceManager
     public Result<string> OpenLinkHere(LinkHereOpen open)
     {
         var browser = open.BrowserExe.Where(exe => LinkWindowWatch.IsBrowser(Path.GetFileNameWithoutExtension(exe)));
+        // The desktop in front from the placement cache, which a switch made by this app has already updated. Not
+        // CurrentWorkspaceId: that follows Windows' change notice, which arrives after TasksBoard.OpenLink's switch
+        // has returned, so right after a switch it still names the workspace Petre just left, and an expectation
+        // made for it pulled the new window back there (review of this change).
+        var here = desktops.CurrentDesktop();
         var reason =
             !ControlArguments.IsWeb(open.Link.OriginalString) ? "not a web link"
             : !browser.HasValue ? "no default browser that takes --new-window"
-            : NoBrowserWindowNeedsOne(browser.Value, open.IsAppWindow);
-        return reason is null
-            ? StartInNewBrowserWindow(browser.Value, open.Link, open.Launch, open.IsAppWindow, CurrentWorkspaceId)
-                .Map(() => $"new {Path.GetFileNameWithoutExtension(browser.Value)} window here")
-            : open.OpenAsUsual(open.Link).Map(() => $"as usual: {reason}");
+            : here.IsFailure ? "the desktop in front cannot be read"
+            : NoBrowserWindowNeedsOne(browser.Value, open.IsAppWindow, here.Value);
+        if (reason is not null) return open.OpenAsUsual(open.Link).Map(() => $"as usual: {reason}");
+
+        var workspaceHere = State.Workspaces.TryFirst(w => w.DesktopId == here.Value).Map(w => w.Id);
+        return StartInNewBrowserWindow(browser.Value, open.Link, open.Launch, open.IsAppWindow, workspaceHere)
+            .Map(() => $"new {Path.GetFileNameWithoutExtension(browser.Value)} window here");
     }
 
     // Why the usual open is right for a web link, or null when it would leave the desktop in front (see the header).
     // The process name is checked first, so the app-id read is asked only of the browser's windows, and the desktop
     // lookups (cross-process COM, cached by the placement cache) only of its plain ones. KnownWindows is a copy, so a
     // message pumped during either call cannot change what is being walked.
-    string? NoBrowserWindowNeedsOne(string browserExe, Func<WindowInfo, bool> isAppWindow)
+    string? NoBrowserWindowNeedsOne(string browserExe, Func<WindowInfo, bool> isAppWindow, Guid here)
     {
-        if (!desktops.CurrentDesktop().TryGetValue(out var here)) return "the desktop in front cannot be read";
         var processName = Path.GetFileNameWithoutExtension(browserExe);
         var plain = KnownWindows
             .Where(w => string.Equals(w.ProcessName, processName, StringComparison.OrdinalIgnoreCase))
