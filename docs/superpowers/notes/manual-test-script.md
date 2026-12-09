@@ -2020,6 +2020,17 @@ QC4. Have the session ask the same question again: no second copy in the thread.
 QC5. Reply, then have the session run `task answered`: the question folds away under "N settled comments" with the
      session's other comments since it asked. On the task's Inbox page they stay where they were, dimmed (task 5ee182cf).
 
+QS1. (Task 0ff2091c, the question stays in sight.) Have a session run `task ask` with two `--options` answers, then post
+     a few long comments to the task from the session, enough to fill the page. Open the task's Inbox page: it opens at
+     the end of the chat, and an amber "Claude asks" card with the question and its two answer buttons sits right above
+     the comment box.
+QS2. Scroll up until the question's own bubble in the chat is at least half in view: the card above the box goes. Scroll
+     back down: it comes back. Nothing flickers on the way, and the comment box does not move.
+QS3. Click an answer on the card: it posts as your comment, as the buttons in the chat do.
+QS4. A task whose question is the last thing in a short chat shows no card: the question is drawn once.
+QS5. Pick the List view in the tasks panel and open the same task in its own window, scrolled so the question's bubble is
+     out of view: the box at the top shows the question in orange. Scroll to the bubble: the box drops it again.
+
 ## Workspace bookmarks
 
 (Task f7ac687c.) A named workspace with a few windows, a second workspace to start from, Portainer reachable on your

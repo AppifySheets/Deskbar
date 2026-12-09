@@ -391,7 +391,7 @@ public partial class TasksWindow
             Content = body,
         };
         dock.Children.Add(pageScroller);
-        DockBottom(dock, row, pageScroller);
+        DockBottom(dock, row, mark, pageScroller);
         InboxPage.Child = dock;
         SettlePageScroll(pageScroller, row.Id, hold);
     }
@@ -1143,26 +1143,7 @@ public partial class TasksWindow
                 });
             }
             else if (row.Status == TaskStatus.WaitingOnYou && shownDetail == row.Detail)
-            {
-                // The question in a bubble with an amber edge, as the mockup's "Claude asks".
-                var bubble = new StackPanel();
-                bubble.Children.Add(Row(InboxMarks.Icon("ask", 13, InboxLook.Amber, InboxLook.AskFill),
-                    Text(row.Claudes ? "CLAUDE ASKS" : "WAITS ON YOU", 11, InboxLook.Amber, FontWeights.SemiBold)));
-                detail.Margin = new Thickness(0, 5, 0, 0);
-                bubble.Children.Add(detail);
-                if (AnswerButtons(row.Id) is { } answers) bubble.Children.Add(answers);
-                body.Children.Add(new Border
-                {
-                    Tag = QuestionBubbleTag,
-                    Background = InboxLook.AskFill,
-                    BorderBrush = InboxLook.AskEdge,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(14),
-                    Padding = new Thickness(12, 9, 12, 10),
-                    Margin = new Thickness(0, 2, 0, 10),
-                    Child = bubble,
-                });
-            }
+                body.Children.Add(AskBubble(row, detail, QuestionBubbleTag, new Thickness(0, 2, 0, 10)));
             else
             {
                 detail.Foreground = InboxLook.Ink2;
@@ -1192,6 +1173,31 @@ public partial class TasksWindow
         }
         body.Children.Add(thread);
         return body;
+    }
+
+    // The question in a bubble with an amber edge, as the mockup's "Claude asks": its caption, the question's text and, when
+    // the question came with answers, their buttons (TasksWindow.AnswerButtons.cs). Drawn above the chat for a question the
+    // chat does not carry (PageBody), and docked above the comment box while the chat's own bubble of it is scrolled out of
+    // view (TasksWindow.PinnedQuestion.cs).
+    Border AskBubble(TaskRowView row, TextBlock detail, string tag, Thickness margin)
+    {
+        var bubble = new StackPanel();
+        bubble.Children.Add(Row(InboxMarks.Icon("ask", 13, InboxLook.Amber, InboxLook.AskFill),
+            Text(row.Claudes ? "CLAUDE ASKS" : "WAITS ON YOU", 11, InboxLook.Amber, FontWeights.SemiBold)));
+        detail.Margin = new Thickness(0, 5, 0, 0);
+        bubble.Children.Add(detail);
+        if (AnswerButtons(row.Id) is { } answers) bubble.Children.Add(answers);
+        return new Border
+        {
+            Tag = tag,
+            Background = InboxLook.AskFill,
+            BorderBrush = InboxLook.AskEdge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(12, 9, 12, 10),
+            Margin = margin,
+            Child = bubble,
+        };
     }
 
     // A finished task's last row: close it, or say it is not done yet in a comment.

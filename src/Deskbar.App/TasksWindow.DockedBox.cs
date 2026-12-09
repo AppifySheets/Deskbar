@@ -1,3 +1,4 @@
+using Deskbar.Core.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -6,7 +7,8 @@ namespace Deskbar.App;
 // THE COMMENT BOX STAYS PUT (the owner, from live use, 2026-11-27: the box was the last thing inside the page's scroller, so it
 // scrolled away with the chat). On a task's page, in the panel and in a task window, the comment box is docked at the bottom
 // of the page, OUTSIDE the scroller: only the chat above it scrolls, and the page's top row stays where it is. One docked area
-// holds what waits at the bottom: the permission card (when one shows) directly above the box, and the box last, with its
+// holds what waits at the bottom: the question the task waits on while the chat has scrolled it out of view
+// (TasksWindow.PinnedQuestion.cs), the permission card (when one shows) directly above the box, and the box last, with its
 // pictures waiting to go with it, which are parts of the box and move with it.
 //
 // HOW THE BOX GETS THERE, with the smallest change to Thread: Thread calls AddCommentBox where it used to add CommentBox. On a
@@ -68,9 +70,12 @@ public partial class TasksWindow
 
     // The page's docked area: the permission card above the comment box. Inserted right before the scroller, which fills
     // what is left of the page (DockPanel gives its last child the rest).
-    void DockBottom(DockPanel dock, TaskRowView row, ScrollViewer scroller)
+    void DockBottom(DockPanel dock, TaskRowView row, InboxMark mark, ScrollViewer scroller)
     {
         var area = new StackPanel { Tag = DockedAreaTag };
+        // The question the task waits on, while its bubble in the chat is out of view (task 0ff2091c,
+        // TasksWindow.PinnedQuestion.cs): topmost, so the box and what Claude is doing stay where they are.
+        if (PinnedQuestion(row, mark, scroller, dock) is { } question) area.Children.Add(question);
         if (PermissionCards(row.Id) is { } cards) area.Children.Add(cards);
         // What Claude is doing now (task e89c5fa8): its to-do list and the working line, just above the box, for a page that
         // follows a session (TasksWindow.Transcript.cs ProgressFor). Collapsed while no turn is under way.
