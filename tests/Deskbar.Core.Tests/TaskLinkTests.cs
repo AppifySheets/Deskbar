@@ -27,6 +27,10 @@ public class TaskLinkTests
     [InlineData("https://deskbar.app/task#5016d533-39f8-4bb2-a454-6302b3ab2754")]
     [InlineData("https://deskbar.app/task/#5016d533-39f8-4bb2-a454-6302b3ab2754")]
     [InlineData("https://www.deskbar.app/task#5016d533-39f8-4bb2-a454-6302b3ab2754")]
+    // Task 26df738f: forms a session made up, read so the click opens the task instead of a dead browser tab.
+    [InlineData("http://deskbar/task/5016d533-39f8-4bb2-a454-6302b3ab2754")]
+    [InlineData("https://deskbar/task/5016d533-39f8-4bb2-a454-6302b3ab2754/")]
+    [InlineData("https://deskbar.app/task/5016d533-39f8-4bb2-a454-6302b3ab2754")]
     public void Reads_the_whole_id_back_from_every_form(string link) =>
         Assert.Equal("5016d533-39f8-4bb2-a454-6302b3ab2754", TaskLink.TaskIdOf(link).GetValueOrDefault());
 
@@ -49,6 +53,9 @@ public class TaskLinkTests
     [InlineData("https://evil.example/task#5016d533")]
     [InlineData("https://deskbar.app.evil.example/task#5016d533")]
     [InlineData("https://deskbar.app/other#5016d533")]
+    [InlineData("https://deskbar.evil.example/task/5016d533")]
+    [InlineData("https://deskbar/other/5016d533")]
+    [InlineData("https://deskbar.app/task/5016d533/../x")]
     [InlineData("ctl")]
     public void Refuses_anything_that_is_not_a_task_link(string? link) =>
         Assert.False(TaskLink.TaskIdOf(link).HasValue);

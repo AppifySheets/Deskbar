@@ -32,7 +32,8 @@ public static class MemoryInvestigator
     // brief limits both to his choice. No `task start`, no `usage alert`: those belong to other roles.
     static readonly IReadOnlyList<string> Verbs =
     [
-        "task show", "task comment", "task ask", "task status-line", "task done", "task add", "task close",
+        // task link (task 26df738f): the brief's TaskLink.BriefLine sends the session to it to link a task it names.
+        "task show", "task comment", "task ask", "task status-line", "task done", "task add", "task close", "task link",
         "memory processes", "memory stop", "memory alert",
     ];
 
@@ -119,6 +120,9 @@ public static class MemoryInvestigator
             + $"`{shim} memory stop <pid> --approved --session <id>` for a pid named in your question (use `memory stop <pid> --approved` only for what the user chose; run it BEFORE `task answered`), "
             + $"closing a named session's task (`{shim} task close <task id> --stop-claude`, the one command without --session: the pipe refuses close in its --session form), or adding a backlog task with your findings (`{shim} task add - --session <id>`, a short title on stdin and the findings below a blank line). "
             + "Anything else, hand back to them with task ask.",
+            // Task 26df738f: this session once linked the backlog task it added as http://deskbar/task/<id>, a form it
+            // made up, and the click opened a dead browser tab. TaskLink now reads that form too, but say the real one.
+            TaskLink.BriefLine(shim),
         });
     }
 

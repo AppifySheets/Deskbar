@@ -308,7 +308,8 @@ public static class UsageInvestigator
             "--allowedTools",
             ManagerSession.PicturesRule(projectsDir), ManagerSession.PicturesRule(ownFolder),
             .. new[] { "task show", "task cost", "task costs", "task family", "task comment", "task ask", "task status-line",
-                "task done", "task close", "task add", "usage alert", "usage-hold" }.Select(verb => $"Bash({shim} {verb}:*)"),
+                // task link (task 26df738f): the brief's TaskLink.BriefLine sends the session to it to link a task it names.
+                "task done", "task close", "task add", "task link", "usage alert", "usage-hold" }.Select(verb => $"Bash({shim} {verb}:*)"),
             $"Bash({shim} usage)",
             "Bash(claude agents --json)",
             "--disallowedTools", .. ManagerSession.DisallowedTools,
@@ -366,6 +367,9 @@ public static class UsageInvestigator
             + $"user answers, do exactly what they chose if it is one of: stop the named session (`{shim} task close <id> --stop-claude`) or "
             + $"add a backlog task with your findings (`{shim} task add - --session <id>`, a short title on stdin and the findings below a blank line), or let go of the hold "
             + $"(`{shim} usage-hold off`). Anything else, hand back to them with task ask.",
+            // Task 26df738f: the memory investigator, briefed like this one, linked a task it added with a link it made
+            // up (http://deskbar/task/<id>), which opened a dead browser tab. Both briefs now say how to link a task.
+            TaskLink.BriefLine(shim),
         });
     }
 }
