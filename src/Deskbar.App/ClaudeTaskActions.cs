@@ -1766,6 +1766,90 @@ public sealed class ClaudeTaskActions : IDisposable
             .MapError(e => $"Deskbar could not open a terminal to install {ToolSetup.Names(missing)}:\n\n{e}");
     }
 
+    // --- a command's Run button --------------------------------------------------------------------------------------
+
+    // THE RUN BUTTON (Deskbar task 5b367f87; CommandRun in Core has the whole story and how one run goes). A click runs the
+    // command in a new terminal on the task's workspace, in the folder its session works in, and the answer is the run's
+    // end: one value, the reply its output makes (CommandRun.Reply), which TasksBoard posts as the user's comment on the
+    // task. A run nobody lets finish (the window closed mid-run, so exit.txt never comes) is given up after RunGivenUp
+    // with no reply, so no timer outlives a day.
+
+    static readonly TimeSpan RunPoll = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan RunGivenUp = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// Runs <paramref name="run"/> for the task: writes its scripts into a new run folder, opens the terminal on the task's
+    /// workspace, and answers with the run's end, the reply its output makes, which comes once when the command ends (and
+    /// never for a run given up). A failure says why no window opened.
+    /// </summary>
+    public Result<IObservable<string>> RunCommand(Guid taskId, CommandToRun run)
+    {
+        if (Current(taskId) is not { HasValue: true } found) return Result.Failure<IObservable<string>>($"No task with id {taskId}");
+        var task = found.Value;
+        var folder = RunFolderOf(task);
+        var tools = seams.RunTools();
+        var runFolder = seams.NewRunFolder();
+        return Result.Try(() =>
+            {
+                System.IO.Directory.CreateDirectory(runFolder);
+                CommandRun.Files(run, folder, runFolder, tools).ToList()
+                    .ForEach(file => System.IO.File.WriteAllBytes(System.IO.Path.Combine(runFolder, file.Name), CommandRun.BytesOf(file)));
+            }, e => $"Deskbar could not write the command's script into {runFolder}: {e.Message}")
+            .Bind(() => Launch(task.WorkspaceId, CommandRun.Window(folder, runFolder, run.Command, tools), CommandRun.Console(folder, runFolder, run.Command, tools))
+                .MapError(e => $"Deskbar could not open a terminal to run the command:\n\n{e}"))
+            .Map(() => Ended(runFolder));
+    }
+
+    /// <summary>
+    /// The Run button's hover text for a command on the task: the shell it will run in on this machine, the folder, and
+    /// that the output goes back to the session. The click is the approval, so this is what it approves.
+    /// </summary>
+    public string DescribeRun(Guid taskId, CommandToRun run) =>
+        $"Run in {CommandRun.NameOf(CommandRun.ShellOn(run.Shell, seams.RunTools()))}, in a new terminal\n" +
+        $"Folder: {Current(taskId).Map(RunFolderOf).GetValueOrDefault(Home)}\n" +
+        "The output goes back to the session when it ends";
+
+    // The folder a task's command runs in: the folder its session works in (the latest live one, else the latest one),
+    // where the session wrote the command for; else where a new session on it would start; else the user's home.
+    // A folder that is gone (a removed worktree) is passed over.
+    string RunFolderOf(TaskItem task) =>
+        task.Sessions.OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).Select(s => s.Folder)
+            .Concat(Folders(task))
+            .TryFirst(System.IO.Directory.Exists)
+            .GetValueOrDefault(Home);
+
+    static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    // The run's end: exit.txt appearing with a number in it (the wrapper writes it after the output is complete), read
+    // once a second; then the output, read as the window showed it, made into the reply. The run folder goes when it ends
+    // or is given up.
+    static IObservable<string> Ended(string runFolder) =>
+        Observable.Interval(RunPoll)
+            .Select(_ => TextOf(System.IO.Path.Combine(runFolder, CommandRun.ExitFile)))
+            .Where(exit => exit.HasValue && int.TryParse(exit.Value.Trim(), out _))
+            .Take(1)
+            .Select(exit => CommandRun.Reply(TextOf(System.IO.Path.Combine(runFolder, CommandRun.OutputFile)).GetValueOrDefault(""),
+                CommandRun.ExitCodeOf(exit.Value)))
+            .Timeout(RunGivenUp, Observable.Empty<string>())
+            .Finally(() => Result.Try(() => System.IO.Directory.Delete(runFolder, recursive: true)));
+
+    // A file's text, by the mark at its start (Windows PowerShell's Tee-Object writes UTF-16, PowerShell 7's UTF-8), read
+    // while the wrapper may still hold it; None while it is not there or cannot be read yet.
+    static Maybe<string> TextOf(string path)
+    {
+        try
+        {
+            if (!System.IO.File.Exists(path)) return Maybe<string>.None;
+            using var stream = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
+            using var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+        {
+            return Maybe<string>.None;
+        }
+    }
+
     // --- the thread -------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -2092,6 +2176,19 @@ public sealed record ClaudeTaskSeams(
     /// answer is the new process's id. Refused by default.
     /// </summary>
     public Func<ConsoleLaunch, Result<int?>> OpenConsole { get; init; } = _ => Result.Failure<int?>("No console launcher");
+
+    /// <summary>
+    /// The programs a command's Run button needs (Deskbar task 5b367f87, CommandRun): the PowerShell that drives the run and
+    /// Git Bash when it is installed. The app asks ToolLocator at each run; Windows PowerShell and no Git Bash by default.
+    /// </summary>
+    public Func<RunTools> RunTools { get; init; } = () => new RunTools("powershell.exe", Maybe<string>.None);
+
+    /// <summary>
+    /// The folder a command's run files go in (a new one each run). %TEMP%\Deskbar\runs\&lt;id&gt; by default; the tests
+    /// give their own.
+    /// </summary>
+    public Func<string> NewRunFolder { get; init; } = () =>
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Deskbar", "runs", Guid.NewGuid().ToString("N")[..12]);
 }
 
 /// <summary>

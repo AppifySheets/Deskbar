@@ -2932,6 +2932,9 @@ public partial class App : Application
                     console.Title.HasValue
                         ? new Dictionary<string, string> { [Deskbar.Core.Tasks.ClaudeStart.KeepTitleVariable] = "1", ["PATH"] = Deskbar.Windows.Claude.ToolLocator.FreshPath() }
                         : new Dictionary<string, string> { ["PATH"] = Deskbar.Windows.Claude.ToolLocator.FreshPath() }),
+                // A command's Run button (Deskbar task 5b367f87): the PowerShell that drives the run and Git Bash, looked up
+                // at each run and each hover, so a Git installed while Deskbar runs counts at once.
+                RunTools = () => new Deskbar.Core.Tasks.RunTools(Deskbar.Windows.Claude.ToolLocator.PowerShell(), Deskbar.Windows.Claude.ToolLocator.GitBash()),
             },
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null);
@@ -3883,6 +3886,12 @@ public partial class App : Application
                 // window moved in, and the link in a new window of the default browser there. The browser is started
                 // the way a bookmark's link is when it needs a new window (BookmarkOpener.StartInNewWindow), and a PWA
                 // window of the same browser is told apart by its AppUserModelID, as LinkWindowSource does.
+                // A command's Run button (Deskbar task 5b367f87): the terminal on the task's workspace, the output back as
+                // a reply when it ends (ClaudeTaskActions.RunCommand), and the button's hover text.
+                RunCommandIn = (id, run) => claudeActions?.RunCommand(id, run)
+                    ?? Result.Failure<IObservable<string>>(ClaudeActionsNotReady),
+                DescribeRun = (id, run) => claudeActions?.DescribeRun(id, run)
+                    ?? $"Run in {Core.Tasks.CommandRun.NameOf(run.Shell)}, in a new terminal",
                 OpenInOwnWorkspace = (name, companion, uri) => manager is { } m
                     ? m.OpenLinkInNewWorkspace(new LinkWorkspaceOpen(name, companion, uri, DefaultBrowser.Exe(), ProgramStarter.Start,
                         window => Core.Bookmarks.LinkWindowWatch.IsAppWindow(new Core.Bookmarks.BrowserWindowDetails(

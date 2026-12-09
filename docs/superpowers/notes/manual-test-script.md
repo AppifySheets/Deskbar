@@ -2756,3 +2756,15 @@ UA3. Right-click the magnifier: Audit this window, Audit the previous window, Ex
 UA4. Pick Explain the last audit: a Haiku session joins the last audit's task, reads the table, and asks you on the task in a few lines with up to three choices. About a minute after the question is up, `claude agents` no longer lists it. Answer "nothing to do": it comes back and marks the task done.
 UA5. Run `deskbar.cmd usage audit 2026-12-01 16:00 2026-12-01 21:00`: the reply names a task "Usage audit 12-01 16:00 to 21:00" at once, and the panel does not move. Its table should show Deskbar's own spend well ahead of yours after 19:00 (the stall-ask, reserve-resume and machine-busy-resume wakes of that evening), if the logs reach back that far. `usage audit 22:00 23:00` later than now and `usage audit yesterday` are refused with the usage.
 UA6. Run `deskbar.cmd usage investigate test`: the investigation's task has the digest as its first line and the audit table as its second.
+
+## A command's Run button sends its output back
+
+([Deskbar task 5b367f87](https://deskbar.app/task#5b367f87-9975-4a67-90cf-55ded3451207).) Needs a task with a live Claude session whose folder exists, Git for Windows, and Windows Terminal. Ask the session to put each of these in a question: a line `! git status`, a fenced block with no language holding `echo one && echo two >&2 && exit 2`, a ```` ```pwsh ```` block with `Get-Date`, a ```` ```json ```` block, and the words `` `README.md` ``.
+
+RB1. The `! ` line, the plain block and the pwsh block each end with a green Run button; the json block and `README.md` have none. Point at a button: the hover says Git Bash (PowerShell for the pwsh block), the session's folder, that the output goes back, and the command.
+RB2. Click Run on `! git status`: "Running in a new terminal" shows at the pointer, and a Windows Terminal window titled "Run: git status" opens on the task's workspace, showing the folder, the command after a "$ ", its output and "[exit 0; Deskbar sends this output to the session]", then a PowerShell prompt. Within about a second a comment from you appears on the task: the output alone in a code block. The session wakes on it like any reply.
+RB3. Click Run on the plain block: the window shows "one" then "two" in that order, and the comment ends with "[exit 2]".
+RB4. Right-click `README.md`: Copy and Run in a terminal. Run in a terminal runs `README.md` in Git Bash (it fails: "command not found"), and that failure comes back as the reply.
+RB5. Start a long command (`sleep 30` in a plain block) and close its window before it ends: no comment ever comes.
+RB6. With Windows Terminal uninstalled or renamed away: the run opens a console window instead, kept open the same way, and the reply still comes.
+

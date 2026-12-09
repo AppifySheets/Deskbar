@@ -163,14 +163,15 @@ internal static class MarkdownBlocks
     /// the address and the handle of the window the link is shown in, opens it in a new workspace of its own. Left null,
     /// links have no such button.</param>
     public static FlowDocument Render(string markdown, Action<Uri>? open = null, Action<string>? copy = null,
-        Action<string>? note = null, Func<string, Maybe<TaskItem>>? taskOf = null, Action<Uri, nint>? openInNewWorkspace = null)
+        Action<string>? note = null, Func<string, Maybe<TaskItem>>? taskOf = null, Action<Uri, nint>? openInNewWorkspace = null,
+        CommandRunner? run = null)
     {
         // A copy handed in by a caller (the tests) always succeeds; the clipboard can be busy (CopyToClipboard).
         var put = copy is null ? (Action<string, Action<string>>)CopyToClipboard : (text, done) => { copy(text); done(CopiedNote); };
         var tell = note is null ? (Action<TextElement, string>)ShowNote : (_, text) => note(text);
         var copier = new Copier(put, tell);
         // The same copier serves a link's "Copy link" (see LinkMenuOf), so the tests' copy sees that too.
-        var reading = new Reading(open ?? Open, copier, copier, TaskOf: taskOf, NewWorkspace: openInNewWorkspace);
+        var reading = new Reading(open ?? Open, copier, copier, TaskOf: taskOf, NewWorkspace: openInNewWorkspace, Runner: run);
         var document = new FlowDocument { PagePadding = new Thickness(0), FontFamily = TextFont, TextAlignment = TextAlignment.Left };
         Blocks((markdown ?? "").Replace("\r\n", "\n").Split('\n'), reading).ToList().ForEach(document.Blocks.Add);
         return document;
@@ -200,9 +201,10 @@ internal static class MarkdownBlocks
     // NewWorkspace is the hover button's opener on a web link (task 05724df6, LinkWorkspaceButton); null, no button. Only
     // Render passes one: a TextBlock's links (InlinesOf, a task line) sit on a line whose press picks the task.
     sealed record Reading(Action<Uri> Open, Copier? Copy, Copier LinkCopy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null,
-        Action<Uri, nint>? NewWorkspace = null)
+        Action<Uri, nint>? NewWorkspace = null, CommandRunner? Runner = null)
     {
-        public Reading InsideLink => this with { Copy = null, InLink = true };
+        // Inside a link's text nothing is copied or run: a click there is the link's.
+        public Reading InsideLink => this with { Copy = null, InLink = true, Runner = null };
     }
 
     // How a copyable part copies: Put places the text and then hands back the note to show, CopiedNote or why not (the
@@ -231,7 +233,7 @@ internal static class MarkdownBlocks
     {
         var first = lines[0];
         if (string.IsNullOrWhiteSpace(first)) return (null, 1);
-        if (first.TrimStart().StartsWith("```", StringComparison.Ordinal)) return Fenced(lines, open.Copy);
+        if (first.TrimStart().StartsWith("```", StringComparison.Ordinal)) return Fenced(lines, open);
         if (Bullet.IsMatch(first)) return ListOf(lines, Bullet, TextMarkerStyle.Disc, open);
         if (Numbered.IsMatch(first)) return ListOf(lines, Numbered, TextMarkerStyle.Decimal, open);
         if (Heading.Match(first) is { Success: true } heading) return (HeadingOf(heading.Groups[1].Value, open), 1);
@@ -362,13 +364,17 @@ internal static class MarkdownBlocks
         {
             if (x.i > 0) paragraph.Inlines.Add(new LineBreak());
             Inlines(x.line.TrimEnd(), open).ToList().ForEach(paragraph.Inlines.Add);
+            // A line written for Claude Code's prompt, "! cd x && dotnet test", ends with the Run button (Deskbar task
+            // 5b367f87, CommandRun.OfBangLine): it runs in Git Bash, as Claude Code would run it.
+            if (open.Runner is { } runner)
+                CommandRun.OfBangLine(x.line).Tap(run => paragraph.Inlines.AddRange(new Inline[] { new Run(" "), RunButton(run, runner, open.LinkCopy) }));
         });
         return paragraph;
     }
 
     // A fenced block, from its opening fence to the closing one (or to the end, when the comment forgot to close it).
     // Its lines are kept exactly, leading spaces included, and read for nothing.
-    static (Block, int) Fenced(IReadOnlyList<string> lines, Copier? copy)
+    static (Block, int) Fenced(IReadOnlyList<string> lines, Reading open)
     {
         var body = lines.Skip(1).TakeWhile(line => !line.TrimStart().StartsWith("```", StringComparison.Ordinal)).ToArray();
         var closed = body.Length + 1 < lines.Count;
@@ -386,7 +392,11 @@ internal static class MarkdownBlocks
             code.Inlines.Add(new Run(x.line));
         });
         // The whole block copies, its lines joined as Windows joins lines, so a script pastes as it was written.
-        if (copy is not null && body.Length > 0) Copyable(code, string.Join(Environment.NewLine, body), copy);
+        if (open.Copy is { } copy && body.Length > 0) Copyable(code, string.Join(Environment.NewLine, body), copy);
+        // A block in a shell's language, or in none, is a command: the Run button after its last line (Deskbar task
+        // 5b367f87, CommandRun.OfFence). A block of json, C# or any other language is not, and has none.
+        if (open.Runner is { } runner)
+            CommandRun.OfFence(lines[0], body).Tap(run => code.Inlines.AddRange(new Inline[] { new Run(" "), RunButton(run, runner, open.LinkCopy) }));
         return (code, body.Length + (closed ? 2 : 1));
     }
 
@@ -478,6 +488,14 @@ internal static class MarkdownBlocks
             if (TaskNamedWhole(match.Value[1..^1].Trim(), open) is { } named) return TaskLinkOf(named.Written, named.Task, open);
             var code = new Run(match.Value[1..^1]) { Tag = CodeTag, FontFamily = CodeFont, Background = CodeFill };
             if (open.Copy is { } copy) Copyable(code, code.Text, copy);
+            if (open.Runner is not { } runner) return code;
+            // Backticked text with a Runner (Deskbar task 5b367f87): a "! " span is a command for Claude Code's prompt, so
+            // it gets the Run button as a "! " line does; any other span gets "Run in a terminal" on its right-click only,
+            // since most backticks hold a file name or a word, not a command (Petre's choice 1, A).
+            var command = CommandRun.OfCode(code.Text);
+            if (CommandRun.OfBangLine(code.Text).HasValue)
+                return new Span().With([code, new Run(" "), RunButton(command, runner, open.LinkCopy)]);
+            CodeMenu(code, command, runner, open.LinkCopy);
             return code;
         }
         if (match.Groups["quote"].Success)
@@ -525,6 +543,121 @@ internal static class MarkdownBlocks
                 copy.Note(element, note);
             });
         };
+    }
+
+    // THE RUN BUTTON BESIDE A COMMAND (Deskbar task 5b367f87; CommandRun in Core has the story, ClaudeTaskActions.RunCommand
+    // the run). Drawn where the caller gave a CommandRunner: after a fenced block in a shell's language (or in none), after
+    // a line that starts with "! " and after a backticked "! " span; other backticked text has "Run in a terminal" on its
+    // right-click (CodeMenu). Until this, a click on a session's text never started a program (FileLink selects a file
+    // in Explorer rather than run it). The button changes that on purpose and only here: the click is the approval, so its
+    // hover text says the shell, the folder and the whole command first, and nothing asks again.
+    //   It is a small green pill, as in the mockup Petre picked from, sitting in the text's line (an InlineUIContainer) so
+    //   it wraps with it. The press is taken (so the block's own copy-on-press and the box's selection do not see it) and
+    //   the run starts on the release; "Running in a new terminal" shows at the pointer, since the window opens on the
+    //   task's workspace, which may not be the one in front.
+
+    /// <summary>The Run button's tag, for the tests to find it.</summary>
+    internal const string RunButtonTag = "run-command";
+
+    /// <summary>The words on the Run button.</summary>
+    internal const string RunText = "Run";
+
+    /// <summary>The item on backticked text's right-click that runs it.</summary>
+    internal const string RunInTerminalText = "Run in a terminal";
+
+    /// <summary>The note at the pointer once a run has been asked for.</summary>
+    internal const string RunStartedNote = "Running in a new terminal";
+
+    // The longest command the hover text shows whole; a longer one is cut, its start being what says what it is.
+    const int LongestShownCommand = 600;
+
+    static readonly Brush RunFill = Frozen(Color.FromRgb(0x24, 0x39, 0x2D));
+    static readonly Brush RunHoverFill = Frozen(Color.FromRgb(0x2E, 0x4D, 0x3A));
+    static readonly Brush RunEdge = Frozen(Color.FromRgb(0x4F, 0x8F, 0x68));
+    static readonly Brush RunInk = Frozen(Color.FromRgb(0xA6, 0xE3, 0xBD));
+    static readonly Geometry RunArrow = FrozenGeometry("M0,0 L7,4 L0,8 Z");
+
+    static InlineUIContainer RunButton(CommandToRun run, CommandRunner runner, Copier note)
+    {
+        var face = new System.Windows.Controls.Border
+        {
+            Tag = RunButtonTag,
+            Background = RunFill,
+            BorderBrush = RunEdge,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(6, 0, 8, 1),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Focusable = false,
+            // Set for real when it opens (ToolTipOpening): the folder and the shell are asked then, not at every redraw.
+            ToolTip = RunText,
+            Child = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                Children =
+                {
+                    new System.Windows.Shapes.Path { Data = RunArrow, Fill = RunInk, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center },
+                    new System.Windows.Controls.TextBlock { Text = RunText, Foreground = RunInk, FontSize = 11.5, FontFamily = TextFont, FontWeight = FontWeights.SemiBold },
+                },
+            },
+        };
+        var container = new InlineUIContainer(face) { BaselineAlignment = BaselineAlignment.Center };
+        face.ToolTipOpening += (_, _) => face.ToolTip = RunHover(run, runner);
+        face.MouseEnter += (_, _) => face.Background = RunHoverFill;
+        face.MouseLeave += (_, _) => face.Background = RunFill;
+        // A run starts on a release that follows a single press on the button itself: a double click's second press
+        // disarms it, so one double click opens one terminal and posts one reply, and a press that began elsewhere and
+        // slid onto the button runs nothing (code review).
+        var armed = false;
+        face.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            // 0 is a press made in code (the tests), not by the mouse: one press all the same.
+            armed = e.ClickCount <= 1;
+        };
+        face.MouseLeave += (_, _) => armed = false;
+        face.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (!armed) return;
+            armed = false;
+            runner.Run(run);
+            note.Note(container, RunStartedNote);
+        };
+        return container;
+    }
+
+    // Backticked text that is not a "! " command: Copy and "Run in a terminal" on its right-click. The menu is made on the
+    // right-click, not with the text, for the reason CopyLinkMenu gives; taken there, so the box's own Copy, Cut and Paste
+    // do not show instead.
+    static void CodeMenu(Run code, CommandToRun run, CommandRunner runner, Copier copy) =>
+        code.ContextMenuOpening += (_, e) =>
+        {
+            e.Handled = true;
+            var menu = OwnMenus.AtPointer(null);
+            var copyItem = new System.Windows.Controls.MenuItem { Header = "Copy" };
+            copyItem.Click += (_, _) => copy.Put(code.Text, note => copy.Note(code, note));
+            var runItem = new System.Windows.Controls.MenuItem { Header = RunInTerminalText, ToolTip = RunHover(run, runner) };
+            runItem.Click += (_, _) =>
+            {
+                runner.Run(run);
+                copy.Note(code, RunStartedNote);
+            };
+            menu.Items.Add(copyItem);
+            menu.Items.Add(runItem);
+            menu.PlacementTarget = OwnMenus.WindowUnderPointer();
+            menu.IsOpen = true;
+        };
+
+    // What a run will do, then the command itself, as the click approves it.
+    static string RunHover(CommandToRun run, CommandRunner runner) =>
+        runner.Describe(run) + "\n\n" + (run.Command.Length > LongestShownCommand ? run.Command[..LongestShownCommand] + "…" : run.Command);
+
+    static Geometry FrozenGeometry(string data)
+    {
+        var geometry = Geometry.Parse(data);
+        geometry.Freeze();
+        return geometry;
     }
 
     // THE NOTE AT THE POINTER (task f39f5db3, Petre: "when copying on a click, say that it's been copied in a small note
@@ -780,3 +913,10 @@ internal static class MarkdownBlocks
         return brush;
     }
 }
+
+/// <summary>
+/// What a command's Run button in rendered markdown does (Deskbar task 5b367f87, MarkdownBlocks.RunButton): runs the
+/// command for the task the text belongs to, and says, for the button's hover text, how it will run (the shell, the
+/// folder, where the output goes).
+/// </summary>
+internal sealed record CommandRunner(Action<CommandToRun> Run, Func<CommandToRun, string> Describe);

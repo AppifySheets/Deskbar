@@ -28,7 +28,9 @@ internal sealed class ChatStreamState
 internal sealed record ChatStreamDeps(ControlTemplate Bare, Action<Uri>? OpenLink, Func<UIElement, string, Action, Button> Button,
     Func<DateTimeOffset> Now, ChatStreamState State, Func<string, CSharpFunctionalExtensions.Maybe<TaskItem>>? TaskOf = null,
     // The hover button on a web link in a message (task 05724df6, LinkWorkspaceButton); null, no button (the manager's page).
-    Action<Uri, nint>? OpenInNewWorkspace = null);
+    Action<Uri, nint>? OpenInNewWorkspace = null,
+    // The Run button beside a command in a message (Deskbar task 5b367f87, MarkdownBlocks.RunButton); null, no button.
+    CommandRunner? Runner = null);
 
 // THE PAGE'S CHAT: the thread's comments and the session's messages and steps, in one column, newest at the bottom, in the
 // Inbox's colours (ChatThread under InboxLook). Plan: notes/tasks-inbox-steps-plan.md, sections 3 and 4.
@@ -393,7 +395,7 @@ internal sealed class ChatStreamPanel : StackPanel
         var parts = new StackPanel();
         if (message.Text.Trim().Length > 0)
         {
-            var document = MarkdownBlocks.Render(message.Text, deps.OpenLink, taskOf: deps.TaskOf, openInNewWorkspace: deps.OpenInNewWorkspace);
+            var document = MarkdownBlocks.Render(message.Text, deps.OpenLink, taskOf: deps.TaskOf, openInNewWorkspace: deps.OpenInNewWorkspace, run: deps.Runner);
             InboxLook.Reading(document, InboxLook.ChatText);
             document.Foreground = InboxLook.ReadInk;
             var body = new RichTextBox

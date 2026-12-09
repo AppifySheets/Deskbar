@@ -182,6 +182,13 @@ public partial class TaskDetailWindow : Window
     Action<Uri, nint>? NewWorkspaceOpener =>
         Actions?.OpenLinkInNewWorkspace is null ? null : (uri, host) => Actions?.OpenLinkInNewWorkspace?.Invoke(TaskId, uri, host);
 
+    // The Run button beside a command in this task's text (Deskbar task 5b367f87, MarkdownBlocks.RunButton): the command
+    // runs for this task and its output comes back as a reply. Null without a controller. The id is read at the click.
+    CommandRunner? Runner =>
+        Actions?.RunCommand is null
+            ? null
+            : new CommandRunner(command => Actions?.RunCommand?.Invoke(TaskId, command), command => Actions?.DescribeRun?.Invoke(TaskId, command) ?? "");
+
     /// <summary>For the tests: whether the description editor is open.</summary>
     internal bool IsEditing => editing;
 
@@ -586,7 +593,7 @@ public partial class TaskDetailWindow : Window
     // A read-only rendered markdown block whose links are clickable, with nothing drawn around it.
     RichTextBox Rendered(string markdown, double size, string? tag = null)
     {
-        var document = MarkdownBlocks.Render(markdown, OpenLink, taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener);
+        var document = MarkdownBlocks.Render(markdown, OpenLink, taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener, run: Runner);
         document.FontSize = size;
         document.Foreground = Ink;
         var box = new RichTextBox
@@ -1167,7 +1174,7 @@ public partial class TaskDetailWindow : Window
         PreviewField.Visibility = markdown ? Visibility.Collapsed : Visibility.Visible;
         if (!markdown)
         {
-            var document = MarkdownBlocks.Render(DescriptionBox.Text, OpenLink, taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener);
+            var document = MarkdownBlocks.Render(DescriptionBox.Text, OpenLink, taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener, run: Runner);
             document.FontSize = 13;
             document.Foreground = Ink;
             PreviewBox.Document = document;
