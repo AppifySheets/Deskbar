@@ -24,7 +24,7 @@ To tidy up, the row's menu and the tile button's right-click menu offer **Even o
 
 ### Where a new window lands
 
-A new window goes to the screen of the window you used last. Before you have used any window on the workspace, it stays on the screen it opened on. A screen you keep clear of new windows (see [Where windows go](where-windows-go.md#a-screen-kept-clear)) is never chosen; when that leaves nowhere, the screen with the fewest windows takes it. A window you drop on a screen stays on that screen.
+A new window takes a screen that holds no window of the workspace, if there is one, and fills it. Otherwise it goes to the screen of the window you used last. Before you have used any window on the workspace, it stays on the screen it opened on. A screen you keep clear of new windows (see [Where windows go](where-windows-go.md#a-screen-kept-clear)) is never chosen; when that leaves nowhere, the screen with the fewest windows takes it. A window you drop on a screen stays on that screen.
 
 On that screen it takes the whole screen if it is empty, or a space kept open there. Otherwise it goes into the landing column, so the tile you work in keeps its size:
 
