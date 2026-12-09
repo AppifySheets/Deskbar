@@ -290,9 +290,21 @@ internal static class MarkdownBlocks
             BorderThickness = new Thickness(1, 1, 0, 0),
             Margin = new Thickness(0, 2, 0, 6),
         };
-        Enumerable.Range(0, header.Count)
-            .Select(column => rows.Max(row => ShownLength(row[column].Inlines)))
-            .Select(longest => new TableColumn { Width = new GridLength(Math.Clamp(longest, 4, 40), GridUnitType.Star) })
+        // Each column's weight is its longest shown text, held between 4 and 40, and the weights are then made fractions
+        // of one before they become star widths. The step matters: a FlowDocument table does NOT share its width out by
+        // star weights the way a Grid does. It reads star values as percentages (TableParaClient.ValidateTableWidths in
+        // WPF): up to a total of 100 it scales them to the width, but past 100 the column that crosses 100 is cut to
+        // what is left and every column after it gets nothing and is drawn one pixel wide, wrapping one character per
+        // line (Deskbar task 64e8044e: a five-column comparison in a task page's chat had weights 26, 40, 40, 35 and 40,
+        // adding up to 181; it showed columns of 26%, 40% and 34%, then two of a pixel each, and rows thousands of
+        // pixels tall). Measured in ChatStreamPanelTests: totals of 0.01 to 99 all lay out the same, 101 already takes
+        // a percent off the last column.
+        var weights = Enumerable.Range(0, header.Count)
+            .Select(column => (double)Math.Clamp(rows.Max(row => ShownLength(row[column].Inlines)), 4, 40))
+            .ToArray();
+        var total = weights.Sum();
+        weights
+            .Select(weight => new TableColumn { Width = new GridLength(weight / total, GridUnitType.Star) })
             .ToList().ForEach(table.Columns.Add);
 
         // The header in semibold. Body cells set no weight of their own, so a document drawn semibold as a whole (a
