@@ -18,6 +18,9 @@ namespace Deskbar.Core;
 // What the move does, in order:
 //   1. Makes a workspace right below the one in front, in the same group (so it lands where the eye already is), named
 //      after the window in front (BreakOutName: its title, cut, made free among the taken names). No dialog: one click.
+//   1b. Gives it the settings of the workspace the windows come from (Deskbar task 1c19c921, Petre: "breakout to new
+//      workspace should copy the current workspace tiling and folder settings"): whether it is tiled and whether a
+//      closed tile keeps its space, its folder and the folders it does not offer. See TakeSettings for what is left.
 //   2. Moves the windows there through Assign, the door every by-hand move takes, so placement memory, the container
 //      tier and the tiler all hear it exactly as they hear a drop on a row. No screen is aimed: a window keeps its own
 //      rectangle on its own screen, maximized or not, because moving a window to another desktop leaves its geometry
@@ -82,9 +85,15 @@ public sealed partial class WorkspaceManager
     internal Result<Workspace> BreakOut(IReadOnlyList<WindowInfo> windows, WindowInfo front, string? name = null)
     {
         var (index, group) = BesideCurrent();
+        // Read BEFORE anything moves: once the window is on the new workspace, WorkspaceOf names that one.
+        var source = SettingsSource(front);
         name = BreakOutName.For(name ?? front.Title, front.ProcessName, State.Workspaces.Select(w => w.Name));
         trace?.Invoke($"break-out: {windows.Count} window(s) into new workspace '{name}', front 0x{front.Handle.Value:X}");
-        return InsertWorkspace(name, index, group).Bind(workspace =>
+        // The settings go on before the switch into the new workspace: the Tiler acts only on the workspace in front, so
+        // it first looks at this one when SwitchInto lands there, and finds it already tiled. It also sees it was BORN
+        // tiled (Tiler.knownLast), so a window broken out maximized stays maximized instead of being restored as if the
+        // user had just turned tiling on there.
+        return InsertWorkspace(name, index, group).Map(made => TakeSettings(made, source)).Bind(workspace =>
         {
             var moves = windows.Select(w => (Window: w.Handle, Moved: Assign(w, workspace.Id, monitor: null, follows: false))).ToList();
             var landed = moves.Where(m => m.Moved.IsSuccess).Select(m => m.Window).ToList();
@@ -202,6 +211,50 @@ public sealed partial class WorkspaceManager
     DateTimeOffset breakOutsHeldUntil = DateTimeOffset.MinValue;
 
     void HoldBreakOuts() => breakOutsHeldUntil = now() + BreakOutHold;
+
+    // The workspace whose settings a break-out copies: the one the window in front comes from. For a screen's break-out
+    // that is the workspace in front, since every window of it is there. For one window broken out from another row (its
+    // icon menu on the bar works on any row) it is that row: the folder and the grid belong with the window's work, not
+    // with whatever desktop happens to be in front. A window pinned to every desktop is in every workspace, so the one
+    // in front answers for it. A window on an unnamed desktop has no workspace and nothing is copied, for the same reason
+    // the front one is not asked: its work is not that workspace's.
+    Maybe<Workspace> SettingsSource(WindowInfo front) =>
+        desktops.IsPinned(front.Handle).GetValueOrDefault(false)
+            ? desktops.CurrentDesktop()
+                .Map(here => State.Workspaces.TryFirst(w => w.DesktopId == here))
+                .GetValueOrDefault(Maybe<Workspace>.None)
+            : WorkspaceOf(front.Handle);
+
+    // Copies `source`'s tiling and folder settings onto the workspace just made, in one persist, and returns the
+    // workspace as stored. What is copied:
+    //   Tiled, TileKeepsSpace   "I work in a grid here", and how that grid behaves when a tile closes.
+    //   Folder                  where a Claude session for a task on the new workspace starts.
+    //   HiddenFolders           the guessed folders the user already said not to offer.
+    // What is NOT copied, on purpose:
+    //   TileLayouts             one split tree per screen, shaped around the source's windows. The new workspace holds
+    //                           only some of them (one screen's, or one window), so the source's tree would leave empty
+    //                           openings; it starts from the automatic grid instead.
+    //   Name, colour, pinned, folded, bookmarks and the group: the name is the window's, the colour follows position,
+    //                           and the group is already the source's (BesideCurrent). The rest were not asked for.
+    // ReposFolder is left alone too: InsertWorkspace moves it when a folder is given, but copying a folder is not the
+    // user choosing where new workspaces are offered one, so the folder is set here and not passed to InsertWorkspace.
+    Workspace TakeSettings(Workspace made, Maybe<Workspace> source)
+    {
+        if (source.HasNoValue) return made;
+        var from = source.Value;
+        var copied = made with
+        {
+            Tiled = from.Tiled,
+            TileKeepsSpace = from.TileKeepsSpace,
+            Folder = from.Folder,
+            HiddenFolders = from.HiddenFolders,
+        };
+        // A plain source (untiled, no folder) changes nothing: skip the write.
+        if (copied == made) return made;
+        trace?.Invoke($"break-out: '{made.Name}' takes '{from.Name}' settings (tiled {from.Tiled}, folder {from.Folder ?? "none"})");
+        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? copied : w).ToList() });
+        return copied;
+    }
 
     // Where a new workspace beside the one in front goes: right below it, in its group. At the end, ungrouped, when the
     // desktop in front is not a workspace (an unnamed desktop) or cannot be read.

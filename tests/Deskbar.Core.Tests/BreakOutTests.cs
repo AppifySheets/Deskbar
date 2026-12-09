@@ -164,6 +164,109 @@ public class BreakOutTests
         Assert.Equal(1, manager.State.Workspaces.ToList().FindIndex(w => w.Id == made.Value.Id));
     }
 
+    // Deskbar task 1c19c921, Petre: "breakout to new workspace should copy the current workspace tiling and folder
+    // settings". The tiling switches and the folders come along; the source's split trees do not (they are shaped around
+    // windows the new workspace does not have), and the repos folder new workspaces are offered stays where it was.
+    [Fact]
+    public void A_break_out_copies_the_tiling_and_folder_settings_of_the_workspace_it_comes_from()
+    {
+        var manager = Started(s => s with
+        {
+            ReposFolder = @"D:\elsewhere",
+            Workspaces = s.Workspaces.Select(w => w.Id == work.Id
+                ? w with
+                {
+                    Tiled = true,
+                    TileKeepsSpace = true,
+                    Folder = @"E:\repos\TaskSpaces",
+                    HiddenFolders = [@"C:\Users\me\AppData\Roaming\Deskbar"],
+                    TileLayouts = [new ScreenTileLayout("0,0,1920,1080", Deskbar.Core.Tiling.TileLayout.Automatic(2))],
+                }
+                : w).ToList(),
+        }, (code, Here, OnLeft), (mail, Here, OnLeft), (edge, Here, OnRight));
+
+        var made = manager.BreakOutScreen(1);
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        var stored = manager.State.Workspaces.Single(w => w.Id == made.Value.Id);
+        Assert.Equal(stored, made.Value);
+        Assert.True(stored.Tiled);
+        Assert.True(stored.TileKeepsSpace);
+        Assert.Equal(@"E:\repos\TaskSpaces", stored.Folder);
+        Assert.Equal([@"C:\Users\me\AppData\Roaming\Deskbar"], stored.HiddenFolders);
+        Assert.Empty(stored.TileLayouts);
+        Assert.Equal(@"D:\elsewhere", manager.State.ReposFolder);
+    }
+
+    // A window's icon menu works on any row: broken out from a row that is not in front, it takes THAT row's settings,
+    // even though the new workspace is placed beside the one in front.
+    [Fact]
+    public void A_window_broken_out_from_another_row_takes_that_rows_settings_not_the_ones_in_front()
+    {
+        var manager = Started(s => s with
+        {
+            Workspaces = s.Workspaces.Select(w => w.Id == work.Id
+                ? w with { Tiled = true, TileKeepsSpace = true, Folder = @"E:\repos\Front", HiddenFolders = [@"C:\front"] }
+                : w with { Folder = @"E:\repos\Other" }).ToList(),
+        }, (code, Here, OnLeft), (mail, other.DesktopId!.Value, OnLeft));
+
+        var made = manager.BreakOutWindow(mail.Handle);
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.False(made.Value.Tiled);
+        Assert.False(made.Value.TileKeepsSpace);
+        Assert.Equal(@"E:\repos\Other", made.Value.Folder);
+        Assert.Empty(made.Value.HiddenFolders);
+    }
+
+    // A window pinned to every desktop is in every workspace, so it takes the settings of the one in front.
+    [Fact]
+    public void A_pinned_window_broken_out_takes_the_settings_of_the_workspace_in_front()
+    {
+        var manager = Started(s => s with
+        {
+            Workspaces = s.Workspaces.Select(w => w.Id == work.Id ? w with { Tiled = true, Folder = @"E:\repos\Front" } : w).ToList(),
+        }, (code, Here, OnLeft));
+        desktops.PinnedWindows.Add(code.Handle);
+
+        var made = manager.BreakOutWindow(code.Handle);
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.True(made.Value.Tiled);
+        Assert.Equal(@"E:\repos\Front", made.Value.Folder);
+    }
+
+    // A break-out that moves nothing takes its workspace away again, copied settings and all, and leaves the repos
+    // folder where it was.
+    [Fact]
+    public void A_failed_break_out_from_a_tiled_workspace_with_a_folder_leaves_nothing_behind()
+    {
+        var manager = Started(s => s with
+        {
+            ReposFolder = @"D:\elsewhere",
+            Workspaces = s.Workspaces.Select(w => w.Id == work.Id ? w with { Tiled = true, Folder = @"E:\repos\TaskSpaces" } : w).ToList(),
+        }, (code, Here, OnLeft));
+        desktops.RejectMoveFor.Add(code.Handle);
+
+        Assert.True(manager.BreakOutWindow(code.Handle).IsFailure);
+        Assert.Equal(["Work", "Other"], manager.State.Workspaces.Select(w => w.Name));
+        Assert.Equal(@"D:\elsewhere", manager.State.ReposFolder);
+    }
+
+    // A plain source (untiled, no folder) gives a plain workspace, as every break-out did before.
+    [Fact]
+    public void A_break_out_from_a_plain_workspace_is_plain()
+    {
+        var manager = Started((code, Here, OnLeft));
+
+        var made = manager.BreakOutWindow(code.Handle);
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.False(made.Value.Tiled);
+        Assert.Null(made.Value.Folder);
+        Assert.Empty(made.Value.HiddenFolders);
+    }
+
     [Fact]
     public void A_second_break_out_of_the_same_name_gets_a_number()
     {
