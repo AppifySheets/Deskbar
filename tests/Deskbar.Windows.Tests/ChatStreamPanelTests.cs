@@ -443,6 +443,44 @@ public class ChatStreamPanelTests(ITestOutputHelper output)
     // about forty lines is cut, with "Show all", which opens it in place and is remembered by the stream's state.
     static string Paras(int n) => string.Join("\n\n", Enumerable.Range(0, n).Select(i => "Paragraph " + i));
 
+    // A table with five columns of long text (Deskbar task 64e8044e: a provider comparison on a task page showed three
+    // columns, rows thousands of pixels tall, and the other two columns out of sight). Its column weights add up to well
+    // over 100, which a FlowDocument table reads as percentages (MarkdownBlocks.TableOf has the measurements).
+    const string WideTable =
+        "Intro line.\n\n" +
+        "| Provider | 30x price | Raw data (FASTQ/BAM/VCF) | Turnaround | Notes |\n" +
+        "|---|---|---|---|---|\n" +
+        "| [Seq Co](https://example.com/a) | $399 (bundles $399 / $599 / $999) | BAM/VCF free to download. One comparison says the cheapest kit has no FASTQ | 2-3 weeks rapid, 7-8 weeks standard | Advertises free worldwide shipping. US company |\n" +
+        "| [Lab Two](https://example.com/b) | WGS \"from 359\". The 30x product is called WGS+ and costs more | Not stated on the shop page | Not stated | Small lab, popular with genetic genealogy people. Free shipping on orders over 100 |\n" +
+        "| [Lab Three (formerly Other)](https://example.com/c) | $495 | FASTQ is a $99 add-on | 4-8 weeks | Parent company filed Chapter 11 in September 2025, and its [reviews](https://example.com/d) show the same \"no results\" complaints |\n" +
+        "| Lab Four, for reference | about 399, flash sales around 169 | Free | Says 6-8 weeks, often much longer | |\n\n" +
+        "Outro line.";
+
+    [Fact]
+    public void A_wide_table_keeps_every_column_inside_the_bubble_and_its_rows_short() => StaThread.Run(() =>
+    {
+        var panel = Panel();
+        panel.Apply([Said(WideTable, 0)]);
+        var box = Inside(panel).OfType<RichTextBox>().Single();
+        panel.Measure(new Size(1100, double.PositiveInfinity));
+        panel.Arrange(new Rect(0, 0, 1100, panel.DesiredSize.Height));
+        panel.UpdateLayout();
+
+        var table = box.Document.Blocks.OfType<Table>().Single();
+        // Where each column starts, read off the header row's cells, and the box's right edge closing the last one.
+        var edges = table.RowGroups[0].Rows[0].Cells
+            .Select(cell => cell.ContentStart.GetCharacterRect(LogicalDirection.Forward).X)
+            .Append(box.ActualWidth)
+            .ToArray();
+        var widths = edges.Zip(edges.Skip(1), (left, right) => right - left).ToArray();
+        output.WriteLine($"box {box.ActualWidth:F0} wide, {box.ExtentHeight:F0} tall; columns {string.Join(", ", widths.Select(w => w.ToString("F0")))}");
+
+        // Before the fix the last two columns started at the box's right edge, one pixel wide each, and the message
+        // stood about 5,600 DIP tall; now each column has room for words and the whole message is a few hundred DIP.
+        Assert.All(widths, width => Assert.True(width > 80, $"a column only {width:F0} DIP wide"));
+        Assert.True(box.ExtentHeight < 600, $"the message is {box.ExtentHeight:F0} DIP tall");
+    });
+
     [Fact]
     public void A_long_message_is_whole_with_no_inner_scroll() => StaThread.Run(() =>
     {
