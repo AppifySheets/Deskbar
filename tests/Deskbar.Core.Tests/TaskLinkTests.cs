@@ -40,6 +40,20 @@ public class TaskLinkTests
     public void Takes_a_start_of_the_id_as_every_task_command_does(string link, string id) =>
         Assert.Equal(id, TaskLink.TaskIdOf(link).GetValueOrDefault());
 
+    // Task df176d67: a link from a colleague's pull request names a task on their PC. The link client recognises the
+    // board's refusal by its start (TaskBoard.NoTaskText) and says where the task lives instead of the bare refusal.
+    [Fact]
+    public void A_task_the_board_lacks_is_refused_with_the_text_the_link_client_recognises() =>
+        Assert.StartsWith(TaskBoard.NoTaskText, new TaskBoard([]).Find("ed73fae0-ef9d-4ef8-a010-2c868a27a5cf").Error);
+
+    [Fact]
+    public void Says_a_missing_task_is_on_another_pc_with_its_short_id()
+    {
+        var text = TaskLink.NotOnThisPc("ed73fae0-ef9d-4ef8-a010-2c868a27a5cf");
+        Assert.StartsWith("Task ed73fae0 is not on this PC's Deskbar.", text);
+        Assert.Contains("someone else's pull request or issue", text);
+    }
+
     // Anything else stays out, so the protocol cannot carry a command, a path or a shorter prefix into the pipe.
     [Theory]
     [InlineData(null)]

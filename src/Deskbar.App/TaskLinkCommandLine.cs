@@ -83,7 +83,11 @@ static class TaskLinkCommandLine
             ? reply.ExitCode
             : Tell(reply.ExitCode == ControlReply.NotRunning
                 ? $"Deskbar did not answer, so task {id[..8]} could not be opened. Start Deskbar and click the link again."
-                : $"Deskbar could not open task {id[..8]}.\n\n{reply.Output}", reply.ExitCode);
+                // The board has no such task: most likely a link from someone else's pull request or issue, which
+                // names a task on their PC (task df176d67), so say that rather than the bare refusal.
+                : reply.Output.TrimStart().StartsWith(TaskBoard.NoTaskText, StringComparison.Ordinal)
+                    ? TaskLink.NotOnThisPc(id)
+                    : $"Deskbar could not open task {id[..8]}.\n\n{reply.Output}", reply.ExitCode);
 
     static int Tell(string text, int exitCode)
     {

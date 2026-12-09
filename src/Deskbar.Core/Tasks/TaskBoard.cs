@@ -2145,7 +2145,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     static Result<string> CleanText(string text, string refusal) =>
         string.IsNullOrWhiteSpace(text) ? Result.Failure<string>(refusal) : text;
 
-    static string NoTask(string id) => $"No task with id {id}";
+    static string NoTask(string id) => $"{NoTaskText} {id}";
+
+    // The start of every "no such task" refusal. Public so a caller that only sees the refusal's text, the task link
+    // client reading the pipe's reply (TaskLinkCommandLine), can tell "this board has no such task" from other refusals.
+    public const string NoTaskText = "No task with id";
 
     static bool LiveOn(TaskItem task, string sessionId) => task.Sessions.Any(s => s.Id == sessionId && s.IsLive);
 
