@@ -26,6 +26,8 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(Welcome), "welcome")]
 [JsonDerivedType(typeof(Refused), "refused")]
 [JsonDerivedType(typeof(Ping), "ping")]
+[JsonDerivedType(typeof(StartHosted), "start-hosted")]
+[JsonDerivedType(typeof(HostedRows), "hosted-rows")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -62,11 +64,45 @@ public sealed record Refused(string Reason, int Protocol, string Machine) : Link
 // Heartbeat, sent every 20 s by both sides while connected.
 public sealed record Ping(DateTimeOffset At) : LinkMessage;
 
-// The names of optional abilities exchanged in Hello and Welcome. None yet: the hosted start of
-// step 3 adds the first. A side sends a message that depends on a feature only when the other side
-// listed it.
+// ---- hosted sessions (remote sessions step 3, plan PR B) ----
+
+// Where a task's folder is, said so the server can find or make its own clone: the path under the
+// client's root folder for repos (null when the folder is outside it), the repo's origin URL, and
+// for a worktree folder the name of the branch on origin it tracks (null for the main checkout,
+// which starts on the default branch).
+public sealed record HostedFolder(string? Relative, string Origin, string? Branch);
+
+// Client to server: run this task's session there. Idempotent by TaskId: the client sends it again
+// until a HostedRows row for the task comes back, and the server answers a repeat for a start it
+// already has by changing nothing. Arguments are the `claude` arguments the client built
+// (ClaudeStart.Arguments), Briefing the SessionStart briefing, TaskRecord the task as `task show`
+// prints it; the last two are carried now so step 4 needs no new message.
+public sealed record StartHosted(Guid TaskId, string Title, HostedFolder Folder, ValueList<string> Arguments, string Briefing, string TaskRecord)
+    : LinkMessage;
+
+// One hosted session as the server knows it. State is one of HostedState. ShortId once `claude --bg`
+// printed it, SessionId once `claude agents` listed it. Problem says why a start was refused or failed.
+// Since: when the state last changed.
+public sealed record HostedRow(Guid TaskId, string State, string? ShortId, string? SessionId, bool Busy, string? Problem, DateTimeOffset Since);
+
+// Server to client after every poll of `claude agents`: every hosted session the server has a record
+// of, ended and refused ones included, so the client can tell "ended" from "not sent".
+public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage;
+
+public static class HostedState
+{
+    public const string Starting = "starting";
+    public const string Running = "running";
+    public const string Ended = "ended";
+    public const string Refused = "refused";
+}
+
+// The names of optional abilities exchanged in Hello and Welcome. A side sends a message that
+// depends on a feature only when the other side listed it.
 public static class LinkFeatures
 {
+    // The server takes StartHosted and sends HostedRows. Listed only while its role is on.
+    public const string HostedStart = "hosted-start";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

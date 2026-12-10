@@ -127,6 +127,10 @@ public sealed partial class RemoteControl
         // The reserved author ids (TaskComment.IsReservedAuthor) are refused before anything is looked up or stored: no real
         // session has one, and a session form under one would join a task as "manager" or "deskbar" and then comment, ask
         // or settle under that name, so its lines would show as the manager's or Deskbar's own (task 942ed8f3).
+        // A session this PC runs for a task on the paired PC (remote sessions step 3) has no task here, and must not get
+        // one by `task new` or `task join`: every session form is refused, naming where its task is.
+        if (session is not null && HostedFor(session) is { HasValue: true } client)
+            return ControlReply.Fail($"This session belongs to a task on {client.Value}; Deskbar does not connect its task commands yet (remote sessions step 4).");
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
                 ? ControlReply.Fail("--session needs the session's id")
@@ -1201,6 +1205,14 @@ public sealed record TaskSessionCommands(
     /// before, and the app hands in the real temp and profile folders.
     /// </summary>
     public Func<string?, bool> Throwaway { get; init; } = _ => false;
+
+    /// <summary>
+    /// The paired PC's name when this PC runs the session with this id for a task there (remote sessions step 3,
+    /// RemoteHosting in the app, HostedBook.IsHosted): its hooks are answered quietly and its task commands refused.
+    /// By session id or short id, never by folder, since the person may run sessions of their own in the same clones.
+    /// An init property for the same reason as Transcript; the default hosts nothing.
+    /// </summary>
+    public Func<string, Maybe<string>> HostedFor { get; init; } = _ => Maybe<string>.None;
 
     /// <summary>
     /// `task manager`, the bar's Manager button's twin (ManagerActions.Open in the app): opens today's manager session,
