@@ -862,10 +862,63 @@ public partial class TasksBoardTests
         Assert.Equal([k.Done], t.Window.InboxShown!.Lines.Select(l => l.Id));
         Assert.True(HasButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
         Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter · 1");
-        // Still open: the sheet folds only from its button.
+        // Still open: a click on a chip inside the sheet does not fold it; its button does.
         Assert.True(t.Window.InboxFilterSheetOpen);
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
         Assert.False(t.Window.InboxFilterSheetOpen);
+    });
+
+    // A press outside the unfolded Filter sheet folds it (a tab, a line), and the control pressed is still there for its
+    // click. A press inside it (a chip, a dropdown's button, a pick in the dropdown's menu) keeps it open, a right-click
+    // never folds it, and the Filter button still toggles with one press: it folds, it does not fold and open again.
+    [Fact]
+    public void A_press_outside_the_filter_sheet_folds_it_and_one_inside_keeps_it() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        static void Press(UIElement at) => at.RaiseEvent(ButtonArgs(UIElement.PreviewMouseDownEvent));
+        void Open()
+        {
+            Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+            Assert.True(t.Window.InboxFilterSheetOpen);
+        }
+
+        Open();
+        Press(ButtonNamed(t.Window.InboxHeaderShown!, "Filter: Claude"));
+        Press(ButtonNamed(t.Window.InboxHeaderShown!, "Workspace filter"));
+        Assert.True(t.Window.InboxFilterSheetOpen);
+
+        // The Assigned dropdown's menu is a popup: a press on its item never reaches the window (measured, a probe handler on
+        // the window did not hear it), so the pick leaves the sheet unfolded.
+        var menu = t.Window.OpenAssigneeFilterMenu();
+        Press(menu.Items.OfType<MenuItem>().First());
+        Assert.True(t.Window.InboxFilterSheetOpen);
+        menu.IsOpen = false;
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+        // The Filter button: its press folds nothing by itself, its click folds the sheet once.
+        Press(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Assert.True(t.Window.InboxFilterSheetOpen);
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Assert.False(t.Window.InboxFilterSheetOpen);
+
+        // A right-click never folds it: its menu opens on its release, from the line it went down on.
+        Open();
+        t.Window.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Right) { RoutedEvent = UIElement.PreviewMouseDownEvent });
+        Assert.True(t.Window.InboxFilterSheetOpen);
+
+        // Outside: a tab's press folds it.
+        Press(ButtonNamed(t.Window.InboxHeaderShown!, "Needs you"));
+        Assert.False(t.Window.InboxFilterSheetOpen);
+
+        // And so does a line's, which is still there to take its click.
+        Open();
+        Press(LineOf(t.Window, k.Asking));
+        Assert.False(t.Window.InboxFilterSheetOpen);
+        Click(LineOf(t.Window, k.Asking));
+        Assert.Equal(k.Asking, t.Window.InboxPageShown);
     });
 
     // Task e11a8854 ("it should be clear that there's a filter applied when it's collapsed"): with the sheet folded, a

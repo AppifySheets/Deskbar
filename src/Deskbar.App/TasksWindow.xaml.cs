@@ -184,6 +184,8 @@ public partial class TasksWindow : Window
         Activated += (_, _) => KeepKeysInPanel();
         // A press outside the keys card closes it (TasksWindow.KeysCard.cs).
         PreviewMouseDown += (_, e) => CloseKeysCardOnPressOutside(e);
+        // A press outside the Inbox's Filter sheet folds it (TasksWindow.Inbox.cs).
+        PreviewMouseDown += (_, e) => FoldInboxFilterOnPressOutside(e);
         // The pointer leaving the panel lets the lines he closed in it go (task 0469ea9b, TasksBoard.LineHold.cs), once
         // PointerOut has made sure it really left.
         MouseLeave += (_, _) =>
