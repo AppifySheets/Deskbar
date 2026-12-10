@@ -45,7 +45,11 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
     // Deadline: when this PC stops waiting (now + budget, or + HoldBudget while held). TimedOut: what the session gets when
     // the client did not answer in time; NotSent: what it gets when the call never went (a failed send, a held call that was
     // not the launched session's).
-    sealed record Ticket(ProxyCall Call, DateTimeOffset Deadline, ControlReply TimedOut, ControlReply NotSent, string? HeldFolder,
+    // Expired is asked once, with the ticket's call as it stands then (Confirm may have given it another task), when the
+    // ticket resolves without the client's answer: true when the call went over (it timed out), false when it never did
+    // (a failed send). From part B it queues the call in the outbox, which is why it is a
+    // function and not a fixed answer. NotOurs is for a held call that turned out not to be the launched session's.
+    sealed record Ticket(ProxyCall Call, DateTimeOffset Deadline, Func<ProxyCall, bool, ControlReply> Expired, ControlReply NotOurs, string? HeldFolder,
         Maybe<ControlReply> Reply, DateTimeOffset? Resolved);
 
     readonly object gate = new();
@@ -56,12 +60,16 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
     /// budget, `notSent` what it gets when the call never goes. `heldFolder`, when set, holds the call until Confirm names
     /// the session in that folder. Returns the pipe's answer for the session: Pending, with the ticket and the time left.
     /// </summary>
-    public ControlReply Open(ProxyCall call, ControlReply timedOut, ControlReply notSent, string? heldFolder = null)
+    public ControlReply Open(ProxyCall call, ControlReply timedOut, ControlReply notSent, string? heldFolder = null) =>
+        Open(call, (_, sent) => sent ? timedOut : notSent, notSent, heldFolder);
+
+    /// <summary>As above, with the answer for a call that resolves without the client's word worked out when it does.</summary>
+    public ControlReply Open(ProxyCall call, Func<ProxyCall, bool, ControlReply> expired, ControlReply notOurs, string? heldFolder = null)
     {
         lock (gate)
         {
             Prune();
-            var ticket = new Ticket(call, now() + (heldFolder is null ? call.Budget : HoldBudget), timedOut, notSent, heldFolder,
+            var ticket = new Ticket(call, now() + (heldFolder is null ? call.Budget : HoldBudget), expired, notOurs, heldFolder,
                 Maybe<ControlReply>.None, null);
             tickets = tickets.SetItem(call.Id, ticket);
             return Pending(ticket);
@@ -90,7 +98,7 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
     {
         lock (gate)
             if (tickets.TryGetValue(id, out var t) && t.Resolved is null)
-                tickets = tickets.SetItem(id, NotSent(t));
+                tickets = tickets.SetItem(id, t with { Reply = t.Expired(t.Call, false), Resolved = now() });
     }
 
     /// <summary>
@@ -130,10 +138,10 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
         {
             Prune();
             if (!tickets.TryGetValue(id, out var t)) return Unknown;
-            if (t.Resolved is not null) return t.Reply.GetValueOrDefault(t.TimedOut);
+            if (t.Resolved is not null) return t.Reply.GetValueOrDefault(t.NotOurs);
             if (now() < t.Deadline) return Pending(t);
-            // A call still held at its deadline never went over: the not-sent answer, not "it may still reach the task".
-            var resolved = t.HeldFolder is null ? t with { Reply = t.TimedOut, Resolved = now() } : NotSent(t);
+            // A call still held at its deadline never went over and was never confirmed as the launched session's.
+            var resolved = t.HeldFolder is null ? t with { Reply = t.Expired(t.Call, true), Resolved = now() } : NotSent(t);
             tickets = tickets.SetItem(id, resolved);
             return resolved.Reply.Value;
         }
@@ -163,7 +171,7 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
     List<Ticket> HeldIn(string folder) =>
         tickets.Values.Where(t => t.Resolved is null && t.HeldFolder is { } f && SameFolder(f, folder)).OrderBy(t => t.Deadline).ToList();
 
-    Ticket NotSent(Ticket t) => t with { Reply = t.NotSent, Resolved = now() };
+    Ticket NotSent(Ticket t) => t with { Reply = t.NotOurs, Resolved = now() };
 
     // Resolved tickets go KeepResolved after they resolved. A ticket that never resolved is resolved by the first Poll past
     // its deadline; one nobody polls (the caller died) is dropped KeepResolved past its deadline.

@@ -143,6 +143,12 @@ The session id decides, never the folder alone (V3, V10):
 
 ## PR B: the PC asleep, the mirror and the outbox
 
+As built, three points differ from the list below. The SessionStart answer while the PC is away is made
+from the mirrored task (HostedAway.Briefing), not from a briefing carried in StartHosted, which stays
+empty: the mirror is fresher and needs no second copy of the briefing logic. Only a hook is held on its
+launching folder; a task command from that folder belongs to the person's own session and runs on the
+server. And the outbox keeps one file for the one paired client, as pairing allows only one.
+
 1. Mirror. The client sends `HostedTask(Guid TaskId, string Record)` (the `task show` text) for every
    task with a live hosted session or a waiting start: whenever that text changes (compared with
    the last sent), and all of them after each reconnect. `StartHosted` carries the record and the

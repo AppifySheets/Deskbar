@@ -1,0 +1,206 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Control;
+using Deskbar.Core.Remote;
+
+namespace Deskbar.Core.Tests.Remote;
+
+// Part B of step 4 (plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md): the server's outbox file, what a
+// hosted session is told while its PC is away (HostedAway), the client's record of what it applied (HostedApplied), and
+// the new messages on the wire.
+public sealed class HostedOutboxTests : IDisposable
+{
+    static readonly DateTimeOffset T0 = new(2026, 12, 11, 2, 0, 0, TimeSpan.Zero);
+    readonly string folder = Path.Combine(Path.GetTempPath(), "deskbar-outbox-test-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
+
+    HostedOutbox Outbox() => new(folder, () => T0, _ => { });
+
+    static ProxyCall Call(params string[] args) => new(Guid.NewGuid(), Guid.NewGuid(), "abcd1234-aaaa", [.. args], 20000);
+
+    static string Hook(string name, string? command = null) =>
+        new JsonObject
+        {
+            ["hook_event_name"] = name,
+            ["session_id"] = "abcd1234-aaaa",
+            ["tool_input"] = command is null ? null : new JsonObject { ["command"] = command },
+        }.ToJsonString();
+
+    // ---- the outbox file ----
+
+    [Fact]
+    public void Entries_are_numbered_in_order_and_survive_a_restart()
+    {
+        var outbox = Outbox();
+        var first = Call("task", "status-line", "A");
+        var second = Call("task", "ask", "B");
+
+        Assert.Equal(1, outbox.Append(OutboxKind.Call, first).Value);
+        Assert.Equal(2, outbox.Append(OutboxKind.StopCheck, second).Value);
+
+        var again = Outbox();
+        Assert.True(again.Any);
+        var entries = again.After(0);
+        Assert.Equal([1L, 2L], entries.Select(e => e.Seq));
+        Assert.Equal(first, entries[0].Call);
+        Assert.Equal(OutboxKind.StopCheck, entries[1].Kind);
+    }
+
+    [Fact]
+    public void Acknowledged_entries_go_and_the_rest_stay()
+    {
+        var outbox = Outbox();
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "A"));
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "B"));
+
+        outbox.Acknowledged(1);
+
+        Assert.Equal([2L], outbox.After(0).Select(e => e.Seq));
+        Assert.Equal([2L], Outbox().After(0).Select(e => e.Seq));
+    }
+
+    // Review V5: once everything is acknowledged the file is empty, and a restart must not count from 1 again, or the
+    // client, which remembers it applied 2, would skip the next entry.
+    [Fact]
+    public void Numbers_go_on_after_an_emptying_trim_and_a_restart()
+    {
+        var outbox = Outbox();
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "A"));
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "B"));
+        outbox.Acknowledged(2);
+        Assert.False(outbox.Any);
+
+        var restarted = Outbox();
+
+        Assert.Equal(3, restarted.Append(OutboxKind.Call, Call("task", "done")).Value);
+    }
+
+    [Fact]
+    public void A_batch_stays_under_its_size_but_always_carries_one()
+    {
+        var outbox = Outbox();
+        var big = new string('a', 200 * 1024);
+        outbox.Append(OutboxKind.Call, Call("task", "comment", big));
+        outbox.Append(OutboxKind.Call, Call("task", "comment", big));
+
+        Assert.Single(outbox.After(0));
+        Assert.Equal([2L], outbox.After(1).Select(e => e.Seq));
+    }
+
+    [Fact]
+    public void A_torn_last_line_is_skipped()
+    {
+        var outbox = Outbox();
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "A"));
+        File.AppendAllText(Path.Combine(folder, "outbox.jsonl"), "{\"seq\":2,\"kind\":");
+
+        var again = Outbox();
+
+        Assert.Equal([1L], again.After(0).Select(e => e.Seq));
+        Assert.Equal(2, again.Append(OutboxKind.Call, Call("task", "done")).Value);
+    }
+
+    // ---- the roads while the PC is away ----
+
+    [Fact]
+    public void Changes_queue_reads_read_and_hooks_take_their_own_road()
+    {
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["task", "status-line", "Busy", "--session", "x"]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["task", "done", "--session", "x"]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["report", "Broken"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "show", "--session", "x"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "list"]));
+        Assert.Equal(HostedAway.Road.Briefing, HostedAway.RoadOf(["claude-hook", "--json", Hook("SessionStart")]));
+        Assert.Equal(HostedAway.Road.StopCheck, HostedAway.RoadOf(["claude-hook", "--json", Hook("Stop")]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["claude-hook", "--json", Hook("PostToolUse", "gh pr create --title x")]));
+        Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("PostToolUse", "ls")]));
+        Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("UserPromptSubmit")]));
+    }
+
+    [Fact]
+    public void A_read_answers_from_the_last_record_and_only_for_the_sessions_task()
+    {
+        var task = Guid.Parse("ffe77577-bfc8-460f-af2f-146f5348c7ef");
+
+        var shown = HostedAway.Read(["task", "show", "--session", "x"], task, "the record", "LAPTOP");
+        var other = HostedAway.Read(["task", "show", "12345678"], task, "the record", "LAPTOP");
+        var mine = HostedAway.Read(["task", "show", "ffe77577"], task, "the record", "LAPTOP");
+        var none = HostedAway.Read(["task", "show"], task, Maybe<string>.None, "LAPTOP");
+        var link = HostedAway.Read(["task", "link", task.ToString()], task, Maybe<string>.None, "LAPTOP");
+
+        Assert.Equal(ControlReply.Ok, shown.ExitCode);
+        Assert.Contains("the record", shown.Output);
+        Assert.Equal(ControlReply.Failed, other.ExitCode);
+        Assert.Equal(ControlReply.Ok, mine.ExitCode);
+        Assert.Equal(ControlReply.Failed, none.ExitCode);
+        Assert.Contains("deskbar.app/task#ffe77577", link.Output);
+    }
+
+    [Fact]
+    public void A_briefing_while_away_is_the_hooks_context_with_the_record()
+    {
+        var reply = HostedAway.Briefing("the record", "LAPTOP");
+
+        var context = (string?)JsonNode.Parse(reply.Output)!["hookSpecificOutput"]!["additionalContext"];
+        Assert.Contains("LAPTOP", context);
+        Assert.Contains("the record", context);
+    }
+
+    [Fact]
+    public void Queued_is_quiet_for_a_hook_and_says_so_for_a_command()
+    {
+        Assert.Equal(HostedCallFallback.Quiet, HostedAway.Queued(hook: true, "LAPTOP"));
+        var command = HostedAway.Queued(hook: false, "LAPTOP");
+        Assert.Equal(ControlReply.Ok, command.ExitCode);
+        Assert.Contains("Queued", command.Output);
+    }
+
+    // ---- the client's record of what it applied ----
+
+    [Fact]
+    public void Applied_seq_only_moves_forward_and_ran_ids_last_a_week()
+    {
+        var server = Guid.NewGuid();
+        var call = Guid.NewGuid();
+
+        var applied = HostedApplied.Empty.WithSeq(server, 5).WithSeq(server, 3).WithRun(call, T0);
+
+        Assert.Equal(5, applied.SeqOf(server));
+        Assert.Equal(0, applied.SeqOf(Guid.NewGuid()));
+        Assert.True(applied.HasRun(call));
+        Assert.True(applied.Pruned(T0 + TimeSpan.FromDays(6)).HasRun(call));
+        Assert.False(applied.Pruned(T0 + TimeSpan.FromDays(8)).HasRun(call));
+    }
+
+    [Fact]
+    public void Applied_survives_its_file()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var applied = HostedApplied.Empty.WithSeq(Guid.NewGuid(), 7).WithRun(Guid.NewGuid(), T0);
+
+        var read = JsonSerializer.Deserialize<HostedApplied>(JsonSerializer.Serialize(applied, options), options)!;
+
+        Assert.Equal(applied.LastSeq, read.LastSeq);
+        Assert.Equal(applied.Ran, read.Ran);
+    }
+
+    // ---- the wire ----
+
+    [Fact]
+    public void Part_b_messages_survive_the_wire()
+    {
+        LinkMessage task = new HostedTask(Guid.NewGuid(), "{\"title\":\"x\"}");
+        LinkMessage from = new OutboxFrom(42);
+        var entries = new OutboxEntries([new OutboxEntry(1, OutboxKind.Call, Call("task", "done"), T0)]);
+
+        Assert.Equal(task, LinkJson.Read(LinkJson.Write(task)).Value);
+        Assert.Equal(from, LinkJson.Read(LinkJson.Write(from)).Value);
+        var read = (OutboxEntries)LinkJson.Read(LinkJson.Write(entries)).Value;
+        Assert.Equal(entries.Entries.Single(), read.Entries.Single());
+    }
+}

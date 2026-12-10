@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.IO;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
@@ -59,6 +60,9 @@ public sealed class RemoteHosting : IDisposable
     HostedBook book;
     // The calls of hosted sessions waiting for the client's answer (step 4). Has its own lock.
     readonly HostedCalls calls = new(() => DateTimeOffset.Now);
+    // What hosted sessions reported while the client was away (part B), and where the client's tasks are mirrored.
+    readonly HostedOutbox outbox;
+    readonly string mirrorPath;
     // The folders a `claude --bg` is running in now, by task (under gate). See Hosted.
     System.Collections.Immutable.ImmutableDictionary<Guid, string> launching = System.Collections.Immutable.ImmutableDictionary<Guid, string>.Empty;
 
@@ -87,6 +91,19 @@ public sealed class RemoteHosting : IDisposable
                 if (!calls.Replied(reply)) trace($"remote hosting: a late or unknown answer {reply.Id:N} dropped");
             }));
         subscriptions.Add(live.Subscribe(Polled));
+
+        // Part B: the outbox and the mirror, kept beside hosted.json.
+        outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
+        mirrorPath = Path.Combine(stateFolder, "mirror.json");
+        mirror = LoadMirror(mirrorPath, trace);
+        subscriptions.Add(link.FromClient.OfType<HostedTask>().Subscribe(Mirror));
+        // The client applied the entries up to AfterSeq (or, after a Welcome, says where it stands): those go, and the next
+        // batch follows. Acknowledged takes the outbox's lock and writes the file; on the receive loop that is brief.
+        subscriptions.Add(link.FromClient.OfType<OutboxFrom>().Subscribe(from =>
+        {
+            outbox.Acknowledged(from.AfterSeq);
+            SendOutbox(from.AfterSeq);
+        }));
     }
 
     /// <summary>
@@ -110,7 +127,9 @@ public sealed class RemoteHosting : IDisposable
         {
             if (book.TaskOf(caller.SessionId) is { HasValue: true } byId)
                 taskId = byId.Value;
-            else if (caller.Folder is { } folder
+            // Only a hook is held on its folder (PR B): a task command comes after the session's first turn began, when the
+            // launch has long printed its id, so one from a launching folder is the person's own session's and runs here.
+            else if (caller.Hook && caller.Folder is { } folder
                      && launching.FirstOrDefault(l => FolderPath.Same(l.Value, folder, LongPath.Of)) is { Value: not null } launch)
                 (taskId, held) = (launch.Key, launch.Value);
             else
@@ -119,8 +138,6 @@ public sealed class RemoteHosting : IDisposable
 
         var machine = link.Server.PeerMachine ?? "the paired PC";
         var notSent = HostedCallFallback.NotSent(caller.Hook, machine);
-        if (link.Server.State != LinkState.Connected || !link.Server.PeerFeatures.Contains(LinkFeatures.HostedProxy))
-            return notSent;
         var budget = caller.Hook ? HostedCalls.HookBudget : HostedCalls.CommandBudget;
         var call = new ProxyCall(Guid.NewGuid(), taskId, caller.SessionId, caller.Args.ToValueList(), (long)budget.TotalMilliseconds);
         if (HostedCallFallback.Sized(call) is not { HasValue: true } sized)
@@ -128,10 +145,25 @@ public sealed class RemoteHosting : IDisposable
             trace($"remote hosting: a call of {caller.SessionId} is too big for the link; answered here");
             return notSent;
         }
+
+        // LIVE OR AWAY (part B). Live: the call goes over and its caller polls. Away: answered here from the outbox and the
+        // mirror (Away). The client is away when the link is down, and also while the outbox still holds entries it has not
+        // acknowledged (review V4): a live `task answered` must not run before a queued `task ask` from the outage. A client
+        // without the outbox (an older build) gets part A's answers: no live call queues behind entries it will never take.
+        var connected = link.Server.State == LinkState.Connected;
+        var keepsOutbox = !connected || link.Server.PeerFeatures.Contains(LinkFeatures.HostedOutbox);
+        var live = connected && link.Server.PeerFeatures.Contains(LinkFeatures.HostedProxy) && !(keepsOutbox && outbox.Any);
+        if (!live)
+            return held is not null ? notSent : keepsOutbox ? Away(sized.Value, caller.Hook, machine) : notSent;
+
         var timedOut = HostedCallFallback.TimedOut(caller.Hook, machine);
+        // What the session gets when the client does not answer in time, or the send fails: the outbox's answer when the
+        // client keeps one (the call is queued with its own id, so if the client did run it late, it skips the replay).
+        Func<ProxyCall, bool, ControlReply> expired = (c, sent) =>
+            keepsOutbox ? Away(c, caller.Hook, machine) : sent ? timedOut : notSent;
         if (held is null)
         {
-            var pending = calls.Open(sized.Value, timedOut, notSent);
+            var pending = calls.Open(sized.Value, expired, notSent);
             Send([sized.Value]);
             return pending;
         }
@@ -141,14 +173,100 @@ public sealed class RemoteHosting : IDisposable
         Guid recorded;
         lock (gate)
         {
-            if (launching.Values.Any(f => f == held)) return calls.Open(sized.Value, timedOut, notSent, held);
+            if (launching.Values.Any(f => f == held)) return calls.Open(sized.Value, expired, notSent, held);
             if (book.TaskOf(caller.SessionId) is not { HasValue: true } byIdNow) return notSent;
             recorded = byIdNow.Value;
         }
         var direct = sized.Value with { TaskId = recorded };
-        var released = calls.Open(direct, timedOut, notSent);
+        var released = calls.Open(direct, expired, notSent);
         Send([direct]);
         return released;
+    }
+
+    // THE ANSWER WHILE THE CLIENT IS AWAY (HostedAway, part B): queue a change, a pull request or a Stop's check in the
+    // outbox; answer a read and SessionStart from the mirror; anything else quietly. Never takes `gate` (it is called under
+    // HostedCalls' lock when a ticket expires, and Hosted takes `gate` before that lock), only the outbox's and the
+    // mirror's own.
+    ControlReply Away(ProxyCall call, bool hook, string machine)
+    {
+        var road = HostedAway.RoadOf(call.Args);
+        var record = mirror.TryGetValue(call.TaskId, out var m) ? Maybe.From(m.Record) : Maybe<string>.None;
+        switch (road)
+        {
+            case HostedAway.Road.Read:
+                return HostedAway.Read(call.Args, call.TaskId, record, machine);
+            case HostedAway.Road.Briefing:
+                return HostedAway.Briefing(record, machine);
+            case HostedAway.Road.Queue or HostedAway.Road.StopCheck:
+                var wasEmpty = !outbox.Any;
+                var kind = road == HostedAway.Road.StopCheck ? OutboxKind.StopCheck : OutboxKind.Call;
+                var queued = outbox.Append(kind, call);
+                if (queued.IsFailure)
+                {
+                    trace($"remote hosting: {call.Id:N} of {call.SessionId} not queued: {queued.Error}");
+                    return HostedCallFallback.NotSent(hook, machine);
+                }
+                trace($"remote hosting: {call.Id:N} of {call.SessionId} queued as {queued.Value} ({kind})");
+                // The first entry of an outage that is not one (a call that timed out with the link up) goes at once; later
+                // ones follow the client's acknowledgement of the batch before (OutboxFrom).
+                if (wasEmpty) SendOutbox(0);
+                return road == HostedAway.Road.StopCheck ? HostedCallFallback.Quiet : HostedAway.Queued(hook, machine);
+            default:
+                return HostedCallFallback.Quiet;
+        }
+    }
+
+    // The outbox entries after `seq` to the client, when it is there and keeps the outbox. On the pool; a failure is traced,
+    // and the client asks again after its next Welcome.
+    void SendOutbox(long seq)
+    {
+        if (link.Server.State != LinkState.Connected || !link.Server.PeerFeatures.Contains(LinkFeatures.HostedOutbox)) return;
+        var batch = outbox.After(seq);
+        if (batch.Count == 0) return;
+        _ = Task.Run(async () =>
+        {
+            var sent = await link.ToClient(new OutboxEntries(batch.ToValueList())).ConfigureAwait(false);
+            if (sent.IsFailure) trace($"remote hosting: outbox entries from {batch[0].Seq} not sent: {sent.Error}");
+        });
+    }
+
+    // THE MIRROR (part B): the client's task, as `task show` prints it there, for each task a hosted session works for, kept
+    // in mirror.json so a server restart while the client sleeps still has it. Immutable and swapped whole, so it needs no
+    // lock (Away reads it under HostedCalls' lock).
+    sealed record Mirrored(string Record, DateTimeOffset At);
+    static readonly TimeSpan KeepMirrored = TimeSpan.FromDays(7);
+    System.Collections.Immutable.ImmutableDictionary<Guid, Mirrored> mirror = System.Collections.Immutable.ImmutableDictionary<Guid, Mirrored>.Empty;
+
+    void Mirror(HostedTask task)
+    {
+        var cut = DateTimeOffset.Now - KeepMirrored;
+        System.Collections.Immutable.ImmutableInterlocked.Update(ref mirror, m =>
+            m.RemoveRange(m.Where(e => e.Value.At < cut).Select(e => e.Key)).SetItem(task.TaskId, new Mirrored(task.Record, DateTimeOffset.Now)));
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(mirrorPath)!);
+            DurableFile.Write(mirrorPath, JsonSerializer.Serialize(mirror, Json));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            trace($"remote hosting: {mirrorPath} not written: {e.Message}");
+        }
+    }
+
+    static System.Collections.Immutable.ImmutableDictionary<Guid, Mirrored> LoadMirror(string path, Action<string> trace)
+    {
+        try
+        {
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize<Dictionary<Guid, Mirrored>>(File.ReadAllText(path), Json)?.ToImmutableDictionary()
+                  ?? System.Collections.Immutable.ImmutableDictionary<Guid, Mirrored>.Empty
+                : System.Collections.Immutable.ImmutableDictionary<Guid, Mirrored>.Empty;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            trace($"remote hosting: {path} not read, starting empty: {e.Message}");
+            return System.Collections.Immutable.ImmutableDictionary<Guid, Mirrored>.Empty;
+        }
     }
 
     /// <summary>
