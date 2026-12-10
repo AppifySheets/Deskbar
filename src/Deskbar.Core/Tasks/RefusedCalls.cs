@@ -80,14 +80,30 @@ public sealed class RefusedCalls(string folder, Func<DateTimeOffset> now)
         return node;
     }
 
-    /// <summary>Notes a refused call of <paramref name="session"/> and puts its marker down. False for a session id unsafe as a file name.</summary>
+    /// <summary>
+    /// Notes a refused call of <paramref name="session"/> and puts its marker down. False for a session id unsafe as a
+    /// file name, or when the marker could not be written: the retry script would then never reach Deskbar, so the
+    /// session must not be told to retry (review of the branch).
+    /// </summary>
     public bool Record(string session, string key)
     {
         if (!PlainName.IsMatch(session)) return false;
-        var kept = Live(session).Add((key, now()));
+        // The same call refused again (its retry never reached Deskbar) replaces its record rather than adding a second,
+        // which would make the call ask a second time after the user approved it (review of the branch).
+        var kept = Live(session).RemoveAll(record => record.Key == key).Add((key, now()));
         records = records.SetItem(session, kept.Count > MostPerSession ? kept.RemoveRange(0, kept.Count - MostPerSession) : kept);
+        return Mark(session);
+    }
+
+    /// <summary>
+    /// Drops every record of <paramref name="session"/> and its marker: the session ended, so no retry of its can come
+    /// (SessionEnd), and nothing would otherwise take the marker away.
+    /// </summary>
+    public void Forget(string session)
+    {
+        if (!PlainName.IsMatch(session)) return;
+        records = records.Remove(session);
         Mark(session);
-        return true;
     }
 
     /// <summary>
@@ -119,7 +135,8 @@ public sealed class RefusedCalls(string folder, Func<DateTimeOffset> now)
     // The marker follows the records: there while the session has one, gone otherwise. A disk problem only costs the
     // feature for that call (no marker: the retry goes to the classifier again, as before this existed; a marker left
     // behind: one extra call on the pipe, which removes it).
-    void Mark(string session)
+    // Whether the marker now says what the records say.
+    bool Mark(string session)
     {
         try
         {
@@ -130,7 +147,8 @@ public sealed class RefusedCalls(string folder, Func<DateTimeOffset> now)
                 if (!File.Exists(marker)) File.WriteAllText(marker, "");
             }
             else if (File.Exists(marker)) File.Delete(marker);
+            return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 }

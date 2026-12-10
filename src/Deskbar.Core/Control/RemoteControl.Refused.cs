@@ -59,13 +59,23 @@ public sealed partial class RemoteControl
         && hook is { Headless: false }
         && (IsManagerFolder(folder) || service.Board.TaskOf(hook.SessionId).HasValue);
 
+    // A SESSION THAT ENDED makes no retry, so its records and marker go; otherwise nothing takes a marker away once the
+    // session stops making tool calls (review of the branch). Not a headless run's end: a `claude -p --resume` of the same
+    // id may run beside the live process (OrphanedWaiterRetired keeps that rule), and must not drop the live one's record.
+    // A background session ends after every turn, which is fine: a retry comes in the same turn as its refusal.
+    void RefusalsEnded(ClaudeHookEvent hook)
+    {
+        if (hook.Event == "SessionEnd" && !hook.Headless && !hook.FromSubagent) Refusals?.Forget(hook.SessionId);
+    }
+
     // CLAUDE-RETRY: the PreToolUse half. Silent for anything but the refused call itself, since whatever a PreToolUse hook
     // prints could be read as a decision on the tool; a lapsed or unknown record also rewrites the marker (RefusedCalls.Take),
-    // so a marker left by a restart costs one call.
+    // so a marker left by a restart costs one call. A headless run never gets "ask" (it would read it as a refusal) and
+    // never takes the live session's record (review of the branch).
     ControlReply ClaudeRetry(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
             .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job))
-            .Match(hook => hook.Event == "PreToolUse" && hook.ToolCall.HasValue && Refusals is { } refusals
+            .Match(hook => hook.Event == "PreToolUse" && !hook.Headless && hook.ToolCall.HasValue && Refusals is { } refusals
                     && refusals.Take(hook.SessionId, hook.ToolCall.Value)
                     ? Said(AskAnswer)
                     : Quiet,
