@@ -788,9 +788,11 @@ public sealed partial class RemoteControl
     Maybe<bool> Busy(string sessionId) =>
         taskSessions is { } commands ? commands.Busy(sessionId) : Maybe<bool>.None;
 
-    // The linked tasks' text (task links spec, SessionBriefing.Links); none for a task with no links.
+    // The linked tasks' text (task links spec, SessionBriefing.Links); none for a task with no links. A related task the
+    // family text already lists (a sibling split off by `task subtask` is related to its origin) is left out here, so the
+    // briefing does not print it twice (TaskLinks.Beside).
     Maybe<string> LinksOf(TaskService service, TaskItem task) =>
-        service.Board.Links(task.Id).Map(l => SessionBriefing.Links(l, Transcript));
+        service.Board.Links(task.Id).Bind(l => l.Beside(service.Board.Family(task.Id))).Map(l => SessionBriefing.Links(l, Transcript));
 
     // Everything around a task a session reads: its family, then its links; none when it has neither. What `task family`
     // prints and the SessionStart briefing carries.
