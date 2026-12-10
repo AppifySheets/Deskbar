@@ -179,6 +179,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         (ControlArguments.ClaudeWaitVerb, _) => ClaudeWait(rest),
         // A comment handed to a working session at its next step (RemoteControl.ClaudeHook.cs, ClaudeMail; task 7bd78518).
         (ControlArguments.ClaudeMailVerb, _) => ClaudeMail(rest),
+        // A call auto mode refused, made again: it goes to the user's approval (RemoteControl.Refused.cs; task 686bc5c6).
+        (ControlArguments.ClaudeRetryVerb, _) => ClaudeRetry(rest),
         // A permission hook registering its question (RemoteControl.Permission.cs). There is no verb that answers one.
         (ControlArguments.ClaudePermissionVerb, _) => ClaudePermission(rest),
         ("task", _) => Task(rest),

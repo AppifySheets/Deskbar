@@ -104,6 +104,12 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     public Maybe<string> ToolName { get; init; }
 
     /// <summary>
+    /// The tool call the hook names, as RefusedCalls keys it (tool name and input, the description left out), or none.
+    /// A PermissionDenied hook and the PreToolUse hook of the same call's retry share it (task 686bc5c6).
+    /// </summary>
+    public Maybe<string> ToolCall { get; init; }
+
+    /// <summary>
     /// An AskUserQuestion hook's questions as the task's question text (DialogQuestion, task 493b7ba9), or none for any
     /// other tool or a tool_input with no question in it.
     /// </summary>
@@ -215,6 +221,7 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                     : Maybe<string>.None,
                 ToolOutput = root.TryGetProperty("tool_response", out var response) ? string.Join("\n", Strings(response)) : "",
                 ToolName = Text(root, "tool_name"),
+                ToolCall = RefusedCalls.KeyOf(root),
                 DialogQuestion = Text(root, "tool_name") == Tasks.DialogQuestion.Tool && root.TryGetProperty("tool_input", out var asked)
                     ? Tasks.DialogQuestion.From(asked)
                     : Maybe<string>.None,

@@ -57,6 +57,9 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
     /// <summary>The folder's name under the state folder.</summary>
     public const string FolderName = "claude-inbox";
 
+    /// <summary>The inbox's folder, where the retry hook also looks for a refused call's marker (RefusedCalls, task 686bc5c6).</summary>
+    public string Folder => folder;
+
     /// <summary>
     /// A new waiter for the session: its generation written to the gen file (newer than any before), and the paths the
     /// waiter script watches.
