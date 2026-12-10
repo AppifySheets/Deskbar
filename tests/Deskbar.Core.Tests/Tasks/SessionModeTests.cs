@@ -55,25 +55,17 @@ public sealed class SessionModeTests
         Assert.True(SessionModes.FooterIn("\u001b[2J> hello\r\n").HasNoValue);
     }
 
-    // The page's pill (task afeee4ef): the footer's words without "on", then what a switch under way says. Why a mode cannot be
-    // switched is the pill's tooltip, not part of its words.
-    [Theory]
-    [InlineData(SessionMode.Manual, "Manual mode")]
-    [InlineData(SessionMode.AcceptEdits, "Accept edits")]
-    [InlineData(SessionMode.Plan, "Plan mode")]
-    [InlineData(SessionMode.Auto, "Auto mode")]
-    [InlineData(SessionMode.Bypass, "Bypass permissions")]
-    [InlineData(SessionMode.DontAsk, "Don't ask mode")]
-    public void A_modes_label_is_the_terminals_footer_words_without_on(SessionMode mode, string label) =>
-        Assert.Equal(label, SessionModes.Label(mode));
-
+    // The page's pill (task afeee4ef): the mode's name as the menu has it, without "mode", then what a switch under way says.
+    // Why a mode cannot be switched is the pill's tooltip, not part of its words.
     [Fact]
     public void The_pill_says_the_mode_or_where_a_switch_under_way_is_heading()
     {
-        Assert.Equal("Auto mode", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, Maybe<SessionMode>.None)));
-        Assert.Equal("Manual mode", SessionModes.Pill(new SessionModeView(SessionMode.Manual, "in VS Code: press Shift+Tab there", Maybe<SessionMode>.None)));
+        Assert.Equal("Auto", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, Maybe<SessionMode>.None)));
+        Assert.Equal("Manual", SessionModes.Pill(new SessionModeView(SessionMode.Manual, "in VS Code: press Shift+Tab there", Maybe<SessionMode>.None)));
         Assert.Equal("Switching to plan…", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, SessionMode.Plan)));
         Assert.Equal("Switching to bypass permissions…", SessionModes.Pill(new SessionModeView(SessionMode.Auto, Maybe<string>.None, SessionMode.Bypass)));
+        Assert.Equal(SessionModes.Offered.Select(SessionModes.Name),
+            SessionModes.Offered.Select(mode => SessionModes.Pill(new SessionModeView(mode, Maybe<string>.None, Maybe<SessionMode>.None))));
         Assert.False(new SessionModeView(SessionMode.Auto, "why", Maybe<SessionMode>.None).Switchable);
         Assert.False(new SessionModeView(SessionMode.Auto, Maybe<string>.None, SessionMode.Plan).Switchable);
         Assert.True(new SessionModeView(SessionMode.Auto, Maybe<string>.None, Maybe<SessionMode>.None).Switchable);

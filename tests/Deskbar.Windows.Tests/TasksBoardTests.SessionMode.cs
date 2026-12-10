@@ -54,9 +54,9 @@ public partial class TasksBoardTests
         t.Controller.ShowTask(id);
         PumpUntil(t.Window, () => ModeWords(t.Window) is not null);
 
-        // The footer's words as the pill's, read from the transcript's word while no hook has spoken; the caret says a click
+        // The mode's name as the pill's words, read from the transcript's word while no hook has spoken; the caret says a click
         // opens the menu.
-        Assert.Equal("Auto mode", ModeWords(t.Window));
+        Assert.Equal("Auto", ModeWords(t.Window));
         Assert.True(CaretShown(t.Window));
         Assert.Contains(asked, a => a.Session == "s1" && a.FromTranscript == SessionMode.Auto);
         // The pill wears its mode's own picture, and no two modes share one.
@@ -69,10 +69,17 @@ public partial class TasksBoardTests
         Assert.Equal(["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"],
             items.Select(item => System.Windows.Automation.AutomationProperties.GetName(item)));
         Assert.Equal(SessionModes.Offered.Select(TasksWindow.ModeIcon),
-            items.Select(item => ((Panel)item.Header).Children.OfType<System.Windows.Shapes.Path>().Single().Data));
-        // Ticked where it shows: the Fluent theme draws the tick only on a checkable item, and every row keeps its column.
-        Assert.Equal([false, false, false, true, false], items.Select(item => item.IsChecked));
-        Assert.All(items, item => Assert.True(item.IsCheckable));
+            items.Select(item => ((Panel)item.Header).Children.OfType<System.Windows.Shapes.Path>().First().Data));
+        // The tick is the row's own, at its right end, shown on the mode in force only and keeping its place on the others;
+        // the theme's tick, which stands at the left, is not used.
+        var ticks = items.Select(item => ((Panel)item.Header).Children.OfType<System.Windows.Shapes.Path>().Last()).ToList();
+        Assert.All(ticks, tick => Assert.Equal(TasksWindow.ModeTickTag, tick.Tag));
+        Assert.Equal([Visibility.Hidden, Visibility.Hidden, Visibility.Hidden, Visibility.Visible, Visibility.Hidden],
+            ticks.Select(tick => tick.Visibility));
+        Assert.All(ticks, tick => Assert.Equal(2, Grid.GetColumn(tick)));
+        Assert.All(items, item => Assert.False(item.IsChecked || item.IsCheckable));
+        // The panel's own sheet behind it, not the theme's grey.
+        Assert.Same(InboxLook.Sheet, menu.Background);
         items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
         PumpUntil(t.Window, () => switched.Count > 0);
@@ -95,7 +102,7 @@ public partial class TasksBoardTests
 
         t.Controller.ShowTask(id);
         PumpUntil(t.Window, () => ModeWords(t.Window) is not null);
-        Assert.Equal("Manual mode", ModeWords(t.Window));
+        Assert.Equal("Manual", ModeWords(t.Window));
         Assert.False(CaretShown(t.Window));
         Assert.Contains(ClaudeTaskActions.ModeInTerminal, (string)t.Window.ModeLineShown!.ToolTip);
         Assert.Equal(System.Windows.Input.Cursors.Arrow, t.Window.ModeLineShown.Cursor);

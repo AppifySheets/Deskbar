@@ -5,7 +5,7 @@ namespace Deskbar.Core.Tasks;
 
 // A SESSION'S PERMISSION MODE, AS CLAUDE CODE SHOWS IT (Deskbar task 423db406; the owner: "print session mode as with
 // terminal/vscode and allow switching, auto, manual, bypass, etc."; look A picked on 2026-12-07: the terminal's footer line
-// under the page's comment box, opening a menu; task afeee4ef, 2026-12-08, made it a pill: see Label and Pill).
+// under the page's comment box, opening a menu; task afeee4ef, 2026-12-08, made it a pill: see Pill).
 //
 // Claude Code's terminal prints the mode under its prompt, and this file holds the one list of modes and their words, so
 // the page's pill, its menu and the switch that reads the terminal agree. Measured on 2026-12-06 with Claude Code 2.1.337,
@@ -132,21 +132,13 @@ public static class SessionModes
         @"(?:⏸|⏵⏵)\s+(manual mode|accept edits|plan mode|auto mode|bypass permissions|don't ask mode) on", RegexOptions.Compiled);
 
     /// <summary>
-    /// The mode's words on the page's pill: the footer's words without " on", the first letter in upper case ("Auto mode",
-    /// "Accept edits", "Bypass permissions"). Taken from <see cref="Footer"/>, so the file keeps one list of words.
-    /// </summary>
-    public static string Label(SessionMode mode)
-    {
-        var words = Footer(mode)[..^" on".Length];
-        return char.ToUpperInvariant(words[0]) + words[1..];
-    }
-
-    /// <summary>
-    /// What the page's pill says (task afeee4ef): the mode's <see cref="Label"/>, or, while a switch is under way, where it is
-    /// heading ("Switching to plan…"). Why a mode cannot be switched is not in these words: it is the pill's tooltip.
+    /// What the page's pill says (task afeee4ef): the mode's <see cref="Name"/>, as its menu has it ("Auto", "Accept edits"),
+    /// or, while a switch is under way, where it is heading ("Switching to plan…"). Its first build said the footer's words
+    /// ("Auto mode"); a user, 2026-12-10: "on button itself no need for Auto 'Mode', just Auto should be enought like in vs
+    /// code, same with other modes". Why a mode cannot be switched is not in these words: it is the pill's tooltip.
     /// </summary>
     public static string Pill(SessionModeView view) =>
-        view.SwitchingTo.Match(to => $"Switching to {Name(to).ToLowerInvariant()}…", () => Label(view.Mode));
+        view.SwitchingTo.Match(to => $"Switching to {Name(to).ToLowerInvariant()}…", () => Name(view.Mode));
 
     /// <summary>
     /// The last footer in what an attached terminal printed, escape codes and all, or none when there is none yet.
