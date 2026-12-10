@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Deskbar.Core.Tasks;
@@ -361,6 +362,7 @@ public partial class TasksWindow
             "Filter", ToggleInboxFilters, new Thickness(8, 4, 8, 4), inboxFilterOpen ? InboxLook.Raised : Brushes.Transparent, 7);
         filter.ToolTip = "Status, Claude, subtasks, grouping by workspace, workspace, assignee and goal filters";
         AutomationProperties.SetItemStatus(filter, inboxFilterOpen ? "expanded" : "collapsed");
+        inboxFilterButton = filter;
         DockPanel.SetDock(filter, Dock.Right);
         scope.Children.Add(filter);
         var sort = SortButton(view.Sort);
@@ -601,6 +603,36 @@ public partial class TasksWindow
     {
         inboxFilterOpen = !inboxFilterOpen;
         RedrawInbox();
+    }
+
+    // The Filter button the header shows now (the header is rebuilt with the view; the newest one is on screen).
+    Button? inboxFilterButton;
+
+    // A press outside the unfolded sheet folds it (wired in the constructor, ahead of the click it belongs to, which still
+    // goes through: the sheet is a panel of chips, not a dialog that eats the click). Not a press on the sheet itself, and
+    // not on the Filter button: its own click toggles the sheet, and folding it here first would make that click open it
+    // again. Inside or outside is read from where the press landed (the route up from its source), because IsMouseOver is
+    // false for a press the tests raise. The menus of the sheet's dropdowns are popups, and a pick in one must not fold it:
+    // the route from a menu item has to end in the sheet (see PressIsIn). The redraw this asks for is held by Present
+    // while the button is down (MustWait), so the control under the press is still there for its click; the release draws
+    // it (the window's MouseLeftButtonUp). Left button only: a right-click's menu opens on its release, from the line it
+    // went down on, and a redraw between would replace that line.
+    void FoldInboxFilterOnPressOutside(MouseButtonEventArgs e)
+    {
+        if (!inboxFilterOpen || e.ChangedButton != MouseButton.Left) return;
+        if (PressIsIn(e.OriginalSource, inboxSheet) || PressIsIn(e.OriginalSource, inboxFilterButton)) return;
+        inboxFilterOpen = false;
+        RedrawInbox();
+    }
+
+    // Whether the element a press landed on is the container or inside it: up the visual tree, and up the logical one where
+    // that ends (a text run is no visual, a popup's root has no visual parent but is tied to its owner).
+    static bool PressIsIn(object? source, DependencyObject? container)
+    {
+        for (var node = source as DependencyObject; node is not null;
+            node = (node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : null) ?? LogicalTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, container)) return true;
+        return false;
     }
 
     // Ctrl+F (FocusSearch): on a task's or the manager's page the row is hidden while empty (PaintSearchRow), so it is
