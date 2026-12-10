@@ -15,7 +15,12 @@ namespace Deskbar.App;
 //   paragraphs        split by a blank line; a single newline inside one is a line break, as in a GitHub comment,
 //                     because a session's comment is written line by line and joining its lines would lose that
 //   **bold**, *italic*
-//   `inline code`     nothing inside it is read as markdown
+//   `inline code`     nothing inside it is read as markdown. A span that is ONLY a path on a drive of this machine,
+//                     `C:\x\start.cmd`, is a file link in the code look, like a markdown link to the file (task 3cb8e4e6,
+//                     a user asked: a session writes a file either way, and only the link showed the file). A click shows
+//                     the file by FileLink's plan and no longer copies; the right-click copies the path as written.
+//                     A command (switches or arguments after a program), a share, a relative path or a "! " span stays
+//                     code (FileLink.PathWritten).
 //   ```fenced code``` kept line for line in a monospace block; the language word after the fence is dropped
 //   [text](url)       and bare http(s) and file:/// addresses: links. Web addresses, and files and folders on a drive
 //                     of this machine (task f9f25172, Petre: "when giving file links, they should be clickable too").
@@ -491,6 +496,19 @@ internal static class MarkdownBlocks
         return link;
     }
 
+    // A path written as code, as a link to the file: the text keeps the code look (the runs inside a link are not copyable,
+    // the click is the link's) and the link's underline, which is always on so the link is not told by colour alone. A
+    // click goes the way a file link's does (Open, FileLink.Plan): nothing is started. Right-click: "Copy link" puts
+    // the path as written on the clipboard. No "Run in a terminal" here, though other code has it: the run goes to Git
+    // Bash, which reads a path's backslashes as escapes, so the item could not work on a path.
+    static Hyperlink PathLinkOf(string written, string path, Reading reading)
+    {
+        var code = new Run(written) { Tag = CodeTag, FontFamily = CodeFont, Background = CodeFill };
+        var link = Link([code], new Uri(path), reading, written);
+        link.TextDecorations = TextDecorations.Underline;
+        return link;
+    }
+
     static Inline Construct(Match match, Reading open)
     {
         if (match.Groups["code"].Success)
@@ -498,6 +516,11 @@ internal static class MarkdownBlocks
             // A code span that is nothing but a task's id is that task's link, drawn like a bare id (task 82a48eb6, see
             // "Task ids" in the header). Anything more in the span, a command naming an id, stays code to copy.
             if (TaskNamedWhole(match.Value[1..^1].Trim(), open) is { } named) return TaskLinkOf(named.Written, named.Task, open);
+            // A span that is nothing but a path on a drive of this machine is a file link in the code look (task 3cb8e4e6,
+            // see "inline code" in the header). A "! " span or a command with switches is no path (PathWritten), and
+            // inside a link's text no link is made, as for a task id.
+            if (!open.InLink && FileLink.PathWritten(match.Value[1..^1]).TryGetValue(out var path))
+                return PathLinkOf(match.Value[1..^1].Trim(), path, open);
             var code = new Run(match.Value[1..^1]) { Tag = CodeTag, FontFamily = CodeFont, Background = CodeFill };
             if (open.Copy is { } copy) Copyable(code, code.Text, copy);
             if (open.Runner is not { } runner) return code;

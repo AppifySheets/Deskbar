@@ -28,6 +28,54 @@ public class FileLinkTests
     public void A_path_on_a_drive_is_local(string address, string path) =>
         Assert.Equal(path, FileLink.LocalPath(new Uri(address)).GetValueOrDefault());
 
+    // Task 3cb8e4e6: a backticked span that is nothing but a path on a drive is a file link.
+    [Theory]
+    [InlineData(@"C:\Users\me\dev\start-x.cmd", @"C:\Users\me\dev\start-x.cmd")]
+    [InlineData("C:/Users/me/dev/start-x.cmd", @"C:\Users\me\dev\start-x.cmd")]
+    [InlineData(@"C:\Program Files\x\a.exe", @"C:\Program Files\x\a.exe")]
+    [InlineData(@"  C:\work\design  ", @"C:\work\design")]
+    [InlineData(@"C:\work\", @"C:\work\")]
+    [InlineData(@"d:\work\notes.txt", @"d:\work\notes.txt")]
+    [InlineData(@"C:\a-b\c d-e\f.cmd", @"C:\a-b\c d-e\f.cmd")]
+    // Written as a DOS path, so a "%20" or a "#" in it is the file's own name, not an escape or a fragment.
+    [InlineData(@"C:\work\a%20b#c.html", @"C:\work\a%20b#c.html")]
+    public void A_path_written_as_code_is_a_path(string text, string path) =>
+        Assert.Equal(path, FileLink.PathWritten(text).GetValueOrDefault());
+
+    // Anything in doubt stays code: a command with switches, a bare drive, a path that is not on a drive of this machine
+    // or that is not written in full, a share, a second colon, a quote, and a prose or a word.
+    [Theory]
+    [InlineData(@"C:\tools\x.exe --help")]
+    [InlineData(@"C:\x.cmd /s")]
+    [InlineData(@"C:\x.cmd -v")]
+    [InlineData(@"C:\tools\npm.cmd install")]
+    [InlineData(@"C:\Program Files\x\git.exe status")]
+    [InlineData(@"C:\")]
+    [InlineData("C:")]
+    [InlineData("C:/")]
+    [InlineData("start-x.cmd")]
+    [InlineData(@"dev\start-x.cmd")]
+    [InlineData(@".\start-x.cmd")]
+    [InlineData(@"%APPDATA%\Deskbar\x.cmd")]
+    [InlineData(@"~\dev\x.cmd")]
+    [InlineData("/c/Users/me/x.cmd")]
+    [InlineData(@"\\server\share\a.cmd")]
+    [InlineData("//server/share/a.cmd")]
+    [InlineData("file:///C:/work/a.html")]
+    [InlineData("https://example.com/a.html")]
+    [InlineData(@"C:\a.html:run.exe")]
+    [InlineData(@"C:\work\a""b.html")]
+    [InlineData(@"C:\work\a|b.html")]
+    [InlineData(@"C:\work\a*.html")]
+    [InlineData(@"C:\work\a?.html")]
+    [InlineData(@"C:\work\..\a.html")]
+    [InlineData("! C:\\x\\a.cmd")]
+    [InlineData("dotnet build")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Anything_else_written_as_code_is_not_a_path(string text) =>
+        Assert.True(FileLink.PathWritten(text).HasNoValue);
+
     // A share signs Windows in to its server; a second colon names a stream inside a file; a quote would end the
     // argument Explorer is given.
     [Theory]

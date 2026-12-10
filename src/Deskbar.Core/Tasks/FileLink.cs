@@ -25,6 +25,11 @@ namespace Deskbar.Core.Tasks;
 // after the drive's own is refused too: "page.html:run.exe" names a stream hidden inside a file, and its extension is
 // not what the shell would act on.
 //
+// A PATH WRITTEN AS CODE (task 3cb8e4e6, a user asked): a session names a file as a markdown link or as `C:\x\start.cmd`
+// in backticks, at random, and only the first could be clicked to show the file. PathWritten reads a backticked span
+// that is nothing but a path on a drive of this machine, so the App makes it the same link. It goes through LocalPath,
+// so the safety rules above are kept in one place, and it never looks at the disk. Anything in doubt stays code.
+//
 // The decisions are here in Core, with the file system handed in, so the tests cover them without touching a disk; the
 // App's MarkdownBlocks does the starting.
 public enum FileLinkAction
@@ -57,6 +62,33 @@ public static class FileLink
     /// </summary>
     public static Maybe<string> LocalPath(Uri uri) =>
         uri is { IsAbsoluteUri: true, IsFile: true, IsUnc: false } && OnADrive(uri.LocalPath) ? uri.LocalPath : Maybe<string>.None;
+
+    /// <summary>
+    /// The path (as Windows writes it) when <paramref name="text"/>, trimmed, is nothing but a path on a drive of this
+    /// machine, "C:\a\b.cmd" or "C:/a/b.cmd", spaces inside it allowed; otherwise none, and the text stays code.
+    /// It is not a path when it is a command: one with switches ("C:\tools\x.exe --help": a word after the first starts
+    /// with "-" or "/") or a program followed by arguments ("C:\tools\npm.cmd install": a word before the last ends
+    /// in an extension, which a folder's name with a space in it rarely does). Nor when it is a bare drive, or when it does not start with a drive's own root: "%APPDATA%\...",
+    /// "~\...", "/c/Users/..." and relative paths stay code. It goes through <see cref="LocalPath"/>, so a share and a
+    /// second colon are refused there, and the address must read back exactly as written, so a path the Uri would
+    /// tidy ("..") or change in any other way stays code. No disk access: drawing text must not touch one.
+    /// </summary>
+    public static Maybe<string> PathWritten(string text)
+    {
+        var written = text.Trim();
+        return LooksLikeAPath(written) && Uri.TryCreate(written, UriKind.Absolute, out var uri)
+            ? LocalPath(uri).Where(path => string.Equals(path, written.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase))
+            : Maybe<string>.None;
+    }
+
+    // A drive, its root and something after it; no control character; no switch among the words after the first; and
+    // no word before the last that ends in an extension (a program, the rest being its arguments).
+    static bool LooksLikeAPath(string text) =>
+        text.Length > 3 && char.IsAsciiLetter(text[0]) && text[1] == ':' && text[2] is '\\' or '/'
+        && text[3..].Trim('\\', '/').Length > 0
+        && !text.Any(char.IsControl)
+        && !text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).Any(word => word[0] is '-' or '/')
+        && !text.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipLast(1).Any(word => System.IO.Path.GetExtension(word).Length > 0);
 
     // "C:\..." with no further colon and nothing a path cannot hold (a quote would end the argument Explorer is given).
     static bool OnADrive(string path) =>
