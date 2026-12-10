@@ -663,6 +663,10 @@ static class ClaudeSkill
     // ask names what to open as a link the tasks panel can click (task 08cdb052; reasoning above SessionBriefing.Commands).
     // A change to another app is reported once it runs there, `task deployed` (task 8470d176, phase 2; reasoning above
     // SessionBriefing.Commands and in RunningChanges' header).
+    // A command only the user may run (a migration: sessions never apply one) goes into the ask as a fenced block, which
+    // gets the Run button (Deskbar task 5b367f87, CommandRun) and sends its output back as the answer. Sessions were not
+    // told the button existed, so an iam.ge session still opened the migrations folder in Explorer and waited for a
+    // screenshot (Deskbar task 0debea79); the bullet and the briefing's ask line (SessionBriefing.Commands) now say so.
     // Questions with a few short answers carry answer buttons (--options), because the user would rather click than type
     // (task bd2642d9; AnswerOptions.Lettered is the fallback for lettered choices asked as prose).
     // Deskbar's own bugs are reported unasked with `report --session` (Deskbar task 97354d8c; the reasoning is above the
@@ -729,6 +733,12 @@ static class ClaudeSkill
           A choice you put through the multiple-choice dialog (AskUserQuestion) needs no `task ask` beside it:
           Deskbar puts the dialog's questions on your task, and the user can answer them there. A `task ask` that only
           points at the dialog keeps the dialog's own question off the task.
+          A command only the user may run (one you must not run yourself, such as a migration against a database,
+          or one that needs their sign-in) goes into the ask as a fenced block with its shell word, ```cmd, ```pwsh or
+          ```bash, starting with a `cd` to its folder. The task shows a Run button beside it. The user's click runs it
+          in a terminal on the task's workspace, where they answer its prompts (a Y/N, a sign-in), and when it ends
+          its output, with the exit code when it failed, comes back to you as their answer. Nothing runs without that
+          click. Do not open the folder in Explorer and ask for a screenshot instead.
           A pull request ready to merge is an ask, never a comment and `task done`: done sits below the waiting
           tasks, so the merge would wait where the user does not look. A reply finishing is not an ask; do not ask for
           routine progress.

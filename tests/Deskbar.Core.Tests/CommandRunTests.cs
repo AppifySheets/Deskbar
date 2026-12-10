@@ -107,15 +107,26 @@ public class CommandRunTests
     }
 
     [Fact]
-    public void A_bash_run_writes_an_lf_script_and_a_wrapper_that_tees_and_keeps_the_exit_code()
+    public void A_bash_run_writes_an_lf_script_and_a_wrapper_that_copies_the_output_as_it_comes_and_keeps_the_exit_code()
     {
         var files = CommandRun.Files(new CommandToRun("echo 'hi'\r\nls", CommandShell.GitBash), @"E:\repo", @"C:\t\run1", WithBash);
         var script = Assert.Single(files, f => f.Name == "command.sh");
         Assert.Equal("exec 2>&1\necho 'hi'\nls\n", script.Text);
         var wrapper = Assert.Single(files, f => f.Name == CommandRun.WrapperFile).Text;
-        Assert.Contains("& 'C:\\Program Files\\Git\\bin\\bash.exe' 'C:/t/run1/command.sh' 2>&1", wrapper);
-        Assert.Contains("Tee-Object -FilePath $out", wrapper);
+        // bash.exe is started directly (its script joins stderr), and the wrapper copies the pipe as characters arrive
+        // (Deskbar task 0debea79): a prompt with no newline shows before its key is pressed, which a line pipeline held back.
+        Assert.Contains("ProcessStartInfo]::new('C:\\Program Files\\Git\\bin\\bash.exe', '\"C:/t/run1/command.sh\"')", wrapper);
+        // Ctrl+C stops the command, not the copy, and is given back once the command has ended.
+        Assert.Contains("SetConsoleCtrlHandler([IntPtr]::Zero, $true)", wrapper);
+        Assert.Contains("SetConsoleCtrlHandler([IntPtr]::Zero, $false)", wrapper);
+        Assert.Contains("$process.StandardOutput.Read($buffer, 0, $buffer.Length)", wrapper);
+        Assert.Contains("[Console]::Write($piece)", wrapper);
+        Assert.Contains("[System.IO.StreamWriter]::new('C:\\t\\run1\\output.txt'", wrapper);
+        Assert.DoesNotContain("Tee-Object", wrapper);
         Assert.Contains("Set-Location -LiteralPath 'E:\\repo'", wrapper);
+        Assert.Contains("$info.WorkingDirectory = 'E:\\repo'", wrapper);
+        // Written in a finally, so a run stopped with Ctrl+C still ends on Deskbar's side.
+        Assert.Contains("} finally {", wrapper);
         Assert.Contains("Set-Content -LiteralPath 'C:\\t\\run1\\exit.txt' -Value $code", wrapper);
         // The command is echoed as written, a quote doubled so PowerShell prints it and expands nothing.
         Assert.Contains("Write-Host '$ echo ''hi''' -ForegroundColor Green", wrapper);
@@ -126,9 +137,28 @@ public class CommandRunTests
     {
         var pwsh = CommandRun.Files(new CommandToRun("Get-Date", CommandShell.PowerShell), @"E:\repo", @"C:\t\r", WithBash);
         Assert.Contains(pwsh, f => f.Name == "command.ps1" && f.ByteOrderMark && f.Text == "Get-Date\r\n");
-        Assert.Contains("-File 'C:\\t\\r\\command.ps1'", pwsh.Single(f => f.Name == CommandRun.WrapperFile).Text);
+        Assert.Contains("-File \"C:\\t\\r\\command.ps1\"", pwsh.Single(f => f.Name == CommandRun.WrapperFile).Text);
         var cmd = CommandRun.Files(new CommandToRun("dir", CommandShell.Cmd), @"E:\repo", @"C:\t\r", WithBash);
         Assert.Contains(cmd, f => f.Name == "command.cmd" && f.Text == "@chcp 65001 >nul\r\n@echo off\r\ndir\r\n");
+        // The wrapper's own cmd.exe runs the batch file, so its exit code is the batch file's.
+        Assert.Contains("'/d /s /c \"\"C:\\t\\r\\command.cmd\" 2>&1\"'", cmd.Single(f => f.Name == CommandRun.WrapperFile).Text);
+    }
+
+    [Fact]
+    public void A_powershell_run_in_a_folder_on_a_share_is_told_the_folder_since_cmd_cannot_start_there()
+    {
+        var pwsh = new RunTools(@"C:\Program Files\PowerShell\7\pwsh.exe", Maybe<string>.None);
+        var onShare = CommandRun.Files(new CommandToRun("Get-Date", CommandShell.PowerShell), @"\\server\x\", @"C:\t\r", pwsh)
+            .Single(f => f.Name == CommandRun.WrapperFile).Text;
+        Assert.Contains("-WorkingDirectory \"\\\\server\\x\\.\" -File", onShare);
+        var local = CommandRun.Files(new CommandToRun("Get-Date", CommandShell.PowerShell), @"E:\repo", @"C:\t\r", pwsh)
+            .Single(f => f.Name == CommandRun.WrapperFile).Text;
+        Assert.DoesNotContain("-WorkingDirectory", local);
+        // Windows PowerShell has no -WorkingDirectory.
+        var windowsPowerShell = CommandRun.Files(new CommandToRun("Get-Date", CommandShell.PowerShell), @"\\server\x", @"C:\t\r",
+                new RunTools("powershell.exe", Maybe<string>.None))
+            .Single(f => f.Name == CommandRun.WrapperFile).Text;
+        Assert.DoesNotContain("-WorkingDirectory", windowsPowerShell);
     }
 
     [Fact]
