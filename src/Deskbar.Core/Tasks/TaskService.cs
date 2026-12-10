@@ -298,18 +298,21 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Since with now, so the comment watch tells only what is said from here on: the body and the comments before the
     /// take are in the description already. The task is Claude's when the placement found a local clone to start a
     /// session in, else its person's (step 9: nothing can start, so it waits on their board). A thread taken again after
-    /// its task closed is related to that task (<paramref name="relatedTo"/>), so the new one can be read with its history.
+    /// its task closed is related to that task (<paramref name="relatedTo"/>), so the new one can be read with its history,
+    /// and its Since is the close (<paramref name="since"/>) rather than now: the question that brought the thread back
+    /// was written between the close and this take, and the description carries only the original request, so the comment
+    /// watch's first look has to tell it to the new session.
     /// The board is saved once, then the first thread line (InboxRules.TakenLine) is written as a Deskbar line, which
     /// wakes nobody.
     /// </summary>
-    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo)
+    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default)
     {
         var at = now();
         // A thread with no title still gets a task: its label ("briefs#3") stands in, since a blank title is refused.
         var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title;
         return Board.AddNote(title, place.Workspace, at, makeId())
             .Bind(made => made.Board.Describe(made.Task.Id, InboxRules.TakenDescription(thread, assigner), at).Map(board => (Board: board, Id: made.Task.Id)))
-            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at).Map(board => x with { Board = board }))
+            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null).Map(board => x with { Board = board }))
             .Bind(x => x.Board.Assign(x.Id, place.Folder.HasValue ? Assignee.Claude : Assignee.Me, at).Map(board => x with { Board = board }))
             .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
             .Tap(x => Commit(x.Board))

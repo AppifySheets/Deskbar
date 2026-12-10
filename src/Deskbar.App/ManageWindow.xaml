@@ -227,7 +227,7 @@
                                  AcceptsReturn="True" TextWrapping="NoWrap" MinLines="2" MaxLines="6"
                                  VerticalScrollBarVisibility="Auto" LostFocus="OnTeamIntakeLostFocus"/>
                         <TextBlock TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
-                                   Text="Deskbar takes new issues labelled claude with no assignee in these repositories: it assigns them to your GitHub login, says so on the issue, and starts a task on them. Issues assigned to you with the label are taken in any repository."/>
+                                   Text="Deskbar takes new issues labelled claude with no assignee in these repositories: it assigns them to your GitHub login, says so on the issue, and starts a task on them. Issues and pull requests assigned to you with the label are taken in any repository."/>
                         <!-- CLAUDE SESSIONS ON ANOTHER PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan task 8;
                              ManageWindow.Remote.cs). Two halves on one machine: "This PC" is the client that dials a server, the
                              checkbox below it makes this PC the always-on server. Status lines are LinkStatusText, refreshed on the

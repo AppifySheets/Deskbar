@@ -58,8 +58,15 @@ public sealed class ClaudeInboxTests
         // another when a colleague's Deskbar races this one.
         public string RivalLogin { get; set; } = Me;
 
-        public IssueComment Claim(Guid pc, long id, string association = "MEMBER") =>
-            new(id, pc == ThisPc ? Me : RivalLogin, InboxRules.ClaimBody(pc, Me, pc == ThisPc ? "THIS-PC" : "OTHER-PC"), $"https://example.test/c{id}", null, association);
+        // The author association GitHub shows on the claims the race makes: MEMBER, or CONTRIBUTOR for a login whose org
+        // membership is private (both PCs on one such login).
+        public string Association { get; set; } = "MEMBER";
+
+        // What assigning this login to an intake issue answers: a success, or a 403 for a login without triage access.
+        public Result AssignSelfAnswer { get; set; } = Result.Success();
+
+        public IssueComment Claim(Guid pc, long id, string? association = null) =>
+            new(id, pc == ThisPc ? Me : RivalLogin, InboxRules.ClaimBody(pc, Me, pc == ThisPc ? "THIS-PC" : "OTHER-PC"), $"https://example.test/c{id}", null, association ?? Association);
 
         public Task<Result<IReadOnlyList<InboxThread>>> AskAssigned()
         {
@@ -91,7 +98,7 @@ public sealed class ClaudeInboxTests
         {
             Calls.Add($"post {link.Key}");
             if (Race) On(link).Add(Claim(OtherPc, next));
-            var mine = new IssueComment(next + 1, Me, body, $"https://example.test/c{next + 1}", null, "MEMBER");
+            var mine = new IssueComment(next + 1, Me, body, $"https://example.test/c{next + 1}", null, Association);
             next += 10;
             On(link).Add(mine);
             if (LateRival) On(link).Add(Claim(OtherPc, mine.Id + 1));
@@ -110,7 +117,7 @@ public sealed class ClaudeInboxTests
         public Task<Result> AssignSelf(IssueLink link, string login)
         {
             Calls.Add($"assignSelf {link.Key}");
-            return Task.FromResult(Result.Success());
+            return Task.FromResult(AssignSelfAnswer);
         }
 
         public Task<Result> UnassignSelf(IssueLink link, string login)
@@ -259,16 +266,126 @@ public sealed class ClaudeInboxTests
         Assert.Empty(inbox.Nudges);
     }
 
+    // The holder (Holding) closed at Made - 2h.
+    static readonly DateTimeOffset HolderClosed = Made - TimeSpan.FromHours(2);
+
+    // A colleague asked again after the close: one new task, related to the closed one, whose comment watch starts at the
+    // close, so that question (written before this take) reaches the new session on the watch's first look.
     [Fact]
-    public void Closed_holder_with_new_activity_takes_again_related()
+    public void Closed_holder_with_a_new_question_takes_again_related_from_the_close()
     {
-        using var inbox = new Inbox(Holding(Issue3, IssueSide.Picked, closed: true), h => h.Assigned = Threads(Thread(Issue3, Made)));
+        using var inbox = new Inbox(Holding(Issue3, IssueSide.Picked, closed: true), h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.On(Issue3).Add(new IssueComment(60, Colleague, "One more: the old shop too?", "https://example.test/c60", Made - TimeSpan.FromHours(1), "MEMBER"));
+        });
         var closed = Assert.Single(inbox.Tasks.Board.Tasks);
         inbox.First();
         var taken = Assert.Single(inbox.Tasks.Board.Tasks, t => t.Id != closed.Id);
         Assert.True(taken.IsOpen);
         Assert.Contains(closed.Id, taken.Related);
+        Assert.Equal(HolderClosed, Assert.Single(taken.Issues, i => i.Side == IssueSide.Picked).Since);
         Assert.Single(inbox.Starts);
+    }
+
+    // updated_at moved after the close, but only a bot spoke: nothing is taken, nothing posted, and the same move costs
+    // no call on the next tick.
+    [Fact]
+    public void Closed_holder_with_only_a_bot_comment_since_is_not_taken_again()
+    {
+        using var inbox = new Inbox(Holding(Issue3, IssueSide.Picked, closed: true), h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.On(Issue3).Add(new IssueComment(60, "ci[bot]", "Build passed.", "https://example.test/c60", Made - TimeSpan.FromHours(1), "NONE", Bot: true));
+        });
+        inbox.First();
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+        Assert.Empty(inbox.Starts);
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Equal(["assigned"], inbox.GitHub.Calls);
+        Assert.Single(inbox.Tasks.Board.Tasks);
+    }
+
+    // Two PCs on one login whose org membership is private: every claim reads CONTRIBUTOR. The rival's lower claim still
+    // counts (it is under this login), so this PC loses: it deletes its claim and makes no task.
+    [Fact]
+    public void Same_login_rival_with_an_untrusted_association_still_wins()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.Association = "CONTRIBUTOR";
+            h.Race = true;
+        });
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.Contains(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
+        Assert.Equal(Maybe.From(OtherPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
+    }
+
+    // PC 2's look before posting sees PC 1's claim under the same login, untrusted by association: it does not post and
+    // leaves the thread.
+    [Fact]
+    public void Same_login_claim_with_an_untrusted_association_seen_before_posting_is_left()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.On(Issue3).Add(h.Claim(OtherPc, 7, "CONTRIBUTOR"));
+        });
+        inbox.First();
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal) || c.StartsWith("delete ", StringComparison.Ordinal));
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+    }
+
+    // A bot assigning the login on a held thread wakes nothing: the arrival passes the person gate first (one events
+    // call), and the refusal is remembered.
+    [Fact]
+    public void A_bots_assignment_of_a_held_thread_does_not_wake_it()
+    {
+        using var inbox = new Inbox(Holding(Pull5, IssueSide.Author), h => h.Assigned = Threads(Thread(Pull5, Made)));
+        inbox.First();
+        // Priming asks nobody.
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("assignedBy ", StringComparison.Ordinal));
+        inbox.GitHub.Assigned = Threads();
+        inbox.Next();
+        inbox.GitHub.AssignedBy = Maybe<string>.None;
+        inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(2)));
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Empty(inbox.Nudges);
+        Assert.Equal(["assigned", $"assignedBy {Pull5.Key} {Me}"], inbox.GitHub.Calls);
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Equal(["assigned"], inbox.GitHub.Calls);
+        Assert.Empty(inbox.Nudges);
+    }
+
+    // An intake issue this login cannot be assigned to (a 403) is remembered at its updated_at: no look and POST a minute.
+    [Fact]
+    public void Intake_issue_that_cannot_be_self_assigned_is_not_retried_until_it_moves()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Intake["octo-org/briefs"] = Threads(Thread(Issue3, Made, intake: true));
+            h.AssignSelfAnswer = Result.Failure("HTTP 403");
+        });
+        inbox.IntakeRepos.Add("octo-org/briefs");
+        inbox.First();
+        Assert.Contains($"assignSelf {Issue3.Key}", inbox.GitHub.Calls);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Equal(["assigned", "intake octo-org/briefs"], inbox.GitHub.Calls);
+        inbox.GitHub.Intake["octo-org/briefs"] = Threads(Thread(Issue3, Made + TimeSpan.FromMinutes(5), intake: true));
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Contains($"assignSelf {Issue3.Key}", inbox.GitHub.Calls);
+        Assert.Empty(inbox.Tasks.Board.Tasks);
     }
 
     [Fact]

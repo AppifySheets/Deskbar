@@ -323,11 +323,13 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// the first look only learns where the comments stand (TaskIssues.Step). A closed task takes it too, like a pull request.
     /// The pull request sides (PR comment watch) start as a picked-up issue does, unlooked at and from now on: an asked
     /// one counts the replies written after the question, and an own one (Author) has nothing older worth a wake.
+    /// <paramref name="since"/> moves that start back for a side that is not Filed: the Claude inbox taking a thread again
+    /// after its task closed passes the close, so the question that brought it back (written before this moment) is told.
     /// </summary>
-    public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now) =>
+    public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now, DateTimeOffset? since = null) =>
         Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
             ? this
-            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side == IssueSide.Filed ? 0 : null, false, side == IssueSide.Filed ? null : now)], UpdatedAt = now }));
+            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side == IssueSide.Filed ? 0 : null, false, side == IssueSide.Filed ? null : since ?? now)], UpdatedAt = now }));
 
     /// <summary>
     /// What the issue watch learned about one of the task's issues (TaskIssues.Step's issue): stored in place of the
