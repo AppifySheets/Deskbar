@@ -55,9 +55,10 @@ public static class ControlConsole
     static (IReadOnlyList<string> Forwarded, ControlReply Reply) Asked(IReadOnlyList<string> args, string pipeName,
         Func<string, IReadOnlyList<string>, Task<ControlReply>> send, string? callerFolder, TextReader? stdin)
     {
-        var forwarded = ControlArguments.WithInput(
+        // Last, the session id for a PC that runs sessions for another (ControlArguments.WithCallerSession, remote sessions step 4).
+        var forwarded = ControlArguments.WithCallerSession(ControlArguments.WithInput(
             ControlArguments.WithCallerFolder(ControlArguments.WithCaller(args, Environment.GetEnvironmentVariable("CLAUDECODE")), callerFolder ?? Environment.CurrentDirectory),
-            () => stdin?.ReadToEnd() ?? ReadStandardInput());
+            () => stdin?.ReadToEnd() ?? ReadStandardInput()), Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"));
         return (forwarded, ControlArguments.HookReply(forwarded, SendChecked(forwarded, () => send(pipeName, forwarded))));
     }
 

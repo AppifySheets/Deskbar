@@ -47,6 +47,7 @@ public partial class App : Application
     // Starts this PC sends to the paired server (remote sessions step 3, HostedStarts); built after claudeSessions, asked
     // through a lambda from ClaudeSessions.Start.
     Remote.HostedStarts? hostedStarts;
+    Remote.HostedCallRunner? hostedCalls;
     WindowMonitor? monitor;
     // Flashing taskbar buttons. Held for the process lifetime like `monitor`: it owns a real
     // hwnd registered with the shell, and letting it go would silently stop the notification
@@ -2431,9 +2432,10 @@ public partial class App : Application
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
-                // A session this PC runs for the paired client has no task here: its hooks are answered quietly and its
-                // task commands refused (remote sessions step 3, RemoteHosting.HostedFor).
-                HostedFor = (id, folder) => remoteHosting?.HostedFor(id, folder) ?? Maybe<string>.None,
+                // A session this PC runs for the paired client has no task here: its hooks and task commands go to the
+                // client's task (remote sessions step 4, RemoteHosting.Hosted), and its caller polls for the answer.
+                Hosted = caller => remoteHosting?.Hosted(caller) ?? Maybe<ControlReply>.None,
+                ProxyWait = ticket => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.Unknown,
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
                 Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
                 // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the
@@ -2540,14 +2542,37 @@ public partial class App : Application
             .Do(_ => commentInbox.PruneRetired())
             .Subscribe(orphans => orphans.Where(commentInbox.RetireOrphan).ToList()
                 .ForEach(orphan => ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone")));
-        controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
-            args => Dispatcher.InvokeAsync(() =>
+        // ONE WAY INTO control.Execute (remote sessions step 4, review V2). The pipe used to be the only caller, and its one
+        // instance made the calls one at a time. Now the hosted runner (HostedCallRunner) runs a server session's calls too,
+        // and two dispatcher operations could nest while COM pumps the queue (the rebuild re-entrancy trap in CLAUDE.md),
+        // so both wait on this gate, off the UI thread, before they post to it.
+        //
+        // `proxy-wait` is the exception (ControlReply.Pending): a hosted session's caller asks it every 150 ms while the
+        // paired PC answers, so it is answered here from RemoteHosting's tickets, without the gate, the UI thread or a trace
+        // line per poll.
+        var controlGate = new SemaphoreSlim(1, 1);
+        async Task<ControlReply> RunControl(IReadOnlyList<string> args)
+        {
+            await controlGate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                var reply = control.Execute(args);
-                // A hook's JSON (the user's prompt, Claude's last reply) never reaches the trace (ForTrace).
-                ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {reply.ExitCode}");
-                return reply;
-            }).Task,
+                return await Dispatcher.InvokeAsync(() =>
+                {
+                    var reply = control.Execute(args);
+                    // A hook's JSON (the user's prompt, Claude's last reply) never reaches the trace (ForTrace).
+                    ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {reply.ExitCode}");
+                    return reply;
+                }).Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                controlGate.Release();
+            }
+        }
+        controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
+            args => args is [ControlArguments.ProxyWaitVerb, var ticket]
+                ? Task.FromResult(remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.Unknown)
+                : RunControl(args),
             ClickTrace.On ? ClickTrace.Write : null);
 
         // ...and the fixed path callers use to reach it (see ControlCommandLine.WriteShim for why it is
@@ -2733,6 +2758,11 @@ public partial class App : Application
             claudeSessions.BusyHold, ClickTrace.Write);
         // And sends the starts of repos set to run there (`remote run-on`) to the paired server, joining what it runs.
         hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.BusyHold,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
+        // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
+        // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
+        hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
 
@@ -4693,6 +4723,8 @@ public partial class App : Application
         // Hosting stops taking starts before the link goes (a start already running finishes on the pool, or dies with us).
         remoteHosting?.Dispose();
         remoteHosting = null;
+        hostedCalls?.Dispose();
+        hostedCalls = null;
         hostedStarts?.Dispose();
         hostedStarts = null;
         // The remote link next (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): its server frees its port and

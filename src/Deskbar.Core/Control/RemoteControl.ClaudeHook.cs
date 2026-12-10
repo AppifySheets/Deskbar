@@ -4,6 +4,8 @@ using Deskbar.Core.Tasks;
 // System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
 using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 
+using Deskbar.Core.Remote;
+
 namespace Deskbar.Core.Control;
 
 // `claude-hook`: WHAT CLAUDE CODE'S HOOKS SAY TO DESKBAR, and the `task` forms a session runs for its own task.
@@ -82,17 +84,21 @@ public sealed partial class RemoteControl
             // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
             // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
             // ended, a question settled, a nudge, a delivery, a blink).
-            // A SESSION THIS PC RUNS FOR A TASK ON THE PAIRED PC (remote sessions step 3, plan PR B) is answered the same
-            // way: this PC has no task for it, so it must not be offered one, adopted, nudged, blinked for or counted. Step 4
-            // replaces this with the proxy that carries its hooks to the client.
+            // A SESSION THIS PC RUNS FOR A TASK ON THE PAIRED PC (remote sessions step 4, plan
+            // docs/superpowers/plans/2026-12-10-remote-sessions-step4.md): this PC has no task for it, so none of the rules
+            // below may see its hook here. The hook goes to the paired PC, whose rules run it against the task (Hosted
+            // answers Pending and the caller polls), or, when it cannot go, gets the quiet answer step 3 gave. After the
+            // keep-warm split on purpose: a keep-warm round is this PC's own business and must not reach the task as a turn.
             .Match(found => KeptWarm(found.hook, found.request.From)
-                    || HostedFor(found.hook.SessionId, Folder(found.request.From) ?? Folder(found.hook.Folder)).HasValue
                 ? Quiet
-                : Heard(found.request, found.hook), ControlReply.Fail);
+                : HostedHook(found.hook.SessionId, Folder(found.request.From) ?? Folder(found.hook.Folder), rest)
+                    .GetValueOrDefault(() => Heard(found.request, found.hook)), ControlReply.Fail);
 
-    // The paired PC a session runs for, when this PC hosts it (TaskSessionCommands.HostedFor); none for every other one.
-    Maybe<string> HostedFor(string? sessionId, string? folder) =>
-        string.IsNullOrWhiteSpace(sessionId) ? Maybe<string>.None : taskSessions?.HostedFor(sessionId.Trim(), folder) ?? Maybe<string>.None;
+    // The answer for a hosted session's hook (TaskSessionCommands.Hosted); none for every other session's.
+    Maybe<ControlReply> HostedHook(string? sessionId, string? folder, IReadOnlyList<string> rest) =>
+        string.IsNullOrWhiteSpace(sessionId) || taskSessions is null
+            ? Maybe<ControlReply>.None
+            : taskSessions.Hosted(new HostedCaller(sessionId.Trim(), folder, [ControlArguments.ClaudeHookVerb, .. rest], Hook: true));
 
     // A NEW CLAUDE PROCESS FOR A SESSION ORPHANS ITS COMMENT WAITER (task 36c683c2). The waiter a turn's Stop starts
     // (claude-wait-hook.cmd) outlives the process that started it, and its generation stays in the gen file, so Deskbar
@@ -370,7 +376,14 @@ public sealed partial class RemoteControl
         permissions is not null
         && manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true }
         && hook is { Headless: false }
-        && hook.DialogQuestionOnPage.HasValue;
+        && hook.DialogQuestionOnPage.HasValue
+        // A session on the paired server (remote sessions step 4, review V12) has no card here: its permission hook
+        // registers on the server, which does not relay cards yet, so the question says "answer in the terminal" from the
+        // start rather than pointing at a card that never comes.
+        && !RunsElsewhere(hook.SessionId);
+
+    // Whether a session runs on the paired server and reaches this PC only through its calls (TaskService.HostOf).
+    bool RunsElsewhere(string sessionId) => tasks?.HostOf(sessionId).HasValue ?? false;
 
     // A dialog question either lead may have put on the task: the page's, or the terminal's (placed so, or reworded to it).
     // The hook carries the text as the session wrote it, and the board stores a question with any absolute picture path

@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Domain;
 using Deskbar.Core.Tasks;
 // System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
@@ -1890,50 +1891,90 @@ public class RemoteControlClaudeHookTests
         Assert.True(tasks.WasAttended("real"));
     }
 
-    // --- a session this PC runs for the paired PC (remote sessions step 3, TaskSessionCommands.HostedFor) ---
+    // --- a session this PC runs for the paired PC (remote sessions step 4, TaskSessionCommands.Hosted) ---
 
     const string HostedId = "abcd1234-1111-2222-3333-444444444444";
+
+    // What the gate handed to Hosted, in order; the fake answers Pending for the hosted id and None for every other.
+    readonly List<HostedCaller> carried = [];
+    static readonly ControlReply PendingReply = new(ControlReply.Pending, "ticket 3000");
 
     RemoteControl HostingControl(WorkspaceManager manager) =>
         new(manager, tasks: tasks, longPath: LongPath,
             taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
             {
-                HostedFor = (id, _) => id == HostedId ? "LAPTOP" : Maybe<string>.None,
+                Hosted = caller =>
+                {
+                    carried.Add(caller);
+                    return caller.SessionId == HostedId ? PendingReply : Maybe<ControlReply>.None;
+                },
+                ProxyWait = ticket => new ControlReply(ControlReply.Ok, $"answered {ticket}"),
             });
 
-    string HostedHook(WorkspaceManager manager, string hookEvent, string session) =>
+    ControlReply HostedHook(WorkspaceManager manager, string hookEvent, string session) =>
         HostingControl(manager).Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo,
-            "--json", HookOf(hookEvent, session, "startup", "")]).Output;
+            "--json", HookOf(hookEvent, session, "startup", "")]);
 
-    // It has no task here: no offer to join or create one, no reminder, not marked attended, so never adopted either.
+    // Its hooks go to the paired PC: the caller gets Pending, and nothing here runs (no offer, not attended, no task).
     [Fact]
-    public void Hosted_session_gets_no_offer_and_is_not_attended()
+    public void Hosted_session_hooks_are_carried_to_the_paired_pc()
     {
         var manager = Started();
         tasks.AddNote("Fix the strip", IdOf(manager, "Deskbar"));
 
-        Assert.Equal("", HostedHook(manager, "SessionStart", HostedId));
-        Assert.Equal("", HostedHook(manager, "UserPromptSubmit", HostedId));
-        Assert.Equal("", HostedHook(manager, "Stop", HostedId));
+        Assert.Equal(PendingReply, HostedHook(manager, "SessionStart", HostedId));
+        Assert.Equal(PendingReply, HostedHook(manager, "Stop", HostedId));
         Assert.False(tasks.WasAttended(HostedId));
+        var hook = carried.First(c => c.SessionId == HostedId);
+        Assert.True(hook.Hook);
+        Assert.Equal("claude-hook", hook.Args[0]);
+        Assert.Contains("--json", hook.Args);
         // Any other session on the same control is offered tasks as always.
-        Assert.Contains("task new", HostedHook(manager, "SessionStart", "mine"));
+        Assert.Contains("task new", HostedHook(manager, "SessionStart", "mine").Output);
     }
 
-    // Nor can it make or join a task here: every session form is refused, naming the PC its task is on.
+    // Its task commands go too, with --session or, for the forms without it, the caller's own session (--caller-session,
+    // which the client appends and which no handler ever sees).
     [Fact]
-    public void Hosted_session_task_commands_are_refused()
+    public void Hosted_session_task_commands_are_carried_and_the_caller_session_is_taken_off()
     {
         var manager = Started();
         var control = HostingControl(manager);
 
         var made = control.Execute(["task", "new", "Stray", "--session", HostedId, "--from", Repo]);
-        var line = control.Execute(["task", "status-line", "Busy", "--session", HostedId, "--from", Repo]);
+        var shown = control.Execute(["task", "list", "--from", Repo, ControlArguments.CallerSessionOption, HostedId]);
+        var report = control.Execute(["report", "Broken", "--from", Repo, ControlArguments.CallerSessionOption, HostedId]);
 
-        Assert.Equal(ControlReply.Failed, made.ExitCode);
-        Assert.Contains("LAPTOP", made.Output);
-        Assert.Equal(ControlReply.Failed, line.ExitCode);
+        Assert.Equal(PendingReply, made);
+        Assert.Equal(PendingReply, shown);
+        Assert.Equal(PendingReply, report);
         Assert.Empty(tasks.Board.Tasks.Where(t => t.Title == "Stray"));
+        Assert.All(carried, c => Assert.False(c.Hook));
+        Assert.All(carried, c => Assert.DoesNotContain(ControlArguments.CallerSessionOption, c.Args));
+        Assert.Equal(["task", "list", "--from", Repo], carried[1].Args);
+    }
+
+    // A session this PC does not host runs here, its --caller-session taken off before the handler reads the words.
+    [Fact]
+    public void Own_session_task_commands_run_here_without_the_caller_session()
+    {
+        var manager = Started();
+        var control = HostingControl(manager);
+
+        var made = control.Execute(["task", "new", "Mine", "--session", "mine", "--from", Repo, ControlArguments.CallerSessionOption, "mine"]);
+
+        Assert.Equal(ControlReply.Ok, made.ExitCode);
+        Assert.Single(tasks.Board.Tasks.Where(t => t.Title == "Mine"));
+    }
+
+    // `proxy-wait <ticket>` is answered from the hosted calls (the app answers it before the dispatcher; this is the arm
+    // every other caller reaches).
+    [Fact]
+    public void Proxy_wait_asks_the_hosted_calls()
+    {
+        var reply = HostingControl(Started()).Execute([ControlArguments.ProxyWaitVerb, "abc"]);
+
+        Assert.Equal("answered abc", reply.Output);
     }
 
     // --- only the sessions Deskbar started get a task (task 00cf2ab1, AppState.ClaudeOwnSessionsOnly) ---

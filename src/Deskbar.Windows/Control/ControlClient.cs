@@ -84,13 +84,50 @@ public static class ControlClient
         var deadline = DateTime.UtcNow + wait;
         var hook = ControlArguments.IsClaudeHook(forwarded);
         var (connectTimeout, replyTimeout) = hook ? (HookConnectTimeout, HookReplyTimeout) : (ConnectTimeout, ReplyTimeout);
-        var reply = await SendAsync(pipeName, forwarded, connectTimeout, replyTimeout).ConfigureAwait(false);
+        var reply = await Answered(pipeName, hook, await SendAsync(pipeName, forwarded, connectTimeout, replyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
         while (reply.ExitCode == ControlReply.NothingMatched && DateTime.UtcNow + RetryInterval < deadline)
         {
             await Task.Delay(RetryInterval).ConfigureAwait(false);
-            reply = await SendAsync(pipeName, forwarded, connectTimeout, replyTimeout).ConfigureAwait(false);
+            reply = await Answered(pipeName, hook, await SendAsync(pipeName, forwarded, connectTimeout, replyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
         }
         return reply;
+    }
+
+    // A HOSTED SESSION'S CALL (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md, "The
+    // central choice"). On a PC that runs sessions for another, such a session's hook or task command goes to the other PC,
+    // and the pipe cannot wait for that: it has one instance (ControlPipeServer), so a call held open across the link would
+    // make every other session's hook miss its connect. The pipe answers Pending at once, "<ticket> <budget ms>", and the
+    // waiting is done here, in the caller's own process: `proxy-wait <ticket>` every ProxyPoll, each a quick request the
+    // app answers without its UI thread, until a final answer. The server resolves every ticket by its budget (the client's
+    // answer, or what the session is told when none came), so this loop ends with the server's word; ProxyGrace past the
+    // budget is only for a server that stopped answering at all. A pipe busy past the connect wait (NotRunning) means ask
+    // again, never that the call failed. Pending itself never leaves this method.
+    static readonly TimeSpan ProxyPoll = TimeSpan.FromMilliseconds(150);
+    static readonly TimeSpan ProxyGrace = TimeSpan.FromSeconds(2);
+
+    static readonly ControlReply ProxyGaveUp = ControlReply.Fail(
+        "Deskbar did not say whether the PC that owns this task took the command. It may have: check with `task show` before repeating it.");
+
+    // A hook that gets no word gets the empty answer a hook gets from a Deskbar that is not running (ControlArguments.HookReply):
+    // whatever a hook prints may reach the session's context or be read as a decision.
+    static async Task<ControlReply> Answered(string pipeName, bool hook, ControlReply reply)
+    {
+        if (reply.ExitCode != ControlReply.Pending) return reply;
+        var gaveUp = hook ? new ControlReply(ControlReply.Ok, "") : ProxyGaveUp;
+        var words = reply.Output.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 1) return gaveUp;
+        var budget = words.Length > 1 && long.TryParse(words[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var ms)
+            ? TimeSpan.FromMilliseconds(Math.Clamp(ms, 0, 600_000))
+            : TimeSpan.FromSeconds(30);
+        var deadline = DateTime.UtcNow + budget + ProxyGrace;
+        IReadOnlyList<string> poll = [ControlArguments.ProxyWaitVerb, words[0]];
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(ProxyPoll).ConfigureAwait(false);
+            var answer = await SendAsync(pipeName, poll, HookConnectTimeout, HookReplyTimeout).ConfigureAwait(false);
+            if (answer.ExitCode is not (ControlReply.Pending or ControlReply.NotRunning)) return answer;
+        }
+        return gaveUp;
     }
 
     // claude-wait's road (see WaiterPatience): the ordinary waits, and "not running" asked again until `patience` runs out.

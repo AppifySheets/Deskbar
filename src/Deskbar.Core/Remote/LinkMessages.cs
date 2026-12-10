@@ -28,6 +28,8 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(Ping), "ping")]
 [JsonDerivedType(typeof(StartHosted), "start-hosted")]
 [JsonDerivedType(typeof(HostedRows), "hosted-rows")]
+[JsonDerivedType(typeof(ProxyCall), "proxy-call")]
+[JsonDerivedType(typeof(ProxyReply), "proxy-reply")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -89,6 +91,20 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
 // of, ended and refused ones included, so the client can tell "ended" from "not sent".
 public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage;
 
+// ---- the hosted session's calls (remote sessions step 4, plan PR A) ----
+
+// Server to client: a hook call or a task command that a hosted session made on the server, for the client to run
+// against its own task as if it had come in on its own pipe. Id names the call, so the reply can find its ticket and a
+// repeat of the same call (PR B's outbox) is answered without running twice. TaskId is the client's task the session
+// was started for; SessionId is Claude's session id, the same on both machines. Args are the pipe arguments as the
+// session's own Deskbar got them (the client translates the server's folders to its own). Deadline: when the server
+// stops waiting and answers the session itself, so a call that arrives later is not run (its answer would go nowhere,
+// and the session was told it may have to repeat it).
+public sealed record ProxyCall(Guid Id, Guid TaskId, string SessionId, ValueList<string> Args, DateTimeOffset Deadline) : LinkMessage;
+
+// Client to server: what running a ProxyCall answered, exit code and output as the pipe would have returned them.
+public sealed record ProxyReply(Guid Id, int ExitCode, string Output) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -103,6 +119,10 @@ public static class LinkFeatures
 {
     // The server takes StartHosted and sends HostedRows. Listed only while its role is on.
     public const string HostedStart = "hosted-start";
+
+    // The client runs ProxyCall and answers ProxyReply (step 4). Listed by the client; the server proxies a hosted
+    // session's calls only to a client that listed it, and answers them itself otherwise.
+    public const string HostedProxy = "hosted-proxy";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

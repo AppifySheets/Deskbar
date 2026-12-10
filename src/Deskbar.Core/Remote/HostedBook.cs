@@ -72,6 +72,14 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             || (shortId is not null && s.ShortId == shortId)
             || (sessionId is not null && s.ShortId is { Length: > 0 } sid && sessionId.StartsWith(sid, StringComparison.OrdinalIgnoreCase)));
 
+    // The client's task a hosted session runs for, matched as IsHosted matches (step 4: a hook or command of that session
+    // is carried to that task). None for every session this PC does not host.
+    public Maybe<Guid> TaskOf(string sessionId) =>
+        Sessions.FirstOrDefault(s => s.SessionId == sessionId
+            || (s.ShortId is { Length: > 0 } sid && sessionId.StartsWith(sid, StringComparison.OrdinalIgnoreCase))) is { } found
+            ? found.TaskId
+            : Maybe<Guid>.None;
+
     // A poll of `claude agents`. A record whose session is listed with a process is running (again, if it had ended) and
     // learns its session id and busy state; listed without one, its process is gone and it has ended; missing for ListLag
     // past its last listing (or its start), it has ended. A start stuck past StartLimit is refused. Finished records go

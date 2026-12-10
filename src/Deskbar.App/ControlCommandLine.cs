@@ -57,9 +57,10 @@ static class ControlCommandLine
     // (ControlConsole.SendChecked; Deskbar task 30a1e404): the server answers on the UI thread and must not wait on a page.
     static (IReadOnlyList<string> Forwarded, ControlReply Reply) Asked(IReadOnlyList<string> command)
     {
-        var forwarded = ControlArguments.WithInput(
+        // Last, the session id for a PC that runs sessions for another (ControlArguments.WithCallerSession, remote sessions step 4).
+        var forwarded = ControlArguments.WithCallerSession(ControlArguments.WithInput(
             ControlArguments.WithCallerFolder(ControlArguments.WithCaller(command, Environment.GetEnvironmentVariable("CLAUDECODE")), Environment.CurrentDirectory),
-            ControlConsole.ReadStandardInput);
+            ControlConsole.ReadStandardInput), Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"));
         return (forwarded, ControlArguments.HookReply(forwarded,
             ControlConsole.SendChecked(forwarded, () => ControlClient.RunAsync(ClientPipeName, forwarded))));
     }

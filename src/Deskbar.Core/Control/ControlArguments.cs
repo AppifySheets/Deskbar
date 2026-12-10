@@ -202,6 +202,35 @@ public static class ControlArguments
             : args;
     }
 
+    // A FOURTH (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md, "Which calls are a
+    // hosted session's"): `task` and `report` run from inside a Claude session carry that session's id, which Claude Code
+    // puts in its tools' environment as CLAUDE_CODE_SESSION_ID (measured on 2.1.341; a subagent carries its parent's). A
+    // PC that runs sessions for another PC needs it to tell a hosted session's `task show` or `report` from the person's
+    // own, since only the hosted one's belongs to the other PC's task list. Appended after everything else, and taken off
+    // again by RemoteControl.Execute before any handler reads the arguments (SplitCallerSession), so no handler ever sees
+    // it and the `--from`-always-last rule above still holds where it is read.
+    public const string CallerSessionOption = "--caller-session";
+
+    static readonly string[] AboutTheCallerSession = ["task", "report"];
+
+    public static IReadOnlyList<string> WithCallerSession(IReadOnlyList<string> args, string? sessionId) =>
+        args.Count > 0 && AboutTheCallerSession.Contains(args[0], StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(sessionId)
+            ? [.. args, CallerSessionOption, sessionId.Trim()]
+            : args;
+
+    /// <summary>
+    /// The arguments without the client's trailing `--caller-session <id>` pair, and that id (null when absent). Only a
+    /// pair at the very end counts: that is where the client puts it, and a typed one earlier is the person's text.
+    /// </summary>
+    public static (IReadOnlyList<string> Args, string? CallerSession) SplitCallerSession(IReadOnlyList<string> args) =>
+        args.Count >= 3 && args[^2] == CallerSessionOption
+            ? (args.Take(args.Count - 2).ToList(), args[^1])
+            : (args, null);
+
+    // The verb a waiting caller polls with (ControlClient, ControlReply.Pending): `proxy-wait <ticket>`. Internal, like the
+    // hook verbs: nobody types it.
+    public const string ProxyWaitVerb = "proxy-wait";
+
     static IReadOnlyList<string> WithoutFromPairs(IReadOnlyList<string> args) =>
         args.Select((word, i) => (word, i))
             .Where(x => x.word != "--from" && !(x.i > 0 && args[x.i - 1] == "--from"))

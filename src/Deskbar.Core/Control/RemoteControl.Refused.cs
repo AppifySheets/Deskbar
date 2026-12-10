@@ -57,7 +57,10 @@ public sealed partial class RemoteControl
         permissions is not null
         && manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true }
         && hook is { Headless: false }
-        && (IsManagerFolder(folder) || service.Board.TaskOf(hook.SessionId).HasValue);
+        && (IsManagerFolder(folder) || service.Board.TaskOf(hook.SessionId).HasValue)
+        // Not a session on the paired server (remote sessions step 4, review V12): the marker this writes is read by the
+        // session's claude-retry script, which runs on the server and never sees this PC's inbox.
+        && !RunsElsewhere(hook.SessionId);
 
     // A SESSION THAT ENDED makes no retry, so its records and marker go; otherwise nothing takes a marker away once the
     // session stops making tool calls (review of the branch). Not a headless run's end: a `claude -p --resume` of the same

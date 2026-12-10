@@ -6,6 +6,7 @@ using System.Text.Json;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
 using Deskbar.Core.Control;
+using Deskbar.Core.Domain;
 using Deskbar.Core.Persistence;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
@@ -26,9 +27,11 @@ namespace Deskbar.App.Remote;
 // re-sends find it and change nothing; an ended or refused record is replaced by a new start. Nothing here answers a
 // StartHosted directly: the rows are the answer, sent after every start's record and outcome and after every poll.
 //
-// A hosted session has no task on this PC. It is known by its ids (R4), and HostedFor/IsHosted let the hooks, the pipe's
-// task commands and the keeper leave it alone until step 4 connects it to its task on the client. The one exception to
-// "never by folder" is the few seconds of `claude --bg` itself, before the short id is known (HostedFor).
+// A hosted session has no task on this PC. It is known by its ids (R4). IsHosted keeps the keeper from adopting it, and
+// Hosted (step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md) carries its hooks and task commands to
+// the client, which runs them against the task (ProxyCall, ProxyReply, HostedCalls). The one place a folder counts is the
+// few seconds of `claude --bg` itself, before the short id is known: a hook from that folder is HELD until the launch
+// names its session, and sent only if the ids match (HostedCalls.Confirm).
 //
 // Threads: StartHosted arrives on the link's pool thread and is handed to the pool at once (IRemoteLink.FromClient).
 // The book is guarded by gate; git and claude run outside it. Git work is serialised per repo, and the plan of where the
@@ -54,7 +57,9 @@ public sealed class RemoteHosting : IDisposable
     readonly ConcurrentDictionary<string, SemaphoreSlim> repoLocks = new(StringComparer.OrdinalIgnoreCase);
     readonly CompositeDisposable subscriptions = new();
     HostedBook book;
-    // The folders a `claude --bg` is running in now, by task (under gate). See HostedFor.
+    // The calls of hosted sessions waiting for the client's answer (step 4). Has its own lock.
+    readonly HostedCalls calls = new(() => DateTimeOffset.Now);
+    // The folders a `claude --bg` is running in now, by task (under gate). See Hosted.
     System.Collections.Immutable.ImmutableDictionary<Guid, string> launching = System.Collections.Immutable.ImmutableDictionary<Guid, string>.Empty;
 
     /// <param name="stateFolder">The remote state folder (…\Deskbar\remote); the records are kept in hosted.json there.</param>
@@ -75,24 +80,68 @@ public sealed class RemoteHosting : IDisposable
 
         subscriptions.Add(link.FromClient.OfType<StartHosted>()
             .Subscribe(start => _ = Task.Run(() => Start(start))));
+        // The client's answers to hosted calls. Replied only takes a lock, so it runs on the receive loop as it is.
+        subscriptions.Add(link.FromClient.OfType<ProxyReply>()
+            .Subscribe(reply =>
+            {
+                if (!calls.Replied(reply)) trace($"remote hosting: a late or unknown answer {reply.Id:N} dropped");
+            }));
         subscriptions.Add(live.Subscribe(Polled));
     }
 
     /// <summary>
-    /// The paired client's name when this PC hosts the session with this id (TaskSessionCommands.HostedFor). Called on
-    /// the UI thread for every hook, so it never waits (review finding 1). A hook can come from a hosted session before
-    /// `claude --bg` has returned its short id; for exactly that window a session in a folder a launch is running in counts
-    /// as hosted. The person's own session started in that very folder in those seconds is the price, and it only goes
-    /// unoffered a task once.
+    /// A call that may be a hosted session's (TaskSessionCommands.Hosted, remote sessions step 4). None when this PC does
+    /// not host that session, so the call runs here. For a hosted one: Pending with a ticket while the call goes to the
+    /// client, or at once what the session is told when it cannot go (HostedCallFallback). Called on the UI thread for
+    /// every hook and task command, so it never waits: the send runs on the pool, and its failure resolves the ticket.
+    ///
+    /// Hosted by id (the record's session id, or its short id as a prefix of the session id). A call from a folder a
+    /// launch is running in, before that launch has printed its short id, is held, never sent on the folder alone: the
+    /// person may run a session of their own in that clone (review V3). One launch per repo runs at a time (the repo lock
+    /// in Run), so a folder names at most one task.
     /// </summary>
-    public Maybe<string> HostedFor(string sessionId, string? folder)
+    public Maybe<ControlReply> Hosted(HostedCaller caller)
     {
-        bool hosted;
+        Guid taskId;
+        string? held = null;
         lock (gate)
-            hosted = book.IsHosted(sessionId, null)
-                     || (folder is not null && launching.Values.Any(f => FolderPath.Same(f, folder, LongPath.Of)));
-        return hosted ? (link.Server.PeerMachine ?? "the paired PC") : Maybe<string>.None;
+        {
+            if (book.TaskOf(caller.SessionId) is { HasValue: true } byId)
+                taskId = byId.Value;
+            else if (caller.Folder is { } folder
+                     && launching.FirstOrDefault(l => FolderPath.Same(l.Value, folder, LongPath.Of)) is { Value: not null } launch)
+                (taskId, held) = (launch.Key, launch.Value);
+            else
+                return Maybe<ControlReply>.None;
+        }
+
+        var machine = link.Server.PeerMachine ?? "the paired PC";
+        if (link.Server.State != LinkState.Connected || !link.Server.PeerFeatures.Contains(LinkFeatures.HostedProxy))
+            return HostedCallFallback.NotSent(caller.Hook, machine);
+        var budget = caller.Hook ? HostedCalls.HookBudget : HostedCalls.CommandBudget;
+        var call = new ProxyCall(Guid.NewGuid(), taskId, caller.SessionId, caller.Args.ToValueList(), DateTimeOffset.Now + budget);
+        if (HostedCallFallback.Sized(call) is not { HasValue: true } sized)
+        {
+            trace($"remote hosting: a call of {caller.SessionId} is too big for the link; answered here");
+            return HostedCallFallback.NotSent(caller.Hook, machine);
+        }
+        var pending = calls.Open(sized.Value, HostedCallFallback.TimedOut(caller.Hook, machine), held);
+        if (held is null) Send(sized.Value);
+        return pending;
     }
+
+    /// <summary>`proxy-wait <ticket>` (TaskSessionCommands.ProxyWait): answered from the tickets, without the UI thread.</summary>
+    public ControlReply ProxyWait(string ticket) => calls.Poll(ticket);
+
+    // One call to the client, on the pool; a failed send gives the session its fallback at once rather than at the deadline.
+    void Send(ProxyCall call) =>
+        _ = Task.Run(async () =>
+        {
+            var sent = await link.ToClient(call).ConfigureAwait(false);
+            if (sent.IsSuccess) return;
+            trace($"remote hosting: call {call.Id:N} of {call.SessionId} not sent: {sent.Error}");
+            calls.Failed(call.Id);
+        });
 
     /// <summary>Whether a listed session is one this PC hosts (the keeper's adoption exclusion).</summary>
     public bool IsHosted(ClaudeAgent agent)
@@ -200,11 +249,15 @@ public sealed class RemoteHosting : IDisposable
             return started
                 .Bind(stdout => ClaudeAgents.ShortIdFromStart(stdout).ToResult($"claude started but printed no session id: {stdout}"))
                 .Map(shortId => new Ran(folder.Value, shortId))
-                .Tap(ran => Attempt(start.TaskId, attempt, s => s with { ShortId = ran.ShortId }));
+                .Tap(ran => Attempt(start.TaskId, attempt, s => s with { ShortId = ran.ShortId }))
+                // The hooks the session made while it launched (its SessionStart, most of all) go now, if they are its own.
+                .Tap(ran => calls.Confirm(folder.Value, ran.ShortId).ToList().ForEach(Send));
         }
         finally
         {
             lock (gate) launching = launching.Remove(start.TaskId);
+            // Whatever is still held for this folder was not the launched session's: it gets its fallback now.
+            calls.Unconfirmed(folder.Value);
         }
     }
 

@@ -156,10 +156,34 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public ControlReply Execute(IReadOnlyList<string> args) =>
-        args.Count == 0
+    // The client's trailing `--caller-session <id>` (ControlArguments.WithCallerSession, remote sessions step 4) is taken off
+    // first, so no handler below ever sees it. It is read here for one thing: on a PC that runs sessions for another, a
+    // `task` or `report` from such a session belongs to the other PC's task list and is carried there (Hosted).
+    public ControlReply Execute(IReadOnlyList<string> args)
+    {
+        if (args.Count == 0) return ControlReply.Fail(ControlUsage.Text);
+        var (plain, callerSession) = ControlArguments.SplitCallerSession(args);
+        return plain.Count == 0
             ? ControlReply.Fail(ControlUsage.Text)
-            : Dispatch(args[0].ToLowerInvariant(), args.Skip(1).ToArray());
+            : HostedCommand(plain, callerSession).GetValueOrDefault(() => Dispatch(plain[0].ToLowerInvariant(), plain.Skip(1).ToArray()));
+    }
+
+    // A HOSTED SESSION'S `task` OR `report` (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md):
+    // the session is the one the command names with --session, else the caller's own (--caller-session). When this PC runs
+    // that session for a task on the paired PC, the command goes there (TaskSessionCommands.Hosted answers Pending, or what
+    // the session is told when it cannot go); otherwise None and the command runs here as it always did. Hooks have their
+    // own gate in ClaudeHook, after the keep-warm split.
+    Maybe<ControlReply> HostedCommand(IReadOnlyList<string> args, string? callerSession)
+    {
+        if (taskSessions is null || !(args[0].Equals("task", StringComparison.OrdinalIgnoreCase) || args[0].Equals("report", StringComparison.OrdinalIgnoreCase)))
+            return Maybe<ControlReply>.None;
+        var named = Enumerable.Range(0, args.Count - 1).Where(i => args[i] == "--session").Select(i => args[i + 1]).LastOrDefault();
+        var session = (named ?? callerSession)?.Trim();
+        var from = Enumerable.Range(0, args.Count - 1).Where(i => args[i] == "--from").Select(i => args[i + 1]).LastOrDefault();
+        return string.IsNullOrEmpty(session)
+            ? Maybe<ControlReply>.None
+            : taskSessions.Hosted(new HostedCaller(session, Folder(from), args, Hook: false));
+    }
 
     // One arm per command, matched on the verb AND the shape of its arguments, so a command given the
     // wrong number of them falls through to the arm that prints that command's own usage line.
@@ -188,6 +212,9 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // A permission hook registering its question (RemoteControl.Permission.cs). There is no verb that answers one.
         (ControlArguments.ClaudePermissionVerb, _) => ClaudePermission(rest),
         ("task", _) => Task(rest),
+        // A hosted session's caller asking whether the paired PC has answered its call yet (ControlReply.Pending; remote
+        // sessions step 4). The app answers it before the dispatcher; this arm is the same answer for every other caller.
+        (ControlArguments.ProxyWaitVerb, [var ticket]) => taskSessions?.ProxyWait(ticket) ?? HostedCalls.Unknown,
         // The Sort menu's twin (task b6afd4f1): `tasks-window sort <how>`.
         ("tasks-window", ["sort", var how]) => TasksWindowSort(how),
         ("tasks-window", [var state]) => TasksWindow(state),
