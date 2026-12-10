@@ -135,12 +135,20 @@ public static class CommentWake
     public const string HostedNote =
         "This task's Claude session runs on the other PC, and comments do not reach it there yet, so this one was not sent.";
 
+    /// <summary>What the thread says when the task's newest session ran on the paired server and ended, and nothing may start.</summary>
+    public const string HostedEndedNote =
+        "This task's last Claude session ran on the other PC and has ended, so the comment was not sent. Start Claude on this to go on.";
+
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
         Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default) =>
         // A live session on the paired server holds the task (see HostedNote): nothing is resumed or started here beside it.
         task.Sessions.Any(session => session is { Hosted: true, IsLive: true })
             ? new WakePlan.Nothing(HostedNote)
+        // The newest session ran on the server and ended: the work since lives there, so an older session of this PC is not
+        // the one to wake (review of PR C, finding 6). A new start goes the setting's way (HostedStarts) where one may.
+        : task.Sessions.MaxBy(session => session.Joined) is { Hosted: true }
+            ? startsNew && task.IsOpen ? new WakePlan.StartNew() : new WakePlan.Nothing(HostedEndedNote)
         : task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
             // A session waiting on a question at its start, and none running (see the header, Deskbar-reports #32).

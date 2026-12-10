@@ -16,18 +16,25 @@ namespace Deskbar.App.Remote;
 //
 // ClaudeSessions.Start asks Take first, for every start that passed its one-per-task checks. When the task's repo is set to
 // run on the server (`remote run-on`, AppState.SessionHosts), or on the server while this PC is busy and it is, the start
-// leaves the local path: the folder is checked (pushed, clean, an upstream for a worktree), and a StartHosted waits here,
+// leaves the local path: the folder is checked (pushed and clean, SessionHosting.Folder), and a StartHosted waits here,
 // keyed by task, outside the local queue and its cap. A folder that cannot go is started on this PC after all, with the
 // reason in the task's status line.
 //
 // The start is idempotent on the server (RemoteHosting, plan R2), so it is simply sent again, every half minute while the
-// link is up, until a row for the task comes back. A running row with its session id joins that session to the task,
-// marked with the server's id (TaskSession.Host), which every local sweep then leaves alone. A refused row puts the reason
-// in the status line and the next send waits two minutes. A later row saying a joined session ended ends it on the task:
-// only a row ends a hosted session, never its absence from this PC's list.
+// link is up, until a row for the task comes back:
+// - running with its session id: the session joins the task, marked with the server's id (TaskSession.Host), which every
+//   local sweep then leaves alone;
+// - refused: the reason goes in the status line and the next send waits two minutes;
+// - ended, after a starting row was seen (so it is this start's record, not an older one): the session joins as ended if
+//   it was ever listed, and the start is over either way. Sending again would start the task once more on every pass.
+// Only the server's rows end a hosted session: one the server lists as ended, or one missing from the rows altogether,
+// since the rows carry every record the server keeps (plan R12). Never its absence from this PC's own list.
 //
-// Threads: every method runs on the UI thread (the tasks belong to it). Rows and link changes arrive on pool threads and
-// are moved to `ui` at once; git runs on the pool and its awaits come back through the UI's synchronization context.
+// A waiting start is dropped when it no longer applies: the setting now says this PC, the task closed or got a session
+// of its own here, or this PC is no longer paired.
+//
+// Threads: every method runs on the UI thread (the tasks belong to it; ClaudeSessions.Start is only called there). Rows and
+// link changes arrive on pool threads and are moved to `ui` at once; git's awaits come back through the UI's context.
 public sealed class HostedStarts : IDisposable
 {
     /// <summary>What Start answers for a start that went to the server: no local session id to attach to.</summary>
@@ -46,10 +53,17 @@ public sealed class HostedStarts : IDisposable
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
     ImmutableDictionary<Guid, Entry> entries = ImmutableDictionary<Guid, Entry>.Empty;
+    // Starts in their git checks, before they have an entry (review finding 7): a second start of the task in that window
+    // gets the first one's answer instead of running the checks, and maybe a start here, again.
+    ImmutableDictionary<Guid, Task<Result<string>>> checking = ImmutableDictionary<Guid, Task<Result<string>>>.Empty;
 
-    // One start waiting for the server: what is sent, the local folder (the session joins with it), when to send next,
-    // the last status line written (so a line is written once, not every tick) and the last refusal seen (by its time).
-    sealed record Entry(StartHosted Start, string Folder, DateTimeOffset NextSend, string Line, DateTimeOffset? Refused);
+    // Where a waiting start is: sent and not answered yet, being started there, or refused (with the refusal's time on the
+    // server, so each refusal is said once).
+    enum Phase { Waiting, Starting, Refused }
+
+    // One start waiting for the server: what is sent, the local folder (the session joins with it), when to send next, its
+    // phase, and the last status line written (so a line is written once per change).
+    sealed record Entry(StartHosted Start, string Folder, DateTimeOffset NextSend, Phase Phase, DateTimeOffset? Refused, string Line);
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<Maybe<string>> busyHold,
         IScheduler ui, Action<string> trace)
@@ -62,7 +76,8 @@ public sealed class HostedStarts : IDisposable
         this.ui = ui;
         this.trace = trace;
         subscriptions.Add(link.FromServer.OfType<HostedRows>().ObserveOn(ui).Subscribe(Rows));
-        subscriptions.Add(link.Changed.Select(_ => System.Reactive.Unit.Default).Merge(Observable.Interval(Tick, ui).Select(_ => System.Reactive.Unit.Default))
+        subscriptions.Add(link.Changed.Select(_ => System.Reactive.Unit.Default)
+            .Merge(Observable.Interval(Tick, ui).Select(_ => System.Reactive.Unit.Default))
             .ObserveOn(ui).Subscribe(_ => SendDue()));
     }
 
@@ -73,30 +88,44 @@ public sealed class HostedStarts : IDisposable
     public Maybe<Task<Result<string>>> Take(TaskItem task, string folder, Maybe<string> model, Func<Task<Result<string>>> here)
     {
         if (!SessionHosting.ToServer(SessionHosting.Of(manager.State.SessionHosts, folder), busyHold().HasValue))
+        {
+            // Starting here now: a start still waiting for the server would otherwise put a second session on the task
+            // once the link came up (review finding 3).
+            Drop(task.Id, "the setting now starts it on this PC");
             return Maybe<Task<Result<string>>>.None;
+        }
+        if (checking.TryGetValue(task.Id, out var already)) return already;
         // One start per task, as on this PC: one already waiting, or a live session on the server, is the answer.
         if (entries.ContainsKey(task.Id) || task.Sessions.Any(s => s is { Hosted: true, IsLive: true }))
             return Task.FromResult(Result.Success(Sent));
-        return Queue(task, folder, model, here);
+        var queued = Queue(task, folder, model, here);
+        if (!queued.IsCompleted) checking = checking.SetItem(task.Id, queued);
+        return queued;
     }
 
     async Task<Result<string>> Queue(TaskItem task, string folder, Maybe<string> model, Func<Task<Result<string>>> here)
     {
-        var facts = await Facts(folder);
-        var hosted = SessionHosting.Folder(folder, manager.State.ReposFolder, facts);
+        Result<HostedFolder> hosted;
+        try
+        {
+            hosted = SessionHosting.Folder(folder, manager.State.ReposFolder, await Facts(folder));
+        }
+        finally
+        {
+            checking = checking.Remove(task.Id);
+        }
         if (hosted.IsFailure)
         {
             trace($"hosted starts: {task.Id} starts here: {hosted.Error}");
-            Line(task.Id, $"Started on this PC: {hosted.Error}");
+            tasks.SetStatusLine(task.Id, $"Started on this PC: {hosted.Error}").TapError(e => trace($"hosted starts: no status line on {task.Id}: {e}"));
             return await here();
         }
-        if (entries.ContainsKey(task.Id)) return Result.Success(Sent);
         var start = new StartHosted(task.Id, task.Title, hosted.Value,
             ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect)).ToValueList(),
             // The briefing and the task record are carried from step 4, which gives the session its task on the server.
             "", "");
-        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, "", null));
-        trace($"hosted starts: {task.Id} waits for the server ({hosted.Value.Origin}, {hosted.Value.Relative ?? "outside the repos folder"}, {hosted.Value.Branch ?? "main checkout"})");
+        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, null, ""));
+        trace($"hosted starts: {task.Id} waits for the server ({hosted.Value.Origin}, {hosted.Value.Relative ?? "outside the repos folder"}, {hosted.Value.Branch})");
         SendDue();
         return Result.Success(Sent);
     }
@@ -115,24 +144,30 @@ public sealed class HostedStarts : IDisposable
             ahead.IsSuccess && int.TryParse(ahead.Value.Trim(), out var n) ? n : 0);
     }
 
-    // Every start whose time has come is sent while the link is up; while it is down each one's line says so.
+    // Starts that no longer apply go; every start whose time has come is sent while the link is up.
     void SendDue()
     {
         var status = link.Client;
-        var up = status.State == LinkState.Connected && status.PeerFeatures.Contains(LinkFeatures.HostedStart);
-        var machine = status.PeerMachine ?? "the other PC";
+        if (status.State is LinkState.NotPaired or LinkState.Off)
+            entries.Keys.ToList().ForEach(id => Drop(id, "this PC is no longer paired with a server", say: true));
         foreach (var entry in entries.Values.ToList())
         {
-            if (!up)
+            var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == entry.Start.TaskId);
+            if (task is null || !task.IsOpen || task.Sessions.Any(s => s is { IsLive: true, Hosted: false }))
             {
-                Line(entry.Start.TaskId, status.State == LinkState.Connected
-                    ? $"Waits for the server: {machine} runs a Deskbar that cannot start sessions yet."
-                    : "Waits for the server: not connected.");
+                Drop(entry.Start.TaskId, task is null ? "the task is gone" : !task.IsOpen ? "the task is closed" : "it got a session on this PC");
                 continue;
             }
-            Line(entry.Start.TaskId, $"Waits for {machine} to start it.");
-            if (entry.NextSend > ui.Now) continue;
-            entries = entries.SetItem(entry.Start.TaskId, entry with { NextSend = ui.Now + Resend });
+            var up = status.State == LinkState.Connected && status.PeerFeatures.Contains(LinkFeatures.HostedStart);
+            // The waiting line is the waiting phase's only: once the server said starting or refused, its line stands.
+            if (entry.Phase == Phase.Waiting)
+                Line(entry.Start.TaskId, !up
+                    ? status.State == LinkState.Connected
+                        ? $"Waits for the server: {status.PeerMachine ?? "the other PC"} runs a Deskbar that cannot start sessions yet."
+                        : "Waits for the server: not connected."
+                    : $"Waits for {status.PeerMachine ?? "the other PC"} to start it.");
+            if (!up || entry.NextSend > ui.Now) continue;
+            entries = entries.SetItem(entry.Start.TaskId, Current(entry.Start.TaskId) with { NextSend = ui.Now + Resend });
             _ = Send(entry.Start);
         }
     }
@@ -143,34 +178,62 @@ public sealed class HostedStarts : IDisposable
         if (sent.IsFailure) trace($"hosted starts: {start.TaskId} not sent: {sent.Error}");
     }
 
-    // The server's records: joins, refusals and ends.
+    // The server's records: joins, refusals, ends.
     void Rows(HostedRows rows)
     {
         var machine = link.Client.PeerMachine ?? "the other PC";
         foreach (var row in rows.Rows)
         {
-            if (entries.TryGetValue(row.TaskId, out var entry))
+            if (!entries.TryGetValue(row.TaskId, out var entry))
             {
-                if (row is { State: HostedState.Running, SessionId: { Length: > 0 } sessionId })
-                    Join(entry, sessionId, machine);
-                else if (row.State == HostedState.Refused && row.Since != entry.Refused)
+                if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended))
                 {
-                    entries = entries.SetItem(row.TaskId, entry with { Refused = row.Since, NextSend = ui.Now + AfterRefusal });
-                    Line(row.TaskId, $"{machine} did not start it: {row.Problem}. Tried again in two minutes.", force: true);
+                    trace($"hosted starts: {row.TaskId}'s session {ended} ended on {machine}");
+                    tasks.SessionEnded(ended);
                 }
-                else if (row.State == HostedState.Starting)
-                    Line(row.TaskId, $"Starting on {machine}…");
+                continue;
             }
-            else if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended }
-                     && tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == ended)))
+            switch (row.State)
             {
-                trace($"hosted starts: {row.TaskId}'s session {ended} ended on {machine}");
-                tasks.SessionEnded(ended);
+                case HostedState.Running when row.SessionId is { Length: > 0 } sessionId:
+                    Join(entry, sessionId, machine, running: true);
+                    break;
+                case HostedState.Starting when entry.Phase != Phase.Starting:
+                    entries = entries.SetItem(row.TaskId, entry with { Phase = Phase.Starting });
+                    Line(row.TaskId, $"Starting on {machine}…");
+                    break;
+                case HostedState.Refused when row.Since != entry.Refused:
+                    entries = entries.SetItem(row.TaskId, entry with { Phase = Phase.Refused, Refused = row.Since, NextSend = ui.Now + AfterRefusal });
+                    Line(row.TaskId, $"{machine} did not start it: {row.Problem} Tried again in two minutes.");
+                    break;
+                // An ended record counts only once this start was seen starting: before that it is an older run's (review
+                // finding 1). Sending again would start the task anew on every pass.
+                case HostedState.Ended when entry.Phase == Phase.Starting:
+                    if (row.SessionId is { Length: > 0 } endedId && !tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.Sessions.Any(s => s.Id == endedId)))
+                        Join(entry, endedId, machine, running: false);
+                    else
+                        Drop(row.TaskId, $"its session on {machine} ended before it was seen running", say: true);
+                    break;
             }
         }
+        // The rows carry every record the server keeps (plan R12), so a live hosted session none of them names is over: its
+        // record was dropped a day after it ended, or the server lost its file, or this PC paired another server (review
+        // finding 2). Without this the task would hold a live session nothing could ever end.
+        var named = rows.Rows.Where(r => r.SessionId is not null).Select(r => r.SessionId!).ToHashSet();
+        tasks.Board.Tasks
+            .SelectMany(t => t.Sessions.Where(s => s is { Hosted: true, IsLive: true } && !named.Contains(s.Id)).Select(s => (Task: t.Id, s.Id)))
+            .ToList()
+            .ForEach(gone =>
+            {
+                trace($"hosted starts: {gone.Task}'s session {gone.Id} is not among {machine}'s records any more; ended");
+                tasks.SessionEnded(gone.Id);
+            });
     }
 
-    void Join(Entry entry, string sessionId, string machine)
+    bool LiveHosted(Guid taskId, string sessionId) =>
+        tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == sessionId));
+
+    void Join(Entry entry, string sessionId, string machine, bool running)
     {
         // Without the server's id the session would join as one of this PC's and the next reconcile would end it for not
         // being listed here; the row comes again after the next poll, by when the link knows it.
@@ -178,19 +241,32 @@ public sealed class HostedStarts : IDisposable
         entries = entries.Remove(entry.Start.TaskId);
         var session = tasks.NewSession(sessionId, entry.Folder) with { Host = server };
         tasks.Join(entry.Start.TaskId, session)
-            .Tap(() => tasks.SetStatusLine(entry.Start.TaskId, $"Running on {machine}."))
+            .Tap(() =>
+            {
+                if (!running) tasks.SessionEnded(sessionId);
+                tasks.SetStatusLine(entry.Start.TaskId, running ? $"Running on {machine}." : $"Ran on {machine} and ended.");
+            })
             .TapError(e => trace($"hosted starts: {entry.Start.TaskId} could not join {sessionId}: {e}"));
-        trace($"hosted starts: {entry.Start.TaskId} runs on {machine} as {sessionId}");
+        trace($"hosted starts: {entry.Start.TaskId} {(running ? "runs" : "ran")} on {machine} as {sessionId}");
     }
 
-    // The task's status line, written once per change: the tick would otherwise rewrite it every 15 seconds.
-    void Line(Guid taskId, string line, bool force = false)
+    // A waiting start that no longer applies. `say` puts why in the status line, for the ends the person should know about;
+    // the others are replaced by what made them go (a start here, a closed task).
+    void Drop(Guid taskId, string why, bool say = false)
     {
-        if (entries.TryGetValue(taskId, out var entry))
-        {
-            if (!force && entry.Line == line) return;
-            entries = entries.SetItem(taskId, entry with { Line = line });
-        }
+        if (!entries.ContainsKey(taskId)) return;
+        entries = entries.Remove(taskId);
+        trace($"hosted starts: {taskId} no longer waits for the server: {why}");
+        if (say) tasks.SetStatusLine(taskId, $"Not started on the other PC: {why}.").TapError(e => trace($"hosted starts: no status line on {taskId}: {e}"));
+    }
+
+    Entry Current(Guid taskId) => entries[taskId];
+
+    // The task's status line, written once per change.
+    void Line(Guid taskId, string line)
+    {
+        if (!entries.TryGetValue(taskId, out var entry) || entry.Line == line) return;
+        entries = entries.SetItem(taskId, entry with { Line = line });
         tasks.SetStatusLine(taskId, line).TapError(e => trace($"hosted starts: no status line on {taskId}: {e}"));
     }
 

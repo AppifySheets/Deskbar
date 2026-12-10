@@ -60,21 +60,20 @@ public static class SessionHosting
 
     // The folder as the server is told it, or why the start cannot go there (plan, R10). The server works in its own clone,
     // so anything that exists only on this PC would be missing there: uncommitted changes, commits not pushed, a branch
-    // with no upstream. A worktree folder sends its branch, which the server checks out in a worktree of its own; the
-    // repo's main checkout sends none and the server starts in its clone as it is.
+    // with no upstream. Every folder sends its branch, which the server checks out in a worktree of its own.
     public static Result<HostedFolder> Folder(string folder, string? reposFolder, FolderFacts facts)
     {
         if (facts.Origin.HasNoValue) return Result.Failure<HostedFolder>($"{folder} is not a git repo with an origin, so it cannot run on the other PC.");
         if (GitOrigin.RepoOfUrl(facts.Origin.Value).HasNoValue)
             return Result.Failure<HostedFolder>($"Only GitHub repos can run on the other PC for now, and {facts.Origin.Value} is not one.");
         if (facts.Dirty) return Result.Failure<HostedFolder>($"{folder} has uncommitted changes the other PC would not have.");
-        var worktree = ClaudeStart.RepoOf(folder) != folder;
-        if (worktree && facts.Upstream.HasNoValue) return Result.Failure<HostedFolder>($"{folder} is on a branch with no upstream; push it first.");
-        if (facts.Upstream.HasValue && facts.Ahead > 0)
+        // The main checkout as much as a worktree (review of PR C, finding 4): the server never starts in its clone's own
+        // checkout, which may be behind origin or on another branch, but in a worktree at origin's copy of this branch.
+        if (facts.Upstream.HasNoValue) return Result.Failure<HostedFolder>($"{folder} is on a branch with no upstream; push it first.");
+        if (facts.Ahead > 0)
             return Result.Failure<HostedFolder>($"{folder} has {facts.Ahead} commit{(facts.Ahead == 1 ? "" : "s")} not pushed; push first.");
-        var branch = worktree ? BranchOf(facts.Upstream.Value) : Result.Success<string?>(null);
-        if (branch.IsFailure) return Result.Failure<HostedFolder>(branch.Error);
-        return new HostedFolder(RelativeTo(reposFolder, ClaudeStart.RepoOf(folder).TrimEnd('\\', '/')), facts.Origin.Value, branch.Value);
+        return BranchOf(facts.Upstream.Value)
+            .Map(branch => new HostedFolder(RelativeTo(reposFolder, ClaudeStart.RepoOf(folder).TrimEnd('\\', '/')), facts.Origin.Value, branch));
     }
 
     // "origin/feature/x" is branch "feature/x"; an upstream on another remote is not one the server's clone has.
