@@ -2486,6 +2486,8 @@ public partial class App : Application
             usagePace: () => claudeSessions is { } paced ? (paced.CurrentPace(), paced.Waiting()) : null,
             // The Stop hook's own nudges stop inside the reserve too (usage pacing step 3).
             automaticWorkStopped: () => claudeSessions?.StopsAutomaticWork() ?? false,
+            // Deskbar task 861bbb5a: a priority task's Stop is still nudged then.
+            priorityRuns: id => claudeSessions?.PriorityRuns(id) ?? false,
             // `usage`'s dead reckoning (usage pacing step 2): read when the command arrives, since ClaudeSessions is
             // built further down.
             usageEstimate: () => claudeSessions?.Estimate,

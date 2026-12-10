@@ -188,8 +188,9 @@ public static class BusyPause
             .Where(c => !inFlight.Contains(c.SessionId))
             // A PRIORITY TASK IS NOT HELD BY THE BUSY MACHINE (Deskbar task 861bbb5a, TaskItem.Priority): Step treats it as it
             // treats a FINISHED one (the header), with its own "may carry on", which the 5% usage line and his hold decide.
-            .Select(c => c.Priority && !c.Finished
-                ? Step(spell, mayCarryOn, priorityMayCarryOn, room ?? ReapRoom.None, c with { Finished = true })
+            // A merged priority task carries on when either rule lets it (review).
+            .Select(c => c.Priority
+                ? Step(spell, mayCarryOn, priorityMayCarryOn || c.Finished && finishedMayCarryOn, room ?? ReapRoom.None, c with { Finished = true })
                 : Step(spell, mayCarryOn, finishedMayCarryOn, room ?? ReapRoom.None, c))
             .Where(step => step.HasValue)
             .Select(step => step.Value)
