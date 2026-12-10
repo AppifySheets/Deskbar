@@ -222,10 +222,16 @@ public partial class TasksWindow
     // holds them and the session's items together. `earlierFolded`: the thread shows only its latest comments.
     IReadOnlyList<UIElement> ChatStreamFor(TaskRowView row, IReadOnlyList<TaskCommentView> shown, bool earlierFolded)
     {
+        // A comment at its place in time order: on a task's page, the question the task waits on is the live card
+        // (LiveQuestionCard) and a question it no longer waits on is a past card (PastQuestionCard), else a bubble.
+        UIElement DrawnInTime(TaskCommentView comment) =>
+            LiveQuestionCard(row, comment) ? CommentOf(comment, row.Id, AskCaption(row), LiveQuestionTag)
+            : PastQuestionCard(row, comment) ? CommentOf(comment, row.Id, AskCaption(row, past: true), PastQuestionTag)
+            : CommentOf(comment, row.Id);
         if (inboxPage != row.Id || transcript is not { Task: { } followed } poll || followed != row.Id || poll.Source.Kind == ChatSourceKind.None)
-            return ChatThread.WithDays(shown, comment => CommentOf(comment, row.Id));
+            return ChatThread.WithDays(shown, DrawnInTime);
         var comments = GroupedInStream(shown, poll.Latest?.Items ?? [], earlierFolded)
-            .Select(c => ("comment:" + c.Id, c.At, CommentOf(c, row.Id))).ToList();
+            .Select(c => ("comment:" + c.Id, c.At, DrawnInTime(c))).ToList();
         if (stream is null || streamTask != row.Id)
         {
             stream = new ChatStreamPanel(new ChatStreamDeps((ControlTemplate)FindResource("BareRichTextBox"), LinkOpener(row.Id),

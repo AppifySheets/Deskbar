@@ -560,8 +560,9 @@ public partial class TaskDetailWindow : Window
     // BUT ONLY WHILE THE CHAT SHOWS IT ON SCREEN (task 0ff2091c, Petre: "when there's a question and if convo moves, those
     // questions may hide and they shouldn't"). The chat keeps moving after the ask, and a long description or a long chat
     // puts the question's bubble out of view, so the box carries the question again until the bubble is at least half in
-    // the window's view (TasksWindow.BubbleOnShow, the rule the panel's page docks its copy of the question by). The box is
-    // drawn again whenever the scroller moves the bubble across that line (QuestionOnShowChanged).
+    // the window's view (TasksWindow.BubbleOnShow). The box is drawn again whenever the scroller moves the bubble across that
+    // line (QuestionOnShowChanged). (A task's page in the Inbox look has no such box: since task 8da39041 its question is a
+    // card in its chat, at its own place in time, TasksWindow.QuestionCard.cs.)
     // The chat's bubble of the question waiting now (CommentOf), and whether DrawDetail last found it on screen.
     FrameworkElement? questionBubble;
     bool questionShown = true;
@@ -570,8 +571,10 @@ public partial class TaskDetailWindow : Window
     // show, as before task 0ff2091c: the first draw makes the header before the thread, and the layout that follows moves
     // the scroller, which measures it (QuestionOnShowChanged). Visible, not Loaded: the first layout's ScrollChanged comes
     // before Loaded, and a bubble under a collapsed reading panel (the description editor) keeps a stale size.
-    // Measured against the steady view (TasksWindow.PinnedQuestion.cs explains why): the scroller's view plus the room the
-    // question takes in the header while the header carries it (the box's height now, less its height without the question,
+    // Measured against the steady view: the header carrying the question shrinks the scroller's view, and the "half the view"
+    // bar for a tall question shrinks with it, so the bubble would count as on show again, the header would drop the question,
+    // and so on at every layout (a review finding of task 0ff2091c). So the view is the scroller's plus the room the question
+    // takes in the header while the header carries it (the box's height now, less its height without the question,
     // DetailRoomWithout), so the header growing cannot flip the answer back.
     bool QuestionOnShow() =>
         questionBubble is not { IsVisible: true, ActualHeight: > 0 } bubble || !bubble.IsDescendantOf(MainScroller)
