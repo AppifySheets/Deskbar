@@ -1,0 +1,193 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE CLAUDE INBOX, ITS PURE RULES (part 2 of the PR comment watch, docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md,
+// "The flow" steps 6-9 and "Rules"; plan docs/superpowers/plans/2026-12-10-pr-comment-inbox.md, Task 1).
+//
+// A colleague (or one's own other session) hands a question or a piece of work to this person's Claude by assigning an
+// issue or a pull request to their GitHub login with the label `claude`, or, for a team intake repository, by filing an
+// issue with the label and no assignee. Once a minute the inbox asks GitHub for those threads and, for each one, either
+// wakes the task that already holds it, or makes a new task and a capped session for it, or leaves it.
+//
+// One login can run Deskbar on several PCs, each with its own board, so the PC that takes a thread says so on the
+// thread first: a claim comment whose hidden first line names the PC (WorkspaceManager.MachineId). When two PCs claim in
+// the same minute, the claim with the lowest comment id wins on both; the loser deletes its claim and leaves the thread.
+//
+// Nothing here runs a process: GitHubCli asks gh, the inbox poll decides when, TaskService keeps the memory. These are
+// the rules, tested without GitHub.
+public static class InboxRules
+{
+    /// <summary>
+    /// The --jq that turns gh's list of issues (the inbox query or a team intake query) into one JSON line per thread, as
+    /// <see cref="ParseThreads"/> reads them. The issues API serves pull requests too; the html_url tells them apart.
+    /// </summary>
+    public const string ThreadsJq = ".[] | {url: .html_url, title, body, author: .user.login, association: .author_association, updated: .updated_at}";
+
+    /// <summary>
+    /// The --jq that turns a thread's events (<c>repos/o/r/issues/n/events</c>) into one JSON line per assignment, as
+    /// <see cref="AssignedByPerson"/> reads them: who was assigned, who assigned them, and whether that was a bot.
+    /// </summary>
+    public const string AssignJq = ".[] | select(.event == \"assigned\") | {assignee: .assignee.login, actor: .actor.login, type: .actor.type}";
+
+    // The claim's hidden first line. The PC id is WorkspaceManager.MachineId(), a Guid this machine keeps in its state;
+    // a Guid rather than the machine name because two PCs can share a name, and a name can change.
+    const string ClaimPrefix = "<!-- deskbar:claim ";
+    const string ClaimSuffix = " -->";
+
+    static readonly Regex ClaimLine = new(@"^<!-- deskbar:claim (?<id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) -->$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// gh's answer to an inbox or intake query through <see cref="ThreadsJq"/>: one thread per line, its kind from its
+    /// url (<see cref="TaskIssues.Thread"/>). A line that does not read, or whose url is no issue or pull request, is left
+    /// out: a thread the inbox cannot read it cannot take, and the next minute's look asks again.
+    /// </summary>
+    public static IReadOnlyList<InboxThread> ParseThreads(string jqLines, bool intake) =>
+        jqLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => ReadThread(line, intake))
+            .Where(thread => thread.HasValue)
+            .Select(thread => thread.Value)
+            .ToArray();
+
+    static Maybe<InboxThread> ReadThread(string line, bool intake)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(line);
+            var e = json.RootElement;
+            return TaskIssues.Thread(Text(e, "url")).TryFirst()
+                .Bind(link => DateTimeOffset.TryParse(Text(e, "updated"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var updated)
+                    ? Maybe.From(new InboxThread(link, Text(e, "title"), Text(e, "body"), Text(e, "author"), Text(e, "association"), updated, intake))
+                    : Maybe<InboxThread>.None);
+        }
+        catch (JsonException)
+        {
+            return Maybe<InboxThread>.None;
+        }
+    }
+
+    // A string property, or "" when it is missing or not a string (an issue with no body has "body": null).
+    static string Text(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+
+    /// <summary>
+    /// The claim comment this PC posts on a thread before it makes a task for it: a hidden marker line naming the PC, then
+    /// the line people read on GitHub, "Taken by {login}'s Claude on {machine}.".
+    /// </summary>
+    public static string ClaimBody(Guid machineId, string login, string machine) =>
+        $"{ClaimPrefix}{machineId:D}{ClaimSuffix}\nTaken by {login}'s Claude on {machine}.";
+
+    /// <summary>
+    /// The PC a claim comment names, read from its FIRST line only (leading blank space aside): a comment that quotes a
+    /// claim further down is no claim.
+    /// </summary>
+    public static Maybe<Guid> ClaimOf(string body) =>
+        body.TrimStart().Split('\n', 2)[0].Trim() is var first && ClaimLine.Match(first) is { Success: true } m
+            ? Maybe.From(Guid.Parse(m.Groups["id"].Value))
+            : Maybe<Guid>.None;
+
+    /// <summary>
+    /// The claim that wins a thread: of the comments that carry a claim and are trusted (<see cref="TaskIssues.Trusted"/>,
+    /// so a stranger cannot block a thread by writing the marker), the one with the lowest id. GitHub hands out comment ids
+    /// in order, so on every PC this is the same comment, whatever order the PCs looked in.
+    /// </summary>
+    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments) =>
+        comments.Where(c => TaskIssues.Trusted(c) && ClaimOf(c.Body).HasValue)
+            .OrderBy(c => c.Id)
+            .TryFirst();
+
+    /// <summary>
+    /// What the inbox does with one thread it sees, in this order: leave it when it is in <paramref name="leftAlone"/>
+    /// (a claim this PC lost, or one the person dismissed); wake the open task that holds it on the receiving side
+    /// (Author or Picked); skip it when the holding task is closed and nothing moved on the thread since the close; take
+    /// it again, as a new task related to the closed one, when it moved after the close; take it otherwise.
+    /// </summary>
+    //
+    // "Holding" is the receiving side only (spec "Rules", "What counts as already on a task"): the person's own pull
+    // request (Author) or a thread taken before (Picked). A thread on an asking task (Filed or Asked) does not count, so
+    // a session that assigns its own login still gets a receiving session instead of waking the asker (Review Focus 2).
+    // An open holder always wins over a closed one: once a thread was taken again, the new task is the one that hears it.
+    // Of several closed holders the latest closed decides, since that is the close the thread's activity is measured from.
+    public static InboxStep Decide(InboxThread thread, TaskBoard board, IReadOnlySet<string> leftAlone)
+    {
+        if (leftAlone.Contains(thread.Link.Key)) return new InboxStep.Skip("left alone on this PC");
+        var holders = board.Tasks.Where(t => t.Issues.Any(i => i.Link.Key == thread.Link.Key && i.Side is IssueSide.Author or IssueSide.Picked)).ToArray();
+        return holders.Where(t => t.IsOpen).OrderByDescending(t => t.UpdatedAt).TryFirst() is { HasValue: true } open
+            ? new InboxStep.Wake(open.Value.Id)
+            : holders.Select(t => (Task: t, ClosedAt: ClosedAt(t))).OrderByDescending(x => x.ClosedAt).TryFirst() is { HasValue: true } closed
+                ? thread.UpdatedAt > closed.Value.ClosedAt
+                    ? new InboxStep.TakeAgain(closed.Value.Task.Id)
+                    : new InboxStep.Skip("its task is closed and nothing moved on it since")
+                : new InboxStep.Take();
+    }
+
+    // When a closed task closed: the latest StatusLog entry into Closed (TaskBoard logs every status change, TaskStatusLog),
+    // or for a task closed before the log existed its UpdatedAt, which closing stamps (TaskBoard.Close).
+    static DateTimeOffset ClosedAt(TaskItem task) =>
+        task.StatusLog.Where(c => c.To == TaskStatus.Closed).Select(c => c.At).DefaultIfEmpty(task.UpdatedAt).Max();
+
+    /// <summary>
+    /// Whether a person, not a bot, assigned the thread to <paramref name="login"/>: the newest <c>assigned</c> event for
+    /// that login (gh's answer through <see cref="AssignJq"/>, oldest first as GitHub lists events) has an actor whose
+    /// type is not Bot and whose login does not end in "[bot]". No such event, or one that does not read, is false.
+    /// </summary>
+    //
+    // Ruling (spec "Rules", "Who can hand work to a Claude", checked once per new thread): GitHub lets only triage access
+    // or more add an assignee or a label, so a person's assignment already proves the access; no permission call is made.
+    // A bot is refused even with access: CI and apps would otherwise hand sessions work on every run.
+    public static bool AssignedByPerson(string eventsJqLines, string login) =>
+        eventsJqLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(ReadAssignment)
+            .Where(a => a.HasValue && string.Equals(a.Value.Assignee, login, StringComparison.OrdinalIgnoreCase))
+            .Select(a => a.Value)
+            .TryLast()
+            .Map(a => !string.Equals(a.Type, "Bot", StringComparison.OrdinalIgnoreCase)
+                && !a.Actor.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
+                && a.Actor.Length > 0)
+            .GetValueOrDefault(false);
+
+    static Maybe<(string Assignee, string Actor, string Type)> ReadAssignment(string line)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(line);
+            var e = json.RootElement;
+            return (Text(e, "assignee"), Text(e, "actor"), Text(e, "type"));
+        }
+        catch (JsonException)
+        {
+            return Maybe<(string, string, string)>.None;
+        }
+    }
+}
+
+/// <summary>
+/// One thread the inbox sees: an issue or pull request assigned to this login with the label `claude`, or a team intake
+/// issue (<see cref="Intake"/>: labelled, no assignee, in a repository of the team intake setting). The author and their
+/// association matter for an intake issue, whose author is the one asking (it counts when OWNER, MEMBER or COLLABORATOR).
+/// <see cref="UpdatedAt"/> is GitHub's updated_at: any comment, label or assignment moves it.
+/// </summary>
+public sealed record InboxThread(IssueLink Link, string Title, string Body, string Author, string AuthorAssociation, DateTimeOffset UpdatedAt, bool Intake);
+
+/// <summary>What the inbox does with one thread (<see cref="InboxRules.Decide"/>).</summary>
+public abstract record InboxStep
+{
+    /// <summary>Leave the thread this time, for the reason given.</summary>
+    public sealed record Skip(string Why) : InboxStep;
+
+    /// <summary>The thread is on this open task on the receiving side: wake its session with the assignment.</summary>
+    public sealed record Wake(Guid TaskId) : InboxStep;
+
+    /// <summary>No task holds the thread: claim it and make a task for it.</summary>
+    public sealed record Take : InboxStep;
+
+    /// <summary>
+    /// The task that held the thread is closed and the thread moved after it closed: claim it and make a new task,
+    /// related to the closed one.
+    /// </summary>
+    public sealed record TakeAgain(Guid ClosedTaskId) : InboxStep;
+}

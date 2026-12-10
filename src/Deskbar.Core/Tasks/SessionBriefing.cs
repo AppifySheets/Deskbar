@@ -806,7 +806,8 @@ public static class SessionBriefing
     // 0): nearly every task has one, and a thread nobody wrote on would lengthen every prompt line for nothing.
     static string IssuesHint(TaskItem task) =>
         task.Issues.Where(i => !i.Closed && (i.Side != IssueSide.Author || i.LastComment is > 0))
-            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i.Side)}`)")
+            // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's.
+            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i.Side, i.Link.Kind)}`)")
             .ToArray() is { Length: > 0 } open
             ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
             : "";
