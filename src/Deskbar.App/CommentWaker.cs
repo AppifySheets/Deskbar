@@ -778,6 +778,9 @@ sealed class CommentWaker : IDisposable
     // Compose, when set, makes the words in place of Message where they need an await (a comment's skill, task 29bdd158).
     sealed record Delivery(Guid TaskId, string What, Func<TaskItem, string> Message)
     {
+        // Why it is held for the reset rather than for a slot (task 7b445bda, HeldCold), set by Hold; null when it waits for
+        // a slot, or is not held. Released re-checks only these against the line.
+        public string? ColdReason { get; init; }
         public Func<TaskItem, Task<string>>? Compose { get; init; }
         public string? Unsent { get; init; }
         public Action? Undelivered { get; init; }
@@ -1808,7 +1811,9 @@ sealed class CommentWaker : IDisposable
     // counting them kept the usage meter reading every few minutes, and the bar's "N wait" up, for as long as it lasted.
     // Nor his own comment held until the limits are back (Deskbar task 3fa342e8, review): it is not one of Deskbar's
     // messages waiting for a slot, and the reserve's end, not a slot, lets it go.
-    public int HeldCount => held.Count(h => !heldByYou(h.TaskId) && !h.WaitsForLimits);
+    // Nor one held for the reset (ColdReason, task 7b445bda): it takes no slot when one frees, so counted it kept pickup and
+    // every queued start behind a wait of hours (ClaudeSessions.Waiting).
+    public int HeldCount => held.Count(h => !heldByYou(h.TaskId) && !h.WaitsForLimits && h.ColdReason is null);
 
     // `cold`: why it waits when the setting's line holds it (HeldCold) rather than a slot, for the usage log and the trace.
     void Hold(Delivery delivery, Maybe<string> cold = default)
@@ -1826,7 +1831,7 @@ sealed class CommentWaker : IDisposable
         // HELD FIRST, SAID AFTER (task 80d999cf). On 2026-11-30 the note went into the thread, then the board's redraw for it
         // threw (the delivery ran off the UI thread, see AtHome) before the message was held: the thread said "waits for a
         // free slot" while nothing waited, and the manager's comments on six tasks were never delivered.
-        var placed = delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence };
+        var placed = delivery with { HeldAs = delivery.HeldAs ?? ++heldSequence, ColdReason = cold.GetValueOrDefault() };
         held = held.Add(placed);
         ReportHeld();
         // The usage log. The first time, why it waits: for a slot, or for Petre when he held the task (review of PR 1:
@@ -1847,9 +1852,11 @@ sealed class CommentWaker : IDisposable
         else if (!delivery.WaitsForLimits) LogMessage(delivery.TaskId, UsageEvents.MessageHeldAgain(delivery.What, LogTitleOf(delivery.TaskId)));
         // Its entry in the queue's file stays while it is held (Park, Finished).
         Park(delivery);
-        if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
+        if (delivery.SaysHeld && delivery.HeldAs is null)
+            tasks.Note(delivery.TaskId, cold.Map(_ => ColdHeldLine(delivery.What)).GetValueOrDefault(() => HeldLine(delivery.What)));
         if (!delivery.WaitsForLimits)
-            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
+            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits "
+                + cold.Map(why => $"for the reset, {why}").GetValueOrDefault("for a free slot under the usage pace") + $", {held.Count} held");
     }
 
     // Tells TaskService which tasks have a message waiting here for a slot (Deskbar task bb52a87a, TaskService.WaitingForSlot):
@@ -1885,6 +1892,10 @@ sealed class CommentWaker : IDisposable
         $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the task is held by you, and it goes once you Start it anyway or comment.";
 
     // The thread's line for a message held for a slot, from its What ("the manager's comment").
+    // The thread's line for one held for the reset (task 7b445bda, HeldCold): the wait is hours, not a slot's minutes.
+    internal static string ColdHeldLine(string what) =>
+        $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the session's cache has expired and usage is past the reserve, so it waits for the five-hour reset.";
+
     internal static string HeldLine(string what) =>
         $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: it waits for a free slot under the usage pace.";
 
@@ -1936,7 +1947,9 @@ sealed class CommentWaker : IDisposable
         // A rebase nudge held while the pace was 0 goes the same way once the pace is above 0 again (SkipsPace).
         // Not one the setting's line holds cold (task 7b445bda, HeldCold): it stays held, rather than going only to be held
         // again by Deliver, a "held again" line in the usage log on every list until the reset.
-        var coldHeld = held.Where(h => HeldCold(h, ChosenSession(h.TaskId)).HasValue).ToList();
+        // Only the ones Deliver held cold (ColdReason): one held for a slot gets its plan when it goes, and Deliver holds it
+        // cold then if its plan wakes a cold session, with the right words in the usage log (review of the branch).
+        var coldHeld = held.Where(h => h.ColdReason is not null && HeldCold(h, ChosenSession(h.TaskId)).HasValue).ToList();
         // A rebase nudge (PastFullPace) skips the pace but not the line: one held cold goes with intoTurn below, or waits.
         var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId) && !coldHeld.Contains(h)).ToList();
         // INTO A TURN ALREADY RUNNING (Deskbar-reports #20, 2026-12-03). A message held while its session was idle stayed
@@ -1944,6 +1957,8 @@ sealed class CommentWaker : IDisposable
         // session they were for worked. A session in a turn reads its inbox at that turn's Stop, inside a turn the cap
         // already counts, so its messages go now, free slot or not (DeliverOnce's StartsTurn agrees: no hold for them).
         var intoTurn = held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !heldByYou(h.TaskId) && ChosenInTurn(h.TaskId, listed)).ToList();
+        // A cold-held one waits whatever the slots say, unless its session is in a turn now (intoTurn: it wakes nothing).
+        var waitsCold = coldHeld.Where(h => !intoTurn.Contains(h)).ToList();
         // BESIDE THE BUSY MACHINE (Deskbar task c200edf4, PastBusy above): with no slot free because the machine is busy,
         // the messages it does not hold (a finished task's, a deploy check) go on the slots the usage would leave. Outside a
         // spell freeSlotsBesideBusy is freeSlots, so this adds nothing then.
@@ -1951,7 +1966,7 @@ sealed class CommentWaker : IDisposable
         var letGo = limitsBack.Select(h => h with { HeldAs = null }).ToList();
         if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0) return letGo;
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId))
+        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId) && !waitsCold.Contains(h))
                     .Where(h => free > 0 || PastBusy(h)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
             .Take(free > 0 ? free : besideBusy).ToList();
         var going = relays.Concat(intoTurn).Concat(bySlot).ToList();

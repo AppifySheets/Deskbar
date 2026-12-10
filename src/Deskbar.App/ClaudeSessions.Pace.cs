@@ -78,7 +78,15 @@ public sealed partial class ClaudeSessions
     public bool StopsAutomaticWork() => CurrentPace().Stops;
 
     /// <summary>How many starts, resumes and deliveries of Deskbar's own wait for a slot now.</summary>
-    public int Waiting() => queue.Count() + pendingStarts.Count() + HeldDeliveries();
+    public int Waiting() => QueuedForSlot() + pendingStarts.Count() + HeldDeliveries();
+
+    // THE QUEUED RESUMES THAT WAIT FOR A SLOT, not for the reset (task 7b445bda, review of the branch). A cold resume past
+    // the setting's line (ColdWakeHeld) waits at the head of the queue until the five-hour window resets, hours perhaps,
+    // so it takes no slot: counted, it kept every message of Deskbar's waiting "for a free slot" behind it, a warm one's
+    // too, and kept pickup from starting anything (Waiting) until the reset. CommentWaker's cold-held messages are left
+    // out of HeldDeliveries the same way (its HeldCount).
+    // A priority task's resume is never held by the line (NextAdmitted), so it counts as before.
+    int QueuedForSlot() => queue.Count(resume => PriorityRuns(resume.TaskId) || ColdWakeHeld(resume.Session.Id).HasNoValue);
 
     /// <summary>
     /// How many of Deskbar's own messages may start a turn now (CommentWaker holds and releases by it): the free slots
@@ -86,7 +94,7 @@ public sealed partial class ClaudeSessions
     /// watch nudge on a Backlog task, released on the list's emission before the poll drains the queue, would take the
     /// slot of a queued resume of a task that waits on Petre, and under a low pace for hours (review of step 3).
     /// </summary>
-    public int FreeSlotsForMessages() => Math.Max(0, FreeSlots() - queue.Count() - pendingStarts.Count());
+    public int FreeSlotsForMessages() => Math.Max(0, FreeSlots() - QueuedForSlot() - pendingStarts.Count());
 
     // THE SLOTS BESIDE THE BUSY MACHINE (Deskbar task c200edf4, UsagePace.BesideBusy): what the usage alone would allow,
     // the machine's load set aside. A finished task's messages (TaskService.Finished) and the deploy checks go on these
@@ -129,7 +137,7 @@ public sealed partial class ClaudeSessions
     Maybe<string> CarryOnReason() =>
         FreeSlotsForMessages() > 0 ? Maybe<string>.None
         : FreeSlots() == 0 ? Maybe.From(HeldBecause("runs"))
-        : Maybe.From(QueuedAhead(queue.Count() + pendingStarts.Count()));
+        : Maybe.From(QueuedAhead(QueuedForSlot() + pendingStarts.Count()));
 
     // The words for starts and resumes that take every free slot ahead of the messages (FreeSlotsForMessages).
     static string QueuedAhead(int ahead) =>

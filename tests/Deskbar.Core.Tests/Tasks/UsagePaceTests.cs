@@ -236,6 +236,11 @@ public class UsagePaceTests
         Assert.True(UsagePace.ColdWakeHeld(Input(Read(84), Reckoned(null, 5)), 0.5).HasNoValue);
     }
 
+    // Reloads admitted but not yet on the meter count too: at 82% with three points of them, a one-point wake waits.
+    [Fact]
+    public void A_cold_wake_counts_the_reloads_not_yet_on_the_meter() =>
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(82), Reckoned(null, 5)) with { Reloading = 3 }, 1).HasValue);
+
     // The reckoning, summed after the reading, is what counts: a reading of 83% reckoned up to 86% since holds it.
     [Fact]
     public void A_cold_wake_reads_the_reckoning() =>
