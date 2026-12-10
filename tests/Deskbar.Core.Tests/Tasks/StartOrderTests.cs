@@ -88,4 +88,13 @@ public class StartOrderTests
 
         Assert.Equal(["restored", "asked since"], order);
     }
+
+    // Deskbar task 861bbb5a: a priority task's start goes ahead of a never-started important one asked for earlier.
+    [Fact]
+    public void A_priority_start_goes_before_a_never_started_important_one()
+    {
+        var order = Order(Task("important, never ran", important: true), Task("priority", hadSession: true) with { Priority = true });
+
+        Assert.Equal(["priority", "important, never ran"], order);
+    }
 }

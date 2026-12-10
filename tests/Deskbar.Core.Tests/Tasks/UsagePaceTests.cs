@@ -386,6 +386,38 @@ public class UsagePaceTests
     public void The_weekly_reserve_counts_too() =>
         Assert.Equal(PaceMode.WeekReserve, UsagePace.Reserve(Input(Read(20, weekPercent: 95))).Value.Mode);
 
+    // --- priority tasks (Deskbar task 861bbb5a) ----------------------------------------------------------------------
+
+    // Deskbar task 861bbb5a: 90% is past the ordinary 85% reserve but not inside the last 5% a priority task leaves.
+    [Fact]
+    public void A_priority_task_is_not_held_at_ninety_percent() =>
+        Assert.True(UsagePace.PriorityHeld(Input(Read(90))).HasNoValue);
+
+    // Deskbar task 861bbb5a: 96% leaves under 5 points of the five-hour window.
+    [Fact]
+    public void A_priority_task_is_held_in_the_last_five_percent_of_the_five_hours() =>
+        Assert.Equal(PaceMode.Reserve, UsagePace.PriorityHeld(Input(Read(96))).Value.Mode);
+
+    // Deskbar task 861bbb5a: the week has the same line.
+    [Fact]
+    public void A_priority_task_is_held_in_the_last_five_percent_of_the_week() =>
+        Assert.Equal(PaceMode.WeekReserve, UsagePace.PriorityHeld(Input(Read(20, weekPercent: 96))).Value.Mode);
+
+    // Deskbar task 861bbb5a: a user who keeps less than 5 points back keeps that, so the line moves to 97%.
+    [Fact]
+    public void A_smaller_user_reserve_moves_the_priority_line()
+    {
+        var three = Five with { Reserve = 3, WeekReserve = 3 };
+
+        Assert.True(UsagePace.PriorityHeld(Input(Read(96), settings: three)).HasNoValue);
+        Assert.Equal(PaceMode.Reserve, UsagePace.PriorityHeld(Input(Read(97), settings: three)).Value.Mode);
+    }
+
+    // Deskbar task 861bbb5a: the usage watch's hold and the busy hold are the ones a priority task goes past.
+    [Fact]
+    public void A_hold_and_a_busy_machine_do_not_hold_a_priority_task() =>
+        Assert.True(UsagePace.PriorityHeld(Input(Read(50), hold: "fast burn", busy: "busy")).HasNoValue);
+
     // --- the guards --------------------------------------------------------------------------------------------------
 
     // Down at once, up by one a minute.

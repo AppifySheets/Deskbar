@@ -374,4 +374,33 @@ public sealed class ReserveStopTests
         Assert.Equal("first", ReserveStop.SessionToStop([Session("first", 11), moved], [Listed("moved", process: true)]).Value.Id);
         Assert.True(ReserveStop.SessionToStop([moved], [Listed("moved", process: true)]).HasNoValue);
     }
+
+    // --- priority tasks (Deskbar task 861bbb5a) --------------------------------------------------------------------------
+
+    static IReadOnlyList<ReserveStep> PlanPriority(ReserveCandidate candidate, bool inReserve, bool inPriorityReserve, bool priorityMayResume = false) =>
+        ReserveStop.Plan(inReserve, mayResume: false, WindowStart, [candidate], None, inPriorityReserve, priorityMayResume);
+
+    // Deskbar task 861bbb5a: inside the 85% reserve but short of the last 5%, a priority task's turn runs on.
+    [Fact]
+    public void A_priority_session_is_not_stopped_at_the_ordinary_reserve() =>
+        Assert.Empty(PlanPriority(Candidate() with { Priority = true }, inReserve: true, inPriorityReserve: false));
+
+    // Deskbar task 861bbb5a: inside the last 5% it is stopped like any other.
+    [Fact]
+    public void A_priority_session_is_stopped_inside_the_last_five_percent() =>
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")],
+            PlanPriority(Candidate() with { Priority = true }, inReserve: true, inPriorityReserve: true));
+
+    // Deskbar task 861bbb5a: an ordinary task is stopped at the reserve as before, whatever the priority line says.
+    [Fact]
+    public void An_ordinary_session_is_still_stopped_at_the_ordinary_reserve() =>
+        Assert.Equal([new ReserveStep.Stop(TaskA, "s1")], PlanPriority(Candidate(), inReserve: true, inPriorityReserve: false));
+
+    // Deskbar task 861bbb5a: a priority session stopped at the reserve before it was marked is told to carry on once the
+    // 5% line allows, though the ordinary reserve still holds.
+    [Fact]
+    public void A_priority_session_stopped_at_the_reserve_carries_on_past_it() =>
+        Assert.Equal([new ReserveStep.CarryOn(TaskA, "s1")],
+            PlanPriority(Candidate(inTurn: false, line: Marked) with { Priority = true }, inReserve: true, inPriorityReserve: false,
+                priorityMayResume: true));
 }

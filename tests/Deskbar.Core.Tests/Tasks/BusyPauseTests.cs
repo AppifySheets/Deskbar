@@ -287,4 +287,16 @@ public sealed class BusyPauseTests
     public void A_finished_task_waiting_on_a_low_memory_stop_still_waits_for_room() =>
         Assert.Empty(Plan(Candidate(inTurn: false, line: BusyPause.ReapLine, finished: true) with { Reaped = Maybe.From(Spell) },
             finishedMayCarryOn: true));
+
+    // --- priority tasks (Deskbar task 861bbb5a) --------------------------------------------------------------------------
+
+    // Deskbar task 861bbb5a: the busy machine does not pause a priority task's working session.
+    [Fact]
+    public void A_priority_session_is_not_paused_while_the_machine_is_busy() =>
+        Assert.Empty(Plan(Candidate() with { Priority = true }));
+
+    // Deskbar task 861bbb5a: the same session without the mark is paused.
+    [Fact]
+    public void The_same_session_without_priority_is_paused_while_the_machine_is_busy() =>
+        Assert.Equal([new BusyStep.Pause(TaskA, "s1")], Plan(Candidate() with { Priority = false }));
 }
