@@ -1874,6 +1874,43 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewLine);
     }
 
+    // PR comment watch (spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "The flow" step 7 and 11): the
+    // reply on a thread the session asked on, picked up or filed (WatchNudge.StartsNew) starts a new session when none is
+    // left to resume, as the user's comment does, through the same start; the thread says so in the watch's words.
+    [Fact]
+    public void Watch_nudge_that_may_start_new_starts_one_when_none_resumes()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        clock = At.AddMinutes(30);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "New on the pull request [r#7], from the other side: because of the cache.") { StartsNew = true });
+
+        Assert.Equal([id], startedNew);
+        Assert.Empty(resumed);
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewForWatchLine);
+    }
+
+    // Its pair: a watch nudge that may not start one (a task's own pull request, or RepoWatch's news) still just misses a
+    // task with nothing to resume, quietly.
+    [Fact]
+    public void Watch_nudge_that_may_not_start_new_starts_nothing_when_none_resumes()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        clock = At.AddMinutes(30);
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+
+        Assert.Empty(startedNew);
+        Assert.Empty(resumed);
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
+    }
+
     // Deskbar task 3dba7cb0: a task whose only session moved on to another task. The user's comment no longer reaches that
     // session; it starts a new one here, and the thread names and links the task the old session went to.
     [Fact]

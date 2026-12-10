@@ -132,4 +132,80 @@ public sealed class TaskIssueHookTests
             Assert.Equal(0, i.LastComment);
         });
     }
+
+    // PR COMMENT WATCH (spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "The flow" step 3): a session's
+    // `gh pr comment` on someone else's pull request puts it on its task as ASKED, from the moment of the comment, and the
+    // hook's answer tells the session that Deskbar wakes it with the reply and which marker its comments start with.
+    [Fact]
+    public void Gh_pr_comment_records_the_pull_request_as_asked()
+    {
+        var manager = Started();
+
+        var reply = Hooked(manager, PostToolUse("s1", "gh pr comment 724 --repo o/r --body-file f", "https://github.com/o/r/pull/724#issuecomment-99\n"));
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        var thread = Assert.Single(Issues());
+        Assert.Equal("o/r#724", thread.Link.Key);
+        Assert.Equal(IssueKind.PullRequest, thread.Link.Kind);
+        Assert.Equal(IssueSide.Asked, thread.Side);
+        Assert.Equal(clock, thread.Since);
+        using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
+        var context = json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
+        Assert.Contains("Deskbar watches r#724 and wakes you with replies", context);
+        Assert.Contains("`<!-- deskbar:asker -->`", context);
+    }
+
+    // Review focus 3: a session answering on its OWN pull request (already on its task, side Author since Task 3) adds no
+    // asked entry beside it: the own thread stays the only one, in its role.
+    [Fact]
+    public void Commenting_on_own_pull_request_adds_nothing()
+    {
+        var manager = Started();
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "pr", "https://github.com/o/r/pull/724", "--session", "s1").ExitCode);
+
+        Hooked(manager, PostToolUse("s1", "gh pr comment 724 --repo o/r --body-file f", "https://github.com/o/r/pull/724#issuecomment-99\n"));
+
+        var thread = Assert.Single(Issues());
+        Assert.Equal(IssueSide.Author, thread.Side);
+    }
+
+    // `task issue <url>` takes a pull request link too (spec "Rules"), for a thread the session joined some other way,
+    // and records it as asked; the task list names the side.
+    [Fact]
+    public void Task_issue_takes_a_pull_request_link()
+    {
+        var manager = Started();
+
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "issue", "https://github.com/o/r/pull/5", "--session", "s1").ExitCode);
+
+        var thread = Assert.Single(Issues());
+        Assert.Equal("o/r#5", thread.Link.Key);
+        Assert.Equal(IssueKind.PullRequest, thread.Link.Kind);
+        Assert.Equal(IssueSide.Asked, thread.Side);
+        using var list = System.Text.Json.JsonDocument.Parse(Ran(manager, "task", "list").Output);
+        Assert.Equal("asked", list.RootElement[0].GetProperty("issues")[0].GetProperty("side").GetString());
+    }
+
+    // The same by the task's id: the manager's or the user's form.
+    [Fact]
+    public void Task_issue_by_id_takes_a_pull_request_link()
+    {
+        var manager = Started();
+        var id = tasks.Board.Tasks.Single().Id.ToString()[..8];
+
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "issue", id, "https://github.com/o/r/pull/5").ExitCode);
+
+        Assert.Equal(IssueSide.Asked, Assert.Single(Issues()).Side);
+    }
+
+    // `gh pr comment` only as a command of its own, the same rule as `gh pr create` and `gh issue create`.
+    [Fact]
+    public void Echo_is_not_a_comment_command()
+    {
+        var manager = Started();
+
+        Hooked(manager, PostToolUse("s1", "echo gh pr comment 724", "https://github.com/o/r/pull/724#issuecomment-99\n"));
+
+        Assert.Empty(Issues());
+    }
 }

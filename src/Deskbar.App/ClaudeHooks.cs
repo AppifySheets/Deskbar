@@ -7,7 +7,7 @@ namespace Deskbar.App;
 
 // Deskbar's entries in Claude Code's ~/.claude/settings.json (see ClaudeSkill for why they exist): two that ask for the
 // user (Notification, Stop) while "Teach Claude Code about Deskbar" is on, and four more (SessionStart,
-// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create` and `task ask` only, see CreatingCommands,
+// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create`, `gh pr comment` and `task ask` only, see CreatingCommands,
 // PostToolUse for the Skill tool, see SkillEntry, and PreToolUse plus PostToolUse
 // for the AskUserQuestion dialog, see DialogEntry) while Claude Code sessions also keep their tasks (AppState.ClaudeTasksInEffect; design
 // docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). Each runs a script that hands the event's
@@ -224,7 +224,11 @@ static class ClaudeHooks
     // the filter fired for a heredoc ask, the 83101afc shape (shim in a variable, heredoc, `>/dev/null`, then a second
     // command), a piped ask, `task ask --again`, and PowerShell's `& .\deskbar.cmd task ask ...` with and without
     // `| Out-Null`; it did not fire for `echo hello` or `task answered`; and the additionalContext reached the model.
-    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*", "*task ask*"];
+    // `gh pr comment*` (PR comment watch, spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "Rules"): a
+    // session that comments on a pull request asked something there, so the pull request goes on its task as asked and
+    // the comment watch wakes it with the reply (TaskIssues.Commented checks the command again). A prefix like the two
+    // creates; the settings sync below rewrites the entries, so an installed Deskbar picks it up at its next start.
+    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*", "gh pr comment*", "*task ask*"];
 
     static JsonObject ToolEntry(string tool, string created, string command) =>
         new()
