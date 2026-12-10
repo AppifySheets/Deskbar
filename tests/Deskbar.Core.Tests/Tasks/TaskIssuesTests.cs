@@ -197,6 +197,88 @@ public sealed class TaskIssuesTests
         Assert.Equal("On [briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-7), jane wrote:\n\nDone, see the PR.", note);
     }
 
+    // PR comment watch: the two pull request sides write markers of their own, next to the issue ones.
+    [Fact]
+    public void Markers_by_side()
+    {
+        Assert.Equal("<!-- deskbar:author -->", TaskIssues.OwnMarker(IssueSide.Author));
+        Assert.Equal("<!-- deskbar:asker -->", TaskIssues.OwnMarker(IssueSide.Asked));
+        Assert.Equal(TaskIssues.BusinessMarker, TaskIssues.OwnMarker(IssueSide.Filed));
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Picked));
+    }
+
+    static readonly IssueLink Pr7 = new("o", "r", 7, IssueKind.PullRequest);
+
+    // Two sessions of one person (one login) on one pull request: the author's session hears the asker's marked comment
+    // and the asker's session the author's, and neither hears its own.
+    [Fact]
+    public void Same_login_sides_hear_each_other()
+    {
+        var asker = Comment(1, "p", TaskIssues.AskerMarker + "\nWhy the second lock?");
+        var author = Comment(2, "p", TaskIssues.AuthorMarker + "\nThe first is per window.");
+
+        Assert.True(TaskIssues.FromOtherSide(asker, IssueSide.Author, "p"));
+        Assert.False(TaskIssues.FromOtherSide(asker, IssueSide.Asked, "p"));
+        Assert.True(TaskIssues.FromOtherSide(author, IssueSide.Asked, "p"));
+        Assert.False(TaskIssues.FromOtherSide(author, IssueSide.Author, "p"));
+    }
+
+    // A task's own pull request closing or merging is RepoWatch's news: the comment watch remembers it, says nothing.
+    [Fact]
+    public void Author_thread_says_nothing_of_close()
+    {
+        var own = new TaskIssue(Pr7, IssueSide.Author, 4, false);
+
+        var step = TaskIssues.Step(own, new IssueFacts(true, "", [], Merged: true), "p");
+
+        Assert.False(step.Tells);
+        Assert.True(step.Issue.Closed);
+        Assert.False(TaskIssues.Step(step.Issue, new IssueFacts(false, "reopened", []), "p").Tells);
+    }
+
+    // A pull request the session asked on is told once when it merges, in those words, and named a pull request.
+    [Fact]
+    public void Asked_thread_says_merged()
+    {
+        var asked = new TaskIssue(Pr7, IssueSide.Asked, 4, false);
+
+        var step = TaskIssues.Step(asked, new IssueFacts(true, "", [], Merged: true), "p");
+
+        Assert.True(step.Tells);
+        Assert.True(step.Merged);
+        Assert.Contains("was merged", TaskIssues.ClosedNote(Pr7, step.ClosedReason.Value, step.Merged));
+        Assert.Contains("The pull request [r#7](https://github.com/o/r/pull/7) was merged", TaskIssues.Nudge(Pr7, step));
+        // Closed without a merge it says closed.
+        var closed = TaskIssues.Step(asked, new IssueFacts(true, "", []), "p");
+        Assert.Contains("was closed", TaskIssues.ClosedNote(Pr7, closed.ClosedReason.Value, closed.Merged));
+    }
+
+    // The nudge names a pull request as one, and tells each side which marker to start its answer with.
+    [Fact]
+    public void Pull_request_nudges_name_the_thread_and_the_marker()
+    {
+        var comment = Comment(5, "q", "Why?");
+        var author = TaskIssues.Step(new TaskIssue(Pr7, IssueSide.Author, 4, false), new IssueFacts(false, "", [comment]), "p");
+        var asked = TaskIssues.Step(new TaskIssue(Pr7, IssueSide.Asked, 4, false), new IssueFacts(false, "", [comment]), "p");
+
+        var toAuthor = TaskIssues.Nudge(Pr7, author);
+        Assert.Contains("New on the pull request [r#7]", toAuthor);
+        Assert.Contains("`gh pr comment`, starting with the line `<!-- deskbar:author -->`", toAuthor);
+        Assert.Contains("task ask first", toAuthor);
+        Assert.Contains("`<!-- deskbar:asker -->`", TaskIssues.Nudge(Pr7, asked));
+        Assert.DoesNotContain("pull request", TaskIssues.Nudge(Issue3,
+            TaskIssues.Step(new TaskIssue(Issue3, IssueSide.Filed, 4, false), new IssueFacts(false, "", [comment]), "p")));
+    }
+
+    // GitHub's issues API carries a pull_request object for a pull request; merged_at set means it merged.
+    [Fact]
+    public void Parse_reads_merged()
+    {
+        Assert.True(TaskIssues.Parse("""{"state":"closed","pull_request":{"merged_at":"2026-12-10T10:00:00Z"}}""", "").Value.Merged);
+        Assert.False(TaskIssues.Parse("""{"state":"closed","pull_request":{"merged_at":null}}""", "").Value.Merged);
+        Assert.False(TaskIssues.Parse("""{"state":"closed"}""", "").Value.Merged);
+    }
+
     [Fact]
     public void Gh_answers_are_read_and_a_bad_one_is_a_failure()
     {

@@ -270,18 +270,50 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // A NEW PULL REQUEST ENDS "CANNOT TELL" (task 485ba96b, review finding): the session's report was about the
             // changes recorded then, and kept, it would put that reason on a later merge nobody has said anything about
             // (a "not done yet" round, a recurring task's next run). DeployUnknown is task-wide, so it goes.
-            : Replaced(task with { PullRequests = [.. task.PullRequests, link], DeployUnknown = Maybe<DeployUnknownReport>.None, UpdatedAt = now }));
+            // PR COMMENT WATCH (docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "Rules"): the task's own
+            // pull request is also a watched thread, side Author, so a colleague's (or another session's) comment on it
+            // reaches this task's session. It starts from now (Since): a pull request opened now has no comments to flood
+            // with, and a reply that lands before the first look is still told. A thread already on the task under that
+            // key (an asked one) keeps its role. A deploy pull request never gets here (the check above, and
+            // AddDeployPullRequest adds none): deploy pull requests are not watched for comments.
+            : Replaced(task with
+            {
+                PullRequests = [.. task.PullRequests, link],
+                Issues = task.Issues.Any(i => i.Link.Key == link.Key) ? task.Issues : [.. task.Issues, OwnThread(link, now)],
+                DeployUnknown = Maybe<DeployUnknownReport>.None,
+                UpdatedAt = now,
+            }));
+
+    // A task's own pull request as a watched thread (PR comment watch): side Author, unlooked at, from `since` on. A null
+    // `since` (SeedOwnPullThreads) makes the first look only learn where the comments stand.
+    static TaskIssue OwnThread(PullRequestLink link, DateTimeOffset? since) =>
+        new(new IssueLink(link.Owner, link.Repo, link.Number, IssueKind.PullRequest), IssueSide.Author, null, false, since);
+
+    /// <summary>
+    /// PR comment watch, run once at start: every open, not Done task's own pull requests that have no watched thread yet
+    /// (recorded before this version) get one, side Author, with neither LastComment nor Since, so the first look
+    /// (TaskIssues.Step) only learns where their comments stand and wakes nobody with what was said long ago. Done and
+    /// closed tasks are left alone: their pull requests are not watched for comments. Nothing to seed returns this same
+    /// board, and UpdatedAt is left alone: seeding is not a change of the task's own.
+    /// </summary>
+    public TaskBoard SeedOwnPullThreads() =>
+        Tasks.Where(t => t.IsOpen && t.Status != TaskStatus.Done)
+            .Select(t => (Task: t, Unwatched: t.PullRequests.Where(p => t.Issues.All(i => i.Link.Key != p.Key)).ToArray()))
+            .Where(x => x.Unwatched.Length > 0)
+            .Aggregate(this, (board, x) => board.Replaced(x.Task with { Issues = [.. x.Task.Issues, .. x.Unwatched.Select(p => OwnThread(p, null))] }));
 
     /// <summary>
     /// An issue on this task (Deskbar task 4c1efc97, TaskItem.Issues): appended once, so the same issue again (in any
     /// spelling) returns this same board. Filed by the task's session, it starts at comment 0: it is new, and everything
     /// said on it from now on is news. Picked up, it starts unlooked-at: what was said before is in the description, so
     /// the first look only learns where the comments stand (TaskIssues.Step). A closed task takes it too, like a pull request.
+    /// The pull request sides (PR comment watch) start as a picked-up issue does, unlooked at and from now on: an asked
+    /// one counts the replies written after the question, and an own one (Author) has nothing older worth a wake.
     /// </summary>
     public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now) =>
         Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
             ? this
-            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side == IssueSide.Filed ? 0 : null, false, side == IssueSide.Picked ? now : null)], UpdatedAt = now }));
+            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side == IssueSide.Filed ? 0 : null, false, side == IssueSide.Filed ? null : now)], UpdatedAt = now }));
 
     /// <summary>
     /// What the issue watch learned about one of the task's issues (TaskIssues.Step's issue): stored in place of the
@@ -306,6 +338,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             {
                 DeployPullRequests = [.. task.DeployPullRequests, link],
                 PullRequests = task.PullRequests.Where(p => p.Key != link.Key).ToArray(),
+                // PR comment watch: a deploy pull request is not watched for comments, so one moved over from the task's
+                // own work leaves its own-pull-request thread (side Author) behind. A thread in another role (the session
+                // asked a question on it) stays: that question still wants its answer.
+                Issues = task.Issues.Where(i => !(i.Link.Key == link.Key && i.Side == IssueSide.Author)).ToArray(),
                 // A deploy pull request new to the task ends "cannot tell" as a new one in AddPullRequest does (task
                 // 485ba96b); one moved over from the task's own work was already covered by the report.
                 DeployUnknown = task.PullRequests.Any(p => p.Key == link.Key) ? task.DeployUnknown : Maybe<DeployUnknownReport>.None,
