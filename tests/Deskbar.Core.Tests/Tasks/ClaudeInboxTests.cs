@@ -38,7 +38,10 @@ public sealed class ClaudeInboxTests
         public List<string> Calls { get; } = [];
         public Result<IReadOnlyList<InboxThread>> Assigned { get; set; } = Result.Success<IReadOnlyList<InboxThread>>([]);
         public Dictionary<string, Result<IReadOnlyList<InboxThread>>> Intake { get; } = [];
-        public Result<bool> AssignedBy { get; set; } = true;
+        // Who the events say assigned this login: a person who is neither the thread's author nor the login, so a test can
+        // tell the event's actor from an assigner guessed out of the issue author or its comments.
+        public const string Assigner = "dana";
+        public Result<Maybe<string>> AssignedBy { get; set; } = Maybe.From(Assigner);
         public Dictionary<string, List<IssueComment>> Comments { get; } = [];
         // Another PC claims in the same minute: when this PC posts, a claim of the other PC lands just before it.
         public bool Race { get; set; }
@@ -66,7 +69,7 @@ public sealed class ClaudeInboxTests
             return Task.FromResult(Intake.TryGetValue($"{owner}/{repo}", out var answer) ? answer : Result.Success<IReadOnlyList<InboxThread>>([]));
         }
 
-        public Task<Result<bool>> AskAssignedBy(IssueLink link, string login)
+        public Task<Result<Maybe<string>>> AskAssignedBy(IssueLink link, string login)
         {
             Calls.Add($"assignedBy {link.Key} {login}");
             return Task.FromResult(AssignedBy);
@@ -180,9 +183,11 @@ public sealed class ClaudeInboxTests
         Assert.Equal(Maybe.From(Workspace), task.WorkspaceId);
         Assert.Equal(Assignee.Claude, task.Assignee);
         Assert.Contains(Issue3.Url, task.Description);
-        Assert.Contains(Colleague, task.Description);
+        Assert.Contains(Hub.Assigner, task.Description);
         Assert.Contains("Is it the shop in the brief or the old one?", task.Description);
-        Assert.Contains(task.Comments, c => c.Markdown.Contains($"{Colleague} assigned [briefs #3]({Issue3.Url}) to your Claude."));
+        // The first line names the actor of the assigned event, not the issue's author (Colleague).
+        Assert.Contains(task.Comments, c => c.Markdown.Contains($"{Hub.Assigner} assigned [briefs #3]({Issue3.Url}) to your Claude."));
+        Assert.DoesNotContain(task.Comments, c => c.Markdown.Contains($"{Colleague} assigned"));
         Assert.Equal(Maybe.From(ThisPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
         var start = Assert.Single(inbox.Starts);
         Assert.Equal(task.Id, start.Task.Id);
@@ -375,7 +380,7 @@ public sealed class ClaudeInboxTests
         using var inbox = new Inbox(hub: h =>
         {
             h.Assigned = Threads(Thread(Issue3, Made));
-            h.AssignedBy = false;
+            h.AssignedBy = Maybe<string>.None;
         });
         inbox.First();
         Assert.Empty(inbox.Tasks.Board.Tasks);
@@ -429,6 +434,8 @@ public sealed class ClaudeInboxTests
         using var inbox = new Inbox(hub: h =>
         {
             h.Assigned = Threads(Thread(Pull5, Made, author: Me));
+            // The asker assigns the pull request, then comments the question: the event's actor is the comment's author.
+            h.AssignedBy = Maybe.From(Colleague);
             h.On(Pull5).Add(new IssueComment(50, Colleague, TaskIssues.AskerMarker + "\nWhy does the cart round down?", "https://example.test/c50", null, "MEMBER"));
         });
         inbox.First();

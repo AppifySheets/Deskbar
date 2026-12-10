@@ -174,14 +174,15 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<IReadOnlyList<InboxThread>>(NoGh));
 
     /// <summary>
-    /// Whether a person (not a bot) assigned <paramref name="login"/> to the thread, from its paginated events
-    /// (<see cref="InboxRules.AssignJq"/>), read by InboxRules.AssignedByPerson. A failure as for <see cref="Assigned"/>.
+    /// The person (not a bot) who assigned <paramref name="login"/> to the thread, from its paginated events
+    /// (<see cref="InboxRules.AssignJq"/>), read by InboxRules.AssignerOf; None when no person did. A failure as for
+    /// <see cref="Assigned"/>.
     /// </summary>
-    public static Task<Result<bool>> AssignedBy(IssueLink link, string login) =>
+    public static Task<Result<Maybe<string>>> AssignedBy(IssueLink link, string login) =>
         Find() is { HasValue: true } gh
             ? new ClaudeCli(gh.Value).Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/events?per_page=100", "--jq", InboxRules.AssignJq], null, Timeout)
-                .Map(lines => InboxRules.AssignedByPerson(lines, login))
-            : Task.FromResult(Result.Failure<bool>(NoGh));
+                .Map(lines => InboxRules.AssignerOf(lines, login))
+            : Task.FromResult(Result.Failure<Maybe<string>>(NoGh));
 
     /// <summary>
     /// Posts a comment and returns its id (<c>--jq .id</c>), which a claim is ranked and deleted by. ClaudeCli.Run closes
@@ -198,13 +199,14 @@ public static class GitHubCli
             return (await new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/comments", "-F", $"body=@{file}", "--jq", ".id"], null, Timeout))
                 .Bind(id => long.TryParse(id.Trim(), out var parsed) ? Result.Success(parsed) : Result.Failure<long>($"gh answered no comment id: {id.Trim()}"));
         }
-        catch (IOException e)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return Result.Failure<long>($"the comment could not be written for gh: {e.Message}");
         }
         finally
         {
-            try { File.Delete(file); } catch (IOException) { /* a leftover temp file is harmless */ }
+            // A leftover temp file is harmless, and the result computed above must win over a failed delete.
+            try { File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 

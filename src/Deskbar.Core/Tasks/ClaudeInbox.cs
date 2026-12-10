@@ -67,7 +67,7 @@ public sealed class ClaudeInbox : IDisposable
     readonly TaskService tasks;
     readonly Func<Task<Result<IReadOnlyList<InboxThread>>>> assigned;
     readonly Func<string, string, Task<Result<IReadOnlyList<InboxThread>>>> intake;
-    readonly Func<IssueLink, string, Task<Result<bool>>> assignedBy;
+    readonly Func<IssueLink, string, Task<Result<Maybe<string>>>> assignedBy;
     readonly Func<IssueLink, Task<Result<IssueFacts>>> look;
     readonly Func<IssueLink, string, Task<Result<long>>> post;
     readonly Func<string, string, long, Task<Result>> delete;
@@ -100,6 +100,10 @@ public sealed class ClaudeInbox : IDisposable
     // Intake threads this PC assigned its login to and has not settled yet: a lost claim takes the assignment back, also
     // when the thread already shows in the assigned list (no longer flagged intake) by the time it is settled.
     readonly HashSet<string> selfAssigned = [];
+    // The person the gate found assigning each assigned thread (the actor of its newest `assigned` event for this login),
+    // kept until the take settles: the task's first line and description name them. A take that settles on a later tick
+    // (a lagging look) passes the gate again first, so the entry is always the current one.
+    readonly Dictionary<string, string> assigners = [];
     // Sources and threads whose last call failed: traced once per run of failures.
     readonly HashSet<string> failing = [];
 
@@ -112,7 +116,7 @@ public sealed class ClaudeInbox : IDisposable
 
     /// <param name="assigned">The open threads assigned to this login with the label `claude` (GitHubCli.Assigned).</param>
     /// <param name="intake">A team intake repository's labelled threads with no assignee (GitHubCli.Intake).</param>
-    /// <param name="assignedBy">Whether a person, not a bot, assigned the login to the thread (GitHubCli.AssignedBy).</param>
+    /// <param name="assignedBy">The person, not a bot, who assigned the login to the thread, or None (GitHubCli.AssignedBy).</param>
     /// <param name="look">What GitHub says about one thread, its comments included (GitHubCli.Issue).</param>
     /// <param name="post">Posts a comment and returns its id (GitHubCli.PostComment).</param>
     /// <param name="delete">Deletes a comment by owner, repo and id (GitHubCli.DeleteComment).</param>
@@ -128,7 +132,7 @@ public sealed class ClaudeInbox : IDisposable
     /// <param name="start">Starts the capped session of a task the inbox made, in the folder the placement found.</param>
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
     public ClaudeInbox(TaskService tasks, Func<Task<Result<IReadOnlyList<InboxThread>>>> assigned,
-        Func<string, string, Task<Result<IReadOnlyList<InboxThread>>>> intake, Func<IssueLink, string, Task<Result<bool>>> assignedBy,
+        Func<string, string, Task<Result<IReadOnlyList<InboxThread>>>> intake, Func<IssueLink, string, Task<Result<Maybe<string>>>> assignedBy,
         Func<IssueLink, Task<Result<IssueFacts>>> look, Func<IssueLink, string, Task<Result<long>>> post,
         Func<string, string, long, Task<Result>> delete, Func<IssueLink, string, Task<Result>> assignSelf,
         Func<IssueLink, string, Task<Result>> unassignSelf, Func<Task<Result<string>>> login, Guid machineId, string machine,
@@ -255,7 +259,7 @@ public sealed class ClaudeInbox : IDisposable
                 : Looked($"who assigned {thread.Link.Key}", () => assignedBy(thread.Link, who))
                     .ObserveOn(scheduler)
                     .Select(answer => answer.IsSuccess
-                        ? Admitted(thread, answer.Value, "no person assigned it to this login (a bot did, or the assignment is not in its events)")
+                        ? Admitted(thread, answer.Value.Tap(actor => assigners[thread.Link.Key] = actor).HasValue, "no person assigned it to this login (a bot did, or the assignment is not in its events)")
                         : Failed(thread.Link.Key, $"cannot tell who assigned {thread.Link.Key}: {answer.Error}"));
 
     // An intake issue's author asks for the team, so the author is held to the comment watch's rule (TaskIssues.Trusted):
@@ -347,20 +351,24 @@ public sealed class ClaudeInbox : IDisposable
         selfAssigned.Remove(key);
         failing.Remove(key);
         var asked = Asked(thread, facts, who, wasIntake);
+        // An assigned thread names the person who assigned it, from the event. An intake issue was never assigned by a
+        // person (this login assigned itself), so its requester, the issue's author, is the asker.
+        var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
+        assigners.Remove(key);
         var where = place($"{thread.Link.Owner}/{thread.Link.Repo}".ToLowerInvariant());
-        tasks.TakeThread(thread with { Body = asked.Question }, asked.Assigner, where, relatedTo)
+        tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, relatedTo)
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));
         return Observable.Return(Unit.Default);
     }
 
-    // Who handed the thread over, and what they ask (the task's description, spec step 8). An issue's question is its
-    // body and its asker its author (who filed it with the assignee, or an intake issue's requester). A pull request was
-    // usually opened by someone else before the asker assigned it (spec step 1: the asker assigns, then comments the
-    // question), so its question is the asker's newest comment: the newest trusted one that is no claim and is written
-    // either by another login or with the asker marker (one's own other session asking). Without one, the pull request's
-    // own body and author stand in.
+    // What the asker asks (the task's description, spec step 8), and the asker for an intake issue (its author, the
+    // requester); an assigned thread's assigner is the event's actor instead (Won). An issue's question is its body. A pull
+    // request was usually opened by someone else before the asker assigned it (spec step 1: the asker assigns, then
+    // comments the question), so its question is the asker's newest comment: the newest trusted one that is no claim and
+    // is written either by another login or with the asker marker (one's own other session asking). Without one, the pull
+    // request's own body stands in.
     static (string Assigner, string Question) Asked(InboxThread thread, IssueFacts facts, string who, bool intake) =>
         thread.Link.Kind == IssueKind.PullRequest && !intake
         && facts.Comments
