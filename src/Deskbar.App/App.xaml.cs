@@ -2853,14 +2853,15 @@ public partial class App : Application
             // Deskbar task 6dd2fd82: his comment stops a background session waiting on a dialog nobody can answer, but not
             // while the desk still holds its card (he can answer it on the page) or one was answered moments ago.
             cardHeld: PermissionDesk.Asks,
-            answeredOnCardSince: PermissionDesk.AnsweredOnCardSince)
+            answeredOnCardSince: PermissionDesk.AnsweredOnCardSince,
+            // Deskbar task 3fa342e8: a comment he posted with No to the reserve question waits while usage is inside the
+            // reserve, and goes once it is not (the same reserve the question asked about, ReserveAsk). Passed here, not in
+            // the initializer, because a restart's replay of a held comment runs inside the constructor.
+            inReserve: () => claudeSessions.InReserve().HasValue)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).
             Unbegun = claudeSessions.Unbegun,
-            // Deskbar task 3fa342e8: a comment he posted with No to the reserve question waits while usage is inside the
-            // reserve, and goes once it is not (the same reserve the question asked about, ReserveAsk).
-            InReserve = () => claudeSessions.InReserve().HasValue,
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;

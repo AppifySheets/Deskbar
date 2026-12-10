@@ -167,11 +167,12 @@ sealed class CommentWaker : IDisposable
     //     resume, which marks them Read too.
     // Nothing else is marked: a comment on a task no session works on, one Nothing could deliver, or one of the manager's.
 
-    /// <summary>
-    /// Whether usage is inside the reserve now (ClaudeSessions.InReserve in the App, the reserve the question asks about):
-    /// his held comment waits while it is. None, never: a held comment goes at once.
-    /// </summary>
-    public Func<bool> InReserve { get; init; } = () => false;
+    // Whether usage is inside the reserve now (ClaudeSessions.InReserve in the App, the reserve the question asks about):
+    // his held comment waits while it is. None, never: a held comment goes at once. A constructor argument, not an init
+    // property: Replay runs in the constructor, before an initializer would have set it, and a held comment queued again
+    // after a restart would go at once inside the reserve (CI caught it, Deskbar task 3fa342e8).
+    readonly Func<bool> inReserve;
+    bool InReserve() => inReserve();
 
     // Send now on held comments, by the delivery let go: merged into the one queue like Released.
     readonly System.Reactive.Subjects.Subject<Delivery> sentNow = new();
@@ -296,8 +297,10 @@ sealed class CommentWaker : IDisposable
         PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null,
         Func<TaskItem, bool, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null,
-        Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null)
+        Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
+        Func<bool>? inReserve = null)
     {
+        this.inReserve = inReserve ?? (() => false);
         // Deskbar task 6dd2fd82 (AnswersDialog). None: no card is ever held or answered, so his comment always stops a dialog.
         this.cardHeld = cardHeld ?? (_ => false);
         this.answeredOnCardSince = answeredOnCardSince ?? ((_, _) => false);
