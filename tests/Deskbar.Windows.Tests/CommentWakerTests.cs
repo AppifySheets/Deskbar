@@ -110,11 +110,9 @@ public sealed partial class CommentWakerTests : IDisposable
             startedNewByUser.Add(byUser);
             return startNewAnswer;
         },
-        cardHeld: cardsHeld.Contains)
-    {
+        cardHeld: cardsHeld.Contains,
         // Deskbar task 3fa342e8: whether usage is inside the reserve, for his held comments (CommentWakerTests.Marks.cs).
-        InReserve = () => inReserve,
-    };
+        inReserve: () => inReserve);
 
     // Sessions whose dialog or permission card the desk still holds (Deskbar task 6dd2fd82, CommentWaker.AnswersDialog).
     readonly HashSet<string> cardsHeld = [];
