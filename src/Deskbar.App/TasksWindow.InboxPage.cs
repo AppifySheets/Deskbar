@@ -391,7 +391,7 @@ public partial class TasksWindow
             Content = body,
         };
         dock.Children.Add(pageScroller);
-        DockBottom(dock, row, mark, pageScroller);
+        DockBottom(dock, row, pageScroller);
         InboxPage.Child = dock;
         SettlePageScroll(pageScroller, row.Id, hold);
     }
@@ -1173,11 +1173,16 @@ public partial class TasksWindow
         UIElement thread;
         // Its row of buttons as the Inbox list's icon buttons (task 57191c84, ThreadActions), not the List look's words.
         threadOnPage = true;
+        pageMark = mark;
         try
         {
             using (ChatThread.Using(ChatThread.InboxLook)) thread = Thread(row);
         }
-        finally { threadOnPage = false; }
+        finally
+        {
+            threadOnPage = false;
+            pageMark = null;
+        }
         if (thread is Border frame)
         {
             frame.Background = Brushes.Transparent;
@@ -1191,13 +1196,12 @@ public partial class TasksWindow
 
     // The question in a bubble with an amber edge, as the mockup's "Claude asks": its caption, the question's text and, when
     // the question came with answers, their buttons (TasksWindow.AnswerButtons.cs). Drawn above the chat for a question the
-    // chat does not carry (PageBody), and docked above the comment box while the chat's own bubble of it is scrolled out of
-    // view (TasksWindow.PinnedQuestion.cs).
+    // chat does not carry (PageBody). The question the chat does carry is a card at its own place in the chat (TasksWindow.QuestionCard.cs),
+    // which shares this caption (AskCaption) and these colours (ChatThread.Message).
     Border AskBubble(TaskRowView row, TextBlock detail, string tag, Thickness margin)
     {
         var bubble = new StackPanel();
-        bubble.Children.Add(Row(InboxMarks.Icon("ask", 13, InboxLook.Amber, InboxLook.AskFill),
-            Text(row.Claudes ? "CLAUDE ASKS" : "WAITS ON YOU", 11, InboxLook.Amber, FontWeights.SemiBold)));
+        bubble.Children.Add(AskCaption(row));
         detail.Margin = new Thickness(0, 5, 0, 0);
         bubble.Children.Add(detail);
         if (AnswerButtons(row.Id) is { } answers) bubble.Children.Add(answers);
@@ -1213,6 +1217,13 @@ public partial class TasksWindow
             Child = bubble,
         };
     }
+
+    // The first row of a question's frame: the "ask" icon and the caption, "CLAUDE ASKS" for a Claude task, "WAITS ON YOU"
+    // otherwise. The one place the words live, for AskBubble and for the question's card in the chat. `past`: the question is no
+    // longer the live one (a past question's card in the chat, TasksWindow.QuestionCard.cs), so "CLAUDE ASKED" and "WAITED ON YOU".
+    StackPanel AskCaption(TaskRowView row, bool past = false) =>
+        Row(InboxMarks.Icon("ask", 13, InboxLook.Amber, InboxLook.AskFill),
+            Text(row.Claudes ? past ? "CLAUDE ASKED" : "CLAUDE ASKS" : past ? "WAITED ON YOU" : "WAITS ON YOU", 11, InboxLook.Amber, FontWeights.SemiBold));
 
     // A finished task's last row: close it, or say it is not done yet in a comment.
     UIElement FinishedRow(TaskRowView row)

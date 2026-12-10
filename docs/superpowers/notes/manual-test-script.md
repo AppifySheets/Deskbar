@@ -2036,14 +2036,23 @@ QC4. Have the session ask the same question again: no second copy in the thread.
 QC5. Reply, then have the session run `task answered`: the question folds away under "N settled comments" with the
      session's other comments since it asked. On the task's Inbox page they stay where they were, dimmed (task 5ee182cf).
 
-QS1. (Task 0ff2091c, the question stays in sight.) Have a session run `task ask` with two `--options` answers, then post
-     a few long comments to the task from the session, enough to fill the page. Open the task's Inbox page: it opens at
-     the end of the chat, and an amber "Claude asks" card with the question and its two answer buttons sits right above
-     the comment box.
-QS2. Scroll up until the question's own bubble in the chat is at least half in view: the card above the box goes. Scroll
-     back down: it comes back. Nothing flickers on the way, and the comment box does not move.
-QS3. Click an answer on the card: it posts as your comment, as the buttons in the chat do.
-QS4. A task whose question is the last thing in a short chat shows no card: the question is drawn once.
+QS1. (Task 8da39041, the question is a card at its own place in the chat; it replaced the copy task 0ff2091c docked above the box.)
+     Have a session run `task ask` with two `--options` answers, then post a few long comments to the task from the
+     session and let it write a message or two, enough to fill the page. Open the task's Inbox page: the question is a
+     card with an amber edge among the messages, at the place its time gives it, above what was written after it:
+     "CLAUDE ASKS", the question in the same grey text as any message (not orange, not bold), its two answer buttons, and
+     under the card "Claude", its time and, on hover, Settle. The card is as wide as the chat. Nothing sits above the
+     comment box. Its time is plain ("14:05"), and it stands under its own day's line.
+QS2. Scroll up through the chat: the card scrolls away like any message, and nothing appears above the comment box,
+     however far up you read. Type a reply in the comment box and send it: your reply is drawn BELOW the card, as in any
+     chat, and the card does not move to the end. Have the session write one more message: it lands below the card too.
+     On a long page the card can now be above the fold: the task's state mark and its List line still say it waits.
+QS3. Click an answer on the card: it posts as your comment, below the card. Then have the session run
+     `task answered`: the card does not go. It becomes a dimmed card at its own place in the chat, above the lines written
+     after it, captioned "CLAUDE ASKED" (not "CLAUDE ASKS"), in the plain text colour, with no answer buttons.
+QS4. A deploy hand-over (`task ask - --deploy`) is shown as before: its comment at its own place in the chat, in orange,
+     and no card. A task whose question is the only thing in a short chat shows the card once, and the question's text
+     nowhere else on the page.
 QS5. Pick the List view in the tasks panel and open the same task in its own window, scrolled so the question's bubble is
      out of view: the box at the top shows the question in orange. Scroll to the bubble: the box drops it again.
 

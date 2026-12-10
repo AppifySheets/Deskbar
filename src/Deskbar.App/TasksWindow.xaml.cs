@@ -2627,6 +2627,9 @@ public partial class TasksWindow : Window
         if (folds.Children.Count > 0) panel.Children.Add(folds);
         // The comments as a chat (task 39bc9c4d, ChatThread): bubbles on two sides, Deskbar's lines as events, a day line
         // above each day's first comment. It replaced the hairline between comments (task aa42794f).
+        //
+        // THE QUESTION THE TASK WAITS ON IS AN ORDINARY ELEMENT OF THE CHAT on its task's page (task 8da39041,
+        // TasksWindow.QuestionCard.cs): ChatStreamFor draws it at its own place in time order, as a card.
         ChatStreamFor(row, shown, earlier > 0 && !open).ToList().ForEach(comment => panel.Children.Add(comment));
         // The task's Stop goes inside the box, beside send (task e58a63c4), while there is a turn to stop. The tick under the
         // box stays whether a turn runs or not (task b237f02f, TicksStopAndSend).
@@ -2758,7 +2761,8 @@ public partial class TasksWindow : Window
         : null;
 
     // Whether the thread being built is an Inbox page's (PageBody sets it around its Thread call): its row of buttons is
-    // then icon buttons (ThreadActions). A subtask's thread drawn in place inside it takes the same look.
+    // then icon buttons (ThreadActions). A subtask's thread drawn in place inside it takes the same look. The page's mark
+    // goes with it (pageMark, TasksWindow.QuestionCard.cs).
     bool threadOnPage;
 
     /// <summary>Tagged for tests: the row of buttons at the top of an open thread (task 1c17b7d6).</summary>
@@ -3019,7 +3023,13 @@ public partial class TasksWindow : Window
     // the manager's a bubble on the left, each with its author and time under it, Deskbar's own lines a small centred
     // event. Edit and Settle sit by the time and show on hover. While one of his comments is being edited it is the
     // editor box at the thread's full width instead, under its author and time, as before.
-    UIElement CommentOf(TaskCommentView comment, Guid taskId)
+    //
+    // `askCaption` makes the comment A QUESTION'S CARD on a task's page (task 8da39041, TasksWindow.QuestionCard.cs): the caption
+    // goes above the body, the text is the page's own reading ink at normal weight (the question is told by its frame, icon and
+    // caption, never by the colour of its text), and ChatThread.Message draws the bubble as a full-width card. `cardTag` is that
+    // card's Tag: LiveQuestionTag for the question the task waits on, PastQuestionTag for one that is no longer the live one.
+    // Either stands at its own place in time order among the chat's bubbles, with no margin of its own.
+    UIElement CommentOf(TaskCommentView comment, Guid taskId, UIElement? askCaption = null, string cardTag = LiveQuestionTag)
     {
         // RULING 58 ("i should only be able to edit my own comments, not claude's"): his own comments, and only those, have
         // an Edit button beside the time; the board refuses a session's comment too (TaskBoard.EditComment).
@@ -3057,9 +3067,11 @@ public partial class TasksWindow : Window
             taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId), run: RunnerOf(taskId));
         if (FullBubbles) InboxLook.Reading(document, isEvent ? InboxLook.ChatSmall : InboxLook.ChatText);
         else document.FontSize = isEvent ? 10.5 : 11.5;
-        // The question waiting on Petre (task 968c2216) reads as it did on the line: orange, semibold.
-        document.Foreground = isEvent ? HeaderInk : comment.AsksNow ? Orange : FullBubbles ? InboxLook.ReadInk : Ink;
-        if (comment.AsksNow) document.FontWeight = FontWeights.SemiBold;
+        // The question the task waits on (task 968c2216) reads as it did on the line: orange, semibold. Not as the page's
+        // card, which is told by its frame and caption, in the page's ink (task 8da39041).
+        var orange = comment.AsksNow && askCaption is null;
+        document.Foreground = isEvent ? HeaderInk : orange ? Orange : FullBubbles ? InboxLook.ReadInk : Ink;
+        if (orange) document.FontWeight = FontWeights.SemiBold;
         if (isEvent) document.TextAlignment = TextAlignment.Center;
         var body = new RichTextBox
         {
@@ -3143,14 +3155,18 @@ public partial class TasksWindow : Window
             };
         if (isEvent) more.HorizontalAlignment = HorizontalAlignment.Center;
         if (comment.AsksNow && AnswerButtons(taskId) is { } answers) parts.Children.Add(answers);
+        // The card's caption above its body, as AskBubble puts it above the detail.
+        if (askCaption is not null)
+        {
+            body.Margin = new Thickness(0, 5, 0, 0);
+            parts.Children.Insert(0, askCaption);
+        }
         // Deskbar's offer to move the task, while unanswered (TasksWindow.MoveOffer.cs).
         if (comment is { MoveOffer: { } toName, Settled: false }) parts.Children.Add(MoveOfferButtons(comment.Id, toName));
-        var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions) : ChatThread.Message(comment, parts, actions);
+        var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
+            : ChatThread.Message(comment, parts, actions, askCaption is null ? null : cardTag);
         // A settled comment, when unfolded or on its task's page (task 5ee182cf), is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;
-        // The question the task waits on now is marked, so the page can tell whether it is on screen and, while it is not,
-        // dock a copy above the comment box (TasksWindow.PinnedQuestion.cs, task 0ff2091c). The row's Tag is the host's.
-        if (comment.AsksNow) placed.Tag = LiveQuestionTag;
         return placed;
     }
 

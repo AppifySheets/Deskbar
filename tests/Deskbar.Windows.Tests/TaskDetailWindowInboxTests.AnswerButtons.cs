@@ -17,9 +17,8 @@ public partial class TaskDetailWindowInboxTests
 
         var (window, _) = Open(t, id);
 
-        // The chat's own answers, not the copy docked above the box while the question is out of view (task 0ff2091c).
-        var pinned = Inside(window).OfType<Border>().Where(b => Equals(b.Tag, TasksWindow.PinnedQuestionTag)).SelectMany(b => Inside(b)).ToHashSet();
-        var answers = Inside(window).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.AnswerButtonsTag) && !pinned.Contains(p));
+        // Under the question in its card, at its own place in the page's chat (task 8da39041).
+        var answers = Inside(window).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.AnswerButtonsTag));
         Assert.Equal(["Yes, merge it", "No, wait"], Inside(answers).OfType<Button>().Select(b => AutomationProperties.GetName(b)));
 
         Click(answers, "No, wait");

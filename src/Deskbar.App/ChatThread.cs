@@ -231,8 +231,15 @@ static class ChatThread
     /// One comment as a bubble: <paramref name="content"/> (the caller's body, Show more and pictures) inside, and under it
     /// its author and time with <paramref name="actions"/> (Edit, Settle) beside them, shown on hover.
     /// </summary>
-    public static FrameworkElement Message(TaskCommentView comment, UIElement content, IReadOnlyList<Button> actions)
+    /// <remarks>
+    /// <paramref name="askTag"/>, when given, draws the bubble as THE QUESTION'S CARD (task 8da39041,
+    /// TasksWindow.QuestionCard.cs) instead: the amber-edged frame of the page's "Claude asks" bubble (its fill, edge, corner
+    /// radius and padding), as wide as the thread rather than a bubble's share of it, carrying that tag. The line under it
+    /// and its actions are the same as under any bubble.
+    /// </remarks>
+    public static FrameworkElement Message(TaskCommentView comment, UIElement content, IReadOnlyList<Button> actions, string? askTag = null)
     {
+        var card = askTag is not null;
         var mine = comment.Who == CommentAuthor.You;
         var bubble = new Border
         {
@@ -240,9 +247,20 @@ static class ChatThread
             // Rounded all round but for the corner nearest its author's side, the "tail" of a chat bubble.
             CornerRadius = mine ? new CornerRadius(12, 12, 3, 12) : new CornerRadius(12, 12, 12, 3),
             Padding = new Thickness(10, 4, 10, 4),
-            HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            HorizontalAlignment = card ? HorizontalAlignment.Stretch : mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Child = content,
         };
+        if (card)
+        {
+            // The same frame as the "Claude asks" bubble of a question the chat does not carry (TasksWindow.AskBubble). Named
+            // in full: inside this class InboxLook is the thread's own look.
+            bubble.Tag = askTag;
+            bubble.Background = Deskbar.App.InboxLook.AskFill;
+            bubble.BorderBrush = Deskbar.App.InboxLook.AskEdge;
+            bubble.BorderThickness = new Thickness(1);
+            bubble.CornerRadius = new CornerRadius(14);
+            bubble.Padding = new Thickness(12, 9, 12, 10);
+        }
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden };
         actions.ToList().ForEach(button => buttons.Children.Add(button));
         var (meta, author, time) = Meta(comment, mine);
@@ -265,7 +283,7 @@ static class ChatThread
         else Canvas.SetLeft(side, 0);
         var line = new Grid
         {
-            HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            HorizontalAlignment = card ? HorizontalAlignment.Stretch : mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Children =
             {
                 bubble,
@@ -277,13 +295,18 @@ static class ChatThread
             // Transparent rather than none, so the whole bubble-and-time block takes the mouse and the actions do not
             // vanish on the way from the bubble down to them.
             Background = Brushes.Transparent,
-            HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            HorizontalAlignment = card ? HorizontalAlignment.Stretch : mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Children = { line, meta },
         };
         var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(mine ? 1 : BubbleShare, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(mine ? BubbleShare : 1, GridUnitType.Star) });
-        Grid.SetColumn(column, mine ? 1 : 0);
+        // The card takes the whole width, one column, not the bubble's share of it.
+        if (card) row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        else
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(mine ? 1 : BubbleShare, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(mine ? BubbleShare : 1, GridUnitType.Star) });
+        }
+        Grid.SetColumn(column, mine && !card ? 1 : 0);
         row.Children.Add(column);
         // The actions show while the mouse (or the keyboard) is on the comment; a bare bubble's time shows with them
         // (Signing.Refresh).

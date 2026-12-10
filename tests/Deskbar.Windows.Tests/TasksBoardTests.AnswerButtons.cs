@@ -23,14 +23,13 @@ public partial class TasksBoardTests
         return (t, id);
     }
 
-    // The answers drawn in the page's own chat or bubble, not the copy docked above the box while the question is out of
-    // view (TasksWindow.PinnedQuestion.cs; its tests are TasksBoardTests.PinnedQuestion.cs).
+    // The answers drawn on the page: under the question in its card at its own place in the chat (TasksWindow.QuestionCard.cs, whose
+    // tests are TasksBoardTests.QuestionCard.cs), or in the bubble above the chat for a question the chat does not carry.
     static StackPanel AnswerRow(Board t) =>
-        Inside(t.Window.InboxPageContent!).OfType<StackPanel>()
-            .Single(p => Equals(p.Tag, TasksWindow.AnswerButtonsTag) && !Inside(PinnedCard(t)).Contains(p));
+        Inside(t.Window.InboxPageContent!).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.AnswerButtonsTag));
 
     [Fact]
-    public void The_answers_show_under_the_question_in_the_chat_and_a_click_posts_one() => StaThread.Run(() =>
+    public void The_answers_show_under_the_question_in_its_card_and_a_click_posts_one() => StaThread.Run(() =>
     {
         var (t, id) = AnswerPage("s1");
         using var _ = t;
@@ -42,7 +41,7 @@ public partial class TasksBoardTests
             Assert.True(b.Focusable);
             Assert.True(b.IsTabStop);
         });
-        // Under the question's own text, in its comment.
+        // Under the question's own text, in its comment, which is the card in the chat.
         var question = Inside(t.Window.InboxPageContent!).OfType<RichTextBox>()
             .First(b => new System.Windows.Documents.TextRange(b.Document.ContentStart, b.Document.ContentEnd).Text.Contains("OK to merge?"));
         Assert.Same(LogicalTreeHelper.GetParent(question), LogicalTreeHelper.GetParent(row));
