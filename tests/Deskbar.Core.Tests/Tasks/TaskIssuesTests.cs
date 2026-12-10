@@ -148,6 +148,10 @@ public sealed class TaskIssuesTests
         Assert.Empty(TaskIssues.Commented(Maybe<string>.None, output));
         // An issue link in the output is no pull request.
         Assert.Empty(TaskIssues.Commented("gh pr comment 7", "https://github.com/o/r/issues/7#issuecomment-99"));
+        // Review fix 1: a bare pull request link (another command's output in the same line) is no comment link.
+        Assert.Empty(TaskIssues.Commented("gh pr comment 7 -b x; gh pr list --json url", "[{\"url\":\"https://github.com/o/r/pull/9\"}]"));
+        Assert.Equal([Pr7], TaskIssues.Commented("gh pr comment 7 -b x && gh pr view 9",
+            "https://github.com/o/r/pull/7#issuecomment-99\nurl:\thttps://github.com/o/r/pull/9\n"));
     }
 
     [Fact]

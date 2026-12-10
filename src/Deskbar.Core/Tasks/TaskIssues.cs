@@ -99,14 +99,28 @@ public static class TaskIssues
     // as CreateCommand: `echo gh pr comment` or a word inside another command's argument is no comment.
     static readonly Regex CommentCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // The link `gh pr comment` prints for the comment it wrote: a pull request link followed by #issuecomment-<id>.
+    // Review fix 1: only this form counts. A bare /pull/N in the same output is another command's (a compound line's
+    // `gh pr view 9` prints a url: line, `gh pr list --json url` prints many), and recording it as asked would wake the
+    // session, or start one, on comments on pull requests it never asked about.
+    static readonly Regex CommentLink = new(@"https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/pull/(?<number>\d+)#issuecomment-\d+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>
-    /// The pull requests a session's command commented on: when the command runs `gh pr comment` (which prints the new
-    /// comment's link, <c>.../pull/N#issuecomment-M</c>), the pull request links in the tool's output, kind PullRequest;
-    /// none otherwise. An issue link in the output is no pull request and is left out.
+    /// The pull requests a session's command commented on: when the command runs `gh pr comment`, the pull requests of
+    /// the comment links in the tool's output (<c>.../pull/N#issuecomment-M</c>, what gh prints), each once, kind
+    /// PullRequest; none otherwise. A bare pull request link or an issue's comment link is left out.
     /// </summary>
     public static IReadOnlyList<IssueLink> Commented(Maybe<string> command, string output) =>
         command.HasValue && CommentCommand.IsMatch(command.Value)
-            ? Thread(output).Where(link => link.Kind == IssueKind.PullRequest).ToArray()
+            ? CommentLink.Matches(output)
+                .Select(m => int.TryParse(m.Groups["number"].Value, out var n) && n > 0
+                    ? new IssueLink(m.Groups["owner"].Value, m.Groups["repo"].Value, n, IssueKind.PullRequest)
+                    : null)
+                .Where(link => link is not null)
+                .Select(link => link!)
+                .DistinctBy(link => link.Key)
+                .ToArray()
             : [];
 
     /// <summary>The marker this task's own side writes.</summary>

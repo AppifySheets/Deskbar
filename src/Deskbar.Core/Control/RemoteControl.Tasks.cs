@@ -262,7 +262,7 @@ public sealed partial class RemoteControl
             // Deskbar watch it for that task, the link read before the task is looked up. A pull request link goes on as
             // asked (PR comment watch, ThreadSide).
             ["issue", var id, var url] => TaskIssues.Thread(url) is [var thread]
-                ? TaskChange(service, id, t => service.AddIssue(t.Id, thread, ThreadSide(thread)))
+                ? TaskChange(service, id, t => AddThread(service, t, thread))
                 : ControlReply.Fail(NotAThread(url)),
             // The same for an issue the task's side FILED (task cee0092e): one filed before Deskbar knew to record it (a
             // Deskbar older than 2.6.142, or a `gh issue create` its hook did not see). It starts at comment 0 like one the
@@ -572,6 +572,15 @@ public sealed partial class RemoteControl
     // pull request as ASKED, a thread the session (or the user for the task) joined some other way than the hook saw, so
     // the reply on it wakes the task's session. A pull request is never "picked up" by hand: the inbox does that.
     static IssueSide ThreadSide(IssueLink thread) => thread.Kind == IssueKind.PullRequest ? IssueSide.Asked : IssueSide.Picked;
+
+    // Both `task issue` forms add through here. Review fix 2: a pull request the task already has in any role (Known: its
+    // own, a deploy one, or a watched thread) is left as it is and the command succeeds, as one already on the task always
+    // did. An own pull request still waiting to be seeded has no thread yet, and an Asked one in its place would get the
+    // close and merge lines an own pull request must not get, and make the later Author seed a no-op on the same key.
+    static Result AddThread(TaskService service, TaskItem task, IssueLink thread) =>
+        thread.Kind == IssueKind.PullRequest && Known(task, thread)
+            ? Result.Success()
+            : service.AddIssue(task.Id, thread, ThreadSide(thread));
 
     // The refusal for a `task issue` argument that is not one issue or pull request link.
     static string NotAThread(string url) =>
