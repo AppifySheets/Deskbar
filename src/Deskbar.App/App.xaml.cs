@@ -2753,10 +2753,12 @@ public partial class App : Application
             // A run a newer merge cancelled is followed to the run that took over (Deskbar task 08bafb3c).
             lookLater: Deskbar.Windows.Claude.GitHubCli.LaterRuns);
 
-        // The issue watch (Deskbar task 4c1efc97): once a minute it asks gh about every open issue on an open task, writes
-        // the other side's new comments onto the task and wakes its session through the same WatchNudges CommentWaker
-        // delivers (below). With no issue on any open task it runs no gh at all.
-        issueWatchPoll = new Core.Tasks.IssueWatchPoll(tasks!, Deskbar.Windows.Claude.GitHubCli.Issue, Deskbar.Windows.Claude.GitHubCli.Login,
+        // The issue watch (Deskbar task 4c1efc97, and the PR comment watch): once a minute it asks each repository with a
+        // watched issue or pull request what changed (GitHubCli.Changed), looks only at those threads (GitHubCli.Issue),
+        // writes the other side's new comments onto the task and wakes its session through the same WatchNudges
+        // CommentWaker delivers (below). With no watched thread on any open task it runs no gh at all.
+        issueWatchPoll = new Core.Tasks.IssueWatchPoll(tasks!, Deskbar.Windows.Claude.GitHubCli.Issue,
+            Deskbar.Windows.Claude.GitHubCli.Changed, Deskbar.Windows.Claude.GitHubCli.Login,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null,
             enabled: () => manager.State.ClaudeTasksInEffect);

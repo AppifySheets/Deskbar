@@ -260,6 +260,25 @@ public static class TaskIssues
 
     /// <summary>The --jq that turns the comments list into one JSON line per comment, as <see cref="Parse"/> reads it.</summary>
     public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at, association: .author_association, bot: (.user.type == \"Bot\")}";
+
+    /// <summary>
+    /// The REST path that lists a repository's issues and pull requests updated since a time, open and closed (PR comment
+    /// watch, GitHubCli.Changed). The time is written in UTC with a Z, to the second: the round-trip form ("o") of a
+    /// DateTimeOffset ends in "+00:00", and a '+' in a query string reads as a space, which GitHub would not take.
+    /// </summary>
+    public static string ChangedPath(string owner, string repo, DateTimeOffset since) =>
+        $"repos/{owner}/{repo}/issues?state=all&since={since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture)}&per_page=100";
+
+    /// <summary>
+    /// gh's answer to <see cref="ChangedPath"/> through `--jq ".[].number"`: one number per line (no line when nothing
+    /// changed). Anything that is not a number is a failure, not an empty list: an empty list would read as "nothing
+    /// changed", and the poll would move its since past a change it never heard of.
+    /// </summary>
+    public static Result<IReadOnlyList<int>> ParseChanged(string output) =>
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var lines
+        && lines.All(line => int.TryParse(line, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
+            ? Result.Success<IReadOnlyList<int>>(lines.Select(line => int.Parse(line, System.Globalization.CultureInfo.InvariantCulture)).ToArray())
+            : Result.Failure<IReadOnlyList<int>>($"gh answered something unexpected for the changed threads: {string.Concat(output.Trim().Take(200))}");
 }
 
 /// <summary>Whether a watched thread is an issue or a pull request (PR comment watch).</summary>
@@ -287,7 +306,7 @@ public enum IssueSide { Filed, Picked, Author, Asked }
 
 /// <summary>
 /// An issue on a task and what the watch remembers about it: the newest comment id seen (null until the first look),
-/// whether it is closed (a closed issue is asked about less often, IssueWatchPoll), and for a picked-up one when it was
+/// whether it is closed (a closed own pull request is no longer watched, IssueWatchPoll), and for a picked-up one when it was
 /// picked up (<see cref="Since"/>: its first look tells the other side's comments written after that). A pull request
 /// recorded as asked, or as the task's own when it was opened, starts with Since too; an own pull request recorded before
 /// the PR comment watch existed has neither, so its first look only seeds (TaskBoard.SeedOwnPullThreads).
