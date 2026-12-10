@@ -302,6 +302,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// and its Since is the close (<paramref name="since"/>) rather than now: the question that brought the thread back
     /// was written between the close and this take, and the description carries only the original request, so the comment
     /// watch's first look has to tell it to the new session.
+    /// On a pull request taken again the newest question is also in the description (the inbox hands in the asker's
+    /// newest comment as the body) and the comment watch tells it again from Since = ClosedAt: a known double, accepted.
     /// The board is saved once, then the first thread line (InboxRules.TakenLine) is written as a Deskbar line, which
     /// wakes nobody.
     /// </summary>

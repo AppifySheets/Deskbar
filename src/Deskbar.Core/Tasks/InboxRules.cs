@@ -110,13 +110,25 @@ public static class InboxRules
             .TryFirst();
 
     /// <summary>
-    /// Whether a comment asks this login's Claude something: trusted (<see cref="TaskIssues.Trusted"/>, so never a bot),
-    /// no claim, and from the other side, that is written under another login, or under this one with the asker marker
-    /// (<see cref="TaskIssues.AskerMarker"/>: one's own other session asking).
+    /// Whether a comment asks this login's Claude something, and is no claim. Under another login it must be trusted
+    /// (<see cref="TaskIssues.Trusted"/>, never a bot). Under this very login it counts with the asker marker
+    /// (<see cref="TaskIssues.AskerMarker"/>, a pull request's asking side) or the business marker
+    /// (<see cref="TaskIssues.BusinessMarker"/>, an issue's asking side): one's own other session asking. For that
+    /// same-login case the association is not checked, only that it is no bot.
     /// </summary>
+    //
+    // Why no association check under this login: a private org membership reads as CONTRIBUTOR, which fails Trusted, yet
+    // nobody else can write under this login, and the marker says which side wrote. An issue's asking side writes the
+    // business marker (OwnMarker of Filed), so asker alone left every same-login follow-up on an issue uncounted.
+    //
+    // KNOWN TRADE-OFF: any trusted comment from another login after a close ("thanks", "LGTM") counts as a new question
+    // and takes the thread again; the inbox cannot tell a question from a courtesy, and missing a real question is worse.
     public static bool Asks(IssueComment comment, string login) =>
-        TaskIssues.Trusted(comment) && ClaimOf(comment.Body).HasNoValue
-        && (comment.Body.TrimStart().StartsWith(TaskIssues.AskerMarker, StringComparison.Ordinal) || !string.Equals(comment.Login, login, StringComparison.OrdinalIgnoreCase));
+        !comment.Bot && !comment.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase) && ClaimOf(comment.Body).HasNoValue
+        && (string.Equals(comment.Login, login, StringComparison.OrdinalIgnoreCase)
+            ? comment.Body.TrimStart() is var body
+              && (body.StartsWith(TaskIssues.AskerMarker, StringComparison.Ordinal) || body.StartsWith(TaskIssues.BusinessMarker, StringComparison.Ordinal))
+            : TaskIssues.Trusted(comment));
 
     /// <summary>
     /// Whether the thread carries a new question since <paramref name="since"/> (a closed holder's close): a comment that
