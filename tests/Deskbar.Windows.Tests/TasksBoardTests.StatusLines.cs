@@ -22,7 +22,7 @@ public partial class TasksBoardTests
 
         var row = t.Controller.Row(t.Tasks.Board.Tasks.Single(x => x.Id == id));
         var lines = row.Comments.Where(c => c.IsStatus).ToArray();
-        Assert.Equal(["Closed by Claude (session s1)", "Reopened"], lines.Select(c => c.Markdown));
+        Assert.Equal(["Closed by Claude (session s1)", "Reopened to Backlog"], lines.Select(c => c.Markdown));
         // Each with its own id, so the session stream, which keys comments by id, keeps them apart.
         Assert.Equal(2, lines.Select(c => c.Id).Distinct().Count(c => c != Guid.Empty));
         Assert.All(lines, c => Assert.Equal(CommentAuthor.Deskbar, c.Who));
