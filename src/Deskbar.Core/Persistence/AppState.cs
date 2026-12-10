@@ -408,6 +408,19 @@ public sealed record AppState(
     // What actually happens: the manager is part of the task feature, so it is kept only while that is in effect.
     [JsonIgnore] public bool KeepManagerRunningInEffect => ClaudeTasksInEffect && KeepManagerRunning;
 
+    // THE TEAM INTAKE (part 2 of the PR comment watch, docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "team
+    // intake"): the repositories, "owner/repo" each, whose open issues with the label `claude` and no assignee this PC's
+    // Claude inbox (ClaudeInbox in Core, built in App.Inbox.cs) takes, assigning them to its own login and claiming them.
+    // Manage's "Team intake" box and `intake list|add|remove` set it, both through TeamIntake.Normalised, so it holds no
+    // blanks, no malformed lines and no repository twice in two cases. Empty in every state.json that predates it.
+    public IReadOnlyList<string> TeamIntakeRepos { get; init; } = [];
+
+    // The threads this PC's Claude inbox leaves for good, by IssueLink.Key ("owner/repo#n", lower case): another PC's claim
+    // on them was earlier than this PC's (ClaudeInbox's take, "this PC lost"). Kept here so a restart does not take the
+    // thread again and post a second claim; ClaudeInbox reads it back as a set every tick. Only ever grows: a lost thread is
+    // another PC's for good, and each entry is a few dozen bytes.
+    public IReadOnlyList<string> InboxLeftAlone { get; init; } = [];
+
     // The model Deskbar names when it starts a Claude Code session on a task (ClaudeStart.Arguments; design
     // docs/superpowers/specs/2026-11-25-session-model-pick-design.md), what `claude-model <name>` sets. Null in every
     // state.json that predates it, and null or blank means ClaudeStart.DefaultModel: a start always names a model, so

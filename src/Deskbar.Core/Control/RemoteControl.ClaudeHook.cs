@@ -1647,6 +1647,21 @@ public sealed partial class RemoteControl
 
     object DescribeQuestionSound() => new { questionSound = manager.State.QuestionSound ? "on" : "off" };
 
+    // `intake list|add <owner/repo>|remove <owner/repo>` (PR comment watch part 2, AppState.TeamIntakeRepos): Manage's "Team
+    // intake" box, the repositories whose labelled issues with no assignee the Claude inbox takes. No word lists, as list
+    // does. Every change goes through WorkspaceManager, so the pipe and the box keep one normalised list (TeamIntake): an
+    // add of a repository already there in another case is a success that changes nothing, a remove of one not there is a
+    // failure that says so, and a word that is not owner/repo is refused by name.
+    ControlReply IntakeCommand(string[] words) => words switch
+    {
+        [] or ["list"] => Success(DescribeIntake()),
+        ["add", var repo] => Reply(manager.AddTeamIntakeRepo(repo), DescribeIntake),
+        ["remove", var repo] => Reply(manager.RemoveTeamIntakeRepo(repo), DescribeIntake),
+        _ => ControlReply.Fail(ControlUsage.LineFor("intake")),
+    };
+
+    object DescribeIntake() => new { teamIntake = manager.State.TeamIntakeRepos };
+
     // `manager-keep on|off|status` (task 21fa2d8a): Manage's "Keep the manager running for the phone app" box
     // (AppState.KeepManagerRunning). status, or no word, says what is set and whether it is in effect (it follows
     // claude-tasks, as keep-warm follows claude-resume).

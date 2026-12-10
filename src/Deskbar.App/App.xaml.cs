@@ -2769,6 +2769,12 @@ public partial class App : Application
             trace: ClickTrace.On ? ClickTrace.Write : null,
             enabled: () => manager.State.ClaudeTasksInEffect);
 
+        // The Claude inbox (PR comment watch part 2, App.Inbox.cs): once a minute it asks GitHub for the threads assigned to
+        // this gh login with the label `claude` and for the team intake's unassigned ones, claims each it takes, makes its
+        // task and starts a capped session where this PC has a clone. Silent while ClaudeTasksInEffect is off, as above.
+        StartClaudeInbox(manager, tasks!,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
             claudeSessions.ResumeWith, claudeSessions.StopForResume, ClickTrace.On ? ClickTrace.Write : null,
             // A comment on a recurring task between runs starts a run (WakePlan.FreshRun, task 0b78269e). The runner is
@@ -4156,6 +4162,7 @@ public partial class App : Application
             deployRecipeWatch?.Dispose();
             repoWatchPoll?.Dispose();
             issueWatchPoll?.Dispose();
+            claudeInbox?.Dispose();
             worktreeCleanup?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
@@ -4708,6 +4715,7 @@ public partial class App : Application
         deployRecipeWatch?.Dispose();
         repoWatchPoll?.Dispose();
         issueWatchPoll?.Dispose();
+        claudeInbox?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();
         hotkeys?.Dispose(); // unregisters RegisterHotKey chords before the process exits
