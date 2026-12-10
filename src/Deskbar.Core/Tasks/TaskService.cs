@@ -60,7 +60,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // is named only when nothing else is in effect, so the same rule run by a click or a command keeps that cause.
     internal T Automatically<T>(string? why, Func<T> act)
     {
-        using var cause = CauseInEffect.HasValue ? System.Reactive.Disposables.Disposable.Empty
+        // Only an entry point's own cause outranks Deskbar here, not the user's input: a rule run by a timer during a pump
+        // inside a click (COM calls pump the queue) is still Deskbar's.
+        using var cause = causes.Count > 0 ? System.Reactive.Disposables.Disposable.Empty
             : Because(new StatusCause(StatusActor.Deskbar) { Why = why is null ? Maybe<string>.None : why });
         return act();
     }

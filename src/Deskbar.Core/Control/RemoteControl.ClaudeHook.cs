@@ -318,17 +318,20 @@ public sealed partial class RemoteControl
     // A status a hook moves is by its session (Deskbar task 7cbffc3d, TaskService.Because): a resumed session reopening its
     // closed task, a prompt taking a task out of Waiting on you. A session's end is Deskbar's own rule rather than the
     // session's doing, so it is named Deskbar, with why.
+    // A prompt names no one: it is the user typing in the session's terminal or Deskbar delivering a comment, and the hook
+    // cannot tell which.
     ControlReply TaskEvent(TaskService service, ClaudeHookEvent hook, string? folder)
     {
-        using var cause = service.Because(HookCause(hook));
+        using var cause = HookCause(hook).Match(service.Because, () => System.Reactive.Disposables.Disposable.Empty);
         return TaskEventNow(service, hook, folder);
     }
 
-    static StatusCause HookCause(ClaudeHookEvent hook) => hook.Event switch
+    static Maybe<StatusCause> HookCause(ClaudeHookEvent hook) => hook.Event switch
     {
         "SessionEnd" => new StatusCause(StatusActor.Deskbar) { Why = "when its session ended" },
         "SessionStart" when hook.Source.GetValueOrDefault("") == "resume" =>
             new StatusCause(StatusActor.Claude) { Session = hook.SessionId, Why = "when its session was resumed" },
+        "UserPromptSubmit" => Maybe<StatusCause>.None,
         _ => new StatusCause(StatusActor.Claude) { Session = hook.SessionId },
     };
 
