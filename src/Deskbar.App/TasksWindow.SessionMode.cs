@@ -12,7 +12,7 @@ namespace Deskbar.App;
 // THE SESSION'S PERMISSION MODE, A PILL ON THE COMMENT BOX'S TICK ROW (Deskbar task 423db406; the owner: "print session mode as
 // with terminal/vscode and allow switching, auto, manual, bypass, etc."; task afeee4ef, 2026-12-08, changed its look and place).
 //
-//   Stop Claude's turn and send now                              [ (bolt) Auto mode ▾ ]
+//   Stop Claude's turn and send now                                   [ (bolt) Auto ▾ ]
 //
 // THE FIRST LOOK (task 423db406; look A of the first mockup, picked on 2026-12-07) was the terminal's own footer line, in its
 // own glyphs and words ("⏵⏵ auto mode on · change ▾", in Cascadia Mono), on a row of its own under the tick. A user reported it
@@ -21,8 +21,8 @@ namespace Deskbar.App;
 // user picked a new look from a mockup: a small pill at the right end of the tick's row,
 // in the app's own face. Same menu, same behaviour, one row less.
 //
-// WHAT THE PILL HOLDS, left to right: the mode's picture, the mode's words (SessionModes.Pill: "Auto mode", "Accept edits",
-// "Switching to plan…"), and a caret while a click opens the menu. The caret shows only where a click does something
+// WHAT THE PILL HOLDS, left to right: the mode's picture, the mode's name as the menu has it (SessionModes.Pill: "Auto", "Accept edits",
+// "Switching to plan…"; the first builds said "Auto mode", and the user: "just Auto should be enought like in vs code"), and a caret while a click opens the menu. The caret shows only where a click does something
 // (SessionModeView.Switchable); a pill without it, with the arrow cursor, is how "a click does nothing here" shows. WHY it does
 // nothing (a VS Code session, an open terminal window, a question waiting) is no longer part of the words: it is the pill's
 // tooltip (ClaudeTaskActions.ModeInTerminal and the others), and a switch under way says so there too.
@@ -50,6 +50,13 @@ namespace Deskbar.App;
 // on what it lets Claude do and the mode in force ticked; picking one switches the running session
 // (TasksWindowActions.SwitchMode, ClaudeTaskActions.SwitchMode in the app, through a hidden `claude attach` that presses
 // Shift+Tab). Each item wears its mode's picture (above), in the menu's own face.
+//
+// THE MENU'S LOOK (the user on the second build, 2026-12-10, beside that panel's menu: "vs code bar looks much cleaner than
+// ours, maybe move this check sign on right side, and also background color does not match deskbar tasks bar itself"). The tick
+// is drawn here, at the right end of the row of the mode in force, as that panel has it: the theme's own tick stands in a
+// column at the left, before the pictures, and pushed all five rows in. The rows share one width for their words (a shared
+// size scope on the menu), so the tick's column is one column down the menu. And the menu is filled with the panel's own
+// sheet colour (InboxLook.Sheet) and edged with its line, not the theme's neutral grey, which stood out over the panel's blue.
 //
 // WHERE THE MODE COMES FROM: the session's hooks (TaskService.ModeOf), else the transcript's last word, read by the page's
 // poll (ChatProgress.Mode). Neither draws the page: a hook's mode, or a switch starting or ending, pulses the board
@@ -84,6 +91,15 @@ public partial class TasksWindow
         "M2.5,3.6 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0 M10.5,12.4 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0 "
         + "M5.5,3.6 H11.2 a2.2,2.2 0 0 1 0,4.4 H9.7 M6.3,8 H4.8 a2.2,2.2 0 0 0 0,4.4 H10.5 M8,6.3 L9.7,8 L8,9.7 L6.3,8 Z");
     static readonly Geometry StruckIcon = FrozenShape("M2.5,8 a5.5,5.5 0 1 0 11,0 a5.5,5.5 0 1 0 -11,0 M4.1,4.1 L11.9,11.9");
+
+    // The menu's tick, on the same grid and stroked as the pictures are.
+    static readonly Geometry TickShape = FrozenShape("M3,8.4 L6.4,11.8 L13,4.6");
+
+    /// <summary>The Tag of the tick a menu row holds, shown on the row of the mode in force. For the tests.</summary>
+    internal const string ModeTickTag = "mode-tick";
+
+    // The shared width of the menu rows' words (see the header).
+    const string ModeWordsColumn = "ModeWords";
 
     // The pill's caret: a chevron, 8 x 6 DIP, drawn with a stroke.
     static readonly Geometry CaretShape = FrozenShape("M1,1.5 L4,4.5 L7,1.5");
@@ -152,7 +168,7 @@ public partial class TasksWindow
         {
             modeMark = ModePath();
             var picture = new Viewbox { Width = 14, Height = 14, Child = modeMark, VerticalAlignment = VerticalAlignment.Center };
-            // The words are the column that gives way: squeezed, they trim and the picture and the caret stay.
+            // The words take the column between the picture and the caret.
             modeText = new TextBlock
             {
                 FontSize = ModeTextSize,
@@ -235,14 +251,19 @@ public partial class TasksWindow
     /// </summary>
     internal ContextMenu OpenModeMenu(Guid task, string session, SessionMode current)
     {
-        var menu = new ContextMenu { PlacementTarget = modeLine, Placement = PlacementMode.Bottom };
+        // The panel's own sheet and line, and one width for every row's words (see the header).
+        var menu = new ContextMenu
+        {
+            PlacementTarget = modeLine,
+            Placement = PlacementMode.Bottom,
+            Background = InboxLook.Sheet,
+            BorderBrush = InboxLook.StrongLine,
+        };
+        Grid.SetIsSharedSizeScope(menu, true);
         SessionModes.Offered.ToList().ForEach(mode =>
         {
-            // Checkable, every one: the Fluent theme draws IsChecked's tick only on a checkable item (seen on the user's
-            // screenshot of 2026-12-10, where the mode in force had none), and keeps the tick's column only for such an item, so
-            // with one checkable item its row alone would stand further right. The tick a click toggles is never seen: the click
-            // closes the menu, and the next opening builds it anew.
-            var item = new MenuItem { Header = ModeItem(mode), IsCheckable = true, IsChecked = mode == current };
+            // Not IsChecked: the theme's tick would stand at the left (see the header). The row draws its own.
+            var item = new MenuItem { Header = ModeItem(mode, ticked: mode == current) };
             AutomationProperties.SetName(item, SessionModes.Name(mode));
             // Run once the menu has closed, so the redraw the switch causes is not held back by it (MustWait).
             if (mode != current)
@@ -254,17 +275,30 @@ public partial class TasksWindow
         return menu;
     }
 
-    // One mode in the menu: its picture, its name, and under the name what it lets Claude do.
-    static UIElement ModeItem(SessionMode mode)
+    // One mode in the menu: its picture, its name with what it lets Claude do under it, and at the right end the tick, shown
+    // on the mode in force and only keeping its place on the others.
+    static UIElement ModeItem(SessionMode mode, bool ticked)
     {
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = SessionModes.Name(mode), FontWeight = FontWeights.SemiBold });
         words.Children.Add(new TextBlock { Text = SessionModes.What(mode), FontSize = 11.5, Foreground = InboxLook.Ink3 });
         var picture = ModePath(ModeIcon(mode));
         picture.Margin = new Thickness(0, 0, 9, 0);
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var tick = ModePath(TickShape);
+        tick.Tag = ModeTickTag;
+        tick.Stroke = InboxLook.Ink;
+        tick.StrokeThickness = 1.5;
+        tick.Margin = new Thickness(16, 0, 0, 0);
+        tick.Visibility = ticked ? Visibility.Visible : Visibility.Hidden;
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = ModeWordsColumn });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(words, 1);
+        Grid.SetColumn(tick, 2);
         row.Children.Add(picture);
         row.Children.Add(words);
+        row.Children.Add(tick);
         return row;
     }
 }
