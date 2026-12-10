@@ -159,6 +159,8 @@ public sealed partial class RemoteControl
             // on settles the dialog question it left on its task (RemoteControl.SessionPrompts.cs, task b310a649).
             .Tap(found => PromptDetailNoted(found.request.Json!, found.hook))
             .Tap(found => PromptsSettledBy(found.hook))
+            // A session that ended makes no retry: its refused calls and their marker go (task 686bc5c6, RefusalsEnded).
+            .Tap(found => RefusalsEnded(found.hook))
             // The manager's turn ending may be its answer to the user, which then asks for the user's attention
             // (ManagerStopped). Beside the Stop arm below, not in place of it, so a Stop from the manager is answered as before.
             .Tap(found => ManagerStopped(found.hook, found.request.From))

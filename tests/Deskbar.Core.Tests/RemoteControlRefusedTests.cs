@@ -111,6 +111,32 @@ public sealed class RemoteControlRefusedTests : IDisposable
         Assert.Equal("ask", Output(control.Execute(Retried(Hook("PreToolUse")))).GetProperty("permissionDecision").GetString());
     }
 
+    // The same call refused twice (its first retry never reached Deskbar) asks once, not twice: a second ask after the
+    // user approved would undo a "don't ask again" they just gave.
+    [Fact]
+    public void The_same_call_refused_twice_asks_once()
+    {
+        var control = Control(Ready());
+        control.Execute(Denied(Hook("PermissionDenied")));
+        control.Execute(Denied(Hook("PermissionDenied")));
+
+        Assert.Equal("ask", Output(control.Execute(Retried(Hook("PreToolUse")))).GetProperty("permissionDecision").GetString());
+        Assert.Equal("", control.Execute(Retried(Hook("PreToolUse"))).Output);
+    }
+
+    // A session that ended makes no retry: its records and marker go with it.
+    [Fact]
+    public void A_session_end_takes_its_refusals_and_marker()
+    {
+        var control = Control(Ready());
+        control.Execute(Denied(Hook("PermissionDenied")));
+
+        control.Execute(Denied(Hook("SessionEnd")));
+
+        Assert.False(File.Exists(Marker));
+        Assert.Equal("", control.Execute(Retried(Hook("PreToolUse"))).Output);
+    }
+
     [Fact]
     public void A_record_lapses_and_takes_its_marker_with_it()
     {
