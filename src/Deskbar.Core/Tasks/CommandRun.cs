@@ -67,7 +67,8 @@ public static class CommandRun
     public const int MostCharacters = 30_000;
 
     // A fence's language word names the shell (choice 2, A). No word at all is a command too, read as bash, the shell a
-    // session's commands are written for. Any other word (json, csharp, xml, text...) is not a command: no button.
+    // session's commands are written for, unless its first word reads as prose (OpensAsProse). Any other word (json,
+    // csharp, xml, text...) is not a command: no button.
     static readonly IReadOnlyDictionary<string, CommandShell> FenceShells = new Dictionary<string, CommandShell>(StringComparer.OrdinalIgnoreCase)
     {
         [""] = CommandShell.GitBash,
@@ -93,10 +94,34 @@ public static class CommandRun
     {
         var word = openingLine.Trim().TrimStart('`').Trim().Split(' ', 2)[0];
         var command = string.Join("\n", lines).Trim('\n');
-        return FenceShells.TryGetValue(word, out var shell) && command.Trim().Length > 0
+        return FenceShells.TryGetValue(word, out var shell) && command.Trim().Length > 0 && !(word.Length == 0 && OpensAsProse(lines))
             ? new CommandToRun(command, shell)
             : Maybe<CommandToRun>.None;
     }
+
+    // A fence with no language word is ALSO how a session hands over text to paste somewhere else: a message to send, an
+    // email, a reply for another chat (Deskbar task 27797551, Petre's screenshot: a "Thank you, that helps. A few
+    // follow-ups: 1. Please confirm ..." block with a Run button on its last line, which would have run the letter as
+    // bash). Such a block is told apart by its first word, the one a shell would take for the program to start:
+    //   - a list number ("1.", "2)"), a bullet ("-", "*", "•") or bold markdown ("**Update**");
+    //   - a word that starts with a letter outside ASCII: Georgian, which has no capitals (Mkhedruli letters are all
+    //     lowercase to Unicode), Cyrillic, CJK and the rest. A program's name in a command is ASCII;
+    //   - a capitalised word ("Thank", "Hi", "I", "A") or an all-capitals one ("OK", "FYI"), perhaps with a contraction
+    //     ("Here's", "I'm", "Don’t") and any punctuation after it ("Thanks,", "Hello...", "PS:").
+    // A command almost never opens so: programs are lowercase (git, dotnet, cd), PowerShell's cmdlets carry a hyphen
+    // between two capitals (Get-ChildItem), mixed-case names keep the button (MSBuild), and paths, variables and comments
+    // start with a slash, dot, letter-colon, $ or #. What it costs: a program typed with one capital (Rscript, Notepad)
+    // loses the button; sessions rarely write one so. The other way of telling, reading the whole block for sentences, was
+    // weighed and left: a command's echo or commit message reads as a sentence too. A miss costs little either way: the
+    // block still copies on a click; only the button is left out.
+    static readonly Regex ProseOpening = new(
+        @"^(?:\d+[.)]|[-*•]|\*\*\S*|[\p{L}-[\x00-\x7F]]\S*|\p{Lu}(?:\p{Ll}*|\p{Lu}+)(?:['’]\p{L}+)?\p{P}*)$",
+        RegexOptions.Compiled);
+
+    // The first word of the first line that is not blank, split on any white space (a tab after "1." included).
+    static bool OpensAsProse(IEnumerable<string> lines) =>
+        lines.Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) is { } first
+        && ProseOpening.IsMatch(first.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[0]);
 
     /// <summary>
     /// The command of a line written for Claude Code's prompt, "! cd x &amp;&amp; dotnet test": what follows the "! ",
