@@ -171,14 +171,11 @@ public static class InboxRules
     /// <summary>
     /// The nudge for an open task that already holds a thread on the receiving side when the thread comes (back) into the
     /// inbox (spec step 7, ruling 3 of the plan's ledger): it names the thread and who assigned it, and carries no comment
-    /// text, so a wake costs no look; the comment watch delivers what is said on the thread. Who assigned it is not asked
-    /// either (an events call per wake): the thread's author stands for it, unless that is this login (its own pull
-    /// request), when the line names nobody.
+    /// text, so a wake costs no look; the comment watch delivers what is said on the thread. Nobody is named: who assigned
+    /// it is not asked (an events call per wake) and the thread's author is not necessarily the assigner.
     /// </summary>
-    public static string WakeLine(InboxThread thread, string me) =>
-        thread.Author.Length > 0 && !string.Equals(thread.Author, me, StringComparison.OrdinalIgnoreCase)
-            ? $"{thread.Author} assigned [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) to your Claude. Read the thread for what they ask and answer there."
-            : $"[{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) was assigned to your Claude. Read the thread for what is asked and answer there.";
+    public static string WakeLine(InboxThread thread) =>
+        $"[{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) was assigned to your Claude again. Read the thread for what is asked and answer there.";
 
     static Maybe<(string Assignee, string Actor, string Type)> ReadAssignment(string line)
     {

@@ -54,8 +54,12 @@ public sealed class ClaudeInboxTests
         public List<IssueComment> On(IssueLink link) =>
             Comments.TryGetValue(link.Key, out var list) ? list : Comments[link.Key] = [];
 
-        public IssueComment Claim(Guid pc, long id) =>
-            new(id, Me, InboxRules.ClaimBody(pc, Me, pc == ThisPc ? "THIS-PC" : "OTHER-PC"), $"https://example.test/c{id}", null, "MEMBER");
+        // The login the other PC's claims are written under: this login when both PCs run on one account (the default),
+        // another when a colleague's Deskbar races this one.
+        public string RivalLogin { get; set; } = Me;
+
+        public IssueComment Claim(Guid pc, long id, string association = "MEMBER") =>
+            new(id, pc == ThisPc ? Me : RivalLogin, InboxRules.ClaimBody(pc, Me, pc == ThisPc ? "THIS-PC" : "OTHER-PC"), $"https://example.test/c{id}", null, association);
 
         public Task<Result<IReadOnlyList<InboxThread>>> AskAssigned()
         {
@@ -277,20 +281,43 @@ public sealed class ClaudeInboxTests
     }
 
     [Fact]
-    public void Wake_once_per_update()
+    public void Wake_once_per_arrival()
     {
         using var inbox = new Inbox(Holding(Pull5, IssueSide.Author), h => h.Assigned = Threads(Thread(Pull5, Made)));
         var holder = Assert.Single(inbox.Tasks.Board.Tasks);
         inbox.First();
+        // The first answer of a run only primes the memory (First_answer_after_start_wakes_nothing).
+        Assert.Empty(inbox.Nudges);
+        inbox.GitHub.Assigned = Threads();
+        inbox.Next();
+        inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(2)));
+        inbox.Next();
         var nudge = Assert.Single(inbox.Nudges);
         Assert.Equal(holder.Id, nudge.TaskId);
         Assert.True(nudge.StartsNew);
         Assert.True(nudge.ReachesDone);
         Assert.Contains($"[shop #5]({Pull5.Url})", nudge.Text);
-        Assert.Contains(Colleague, nudge.Text);
+        Assert.Contains("was assigned to your Claude again", nudge.Text);
         inbox.Next();
         Assert.Single(inbox.Nudges);
-        Assert.Equal(["assigned", "assigned"], inbox.GitHub.Calls);
+    }
+
+    // The memory of what is in the inbox lives in this object only, so after an app restart every held, still-assigned
+    // thread would look newly arrived and start a session (even for a Done task). The first good answer of a run primes
+    // the memory instead. Trade-off: a bare re-assignment made while Deskbar was off wakes nothing; comments written
+    // meanwhile still arrive through the comment watch, which counts from Since.
+    [Fact]
+    public void First_answer_after_start_wakes_nothing()
+    {
+        using var inbox = new Inbox(Holding(Pull5, IssueSide.Author), h => h.Assigned = Threads(Thread(Pull5, Made)));
+        inbox.First();
+        Assert.Empty(inbox.Nudges);
+        inbox.GitHub.Assigned = Threads();
+        inbox.Next();
+        Assert.Empty(inbox.Nudges);
+        inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(2)));
+        inbox.Next();
+        Assert.Single(inbox.Nudges);
     }
 
     // A comment moves the thread's updated_at, but the comment watch already delivers it: waking the task again with
@@ -303,12 +330,12 @@ public sealed class ClaudeInboxTests
         inbox.First();
         inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(1)));
         inbox.Next();
-        Assert.Single(inbox.Nudges);
+        Assert.Empty(inbox.Nudges);
         inbox.GitHub.Assigned = Threads();
         inbox.Next();
         inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(3)));
         inbox.Next();
-        Assert.Equal(2, inbox.Nudges.Count);
+        Assert.Single(inbox.Nudges);
     }
 
     // The claim this PC posts moves the thread's updated_at, and on the next tick the thread is on the new task: that is
@@ -333,6 +360,12 @@ public sealed class ClaudeInboxTests
         inbox.Next();
         inbox.GitHub.Assigned = Threads(Thread(Pull5, Made));
         inbox.Next();
+        Assert.Empty(inbox.Nudges);
+        // Back after the failure: the thread never left, so it has not arrived anew.
+        inbox.GitHub.Assigned = Threads();
+        inbox.Next();
+        inbox.GitHub.Assigned = Threads(Thread(Pull5, Made));
+        inbox.Next();
         Assert.Single(inbox.Nudges);
     }
 
@@ -350,7 +383,24 @@ public sealed class ClaudeInboxTests
     }
 
     [Fact]
-    public void Intake_issue_lost_to_another_pc_is_unassigned()
+    public void Intake_issue_lost_to_a_rival_login_is_unassigned()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Intake["octo-org/briefs"] = Threads(Thread(Issue3, Made, intake: true));
+            h.RivalLogin = "octo-rival";
+            h.Race = true;
+        });
+        inbox.IntakeRepos.Add("octo-org/briefs");
+        inbox.First();
+        Assert.Contains($"unassignSelf {Issue3.Key}", inbox.GitHub.Calls);
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
+    }
+
+    // Two PCs on ONE login share the assignee: the loser must not take the winner's assignment away.
+    [Fact]
+    public void Intake_issue_lost_to_another_pc_of_the_same_login_stays_assigned()
     {
         using var inbox = new Inbox(hub: h =>
         {
@@ -359,9 +409,25 @@ public sealed class ClaudeInboxTests
         });
         inbox.IntakeRepos.Add("octo-org/briefs");
         inbox.First();
-        Assert.Contains($"unassignSelf {Issue3.Key}", inbox.GitHub.Calls);
+        Assert.DoesNotContain($"unassignSelf {Issue3.Key}", inbox.GitHub.Calls);
+        Assert.Contains(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
         Assert.Empty(inbox.Tasks.Board.Tasks);
         Assert.Contains(Issue3.Key, inbox.LeftAlone);
+    }
+
+    // An own claim whose author association is not trusted (private org membership shows as CONTRIBUTOR) is still this
+    // PC's: with no rival it counts, instead of leaving the thread Unseen for good.
+    [Fact]
+    public void Own_claim_with_an_untrusted_association_and_no_rival_is_taken()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.On(Issue3).Add(h.Claim(ThisPc, 7, "CONTRIBUTOR"));
+        });
+        inbox.First();
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
     }
 
     [Fact]
