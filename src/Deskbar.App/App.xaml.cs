@@ -2428,7 +2428,7 @@ public partial class App : Application
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
                 // A session this PC runs for the paired client has no task here: its hooks are answered quietly and its
                 // task commands refused (remote sessions step 3, RemoteHosting.HostedFor).
-                HostedFor = id => remoteHosting?.HostedFor(id) ?? Maybe<string>.None,
+                HostedFor = (id, folder) => remoteHosting?.HostedFor(id, folder) ?? Maybe<string>.None,
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
                 Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
                 // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the

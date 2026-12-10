@@ -5,10 +5,12 @@ using System.Reactive.Linq;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
+using Deskbar.Core.Control;
 using Deskbar.Core.Persistence;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 using Deskbar.Windows.Claude;
+using Deskbar.Windows.Control;
 
 namespace Deskbar.App.Remote;
 
@@ -22,13 +24,15 @@ namespace Deskbar.App.Remote;
 //
 // The start is idempotent by task id (plan, R2): the record is written as starting before any work, so the client's
 // re-sends find it and change nothing; an ended or refused record is replaced by a new start. Nothing here answers a
-// StartHosted directly: the rows are the answer.
+// StartHosted directly: the rows are the answer, sent after every start's record and outcome and after every poll.
 //
-// A hosted session has no task on this PC. It is known by its ids, never its folder (R4), and HostedFor/IsHosted let
-// the hooks, the pipe's task commands and the keeper leave it alone until step 4 connects it to its task on the client.
+// A hosted session has no task on this PC. It is known by its ids (R4), and HostedFor/IsHosted let the hooks, the pipe's
+// task commands and the keeper leave it alone until step 4 connects it to its task on the client. The one exception to
+// "never by folder" is the few seconds of `claude --bg` itself, before the short id is known (HostedFor).
 //
 // Threads: StartHosted arrives on the link's pool thread and is handed to the pool at once (IRemoteLink.FromClient).
-// The book is guarded by gate; git and claude run outside it. Git work is serialised per clone folder.
+// The book is guarded by gate; git and claude run outside it. Git work is serialised per repo, and the plan of where the
+// clone is is made inside that lock, so two starts of a repo with no clone yet do not both try to clone it.
 public sealed class RemoteHosting : IDisposable
 {
     // A first clone of a big repo over a slow link honestly takes minutes; fetch and the rest are quicker.
@@ -36,8 +40,6 @@ public sealed class RemoteHosting : IDisposable
     static readonly TimeSpan FetchTimeout = TimeSpan.FromMinutes(3);
     // `claude --bg` returns once the job is spawned; ClaudeSessions allows 30 s for the same call, this a little more.
     static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
-    // How long a hook from a session this PC does not know yet waits for a launch in flight to name it (HostedFor).
-    static readonly TimeSpan LaunchWait = TimeSpan.FromSeconds(8);
     // How deep under the work root clones are looked for: <root>\<owner>\<repo> is two, a client path may add one.
     const int ScanDepth = 3;
 
@@ -49,11 +51,11 @@ public sealed class RemoteHosting : IDisposable
     readonly Action<string> trace;
     readonly string path;
     readonly object gate = new();
-    readonly ConcurrentDictionary<string, SemaphoreSlim> cloneLocks = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, SemaphoreSlim> repoLocks = new(StringComparer.OrdinalIgnoreCase);
     readonly CompositeDisposable subscriptions = new();
     HostedBook book;
-    // `claude --bg` calls running now: while one is, a hook from an unknown session may be its session (HostedFor).
-    int launching;
+    // The folders a `claude --bg` is running in now, by task (under gate). See HostedFor.
+    System.Collections.Immutable.ImmutableDictionary<Guid, string> launching = System.Collections.Immutable.ImmutableDictionary<Guid, string>.Empty;
 
     /// <param name="stateFolder">The remote state folder (…\Deskbar\remote); the records are kept in hosted.json there.</param>
     /// <param name="live">Each successful poll of `claude agents` on this PC (ClaudeSessions.Live).</param>
@@ -68,32 +70,34 @@ public sealed class RemoteHosting : IDisposable
         this.busyHold = busyHold;
         this.trace = trace;
         path = Path.Combine(stateFolder, "hosted.json");
-        book = Load(path, trace);
+        // A start that was in flight when Deskbar last stopped died with it (review finding 6).
+        book = Load(path, trace).Restarted(DateTimeOffset.Now);
 
         subscriptions.Add(link.FromClient.OfType<StartHosted>()
             .Subscribe(start => _ = Task.Run(() => Start(start))));
         subscriptions.Add(live.Subscribe(Polled));
     }
 
-    /// <summary>The paired client's name when this PC hosts the session with this id (TaskSessionCommands.HostedFor).</summary>
-    public Maybe<string> HostedFor(string sessionId)
+    /// <summary>
+    /// The paired client's name when this PC hosts the session with this id (TaskSessionCommands.HostedFor). Called on
+    /// the UI thread for every hook, so it never waits (review finding 1). A hook can come from a hosted session before
+    /// `claude --bg` has returned its short id; for exactly that window a session in a folder a launch is running in counts
+    /// as hosted. The person's own session started in that very folder in those seconds is the price, and it only goes
+    /// unoffered a task once.
+    /// </summary>
+    public Maybe<string> HostedFor(string sessionId, string? folder)
     {
-        // A hook can come from a hosted session before `claude --bg` has returned its short id. Only then, and only while
-        // a launch is in flight, the answer waits for it, bounded; every other session is answered at once.
-        if (!Known(sessionId) && Volatile.Read(ref launching) > 0)
-            SpinWait.SpinUntil(() => Volatile.Read(ref launching) == 0 || Known(sessionId), LaunchWait);
-        return Known(sessionId) ? (link.Server.PeerMachine ?? "the paired PC") : Maybe<string>.None;
+        bool hosted;
+        lock (gate)
+            hosted = book.IsHosted(sessionId, null)
+                     || (folder is not null && launching.Values.Any(f => FolderPath.Same(f, folder, LongPath.Of)));
+        return hosted ? (link.Server.PeerMachine ?? "the paired PC") : Maybe<string>.None;
     }
 
     /// <summary>Whether a listed session is one this PC hosts (the keeper's adoption exclusion).</summary>
-    public bool IsHosted(ClaudeAgent agent) =>
-        Book.IsHosted(agent.SessionId, agent.ShortId.GetValueOrDefault());
-
-    bool Known(string sessionId) => Book.IsHosted(sessionId, null);
-
-    HostedBook Book
+    public bool IsHosted(ClaudeAgent agent)
     {
-        get { lock (gate) return book; }
+        lock (gate) return book.IsHosted(agent.SessionId, agent.ShortId.GetValueOrDefault());
     }
 
     // ---- a start ----
@@ -102,35 +106,47 @@ public sealed class RemoteHosting : IDisposable
     {
         try
         {
-            if (!Record(start)) return;
-            await SendRows().ConfigureAwait(false);
-            var outcome = await Run(start).ConfigureAwait(false);
-            Change(start.TaskId, s => outcome.Match(
-                ran => s with { State = HostedState.Running, ShortId = ran.ShortId, Folder = ran.Folder, Problem = null, Since = DateTimeOffset.Now },
-                problem => s with { State = HostedState.Refused, Problem = problem, Since = DateTimeOffset.Now }));
-            trace($"remote hosting: {start.TaskId} {(outcome.IsSuccess ? $"running as {outcome.Value.ShortId} in {outcome.Value.Folder}" : $"refused: {outcome.Error}")}");
+            if (Record(start) is { HasValue: true } attempt)
+            {
+                await SendRows().ConfigureAwait(false);
+                var outcome = await Run(start, attempt.Value).ConfigureAwait(false);
+                var applied = Attempt(start.TaskId, attempt.Value, s => outcome.Match(
+                    ran => s with { State = HostedState.Running, ShortId = ran.ShortId, Folder = ran.Folder, Problem = null, Since = DateTimeOffset.Now },
+                    problem => s with { State = HostedState.Refused, Problem = problem, Since = DateTimeOffset.Now }));
+                trace($"remote hosting: {start.TaskId} {(outcome.IsSuccess ? $"running as {outcome.Value.ShortId} in {outcome.Value.Folder}" : $"refused: {outcome.Error}")}"
+                      + (applied ? "" : " (too late: the record moved on, so this outcome is not applied)"));
+            }
         }
         catch (Exception e)
         {
             // Not expected (every step returns a Result), but a start must never stay "starting" for the client.
             trace($"remote hosting: {start.TaskId} start failed: {e}");
-            Change(start.TaskId, s => s with { State = HostedState.Refused, Problem = $"The start failed on the server: {e.Message}", Since = DateTimeOffset.Now });
+            lock (gate)
+            {
+                book = book.Change(start.TaskId, s => s.State == HostedState.Starting
+                    ? s with { State = HostedState.Refused, Problem = $"The start failed on the server: {e.Message}", Since = DateTimeOffset.Now }
+                    : s);
+                Save();
+            }
         }
+        // Also after a repeat or a refusal: the poll that would otherwise carry the rows does not run while Claude tasks
+        // are off on this PC (review finding 5), and the client re-sends until it sees the row.
         await SendRows().ConfigureAwait(false);
     }
 
-    // Writes the start's record before any work, or leaves a live record alone. Whether there is work to do. A start the
-    // settings or the machine refuse is recorded as refused with the reason, so the client shows it.
-    bool Record(StartHosted start)
+    // Writes the start's record before any work, or leaves a live record alone. The attempt (its Since) when there is
+    // work to do. A start the settings or the machine refuse is recorded as refused with the reason, so the client shows it.
+    Maybe<DateTimeOffset> Record(StartHosted start)
     {
         lock (gate)
         {
-            if (!book.WantsStart(start.TaskId)) return false;
+            if (!book.WantsStart(start.TaskId)) return Maybe<DateTimeOffset>.None;
             var refusal = Refusal(start);
+            var now = DateTimeOffset.Now;
             book = book.With(new HostedSession(start.TaskId, refusal.HasValue ? HostedState.Refused : HostedState.Starting,
-                null, null, "", start.Title, refusal.GetValueOrDefault(), DateTimeOffset.Now));
+                null, null, "", start.Title, refusal.GetValueOrDefault(), now));
             Save();
-            return refusal.HasNoValue;
+            return refusal.HasValue ? Maybe<DateTimeOffset>.None : now;
         }
     }
 
@@ -145,22 +161,27 @@ public sealed class RemoteHosting : IDisposable
 
     sealed record Ran(string Folder, string ShortId);
 
-    async Task<Result<Ran>> Run(StartHosted start)
+    async Task<Result<Ran>> Run(StartHosted start, DateTimeOffset attempt)
     {
         var root = Path.GetFullPath(manager.State.RemoteWorkRoot!);
-        var plan = HostedClones.Resolve(root, start.Folder, Clones(root), p => Directory.Exists(p) || File.Exists(p));
-        if (plan.IsFailure) return Result.Failure<Ran>(plan.Error);
-
-        var cloneLock = cloneLocks.GetOrAdd(plan.Value.CloneFolder, _ => new SemaphoreSlim(1, 1));
-        await cloneLock.WaitAsync().ConfigureAwait(false);
+        // One lock per repo (plan, R2; review finding 3): whatever relative path two starts name, they share a clone.
+        var repoLock = repoLocks.GetOrAdd(GitOrigin.RepoOfUrl(start.Folder.Origin).GetValueOrDefault(start.Folder.Origin), _ => new SemaphoreSlim(1, 1));
+        await repoLock.WaitAsync().ConfigureAwait(false);
         Result<string> folder;
         try
         {
-            folder = await Prepare(plan.Value, start.TaskId).ConfigureAwait(false);
+            // Resolved inside the lock, so a clone the start before this one just made is found as a clone.
+            folder = await HostedClones.Resolve(root, start.Folder, Clones(root), p => Directory.Exists(p) || File.Exists(p))
+                .Bind(plan => Prepare(plan, start.TaskId))
+                .ConfigureAwait(false);
+            // The folder goes on the record before the lock is let go, so the next start's "in use" check sees it
+            // (review finding 4).
+            if (folder.IsSuccess && !Attempt(start.TaskId, attempt, s => s with { Folder = folder.Value }))
+                return Result.Failure<Ran>("The start was given up while its folder was being prepared.");
         }
         finally
         {
-            cloneLock.Release();
+            repoLock.Release();
         }
         if (folder.IsFailure) return Result.Failure<Ran>(folder.Error);
 
@@ -168,26 +189,26 @@ public sealed class RemoteHosting : IDisposable
         // only traced: the start then fails with Claude's own words, which say more than ours would.
         ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, folder.Value).TapError(e => trace($"remote hosting: trust {folder.Value}: {e}"));
 
-        Interlocked.Increment(ref launching);
+        lock (gate) launching = launching.SetItem(start.TaskId, folder.Value);
         try
         {
             var started = await claude.Run(start.Arguments, folder.Value, StartTimeout).ConfigureAwait(false);
             // The same retry a local start makes (ClaudeStart.BypassRefused): this PC may never have accepted the disclaimer.
             if (started.IsFailure && start.Arguments.Contains(ClaudeStart.BypassInCycle) && ClaudeStart.BypassRefused(started.Error))
                 started = await claude.Run(ClaudeStart.WithoutBypass(start.Arguments), folder.Value, StartTimeout).ConfigureAwait(false);
-            // The short id goes into the book before launching drops, so a hook waiting in HostedFor finds it.
+            // The short id goes on the record before the launch window closes, so no hook falls between the two.
             return started
                 .Bind(stdout => ClaudeAgents.ShortIdFromStart(stdout).ToResult($"claude started but printed no session id: {stdout}"))
                 .Map(shortId => new Ran(folder.Value, shortId))
-                .Tap(ran => Change(start.TaskId, s => s with { ShortId = ran.ShortId, Folder = ran.Folder }));
+                .Tap(ran => Attempt(start.TaskId, attempt, s => s with { ShortId = ran.ShortId }));
         }
         finally
         {
-            Interlocked.Decrement(ref launching);
+            lock (gate) launching = launching.Remove(start.TaskId);
         }
     }
 
-    // The clone made or brought up to date, and for a branch its worktree; the folder to start in.
+    // The clone made or brought up to date, and for a branch its worktree; the folder to start in. Under the repo's lock.
     async Task<Result<string>> Prepare(HostedClones.Plan plan, Guid taskId)
     {
         var clone = plan.CloneFolder;
@@ -196,7 +217,13 @@ public sealed class RemoteHosting : IDisposable
             var parent = Path.GetDirectoryName(clone)!;
             Directory.CreateDirectory(parent);
             var cloned = await git.Run(parent, CloneTimeout, "clone", "--", plan.CloneUrl, clone).ConfigureAwait(false);
-            if (cloned.IsFailure) return Result.Failure<string>($"git clone {plan.CloneUrl} failed: {cloned.Error}");
+            if (cloned.IsFailure)
+            {
+                // A clone killed at its time limit leaves a .git with the origin in it, which the next start would take
+                // for a clone and run in an empty checkout (review finding 8). The folder was not there before: it goes.
+                DeleteTree(clone);
+                return Result.Failure<string>($"git clone {plan.CloneUrl} failed: {cloned.Error}");
+            }
         }
         else
         {
@@ -212,17 +239,10 @@ public sealed class RemoteHosting : IDisposable
             return Result.Failure<string>($"origin has no branch {branch}: push it from the other PC first.");
 
         if (Directory.Exists(folder))
-        {
-            // A worktree from an earlier start is used again only while nothing else is in it (plan, R10).
-            if (Book.Sessions.Any(s => s.TaskId != taskId && s.State is HostedState.Starting or HostedState.Running
-                    && string.Equals(s.Folder, folder, StringComparison.OrdinalIgnoreCase)))
-                return Result.Failure<string>($"{folder} is in use by another hosted session.");
-            var status = await git.Run(folder, "status", "--porcelain").ConfigureAwait(false);
-            if (status.IsFailure) return Result.Failure<string>($"git status in {folder} failed: {status.Error}");
-            if (status.Value.Length > 0) return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
-            var forward = await git.Run(folder, "merge", "--ff-only", remote).ConfigureAwait(false);
-            return forward.IsSuccess ? folder : Result.Failure<string>($"{folder} cannot be brought up to origin/{branch}: {forward.Error}");
-        }
+            return await Reuse(folder, branch, remote, taskId).ConfigureAwait(false);
+
+        // A worktree folder deleted by hand is still registered until pruned, and `worktree add` refuses its path.
+        await git.Run(clone, "worktree", "prune").ConfigureAwait(false);
 
         // A branch of that name on this PC is reset to origin's only when that loses nothing: it must be behind or equal.
         var local = $"refs/heads/{branch}";
@@ -233,6 +253,44 @@ public sealed class RemoteHosting : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
         var added = await git.Run(clone, FetchTimeout, "worktree", "add", "--track", "-B", branch, folder, remote).ConfigureAwait(false);
         return added.IsSuccess ? folder : Result.Failure<string>($"git worktree add for {branch} failed: {added.Error}");
+    }
+
+    // A worktree from an earlier start is used again only while it really is a worktree on that branch, nothing else is in
+    // it and it holds no uncommitted work (plan, R10). Without the first two checks git would find the enclosing clone from
+    // a leftover plain folder and fast-forward the person's main checkout (review finding 2).
+    async Task<Result<string>> Reuse(string folder, string branch, string remote, Guid taskId)
+    {
+        bool inUse;
+        lock (gate)
+            inUse = book.Sessions.Any(s => s.TaskId != taskId && s.State is HostedState.Starting or HostedState.Running
+                && string.Equals(s.Folder, folder, StringComparison.OrdinalIgnoreCase));
+        if (inUse) return Result.Failure<string>($"{folder} is in use by another hosted session.");
+        if (!File.Exists(Path.Combine(folder, ".git")))
+            return Result.Failure<string>($"{folder} is there but is not a git worktree; remove it on this PC first.");
+        var head = await git.Run(folder, "symbolic-ref", "--short", "HEAD").ConfigureAwait(false);
+        if (head.IsFailure || head.Value.Trim() != branch)
+            return Result.Failure<string>($"{folder} is not on branch {branch} any more; remove it on this PC first.");
+        var status = await git.Run(folder, "status", "--porcelain").ConfigureAwait(false);
+        if (status.IsFailure) return Result.Failure<string>($"git status in {folder} failed: {status.Error}");
+        if (status.Value.Length > 0) return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
+        var forward = await git.Run(folder, "merge", "--ff-only", remote).ConfigureAwait(false);
+        return forward.IsSuccess ? folder : Result.Failure<string>($"{folder} cannot be brought up to origin/{branch}: {forward.Error}");
+    }
+
+    // Removes a folder this code made, read-only files included (git marks its objects read-only). Failure is traced only.
+    void DeleteTree(string folder)
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).ToList()
+                .ForEach(f => f.Attributes = FileAttributes.Normal);
+            Directory.Delete(folder, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            trace($"remote hosting: could not remove the failed clone {folder}: {e.Message}");
+        }
     }
 
     // The clones under the root, read from their .git\config files (no process per folder), a few levels deep. A clone is
@@ -265,11 +323,10 @@ public sealed class RemoteHosting : IDisposable
 
     // ---- rows ----
 
-    // After every poll: running records learn their session id and busy state or end, stuck starts are refused, old
-    // records go; then the client is sent every record.
+    // After every poll: records follow their sessions (HostedBook.Seen); then the client is sent every record.
     void Polled(IReadOnlyCollection<ClaudeAgent> agents)
     {
-        var listed = agents.Select(a => (ShortId: a.ShortId.GetValueOrDefault(), a.SessionId, a.Busy)).ToList();
+        var listed = agents.Select(a => new ListedSession(a.ShortId.GetValueOrDefault(), a.SessionId, a.Busy, a.HasProcess)).ToList();
         lock (gate)
         {
             var next = book.Seen(listed, DateTimeOffset.Now);
@@ -285,16 +342,22 @@ public sealed class RemoteHosting : IDisposable
     async Task SendRows()
     {
         if (link.Server.State != LinkState.Connected) return;
-        var sent = await link.ToClient(Book.Rows()).ConfigureAwait(false);
+        HostedRows rows;
+        lock (gate) rows = book.Rows();
+        var sent = await link.ToClient(rows).ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: rows not sent: {sent.Error}");
     }
 
-    void Change(Guid taskId, Func<HostedSession, HostedSession> f)
+    // Applies f to the task's record while it is still this starting attempt; whether it did.
+    bool Attempt(Guid taskId, DateTimeOffset attempt, Func<HostedSession, HostedSession> f)
     {
         lock (gate)
         {
-            book = book.Change(taskId, f);
+            var next = book.Attempt(taskId, attempt, f);
+            if (next == book) return book.Of(taskId).Map(s => s.State == HostedState.Starting && s.Since == attempt).GetValueOrDefault(false);
+            book = next;
             Save();
+            return true;
         }
     }
 
