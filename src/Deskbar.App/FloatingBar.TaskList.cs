@@ -880,10 +880,17 @@ public partial class FloatingBar
     // file, the reason says "could not keep <path> aside" instead, and the file stays where the next save may write
     // over it once the lock clears. So the line promises a .bak only when the reason says one was kept and none
     // failed, and otherwise tells Petre to save the file himself. The reason, which names the files, is the tooltip.
+    //
+    // tasks.db (SqliteTaskStore, Deskbar task 3575eca8) adds two cases. A database that failed for a reason other than
+    // damage (a lock, a full disk) is left exactly as it was, and its reason carries SqliteTaskStore.Untouched: the line
+    // then says to restart, since nothing is lost. A damaged one that could not be moved aside names tasks.db in its
+    // reason, and the line names that file rather than tasks.json.
     internal static string LoadProblemLine(string reason) =>
-        reason.Contains("kept ", StringComparison.Ordinal) && !reason.Contains("could not keep", StringComparison.Ordinal)
-            ? "Tasks could not be read. The old file is kept beside tasks.json as a .bak."
-            : "Tasks could not be read. tasks.json could not be moved aside, so copy it somewhere safe before changing anything.";
+        reason.Contains(Core.Tasks.SqliteTaskStore.Untouched, StringComparison.Ordinal)
+            ? "Tasks could not be read from tasks.db, and nothing was changed. Restart Deskbar to try again."
+            : reason.Contains("kept ", StringComparison.Ordinal) && !reason.Contains("could not keep", StringComparison.Ordinal)
+                ? "Tasks could not be read. The old file is kept beside tasks.json as a .bak."
+                : $"Tasks could not be read. {(reason.StartsWith(Core.Tasks.SqliteTaskStore.FileName, StringComparison.Ordinal) ? Core.Tasks.SqliteTaskStore.FileName : "tasks.json")} could not be moved aside, so copy it somewhere safe before changing anything.";
 
     // --- building --------------------------------------------------------------------------------------------------
 

@@ -1834,7 +1834,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Every status this change moved goes into its task's status log here, the one place every change passes
         // through (TaskStatusLog.cs has why it is not done in TaskBoard's own paths).
         Board = TaskStatusLog.Logged(Board, board, now());
-        var saved = store.Save(board);
+        // Board, not `board`: the status log entry this change just wrote is part of what is saved. Saving `board` left
+        // it out until the next change, so a crash in between lost it (found in Deskbar task 3575eca8).
+        var saved = store.Save(Board);
         if (saved.IsFailure) trace?.Invoke($"tasks: save failed: {saved.Error}");
         changed.OnNext(Unit.Default);
         // A task this change created is announced for the triage of new tasks (Added, TaskTriage). Here, because every

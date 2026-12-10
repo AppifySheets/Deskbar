@@ -252,9 +252,11 @@ Earlier versions had a stopwatch that parked a workspace for a few minutes. That
 
 If `tasks.json` cannot be read at all, the list says so on its first line and keeps the unreadable file aside as a `.bak`. The cross at the end of that line dismisses the message.
 
+Since the move to `tasks.db` (below), `tasks.json` is only read once, the first time this version starts, and after that it is a copy of the list written at each start. If `tasks.db` itself cannot be read, it is kept aside as a `.bak` and the list comes back from that copy, as it was when Deskbar last started.
+
 ## Settings
 
-Untick **Task list** under the strip items in Manage's settings to hide the list. Tasks are kept in `tasks.json`, beside `state.json` in `%APPDATA%\Deskbar`.
+Untick **Task list** under the strip items in Manage's settings to hide the list. Tasks are kept in `tasks.db`, a SQLite database beside `state.json` in `%APPDATA%\Deskbar`, one row per task. A change writes only the tasks it touched, so a long list of closed tasks no longer slows the bar down. Any SQLite tool opens it; close Deskbar before you edit it by hand.
 
 ## From a script
 
