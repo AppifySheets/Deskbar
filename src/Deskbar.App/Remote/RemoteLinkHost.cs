@@ -101,7 +101,9 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         this.bindAs = bindAs ?? (a => a);
         this.trace = trace ?? ClickTrace.Write;
         // Made before anything subscribes: MachineId() persists the first time, which pulses StateChanged.
-        identity = new LinkIdentity(manager.MachineId(), Environment.MachineName, appVersion);
+        // This build can host sessions for a client (RemoteHosting, step 3). Only the server's Welcome is read for it; a
+        // start the server's settings do not allow is refused with the reason, which says more than a missing feature would.
+        identity = new LinkIdentity(manager.MachineId(), Environment.MachineName, appVersion) { Features = [LinkFeatures.HostedStart] };
 
         StartClient();
 
