@@ -263,6 +263,24 @@ public sealed class IssueWatchPollTests
         Assert.True(Assert.Single(poll.Nudges).ReachesDone);
     }
 
+    // Task 4 review, fix round 1: a thread that already had a good look and then fails one has lost its change from
+    // `changed` (the repository's since moved past it), so it is looked at again on the next tick whatever `changed`
+    // says, and the comment that moved it is still told.
+    [Fact]
+    public void A_known_thread_whose_look_fails_is_looked_at_again_next_tick()
+    {
+        using var poll = new Poll { Answer = Said() };
+        poll.First();
+        poll.Answer = Result.Failure<IssueFacts>("offline");
+        poll.Changes = Numbers(3);
+        poll.Next();
+        poll.Answer = Said(Executor(9, "Which shop?"));
+        poll.Changes = Numbers();
+        poll.Next();
+        Assert.Equal(3, poll.Looks.Count);
+        Assert.Contains("Which shop?", Assert.Single(poll.Nudges).Text);
+    }
+
     // Review finding 3, now without a slower tick: a closed issue stays watched, and a reopen or a late comment moves its
     // updated_at like any other change, so it is looked at on the tick that hears of it and not otherwise.
     [Fact]

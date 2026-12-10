@@ -31,8 +31,11 @@ namespace Deskbar.Core.Tasks;
 //   - A failed `changed` looks at nothing in that repository this tick and leaves the last good start as it was, so the
 //     next good answer covers the gap.
 //   - A thread is also looked at, changed or not, until it has had one good look since it joined the watch list (new on
-//     the board, its task reopened, or its look failed): a thread that has not learned where its comments stand would
-//     otherwise only learn it from the comment that moves it next, and wake nobody with that comment.
+//     the board, its task reopened): a thread that has not learned where its comments stand would otherwise only learn
+//     it from the comment that moves it next, and wake nobody with that comment.
+//   - A thread whose LAST look failed (gh's answer, or applying it) is looked at again on the next tick, changed or not,
+//     even if an earlier look was good: the repository's since has already moved past the change that picked it, so
+//     `changed` may never name it again, and the comment that moved it would wait for the next one.
 //
 // Looks go ONE AFTER ANOTHER (Concat), repository by repository, skipping a tick while one is still out, so a slow gh
 // never piles calls up. With no watched thread it asks nothing, so a machine that never uses issues runs no process.
@@ -207,11 +210,16 @@ public sealed class IssueWatchPoll : IDisposable
                         .Tap(() => failing.Remove(x.Watch.Link.Key))
                         .TapError(error =>
                         {
+                            // Unseen again: the repository's since has moved past the change that picked this thread,
+                            // so `changed` may never name it again; out of `known`, it is looked at on the next tick.
+                            known.Remove(x.Watch.Key);
                             if (failing.Add(x.Watch.Link.Key)) trace?.Invoke($"issue watch: cannot read {x.Watch.Link.Key}: {error}");
                         });
                 }
                 catch (Exception e)
                 {
+                    // The answer was not applied either (IssueLooked threw), so the same holds as for a failed look.
+                    known.Remove(x.Watch.Key);
                     trace?.Invoke($"issue watch: applying the look at {x.Watch.Link.Key} threw: {e.Message}");
                 }
                 return Unit.Default;
