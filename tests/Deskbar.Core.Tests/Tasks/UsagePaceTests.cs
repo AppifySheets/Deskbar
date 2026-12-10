@@ -206,6 +206,65 @@ public class UsagePaceTests
         Assert.False(UsagePace.Reserve(Input(Read(88, at: late), Reckoned(null, 5, late), now: late)).HasValue);
     }
 
+    // --- a cold session's wake (task 7b445bda, Petre's "A: hold cold wakes past 85%") ---------------------------------
+
+    // Half an hour before the reset the pace's line has shrunk to 95%, so 88% is outside the reserve, but a cold wake still
+    // waits: the setting's own line, 85%, holds it. 2026-12-08 climbed from 87% to 100% on exactly these wakes.
+    [Fact]
+    public void A_cold_wake_waits_past_the_settings_line_while_the_reserve_has_shrunk()
+    {
+        var late = Reset.AddMinutes(-30);
+        var input = Input(Read(88, at: late), Reckoned(null, 5, late), now: late);
+
+        Assert.True(UsagePace.Reserve(input).HasNoValue);
+        var why = UsagePace.ColdWakeHeld(input, 1.2);
+        Assert.True(why.HasValue);
+        Assert.Contains("88%", why.Value);
+        Assert.Contains("85%", why.Value);
+    }
+
+    // Below the line with room for its cost, a cold wake goes.
+    [Fact]
+    public void A_cold_wake_goes_below_the_line() =>
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(60), Reckoned(null, 5)), 1.2).HasNoValue);
+
+    // Its own cost counts: at 84% a wake of two points would end past 85%, so it waits; one of half a point goes.
+    [Fact]
+    public void A_cold_wake_that_would_cross_the_line_waits()
+    {
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(84), Reckoned(null, 5)), 2).HasValue);
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(84), Reckoned(null, 5)), 0.5).HasNoValue);
+    }
+
+    // The reckoning, summed after the reading, is what counts: a reading of 83% reckoned up to 86% since holds it.
+    [Fact]
+    public void A_cold_wake_reads_the_reckoning() =>
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(83), Reckoned(86, 5, T0.AddMinutes(5)), now: T0.AddMinutes(5)), 0.5).HasValue);
+
+    // "i want 85 to hold either way": pacing off, the usage alarm's hold and the busy machine change nothing here.
+    [Fact]
+    public void A_cold_wake_waits_with_pacing_off_held_or_busy()
+    {
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(90), settings: Five with { On = false }), 1).HasValue);
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(90), hold: "fast burn"), 1).HasValue);
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(90), busy: "busy"), 1).HasValue);
+    }
+
+    // The line is the setting's: with a 25% reserve it is 75%.
+    [Fact]
+    public void A_cold_wake_follows_the_reserve_setting() =>
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(78), settings: Five with { Reserve = 25 }), 0.5).HasValue);
+
+    // No reading, nothing to hold on: the wake goes, as the pace's fallback lets it.
+    [Fact]
+    public void A_cold_wake_goes_without_a_reading() =>
+        Assert.True(UsagePace.ColdWakeHeld(Input(null), 5).HasNoValue);
+
+    // Past the window's reset the reckoning since the reset counts, so the wakes go again.
+    [Fact]
+    public void A_cold_wake_goes_after_the_reset() =>
+        Assert.True(UsagePace.ColdWakeHeld(Input(Read(95), Reckoned(3, 5, Reset.AddMinutes(10)), now: Reset.AddMinutes(10)), 1).HasNoValue);
+
     // --- the week ----------------------------------------------------------------------------------------------------
 
     // A day and a half of seven is 21%: 25% is under the line plus 10 and does not bind; 35% is over it and halves.
