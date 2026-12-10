@@ -1898,7 +1898,7 @@ public class RemoteControlClaudeHookTests
         new(manager, tasks: tasks, longPath: LongPath,
             taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
             {
-                HostedFor = id => id == HostedId ? "LAPTOP" : Maybe<string>.None,
+                HostedFor = (id, _) => id == HostedId ? "LAPTOP" : Maybe<string>.None,
             });
 
     string HostedHook(WorkspaceManager manager, string hookEvent, string session) =>

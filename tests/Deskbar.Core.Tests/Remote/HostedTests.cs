@@ -136,8 +136,8 @@ public class HostedTests
         Assert.True(book.IsHosted(null, "abcd1234"));
         Assert.True(book.IsHosted("abcd1234-1111-2222-3333-444444444444", null));
         Assert.False(book.IsHosted("ffff0000-1111-2222-3333-444444444444", "ffff0000"));
-        // An ended session is not held back from anything any more.
-        Assert.False(HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Ended, shortId: "abcd1234")).IsHosted(null, "abcd1234"));
+        // An ended session that is listed again is still not this PC's to adopt.
+        Assert.True(HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Ended, shortId: "abcd1234")).IsHosted(null, "abcd1234"));
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class HostedTests
     {
         var a = Guid.NewGuid();
         var book = HostedBook.Empty.With(Session(a, HostedState.Running, shortId: "abcd1234"))
-            .Seen([("abcd1234", "abcd1234-full", true)], T0.AddSeconds(15));
+            .Seen([new("abcd1234", "abcd1234-full", true, true)], T0.AddSeconds(15));
 
         var s = Assert.Single(book.Sessions);
         Assert.Equal("abcd1234-full", s.SessionId);
@@ -166,6 +166,54 @@ public class HostedTests
         Assert.Empty(ended.Seen([], T0 + HostedBook.ListLag + HostedBook.KeepEnded + TimeSpan.FromMinutes(1)).Sessions);
     }
 
+    // A listed row without a process is a session whose process is gone: ended at once. Listed with one again (a
+    // resume), it runs again.
+    [Fact]
+    public void The_process_decides_running_and_ended()
+    {
+        var a = Guid.NewGuid();
+        var book = HostedBook.Empty.With(Session(a, HostedState.Running, shortId: "abcd1234"));
+
+        var ended = book.Seen([new("abcd1234", "abcd1234-full", false, false)], T0.AddSeconds(15));
+        Assert.Equal(HostedState.Ended, ended.Sessions[0].State);
+        Assert.Equal(HostedState.Running, ended.Seen([new("abcd1234", "abcd1234-full", true, true)], T0.AddSeconds(30)).Sessions[0].State);
+        // A finished record whose session is still listed is kept past KeepEnded, so the keeper keeps leaving it alone.
+        Assert.Single(ended.Seen([new("abcd1234", "abcd1234-full", false, false)], T0 + HostedBook.KeepEnded + TimeSpan.FromHours(1)).Sessions);
+    }
+
+    // The ended verdict counts from the last listing, not from the start: a long-running session missed by one poll stays.
+    [Fact]
+    public void One_missed_poll_does_not_end_a_session()
+    {
+        var a = Guid.NewGuid();
+        var seen = HostedBook.Empty.With(Session(a, HostedState.Running, shortId: "abcd1234"))
+            .Seen([new("abcd1234", "abcd1234-full", false, true)], T0.AddHours(3));
+
+        Assert.Equal(HostedState.Running, seen.Seen([], T0.AddHours(3).AddSeconds(15)).Sessions[0].State);
+    }
+
+    // A late outcome of an attempt the record has moved on from is not applied (review finding 6).
+    [Fact]
+    public void Only_the_current_attempt_changes_the_record()
+    {
+        var a = Guid.NewGuid();
+        var book = HostedBook.Empty.With(Session(a, HostedState.Starting, since: T0.AddMinutes(20)));
+
+        Assert.Null(book.Attempt(a, T0, s => s with { ShortId = "late" }).Sessions[0].ShortId);
+        Assert.Equal("now", book.Attempt(a, T0.AddMinutes(20), s => s with { ShortId = "now" }).Sessions[0].ShortId);
+    }
+
+    [Fact]
+    public void A_restart_refuses_the_starts_that_were_in_flight()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var book = HostedBook.Empty.With(Session(a, HostedState.Starting)).With(Session(b, HostedState.Running)).Restarted(T0.AddMinutes(1));
+
+        Assert.Equal(HostedState.Refused, book.Of(a).Value.State);
+        Assert.Equal(HostedState.Running, book.Of(b).Value.State);
+    }
+
     [Fact]
     public void A_start_stuck_past_its_limit_is_refused()
     {
@@ -180,7 +228,7 @@ public class HostedTests
     public void The_book_survives_its_file()
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var book = HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Running, "abcd1234", "abcd1234-full") with { Busy = true });
+        var book = HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Running, "abcd1234", "abcd1234-full") with { Busy = true, LastListed = T0 });
 
         Assert.Equal(book, JsonSerializer.Deserialize<HostedBook>(JsonSerializer.Serialize(book, options), options));
     }
