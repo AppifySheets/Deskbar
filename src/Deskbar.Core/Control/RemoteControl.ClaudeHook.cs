@@ -1262,7 +1262,7 @@ public sealed partial class RemoteControl
             // A PULL REQUEST link (PR comment watch, spec "Rules") goes on as ASKED: a thread the session joined some other
             // way than its own `gh pr comment` (which the hook records), so the reply wakes it (ThreadSide).
             ["issue", var url] => TaskIssues.Thread(url) is [var thread]
-                ? Changed(Own().Bind(t => service.AddIssue(t.Id, thread, ThreadSide(thread)).Map(() => t)))
+                ? Changed(Own().Bind(t => AddThread(service, t, thread).Map(() => t)))
                 : ControlReply.Fail(NotAThread(url)),
             // An issue the session FILED that the hook did not record (task cee0092e): filed before its Deskbar recorded
             // `gh issue create`, by another command, or in an earlier session. It goes on as the filing side, from comment

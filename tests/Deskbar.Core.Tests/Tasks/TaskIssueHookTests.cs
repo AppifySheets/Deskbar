@@ -198,6 +198,35 @@ public sealed class TaskIssueHookTests
         Assert.Equal(IssueSide.Asked, Assert.Single(Issues()).Side);
     }
 
+    // Review fix 2: a pull request the task already has in another role (here a deploy pull request, which has no watched
+    // thread, as an own pull request waiting to be seeded has none) is not recorded as asked by hand either, in both
+    // forms; the command still succeeds, as for a thread already there.
+    [Fact]
+    public void Task_issue_adds_nothing_for_a_pull_request_the_task_already_has()
+    {
+        var manager = Started();
+        var id = tasks.Board.Tasks.Single().Id.ToString()[..8];
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "pr", "https://github.com/o/r/pull/5", "--deploy", "--session", "s1").ExitCode);
+
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "issue", "https://github.com/o/r/pull/5", "--session", "s1").ExitCode);
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "issue", id, "https://github.com/o/r/pull/5").ExitCode);
+
+        Assert.Empty(Issues());
+    }
+
+    // Review fix 1: only the comment link `gh pr comment` printed counts. A compound command whose output also holds a
+    // bare pull request link (`gh pr view 9` prints a url: line) records only the commented one.
+    [Fact]
+    public void Only_the_commented_pull_request_is_recorded_from_a_compound_command()
+    {
+        var manager = Started();
+
+        Hooked(manager, PostToolUse("s1", "gh pr comment 724 --repo o/r -b x && gh pr view 9 --repo o/r",
+            "https://github.com/o/r/pull/724#issuecomment-99\ntitle:\tOther\nurl:\thttps://github.com/o/r/pull/9\n"));
+
+        Assert.Equal(["o/r#724"], Issues().Select(i => i.Link.Key));
+    }
+
     // `gh pr comment` only as a command of its own, the same rule as `gh pr create` and `gh issue create`.
     [Fact]
     public void Echo_is_not_a_comment_command()
