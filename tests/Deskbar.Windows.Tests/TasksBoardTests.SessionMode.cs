@@ -80,6 +80,11 @@ public partial class TasksBoardTests
         Assert.All(items, item => Assert.False(item.IsChecked || item.IsCheckable));
         // The panel's own sheet behind it, not the theme's grey.
         Assert.Same(InboxLook.Sheet, menu.Background);
+        // On that dark sheet every word wears the panel's ink, also when Windows is in light mode and the theme's ink is dark.
+        Assert.All(items, item => Assert.All(((Panel)item.Header).Children.OfType<Panel>().Single().Children.OfType<TextBlock>(),
+            words => Assert.Contains(words.Foreground, new[] { InboxLook.Ink, InboxLook.Ink3 })));
+        // A screen reader hears which mode is the current one.
+        Assert.Equal(["", "", "", "Current", ""], items.Select(item => System.Windows.Automation.AutomationProperties.GetItemStatus(item)));
         items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
         PumpUntil(t.Window, () => switched.Count > 0);
