@@ -10,7 +10,7 @@ namespace Deskbar.Core.Tasks;
 // session copies commands rather than composing them. Two rules keep it cheap, since every session pays for it:
 //
 //   * Start (SessionStart) is the long one, and it is bounded: a title is cut at 80 characters and the offered list at
-//     20 tasks, with a pointer at `task list` for the rest, which keeps it far under Claude Code's 10,000 characters
+//     18 tasks, with a pointer at `task list` for the rest, which keeps it far under Claude Code's 10,000 characters
 //     for a hook's context (the test builds fifty tasks with 300-character titles). A session on a task reads its family
 //     and linked tasks instead, cut together to what is left under StartLength (task 8985ca7e, see Start).
 //   * Prompt (UserPromptSubmit, on every prompt) is ONE line.
@@ -23,7 +23,9 @@ namespace Deskbar.Core.Tasks;
 public static class SessionBriefing
 {
     const int TitleLength = 80;
-    const int ListLength = 20;
+    // 18, not 20, since Deskbar task 0debea79: the briefing with no task and 18 long entries left no room under Claude
+    // Code's 10,000 characters for the ask line's Run-button clause (The_briefing_stays_under_10000_characters).
+    const int ListLength = 18;
     const int DescriptionLength = 200;
     internal const string Shim = "deskbar.cmd";
 
@@ -1089,7 +1091,10 @@ public static class SessionBriefing
         // back, short; AnswerOptions.Lettered makes buttons of lettered choices for a session that still forgets. The room
         // came from the same line, whose `task answered` follow-up is now the short form (the full command is listed
         // below), and from the `task later` line's wording.
-        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, not in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4). Then end your turn: build nothing it decides. Once they have done it, run task answered)",
+        // A COMMAND THE USER RUNS (Deskbar task 0debea79): a command a session may not run itself (a migration) goes in a
+        // fenced block, whose Run button (task 5b367f87, CommandRun) runs it on the user's click and sends the output back
+        // as the answer. Sessions did not know, so they sent Petre to Explorer for it. The room came from ListLength.
+        $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, not in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4); a command only they may run (a migration) goes in a ```cmd, ```pwsh or ```bash block with a cd first: its Run button sends you the output and exit code. Then end your turn: build nothing it decides. Once they have done it, run task answered)",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try

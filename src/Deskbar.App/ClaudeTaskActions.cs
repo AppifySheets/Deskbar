@@ -1858,7 +1858,8 @@ public sealed class ClaudeTaskActions : IDisposable
             .Timeout(RunGivenUp, Observable.Empty<string>())
             .Finally(() => Result.Try(() => System.IO.Directory.Delete(runFolder, recursive: true)));
 
-    // A file's text, by the mark at its start (Windows PowerShell's Tee-Object writes UTF-16, PowerShell 7's UTF-8), read
+    // A file's text, by the mark at its start (the wrapper writes UTF-8 with none; its earlier Tee-Object wrote UTF-16 in
+    // Windows PowerShell), read
     // while the wrapper may still hold it; None while it is not there or cannot be read yet.
     static Maybe<string> TextOf(string path)
     {

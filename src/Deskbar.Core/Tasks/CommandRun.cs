@@ -18,13 +18,22 @@ namespace Deskbar.Core.Tasks;
 // the task's workspace and watches for the end; MarkdownBlocks draws the button.
 //
 // HOW ONE RUN GOES. Every run, whatever its shell, is driven by one small PowerShell script (Wrapper) in a folder of its
-// own under %TEMP%\Deskbar\runs. It echoes the folder and the command, runs the command's own script in its shell with
-// the output piped through Tee-Object, so it shows in the window AND lands in output.txt, then writes the exit code to
-// exit.txt. The window is started with -NoExit, so it stays open on the output at a prompt. Deskbar sees exit.txt appear,
-// reads output.txt, and posts it as the user's comment on the task, which reaches the session as any reply does.
+// own under %TEMP%\Deskbar\runs. It echoes the folder and the command, starts the command's own script in its shell with
+// its output on a pipe, and copies whatever comes down the pipe, as it comes, to the window AND to output.txt, then writes
+// the exit code to exit.txt. The window is started with -NoExit, so it stays open on the output at a prompt. Deskbar sees
+// exit.txt appear, reads output.txt, and posts it as the user's comment on the task, which reaches the session as any
+// reply does.
 //   Why one PowerShell wrapper for all three shells: cmd has no tee, and bash's tee would give three ways of catching the
 //   exit code. A pipe means the command sees no terminal (no colours, no pager, no progress bars), which is what a capture
 //   wants anyway; the escape codes that come through regardless are taken out of the reply (Clean).
+//   Why characters and not lines (Deskbar task 0debea79): the run is also how a session hands the user a command only
+//   they may run, iam.ge's update-database.cmd above all, which asks "Apply the pending migrations to this database
+//   [Y,N]?" with choice.exe and waits for a key. That prompt ends in no newline. The first wrapper piped the output
+//   through PowerShell's pipeline (`| Tee-Object`), which hands on whole lines only, so the prompt sat unseen until the
+//   key was pressed and the window looked hung (measured: a prompt printed before a 3 second wait showed only after it).
+//   The wrapper now reads the pipe with Process.StandardOutput.Read, which returns as soon as any characters arrive, and
+//   writes them out at once. The command's stdin stays the console, so the key reaches it. stdout and stderr share one
+//   pipe, joined by the `2>&1` of the cmd.exe that starts the script, so an error keeps its place among the results.
 public enum CommandShell
 {
     /// <summary>Git for Windows' bash: what Claude Code runs its own "!" commands in.</summary>
@@ -171,31 +180,68 @@ public static class CommandRun
     public static IReadOnlyList<RunFile> Files(CommandToRun run, string folder, string runFolder, RunTools tools)
     {
         var shell = ShellOn(run.Shell, tools);
-        var (script, invoke) = shell switch
+        // `start` is the program the wrapper starts and its arguments: bash.exe itself, or a cmd.exe (Started) that runs
+        // PowerShell or the batch file with stderr joined to stdout.
+        var (script, start) = shell switch
         {
             // Git Bash reads its script by a forward-slash path; LF line ends, or bash reads each \r as part of a word.
             // stderr joins stdout inside bash (exec 2>&1), so the two keep their order: joined later, in PowerShell, an
             // error printed after a result came out ahead of it (the probe).
             CommandShell.GitBash => (new RunFile("command.sh", "exec 2>&1\n" + run.Command.Replace("\r\n", "\n") + "\n", ByteOrderMark: false),
-                $"& {Quoted(tools.GitBash.GetValueOrDefault("bash.exe"))} {Quoted(Path.Combine(runFolder, "command.sh").Replace('\\', '/'))}"),
+                // bash.exe is started directly, with no cmd.exe between (review of task 0debea79): the script joins
+                // stderr itself, and cmd.exe cannot start in a folder on a share (\\server\x), where it falls back to
+                // C:\Windows and bash would run there. Nor does a %NAME% in a path get expanded on the way.
+                (tools.GitBash.GetValueOrDefault("bash.exe"), CmdQuoted(Path.Combine(runFolder, "command.sh").Replace('\\', '/')))),
             // Its own PowerShell, not the wrapper's scope: an `exit` in the command ends the command, not the window, and
-            // its exit code is the process's, as $LASTEXITCODE reads it for every shell alike.
+            // its exit code is the process's, as the wrapper reads it for every shell alike.
             CommandShell.PowerShell => (new RunFile("command.ps1", WindowsLines(run.Command), ByteOrderMark: true),
-                $"& {Quoted(tools.PowerShell)} -NoLogo -NoProfile -ExecutionPolicy Bypass -File {Quoted(Path.Combine(runFolder, "command.ps1"))}"),
+                // In a folder on a share, cmd.exe starts in C:\Windows (it cannot sit in a \\server\x folder), so
+                // PowerShell 7 is told the folder itself (-WorkingDirectory; Windows PowerShell has no such switch, and a
+                // batch file on a share was never run in its folder either). A trailing \ would escape the closing quote.
+                ("cmd.exe", Started($"{CmdQuoted(tools.PowerShell)} -NoLogo -NoProfile -ExecutionPolicy Bypass"
+                    + (IsShare(folder) && Path.GetFileName(tools.PowerShell).Equals("pwsh.exe", StringComparison.OrdinalIgnoreCase)
+                        ? $" -WorkingDirectory {CmdQuoted(folder.EndsWith('\\') ? folder + "." : folder)}"
+                        : "")
+                    + $" -File {CmdQuoted(Path.Combine(runFolder, "command.ps1"))}"))),
             // A batch file, not a prompt: a `for %f in ...` written for the prompt needs %%f here. Doubling every % would
-            // break %PATH% and the like, which are far more common, so a cmd block runs as written.
+            // break %PATH% and the like, which are far more common, so a cmd block runs as written. The wrapper's own
+            // cmd.exe runs it, so its exit code is the batch file's.
             // UTF-8 from the first line on, so a non-Latin path or message comes through as written; echo off, since the
             // wrapper has shown the command already and cmd would print each line again after its prompt.
             _ => (new RunFile("command.cmd", "@chcp 65001 >nul\r\n@echo off\r\n" + WindowsLines(run.Command), ByteOrderMark: false),
-                $"& cmd.exe /d /c {Quoted(Path.Combine(runFolder, "command.cmd"))}"),
+                ("cmd.exe", Started(CmdQuoted(Path.Combine(runFolder, "command.cmd"))))),
         };
-        return [script, new RunFile(WrapperFile, Wrapper(run.Command, shell, folder, runFolder, invoke), ByteOrderMark: true)];
+        var (program, arguments) = start;
+        return [script, new RunFile(WrapperFile, Wrapper(run.Command, shell, folder, runFolder, program, arguments), ByteOrderMark: true)];
     }
 
+    // The arguments of the cmd.exe the wrapper starts for a command line `start`: /d leaves out cmd's AutoRun, /s takes
+    // the outer quotes off as they are, so the quoted paths inside stay quoted, and `2>&1` puts stderr on the one pipe.
+    // cmd.exe's exit code is the command line's, so it is the script's.
+    internal static string Started(string start) => $"/d /s /c \"{start} 2>&1\"";
+
+    // A path on a command line: in double quotes, which a Windows path cannot hold. On cmd.exe's line a %NAME% in it would
+    // still be expanded; only the run folder (under %TEMP%) and the tools' paths go there, which hold none.
+    static string CmdQuoted(string path) => $"\"{path}\"";
+
+    // A folder on a share (\\server\x, \\wsl.localhost\...), where cmd.exe cannot start.
+    static bool IsShare(string folder) => folder.StartsWith(@"\\", StringComparison.Ordinal);
+
     // The wrapper (see the header). The command is shown as it was written, each line after a "$ ", so the window says
-    // what ran. Write-Host, not output: only the command's own output goes into output.txt. "$_" turns each line, an
-    // error record for a stderr line included, into its text, so the file holds what the window shows.
-    static string Wrapper(string command, CommandShell shell, string folder, string runFolder, string invoke)
+    // what ran. Write-Host, not output: only the command's own output goes into output.txt.
+    //   The copy loop: the program is started with only its stdout redirected (stdin and the console stay the window's,
+    //   so a prompt's key reaches the command and a Ctrl+C reaches it too). Read returns what has arrived, a prompt with
+    //   no newline included, and 0 once the pipe closes; each piece goes to the window and to output.txt, flushed at once.
+    //   output.txt is UTF-8 with no mark (TextOf in ClaudeTaskActions reads either).
+    //   Ctrl+C: once the command has started, the wrapper ignores Ctrl+C (SetConsoleCtrlHandler(NULL, TRUE), which the
+    //   command does not inherit, since it was started before), so the key stops the command and NOT the copy. Without
+    //   it, the wrapper stopped at once and wrote "exit 1" while cmd.exe still sat on "Terminate batch job (Y/N)?",
+    //   unseen, on a pipe nobody read; an N would then carry on with no one watching (review, measured). Now that
+    //   question shows, the answer reaches cmd.exe, and the run ends when the command does, with its own exit code.
+    //   Ctrl+C is given back in the finally, so the window's prompt after the run (-NoExit) can stop what is typed there.
+    //   The exit code is written in the finally too: the command's own when it has exited, else 1, as ExitCodeOf reads
+    //   a run that could not say.
+    static string Wrapper(string command, CommandShell shell, string folder, string runFolder, string program, string arguments)
     {
         var echo = command.Replace("\r\n", "\n").Split('\n').Select(line => $"Write-Host {Literal("$ " + line)} -ForegroundColor Green");
         return string.Join("\r\n", new[]
@@ -208,12 +254,32 @@ public static class CommandRun
             $"Write-Host {Literal($"{folder}  ({NameOf(shell)})")} -ForegroundColor DarkGray",
         }.Concat(echo).Concat(new[]
         {
-            $"$out = {Literal(Path.Combine(runFolder, OutputFile))}",
-            "$global:LASTEXITCODE = 0",
-            $"{invoke} 2>&1 | ForEach-Object {{ \"$_\" }} | Tee-Object -FilePath $out",
-            "$code = $global:LASTEXITCODE",
-            "if ($null -eq $code) { $code = 0 }",
-            $"Set-Content -LiteralPath {Literal(Path.Combine(runFolder, ExitFile))} -Value $code",
+            "$code = 1",
+            "$process = $null",
+            $"$info = [System.Diagnostics.ProcessStartInfo]::new({Literal(program)}, {Literal(arguments)})",
+            "$info.UseShellExecute = $false",
+            "$info.RedirectStandardOutput = $true",
+            "$info.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+            $"$info.WorkingDirectory = {Literal(folder)}",
+            $"$file = [System.IO.StreamWriter]::new({Literal(Path.Combine(runFolder, OutputFile))}, $false, [System.Text.UTF8Encoding]::new($false))",
+            "Add-Type -Namespace DeskbarRun -Name Console -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool add);'",
+            "try {",
+            "    $process = [System.Diagnostics.Process]::Start($info)",
+            "    [void][DeskbarRun.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)",
+            "    $buffer = [char[]]::new(4096)",
+            "    while (($count = $process.StandardOutput.Read($buffer, 0, $buffer.Length)) -gt 0) {",
+            "        $piece = [string]::new($buffer, 0, $count)",
+            "        [Console]::Write($piece)",
+            "        $file.Write($piece)",
+            "        $file.Flush()",
+            "    }",
+            "    $process.WaitForExit()",
+            "} finally {",
+            "    [void][DeskbarRun.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)",
+            "    $file.Dispose()",
+            "    if ($null -ne $process -and $process.HasExited) { $code = $process.ExitCode }",
+            $"    Set-Content -LiteralPath {Literal(Path.Combine(runFolder, ExitFile))} -Value $code",
+            "}",
             "Write-Host ''",
             "Write-Host \"[exit $code; Deskbar sends this output to the session]\" -ForegroundColor DarkGray",
         })) + "\r\n";
@@ -280,9 +346,6 @@ public static class CommandRun
     // otherwise end the string and break the wrapper, or let text after it run as PowerShell (code review).
     static string Literal(string text) =>
         "'" + Regex.Replace(text, "['\u2018\u2019\u201A\u201B]", quote => quote.Value + quote.Value) + "'";
-
-    // A path for PowerShell's call operator: single-quoted, as Literal.
-    static string Quoted(string path) => Literal(path);
 
     static string WindowsLines(string text) => text.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
 
