@@ -117,6 +117,12 @@ public sealed partial class RemoteControl
         // is looked up. A plain `close <id>` of a task that is already Done is the one close it may make (task a2e7022d,
         // ManagerSession.CloseNotDoneRefusal); that needs the task, so it is checked in its own arm below.
         var byManager = ManagerSession.IsManager(Folder(from), taskSessions?.ManagerFolder ?? "", LongPath);
+        // Who a status change this request makes is by (Deskbar task 7cbffc3d, TaskService.Because): a session's own form
+        // names that session, the manager's folder the manager, and anything else by id is "a command", since the pipe
+        // cannot tell the user at a terminal from a script or a session acting on another task. Until the reply is built.
+        using var cause = service.Because(session is { } named && !string.IsNullOrWhiteSpace(named) && !byManager
+            ? new StatusCause(StatusActor.Claude) { Session = named.Trim() }
+            : new StatusCause(byManager ? StatusActor.Manager : StatusActor.Command));
         if (byManager && FinishesATask(args)) return ControlReply.Fail(ManagerSession.Refusal);
         // Nor does it touch a comment's text or fold one away (final review, item 1): comment-edit would rewrite the
         // user's own words as the user's edit, and comment-settle is checked here, before the session forms' refusal
@@ -704,11 +710,13 @@ public sealed partial class RemoteControl
         : task.Assignee.IsClaude && tasks?.WaitsForSlot(task.Id) == true ? "its wake waits for a free slot"
         : Maybe<string>.None;
 
-    object Listed(TaskItem task) => Describe(task, withText: _ => true);
+    // `task show` alone carries the status log (Deskbar task 7cbffc3d): `task join` and the session forms print the task
+    // on every call, and a long-lived task's history would cost tokens there for nothing.
+    object Listed(TaskItem task) => Describe(task, withText: _ => true, withLog: true);
 
     object Joined(TaskItem task) => Describe(task, withText: c => c.Settled.HasNoValue);
 
-    object Describe(TaskItem task, Func<TaskComment, bool> withText) => new
+    object Describe(TaskItem task, Func<TaskComment, bool> withText, bool withLog = false) => new
     {
         id = task.Id,
         title = task.Title,
@@ -735,6 +743,20 @@ public sealed partial class RemoteControl
         // "claude" covers a session's `task comment` by id too (TaskComment.ByClaude, Deskbar task 3615a3f9): it is stored with
         // no session id, and listed as "you" it read to the task's own session as Petre's words.
         description = Expanded(task.Description),
+        // Every status change with who did it and why (Deskbar task 7cbffc3d, StatusChange): by is you, claude, manager,
+        // command or deskbar, null when nobody was named (every change logged before this existed); session is the Claude
+        // session's id; why is markdown. Only on `task show` (Listed); null elsewhere.
+        statusLog = withLog
+            ? task.StatusLog.Select(c => new
+            {
+                at = c.At,
+                from = StatusName(c.From),
+                to = StatusName(c.To),
+                by = c.By.Map(b => b.ToString().ToLowerInvariant()).GetValueOrDefault(),
+                session = c.Session.GetValueOrDefault(),
+                why = c.Why.Map(Expanded).GetValueOrDefault(),
+            }).ToArray()
+            : null,
         thread = task.Comments.Select(c => withText(c)
             ? (object)new
             {

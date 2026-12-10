@@ -335,7 +335,32 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     sealed record DeployedDto(string Key, DateTimeOffset At, string Note);
 
     // One status change (TaskItem.StatusLog). Both statuses go through the tolerant converter, like the task's own.
-    sealed record StatusChangeDto(DateTimeOffset At, TaskStatus From, TaskStatus To);
+    // By, Session and Why (Deskbar task 7cbffc3d, StatusChange): who moved it, the Claude session when it was one, and why.
+    // Left out while unknown, so an entry nobody named stays as short as before; read tolerantly, so a wrong-typed value
+    // reads as unknown rather than failing the file, and an unknown name for By reads as nobody (StatusActorOf). Still
+    // version 2: an older build ignores the three and drops them on its next save, which costs the attribution, never a task.
+    sealed record StatusChangeDto(DateTimeOffset At, TaskStatus From, TaskStatus To,
+        [property: JsonConverter(typeof(TolerantStringConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? By = null,
+        [property: JsonConverter(typeof(TolerantStringConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Session = null,
+        [property: JsonConverter(typeof(TolerantStringConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Why = null);
+
+    // A StatusActor as stored: its name in lower case ("you", "claude", "manager", "command", "deskbar").
+    static string? NameOf(Maybe<StatusActor> by) => by.Map(b => b.ToString().ToLowerInvariant()).GetValueOrDefault();
+
+    // Read back by that name, ignoring case; anything else (a hand edit, a later build's new actor) reads as nobody named.
+    static Maybe<StatusActor> StatusActorOf(string? name) =>
+        Enum.GetValues<StatusActor>().Where(by => string.Equals(by.ToString(), name, StringComparison.OrdinalIgnoreCase))
+            .Select(Maybe<StatusActor>.From).FirstOrDefault(Maybe<StatusActor>.None);
+
+    static StatusChangeDto DtoOf(StatusChange c) =>
+        new(c.At.ToUniversalTime(), c.From, c.To, NameOf(c.By), c.Session.GetValueOrDefault(), c.Why.GetValueOrDefault());
+
+    static StatusChange ChangeOf(StatusChangeDto c) => new(c.At.ToUniversalTime(), c.From, c.To)
+    {
+        By = StatusActorOf(c.By),
+        Session = string.IsNullOrWhiteSpace(c.Session) ? Maybe<string>.None : c.Session,
+        Why = string.IsNullOrWhiteSpace(c.Why) ? Maybe<string>.None : c.Why,
+    };
 
     // The assignee (Ruling 57): kind by name ("me", "claude", "colleague"), plus the id and name a colleague needs.
     sealed record AssigneeDto(string? Kind, string? Id, string? Name);
@@ -462,7 +487,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.ParentId.HasValue ? t.ParentId.Value : null,
             t.SnoozedUntil.HasValue ? t.SnoozedUntil.Value.ToUniversalTime() : null,
             t.Pin,
-            t.StatusLog.Count > 0 ? t.StatusLog.Select(c => new StatusChangeDto(c.At.ToUniversalTime(), c.From, c.To)).ToArray() : null,
+            t.StatusLog.Count > 0 ? t.StatusLog.Select(DtoOf).ToArray() : null,
             t.PullRequests.Count > 0 ? t.PullRequests.Select(p => p.Url).ToArray() : null,
             t.DuplicateOf.HasValue ? t.DuplicateOf.Value : null,
             t.Related.Count > 0 ? t.Related : null,
@@ -573,7 +598,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             ParentId = d.ParentId is { } parent ? parent : Maybe<Guid>.None,
             SnoozedUntil = d.SnoozedUntil is { } snoozed ? snoozed.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             Pin = d.Pin ?? FallbackPin(d.Raised ?? d.Created),
-            StatusLog = (d.StatusLog ?? []).Where(c => c is not null).Select(c => new StatusChange(c.At.ToUniversalTime(), c.From, c.To)).ToArray(),
+            StatusLog = (d.StatusLog ?? []).Where(c => c is not null).Select(ChangeOf).ToArray(),
             // Each stored URL read back as a link; a hand-edited entry that is no pull request link is dropped, and two
             // spellings of one pull request are one.
             PullRequests = (d.PullRequests ?? []).SelectMany(AskedPullRequests.In).DistinctBy(p => p.Key).ToArray(),

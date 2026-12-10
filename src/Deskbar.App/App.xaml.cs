@@ -2106,6 +2106,8 @@ public partial class App : Application
             // A repeat's "daily 09:00" is 09:00 on this machine's clock (recurring tasks spec, task 0b78269e), named here
             // rather than left to the default so the choice is visible where the board is made.
             zone: TimeZoneInfo.Local);
+        // A status the user's own click or key moves is stamped as his (Deskbar task 7cbffc3d, TaskInputCause).
+        tasks.UserActing = TaskInputCause.Watch();
         tasks.Load().TapError(err => ClickTrace.Write($"tasks not loaded: {err}"));
         // PR COMMENT WATCH: own pull requests recorded before this version become watched threads that only seed at their
         // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,
