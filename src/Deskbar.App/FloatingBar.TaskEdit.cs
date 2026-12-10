@@ -212,6 +212,12 @@ public partial class FloatingBar
         menu.Items.Add(new Separator());
         menu.Items.Add(TaskMenuItem("Important", () => taskService?.SetFlag(id, TaskFlag.Important, !line.Important), line.Important));
         menu.Items.Add(TaskMenuItem("Urgent", () => taskService?.SetFlag(id, TaskFlag.Urgent, !line.Urgent), line.Urgent));
+        // PRIORITY (Deskbar task 861bbb5a, TaskItem.Priority): checkable like the two flags above, the twin of the page's
+        // "Priority" checkbox. Its session then starts and wakes past the queue's holds; a refusal is reported as others are.
+        menu.Items.Add(TaskMenuItem(TasksWindow.PriorityText, () =>
+        {
+            if (taskService is { } service) Report(service.SetPriority(id, !line.Priority));
+        }, line.Priority));
         // The workspace menu is a menu of its own, opened once this one has closed (as the window's "Move to…" does).
         menu.Items.Add(TaskMenuItem("Move to workspace…", () => Dispatcher.BeginInvoke(() => OpenTaskMoveMenu(id, LineButtonOf(id)),
             System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.MoveTo));

@@ -547,6 +547,21 @@ public sealed record TaskItem(
     /// </summary>
     public bool FiledBySession { get; init; }
 
+    /// <summary>
+    /// Whether Petre made this a priority task (Deskbar task 861bbb5a, "ability to prioritize tasks, even if they're
+    /// waiting on free resources or ai limits"): the "Priority" checkbox at the top of the task's page, the line menu's
+    /// item and `task priority id on|off`, which a session runs only on his word. While set, the task's session starts,
+    /// resumes and wakes past the holds that make every other task wait its turn: the start cap and the pace of the
+    /// usage meter, the machine-busy hold and pause, the usage alarm and the 85% and week reserve. It still stops where
+    /// a hold must win: his own hold by hand, Claude's own limit, a lost login, and the last 5% of either usage window,
+    /// which he keeps for himself ("leave 5% and never go past that for ai reserve"; UsageReserve.PriorityFloor).
+    /// It stays across restarts and every later wake until he unticks it or the task is closed: closing drops it
+    /// (TaskBoard.Close, as the mockup Petre approved said), so a task reopened weeks later waits its turn; an Undo of the
+    /// close does not bring it back, and the box is ticked again by hand.
+    /// An init property like the flags, stored as an optional `priority` written only when true.
+    /// </summary>
+    public bool Priority { get; init; }
+
     /// <summary>Whether the task is snoozed (<see cref="SnoozedUntil"/>): hidden from the bar and the panel's usual views.</summary>
     public bool IsSnoozed => SnoozedUntil.HasValue;
 

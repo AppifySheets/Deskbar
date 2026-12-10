@@ -355,6 +355,12 @@ public static class ControlUsage
                 + "      every tab until unpinned; task list shows pinnedOnTop"),
             new("task", "unpin <id>",
                 "take a task's pin off, as \"Unpin\" does: its line goes back to its own tab and section"),
+            // Priority tasks (Deskbar task 861bbb5a, TaskItem.Priority): the twin of the page's "Priority" checkbox.
+            new("task", "priority <id> on|off",
+                "make a task a priority task, or an ordinary one again, as its page's \"Priority\" checkbox does: its\n"
+                + "      session starts, resumes and wakes past the start queue, the machine-busy hold and the usage\n"
+                + "      reserve, up to 95% of either usage window; your hold, Claude's own limit and a lost login still\n"
+                + "      stop it. A session sets it only when you tell it to; task list shows priority"),
             // Recurring tasks (docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e).
             new("task", "repeat <id> <schedule>|off [--model <model>] [--folder <path>]",
                 "make a task recurring: a background Claude session starts on it at each time, in a folder (the task's\n"

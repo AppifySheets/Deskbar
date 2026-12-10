@@ -273,6 +273,42 @@ public static class UsagePace
             : Maybe<PaceDecision>.None;
 
     /// <summary>
+    /// Points of each usage window a PRIORITY task never spends (Deskbar task 861bbb5a, TaskItem.Priority). Petre: "leave 5%
+    /// and never go past that for ai reserve". A priority task runs past the reserve his settings keep (85% of the five
+    /// hours and the week's by default), but stops 5 points short of either window's end, where only his own work goes.
+    /// </summary>
+    public const int PriorityReserve = 5;
+
+    /// <summary>
+    /// The decision when either usage window is inside the room a PRIORITY task leaves (PriorityReserve, or the setting
+    /// when he keeps less than that), none otherwise; the one usage gate a priority task does not get past. The usage
+    /// watch's hold and the machine-busy hold are left out, as Reserve leaves them out: a priority task goes past both.
+    /// A window Claude itself refuses reads as 100% used (Target), so Claude's own limit stops it here too.
+    /// </summary>
+    public static Maybe<PaceDecision> PriorityHeld(PaceInput input) =>
+        PriorityTarget(input) is { Mode: PaceMode.Reserve or PaceMode.WeekReserve } inside
+            ? Maybe.From(inside)
+            : Maybe<PaceDecision>.None;
+
+    /// <summary>
+    /// The pace as a PRIORITY task sees it (PriorityHeld): pacing on, no usage watch hold, no machine-busy hold, and only
+    /// PriorityReserve points of either window kept back. Its Pace and Left feed the reserve stop's carry-on margin for a
+    /// priority session stopped before (ReserveStop.MayCarryOn), as the real pace's feed it for the others.
+    /// </summary>
+    public static PaceDecision PriorityTarget(PaceInput input) =>
+        Target(input with
+        {
+            Hold = Maybe<string>.None,
+            Busy = Maybe<string>.None,
+            Settings = input.Settings with
+            {
+                On = true,
+                Reserve = Math.Min(input.Settings.Reserve, PriorityReserve),
+                WeekReserve = Math.Min(input.Settings.WeekReserve, PriorityReserve),
+            },
+        });
+
+    /// <summary>
     /// The pace the usage alone gives while the machine is busy (Deskbar task c200edf4): <paramref name="current"/>'s
     /// pace when the machine is not what holds it, else what Target says with the busy input left out. The usage watch's
     /// hold and the reserves still give 0 here; only the PC's load is set aside.

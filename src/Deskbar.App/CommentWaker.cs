@@ -98,7 +98,14 @@ sealed class CommentWaker : IDisposable
 
     // Whether a delivery goes without waiting for a slot under the pace: the manager's relay of the user's words always
     // (PastPace), a rebase nudge only while the pace is above 0 (PastFullPace, task ce120532).
-    bool SkipsPace(Delivery delivery) => delivery.PastPace || delivery.PastFullPace && !paceStopped();
+    // A PRIORITY TASK'S MESSAGES SKIP THE PACE TOO (Deskbar task 861bbb5a, TaskItem.Priority): Petre marked the task so its
+    // session would not wait for free resources or the usage reserve, so Deskbar's own messages to it go whatever the
+    // pace, the machine-busy hold or the 85% reserve say, read when each one goes. priorityRuns (ClaudeSessions.PriorityRuns)
+    // already says no under his own hold, a lost login and the last 5% of either usage window; his hold is checked here
+    // again on its own road, and Claude's own limit keeps sending the message to the inbox (heldByLimit), as for any task.
+    bool SkipsPace(Delivery delivery) => delivery.PastPace || delivery.PastFullPace && !paceStopped() || priorityRuns(delivery.TaskId);
+    // Whether a task is a priority task Deskbar may wake now (above). None, no task is.
+    readonly Func<Guid, bool> priorityRuns;
 
     // THE BUSY MACHINE DOES NOT HOLD A FINISHED TASK OR A DEPLOY CHECK (Deskbar task c200edf4; UsagePace.BesideBusy has
     // the why). Petre, 2026-12-08: "for a finished task, it shouldn't be limited by resources. same for the version check".
@@ -298,9 +305,11 @@ sealed class CommentWaker : IDisposable
         Func<TaskItem, bool, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null,
         Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
-        Func<bool>? inReserve = null)
+        Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null)
     {
         this.inReserve = inReserve ?? (() => false);
+        // Deskbar task 861bbb5a (SkipsPace). None: no task is a priority task, and every message waits its turn.
+        this.priorityRuns = priorityRuns ?? (_ => false);
         // Deskbar task 6dd2fd82 (AnswersDialog). None: no card is ever held or answered, so his comment always stops a dialog.
         this.cardHeld = cardHeld ?? (_ => false);
         this.answeredOnCardSince = answeredOnCardSince ?? ((_, _) => false);

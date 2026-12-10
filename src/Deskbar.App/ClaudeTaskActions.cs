@@ -302,7 +302,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // the STA queue, so a list arriving during the switch could have made the hold judge one session and Open another.
     public Result Go(TaskItem task, WakeReason reason = WakeReason.UserOpen) =>
         GoesTo(task).Match(
-            session => Held(session, reason).Bind(() => SwitchTo(task)).Tap(() => Open(task, session, reason)),
+            session => Held(task, session, reason).Bind(() => SwitchTo(task)).Tap(() => Open(task, session, reason)),
             () => SwitchTo(task));
 
     // The session Go and CanOpen go to (task 6ce93d20, TaskViews.SessionToGoTo(task, opens)): the hooks' order, passing
@@ -320,16 +320,16 @@ public sealed class ClaudeTaskActions : IDisposable
     public Result OpenSession(TaskItem task, string sessionId, WakeReason reason = WakeReason.UserOpen) =>
         task.Sessions.TryFirst(s => s.Id == sessionId)
             .ToResult($"The task has no session {sessionId}")
-            .Bind(session => Held(session, reason).Bind(() => SwitchTo(task)).Tap(() => Open(task, session, reason)));
+            .Bind(session => Held(task, session, reason).Bind(() => SwitchTo(task)).Tap(() => Open(task, session, reason)));
 
     // THE USAGE PACE HOLDS THE PIPE'S RESUMES (usage pacing step 3, section 4; ClaudeSessions.ResumeHeld): `task go` and
     // `task open-session` sent by a session or the manager that would resume a session not listed are refused while no
     // slot is free, before anything moves, so the pipe's reply tells the caller. A listed session is only shown, which
     // costs nothing, and Petre's own clicks (UserOpen) are never held.
     // A row with no process is resumed like an unlisted session (task 7e59e27c, Open), so it is held like one.
-    Result Held(TaskSession session, WakeReason reason) =>
+    Result Held(TaskItem task, TaskSession session, WakeReason reason) =>
         Latest is { HasValue: true } listed && !ClaudeAgents.Runs(listed.Value, session.Id) && seams.TranscriptExists(session)
-            ? seams.ResumeHeld(reason).Match(held => Result.Failure(held), () => Result.Success())
+            ? seams.ResumeHeld(reason, task.Id).Match(held => Result.Failure(held), () => Result.Success())
             : Result.Success();
 
     Result SwitchTo(TaskItem task) => task.WorkspaceId.HasValue ? manager.Switch(task.WorkspaceId.Value) : Result.Success();
@@ -2007,7 +2007,7 @@ public sealed record ClaudeTaskSeams(
     /// Why a resume for this reason waits for the usage pace now (ClaudeSessions.ResumeHeld, usage pacing step 3), or none.
     /// Never held by default, so a test that does not hand one in resumes as before.
     /// </summary>
-    public Func<WakeReason, Maybe<string>> ResumeHeld { get; init; } = _ => Maybe<string>.None;
+    public Func<WakeReason, Guid, Maybe<string>> ResumeHeld { get; init; } = (_, _) => Maybe<string>.None;
 
     /// <summary>
     /// Whether Deskbar is taking a message to this session right now (ClaudeSessions.TakingMessage, task 573d3323), which

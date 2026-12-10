@@ -305,7 +305,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // when true and read tolerantly like the other flags. Still version 2: an older build drops it on its next save,
         // which only lets that task into the Inbox's Recent tab, and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? FiledBySession = null);
+        bool? FiledBySession = null,
+        // TaskItem.Priority (Deskbar task 861bbb5a, priority tasks skip the start queue). Written only when true and read
+        // tolerantly like the other flags. Still version 2: an older build drops it on its next save, which only puts
+        // the task back in the queue with the rest, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? Priority = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -492,7 +497,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Batch ? true : null,
             t.MoveOffered ? true : null,
             t.FixedBy.HasValue ? t.FixedBy.Value : null,
-            t.FiledBySession ? true : null);
+            t.FiledBySession ? true : null,
+            t.Priority ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -633,6 +639,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             FixedBy = d.FixedBy is { } fixer ? fixer : Maybe<Guid>.None,
             // Deskbar task 21476d41: absent, or anything but true, reads as a task Petre added.
             FiledBySession = d.FiledBySession == true,
+            // Deskbar task 861bbb5a: absent, or anything but true, reads as an ordinary task that waits its turn.
+            Priority = d.Priority == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

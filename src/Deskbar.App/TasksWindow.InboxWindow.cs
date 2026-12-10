@@ -96,6 +96,10 @@ public partial class TasksWindow
     internal const string UndoText = "Undo";
     internal const string ImportantText = "Important";
     internal const string UrgentText = "Urgent";
+    internal const string PriorityText = "Priority";
+
+    /// <summary>The orange of a priority task (Deskbar task 861bbb5a): the page's ticked checkbox and the line's arrow.</summary>
+    internal static readonly Brush PriorityInk = Frozen(0xFF, 0xFF, 0x9F, 0x6E);
     internal const string ShowInPanelText = "Show in the tasks panel";
 
     /// <summary>The window menu's "Go to its workspace" for a task without a session (the old task window had it).</summary>
@@ -127,6 +131,30 @@ public partial class TasksWindow
             toggle.Margin = new Thickness(0, 0, 6, 4);
             yield return toggle;
         }
+    }
+
+    // THE PRIORITY CHECKBOX (Deskbar task 861bbb5a, TaskItem.Priority; Petre: "add a checkbox at the top"). The first thing
+    // in the page's second row, in the panel and in a task's own window alike (PageTop), as the approved mockup has it:
+    // ticked, a filled orange chip with a tick and the word; unticked, the word in the row's quiet ink on a hairline, as
+    // the window's Important and Urgent toggles are. A click flips it (Actions.SetPriority). It says what it does on hover,
+    // since the word alone does not tell that the session then skips the queue. None on a closed task that is not marked,
+    // which has nothing to start; a marked one keeps it, so the mark can still be taken off. None without the action.
+    UIElement? PriorityToggle(TaskRowView row)
+    {
+        if (Actions?.SetPriority is not { } set || (!row.Priority && (row.Closing || row.Status == TaskStatus.Closed))) return null;
+        var on = row.Priority;
+        var face = new StackPanel { Orientation = Orientation.Horizontal };
+        if (on) face.Children.Add(InboxMarks.Icon("checked", 12, InboxLook.Background, PriorityInk));
+        face.Children.Add(Text(PriorityText, 12, on ? InboxLook.Background : InboxLook.Ink3, on ? FontWeights.SemiBold : FontWeights.Normal,
+            new Thickness(on ? 4 : 0, 0, 0, 0)));
+        var toggle = InboxButton(face, PriorityText, () => set(row.Id, !on), new Thickness(10, 2, 10, 2),
+            on ? PriorityInk : Brushes.Transparent, 12, on ? PriorityInk : InboxLook.StrongLine, ClickIgnored);
+        toggle.ToolTip = on
+            ? "Priority: this task's session starts and wakes past the queue, the busy machine and the usage reserve, up to 95%. Click to clear"
+            : "Make this a priority task: its session starts and wakes past the queue, the busy machine and the usage reserve, up to 95%";
+        toggle.Margin = new Thickness(0, 0, 8, 4);
+        AutomationProperties.SetItemStatus(toggle, on ? "On" : "Off");
+        return toggle;
     }
 
     // The "⋯" menu in the window (OpenMenuFor, just before it opens): no "Open in window", the page is that; and the old

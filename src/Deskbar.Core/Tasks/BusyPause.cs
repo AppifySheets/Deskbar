@@ -81,7 +81,7 @@ namespace Deskbar.Core.Tasks;
 public sealed record BusyCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
     Maybe<DateTimeOffset> OwnWakeAt, Maybe<DateTimeOffset> Told = default, bool PauseDelivered = false, bool CarryOnSent = false,
     bool CarryOnDelivered = false, bool PauseTurn = false, bool Done = false, Maybe<DateTimeOffset> Reaped = default,
-    bool Finished = false);
+    bool Finished = false, bool Priority = false);
 
 /// <summary>
 /// Whether memory has room for a command Claude Code stopped for low memory (see BusyPause's header): Room says the machine
@@ -179,11 +179,18 @@ public static class BusyPause
     /// Whether Deskbar's own work could go now if the machine were calm (UsagePace.BesideBusy above 0): a finished task's
     /// carry-on goes then, busy spell or not (see FINISHED TASKS in the header).
     /// </param>
+    /// <param name="priorityMayCarryOn">Whether a PRIORITY task's session may be told to carry on now (Deskbar task 861bbb5a,
+    /// ClaudeSessions.PriorityRuns): such a task is never paused for the busy machine, and one paused before it was marked
+    /// is carried on as a finished one is, without waiting for the spell to end.</param>
     public static IReadOnlyList<BusyStep> Plan(Maybe<DateTimeOffset> spell, bool mayCarryOn, IEnumerable<BusyCandidate> candidates,
-        IReadOnlySet<string> inFlight, ReapRoom? room = null, bool finishedMayCarryOn = false) =>
+        IReadOnlySet<string> inFlight, ReapRoom? room = null, bool finishedMayCarryOn = false, bool priorityMayCarryOn = false) =>
         candidates
             .Where(c => !inFlight.Contains(c.SessionId))
-            .Select(c => Step(spell, mayCarryOn, finishedMayCarryOn, room ?? ReapRoom.None, c))
+            // A PRIORITY TASK IS NOT HELD BY THE BUSY MACHINE (Deskbar task 861bbb5a, TaskItem.Priority): Step treats it as it
+            // treats a FINISHED one (the header), with its own "may carry on", which the 5% usage line and his hold decide.
+            .Select(c => c.Priority && !c.Finished
+                ? Step(spell, mayCarryOn, priorityMayCarryOn, room ?? ReapRoom.None, c with { Finished = true })
+                : Step(spell, mayCarryOn, finishedMayCarryOn, room ?? ReapRoom.None, c))
             .Where(step => step.HasValue)
             .Select(step => step.Value)
             .ToList();

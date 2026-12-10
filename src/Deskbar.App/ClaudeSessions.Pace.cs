@@ -208,8 +208,9 @@ public sealed partial class ClaudeSessions
     // limit-stopped or cut-off session resumed that way reloads its whole context. Petre's own clicks are not held.
     // ClaudeTaskActions asks first, so the pipe's reply carries the refusal to the caller; WakeNow asks again as the last
     // word, for a slot taken in between.
-    public Maybe<string> ResumeHeld(WakeReason reason) =>
-        reason == WakeReason.PipeGo && FreeSlots() == 0
+    // A priority task's session (Deskbar task 861bbb5a, PriorityRuns) is resumed past the pace, as it is started past it.
+    public Maybe<string> ResumeHeld(WakeReason reason, Guid taskId) =>
+        reason == WakeReason.PipeGo && FreeSlots() == 0 && !PriorityRuns(taskId)
             ? Maybe.From($"The session was not resumed: Deskbar's own resumes wait for a free slot now ({UsagePace.Summary(CurrentPace())}). "
                 + "Try again later; going to the task by hand is not held.")
             : Maybe<string>.None;

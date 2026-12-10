@@ -777,7 +777,7 @@ public partial class TasksWindow : Window
             // working changes the squares' halos and nothing else, and must still redraw the line. Not in a Matrix cell's:
             // a compact line draws no sessions, so it would only rebuild the Matrix for nothing (review minor 2).
             string.Join('\u0002', view.Cells.Select(c => $"{c.Header}:" + string.Join('\u0003', c.Rows.Select(r =>
-                $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|" +
+                $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.Priority}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|" +
                 // The ring or the disc and its tooltip line (task 8470d176): GitHub's answer changes nothing else on a line.
                 $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
                 // A start in flight hides the line's Start Claude on this (task ef2b68c9, StartsClaude).
@@ -792,7 +792,7 @@ public partial class TasksWindow : Window
     // own row, read the same way inside braces, so a comment or a session on it redraws the parent's thread.
     static string ListRowSignature(TaskRowView r) =>
         $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{r.Sessions}|{r.SessionCount}|{r.LiveCount}|{PlaceSignature(r.Place)}|{r.CommentCount}|" +
-        $"{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.WorkingCount}|{r.TakingMessage}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|{r.Nested}|{r.DeployBuilt}|" +
+        $"{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.Priority}|{r.WorkingCount}|{r.TakingMessage}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|{r.Nested}|{r.DeployBuilt}|" +
         // Which Claude button the line has (task 6a57f59b, OpensSession): it changes when the first agents list arrives or
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
@@ -3887,6 +3887,15 @@ public partial class TasksWindow : Window
                     .WithIcon(TaskMenuIcons.Unpin)
                 : Item(PinToTopText, () => Dispatcher.BeginInvoke(() => pin(id, true), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.PinToTop));
+        // PRIORITY (Deskbar task 861bbb5a, TaskItem.Priority): the twin of the page's "Priority" checkbox, checked while set.
+        // Open lines, and a closed one still marked so the mark can come off. `task priority <id> on|off` is the remote twin.
+        if (Actions?.SetPriority is { } setPriority && !row.Closing && (row.Priority || row.Status != TaskStatus.Closed))
+        {
+            var priorityItem = Item(PriorityText, () => setPriority(id, !row.Priority));
+            priorityItem.IsCheckable = true;
+            priorityItem.IsChecked = row.Priority;
+            menu.Items.Add(priorityItem);
+        }
         // Repeat (task 0b78269e, RepeatMenu): the five schedules, Custom… and, while it repeats, Off. Open lines only.
         if (Actions?.Repeat is { } repeat && row.Status != TaskStatus.Closed && !row.Closing)
         {

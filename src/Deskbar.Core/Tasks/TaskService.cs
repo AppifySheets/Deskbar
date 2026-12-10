@@ -704,6 +704,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // Pinned to the top of the Inbox (task be98c892, TaskBoard.PinOnTop): pinning a pinned task saves nothing.
     public Result PinOnTop(Guid id, bool on) => ApplyIfChanged(Board.PinOnTop(id, on, now()));
 
+    // A priority task (Deskbar task 861bbb5a, TaskBoard.SetPriority): its session runs past the queue's holds.
+    public Result SetPriority(Guid id, bool on) => ApplyIfChanged(Board.SetPriority(id, on, now()));
+
     // Recurring tasks (spec 2026-11-26-recurring-tasks-design.md, task 0b78269e): the board's rules, with this service's
     // clock and zone. A change that leaves the board as it was saves and pulses nothing.
     public Result SetRepeat(Guid id, TaskRepeat repeat) => ApplyIfChanged(Board.SetRepeat(id, repeat, now(), Zone));
