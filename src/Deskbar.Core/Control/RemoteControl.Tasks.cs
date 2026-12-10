@@ -1221,7 +1221,7 @@ public sealed record TaskSessionCommands(
     /// `proxy-wait <ticket>`: the answer to a hosted call once the paired PC gave it, Pending while it is still due
     /// (HostedCalls.Poll). The default knows no ticket.
     /// </summary>
-    public Func<string, ControlReply> ProxyWait { get; init; } = _ => HostedCalls.Unknown;
+    public Func<string, ControlReply> ProxyWait { get; init; } = _ => HostedCalls.ForPoll(HostedCalls.Unknown);
 
     /// <summary>
     /// `task manager`, the bar's Manager button's twin (ManagerActions.Open in the app): opens today's manager session,

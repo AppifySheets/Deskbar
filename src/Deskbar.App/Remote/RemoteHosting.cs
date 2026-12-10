@@ -97,8 +97,10 @@ public sealed class RemoteHosting : IDisposable
     ///
     /// Hosted by id (the record's session id, or its short id as a prefix of the session id). A call from a folder a
     /// launch is running in, before that launch has printed its short id, is held, never sent on the folder alone: the
-    /// person may run a session of their own in that clone (review V3). One launch per repo runs at a time (the repo lock
-    /// in Run), so a folder names at most one task.
+    /// person may run a session of their own in that clone (review V3). Two tasks of one repo can launch in the same
+    /// folder at once (both in the clone's main checkout), so the task a held call names is only a guess: the launch whose
+    /// short id the session's id starts with is the one that releases it, and it is sent with THAT launch's task
+    /// (HostedCalls.Confirm).
     /// </summary>
     public Maybe<ControlReply> Hosted(HostedCaller caller)
     {
@@ -116,31 +118,57 @@ public sealed class RemoteHosting : IDisposable
         }
 
         var machine = link.Server.PeerMachine ?? "the paired PC";
+        var notSent = HostedCallFallback.NotSent(caller.Hook, machine);
         if (link.Server.State != LinkState.Connected || !link.Server.PeerFeatures.Contains(LinkFeatures.HostedProxy))
-            return HostedCallFallback.NotSent(caller.Hook, machine);
+            return notSent;
         var budget = caller.Hook ? HostedCalls.HookBudget : HostedCalls.CommandBudget;
-        var call = new ProxyCall(Guid.NewGuid(), taskId, caller.SessionId, caller.Args.ToValueList(), DateTimeOffset.Now + budget);
+        var call = new ProxyCall(Guid.NewGuid(), taskId, caller.SessionId, caller.Args.ToValueList(), (long)budget.TotalMilliseconds);
         if (HostedCallFallback.Sized(call) is not { HasValue: true } sized)
         {
             trace($"remote hosting: a call of {caller.SessionId} is too big for the link; answered here");
-            return HostedCallFallback.NotSent(caller.Hook, machine);
+            return notSent;
         }
-        var pending = calls.Open(sized.Value, HostedCallFallback.TimedOut(caller.Hook, machine), held);
-        if (held is null) Send(sized.Value);
-        return pending;
+        var timedOut = HostedCallFallback.TimedOut(caller.Hook, machine);
+        if (held is null)
+        {
+            var pending = calls.Open(sized.Value, timedOut, notSent);
+            Send([sized.Value]);
+            return pending;
+        }
+        // A held call is opened under the gate, and Run confirms and closes the launch under it too (review of PR A, finding
+        // 3): otherwise the launch could print its id and close between the lookup above and the Open, and the call would
+        // wait out its hold for a Confirm that already ran. If the launch has closed meanwhile, the book has the short id.
+        Guid recorded;
+        lock (gate)
+        {
+            if (launching.Values.Any(f => f == held)) return calls.Open(sized.Value, timedOut, notSent, held);
+            if (book.TaskOf(caller.SessionId) is not { HasValue: true } byIdNow) return notSent;
+            recorded = byIdNow.Value;
+        }
+        var direct = sized.Value with { TaskId = recorded };
+        var released = calls.Open(direct, timedOut, notSent);
+        Send([direct]);
+        return released;
     }
 
-    /// <summary>`proxy-wait <ticket>` (TaskSessionCommands.ProxyWait): answered from the tickets, without the UI thread.</summary>
-    public ControlReply ProxyWait(string ticket) => calls.Poll(ticket);
+    /// <summary>
+    /// `proxy-wait <ticket>` (TaskSessionCommands.ProxyWait): answered from the tickets, without the UI thread, a final
+    /// answer wrapped so the caller can tell it from a poll that broke (HostedCalls.ForPoll).
+    /// </summary>
+    public ControlReply ProxyWait(string ticket) => HostedCalls.ForPoll(calls.Poll(ticket));
 
-    // One call to the client, on the pool; a failed send gives the session its fallback at once rather than at the deadline.
-    void Send(ProxyCall call) =>
+    // Calls to the client, in order, on the pool; a failed send gives the session its not-sent answer at once rather than
+    // at the deadline. Several at once are the held calls a launch released, which go in the order they came.
+    void Send(IReadOnlyList<ProxyCall> outgoing) =>
         _ = Task.Run(async () =>
         {
-            var sent = await link.ToClient(call).ConfigureAwait(false);
-            if (sent.IsSuccess) return;
-            trace($"remote hosting: call {call.Id:N} of {call.SessionId} not sent: {sent.Error}");
-            calls.Failed(call.Id);
+            foreach (var call in outgoing)
+            {
+                var sent = await link.ToClient(call).ConfigureAwait(false);
+                if (sent.IsSuccess) continue;
+                trace($"remote hosting: call {call.Id:N} of {call.SessionId} not sent: {sent.Error}");
+                calls.Failed(call.Id);
+            }
         });
 
     /// <summary>Whether a listed session is one this PC hosts (the keeper's adoption exclusion).</summary>
@@ -251,13 +279,23 @@ public sealed class RemoteHosting : IDisposable
                 .Map(shortId => new Ran(folder.Value, shortId))
                 .Tap(ran => Attempt(start.TaskId, attempt, s => s with { ShortId = ran.ShortId }))
                 // The hooks the session made while it launched (its SessionStart, most of all) go now, if they are its own.
-                .Tap(ran => calls.Confirm(folder.Value, ran.ShortId).ToList().ForEach(Send));
+                // Under the gate, as Hosted opens a held call under it (review of PR A, finding 3).
+                .Tap(ran =>
+                {
+                    IReadOnlyList<ProxyCall> released;
+                    lock (gate) released = calls.Confirm(folder.Value, ran.ShortId, start.TaskId);
+                    Send(released);
+                });
         }
         finally
         {
-            lock (gate) launching = launching.Remove(start.TaskId);
-            // Whatever is still held for this folder was not the launched session's: it gets its fallback now.
-            calls.Unconfirmed(folder.Value);
+            // Whatever is still held for this folder was not a launched session's: it gets its not-sent answer now, unless
+            // another launch is still running in the folder, whose session it may be.
+            lock (gate)
+            {
+                launching = launching.Remove(start.TaskId);
+                if (!launching.Values.Any(f => FolderPath.Same(f, folder.Value, LongPath.Of))) calls.Unconfirmed(folder.Value);
+            }
         }
     }
 

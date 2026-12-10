@@ -19,8 +19,9 @@ namespace Deskbar.App.Remote;
 // (ProxyReply) and the server hands it to the session.
 //
 // Before running a call:
-// - A call that arrives after its deadline is dropped: the server has already answered the session, and told it the
-//   command may have to be checked (review V8).
+// - A call this PC could not start within its budget of receiving it is dropped: by then the server has answered the
+//   session itself and told it the command may have to be checked (review V8). Measured on this PC's clock from the
+//   moment the call arrived, never against a moment the server named: the clocks need not agree (review of PR A, 1).
 // - A call already run (the same id) gets its first answer again and runs nothing (PR B's outbox repeats calls).
 // - Only a session this PC sent to the server is accepted (review V11): one already on a task as the server's, one the
 //   server's latest rows say it runs for the task, or the first call of a start still waiting here.
@@ -30,8 +31,8 @@ namespace Deskbar.App.Remote;
 // - The server's folders become this PC's (HostedCallArgs.Translate).
 //
 // Threads: calls arrive on the link's receive loop and are handled one at a time, in order (Concat), each checked on the
-// UI thread (the board and HostedStarts live there) and run through `run`, which waits its turn at the gate off the UI
-// thread.
+// UI thread (the board and HostedStarts live there) and run through `run`, which waits its turn at the gate without
+// blocking whatever thread it is entered on and then posts to the dispatcher.
 public sealed class HostedCallRunner : IDisposable
 {
     // How long an answered call's id is remembered, so a repeat of it runs nothing. PR B makes this durable.
@@ -60,16 +61,17 @@ public sealed class HostedCallRunner : IDisposable
         this.ui = ui;
         this.trace = trace;
         subscriptions.Add(link.FromServer.OfType<ProxyCall>()
-            .Select(call => Observable.FromAsync(() => Handle(call)))
+            .Select(call => (Call: call, Arrived: DateTimeOffset.Now))
+            .Select(c => Observable.FromAsync(() => Handle(c.Call, c.Arrived)))
             .Concat()
             .Subscribe(_ => { }, e => trace($"hosted calls: stopped: {e}")));
     }
 
-    async Task Handle(ProxyCall call)
+    async Task Handle(ProxyCall call, DateTimeOffset arrived)
     {
         try
         {
-            var prepared = await Observable.Start(() => Prepare(call), ui);
+            var prepared = await Observable.Start(() => Prepare(call, arrived), ui);
             var reply = prepared.Answer.HasValue
                 ? prepared.Answer
                 : prepared.Args.HasValue
@@ -88,11 +90,11 @@ public sealed class HostedCallRunner : IDisposable
     }
 
     // On the UI thread: the checks, the hosted context and the translated arguments.
-    Prepared Prepare(ProxyCall call)
+    Prepared Prepare(ProxyCall call, DateTimeOffset arrived)
     {
-        if (DateTimeOffset.Now > call.Deadline)
+        if (DateTimeOffset.Now > arrived + call.Budget)
         {
-            trace($"hosted calls: {call.Id:N} of {call.SessionId} came after its deadline; not run");
+            trace($"hosted calls: {call.Id:N} of {call.SessionId} waited here past its budget; not run");
             return new(Maybe<IReadOnlyList<string>>.None, Maybe<ControlReply>.None);
         }
         Prune();

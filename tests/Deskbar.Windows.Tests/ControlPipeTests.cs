@@ -215,8 +215,8 @@ public class ControlPipeTests
     }
 
     // A HOSTED SESSION'S CALL (remote sessions step 4): the server answers Pending with a ticket and a budget, and the
-    // client asks `proxy-wait <ticket>` until the answer is in. Pending never reaches the caller, and a busy pipe mid-way
-    // (here: the poll the server does not know yet answers Pending) is asked again.
+    // client asks `proxy-wait <ticket>` until the wrapped final answer is in. Pending never reaches the caller, and a poll
+    // that broke on the way is asked again.
     [Fact]
     public async Task A_pending_call_is_polled_until_its_answer()
     {
@@ -226,7 +226,13 @@ public class ControlPipeTests
         {
             asked.Add(args);
             return Task.FromResult(args[0] == ControlArguments.ProxyWaitVerb
-                ? asked.Count < 4 ? new ControlReply(ControlReply.Pending, "t1 3000") : new ControlReply(ControlReply.Ok, "answered")
+                ? asked.Count switch
+                {
+                    2 => new ControlReply(ControlReply.Pending, "t1 3000"),
+                    // A poll that broke on the way (here: a plain failure, not the wrapped final answer) is asked again.
+                    3 => ControlReply.Fail("the pipe broke"),
+                    _ => Deskbar.Core.Remote.HostedCalls.ForPoll(new ControlReply(ControlReply.Ok, "answered")),
+                }
                 : new ControlReply(ControlReply.Pending, "t1 3000"));
         });
 
@@ -243,7 +249,10 @@ public class ControlPipeTests
     public async Task A_pending_call_that_never_resolves_ends_without_exit_4()
     {
         var pipe = UniquePipe();
-        using var server = TestPipes.Serving(pipe, _ => Task.FromResult(new ControlReply(ControlReply.Pending, "t1 100")));
+        // The first answer is Pending; every poll after it fails on the way, so the caller asks until its deadline.
+        using var server = TestPipes.Serving(pipe, args => Task.FromResult(args[0] == ControlArguments.ProxyWaitVerb
+            ? ControlReply.Fail("the pipe broke")
+            : new ControlReply(ControlReply.Pending, "t1 100")));
 
         var command = await ControlClient.RunAsync(pipe, ["task", "show"]);
         var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", "{}"]);

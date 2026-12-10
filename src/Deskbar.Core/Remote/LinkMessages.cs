@@ -97,10 +97,14 @@ public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage;
 // against its own task as if it had come in on its own pipe. Id names the call, so the reply can find its ticket and a
 // repeat of the same call (PR B's outbox) is answered without running twice. TaskId is the client's task the session
 // was started for; SessionId is Claude's session id, the same on both machines. Args are the pipe arguments as the
-// session's own Deskbar got them (the client translates the server's folders to its own). Deadline: when the server
-// stops waiting and answers the session itself, so a call that arrives later is not run (its answer would go nowhere,
-// and the session was told it may have to repeat it).
-public sealed record ProxyCall(Guid Id, Guid TaskId, string SessionId, ValueList<string> Args, DateTimeOffset Deadline) : LinkMessage;
+// session's own Deskbar got them (the client translates the server's folders to its own). BudgetMs: how long the server
+// waits for the answer before it answers the session itself; the client drops a call it could not start within that
+// long of receiving it (its answer would go nowhere, and the session was told the command may have to be checked). A
+// length of time, never a moment: the two PCs' clocks need not agree (review of PR A, finding 1).
+public sealed record ProxyCall(Guid Id, Guid TaskId, string SessionId, ValueList<string> Args, long BudgetMs) : LinkMessage
+{
+    [JsonIgnore] public TimeSpan Budget => TimeSpan.FromMilliseconds(BudgetMs);
+}
 
 // Client to server: what running a ProxyCall answered, exit code and output as the pipe would have returned them.
 public sealed record ProxyReply(Guid Id, int ExitCode, string Output) : LinkMessage;

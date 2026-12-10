@@ -24,6 +24,9 @@ namespace Deskbar.Core.Remote;
 //
 // Thread-safe: the pipe handler polls from the pool, the UI thread opens, the link's receive loop replies. Every method
 // takes the lock briefly and never waits inside it.
+//
+// Deadlines are this PC's own clock only (review of PR A, finding 1): the call carries its budget, not a moment, so a
+// client whose clock runs ahead of this one's does not take every call for a late one.
 public sealed class HostedCalls(Func<DateTimeOffset> now)
 {
     // How long a ticket is kept after it resolved, so a poll that comes a little late still gets the answer.
@@ -34,30 +37,42 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
     public static readonly TimeSpan HookBudget = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan CommandBudget = TimeSpan.FromSeconds(20);
 
-    sealed record Ticket(ProxyCall Call, ControlReply Fallback, string? HeldFolder, Maybe<ControlReply> Reply, DateTimeOffset? Resolved);
+    // How long a held call waits for its launch to print the short id (review of PR A, finding 2). `claude --bg` returns
+    // once the job is spawned, but the session's SessionStart can come first, and that is the hook the hold exists for.
+    // Once confirmed, the call gets its own budget afresh; the caller learns the new one from the next poll.
+    public static readonly TimeSpan HoldBudget = TimeSpan.FromSeconds(20);
+
+    // Deadline: when this PC stops waiting (now + budget, or + HoldBudget while held). TimedOut: what the session gets when
+    // the client did not answer in time; NotSent: what it gets when the call never went (a failed send, a held call that was
+    // not the launched session's).
+    sealed record Ticket(ProxyCall Call, DateTimeOffset Deadline, ControlReply TimedOut, ControlReply NotSent, string? HeldFolder,
+        Maybe<ControlReply> Reply, DateTimeOffset? Resolved);
 
     readonly object gate = new();
     ImmutableDictionary<Guid, Ticket> tickets = ImmutableDictionary<Guid, Ticket>.Empty;
 
     /// <summary>
-    /// A new ticket for `call`. `fallback` is what the session gets when the client does not answer by the call's deadline.
-    /// `heldFolder`, when set, holds the call until Confirm names the session in that folder. Returns the pipe's answer
-    /// for the session: Pending, with the ticket and the budget.
+    /// A new ticket for `call`. `timedOut` is what the session gets when the client does not answer within the call's
+    /// budget, `notSent` what it gets when the call never goes. `heldFolder`, when set, holds the call until Confirm names
+    /// the session in that folder. Returns the pipe's answer for the session: Pending, with the ticket and the time left.
     /// </summary>
-    public ControlReply Open(ProxyCall call, ControlReply fallback, string? heldFolder = null)
+    public ControlReply Open(ProxyCall call, ControlReply timedOut, ControlReply notSent, string? heldFolder = null)
     {
         lock (gate)
         {
             Prune();
-            tickets = tickets.SetItem(call.Id, new Ticket(call, fallback, heldFolder, Maybe<ControlReply>.None, null));
+            var ticket = new Ticket(call, now() + (heldFolder is null ? call.Budget : HoldBudget), timedOut, notSent, heldFolder,
+                Maybe<ControlReply>.None, null);
+            tickets = tickets.SetItem(call.Id, ticket);
+            return Pending(ticket);
         }
-        return Pending(call);
     }
 
-    /// <summary>The pipe's answer that tells the caller to poll: "<ticket> <budget in ms>".</summary>
-    public ControlReply Pending(ProxyCall call) =>
+    // The pipe's answer that tells the caller to keep polling: "<ticket> <ms left>". Every poll says it again, so a caller
+    // whose ticket got a later deadline (a held call confirmed) keeps polling until that one.
+    ControlReply Pending(Ticket t) =>
         new(ControlReply.Pending, string.Create(CultureInfo.InvariantCulture,
-            $"{call.Id:N} {Math.Max(0, (long)(call.Deadline - now()).TotalMilliseconds)}"));
+            $"{t.Call.Id:N} {Math.Max(0, (long)(t.Deadline - now()).TotalMilliseconds)}"));
 
     /// <summary>The client's answer. False for a ticket that is unknown or already resolved (a late reply, which is dropped).</summary>
     public bool Replied(ProxyReply reply)
@@ -70,46 +85,43 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
         }
     }
 
-    /// <summary>The call could not be sent: the session gets its fallback at once instead of waiting out the budget.</summary>
+    /// <summary>The call could not be sent: the session gets its not-sent answer at once instead of waiting out the budget.</summary>
     public void Failed(Guid id)
     {
         lock (gate)
             if (tickets.TryGetValue(id, out var t) && t.Resolved is null)
-                tickets = tickets.SetItem(id, t with { Reply = t.Fallback, Resolved = now() });
+                tickets = tickets.SetItem(id, NotSent(t));
     }
 
     /// <summary>
-    /// The launch in `folder` printed its short id: the calls held for that folder whose session id starts with it are
-    /// released (returned, for the caller to send), and the others, a different session in the same folder, get their
-    /// fallback at once.
+    /// The launch of task `taskId` in `folder` printed its short id: the calls held for that folder whose session id starts
+    /// with it are released (returned in the order they came, for the caller to send), each with that task (two launches
+    /// may share a folder, so the task it was held under is only a guess) and its own budget from now. The others stay
+    /// held: they may be another launch's in the same folder, and Unconfirmed answers them once no launch is left there.
     /// </summary>
-    public IReadOnlyList<ProxyCall> Confirm(string folder, string shortId)
+    public IReadOnlyList<ProxyCall> Confirm(string folder, string shortId, Guid taskId)
     {
         lock (gate)
         {
-            var held = tickets.Values.Where(t => t.Resolved is null && t.HeldFolder is { } f && SameFolder(f, folder)).ToList();
-            var (ours, others) = (held.Where(t => t.Call.SessionId.StartsWith(shortId, StringComparison.OrdinalIgnoreCase)).ToList(),
-                held.Where(t => !t.Call.SessionId.StartsWith(shortId, StringComparison.OrdinalIgnoreCase)).ToList());
-            tickets = tickets
-                .SetItems(ours.Select(t => KeyValuePair.Create(t.Call.Id, t with { HeldFolder = null })))
-                .SetItems(others.Select(t => KeyValuePair.Create(t.Call.Id, t with { Reply = t.Fallback, Resolved = now() })));
+            var ours = HeldIn(folder).Where(t => t.Call.SessionId.StartsWith(shortId, StringComparison.OrdinalIgnoreCase))
+                .Select(t => t with { Call = t.Call with { TaskId = taskId }, HeldFolder = null, Deadline = now() + t.Call.Budget })
+                .ToList();
+            tickets = tickets.SetItems(ours.Select(t => KeyValuePair.Create(t.Call.Id, t)));
             return ours.Select(t => t.Call).ToList();
         }
     }
 
-    /// <summary>The launch in `folder` is over without a short id (it failed): its held calls get their fallback.</summary>
+    /// <summary>No launch is left in `folder`: the calls still held there were no launched session's, and get their not-sent answer.</summary>
     public void Unconfirmed(string folder)
     {
         lock (gate)
-            tickets = tickets.SetItems(tickets.Values
-                .Where(t => t.Resolved is null && t.HeldFolder is { } f && SameFolder(f, folder))
-                .Select(t => KeyValuePair.Create(t.Call.Id, t with { Reply = t.Fallback, Resolved = now() })));
+            tickets = tickets.SetItems(HeldIn(folder).Select(t => KeyValuePair.Create(t.Call.Id, NotSent(t))));
     }
 
     /// <summary>
-    /// `proxy-wait <ticket>`: the client's reply once it came; the fallback once the deadline passed without one; Pending
-    /// while neither; and for a ticket this PC does not know (Deskbar restarted while the session waited, or a mistyped
-    /// id) a definite answer, so the caller stops asking.
+    /// `proxy-wait <ticket>`: the client's reply once it came; the timed-out answer once the deadline passed without one;
+    /// Pending while neither; and for a ticket this PC does not know (Deskbar restarted while the session waited, or a
+    /// mistyped id) a definite answer, so the caller stops asking. The pipe sends a final one wrapped (Answer).
     /// </summary>
     public ControlReply Poll(string ticket)
     {
@@ -118,12 +130,25 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
         {
             Prune();
             if (!tickets.TryGetValue(id, out var t)) return Unknown;
-            if (t.Resolved is not null) return t.Reply.GetValueOrDefault(t.Fallback);
-            if (now() < t.Call.Deadline) return Pending(t.Call);
-            tickets = tickets.SetItem(id, t with { Reply = t.Fallback, Resolved = now() });
-            return t.Fallback;
+            if (t.Resolved is not null) return t.Reply.GetValueOrDefault(t.TimedOut);
+            if (now() < t.Deadline) return Pending(t);
+            // A call still held at its deadline never went over: the not-sent answer, not "it may still reach the task".
+            var resolved = t.HeldFolder is null ? t with { Reply = t.TimedOut, Resolved = now() } : NotSent(t);
+            tickets = tickets.SetItem(id, resolved);
+            return resolved.Reply.Value;
         }
     }
+
+    // THE POLL'S FINAL ANSWER, WRAPPED (review of PR A, finding 5). A final answer can be any exit code, 1 included, and so
+    // can a poll that broke on the way (a pipe read that failed, a reply timeout). The caller must not take the second for
+    // the first and stop waiting while the call may still be applied. So the pipe answers a final one as exit 5 with the
+    // answer encoded inside (ControlWire's reply line), and the caller treats every other answer to a poll, except Pending,
+    // as "ask again".
+    public const int Answered = 5;
+
+    /// <summary>What `proxy-wait` sends: Pending as it is, a final answer wrapped (exit Answered).</summary>
+    public static ControlReply ForPoll(ControlReply reply) =>
+        reply.ExitCode == ControlReply.Pending ? reply : new ControlReply(Answered, ControlWire.EncodeReply(reply));
 
     /// <summary>How many tickets still wait (tests, trace).</summary>
     public int Waiting
@@ -135,13 +160,18 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
         "Deskbar no longer knows this call (it restarted while the call waited). It may have reached the task on the other PC: " +
         "check with `task show` before repeating it.");
 
+    List<Ticket> HeldIn(string folder) =>
+        tickets.Values.Where(t => t.Resolved is null && t.HeldFolder is { } f && SameFolder(f, folder)).OrderBy(t => t.Deadline).ToList();
+
+    Ticket NotSent(Ticket t) => t with { Reply = t.NotSent, Resolved = now() };
+
     // Resolved tickets go KeepResolved after they resolved. A ticket that never resolved is resolved by the first Poll past
     // its deadline; one nobody polls (the caller died) is dropped KeepResolved past its deadline.
     void Prune()
     {
         var cut = now() - KeepResolved;
         tickets = tickets.RemoveRange(tickets.Values
-            .Where(t => (t.Resolved ?? t.Call.Deadline) < cut)
+            .Where(t => (t.Resolved ?? t.Deadline) < cut)
             .Select(t => t.Call.Id));
     }
 

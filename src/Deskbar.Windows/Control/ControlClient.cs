@@ -98,12 +98,14 @@ public static class ControlClient
     // and the pipe cannot wait for that: it has one instance (ControlPipeServer), so a call held open across the link would
     // make every other session's hook miss its connect. The pipe answers Pending at once, "<ticket> <budget ms>", and the
     // waiting is done here, in the caller's own process: `proxy-wait <ticket>` every ProxyPoll, each a quick request the
-    // app answers without its UI thread, until a final answer. The server resolves every ticket by its budget (the client's
-    // answer, or what the session is told when none came), so this loop ends with the server's word; ProxyGrace past the
-    // budget is only for a server that stopped answering at all. A pipe busy past the connect wait (NotRunning) means ask
-    // again, never that the call failed. Pending itself never leaves this method.
+    // app answers without its UI thread, until a final answer, which comes wrapped (HostedCalls.Answered) so it cannot be
+    // mistaken for a poll that broke on the way. Anything else (the pipe busy past the connect wait, a read that failed, a
+    // reply that timed out) means ask again (review of PR A, finding 5). The server resolves every ticket by its deadline
+    // and says the time left with every Pending, which may grow (a held call confirmed), so the wait follows it; ProxyGrace
+    // past it is only for a server that stopped answering at all. Pending itself never leaves this method.
     static readonly TimeSpan ProxyPoll = TimeSpan.FromMilliseconds(150);
     static readonly TimeSpan ProxyGrace = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan ProxyStretch = TimeSpan.FromSeconds(10);
 
     static readonly ControlReply ProxyGaveUp = ControlReply.Fail(
         "Deskbar did not say whether the PC that owns this task took the command. It may have: check with `task show` before repeating it.");
@@ -116,18 +118,31 @@ public static class ControlClient
         var gaveUp = hook ? new ControlReply(ControlReply.Ok, "") : ProxyGaveUp;
         var words = reply.Output.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (words.Length < 1) return gaveUp;
-        var budget = words.Length > 1 && long.TryParse(words[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var ms)
-            ? TimeSpan.FromMilliseconds(Math.Clamp(ms, 0, 600_000))
-            : TimeSpan.FromSeconds(30);
+        var budget = Left(reply) ?? TimeSpan.FromSeconds(30);
         var deadline = DateTime.UtcNow + budget + ProxyGrace;
+        // However often the server says there is more time, never past this: a server that kept saying Pending would
+        // otherwise hold the caller for ever. A held call confirmed late needs a few seconds more than its first budget.
+        var cap = deadline + ProxyStretch;
         IReadOnlyList<string> poll = [ControlArguments.ProxyWaitVerb, words[0]];
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(ProxyPoll).ConfigureAwait(false);
             var answer = await SendAsync(pipeName, poll, HookConnectTimeout, HookReplyTimeout).ConfigureAwait(false);
-            if (answer.ExitCode is not (ControlReply.Pending or ControlReply.NotRunning)) return answer;
+            if (answer.ExitCode == Core.Remote.HostedCalls.Answered)
+                return ControlWire.DecodeReply(answer.Output).Match(decoded => decoded, _ => gaveUp);
+            if (answer.ExitCode == ControlReply.Pending && Left(answer) is { } left && DateTime.UtcNow + left + ProxyGrace > deadline)
+                deadline = new DateTime(Math.Min((DateTime.UtcNow + left + ProxyGrace).Ticks, cap.Ticks), DateTimeKind.Utc);
         }
         return gaveUp;
+    }
+
+    // The time a Pending answer says is left, or null when it says none that reads.
+    static TimeSpan? Left(ControlReply pending)
+    {
+        var words = pending.Output.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length > 1 && long.TryParse(words[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var ms)
+            ? TimeSpan.FromMilliseconds(Math.Clamp(ms, 0, 600_000))
+            : null;
     }
 
     // claude-wait's road (see WaiterPatience): the ordinary waits, and "not running" asked again until `patience` runs out.
