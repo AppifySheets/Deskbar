@@ -151,8 +151,9 @@ It is symmetric: any session can ask on any thread, and every person's Deskbar t
 - **Merge and close.** A task's own pull request gets no close or reopen line from the comment watch: RepoWatch already
   reports the merge. An asked or picked-up thread gets one line when it is merged or closed (the issue JSON's
   `pull_request.merged_at` tells which).
-- **How long, and how often.** A task's own pull request is watched for comments while it is open and its task is not
-  Done; asked and picked-up threads while their task is open, closed or merged ones less often. A task's deploy pull
+- **How long, and how often.** A task's own pull request is watched for comments while its task is open and not Done,
+  closed or not (a pull request closed and reopened to rerun CI keeps its comments; the per-repository ask below means a
+  closed one costs a look only when GitHub says it changed); asked and picked-up threads while their task is open. A task's deploy pull
   requests (`task pr --deploy`) are not watched for comments. The board today holds 117 own pull requests on 92 open
   tasks and the login had used 2,557 of its 5,000 hourly calls before any of this (measured 2026-12-10), so one look per
   thread per minute does not fit. The watch asks once per repository per minute instead,
