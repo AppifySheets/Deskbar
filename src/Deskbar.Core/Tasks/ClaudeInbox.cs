@@ -47,8 +47,15 @@ namespace Deskbar.Core.Tasks;
 // twice per comment, the second time to say "assigned to your Claude" about a thread it is already working on. The claim
 // this PC posts moves updated_at too, and would wake the task it was just made for on the next tick. A thread unassigned
 // and assigned again leaves the inbox and comes back, which is the new assignment that deserves a wake. The memory is
-// in this object only: the first good answer after a start wakes each held thread once, as the brief's test asks. A
-// source that fails keeps its last good keys, so an offline minute does not make every held thread arrive again.
+// in this object only, so the first good answer of a run PRIMES it and wakes nothing (see Sorted): otherwise every
+// restart would wake each held, still-assigned thread, starting sessions even for Done tasks. A source that fails keeps
+// its last good keys, so an offline minute does not make every held thread arrive again.
+//
+// STATE LOST ON A RESTART (selfAssigned, claimed) makes two rare paths imperfect, which is acceptable because both are
+// self-healing or cosmetic: an intake take settled after a restart no longer knows it self-assigned, so the task names
+// this login as the assigner; and a restart between the post and the look can leave this PC's invisible claim undeleted
+// when it later loses (the winner's claim decides either way, so the leftover only shows on GitHub). A TakeAgain after a
+// close reuses this PC's earlier claim on the thread (found by machine id): no new claim is posted.
 // The wake carries no comment text (plan ledger, ruling 3): no look per wake, and the comment watch delivers the text.
 //
 // Threads: `scheduler` is where the board is read, this object's memory kept, TaskService told and the delegates the
@@ -215,14 +222,20 @@ public sealed class ClaudeInbox : IDisposable
         good.ToList().ForEach(a => failing.Remove(a.Source.Key));
         // "Arrived" is against every source's last good answer, so a thread moving from the intake to the assigned list
         // (this PC assigned itself) has not arrived anew.
-        var before = seen.Values.SelectMany(keys => keys).ToHashSet();
+        // A source with no memory yet (the first good answer of this run, or an intake repository just added) PRIMES: its
+        // threads count as already seen, so nothing it holds wakes. Otherwise every restart would wake each held,
+        // still-assigned thread, starting sessions even for Done tasks. Trade-off: a bare re-assignment made while Deskbar
+        // was off wakes nothing; the comment watch still delivers comments written meanwhile, as it counts from Since.
+        var before = seen.Values.SelectMany(keys => keys)
+            .Concat(good.Where(a => !seen.ContainsKey(a.Source.Key)).SelectMany(a => a.Threads.Select(t => t.Link.Key)))
+            .ToHashSet();
         good.ToList().ForEach(a => seen[a.Source.Key] = a.Threads.Select(t => t.Link.Key).ToHashSet());
         var alone = leftAlone();
         var steps = good.SelectMany(a => a.Threads).DistinctBy(t => t.Link.Key)
             .Select(t => (Thread: t, Step: InboxRules.Decide(t, tasks.Board, alone)))
             .ToArray();
         steps.Where(s => s.Step is InboxStep.Wake && !before.Contains(s.Thread.Link.Key)).ToList()
-            .ForEach(s => Wake(((InboxStep.Wake)s.Step).TaskId, s.Thread, who));
+            .ForEach(s => Wake(((InboxStep.Wake)s.Step).TaskId, s.Thread));
         return steps.SelectMany(s => s.Step switch
             {
                 InboxStep.Take => new[] { Taking(s.Thread, Maybe<Guid>.None, who) },
@@ -234,9 +247,9 @@ public sealed class ClaudeInbox : IDisposable
 
     // The task that holds a thread hears that it was assigned (spec step 7). StartsNew: a session that is not running is
     // started again (capped) to answer; ReachesDone: a task its session marked Done still hears it.
-    void Wake(Guid taskId, InboxThread thread, string who)
+    void Wake(Guid taskId, InboxThread thread)
     {
-        tasks.SendWatchNudge(new WatchNudge(taskId, InboxRules.WakeLine(thread, who)) { StartsNew = true, ReachesDone = true });
+        tasks.SendWatchNudge(new WatchNudge(taskId, InboxRules.WakeLine(thread)) { StartsNew = true, ReachesDone = true });
         trace?.Invoke($"claude inbox: {thread.Link.Key} was assigned again; woke the task that holds it");
     }
 
@@ -326,8 +339,12 @@ public sealed class ClaudeInbox : IDisposable
     {
         var mine = MyClaims(thread, facts);
         var earliest = InboxRules.EarliestClaim(facts.Comments);
-        return earliest.HasNoValue ? (mine.Count > 0 ? Standing.Unseen : Standing.Nobody)
-            : IsMine(earliest.Value) ? Standing.Mine
+        // This PC's own claims the look SHOWS count whatever their author association says (a private org membership
+        // reads as CONTRIBUTOR, which EarliestClaim ignores): they are found by machine id, so no stranger can fake one.
+        // Rivals still need to be trusted. Without this the standing stayed Unseen for good, two calls a minute.
+        var shown = facts.Comments.Where(IsMine).Select(c => c.Id).ToArray();
+        return earliest.HasNoValue ? (shown.Length > 0 ? Standing.Mine : mine.Count > 0 ? Standing.Unseen : Standing.Nobody)
+            : IsMine(earliest.Value) || (shown.Length > 0 && shown.Min() < earliest.Value.Id) ? Standing.Mine
             : mine.Count == 0 || earliest.Value.Id < mine.Min() ? Standing.Another
             : Standing.Unseen;
     }
@@ -393,7 +410,10 @@ public sealed class ClaudeInbox : IDisposable
     {
         var key = thread.Link.Key;
         var mine = MyClaims(thread, facts);
-        var unassign = selfAssigned.Remove(key);
+        // Two PCs on ONE login share the assignee: when the winning claim is written under this very login, the
+        // assignment is the winner's too, so the loser keeps its hands off it. Only a rival login's win takes it back.
+        var unassign = selfAssigned.Remove(key)
+            && !InboxRules.EarliestClaim(facts.Comments).Where(c => string.Equals(c.Login, who, StringComparison.OrdinalIgnoreCase)).HasValue;
         claimed.Remove(key);
         failing.Remove(key);
         leaveAlone(key);
