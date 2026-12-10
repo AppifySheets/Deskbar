@@ -18,14 +18,19 @@ namespace Deskbar.Core.Persistence;
 // that gap loses that one change, which the old code also lost to a crash a moment earlier. Every orderly way out
 // (Exit, sign-out, the handover to an update or a restart) calls Flush first, so a successor never reads an old file.
 // A failed write is traced here; the caller's Result says only that the text was queued.
+//
+// JOBS (Deskbar task 3575eca8, tasks.db). Besides whole files, the same thread runs a JOB under a key: SqliteTaskStore
+// hands its row writes here, so the database is written on this thread, in order with the files, and Flush waits for
+// it like for any file. Per key only the newest job waits, as per path only the newest text does; a job that drains
+// what its owner has collected (SqliteTaskStore.Drain) loses nothing to that, because the newer job drains it all.
 public sealed class DeferredWrites : IDisposable
 {
     readonly Action<string, string> write;
     readonly Action<string>? trace;
     readonly object gate = new();
-    // The newest text per path that is waiting to be written. Insertion order is not kept, and does not need to be:
-    // each path is its own file.
-    readonly Dictionary<string, string> waiting = [];
+    // The newest job per key that is waiting to run: a file's write under its path, or a caller's job (Enqueue).
+    // Insertion order is not kept, and does not need to be: each key is its own file or its own store.
+    readonly Dictionary<string, Action> waiting = [];
     // True while the writer thread is between taking a batch and finishing it. Flush waits for this AND an empty queue.
     bool busy;
     bool disposed;
@@ -42,7 +47,12 @@ public sealed class DeferredWrites : IDisposable
     }
 
     // Queues `content` for `path`, replacing any text still waiting for the same path. Never blocks on the disk.
-    public void Write(string path, string content)
+    public void Write(string path, string content) => Enqueue(path, () => write(path, content));
+
+    // Queues `job` under `key`, replacing any job still waiting under the same key, to run on the writer thread.
+    // Never blocks. Used by SqliteTaskStore for its row writes (see JOBS in the header); `key` must not be a file path
+    // that Write is also given, or the two would replace each other.
+    public void Enqueue(string key, Action job)
     {
         lock (gate)
         {
@@ -53,11 +63,11 @@ public sealed class DeferredWrites : IDisposable
             // queued text over this newer one.
             if (exited)
             {
-                WriteOne(path, content);
+                RunOne(key, job);
                 return;
             }
 
-            waiting[path] = content;
+            waiting[key] = job;
             Monitor.PulseAll(gate);
         }
     }
@@ -100,7 +110,7 @@ public sealed class DeferredWrites : IDisposable
     {
         while (true)
         {
-            KeyValuePair<string, string>[] batch;
+            KeyValuePair<string, Action>[] batch;
             lock (gate)
             {
                 while (waiting.Count == 0 && !disposed) Monitor.Wait(gate);
@@ -116,7 +126,7 @@ public sealed class DeferredWrites : IDisposable
             }
 
             // Outside the lock, so a Write arriving now queues at once instead of waiting for the disk.
-            Array.ForEach(batch, pair => WriteOne(pair.Key, pair.Value));
+            Array.ForEach(batch, pair => RunOne(pair.Key, pair.Value));
 
             lock (gate)
             {
@@ -127,10 +137,11 @@ public sealed class DeferredWrites : IDisposable
     }
 
     // NOTHING THROWS OUT OF HERE: an exception on this thread would end the process. A failed write is traced, and the
-    // next change to the same file writes it whole again.
-    void WriteOne(string path, string content)
+    // next change to the same file writes it whole again (a job's owner keeps what it could not write; see
+    // SqliteTaskStore.Drain).
+    void RunOne(string key, Action job)
     {
-        try { write(path, content); }
-        catch (Exception e) { trace?.Invoke($"saves: could not write {path}: {e.Message}"); }
+        try { job(); }
+        catch (Exception e) { trace?.Invoke($"saves: could not write {key}: {e.Message}"); }
     }
 }

@@ -1066,7 +1066,7 @@ public partial class App : Application
             return false;
 
         ClickTrace.Write($"crash: {fault?.GetType().Name}: {fault?.Message}");
-        // The next copy reads state.json and tasks.json as it starts, so the last queued save lands first. Bounded:
+        // The next copy reads state.json and tasks.db as it starts, so the last queued save lands first. Bounded:
         // a stuck disk must not stop the relaunch.
         if (saves?.Flush(TimeSpan.FromSeconds(2)) == false) ClickTrace.Write("crash: a save was still waiting after 2 s");
         var lived =TimeSpan.FromMilliseconds(Environment.TickCount64 - startedAtTicks);
@@ -2078,7 +2078,9 @@ public partial class App : Application
         // mixing it into state.json would mean rewriting all of that on every workspace rename.
         timeTracker = new TimeTracker(new JsonTimeStore(stateDir), new InputActivity(), () => DateTime.Now);
 
-        // The tasks board (docs/superpowers/specs/2026-11-22-tasks-board-design.md), in tasks.json beside state.json.
+        // The tasks board (docs/superpowers/specs/2026-11-22-tasks-board-design.md), in tasks.db beside state.json, one row
+        // per task written only when that task changes (SqliteTaskStore; Deskbar task 3575eca8). The rows go to the disk
+        // on the saves thread, as a job of `saves`, so the exits' Flush covers them as it covers the files.
         // A failed load is traced and leaves the board empty, never fatal. The state folder is also where pasted images
         // live (task-images\<task id>\; docs/superpowers/specs/2026-11-24-task-images-design.md).
         // The usage log first (task 3206e543): each wake the ledger keeps is a line of it too, with the task's title (read
@@ -2092,12 +2094,12 @@ public partial class App : Application
                     .Bind(id => tasks?.Board.Tasks.TryFirst(task => task.Id == id) ?? Maybe<Core.Tasks.TaskItem>.None)
                     .Map(task => ClaudeSessions.LogTitle(task.Title))
                     .GetValueOrDefault(entry.TaskId.HasValue ? $"task {entry.TaskId.Value.ToString()[..8]}" : "the manager"), entry.Reason))));
-        tasks = new Core.Tasks.TaskService(new Core.Tasks.JsonTaskStore(stateDir, ClickTrace.On ? ClickTrace.Write : null, saves.Write),() => DateTimeOffset.UtcNow,
+        tasks = new Core.Tasks.TaskService(new Core.Tasks.SqliteTaskStore(stateDir, ClickTrace.On ? ClickTrace.Write : null, saves.Enqueue),() => DateTimeOffset.UtcNow,
             trace: ClickTrace.On ? ClickTrace.Write : null, filesRoot: stateDir,
             // A repeat's "daily 09:00" is 09:00 on this machine's clock (recurring tasks spec, task 0b78269e), named here
             // rather than left to the default so the choice is visible where the board is made.
             zone: TimeZoneInfo.Local);
-        tasks.Load().TapError(err => ClickTrace.Write($"tasks.json not loaded: {err}"));
+        tasks.Load().TapError(err => ClickTrace.Write($"tasks not loaded: {err}"));
         // PR COMMENT WATCH: own pull requests recorded before this version become watched threads that only seed at their
         // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,
         // and again on every IssueWatchPoll tick, which seeds a Done task reopened; nothing to seed writes nothing.
@@ -4869,7 +4871,7 @@ public partial class App : Application
     // when this copy opened it, and releasing a mutex the thread does not own throws.
     void ReleaseInstanceMutexes()
     {
-        // The copy that takes over once the mutex is free reads state.json and tasks.json, so the saves still queued
+        // The copy that takes over once the mutex is free reads state.json and tasks.db, so the saves still queued
         // land first (DeferredWrites). Bounded, as the crash path's is, so a stuck disk cannot hold up an exit.
         if (saves?.Flush(TimeSpan.FromSeconds(5)) == false) ClickTrace.Write("exit: a save was still waiting after 5 s");
 

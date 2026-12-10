@@ -370,12 +370,28 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     static Parsed Parse(string text) =>
         (JsonSerializer.Deserialize<VersionProbe>(text, Options) ?? throw new JsonException("tasks.json deserialized to null")).Version is null or 1
             ? new Parsed(new TaskBoard((JsonSerializer.Deserialize<Version1FileDto>(text, Options)?.Tasks ?? []).Select(FromVersion1).ToArray()), true)
-            : new Parsed(new TaskBoard((JsonSerializer.Deserialize<FileDto>(text, Options)?.Tasks ?? []).Select(FromDto)
+            : new Parsed(Loaded((JsonSerializer.Deserialize<FileDto>(text, Options)?.Tasks ?? []).Select(FromDto)), false);
+
+    // The board as loaded, from tasks.json here or from tasks.db's rows (SqliteTaskStore): one place for what a load does
+    // beyond reading, so the two stores cannot drift apart.
+    internal static TaskBoard Loaded(IEnumerable<TaskItem> tasks) =>
+        new TaskBoard(tasks
                 // Set-aside lines whose question is long gone fold on load too (task aa42794f), not only at the next change.
                 .Select(t => t.WithSetAsideNotesFolded()).ToArray())
-                // A session that left a task for another before TaskSession.MovedAt existed is marked so on load too
-                // (Deskbar task 7aeaa377), or the old task would keep picking it until it next moves.
-                .WithMovesMarked(), false);
+            // A session that left a task for another before TaskSession.MovedAt existed is marked so on load too
+            // (Deskbar task 7aeaa377), or the old task would keep picking it until it next moves.
+            .WithMovesMarked();
+
+    // ONE TASK AS A ROW (Deskbar task 3575eca8, tasks.db). SqliteTaskStore keeps each task as one row holding exactly the
+    // TaskDto this file keeps in its array, so every tolerant reader and every "left out while none" above serves the
+    // database as well, and a field added here later needs no change to the database's schema. Not indented: nobody
+    // reads a row by eye, and the indentation was a third of the file.
+    static readonly JsonSerializerOptions RowOptions = new(Options) { WriteIndented = false };
+
+    internal static string RowOf(TaskItem task) => JsonSerializer.Serialize(ToDto(task), RowOptions);
+
+    internal static TaskItem TaskOfRow(string json) =>
+        FromDto(JsonSerializer.Deserialize<TaskDto>(json, RowOptions) ?? throw new JsonException("a task row deserialized to null"));
 
     // Which file the migrated board came from. DurableFile.Read parses tasks.json when it can; when it cannot, it
     // moves tasks.json aside and parses tasks.json.previous. So a tasks.json still in place is the one that was read.

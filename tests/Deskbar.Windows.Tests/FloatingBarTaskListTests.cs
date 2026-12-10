@@ -1867,6 +1867,11 @@ public partial class FloatingBarTaskListTests
     {
         Assert.Contains(".bak", FloatingBar.LoadProblemLine("Could not read tasks.json: bad; kept tasks.json as tasks.json.20261122-090000.bak"));
         Assert.Contains("copy it somewhere safe", FloatingBar.LoadProblemLine("Could not read tasks.json: bad; could not keep C:\\x\\tasks.json aside: locked"));
+        // tasks.db (Deskbar task 3575eca8): a failure that moved nothing says restart; a damaged database that stayed
+        // where it was is named as the file to copy.
+        Assert.Contains("Restart Deskbar", FloatingBar.LoadProblemLine($"tasks.db could not be read (locked); {Core.Tasks.SqliteTaskStore.Untouched}"));
+        Assert.Contains("tasks.db could not be moved aside",
+            FloatingBar.LoadProblemLine("tasks.db could not be read (file is not a database); could not keep C:\\x\\tasks.db aside: locked"));
     }
 
     // Where the FIRST ROW of a line's title ends, in the line's coordinates (task acd76fbe). The title block spans the whole line and
