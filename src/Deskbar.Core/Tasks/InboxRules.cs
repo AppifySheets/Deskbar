@@ -150,6 +150,33 @@ public static class InboxRules
                 && a.Actor.Length > 0)
             .GetValueOrDefault(false);
 
+    /// <summary>
+    /// The first line on the thread of a task the inbox made (spec "The flow" step 8, plan Global Constraints):
+    /// "{assigner} assigned [{repo} #{n}]({url}) to your Claude.".
+    /// </summary>
+    public static string TakenLine(IssueLink link, string assigner) =>
+        $"{assigner} assigned [{link.Repo} #{link.Number}]({link.Url}) to your Claude.";
+
+    /// <summary>
+    /// The description of a task the inbox made: the thread's link, who assigned it, and the question (the issue's body,
+    /// or for a pull request the asker's newest comment, which the inbox hands in as the thread's body). An empty question
+    /// leaves its paragraph out.
+    /// </summary>
+    public static string TakenDescription(InboxThread thread, string assigner) =>
+        string.Join("\n\n", new[] { thread.Link.Url, $"Assigned to your Claude by {assigner}.", thread.Body.Trim() }.Where(part => part.Length > 0));
+
+    /// <summary>
+    /// The nudge for an open task that already holds a thread on the receiving side when the thread comes (back) into the
+    /// inbox (spec step 7, ruling 3 of the plan's ledger): it names the thread and who assigned it, and carries no comment
+    /// text, so a wake costs no look; the comment watch delivers what is said on the thread. Who assigned it is not asked
+    /// either (an events call per wake): the thread's author stands for it, unless that is this login (its own pull
+    /// request), when the line names nobody.
+    /// </summary>
+    public static string WakeLine(InboxThread thread, string me) =>
+        thread.Author.Length > 0 && !string.Equals(thread.Author, me, StringComparison.OrdinalIgnoreCase)
+            ? $"{thread.Author} assigned [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) to your Claude. Read the thread for what they ask and answer there."
+            : $"[{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) was assigned to your Claude. Read the thread for what is asked and answer there.";
+
     static Maybe<(string Assignee, string Actor, string Type)> ReadAssignment(string line)
     {
         try

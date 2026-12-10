@@ -291,6 +291,32 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // saves and pulses nothing.
     public Result AddIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.AddIssue(id, link, side, now()));
 
+    /// <summary>
+    /// The Claude inbox took a thread (ClaudeInbox, spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md,
+    /// "The flow" step 8): a new task titled as the thread, described with its link, who assigned it and the question
+    /// (InboxRules.TakenDescription), on the placement's workspace, with the thread on it as picked up. AddIssue stamps
+    /// Since with now, so the comment watch tells only what is said from here on: the body and the comments before the
+    /// take are in the description already. The task is Claude's when the placement found a local clone to start a
+    /// session in, else its person's (step 9: nothing can start, so it waits on their board). A thread taken again after
+    /// its task closed is related to that task (<paramref name="relatedTo"/>), so the new one can be read with its history.
+    /// The board is saved once, then the first thread line (InboxRules.TakenLine) is written as a Deskbar line, which
+    /// wakes nobody.
+    /// </summary>
+    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo)
+    {
+        var at = now();
+        // A thread with no title still gets a task: its label ("briefs#3") stands in, since a blank title is refused.
+        var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title;
+        return Board.AddNote(title, place.Workspace, at, makeId())
+            .Bind(made => made.Board.Describe(made.Task.Id, InboxRules.TakenDescription(thread, assigner), at).Map(board => (Board: board, Id: made.Task.Id)))
+            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at).Map(board => x with { Board = board }))
+            .Bind(x => x.Board.Assign(x.Id, place.Folder.HasValue ? Assignee.Claude : Assignee.Me, at).Map(board => x with { Board = board }))
+            .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
+            .Tap(x => Commit(x.Board))
+            .Tap(x => Note(x.Id, InboxRules.TakenLine(thread.Link, assigner)))
+            .Map(x => Board.Tasks.Single(t => t.Id == x.Id));
+    }
+
     // ONE LOOK AT AN ISSUE, APPLIED (IssueWatchPoll calls it with gh's answer; TaskIssues.Step holds the rules). The issue
     // as it now stands is remembered first, so a failure further on never makes the next look tell the same thing again.
     // Then each new comment from the other side becomes a Deskbar line in the thread (the person reads it where they read
