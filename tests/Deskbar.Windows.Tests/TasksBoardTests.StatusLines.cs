@@ -28,7 +28,7 @@ public partial class TasksBoardTests
         Assert.All(lines, c => Assert.Equal(CommentAuthor.Deskbar, c.Who));
         // After the comment written before them: the thread reads in time order.
         Assert.Equal("first look", row.Comments.First().Markdown);
-        Assert.StartsWith("Reopened at ", row.StatusTip);
+        Assert.StartsWith("Reopened to Backlog at ", row.StatusTip);
         // In progress alone gets no line.
         Assert.DoesNotContain(row.Comments, c => c.Markdown.StartsWith("In progress", StringComparison.Ordinal));
     });
