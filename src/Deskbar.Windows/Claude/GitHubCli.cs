@@ -122,6 +122,19 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>
+    /// The numbers of a repository's issues and pull requests updated since <paramref name="since"/> (PR comment watch,
+    /// IssueWatchPoll: one question per repository a minute, then a look only at the threads that moved). GitHub's issues
+    /// list covers pull requests too, and a comment, a close, a reopen and a merge all move updated_at. Paginated, one
+    /// number per line (`--jq ".[].number"`), read by TaskIssues.ParseChanged. A failure as for <see cref="Repository"/>;
+    /// the poll then looks at nothing in that repository and asks from the same time next minute.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<int>>> Changed(string owner, string repo, DateTimeOffset since) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", TaskIssues.ChangedPath(owner, repo, since), "--jq", ".[].number"], null, Timeout)
+                .Bind(TaskIssues.ParseChanged)
+            : Task.FromResult(Result.Failure<IReadOnlyList<int>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
     /// The merged pull requests whose head branch is <paramref name="branch"/> (Deskbar task f3a15645, the worktree sweep):
     /// <c>gh pr list --head &lt;branch&gt; --state merged --json number,headRefOid</c>, run in <paramref name="repoDir"/> so
     /// gh finds the repository from its remote. A squash-merged branch is not an ancestor of main, so the sweep asks whether

@@ -295,4 +295,17 @@ public sealed class TaskIssuesTests
         Assert.True(TaskIssues.Parse("""{"state":"open","state_reason":null}""", "").Value is { Closed: false, Comments.Count: 0 });
         Assert.True(TaskIssues.Parse("<html>", "").IsFailure);
     }
+
+    // PR comment watch: the "what changed" question asks from a UTC time with a Z (a '+' in a query string reads as a
+    // space), and its answer is one number per line, nothing when nothing changed, anything else a failure.
+    [Fact]
+    public void The_changed_question_and_its_answer()
+    {
+        var since = new DateTimeOffset(2026, 12, 10, 13, 58, 7, TimeSpan.FromHours(4));
+        Assert.Equal("repos/octo-org/briefs/issues?state=all&since=2026-12-10T09:58:07Z&per_page=100", TaskIssues.ChangedPath("octo-org", "briefs", since));
+
+        Assert.Equal([7, 12], TaskIssues.ParseChanged("7\r\n12\n").Value);
+        Assert.Empty(TaskIssues.ParseChanged("").Value);
+        Assert.True(TaskIssues.ParseChanged("gh: Not Found (HTTP 404)").IsFailure);
+    }
 }
