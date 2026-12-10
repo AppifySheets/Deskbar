@@ -30,6 +30,12 @@ public sealed class HostedOutbox
     // is at most HostedCallFallback.SendLimit, so one entry always fits on its own.
     public const int BatchBytes = 256 * 1024;
 
+    // An entry older than this is dropped unapplied (review of PR B, finding 4): a client that never takes the outbox (one
+    // on an older build, or one unpaired) must not have week-old reports replayed into its tasks the day it updates, and
+    // the client's memory of calls it ran (HostedApplied.KeepRan, 7 days) must outlast every entry, or a call that ran
+    // live and was also queued could run twice.
+    public static readonly TimeSpan MaxAge = TimeSpan.FromDays(3);
+
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     readonly string path;
@@ -46,7 +52,11 @@ public sealed class HostedOutbox
         seqPath = Path.Combine(folder, "outbox.seq");
         this.now = now;
         this.trace = trace;
-        entries = ReadEntries();
+        var (read, clean) = ReadEntries();
+        entries = read;
+        // A torn or unreadable line is rewritten away now (review of PR B, finding 6): the next append would otherwise go
+        // on straight after the fragment, which has no line end, and that entry would be lost at the restart after.
+        if (!clean) Rewrite();
         var stored = DurableFile.Read(seqPath, text => long.Parse(text.Trim(), System.Globalization.CultureInfo.InvariantCulture), 1L, trace)
             .GetValueOrDefault(1L);
         // The larger of the two, so a seq file lost or older than the lines still never hands out a number twice.
@@ -56,14 +66,20 @@ public sealed class HostedOutbox
     /// <summary>Whether entries wait for the client's acknowledgement. While they do, new calls queue behind them (V4).</summary>
     public bool Any
     {
-        get { lock (gate) return entries.Count > 0; }
+        get { lock (gate) { Expire(); return entries.Count > 0; } }
     }
 
-    /// <summary>Appends a call; the entry is on disk when this returns. Its seq, or a failure when the disk refused it.</summary>
-    public Result<long> Append(string kind, ProxyCall call)
+    /// <summary>
+    /// Appends a call; the entry is on disk when this returns. Its seq, and whether it is the only entry (worked out under
+    /// the same lock as the append, so an acknowledgement that empties the outbox in between cannot hide that it must be
+    /// sent: review of PR B, finding 1). A failure when the disk refused it.
+    /// </summary>
+    public Result<(long Seq, bool First)> Append(string kind, ProxyCall call)
     {
         lock (gate)
         {
+            Expire();
+            var first = entries.Count == 0;
             var entry = new OutboxEntry(next, kind, call, now());
             try
             {
@@ -79,11 +95,11 @@ public sealed class HostedOutbox
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return Result.Failure<long>($"the outbox could not be written: {e.Message}");
+                return Result.Failure<(long, bool)>($"the outbox could not be written: {e.Message}");
             }
             entries = [.. entries, entry];
             next++;
-            return entry.Seq;
+            return (entry.Seq, first);
         }
     }
 
@@ -94,16 +110,32 @@ public sealed class HostedOutbox
         {
             if (!entries.Any(e => e.Seq <= seq)) return;
             entries = entries.Where(e => e.Seq > seq).ToList();
-            try
-            {
-                DurableFile.Write(path, string.Concat(entries.Select(e => JsonSerializer.Serialize(e, Json) + "\n")));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // The memory is right; the file still has the acknowledged lines, which the client skips by seq after a
-                // restart. Traced, not failed.
-                trace($"hosted outbox: {path} not trimmed: {e.Message}");
-            }
+            Rewrite();
+        }
+    }
+
+    // Entries past MaxAge go (under the lock).
+    void Expire()
+    {
+        var cut = now() - MaxAge;
+        if (!entries.Any(e => e.At < cut)) return;
+        trace($"hosted outbox: {entries.Count(e => e.At < cut)} entries older than {MaxAge.TotalDays} days dropped unapplied");
+        entries = entries.Where(e => e.At >= cut).ToList();
+        Rewrite();
+    }
+
+    // The file rewritten from the entries in memory (under the lock, or from the constructor). A failure leaves the memory
+    // right and the file with lines the client skips by seq after a restart: traced, not failed.
+    void Rewrite()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            DurableFile.Write(path, string.Concat(entries.Select(e => JsonSerializer.Serialize(e, Json) + "\n")));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            trace($"hosted outbox: {path} not rewritten: {e.Message}");
         }
     }
 
@@ -114,6 +146,7 @@ public sealed class HostedOutbox
         {
             var batch = new List<OutboxEntry>();
             var bytes = 0;
+            Expire();
             foreach (var entry in entries.Where(e => e.Seq > seq))
             {
                 var size = JsonSerializer.Serialize(entry, Json).Length;
@@ -125,14 +158,16 @@ public sealed class HostedOutbox
         }
     }
 
-    // The lines on disk; an unreadable line is traced and skipped (a torn last line from a crash mid-append).
-    List<OutboxEntry> ReadEntries()
+    // The lines on disk, and whether all of them read and the file ends a line (clean); an unreadable line is traced and
+    // skipped (a torn last line from a crash mid-append).
+    (List<OutboxEntry> Entries, bool Clean) ReadEntries()
     {
         try
         {
-            if (!File.Exists(path)) return [];
-            return File.ReadAllLines(path)
-                .Where(l => l.Trim().Length > 0)
+            if (!File.Exists(path)) return ([], true);
+            var text = File.ReadAllText(path);
+            var lines = text.Split('\n').Where(l => l.Trim().Length > 0).ToList();
+            var read = lines
                 .Select(l =>
                 {
                     try { return JsonSerializer.Deserialize<OutboxEntry>(l, Json); }
@@ -141,11 +176,12 @@ public sealed class HostedOutbox
                 .OfType<OutboxEntry>()
                 .OrderBy(e => e.Seq)
                 .ToList();
+            return (read, read.Count == lines.Count && (text.Length == 0 || text.EndsWith('\n')));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             trace($"hosted outbox: {path} not read: {e.Message}");
-            return [];
+            return ([], true);
         }
     }
 }
@@ -153,17 +189,20 @@ public sealed class HostedOutbox
 // WHAT A HOSTED SESSION IS TOLD WHILE ITS PC IS AWAY (step 4, PR B; the design's "While the link is down"). Replaces PR A's
 // fallbacks for a client that keeps the outbox (LinkFeatures.HostedOutbox):
 // - a command that changes the task, and a `gh pr create` or `gh issue create` (which attach to the task), is queued;
-// - a Stop hook queues a stop-check: the client runs the Stop hook's checks on its return, and a nudge they would have
-//   given becomes a comment on the task. The session itself stops the plain way now.
-// - `task show`, `task list` and `task link` are answered from the task as the client last sent it (HostedTask);
+// - `task show` is answered from the task as the client last sent it (HostedTask), `task link` from the id alone, and
+//   every other read (`list`, `family`, `overview`, `stats`, `cost`) says the PC is away: it is not queued (review of PR B,
+//   finding 8), since an answer hours later reaches no one;
 // - SessionStart is answered with that task too, saying the PC is away;
-// - every other hook (a prompt, a notification, the end) is answered quietly and kept nowhere: replayed hours later it
-//   would stamp a prompt or a reply at the wrong time (review V13).
+// - every other hook (a prompt, a notification, a Stop, the end) is answered quietly and kept nowhere: replayed hours later
+//   it would stamp a prompt or a reply at the wrong time (review V13). The plan queued a Stop as a "stop-check"; dropped
+//   (review of PR B, finding 7): the Stop hook's checks read the session's transcript, which stays on the server, and its
+//   blink and turn's end would land hours late.
 public static class HostedAway
 {
-    public enum Road { Queue, StopCheck, Read, Briefing, Quiet }
+    public enum Road { Queue, Read, Briefing, Quiet }
 
-    static readonly string[] Reads = ["show", "list", "link"];
+    // The `task` verbs that only read (RemoteControl.Tasks.cs); every other one changes the task and is queued.
+    static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs"];
 
     /// <summary>Which road a call that cannot reach its PC takes, from its arguments (verb first).</summary>
     public static Road RoadOf(IReadOnlyList<string> args)
@@ -176,7 +215,6 @@ public static class HostedAway
             return name switch
             {
                 "SessionStart" => Road.Briefing,
-                "Stop" => Road.StopCheck,
                 "PostToolUse" when ((string?)hook?["tool_input"]?["command"] ?? "") is var command
                     && (command.Contains("gh pr create", StringComparison.Ordinal) || command.Contains("gh issue create", StringComparison.Ordinal))
                     => Road.Queue,
@@ -199,6 +237,9 @@ public static class HostedAway
     {
         var words = args.Skip(1).TakeWhile(w => !w.StartsWith("--", StringComparison.Ordinal)).ToList();
         if (words is ["link", var id] && Guid.TryParse(id, out var linked)) return new(ControlReply.Ok, TaskLink.Markdown(linked));
+        if (words is ["link"]) return new(ControlReply.Ok, TaskLink.Markdown(taskId));
+        if (words is not ["show", ..])
+            return ControlReply.Fail($"{machine}, the PC that owns the tasks, is away; `task {string.Join(' ', words)}` is answered once it is back. Nothing was queued.");
         // Another task than the session's own is not known here: only the session's task is sent over.
         if (words is ["show", var other] && !taskId.ToString("D").StartsWith(other.Trim(), StringComparison.OrdinalIgnoreCase))
             return ControlReply.Fail($"{machine}, the PC that owns the tasks, is away; only this session's own task is known here until it is back.");

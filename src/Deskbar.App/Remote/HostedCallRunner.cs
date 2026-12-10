@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reactive;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
@@ -89,7 +90,9 @@ public sealed class HostedCallRunner : IDisposable
 
         // Each new connection to a server that keeps an outbox: say where this PC stands, so the server sends what waits,
         // and send every mirrored task again (the server may have restarted without them).
-        subscriptions.Add(link.Changed
+        // StartWith: a connection made before this subscription (the link starts early in App) counts too (review of PR B,
+        // finding 2); the server also sends what waits on its own, so a lost ask costs half a minute, not the outbox.
+        subscriptions.Add(link.Changed.StartWith(Unit.Default)
             .Select(_ => link.Client.State == LinkState.Connected && link.Client.PeerFeatures.Contains(LinkFeatures.HostedOutbox))
             .DistinctUntilChanged()
             .Where(up => up)
@@ -100,7 +103,8 @@ public sealed class HostedCallRunner : IDisposable
                 if (link.Client.PeerId is { } server) Ask(applied.SeqOf(server));
                 _ = MirrorTasks();
             }));
-        subscriptions.Add(tasks.Changed.Throttle(MirrorQuiet, ui).ObserveOn(ui).Subscribe(changed => _ = MirrorTasks()));
+        // Sample, not Throttle: a board that changes every second still sends the mirror every MirrorQuiet.
+        subscriptions.Add(tasks.Changed.Sample(MirrorQuiet, ui).ObserveOn(ui).Subscribe(changed => _ = MirrorTasks()));
     }
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -118,7 +122,11 @@ public sealed class HostedCallRunner : IDisposable
                     ? Maybe.From(await run(prepared.Args.Value).ConfigureAwait(false))
                     : Maybe<ControlReply>.None;
             if (reply.HasNoValue) return;
-            if (prepared.Args.HasValue) await Observable.Start(() => Ran(call.Id, reply.Value), ui);
+            // The id goes on disk only for a call answered late (review of PR B, finding 5): one the server may have given
+            // up on and queued, so the replay must skip it. A call answered in time is never queued, and writing every
+            // hook's id (one per tool call) would grow applied.json and fsync it on the UI thread for each.
+            var late = DateTimeOffset.Now - arrived > call.Budget / 2;
+            if (prepared.Args.HasValue) await Observable.Start(() => Ran(call.Id, reply.Value, late), ui);
             var sent = await link.ToServer(new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output)).ConfigureAwait(false);
             if (sent.IsFailure) trace($"hosted calls: the answer to {call.Id:N} was not sent: {sent.Error}");
         }
@@ -163,10 +171,11 @@ public sealed class HostedCallRunner : IDisposable
         }
     }
 
-    // A call this PC ran: its reply for repeats within the hour, its id on disk for replays (V6).
-    void Ran(Guid id, ControlReply reply)
+    // A call this PC ran: its reply for repeats within the hour, and, when it was late, its id on disk for replays (V6).
+    void Ran(Guid id, ControlReply reply, bool durable)
     {
         replies = replies.SetItem(id, (reply, DateTimeOffset.Now));
+        if (!durable) return;
         applied = applied.WithRun(id, DateTimeOffset.Now);
         Save();
     }
@@ -192,13 +201,13 @@ public sealed class HostedCallRunner : IDisposable
                 var skip = await Observable.Start(() => entry.Seq <= applied.SeqOf(server), ui);
                 if (skip) continue;
                 var prepared = await Observable.Start(() => Prepare(entry.Call, entry.At, replay: true), ui);
-                if (prepared.Args.HasValue)
-                {
-                    var reply = await run(prepared.Args.Value).ConfigureAwait(false);
-                    await Observable.Start(() => Told(entry, reply), ui);
-                }
-                else if (prepared.Answer is { HasValue: true, Value.ExitCode: not ControlReply.Ok } refused)
-                    trace($"hosted calls: outbox entry {entry.Seq} not applied: {refused.Value.Output}");
+                // Run, or the answer it already had: a call that ran live but too late for the server, which queued it, has
+                // its reply remembered, and a refusal there must still reach the task (review of PR B, finding 3); so does
+                // a refusal of the entry itself (a session this PC no longer knows).
+                var reply = prepared.Args.HasValue
+                    ? Maybe.From(await run(prepared.Args.Value).ConfigureAwait(false))
+                    : prepared.Answer;
+                if (reply.HasValue) await Observable.Start(() => Told(entry, reply.Value), ui);
             }
             catch (Exception e)
             {
@@ -213,33 +222,14 @@ public sealed class HostedCallRunner : IDisposable
         await Observable.Start(() => Ask(applied.SeqOf(server)), ui);
     }
 
-    // What a replayed entry answered goes on the task, since the session that made the call was told "queued" long ago: a
-    // refusal says what was refused and why; a stop-check's nudge says what Deskbar would have told the session.
+    // A refusal of a replayed entry goes on the task, since the session that made the call was told "queued" long ago and
+    // will never see the answer: what was refused and why. (A Notes comment wakes no session: TaskService.Note.)
     void Told(OutboxEntry entry, ControlReply reply)
     {
+        if (reply.ExitCode == ControlReply.Ok) return;
         var what = string.Join(' ', entry.Call.Args.TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).Take(3));
-        var note = entry.Kind == OutboxKind.StopCheck
-            ? BlockReason(reply.Output).Map(reason => $"While this PC was away the session stopped, and Deskbar would have told it: {reason}")
-            : reply.ExitCode != ControlReply.Ok
-                ? Maybe.From($"While this PC was away the session's `{what}` was refused: {reply.Output}")
-                : Maybe<string>.None;
-        note.Tap(text => tasks.Note(entry.Call.TaskId, text).TapError(e => trace($"hosted calls: no note on {entry.Call.TaskId}: {e}")));
-    }
-
-    // The reason of a Stop hook's "block" answer ({"decision":"block","reason":"..."}), none for any other answer.
-    static Maybe<string> BlockReason(string output)
-    {
-        try
-        {
-            return System.Text.Json.Nodes.JsonNode.Parse(output) is System.Text.Json.Nodes.JsonObject o
-                   && (string?)o["decision"] == "block" && (string?)o["reason"] is { Length: > 0 } reason
-                ? reason
-                : Maybe<string>.None;
-        }
-        catch (JsonException)
-        {
-            return Maybe<string>.None;
-        }
+        tasks.Note(entry.Call.TaskId, $"While this PC was away the hosted session's `{what}` was queued, and refused here on its return: {reply.Output}")
+            .TapError(e => trace($"hosted calls: no note on {entry.Call.TaskId}: {e}"));
     }
 
     // "Applied up to seq; send what follows." On the pool; a failure is traced, and the next Welcome asks again.
@@ -255,6 +245,7 @@ public sealed class HostedCallRunner : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(appliedPath)!);
+            applied = applied.Pruned(DateTimeOffset.Now);
             DurableFile.Write(appliedPath, JsonSerializer.Serialize(applied, Json));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -270,6 +261,13 @@ public sealed class HostedCallRunner : IDisposable
     // from it while this PC is away. Started on the UI thread; the texts are read through `run`, behind the gate.
     async Task MirrorTasks()
     {
+        // One at a time (review of PR B): two runs interleaved could send an older text after a newer one. A run asked for
+        // while one is going runs once that one ends.
+        if (!mirroring.Wait(0))
+        {
+            Interlocked.Exchange(ref mirrorAgain, 1);
+            return;
+        }
         try
         {
             if (link.Client.State != LinkState.Connected || !link.Client.PeerFeatures.Contains(LinkFeatures.HostedOutbox)
@@ -298,7 +296,15 @@ public sealed class HostedCallRunner : IDisposable
         {
             trace($"hosted calls: the mirror failed: {e}");
         }
+        finally
+        {
+            mirroring.Release();
+            if (Interlocked.Exchange(ref mirrorAgain, 0) == 1) ui.Schedule(() => _ = MirrorTasks());
+        }
     }
+
+    readonly SemaphoreSlim mirroring = new(1, 1);
+    int mirrorAgain;
 
     public void Dispose() => subscriptions.Dispose();
 }

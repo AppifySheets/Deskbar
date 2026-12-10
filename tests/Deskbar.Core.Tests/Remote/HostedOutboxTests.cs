@@ -40,15 +40,15 @@ public sealed class HostedOutboxTests : IDisposable
         var first = Call("task", "status-line", "A");
         var second = Call("task", "ask", "B");
 
-        Assert.Equal(1, outbox.Append(OutboxKind.Call, first).Value);
-        Assert.Equal(2, outbox.Append(OutboxKind.StopCheck, second).Value);
+        Assert.Equal((1L, true), outbox.Append(OutboxKind.Call, first).Value);
+        Assert.Equal((2L, false), outbox.Append(OutboxKind.Call, second).Value);
 
         var again = Outbox();
         Assert.True(again.Any);
         var entries = again.After(0);
         Assert.Equal([1L, 2L], entries.Select(e => e.Seq));
         Assert.Equal(first, entries[0].Call);
-        Assert.Equal(OutboxKind.StopCheck, entries[1].Kind);
+        Assert.Equal(second, entries[1].Call);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class HostedOutboxTests : IDisposable
 
         var restarted = Outbox();
 
-        Assert.Equal(3, restarted.Append(OutboxKind.Call, Call("task", "done")).Value);
+        Assert.Equal((3L, true), restarted.Append(OutboxKind.Call, Call("task", "done")).Value);
     }
 
     [Fact]
@@ -102,7 +102,35 @@ public sealed class HostedOutboxTests : IDisposable
         var again = Outbox();
 
         Assert.Equal([1L], again.After(0).Select(e => e.Seq));
-        Assert.Equal(2, again.Append(OutboxKind.Call, Call("task", "done")).Value);
+        Assert.Equal(2, again.Append(OutboxKind.Call, Call("task", "done")).Value.Seq);
+        // The fragment was rewritten away, so the entry after it survives the next restart too (review of PR B, finding 6).
+        Assert.Equal([1L, 2L], Outbox().After(0).Select(e => e.Seq));
+    }
+
+    [Fact]
+    public void Entries_past_their_age_are_dropped_unapplied()
+    {
+        var at = T0;
+        var outbox = new HostedOutbox(folder, () => at, _ => { });
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "old"));
+
+        at = T0 + HostedOutbox.MaxAge + TimeSpan.FromMinutes(1);
+
+        Assert.False(outbox.Any);
+        Assert.Equal((2L, true), outbox.Append(OutboxKind.Call, Call("task", "done")).Value);
+        Assert.Equal([2L], outbox.After(0).Select(e => e.Seq));
+    }
+
+    // Review of PR B, finding 1: an acknowledgement that empties the outbox between a look and an append must not hide
+    // that the new entry is the first and has to be sent.
+    [Fact]
+    public void An_append_after_the_last_acknowledgement_is_first_again()
+    {
+        var outbox = Outbox();
+        outbox.Append(OutboxKind.Call, Call("task", "status-line", "A"));
+        outbox.Acknowledged(1);
+
+        Assert.True(outbox.Append(OutboxKind.Call, Call("task", "status-line", "B")).Value.First);
     }
 
     // ---- the roads while the PC is away ----
@@ -115,8 +143,9 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["report", "Broken"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "show", "--session", "x"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "list"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "family"]));
         Assert.Equal(HostedAway.Road.Briefing, HostedAway.RoadOf(["claude-hook", "--json", Hook("SessionStart")]));
-        Assert.Equal(HostedAway.Road.StopCheck, HostedAway.RoadOf(["claude-hook", "--json", Hook("Stop")]));
+        Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("Stop")]));
         Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["claude-hook", "--json", Hook("PostToolUse", "gh pr create --title x")]));
         Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("PostToolUse", "ls")]));
         Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("UserPromptSubmit")]));
@@ -132,6 +161,7 @@ public sealed class HostedOutboxTests : IDisposable
         var mine = HostedAway.Read(["task", "show", "ffe77577"], task, "the record", "LAPTOP");
         var none = HostedAway.Read(["task", "show"], task, Maybe<string>.None, "LAPTOP");
         var link = HostedAway.Read(["task", "link", task.ToString()], task, Maybe<string>.None, "LAPTOP");
+        var list = HostedAway.Read(["task", "list"], task, "the record", "LAPTOP");
 
         Assert.Equal(ControlReply.Ok, shown.ExitCode);
         Assert.Contains("the record", shown.Output);
@@ -139,6 +169,7 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(ControlReply.Ok, mine.ExitCode);
         Assert.Equal(ControlReply.Failed, none.ExitCode);
         Assert.Contains("deskbar.app/task#ffe77577", link.Output);
+        Assert.Equal(ControlReply.Failed, list.ExitCode);
     }
 
     [Fact]
