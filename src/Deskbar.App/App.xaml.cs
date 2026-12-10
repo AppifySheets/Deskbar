@@ -2813,7 +2813,11 @@ public partial class App : Application
                 ?? Result.Failure("Deskbar is still starting up"),
             // A comment posted with "Stop Claude's turn and send now" ticked (task 060f6502) stops the turn this way: the
             // stopped turn is recorded and an attached window reopens, as after the Stop button.
-            stopForComment: claudeSessions.StopForComment)
+            stopForComment: claudeSessions.StopForComment,
+            // Deskbar task 6dd2fd82: his comment stops a background session waiting on a dialog nobody can answer, but not
+            // while the desk still holds its card (he can answer it on the page) or one was answered moments ago.
+            cardHeld: PermissionDesk.Asks,
+            answeredOnCardSince: PermissionDesk.AnsweredOnCardSince)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).

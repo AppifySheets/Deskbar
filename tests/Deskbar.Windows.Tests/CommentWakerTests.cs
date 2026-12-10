@@ -109,7 +109,11 @@ public sealed class CommentWakerTests : IDisposable
             startedNew.Add(task.Id);
             startedNewByUser.Add(byUser);
             return startNewAnswer;
-        });
+        },
+        cardHeld: cardsHeld.Contains);
+
+    // Sessions whose dialog or permission card the desk still holds (Deskbar task 6dd2fd82, CommentWaker.AnswersDialog).
+    readonly HashSet<string> cardsHeld = [];
 
     // The new sessions a comment started on a task with none left to resume (CommentWaker's startNew, task b3da6664), and
     // what the start answers.
@@ -1184,6 +1188,142 @@ public sealed class CommentWakerTests : IDisposable
         Assert.Empty(resumed);
         Assert.Contains("stop that", File.ReadAllText(NowPath("aaaaaaaa-1")));
         Assert.Contains("could not be stopped", Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // A background session in a turn that waits on a question dialog or a permission prompt (`claude agents` lists it as
+    // "waiting", not busy), its waiter still alive from the last Stop.
+    void UnderDialog(string sessionId)
+    {
+        inbox.Register(sessionId);
+        clock = At + TimeSpan.FromMinutes(1);
+        tasks.TurnStarted(sessionId);
+        // The dialog has waited a while: the turn's prompt is older than anything sent to it now.
+        clock = At + TimeSpan.FromMinutes(2);
+        live.OnNext([Running(sessionId) with { Waiting = true }]);
+    }
+
+    // Deskbar task 6dd2fd82: the user's unticked comment to a background session waiting on a dialog went to its inbox,
+    // where Claude Code queued it behind the dialog and no turn came for 13 hours. Nobody can answer that dialog in the
+    // background, so his comment now stops the turn and resumes the session with it, ticked or not, and both the prompt
+    // and the thread say a dialog was waiting rather than that he cut a turn short.
+    [Fact]
+    public void A_comment_to_a_session_waiting_on_a_dialog_stops_it_and_goes_at_once()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        UnderDialog("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "no person, iam.ge");
+
+        Assert.Equal("aaaaaaaa", Assert.Single(stopped));
+        var message = Assert.Single(resumed).Message;
+        Assert.Contains("no person, iam.ge", message);
+        Assert.EndsWith(SessionBriefing.DialogStoppedForComment, message);
+        Assert.True(SessionBriefing.DeliveredByDeskbar(message));
+        Assert.Equal(CommentWaker.DialogStoppedLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // Only his own act throws the dialog away: the manager's comment and Deskbar's own messages still wait in the inbox
+    // for the turn's end (task 1e8c8b98).
+    [Fact]
+    public void The_managers_comment_to_a_session_waiting_on_a_dialog_waits_in_its_inbox()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        UnderDialog("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "The user says: go on");
+        tasks.SendWatchNudge(new WatchNudge(id, "the base moved"));
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("The user says: go on", InboxText("aaaaaaaa-1"));
+        Assert.Contains("the base moved", InboxText("aaaaaaaa-1"));
+    }
+
+    // A stop that is refused is not tried again and again: the comment then waits for the session the way it did before.
+    [Fact]
+    public void A_refused_stop_under_a_dialog_is_not_tried_again()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        UnderDialog("aaaaaaaa-1");
+        stopAnswer = Result.Failure("Deskbar is waking this session already.");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "no person, iam.ge");
+
+        Assert.Single(stopped);
+        Assert.Empty(resumed);
+        Assert.Contains("could not be stopped", Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+        Assert.Contains("no person, iam.ge", InboxText("aaaaaaaa-1"));
+    }
+
+    // Review of the branch, findings 1 and 2: after a refused stop the waiter takes the words, no turn comes, and the
+    // restart a minute later meets the dialog again. Within the backoff it is not stopped again and writes nothing, the
+    // words wait stranded, and once the backoff is over a retry stops the session and resumes it with them, once.
+    [Fact]
+    public void A_comment_under_a_dialog_whose_stop_was_refused_goes_once_the_backoff_is_over()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        UnderDialog("aaaaaaaa-1");
+        stopAnswer = Result.Failure("Deskbar is waking this session already.");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "no person, iam.ge");
+        inbox.Take("aaaaaaaa-1");
+        stopAnswer = Result.Success();
+        clock += CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([Running("aaaaaaaa-1") with { Waiting = true }]);
+
+        Assert.Single(stopped);
+        Assert.Empty(resumed);
+        Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
+        Assert.Contains("no person, iam.ge", InboxText("aaaaaaaa-1"));
+
+        clock += CommentWaker.DialogStopBackoff;
+        live.OnNext([Running("aaaaaaaa-1") with { Waiting = true }]);
+
+        Assert.Equal(2, stopped.Count);
+        var message = Assert.Single(resumed).Message;
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(message, "no person, iam.ge"));
+    }
+
+    // Review of the branch, finding 3: while the desk still holds the question's card, he can answer it on the page, so
+    // his comment does not throw it away. It waits for the turn's end, and the thread says where to answer.
+    [Fact]
+    public void A_comment_under_a_dialog_whose_card_is_on_the_page_waits_and_says_where_to_answer()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        UnderDialog("aaaaaaaa-1");
+        cardsHeld.Add("aaaaaaaa-1");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "and also the footer");
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.Equal(CommentWaker.DialogCardLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+    }
+
+    // Deskbar task 6dd2fd82, the other half: the thread said "Deskbar restarted the session with your comment" before the
+    // restart was planned, and on 2026-12-09 none happened. A restart whose resume is refused no longer claims it.
+    [Fact]
+    public void A_restart_whose_resume_is_refused_does_not_say_it_restarted()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1")]);
+        resumeAnswer = _ => Result.Failure("The session is running or being resumed already");
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "hello over there");
+        inbox.Take("aaaaaaaa-1");
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([Running("aaaaaaaa-1")]);
+
+        Assert.Single(resumed);
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown.Contains("restarted the session with your comment"));
+        Assert.Contains("hello over there", InboxText("aaaaaaaa-1"));
     }
 
     // Only the user's own comment stops a turn: the manager's, even asked with the flag, goes the usual road.
