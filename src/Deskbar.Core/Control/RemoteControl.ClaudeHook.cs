@@ -54,6 +54,8 @@ namespace Deskbar.Core.Control;
 //                        session picks the plan's execution method itself (task 1d9b2ce5, PlanChoice).
 //   PreToolUse           only for AskUserQuestion, Claude Code's multiple-choice dialog: its questions become the task's
 //                        question, as `task ask` would make them (task 493b7ba9, DialogQuestion). Nothing to read.
+//   PermissionDenied     auto mode refused a call: recorded, and answered `retry: true`, so the session's retry goes to the
+//                        user's approval instead (task 686bc5c6, RemoteControl.Refused.cs). Only while the card is on.
 //
 // A THROWAWAY session (a temp or job tmp folder, no task ever; task 98a6378a, IsThrowaway) gets nothing from SessionStart
 // and UserPromptSubmit and is never adopted, like the manager.
@@ -313,6 +315,8 @@ public sealed partial class RemoteControl
             .Where(text => text.Length > 0))),
         "SessionEnd" => Ended(service, hook),
         "PreToolUse" => DialogAsked(service, hook, folder),
+        // Auto mode refused a call: recorded so its retry asks the user (task 686bc5c6, RemoteControl.Refused.cs).
+        "PermissionDenied" => Refused(service, hook, folder),
         "PostToolUse" when hook.ToolName == DialogQuestion.Tool => DialogAnswered(service, hook),
         "PostToolUse" => ToolRan(service, hook, manager.State.ClaudePlanChoiceInEffect),
         _ => Quiet,

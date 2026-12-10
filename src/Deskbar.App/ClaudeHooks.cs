@@ -91,8 +91,14 @@ static class ClaudeHooks
     // with the first message like any idle session. Only with `waitCommand`, for a Claude Code measured to run it there
     // (ClaudeVersion.SupportsStartWaiter); RemoteControl.ClaudeWait registers it only for a start that means a new process
     // or a cleared conversation, never a compaction inside a turn.
+    //
+    // `retryCommand` runs claude-retry-hook.cmd (task 686bc5c6, Core's RefusedCalls): with it AND the permission entry, a
+    // PermissionDenied entry on the task script records a call auto mode refused, and a PreToolUse entry with NO matcher
+    // (any tool's call may be refused) sends that call to the user's approval when the session makes it again. Null, or
+    // the permission card off, leaves both out (the tests that predate it).
     internal static bool Sync(bool on, bool tasks, string settingsPath, string askCommand, string taskCommand, string? imagesRule = null,
-        string? waitCommand = null, string? permissionCommand = null, string? mailCommand = null, bool startWaiter = false)
+        string? waitCommand = null, string? permissionCommand = null, string? mailCommand = null, bool startWaiter = false,
+        string? retryCommand = null)
     {
         JsonObject root;
         string? original = null;
@@ -121,7 +127,7 @@ static class ClaudeHooks
             return false;
         }
 
-        var (hooksChanged, hooksComplete) = Apply(root, Wanted(on, tasks, askCommand, taskCommand, waitCommand, permissionCommand, mailCommand, startWaiter));
+        var (hooksChanged, hooksComplete) = Apply(root, Wanted(on, tasks, askCommand, taskCommand, waitCommand, permissionCommand, mailCommand, startWaiter, retryCommand));
         var (ruleChanged, ruleComplete) = imagesRule is null ? (false, true) : ApplyRule(root, on && tasks, imagesRule);
         var (changed, complete) = (hooksChanged || ruleChanged, hooksComplete && ruleComplete);
         if (!changed) return complete;
@@ -142,14 +148,17 @@ static class ClaudeHooks
     // Stop holds two while the task events are on: the ask entry, then the comment waiter (see Sync). SessionStart holds
     // the task entry and, with `startWaiter`, the waiter after it (task 9884f7ec).
     static IReadOnlyList<(string Name, IReadOnlyList<JsonObject> Entries)> Wanted(bool on, bool tasks, string askCommand, string taskCommand, string? waitCommand,
-        string? permissionCommand, string? mailCommand, bool startWaiter = false) =>
+        string? permissionCommand, string? mailCommand, bool startWaiter = false, string? retryCommand = null) =>
     [
         ("Notification", on ? [Entry(askCommand)] : []),
         ("Stop", on ? [Entry(askCommand), .. tasks && waitCommand is not null ? [WaitEntry(waitCommand)] : Array.Empty<JsonObject>()] : []),
         .. TaskEvents.Select(name => (name, (IReadOnlyList<JsonObject>)(on && tasks
             ? [Entry(taskCommand), .. name == "SessionStart" && startWaiter && waitCommand is not null ? [WaitEntry(waitCommand)] : Array.Empty<JsonObject>()]
             : []))),
-        ("PreToolUse", on && tasks ? [DialogEntry(taskCommand)] : []),
+        // The retry entry after the dialog entry: both answer nothing for AskUserQuestion unless it is a refused call.
+        ("PreToolUse", on && tasks ? [DialogEntry(taskCommand), .. Retries(permissionCommand, retryCommand) ? [Entry(retryCommand!)] : Array.Empty<JsonObject>()] : []),
+        // Auto mode refused a call (task 686bc5c6): recorded on the task script, so the retry entry above can ask.
+        ("PermissionDenied", on && tasks && Retries(permissionCommand, retryCommand) ? [Entry(taskCommand)] : []),
         // The mail entry last (task 7bd78518): it is the only one that prints for the session, and the order does not change
         // what each entry does.
         ("PostToolUse", on && tasks ? [.. CreatingCommands.SelectMany(created => PullRequestTools.Select(tool => ToolEntry(tool, created, taskCommand))), DialogEntry(taskCommand),
@@ -162,6 +171,10 @@ static class ClaudeHooks
         ("PermissionRequest", on && tasks ? [permissionCommand is not null ? PermissionEntry(permissionCommand) : Entry(taskCommand)] : []),
         ("Elicitation", on && tasks ? [Entry(taskCommand)] : []),
     ];
+
+    // Whether a refused call's retry asks the user (task 686bc5c6): the retry script is given, and the permission card's
+    // entry is there to put the question on a page.
+    static bool Retries(string? permissionCommand, string? retryCommand) => permissionCommand is not null && retryCommand is not null;
 
     // ALLOW / DENY FROM A TASK'S PAGE (Core's PermissionDesk; ClaudeSkill.PermissionScript). One entry with no matcher, so
     // every tool's question reaches the script, which asks Deskbar whether to put it on a page. Its `timeout` is the
@@ -371,7 +384,8 @@ static class ClaudeHooks
             || command.Contains(ClaudeSkill.WaitHookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.OldWaitHookScriptName, StringComparison.OrdinalIgnoreCase)
             || command.Contains(ClaudeSkill.PermissionHookScriptName, StringComparison.OrdinalIgnoreCase)
-            || command.Contains(ClaudeSkill.MailHookScriptName, StringComparison.OrdinalIgnoreCase))
+            || command.Contains(ClaudeSkill.MailHookScriptName, StringComparison.OrdinalIgnoreCase)
+            || command.Contains(ClaudeSkill.RetryHookScriptName, StringComparison.OrdinalIgnoreCase))
         && command.Contains("Deskbar", StringComparison.OrdinalIgnoreCase);
 
     // The command of an entry that holds exactly one command hook, which is the shape Deskbar writes; anything else is

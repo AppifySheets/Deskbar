@@ -87,6 +87,12 @@ static class ClaudeSkill
     // refuses the verb it calls, so the script then prints nothing.
     internal const string MailHookScriptName = "claude-mail-hook.cmd";
 
+    // The retry script (task 686bc5c6; RetryScript): before every tool call, sends a call auto mode refused to the user's
+    // approval when the session makes it again. On PreToolUse while the permission card's setting is on, beside its entry.
+    // Its own name for the task script's reason: an older Deskbar neither claims its entry nor rewrites it, and refuses
+    // the verb it calls, so the script then prints nothing.
+    internal const string RetryHookScriptName = "claude-retry-hook.cmd";
+
     // `on` is "Teach Claude Code about Deskbar" (AppState.ClaudeSkill); `tasks` is whether sessions keep their tasks
     // (AppState.ClaudeTasks), which adds three hook entries and only counts while `on` does (ClaudeHooks).
     // `waiter` is whether this machine's Claude Code honours asyncRewake (ClaudeVersion.SupportsAsyncRewake): the comment
@@ -110,7 +116,7 @@ static class ClaudeSkill
             var file = Path.Combine(folder, "SKILL.md");
             var scripts = new HookScripts(Path.Combine(deskbarFolder, HookScriptName), Path.Combine(deskbarFolder, TaskHookScriptName),
                 Path.Combine(deskbarFolder, WaitHookScriptName), Path.Combine(deskbarFolder, PermissionHookScriptName),
-                Path.Combine(deskbarFolder, MailHookScriptName));
+                Path.Combine(deskbarFolder, MailHookScriptName), Path.Combine(deskbarFolder, RetryHookScriptName));
             var settings = Path.Combine(claude, "settings.json");
             if (on)
             {
@@ -125,13 +131,14 @@ static class ClaudeSkill
                 Remove(folder, file);
                 // The script goes only once no entry points at it (a settings file left alone keeps its entries).
                 if (ClaudeHooks.Sync(false, tasks, settings, HookCommand(scripts.Ask), HookCommand(scripts.Task), ClaudeHooks.ImagesRule(deskbarFolder),
-                        HookCommand(scripts.Wait), mailCommand: HookCommand(scripts.Mail)))
+                        HookCommand(scripts.Wait), mailCommand: HookCommand(scripts.Mail), retryCommand: HookCommand(scripts.Retry)))
                 {
                     RemoveTaskScript(scripts.Task);
                     RemoveTaskScript(scripts.Wait);
                     RemoveTaskScript(Path.Combine(deskbarFolder, OldWaitHookScriptName));
                     RemoveTaskScript(scripts.Permission);
                     RemoveTaskScript(scripts.Mail);
+                    RemoveTaskScript(scripts.Retry);
                 }
             }
         }
@@ -160,15 +167,18 @@ static class ClaudeSkill
             // The mail script needs no asyncRewake (a PostToolUse hook's output is read as it returns), so it is there
             // whenever the task events are, the waiter or not: an inbox is filled either way (CommentWake).
             if (tasks) WriteScript(scripts.Mail, MailScript());
+            // The retry script goes with the permission entry (task 686bc5c6): its "ask" is meant for the card.
+            if (tasks && permissions) WriteScript(scripts.Retry, RetryScript());
             // Without the waiter (an older Claude Code) its entry is not wanted, so Sync takes out one written before.
             // The same for the permission entry while its setting is off.
             var installed = ClaudeHooks.Sync(true, tasks, settings, HookCommand(scripts.Ask), HookCommand(scripts.Task), imagesRule,
                 waiter ? HookCommand(scripts.Wait) : null, permissions ? HookCommand(scripts.Permission) : null, HookCommand(scripts.Mail),
-                startWaiter);
+                startWaiter, permissions ? HookCommand(scripts.Retry) : null);
             if (!tasks && installed) RemoveTaskScript(scripts.Task);
             if (!(tasks && waiter) && installed) RemoveTaskScript(scripts.Wait);
             if (!(tasks && permissions) && installed) RemoveTaskScript(scripts.Permission);
             if (!tasks && installed) RemoveTaskScript(scripts.Mail);
+            if (!(tasks && permissions) && installed) RemoveTaskScript(scripts.Retry);
             return installed;
         }
         catch (Exception e) when (IsSettingsOrDiskProblem(e))
@@ -180,8 +190,9 @@ static class ClaudeSkill
 
     // Where the scripts live: claude-hook.cmd for the ask events, claude-task-hook.cmd for the task events, and
     // claude-wait-hook.cmd for the comment waiter on Stop, claude-permission-hook.cmd for PermissionRequest,
-    // claude-mail-hook.cmd for a comment handed over after a tool call (PostToolUse).
-    sealed record HookScripts(string Ask, string Task, string Wait, string Permission, string Mail);
+    // claude-mail-hook.cmd for a comment handed over after a tool call (PostToolUse), claude-retry-hook.cmd for a refused
+    // call made again (PreToolUse).
+    sealed record HookScripts(string Ask, string Task, string Wait, string Permission, string Mail, string Retry);
 
     // Takes the task script away with its entries, but only a file Deskbar wrote (it says so on its first line), the
     // rule the skill's own removal keeps: a file of that name someone else put there is theirs.
@@ -422,6 +433,33 @@ static class ClaudeSkill
             "@type \"%held%\\mail.md\" 2>nul >> \"%now%\" && (rd /s /q \"%held%\" >nul 2>&1 & exit /b 0)",
             "@set /a back+=1",
             "@if %back% lss 5 (ping -n 2 127.0.0.1 >nul & goto back)",
+            "@exit /b 0",
+            "");
+    }
+
+    // THE RETRY HOOK (task 686bc5c6; Core's RefusedCalls and RemoteControl.Refused have the why and the measurement).
+    // Claude Code runs it before EVERY tool call of every session, so it is built like the mail hook and costs the same
+    // when there is nothing to do: it looks for the session's marker, claude-inbox\<CLAUDE_CODE_SESSION_ID>.refused beside
+    // the shim (RefusedCalls writes it while auto mode's refusal of one of the session's calls waits for its retry), and
+    // ends there when it is missing. Otherwise it calls `claude-retry` with the hook's JSON on stdin and lets Deskbar's
+    // answer straight through as the hook's output: "ask" for the refused call, nothing for any other.
+    //
+    // The session id is checked exactly as MailScript checks it (its comment says why each piece is there), although only
+    // the existence test uses it: a quote or & in it must never reach a line cmd parses. Pure ASCII, no absolute path.
+    internal static string RetryScript()
+    {
+        const string Safe = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-";
+        var call = $"call \"%~dp0{ControlCommandLine.ShimName}\" {Core.Control.ControlArguments.ClaudeRetryVerb} --entry \"%CLAUDE_CODE_ENTRYPOINT%\" --attended \"%CLAUDE_CODE_SESSION_ATTENDED%\" --job \"%CLAUDE_JOB_DIR%\"";
+        return string.Join("\r\n",
+            "@rem Written by Deskbar for Claude Code's hooks: before a tool call, sends a call auto mode refused to your approval when the session makes it again. Do not edit.",
+            "@setlocal EnableExtensions DisableDelayedExpansion",
+            "@set \"box=%~dp0claude-inbox\"",
+            "@setlocal EnableDelayedExpansion",
+            "@if not defined CLAUDE_CODE_SESSION_ID exit /b 0",
+            $"@if not exist \"!box!\\!CLAUDE_CODE_SESSION_ID!{Core.Tasks.RefusedCalls.MarkerExtension}\" exit /b 0",
+            $"@for /f \"eol=- delims={Safe}\" %%c in (\"-!CLAUDE_CODE_SESSION_ID!\") do @exit /b 0",
+            "@endlocal",
+            $"@if defined CLAUDE_PROJECT_DIR ({call} --from \"%CLAUDE_PROJECT_DIR%\" 2>nul) else ({call} 2>nul)",
             "@exit /b 0",
             "");
     }

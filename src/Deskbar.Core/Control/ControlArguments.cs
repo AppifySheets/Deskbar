@@ -153,7 +153,7 @@ public static class ControlArguments
     // `report` (task c28ed674) is told the caller's folder for `task`'s reason: a report from the manager session's folder
     // is marked as the manager's (RemoteControl.Report.cs), so it takes the same always-last rule below.
     static readonly string[] AboutTheCaller = ["open", "attention", "task", "report", ClaudeHookVerb, ClaudeWaitVerb, ClaudePermissionVerb,
-        ClaudeMailVerb];
+        ClaudeMailVerb, ClaudeRetryVerb];
 
     static readonly string[] CallerAlwaysLast = ["task", "report"];
 
@@ -242,6 +242,13 @@ public static class ControlArguments
     // it. Its own verb, for claude-wait's reason: an older Deskbar refuses it and the script prints nothing.
     public const string ClaudeMailVerb = "claude-mail";
 
+    // A call auto mode refused goes to the user (task 686bc5c6, RemoteControl.Refused.cs): `claude-retry` is what
+    // claude-retry-hook.cmd runs before a tool call, and only when the session has a refused call on record (the script
+    // looks for its marker first, as the mail script does). It answers "ask" when the call is the refused one. A hook in
+    // every way the client cares about, so IsClaudeHook covers it. Its own verb, for claude-wait's reason: an older Deskbar
+    // refuses it, the script prints nothing, and the call goes to auto mode's classifier as it always did.
+    public const string ClaudeRetryVerb = "claude-retry";
+
     // The permission hook's call, the one verb whose client must reach Deskbar itself (ControlClient, PipeTrust's N1).
     public static bool IsPermissionCall(IReadOnlyList<string> args) =>
         args.Count > 0 && args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase);
@@ -253,7 +260,8 @@ public static class ControlArguments
 
     public static bool IsClaudeHook(IReadOnlyList<string> args) =>
         args.Count > 0 && (args[0].Equals(ClaudeHookVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeWaitVerb, StringComparison.OrdinalIgnoreCase)
-            || args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeMailVerb, StringComparison.OrdinalIgnoreCase));
+            || args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeMailVerb, StringComparison.OrdinalIgnoreCase)
+            || args[0].Equals(ClaudeRetryVerb, StringComparison.OrdinalIgnoreCase));
 
     // An explicit --json (a person trying the verb by hand) is left as it is.
     public static IReadOnlyList<string> WithHookInput(IReadOnlyList<string> args, Func<string> readInput) =>

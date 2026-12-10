@@ -419,6 +419,33 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.False(File.Exists(script));
     }
 
+    // AUTO MODE'S REFUSAL GOES TO THE USER (task 686bc5c6): with the permission card come a PermissionDenied entry on the
+    // task script and a PreToolUse entry with NO matcher on the retry script, after the dialog's; the card off takes both
+    // and the script. The script is pure ASCII and calls claude-retry only once it found the session's marker.
+    [Fact]
+    public void The_retry_hook_comes_and_goes_with_the_permission_card()
+    {
+        Settled(WithABellAndAStartHook);
+        var script = Path.Combine(Deskbar, "claude-retry-hook.cmd");
+
+        ClaudeSkill.Sync(true, true, home, Deskbar, permissions: true);
+        var hooks = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!;
+        var pre = hooks["PreToolUse"]!.AsArray();
+        Assert.Equal(["AskUserQuestion", null], pre.Select(e => (string?)e!["matcher"]));
+        Assert.Equal(ClaudeSkill.HookCommand(script), (string)pre.Last()!["hooks"]![0]!["command"]!);
+        Assert.Contains("claude-task-hook.cmd", (string)hooks["PermissionDenied"]!.AsArray().Single()!["hooks"]![0]!["command"]!);
+        var text = File.ReadAllText(script);
+        Assert.Contains("claude-retry", text);
+        Assert.True(text.IndexOf(".refused", StringComparison.Ordinal) < text.IndexOf("claude-retry --entry", StringComparison.Ordinal));
+        Assert.All(text, c => Assert.True(c < 128));
+
+        ClaudeSkill.Sync(true, true, home, Deskbar, permissions: false);
+        hooks = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!;
+        Assert.Equal(["AskUserQuestion"], hooks["PreToolUse"]!.AsArray().Select(e => (string?)e!["matcher"]));
+        Assert.Null(hooks["PermissionDenied"]);
+        Assert.False(File.Exists(script));
+    }
+
     // A QUESTION IN CLAUDE CODE'S DIALOG (task 493b7ba9): with the task events comes one PreToolUse entry for the
     // AskUserQuestion tool on the task script, and it goes with them.
     [Fact]
