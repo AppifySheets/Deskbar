@@ -783,7 +783,7 @@ public partial class TasksWindow : Window
                 // A start in flight hides the line's Start Claude on this (task ef2b68c9, StartsClaude).
                 $"{r.Starting}|" +
                 SubtasksSignature(r) + "|" +
-                string.Join('\u0004', r.Comments.Select(c => $"{c.Id}{c.Author}{c.When}{c.Markdown}{c.Settled}")))))),
+                string.Join('\u0004', r.Comments.Select(c => $"{c.Id}{c.Author}{c.When}{c.Markdown}{c.Settled}{c.Mark?.Mark}{c.Mark?.At}")))))),
             string.Join('\u0002', view.Groups.Select(g => $"{g.Header}:" + string.Join('\u0003', g.Rows.Select(ListRowSignature)))),
             // The Inbox's tabs, its page and its own state (TasksWindow.Inbox.cs, task 740a2231); "" in every other view.
             InboxSignature(view));
@@ -814,7 +814,7 @@ public partial class TasksWindow : Window
         // The page's Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing changes its status on the
         // fixer's page and nothing else there.
         FixLinksSignature(r) + "|" +
-        string.Join('\u0004', r.Comments.Select(c => $"{c.Id}{c.Author}{c.When}{c.Markdown}{c.Settled}"));
+        string.Join('\u0004', r.Comments.Select(c => $"{c.Id}{c.Author}{c.When}{c.Markdown}{c.Settled}{c.Mark?.Mark}{c.Mark?.At}"));
 
     // The fixed-by link and the fixed tasks as the page's bands draw them (Deskbar task 29187cc1).
     internal static string FixLinksSignature(TaskRowView r) =>
@@ -3166,7 +3166,9 @@ public partial class TasksWindow : Window
         // Deskbar's offer to move the task, while unanswered (TasksWindow.MoveOffer.cs).
         if (comment is { MoveOffer: { } toName, Settled: false }) parts.Children.Add(MoveOfferButtons(comment.Id, toName));
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
-            : ChatThread.Message(comment, parts, actions, askCaption is null ? null : cardTag);
+            : ChatThread.Message(comment, parts, actions, askCaption is null ? null : cardTag,
+                // Send now beside his held comment's mark (Deskbar task 3fa342e8).
+                sendNow: comment.Mark is { Mark: Deskbar.Core.Tasks.CommentMark.Held } && Actions?.SendHeldNow is { } send ? () => send(comment.Id) : null);
         // A settled comment, when unfolded or on its task's page (task 5ee182cf), is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;
         return placed;

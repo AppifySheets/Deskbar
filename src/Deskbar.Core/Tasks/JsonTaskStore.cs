@@ -136,7 +136,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // OffersMove: TaskComment.OffersMove (Deskbar task bfa53bb3), the workspace Deskbar's move offer names. Left out
         // unless set and read tolerantly, so a value that is no GUID reads as no offer; an older build drops it and keeps the
         // comment as a plain Deskbar line with no buttons.
-        [property: JsonConverter(typeof(TolerantGuidConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OffersMove = null);
+        [property: JsonConverter(typeof(TolerantGuidConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OffersMove = null,
+        // Mark and MarkAt: TaskComment.Delivery (Deskbar task 3fa342e8), "held", "sent" or "read" and when. Left out unless
+        // set and read tolerantly: a word that is none of the three, or a mark with no time, reads as no mark. An older build
+        // drops both and draws the comment with no mark, as it always did.
+        [property: JsonConverter(typeof(TolerantStringConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mark = null,
+        [property: JsonConverter(typeof(TolerantTimeConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? MarkAt = null);
 
     sealed record TaskDto(
         Guid Id,
@@ -443,7 +448,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.Host.HasValue ? s.Host.Value : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
                 c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null,
-                c.OffersMove.HasValue ? c.OffersMove.Value : null)).ToArray(),
+                c.OffersMove.HasValue ? c.OffersMove.Value : null,
+                c.Delivery.HasValue ? c.Delivery.Value.Mark.ToString().ToLowerInvariant() : null,
+                c.Delivery.HasValue ? c.Delivery.Value.At.ToUniversalTime() : null)).ToArray(),
             t.Important, t.Urgent, t.Rank,
             t.GoalId.HasValue ? t.GoalId.Value : null,
             new AssigneeDto(t.Assignee.Kind.ToString().ToLowerInvariant(), t.Assignee.Id, t.Assignee.Name),
@@ -546,7 +553,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
             { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false,
-              OffersMove = c.OffersMove is { } offered ? offered : Maybe<Guid>.None }
+              OffersMove = c.OffersMove is { } offered ? offered : Maybe<Guid>.None,
+              Delivery = DeliveryOf(c.Mark, c.MarkAt) }
             // Deskbar's own lines saved before they had an author of their own (TaskComment.DeskbarAuthor).
             .Attributed()).ToArray())
         {
@@ -701,6 +709,14 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     }
 
     // A string, or absent for any other type.
+    // A comment's mark as stored (CommentDto.Mark, MarkAt): one of the three words with its time, or none. Parsed by name,
+    // never by number, so "2" in a hand-edited file is no mark rather than Read.
+    static Maybe<CommentDelivery> DeliveryOf(string? mark, DateTimeOffset? at) =>
+        mark is not null && at is { } when && !mark.Any(char.IsDigit) && Enum.TryParse<CommentMark>(mark, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
+            ? new CommentDelivery(parsed, when.ToUniversalTime())
+            : Maybe<CommentDelivery>.None;
+
     sealed class TolerantStringConverter : JsonConverter<string?>
     {
         public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

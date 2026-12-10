@@ -498,6 +498,8 @@ public sealed partial class TasksBoard : IDisposable
             FilterClaude: FilterClaude)
         {
             StartClaude = startClaude,
+            // Send now under a held comment of his (Deskbar task 3fa342e8).
+            SendHeldNow = comment => SendHeldNow(comment),
             // "Start when there's room" (Deskbar task a535cefa): only beside a Start Claude on this, so never while Claude
             // cannot be started.
             StartWhenRoom = startClaude is null ? null : startWhenRoom,
@@ -2194,17 +2196,28 @@ public sealed partial class TasksBoard : IDisposable
 
     /// <summary>
     /// A comment from Petre (no session), shown as "you". Its thread stays open to show it. Inside the usage reserve, on a
-    /// task whose session it would wake, it asks first (task 7b445bda, Core's ReserveAsk): No posts nothing, and the
-    /// failure keeps the words in the box (TasksWindow.Post, TaskDetailWindow.Post put them back on a refusal).
+    /// task whose session it would wake, it asks first (task 7b445bda, Core's ReserveAsk). No posts it HELD (Deskbar task
+    /// 3fa342e8): on the task with the Held mark, handed to the session once the limits are back or when he clicks Send now
+    /// under it. It used to post nothing and leave the words in the box.
     /// </summary>
     // `stopsTurn` (task 060f6502): posted with "Stop Claude's turn and send now" ticked, so the task's working session is
-    // stopped and resumed with it (TaskService.Comment, CommentWaker's STOP AND SEND).
+    // stopped and resumed with it (TaskService.Comment, CommentWaker's STOP AND SEND). A held comment stops nothing: No
+    // was his word that it should not spend the reserve now.
     public Result Comment(Guid id, string markdown, bool stopsTurn = false)
     {
-        if (!goPastReserve(id, OwnWork.Comment)) return Report(Result.Failure(NotPastReserve), id);
+        var held = !goPastReserve(id, OwnWork.Comment);
         expanded.Add(id);
-        return Report(tasks.Comment(id, Maybe<string>.None, markdown, stopsTurn: stopsTurn), id);
+        return Report(tasks.Comment(id, Maybe<string>.None, markdown, stopsTurn: stopsTurn && !held, held: held), id);
     }
+
+    /// <summary>
+    /// Send now under a comment of his held until the limits are back (Deskbar task 3fa342e8): it goes to the session at
+    /// once. Inside the reserve it asks first, as a comment does (OwnWork.SendHeld); No leaves it held.
+    /// </summary>
+    public Result SendHeldNow(Guid comment) =>
+        TaskOfComment(comment) is { } task && !goPastReserve(task, OwnWork.SendHeld)
+            ? Report(Result.Failure(NotPastReserve), task)
+            : Report(tasks.SendNow(comment), TaskOfComment(comment));
 
     /// <summary>
     /// An answer button: option <paramref name="index"/> of the question the task waits on, posted as Petre's comment with
@@ -2817,6 +2830,8 @@ public sealed partial class TasksBoard : IDisposable
             MoveOffer = comment.OffersMove.HasValue && manager.State.Workspaces.Any(w => w.Id == comment.OffersMove.Value)
                 ? NameOf(comment.OffersMove)
                 : null,
+            // His comment's held, sent or read mark (Deskbar task 3fa342e8).
+            Mark = comment.Delivery.HasValue ? comment.Delivery.Value : null,
         };
     }
 
@@ -2967,6 +2982,14 @@ internal sealed record TaskCommentView(Guid Id, string Author, bool ByClaude, st
     /// "Keep it here" under it.
     /// </summary>
     public string? MoveOffer { get; init; }
+
+    /// <summary>
+    /// Where his own comment stands on its way to the session (Deskbar task 3fa342e8, TaskComment.Delivery): held, sent or
+    /// read, with when, or none (not his, or nothing has acted on it). ChatThread draws it under the bubble, a shape and
+    /// its word together: a clock and "held until the limits are back", one tick and "sent, not read yet", two ticks and
+    /// "read 15:10".
+    /// </summary>
+    public CommentDelivery? Mark { get; init; }
 }
 
 /// <summary>What the small line under a chat bubble says (ChatThread.Grouped decides it, task da1e1188).</summary>
@@ -3476,6 +3499,12 @@ internal sealed partial record TasksWindowActions(
 {
     /// <summary>"Start Claude on this" (Task 9): the line menu's item and the thread's button. None, neither shows.</summary>
     public Action<Guid>? StartClaude { get; init; }
+
+    /// <summary>
+    /// Send now under a comment of his held until the limits are back (Deskbar task 3fa342e8, TasksBoard.SendHeldNow), by
+    /// the comment's id. None, a held comment shows its mark with no Send now.
+    /// </summary>
+    public Action<Guid>? SendHeldNow { get; init; }
 
     /// <summary>
     /// "Start when there's room" (Deskbar task a535cefa): the line menu's item under Start Claude on this, a start that

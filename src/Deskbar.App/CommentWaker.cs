@@ -141,6 +141,115 @@ sealed class CommentWaker : IDisposable
     static readonly TimeSpan HandedLately = TimeSpan.FromSeconds(60);
     readonly IDisposable subscription;
 
+    // --- held, sent, read (Deskbar task 3fa342e8) ---------------------------------------------------------------------
+    //
+    // Petre: "no should send it and have session see it when the limits are back. each message i send should have a clear
+    // indication for whether it's been sent and read by the session or not". Two parts here, the third (the marks on the
+    // page) is ChatThread's.
+    //
+    // HELD UNTIL THE LIMITS ARE BACK. No to the reserve question (ReserveAsk) used to leave his comment in the box, unsent.
+    // Now it is posted with the Held mark (TaskService.Comment's `held`), and its delivery carries WaitsForLimits: while
+    // InReserve says usage is inside the reserve it waits in `held`, like Deskbar's own messages waiting for a slot, and
+    // Released lets it go the first list after the reserve is over (not for a slot: it is his comment, which skips the pace
+    // once it goes). Send now under it (TaskService.SendNow) takes the Held mark off and lets it go at once (SendHeld). A
+    // restart keeps it held: the queue's file keeps its entry (Park), and Replay reads the mark again.
+    //
+    // SENT AND READ. Every road a comment takes says where it went, by the comment's id (TaskService.MarkComments, which
+    // moves a mark only forward and only on his own comments):
+    //   * into a session's inbox or mid-turn file (Into): Sent. Nobody has taken it yet.
+    //   * by a resume that went out (Resumed), or a new session or run started for it: Read. The resume's prompt is the
+    //     comment; a new session reads the thread first (ClaudeStart.CarryOn).
+    //   * a Sent comment becomes Read once nothing waits in any of its task's sessions' inboxes or mid-turn files (Unread,
+    //     on every list and before each new comment lands): the waiter claims the inbox by renaming it away, and the mail
+    //     hook claims the mid-turn file the same way, each only to hand the words to the session at once. Deskbar has no
+    //     callback from the waiter, which by design never calls back after it registers (CommentInbox's header), so the
+    //     empty inbox is the witness. Words Deskbar took out itself (a stranded comment's retry, a stop and send) went by a
+    //     resume, which marks them Read too.
+    // Nothing else is marked: a comment on a task no session works on, one Nothing could deliver, or one of the manager's.
+
+    /// <summary>
+    /// Whether usage is inside the reserve now (ClaudeSessions.InReserve in the App, the reserve the question asks about):
+    /// his held comment waits while it is. None, never: a held comment goes at once.
+    /// </summary>
+    public Func<bool> InReserve { get; init; } = () => false;
+
+    // Send now on held comments, by the delivery let go: merged into the one queue like Released.
+    readonly System.Reactive.Subjects.Subject<Delivery> sentNow = new();
+
+    // Whether his comment is still held on the board: Send now takes the mark off, so a delivery queued with WaitsForLimits
+    // before that click goes on instead of waiting again.
+    // Looked up on any task, not only the delivery's: a comment on a batch's subtask is delivered under the batch's id.
+    bool StillHeld(Delivery delivery) =>
+        delivery.CommentId.TryGetValue(out var commentId)
+        && tasks.Board.Tasks.Any(t => t.Comments.Any(c => c.Id == commentId && c.Held));
+
+    // Send now: a held delivery of that comment leaves `held` and goes through the queue at once. One still in the queue
+    // needs nothing: its turn reads the mark, which is gone (StillHeld). One the waker holds nowhere (review of the
+    // branch: a Released that ran while Claude tasks were off, a replay that dropped it) is queued afresh from the board,
+    // so Send now never only takes the mark off and leaves the words undelivered.
+    void SendHeld(Guid commentId)
+    {
+        var found = held.Where(h => h.CommentId.HasValue && h.CommentId.Value == commentId).ToList();
+        if (found.Count == 0)
+        {
+            bool queued;
+            lock (queueGate)
+                queued = queuedByUser.Concat(queuedRest).Any(q => q.CommentId.HasValue && q.CommentId.Value == commentId);
+            if (queued) return;
+            tasks.Board.Tasks.TryFirst(t => t.Comments.Any(c => c.Id == commentId))
+                .Tap(task =>
+                {
+                    trace?.Invoke($"comment waker: a held comment on {task.Id} the waker no longer had goes now, the user sent it");
+                    sentNow.OnNext(CommentDelivery(task.Id, task.Comments.First(c => c.Id == commentId)) with { WaitsForLimits = false });
+                });
+            return;
+        }
+        held = held.RemoveRange(found);
+        found.Where(h => h.HeldAs is { }).ToList().ForEach(h => heldSince = heldSince.Remove(h.HeldAs!.Value));
+        ReportHeld();
+        found.ForEach(h =>
+        {
+            trace?.Invoke($"comment waker: a held comment on {h.TaskId} goes now, the user sent it");
+            sentNow.OnNext(h with { WaitsForLimits = false, HeldAs = null });
+        });
+    }
+
+    // The comment a delivery carries, as a list for MarkComments; none for Deskbar's own messages.
+    static IReadOnlyCollection<Guid> CommentOf(Delivery delivery) =>
+        delivery.CommentId.TryGetValue(out var commentId) ? [commentId] : [];
+
+    // Read: the comment went by a resume or a start that reads it at once; with it, whatever else of the task's was
+    // waiting and has now been taken (Unread).
+    void MarkRead(Guid taskId, Delivery delivery)
+    {
+        tasks.MarkComments(CommentOf(delivery), CommentMark.Read);
+        Unread(taskId);
+    }
+
+    // A task's Sent comments become Read once none of its sessions has anything waiting in its inbox or mid-turn file (see
+    // SENT AND READ above). A task with no Sent comment costs no file look.
+    void Unread(Guid taskId) =>
+        tasks.Board.Tasks.TryFirst(t => t.Id == taskId)
+            .Map(task => task.Comments.Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent).Select(c => c.Id).ToArray())
+            .Where(sent => sent.Length > 0)
+            .Where(_ => !ReadersOf(taskId).Any(session => inbox.Waiting(session.Id)))
+            .Tap(sent => tasks.MarkComments(sent, CommentMark.Read));
+
+    // The sessions whose inboxes a task's comments can wait in: its own, and its batch's when it is a batch's subtask (review
+    // of the branch): such a comment goes to the batch's session (DeliverOnce), while the subtask's own sessions stood down,
+    // so looking only at those would mark it read while it still waits in the batch session's inbox.
+    IEnumerable<TaskSession> ReadersOf(Guid taskId) =>
+        tasks.Board.Tasks.Where(t => t.Id == taskId).SelectMany(t => t.Sessions)
+            .Concat(tasks.Board.BatchOf(taskId).Map(batch => batch.Sessions).GetValueOrDefault([]));
+
+    // On every list: every open task with a Sent comment is looked at (Unread).
+    void UnreadAll() =>
+        tasks.Board.Tasks
+            .Where(t => t.IsOpen && t.Comments.Any(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent))
+            .Select(t => t.Id)
+            .ToList()
+            .ForEach(Unread);
+
     /// <summary>
     /// Whether a session has not begun (ClaudeSessions.Unbegun, Deskbar-reports #32): it has no transcript at all. With "listed with no process" it makes a
     /// session waiting on a question at its start (WaitingAtStart.Of), for which CommentWake.Plan answers WaitsAtStart and
@@ -368,6 +477,8 @@ sealed class CommentWaker : IDisposable
         // a restart dropped it. One arrival, one turn, so every delivery still gets exactly one.
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
             .Merge(retries).Merge(released).Merge(typedRetries).Merge(unpicked).Merge(replayed)
+            // His held comment sent now (Deskbar task 3fa342e8, SendHeld).
+            .Merge(sentNow)
             .Where(_ => enabled())
             .Do(Queue)
             .Select(_ => Observable.Defer(() => Next() is not { } delivery
@@ -397,8 +508,15 @@ sealed class CommentWaker : IDisposable
                 stopped = true;
                 trace?.Invoke($"comment waker: stopped by {error.Message}");
             });
+        // HELD, SENT, READ (Deskbar task 3fa342e8, above): Send now lets a held comment go, and every list turns the Sent
+        // comments whose inboxes were claimed into Read. Both on the UI thread, where the board's sources and `live` emit.
+        marks = new System.Reactive.Disposables.CompositeDisposable(
+            tasks.SentNow.Subscribe(SendHeld),
+            live.Subscribe(_ => UnreadAll(), error => trace?.Invoke($"comment waker: read marks stopped by {error.Message}")));
         Replay();
     }
+
+    readonly IDisposable marks;
 
     // --- the queue: the user's own first (THE USER'S OWN GO FIRST, above) --------------------------------------------
 
@@ -514,7 +632,9 @@ sealed class CommentWaker : IDisposable
             .Select(entry => (Entry: entry, Comment: tasks.Board.Tasks.FirstOrDefault(t => t.Id == entry.TaskId && t.IsOpen)?.Comments
                 .FirstOrDefault(c => c.Id == entry.CommentId)))
             .ToList();
-        var dropped = found.Where(f => f.Comment is null || now - f.Entry.At > PendingComments.KeptFor).ToList();
+        // A comment of his still held until the limits are back (Deskbar task 3fa342e8, review) is never too old: the week's
+        // reserve can hold it for days, and it shows Held on the task, so dropping it would leave a promise nobody keeps.
+        var dropped = found.Where(f => f.Comment is null || now - f.Entry.At > PendingComments.KeptFor && !f.Comment.Held).ToList();
         dropped.ForEach(f =>
         {
             trace?.Invoke($"comment waker: a comment on {f.Entry.TaskId} queued before the restart is not sent again, "
@@ -536,9 +656,18 @@ sealed class CommentWaker : IDisposable
     // A comment of the user's or the manager's as a delivery (TaskService.Commented, or Replay after a restart).
     // `stopsTurn`: the user ticked "Stop Claude's turn and send now" (task 060f6502, STOP AND SEND in DeliverOnce). A
     // replay after a restart never carries it: the turn it was meant to stop is over by then.
-    Delivery CommentDelivery(Guid taskId, TaskComment comment, bool stopsTurn = false) =>
+    // THE WORDS AS THEY ARE WHEN IT GOES (Deskbar task 3fa342e8, review): a comment held until the limits are back can wait
+    // hours, and he may edit it meanwhile (Edit under his bubble). The words are read from the board when the delivery is
+    // composed, so the edited text goes, as it would after a restart; a comment gone from the board keeps the words it had.
+    Delivery CommentDelivery(Guid taskId, TaskComment comment, bool stopsTurn = false)
+    {
+        string Words() => tasks.Board.Tasks.SelectMany(t => t.Comments).FirstOrDefault(c => c.Id == comment.Id)?.Markdown ?? comment.Markdown;
+        return CommentDeliveryOf(taskId, comment, stopsTurn, Words);
+    }
+
+    Delivery CommentDeliveryOf(Guid taskId, TaskComment comment, bool stopsTurn, Func<string> words) =>
         new(taskId, comment.ByManager ? "the manager's comment" : "a comment",
-            task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown), comment.ByManager))
+            task => SessionBriefing.Commented(task, tasks.ExpandImages(words()), comment.ByManager))
         {
             CommentId = comment.Id,
             ByUser = !comment.ByManager,
@@ -552,16 +681,18 @@ sealed class CommentWaker : IDisposable
             // A comment reaches a session in the middle of a turn at its next tool call (task 7bd78518, MidTurn).
             MidTurn = true,
             StopsTurn = stopsTurn && !comment.ByManager,
-            Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown), comment.ByManager,
-                await KnownSkill(task, comment.Markdown)),
+            // Posted with No to the reserve question, or queued again after a restart while still held (Deskbar task 3fa342e8).
+            WaitsForLimits = comment.Held,
+            Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(words()), comment.ByManager,
+                await KnownSkill(task, words())),
             // The user's own comment that opens with a skill Claude Code runs only when typed goes as the session's typed
             // prompt (TYPED, below Deliver; Deskbar-reports #13). Not the manager's: it is not the user typing, and the flag
             // is there to keep a model from starting the skill on its own.
-            Typing = comment.ByManager ? null : async task => (await UserOnlySkill(task, comment.Markdown))
-                .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(comment.Markdown))),
-            NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(comment.Markdown),
-                skill: ClaudeSkills.SkillOf(comment.Markdown.TrimStart()), userOnly: true,
-                skillFile: ClaudeSkills.SkillOf(comment.Markdown.TrimStart()).Bind(name => SkillFileOf(task, name))),
+            Typing = comment.ByManager ? null : async task => (await UserOnlySkill(task, words()))
+                .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(words()))),
+            NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(words()),
+                skill: ClaudeSkills.SkillOf(words().TrimStart()), userOnly: true,
+                skillFile: ClaudeSkills.SkillOf(words().TrimStart()).Bind(name => SkillFileOf(task, name))),
         };
 
     // EVERY DELIVERY RUNS ON THE THREAD THE WAKER WAS BUILT ON, Deskbar's UI thread (task 80d999cf). Deliver touches the
@@ -654,6 +785,9 @@ sealed class CommentWaker : IDisposable
         // background session in a turn, it goes by a stop and a resume, with everything still unread put before it (STOP
         // AND SEND in DeliverOnce), instead of waiting for the turn's next tool call or its end.
         public bool StopsTurn { get; init; }
+        // WaitsForLimits: his comment posted with No to the reserve question (Deskbar task 3fa342e8, HELD UNTIL THE LIMITS ARE
+        // BACK): held while usage is inside the reserve and the comment still carries its Held mark (StillHeld).
+        public bool WaitsForLimits { get; init; }
         // ResumedLine: the thread's line once a resume with it went out, in place of the road's own (a comment not picked
         // up, Restart). Written only after the resume answered, so the thread never claims a restart that did not happen
         // (Deskbar task 6dd2fd82: the line said "Deskbar restarted the session" while the words sat in its inbox).
@@ -735,11 +869,25 @@ sealed class CommentWaker : IDisposable
         // none, and the comment still starts its first run (FreshRun below). Any other task without a session is a plain
         // note, which has nothing to wake.
         if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is not { } task || (task.Sessions.Count == 0 && !task.IsBetweenRuns))
+        {
+            // His held comment on a task no session can take any more (Deskbar task 3fa342e8, review): nothing will send it,
+            // so it does not go on saying it waits for the limits.
+            if (StillHeld(delivery)) delivery.CommentId.Tap(commentId => tasks.Unhold(commentId));
             return System.Reactive.Unit.Default;
+        }
         // A delivery that waited in the queue can be moot by now (StillDue, set by the regenerate request only).
         if (delivery.StillDue is { } due && !due())
         {
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} dropped, no longer due");
+            return System.Reactive.Unit.Default;
+        }
+        // HELD UNTIL THE LIMITS ARE BACK (Deskbar task 3fa342e8, above): his comment posted with No to the reserve question
+        // waits while usage is inside the reserve, before anything else is planned for it. Released lets it go once the
+        // reserve is over, and Send now (SendHeld, or the mark gone, StillHeld) at once.
+        if (delivery.WaitsForLimits && StillHeld(delivery) && InReserve())
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {taskId} waits until usage is out of the reserve, the user said no to sending it now");
+            Hold(delivery);
             return System.Reactive.Unit.Default;
         }
         // A typed comment's words are the comment itself, and only a resume carries them (TYPED, below Deliver).
@@ -885,7 +1033,7 @@ sealed class CommentWaker : IDisposable
                     var intoTurn = midTurn.HasValue
                         || listed.Any(agent => agent.SessionId == sessionId && InTurn(agent));
                     Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, turnBegan: midTurn,
-                        intoTurn: intoTurn);
+                        intoTurn: intoTurn, comment: CommentOf(delivery));
                     // Into the inbox of a running session with a live waiter: that waiter takes it within seconds and ends.
                     if (midTurn.HasNoValue && !Lapsed(sessionId) && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess))
                         waiterTook = waiterTook.SetItem(sessionId, DateTimeOffset.UtcNow);
@@ -1029,6 +1177,8 @@ sealed class CommentWaker : IDisposable
                 if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
                 (startRun?.Invoke(taskId, delivery.ByUser) ?? Result.Failure("Deskbar cannot start runs yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a run of the recurring task"))
+                    // The run reads the thread first (Deskbar task 3fa342e8): the comment counts as read.
+                    .Tap(() => MarkRead(taskId, delivery))
                     .TapError(e => tasks.Note(taskId, $"No run was started for {delivery.What} between runs: {e}"));
                 break;
             // No session of the task is left to resume (task b3da6664): the user's comment starts a new one, which reads
@@ -1043,6 +1193,8 @@ sealed class CommentWaker : IDisposable
                 if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
                 (startNew?.Invoke(task, delivery.ByUser) ?? Result.Failure("Deskbar cannot start sessions yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
+                    // The new session reads the thread first (ClaudeStart.CarryOn; Deskbar task 3fa342e8): read.
+                    .Tap(() => MarkRead(taskId, delivery))
                     .Tap(() => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? StartedNewLineFor(tasks.Board.MovedOnTo(taskId))
                         : StartedNewForWatchLine))
@@ -1268,6 +1420,8 @@ sealed class CommentWaker : IDisposable
         trace?.Invoke($"comment waker: {session.Id} {(result.IsSuccess ? "resumed with the comment" : typed ? $"not resumed ({result.Error}), the typed comment waits for the next list" : $"not resumed ({result.Error}), the comment waits in its inbox")}");
         if (result.IsFailure && typed) WaitTyped(delivery with { TypedTries = (delivery.TypedTries ?? 0) + 1 });
         else if (result.IsFailure) Strand(taskId, session.Id, message, delivery);
+        // The resume's prompt is the comment (Deskbar task 3fa342e8): read as the session starts.
+        else MarkRead(taskId, delivery);
         return result;
     }
 
@@ -1297,7 +1451,7 @@ sealed class CommentWaker : IDisposable
     // handing the next typed turn to the comment.
     void Strand(Guid taskId, string sessionId, string message, Delivery delivery)
     {
-        Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null);
+        Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, comment: CommentOf(delivery));
         if (!delivery.ByUser && delivery.Retrying is null) return;
         var parked = delivery.Retrying is { } retried
             ? retried with { Attempts = retried.Attempts + 1 }
@@ -1599,7 +1753,9 @@ sealed class CommentWaker : IDisposable
     /// <summary>How many of Deskbar's own messages wait here for a slot (the bar's "4 wait", ClaudeSessions.Waiting).</summary>
     // Not those of a task he held (review of PR 2): they wait for him, not for a slot, and a hold never ends by itself, so
     // counting them kept the usage meter reading every few minutes, and the bar's "N wait" up, for as long as it lasted.
-    public int HeldCount => held.Count(h => !heldByYou(h.TaskId));
+    // Nor his own comment held until the limits are back (Deskbar task 3fa342e8, review): it is not one of Deskbar's
+    // messages waiting for a slot, and the reserve's end, not a slot, lets it go.
+    public int HeldCount => held.Count(h => !heldByYou(h.TaskId) && !h.WaitsForLimits);
 
     void Hold(Delivery delivery)
     {
@@ -1626,15 +1782,19 @@ sealed class CommentWaker : IDisposable
         if (delivery.HeldAs is null)
         {
             heldSince = heldSince.SetItem(placed.HeldAs!.Value, DateTimeOffset.UtcNow);
-            LogMessage(delivery.TaskId, heldByYou(delivery.TaskId)
-                ? UsageEvents.MessageHeldByYou(delivery.What, LogTitleOf(delivery.TaskId))
-                : UsageEvents.MessageHeld(delivery.What, LogTitleOf(delivery.TaskId), HeldCount));
+            // His comment held until the limits are back (Deskbar task 3fa342e8) is not a message held for a slot, and the
+            // usage log's words would say it was; its own trace line in DeliverOnce says why it waits.
+            if (!delivery.WaitsForLimits)
+                LogMessage(delivery.TaskId, heldByYou(delivery.TaskId)
+                    ? UsageEvents.MessageHeldByYou(delivery.What, LogTitleOf(delivery.TaskId))
+                    : UsageEvents.MessageHeld(delivery.What, LogTitleOf(delivery.TaskId), HeldCount));
         }
-        else LogMessage(delivery.TaskId, UsageEvents.MessageHeldAgain(delivery.What, LogTitleOf(delivery.TaskId)));
+        else if (!delivery.WaitsForLimits) LogMessage(delivery.TaskId, UsageEvents.MessageHeldAgain(delivery.What, LogTitleOf(delivery.TaskId)));
         // Its entry in the queue's file stays while it is held (Park, Finished).
         Park(delivery);
         if (delivery.SaysHeld && delivery.HeldAs is null) tasks.Note(delivery.TaskId, HeldLine(delivery.What));
-        trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
+        if (!delivery.WaitsForLimits)
+            trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} waits for a free slot under the usage pace, {held.Count} held");
     }
 
     // Tells TaskService which tasks have a message waiting here for a slot (Deskbar task bb52a87a, TaskService.WaitingForSlot):
@@ -1645,7 +1805,8 @@ sealed class CommentWaker : IDisposable
     // one-at-a-time queue behind earlier deliveries, and a resume that compacts first can take minutes. Were it dropped from
     // the report at release, the stall rule would stop dating a standing ask from now, hand the task back after Answer
     // with the asked mark, and Deliver would then drop the ask as no longer due: a session never asked, marked as asked.
-    void ReportHeld() => tasks.WaitingForSlot(held.Where(h => !heldByYou(h.TaskId)).Select(h => h.TaskId)
+    // Nor his own comment held until the limits are back (Deskbar task 3fa342e8): it waits for the reserve to end, not a slot.
+    void ReportHeld() => tasks.WaitingForSlot(held.Where(h => !heldByYou(h.TaskId) && !h.WaitsForLimits).Select(h => h.TaskId)
         .Concat(releasing.Values.Select(r => r.TaskId)));
 
     // The messages Released let go that Deliver has not finished yet, by their place in the held queue (HeldAs), with when
@@ -1701,6 +1862,19 @@ sealed class CommentWaker : IDisposable
         releasing = releasing.RemoveRange(lapsed);
         heldSince = heldSince.RemoveRange(lapsed.Where(place => !held.Any(h => h.HeldAs == place)));
         ReportHeld();
+        // HIS HELD COMMENTS GO ONCE THE LIMITS ARE BACK (Deskbar task 3fa342e8, above), free slot or not: once it goes it is
+        // his comment like any other, which skips the pace. One whose Held mark is gone (Send now) goes too. They are kept
+        // out of the slot rules below, which are for Deskbar's own messages.
+        var reserve = InReserve();
+        var limitsBack = held.Where(h => h.WaitsForLimits && (!reserve || !StillHeld(h))).ToList();
+        held = held.RemoveRange(limitsBack);
+        limitsBack.ForEach(h =>
+        {
+            trace?.Invoke($"comment waker: a held comment on {h.TaskId} goes, {(reserve ? "the user sent it" : "usage is out of the reserve")}");
+            if (h.HeldAs is { } place) heldSince = heldSince.Remove(place);
+        });
+        if (limitsBack.Count > 0) ReportHeld();
+        var stillHeld = held.Where(h => h.WaitsForLimits).ToList();
         var free = freeSlots();
         // A manager's relay of his words (PastPace) held only by his hold (task 7b445bda) goes as soon as the hold is gone,
         // free slot or not: it skips the pace, as it would have had the task not been held.
@@ -1710,14 +1884,15 @@ sealed class CommentWaker : IDisposable
         // held after the user's comments woke that session: two watch nudges waited behind a pace of 0 while the very
         // session they were for worked. A session in a turn reads its inbox at that turn's Stop, inside a turn the cap
         // already counts, so its messages go now, free slot or not (DeliverOnce's StartsTurn agrees: no hold for them).
-        var intoTurn = held.Where(h => !relays.Contains(h) && !heldByYou(h.TaskId) && ChosenInTurn(h.TaskId, listed)).ToList();
+        var intoTurn = held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !heldByYou(h.TaskId) && ChosenInTurn(h.TaskId, listed)).ToList();
         // BESIDE THE BUSY MACHINE (Deskbar task c200edf4, PastBusy above): with no slot free because the machine is busy,
         // the messages it does not hold (a finished task's, a deploy check) go on the slots the usage would leave. Outside a
         // spell freeSlotsBesideBusy is freeSlots, so this adds nothing then.
         var besideBusy = free > 0 ? 0 : Math.Max(0, freeSlotsBesideBusy());
-        if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0) return [];
+        var letGo = limitsBack.Select(h => h with { HeldAs = null }).ToList();
+        if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0) return letGo;
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId))
+        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId))
                     .Where(h => free > 0 || PastBusy(h)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
             .Take(free > 0 ? free : besideBusy).ToList();
         var going = relays.Concat(intoTurn).Concat(bySlot).ToList();
@@ -1733,7 +1908,7 @@ sealed class CommentWaker : IDisposable
                 ? UsageEvents.MessageGoesIntoTurn(h.What, LogTitleOf(h.TaskId), Waited(h))
                 : UsageEvents.MessageGoes(h.What, LogTitleOf(h.TaskId), Waited(h)));
         });
-        return going;
+        return letGo.Concat(going).ToList();
     }
 
     bool HeldByLimit(Guid taskId, string sessionId) =>
@@ -1896,13 +2071,18 @@ sealed class CommentWaker : IDisposable
     // the turn after it is charged to it as before; a mid-turn hand-over starts no turn of its own.
     // `intoTurn`: the session was in a turn when the words landed (task b99ae6c5, WakeEntry.IntoTurn), so the entry is marked
     // as one that did not start the turn running now.
+    // `comment`: his comment among the words (Deskbar task 3fa342e8), marked Sent once they are written. Before they are,
+    // the task's earlier Sent comments are read if their inboxes are empty now (Unread): otherwise the new words would
+    // fill the inbox again and keep those marked unread until the next claim.
     void Into(Guid taskId, string sessionId, string message, WakeReason reason, bool recorded = true, Maybe<DateTimeOffset> turnBegan = default,
-        bool intoTurn = false)
+        bool intoTurn = false, IReadOnlyCollection<Guid>? comment = null)
     {
         var landed = DateTimeOffset.UtcNow;
+        Unread(taskId);
         (turnBegan.TryGetValue(out var began) ? inbox.DeliverNow(sessionId, message, began) : inbox.Deliver(sessionId, message))
             .Tap(() => trace?.Invoke($"comment waker: a comment is in {sessionId}'s {(turnBegan.HasValue ? "mid-turn file" : "inbox")}"))
             .Tap(() => { if (recorded) recordWake(new WakeEntry(landed, sessionId, Maybe.From(taskId), reason, intoTurn)); })
+            .Tap(() => tasks.MarkComments(comment ?? [], CommentMark.Sent))
             .TapError(e => tasks.Note(taskId, e));
     }
 
@@ -1932,5 +2112,9 @@ sealed class CommentWaker : IDisposable
             ? began
             : Maybe<DateTimeOffset>.None;
 
-    public void Dispose() => subscription.Dispose();
+    public void Dispose()
+    {
+        subscription.Dispose();
+        marks.Dispose();
+    }
 }

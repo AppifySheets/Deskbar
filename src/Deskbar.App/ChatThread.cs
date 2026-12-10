@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
 
@@ -79,11 +80,18 @@ static class ChatThread
     /// 85218923), then "you and time, both can be merged" (task da1e1188). An event line, a day line or another author
     /// ends a run.
     /// </summary>
+    // A comment of his still held or not yet read (Deskbar task 3fa342e8) keeps its line even inside a run: its mark is on
+    // that line, and a mark shown only on hover would not tell him at a glance which of his words Claude has not seen yet.
     internal static IReadOnlyList<TaskCommentView> Grouped(IReadOnlyList<TaskCommentView> comments)
     {
         var signs = SignsOf(comments.Select((comment, index) =>
             (JoinsNext: index < comments.Count - 1 && SameRun(comment, comments[index + 1]), comment.At)).ToArray());
-        return comments.Select((comment, index) => comment with { Sign = signs[index] }).ToArray();
+        return comments.Select((comment, index) => comment with
+        {
+            Sign = signs[index] == BubbleSign.Bare && comment.Mark is { Mark: CommentMark.Held or CommentMark.Sent }
+                ? BubbleSign.Timed
+                : signs[index],
+        }).ToArray();
     }
 
     /// <summary>
@@ -237,10 +245,16 @@ static class ChatThread
     /// radius and padding), as wide as the thread rather than a bubble's share of it, carrying that tag. The line under it
     /// and its actions are the same as under any bubble.
     /// </remarks>
-    public static FrameworkElement Message(TaskCommentView comment, UIElement content, IReadOnlyList<Button> actions, string? askTag = null)
+    // `sendNow`, when given, is Send now beside a held comment's mark (Deskbar task 3fa342e8, TasksBoard.SendHeldNow).
+    public static FrameworkElement Message(TaskCommentView comment, UIElement content, IReadOnlyList<Button> actions, string? askTag = null,
+        Action? sendNow = null)
     {
         var card = askTag is not null;
         var mine = comment.Who == CommentAuthor.You;
+        // HELD UNTIL THE LIMITS ARE BACK (Deskbar task 3fa342e8, option A of the mockup
+        // https://claude.ai/artifact/Hx8cDPTZrH6xKQGoKbaexU): his held comment is an outline, dashed in his bubble's blue,
+        // rather than a filled bubble, so it reads as not gone yet before the mark under it is read.
+        var held = mine && !card && comment.Mark is { Mark: CommentMark.Held };
         var bubble = new Border
         {
             Background = mine ? L.MineFill : comment.Who == CommentAuthor.Manager ? L.ManagerFill : L.ClaudeFill,
@@ -261,9 +275,10 @@ static class ChatThread
             bubble.CornerRadius = new CornerRadius(14);
             bubble.Padding = new Thickness(12, 9, 12, 10);
         }
+        if (held) bubble.Background = Brushes.Transparent;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden };
         actions.ToList().ForEach(button => buttons.Children.Add(button));
-        var (meta, author, time) = Meta(comment, mine);
+        var (meta, author, time) = Meta(comment, mine, sendNow);
         // The time beside a bare bubble (one with no line under it, task da1e1188), on its inner side and level with its
         // foot, where the line under it would have started. It stands in a zero-width Canvas at the bubble's inner edge,
         // so it is drawn over the empty side of the thread and takes no room: the bubble is laid out exactly as without
@@ -290,6 +305,18 @@ static class ChatThread
                 new Canvas { Width = 0, HorizontalAlignment = mine ? HorizontalAlignment.Left : HorizontalAlignment.Right, Children = { side } },
             },
         };
+        // The dashed edge of a held bubble, over it and as large: a Border cannot dash its edge, a Rectangle can.
+        if (held)
+            line.Children.Insert(1, new System.Windows.Shapes.Rectangle
+            {
+                Tag = HeldEdgeTag,
+                Stroke = HeldEdge,
+                StrokeThickness = 1.5,
+                StrokeDashArray = [4, 3],
+                RadiusX = 12,
+                RadiusY = 12,
+                IsHitTestVisible = false,
+            });
         var column = new StackPanel
         {
             // Transparent rather than none, so the whole bubble-and-time block takes the mouse and the actions do not
@@ -358,7 +385,8 @@ static class ChatThread
     // "you · 21:21" under the last bubble of a run, "21:15" alone under one followed later (task 85218923), and no line
     // at all under one followed within CloseGap (task da1e1188). Signing.Apply also puts the actions on its inner side
     // (left under Petre's bubble, right under the others).
-    static (StackPanel Meta, TextBlock Author, TextBlock Time) Meta(TaskCommentView comment, bool mine)
+    // His comment's mark follows the time on that line (Deskbar task 3fa342e8, MarkOf).
+    static (StackPanel Meta, TextBlock Author, TextBlock Time) Meta(TaskCommentView comment, bool mine, Action? sendNow)
     {
         var author = AuthorName(comment);
         var time = Time(comment, HorizontalAlignment.Left);
@@ -368,6 +396,7 @@ static class ChatThread
             VerticalAlignment = VerticalAlignment.Center,
             Children = { author, time },
         };
+        if (mine && MarkOf(comment, sendNow) is { } mark) signed.Children.Add(mark);
         var meta = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -380,6 +409,95 @@ static class ChatThread
 
     /// <summary>The Tag of the author's name under a bubble, for the tests.</summary>
     internal const string AuthorTag = "comment-author";
+
+    // --- held, sent, read (Deskbar task 3fa342e8) -------------------------------------------------------------------------
+    //
+    // Petre: "each message i send should have a clear indication for whether it's been sent and read by the session or
+    // not". Option A of the mockup (https://claude.ai/artifact/Hx8cDPTZrH6xKQGoKbaexU), the one he picked: a shape AND its
+    // word, so it reads without learning the shapes, and in grey too. A clock for held, one tick for sent, two ticks for
+    // read, the way messaging apps mark delivery. Only under his own bubbles, and only once Deskbar has acted on the
+    // comment (TaskCommentView.Mark); an older comment shows nothing rather than a guess.
+
+    /// <summary>The Tag of a comment's mark under its bubble, for the tests.</summary>
+    internal const string MarkTag = "comment-mark";
+
+    /// <summary>The Tag of a held bubble's dashed edge, for the tests.</summary>
+    internal const string HeldEdgeTag = "comment-held-edge";
+
+    // Amber for held (it waits on something), the light blue of a link for read; sent stays in the line's own grey.
+    static readonly Brush HeldInk = Frozen(0xFF, 0xFB, 0xBF, 0x24);
+    static readonly Brush SentInk = Frozen(0xFF, 0xD1, 0xD5, 0xDB);
+    static readonly Brush ReadInk = Frozen(0xFF, 0x93, 0xC5, 0xFD);
+    static readonly Brush HeldEdge = Frozen(0xFF, 0x60, 0xA5, 0xFA);
+
+    // The three shapes, drawn as strokes in a 12 DIP high box (the double tick 14 wide).
+    static readonly Geometry ClockShape = FrozenGeometry("M1,6 A5,5 0 1 1 11,6 A5,5 0 1 1 1,6 M6,3.2 L6,6 L8,7.4");
+    static readonly Geometry TickShape = FrozenGeometry("M1.5,6.5 L4.5,9.5 L10.5,2.5");
+    static readonly Geometry TicksShape = FrozenGeometry("M1,6.5 L4,9.5 L10,2.5 M7,9.5 L13,2.5");
+
+    static Geometry FrozenGeometry(string data)
+    {
+        var geometry = Geometry.Parse(data);
+        geometry.Freeze();
+        return geometry;
+    }
+
+    /// <summary>
+    /// The mark under his comment: "·" then the shape and its word ("held until the limits are back", "sent, not read
+    /// yet", "read 15:10"), and Send now after a held one when <paramref name="sendNow"/> is given. None when the comment
+    /// has no mark.
+    /// </summary>
+    internal static FrameworkElement? MarkOf(TaskCommentView comment, Action? sendNow = null)
+    {
+        if (comment.Mark is not { } mark) return null;
+        var at = mark.At.ToLocalTime();
+        var (shape, width, word, ink, tip) = mark.Mark switch
+        {
+            CommentMark.Held => (ClockShape, 12.0, "held until the limits are back", HeldInk,
+                "Posted, not handed to Claude yet: usage is inside the reserve and you chose to hold it. It goes once the limits are back."),
+            CommentMark.Sent => (TickShape, 12.0, "sent, not read yet", SentInk,
+                "Waiting for the session: in its inbox, or for its next tool call. Claude has not taken it yet."),
+            _ => (TicksShape, 14.0, $"read {at:HH:mm}", ReadInk, $"The session took it into its turn at {at:d MMM yyyy HH:mm}."),
+        };
+        var panel = new StackPanel
+        {
+            Tag = MarkTag,
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = tip,
+            Children =
+            {
+                Dot(new Thickness(0, 0, 4, 0)),
+                new System.Windows.Shapes.Path
+                {
+                    Data = shape,
+                    Stroke = ink,
+                    StrokeThickness = 1.5,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    Width = width,
+                    Height = 12,
+                    Stretch = Stretch.None,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 4, 0),
+                },
+                new TextBlock { Text = word, FontSize = 10, Foreground = mark.Mark == CommentMark.Sent ? L.Dim : ink, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        if (mark.Mark == CommentMark.Held && sendNow is not null)
+        {
+            var link = new Hyperlink(new Run("Send now")) { Foreground = ReadInk, ToolTip = "Send it to the session now, without waiting for the limits" };
+            link.Click += (_, _) => sendNow();
+            panel.Children.Add(Dot(new Thickness(4, 0, 4, 0)));
+            panel.Children.Add(new TextBlock(link) { FontSize = 10, VerticalAlignment = VerticalAlignment.Center });
+        }
+        return panel;
+    }
+
+    // The "·" between the parts of the line under a bubble.
+    static TextBlock Dot(Thickness margin) =>
+        new() { Text = "·", FontSize = 10, Foreground = L.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = margin };
 
     // "you", "Claude" or "Manager", in the colour of its side.
     static TextBlock AuthorName(TaskCommentView comment) => new()

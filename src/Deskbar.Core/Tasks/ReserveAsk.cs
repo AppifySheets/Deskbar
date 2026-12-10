@@ -20,7 +20,10 @@ namespace Deskbar.Core.Tasks;
 //   * OwnWork.RunNow: "Wake now" on a recurring task between runs, which starts its run.
 //   * OwnWork.AddAndStart: an add box's start (Enter, the play button, the camera) on the task it has just added.
 // Yes goes as before: recorded as his wake, so the reserve stop leaves its turn running. No does nothing: the start does
-// not go, the comment stays in its box unsent. An add box's No keeps the task it added, as a plain note that nothing
+// not go. A comment's No posts it HELD (Deskbar task 3fa342e8, Petre: "no should send it and have session see it when the
+// limits are back"): it used to stay in its box unsent, so he had to come back and post it again once the window reset.
+// Now it is on the task with the Held mark, and the app's CommentWaker hands it over once the reserve is over, or at once
+// when he clicks Send now under it (OwnWork.SendHeld, asked the same way while the reserve lasts). An add box's No keeps the task it added, as a plain note that nothing
 // starts (Deskbar task b120db86; Petre: "no should still create a task, but not start it"): the add has already
 // happened by the time the question is put, and the box said "No starts nothing", which read as if No dropped the task
 // too. Since task 6ea4e6fb (Petre: "they should be added to the tasks that will be picked up automatically and should show
@@ -44,6 +47,8 @@ public enum OwnWork
     Start,
     /// <summary>A comment or an answer button.</summary>
     Comment,
+    /// <summary>Send now under a comment of his held until the limits are back (Deskbar task 3fa342e8).</summary>
+    SendHeld,
     /// <summary>The Reevaluate item.</summary>
     Reevaluate,
     /// <summary>Wake now on a recurring task between runs.</summary>
@@ -63,7 +68,7 @@ public static class ReserveAsk
     /// not between runs wakes nothing). The other acts always start work.
     /// </summary>
     public static bool Wakes(TaskItem task, OwnWork work) =>
-        work != OwnWork.Comment || task.IsClaudes || task.IsBetweenRuns;
+        work is not (OwnWork.Comment or OwnWork.SendHeld) || task.IsClaudes || task.IsBetweenRuns;
 
     /// <summary>
     /// The question to ask before the act, while the window is inside a reserve (<paramref name="inside"/>, the decision
@@ -78,7 +83,7 @@ public static class ReserveAsk
 
     static string What(OwnWork work, string title) => work switch
     {
-        OwnWork.Comment => $"This comment wakes Claude on \"{title}\", and its work spends from that reserve.",
+        OwnWork.Comment or OwnWork.SendHeld => $"This comment wakes Claude on \"{title}\", and its work spends from that reserve.",
         OwnWork.Reevaluate => $"Reevaluating \"{title}\" wakes its Claude session, and its work spends from that reserve.",
         OwnWork.RunNow => $"Running \"{title}\" now starts Claude on it, and its work spends from that reserve.",
         _ => $"Starting Claude on \"{title}\" spends from that reserve.",
@@ -86,7 +91,9 @@ public static class ReserveAsk
 
     static string Choice(OwnWork work) => work switch
     {
-        OwnWork.Comment => "Send it anyway? No keeps your comment in the box, unsent.",
+        // No posts it held (Deskbar task 3fa342e8): the session gets it once the limits are back.
+        OwnWork.Comment => "Send it now? No posts it and holds it: Claude gets it once the limits are back.",
+        OwnWork.SendHeld => "Send it now? No keeps it held until the limits are back.",
         OwnWork.Reevaluate => "Reevaluate anyway? No leaves the session as it is.",
         // The add has already happened when this is asked, so No keeps the task, and its start waits in the queue until
         // the usage allows it (task 6ea4e6fb, ClaudeTaskActions.Offer).

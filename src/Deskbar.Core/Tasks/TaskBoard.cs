@@ -1476,8 +1476,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// whitespace and leading blank lines are dropped; leading spaces on the first line are kept, since markdown
     /// reads them (an indented code block).
     /// </summary>
+    // `held` (Deskbar task 3fa342e8): his comment posted with No to the reserve question, which waits until the limits are
+    // back; it is born with the Held mark (TaskComment.Delivery), so the page shows it held from the first draw, and a
+    // restart before the limits are back queues it held again (CommentWaker.Replay). Only his own comment can be held.
     public Result<TaskBoard> Comment(Guid id, Maybe<string> sessionId, string markdown, DateTimeOffset now, Guid newId,
-        bool reply = true) =>
+        bool reply = true, bool held = false) =>
         CleanText(markdown, "A comment needs text").Bind(_ => Change(id, t => t with
         {
             Comments = t.Comments.Append(new TaskComment(newId, sessionId, now, markdown.TrimEnd().TrimStart('\r', '\n'))
@@ -1485,6 +1488,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // `reply` false with no session is `task comment --from-claude`: stored as his, but a session wrote it,
                 // and the mark says so (TaskComment.FromClaude).
                 FromClaude = sessionId.HasNoValue && !reply,
+                Delivery = held && sessionId.HasNoValue && reply ? new CommentDelivery(CommentMark.Held, now) : Maybe<CommentDelivery>.None,
             }).ToArray(),
             UpdatedAt = now,
             // Petre's comment is his edit (Ruling 11b, see WithoutSessionElsewhere); a session's leaves the mark.
@@ -1607,6 +1611,39 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             UpdatedAt = now,
             // Petre settling a comment is his edit (Ruling 11b); a session settling its own leaves the mark, as its comment does.
             Adopted = task.Adopted && bySession is not null,
+        });
+
+    /// <summary>
+    /// Moves the user's own comments among <paramref name="commentIds"/> to <paramref name="mark"/> (Deskbar task 3fa342e8,
+    /// TaskComment.Delivery), stamped <paramref name="now"/>. Only forward, along Held, Sent, Read: a comment already at the
+    /// mark or past it keeps what it has, so the waker can report "sent" after a resume already said "read" without undoing
+    /// it. A comment of a session's, the manager's or Deskbar's is left alone, since the page marks only his. Returns this same
+    /// board when nothing moves, so the caller saves nothing. UpdatedAt stays: a mark is the waker's bookkeeping, not a change
+    /// to the task anyone made, and nothing that orders tasks by it should see one.
+    /// </summary>
+    public TaskBoard MarkComments(IReadOnlyCollection<Guid> commentIds, CommentMark mark, DateTimeOffset now) =>
+        Tasks.Where(t => t.Comments.Any(c => commentIds.Contains(c.Id) && Moves(c, mark))).ToArray() is { Length: > 0 } touched
+            ? touched.Aggregate(this, (board, task) => board.Replaced(task with
+            {
+                Comments = task.Comments.Select(c => commentIds.Contains(c.Id) && Moves(c, mark) ? c with { Delivery = new CommentDelivery(mark, now) } : c).ToArray(),
+            }))
+            : this;
+
+    // Whether a mark moves this comment on: his own comment, with no mark yet or an earlier one.
+    static bool Moves(TaskComment comment, CommentMark mark) =>
+        comment.SessionId.HasNoValue && !comment.FromClaude
+        && (comment.Delivery.HasNoValue || comment.Delivery.Value.Mark < mark);
+
+    /// <summary>
+    /// Takes the Held mark off his comment (Send now, Deskbar task 3fa342e8): it goes on as any comment of his would, and
+    /// gets its Sent or Read mark from there. Fails for a comment that is not held, so a second click says so.
+    /// </summary>
+    public Result<TaskBoard> Unhold(Guid commentId) =>
+        Tasks.FirstOrDefault(t => t.Comments.Any(c => c.Id == commentId)) is not { } task ? Result.Failure<TaskBoard>($"No comment with id {commentId}")
+        : !task.Comments.First(c => c.Id == commentId).Held ? Result.Failure<TaskBoard>("That comment is not held; it has gone to the session already.")
+        : Replaced(task with
+        {
+            Comments = task.Comments.Select(c => c.Id == commentId ? c with { Delivery = Maybe<CommentDelivery>.None } : c).ToArray(),
         });
 
     // The session's own unsettled comments written at or after the question was asked (WaitingSince, falling back to Raised for a
