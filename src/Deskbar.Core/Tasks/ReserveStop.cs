@@ -371,7 +371,10 @@ public static class ReserveStop
             // inside the last 5% of a window, not at the 85% and week reserve that stops the others, and a session of it
             // stopped at the reserve before it was marked is told to carry on as soon as the 5% line allows. Everything
             // else in Step (his own wakes, the lines, NOTHING TO CARRY ON, his hold by hand) is the same for it.
-            .Select(c => c.Priority
+            // Not one Petre holds by hand (HeldByHand, a plain hold or one until the limits are back): his hold wins over
+            // the mark, so such a candidate answers to the ordinary reserve, which carries a limits hold on only once the
+            // limits are back (review).
+            .Select(c => c.Priority && !HeldByHand(c.StatusLine)
                 ? Step(inPriorityReserve, priorityMayResume, ownSince, c)
                 : Step(inReserve, mayResume, ownSince, c))
             .Where(step => step.HasValue)

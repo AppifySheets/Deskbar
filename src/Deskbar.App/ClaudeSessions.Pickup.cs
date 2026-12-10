@@ -66,11 +66,14 @@ public sealed partial class ClaudeSessions
     // Every poll, after ReleaseStarts (see the header).
     void PickUp()
     {
-        if (!PickUpTasks || Waiting() > 0 || inFlight.HasValue || draining
-            || scheduler.Now - watchingSince < SessionKeeper.Settle) return;
-        // The usage and the cap hold pickup, except for a PRIORITY task (Deskbar task 861bbb5a, PriorityRuns), which is
-        // picked up past them and ahead of the rest. Asked in this order so the reserve blip is still noted every poll.
-        var held = ReserveBlipHoldsPickup() | FreeSlots() <= 0 | ReserveHoldsStarts() | LoginHoldsStarts();
+        if (!PickUpTasks) return;
+        // Asked first, so the reserve blip is noted on every poll pickup runs, as before (see the header).
+        var blip = ReserveBlipHoldsPickup();
+        if (inFlight.HasValue || draining || scheduler.Now - watchingSince < SessionKeeper.Settle) return;
+        // The usage, the cap and the work already waiting hold pickup, except for a PRIORITY task (Deskbar task 861bbb5a,
+        // PriorityRuns), which is picked up past them and ahead of the rest: work waiting for a slot is exactly what the
+        // mark says it does not wait behind (review).
+        var held = blip || Waiting() > 0 || FreeSlots() <= 0 || ReserveHoldsStarts() || LoginHoldsStarts();
         var investigated = (manager.State.UsageInvestigations ?? []).Concat(manager.State.MemoryInvestigations ?? [])
             .Select(investigation => investigation.TaskId)
             .ToHashSet();

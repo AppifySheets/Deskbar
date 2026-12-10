@@ -1519,7 +1519,8 @@ sealed class CommentWaker : IDisposable
             // Not a session under a dialog that his comment may not stop yet (DialogHolds): the retry would only go back
             // into the inbox and spend one of its MaxAttempts on every list.
             .Where(pair => !DialogHolds(pair.Key, listed))
-            .Where(pair => pair.Value.ByUser || (!AtCap() && !HeldByLimit(pair.Value.TaskId, pair.Key)))
+            // A priority task's (Deskbar task 861bbb5a) goes past the cap, never past Claude's own limit.
+            .Where(pair => pair.Value.ByUser || ((!AtCap() || priorityRuns(pair.Value.TaskId)) && !HeldByLimit(pair.Value.TaskId, pair.Key)))
             .ToList();
         stranded = stranded.RemoveRange(due.Select(pair => pair.Key));
         return due.Select(pair => Unstranded(pair.Key, pair.Value));

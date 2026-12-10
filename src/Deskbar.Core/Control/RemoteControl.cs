@@ -124,6 +124,9 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // watch's hold). The Stop hook's set-aside and parked nudges then let the Stop through without a nudge. Left null,
     // never.
     Func<bool>? automaticWorkStopped = null,
+    // Whether a task is a priority task Deskbar may wake now (Deskbar task 861bbb5a, ClaudeSessions.PriorityRuns): its
+    // session's Stop is still nudged while automaticWorkStopped holds the others' (Nudge). Left null, no task is.
+    Func<Guid, bool>? priorityRuns = null,
     // `usage log` (task 3206e543, RemoteControl.Usage.cs): the usage log's events as kept now (UsageLog.Events). Left
     // null, `usage log` refuses.
     Func<IReadOnlyList<Tasks.UsageEvent>>? usageEvents = null,

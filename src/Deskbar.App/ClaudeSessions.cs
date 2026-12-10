@@ -2587,19 +2587,23 @@ public sealed partial class ClaudeSessions : IDisposable
         // canary, or once the canary was answered) is asked only of wakes that will be sent, and never names a canary that
         // the cap then holds back.
         var free = FreeSlots();
-        // A priority task's wake (Deskbar task 861bbb5a, PriorityRuns) takes no slot: such wakes sort first and the count
-        // taken grows by theirs, so the others share the free slots as before. Still lazy, so the canary rule is asked only
-        // of wakes that go (above); a priority wake the rule turns away lets one ordinary wake more go, at most.
+        // A priority task's wake (Deskbar task 861bbb5a, PriorityRuns) takes no slot: the priority wakes the canary rule lets
+        // go are taken first, every one of them, and only then do the others share the free slots, lazily as before, so the
+        // rule is still asked only of wakes that go and a priority wake it turns away frees no slot for another (review).
         var priorityTasks = due.Where(wake => PriorityRuns(wake.TaskId)).Select(wake => wake.TaskId).ToHashSet();
-        var priorityCount = due.Count(wake => priorityTasks.Contains(wake.TaskId));
-        var sent = due
-            .OrderByDescending(wake => priorityTasks.Contains(wake.TaskId))
+        var priorityWakes = due
+            .Where(wake => priorityTasks.Contains(wake.TaskId))
             .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId, sentNow: true)).GetValueOrDefault(false))
-            .Take(free + priorityCount)
+            .ToList();
+        var sent = priorityWakes.Concat(due
+                .Where(wake => !priorityTasks.Contains(wake.TaskId))
+                .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId, sentNow: true)).GetValueOrDefault(false))
+                .Take(free)
+                .ToList())
             .ToList();
         // The wakes the cap holds back are work held for their sessions, which keep-warm may keep warm (task c7626c04).
         wakesHeld = due.Select(wake => wake.SessionId).Except(sent.Select(wake => wake.SessionId)).ToImmutableHashSet();
-        if (sent.Count == free + priorityCount && due.Count > sent.Count)
+        if (sent.Count - priorityWakes.Count == free && due.Count > sent.Count)
             Hold("cap:notes", $"claude sessions: {due.Count - sent.Count} sessions stopped on the usage limit wait for a free slot to be told to carry on, {Running()} task sessions are running, the cap is {Cap}");
         sent
             .ForEach(wake =>
@@ -3048,11 +3052,12 @@ public sealed partial class ClaudeSessions : IDisposable
         // AppState.ClaudeMaxSessions allows. Otherwise it stays queued, in order, and the next poll's Drain tries again, so
         // with a hundred stopped sessions on the board the first poll after a start resumes at most the cap, then one
         // more each time a running session finishes its turn. Traced once per change (Hold).
-        // A PRIORITY TASK'S RESUME GOES PAST THE CAP (Deskbar task 861bbb5a, ClaudeSessions.Priority.cs): with no slot free,
-        // the first queued resume whose task PriorityRuns lets go moves to the head and goes; the rest keep waiting in order.
-        if (FreeSlots() == 0 && queue.TryFirst(resume => PriorityRuns(resume.TaskId)) is { HasValue: true } priority)
-            queue = ImmutableQueue.CreateRange(queue.Where(resume => resume != priority.Value).Prepend(priority.Value));
-        else if (FreeSlots() == 0)
+        // A PRIORITY TASK'S RESUME GOES FIRST, AND PAST THE CAP (Deskbar task 861bbb5a, ClaudeSessions.Priority.cs): the first
+        // queued resume whose task PriorityRuns lets go, still wanted and not in a keep-warm round, leaves the queue and goes,
+        // slot or not, ahead of the queue's order and the reload spread. Taken out by itself rather than moved to the head,
+        // so a priority resume that is no longer wanted never lets the ordinary one behind it past the cap (review).
+        var priority = TakePriorityResume();
+        if (priority.HasNoValue && FreeSlots() == 0)
         {
             draining = false;
             Hold("cap:resumes", $"claude sessions: {queue.Count()} queued resumes wait, {Running()} task sessions are running, the cap is {Cap}");
@@ -3060,13 +3065,13 @@ public sealed partial class ClaudeSessions : IDisposable
         }
         // A keep-warm round is under way on the next session (task c7626c04): it waits for the next poll, by when the round
         // is over. Issued now, its fresh list would show the session running and drop the resume, or start a copy.
-        if (!queue.IsEmpty && InKeepWarm(queue.Peek().Session.Id))
+        if (priority.HasNoValue && !queue.IsEmpty && InKeepWarm(queue.Peek().Session.Id))
         {
             draining = false;
             return;
         }
         // Pacing step 4 (ClaudeSessions.Reloads.cs): a cold resume goes only while the reload spread has room for it.
-        var next = NextAdmitted();
+        var next = priority.HasValue ? priority : NextAdmitted();
         if (next.HasNoValue)
         {
             draining = false;
@@ -3428,6 +3433,15 @@ public sealed partial class ClaudeSessions : IDisposable
         inFlight = Maybe<string>.None;
         var now = scheduler.Now;
         answered = answered.Where(pair => pair.Value + SessionKeeper.Grace > now).ToImmutableDictionary().SetItem(sessionId, now);
+    }
+
+    // The first queued resume of a priority task Deskbar may wake now (Deskbar task 861bbb5a, Issue), taken out of the queue,
+    // or none. One no longer wanted stays where it is, for NextWanted to drop in its turn as it drops any other.
+    Maybe<KeeperStep.Resume> TakePriorityResume()
+    {
+        var found = queue.TryFirst(resume => PriorityRuns(resume.TaskId) && !InKeepWarm(resume.Session.Id) && StillWanted(resume));
+        if (found.HasValue) queue = ImmutableQueue.CreateRange(queue.Where(resume => resume != found.Value));
+        return found;
     }
 
     // The next queued resume that is still wanted; the ones that are not are dropped on the way.

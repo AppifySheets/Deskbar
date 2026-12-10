@@ -403,4 +403,11 @@ public sealed class ReserveStopTests
         Assert.Equal([new ReserveStep.CarryOn(TaskA, "s1")],
             PlanPriority(Candidate(inTurn: false, line: Marked) with { Priority = true }, inReserve: true, inPriorityReserve: false,
                 priorityMayResume: true));
+
+    // Deskbar task 861bbb5a, review: his hold until the limits are back wins over the mark. Under the priority line but
+    // still inside the ordinary reserve, a priority session he held that way is not told to carry on.
+    [Fact]
+    public void A_priority_session_held_by_hand_until_the_limits_are_back_is_not_carried_on() =>
+        Assert.Empty(PlanPriority(Candidate(inTurn: false, line: ReserveStop.LimitsHeldLine) with { Priority = true }, inReserve: true,
+            inPriorityReserve: false, priorityMayResume: true));
 }

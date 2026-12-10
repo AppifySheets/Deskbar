@@ -729,9 +729,10 @@ public sealed partial class RemoteControl
     // Above the reserve the session's own slot is the one it just used, so the nudge stays.
     ControlReply Nudge(ClaudeHookEvent hook, string nudge, ControlReply blinked, WakeReason reason)
     {
-        if (automaticWorkStopped?.Invoke() == true) return blinked;
-        recordWake?.Invoke(new WakeEntry(DateTimeOffset.UtcNow, hook.SessionId,
-            tasks?.Board.TaskOf(hook.SessionId).Map(t => t.Id) ?? Maybe<Guid>.None, reason));
+        var taskId = tasks?.Board.TaskOf(hook.SessionId).Map(t => t.Id) ?? Maybe<Guid>.None;
+        // A priority task's session (Deskbar task 861bbb5a) is nudged even so: its mark lets its work past the pace.
+        if (automaticWorkStopped?.Invoke() == true && !(taskId.HasValue && priorityRuns?.Invoke(taskId.Value) == true)) return blinked;
+        recordWake?.Invoke(new WakeEntry(DateTimeOffset.UtcNow, hook.SessionId, taskId, reason));
         return inbox is { } box && !box.Lapsed(hook.SessionId) && box.Deliver(hook.SessionId, nudge).IsSuccess
             ? Delivered(hook.SessionId, blinked)
             : Said(System.Text.Json.JsonSerializer.Serialize(new { decision = "block", reason = nudge }));
