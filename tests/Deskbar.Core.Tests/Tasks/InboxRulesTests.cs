@@ -80,6 +80,20 @@ public sealed class InboxRulesTests
         Assert.False(InboxRules.AskedSince([At(1, "rival", InboxRules.ClaimBody(Guid.NewGuid(), "rival", "PC"), T.AddMinutes(1))], "p", T));
     }
 
+    // An issue's asking side writes the business marker; under this very login it counts whatever the association (a
+    // private org membership reads CONTRIBUTOR). The receiving side's own markers never count as a question.
+    [Fact]
+    public void Asked_since_counts_an_own_business_follow_up_on_an_issue()
+    {
+        static IssueComment At(long id, string login, string body, string association) =>
+            Comment(id, login, body, association, false) with { Created = T.AddMinutes(1) };
+
+        Assert.True(InboxRules.AskedSince([At(1, "p", TaskIssues.BusinessMarker + "\nOne more thing", "CONTRIBUTOR")], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "p", TaskIssues.ExecutorMarker + "\nDone", "CONTRIBUTOR")], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "p", TaskIssues.AuthorMarker + "\nDone", "MEMBER")], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "p", "One more thing", "MEMBER")], "p", T));
+    }
+
     [Fact]
     public void Claim_round_trips()
     {

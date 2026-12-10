@@ -28,6 +28,9 @@ namespace Deskbar.Core.Tasks;
 // So a quiet tick costs 1 call plus one per intake repository, and a thread costs calls only on the tick it is taken
 // (or, refused, once per move).
 //
+// KNOWN TRADE-OFF: any trusted comment from another login after a close ("thanks", "LGTM") counts as a new question and
+// takes the thread again; the rules cannot tell a question from a courtesy (InboxRules.Asks).
+//
 // THE TAKE, one thread after another (Concat), all in one tick:
 //   1. The gate. An assigned thread needs a PERSON to have assigned it (assignedBy, one events call; a bot's or no
 //      assignment refuses it). An intake thread needs its author to be one of the repository's people (OWNER, MEMBER or
@@ -111,7 +114,10 @@ public sealed class ClaudeInbox : IDisposable
     bool looking;
     Maybe<string> me = Maybe<string>.None;
     // Per source, the thread keys of its last good answer: what "arrived" is measured against (the wake rule above).
-    readonly Dictionary<string, IReadOnlySet<string>> seen = [];
+    readonly Dictionary<string, HashSet<string>> seen = [];
+    // Threads whose person gate FAILED as a call (assignedBy answered with a failed Result, as opposed to Some or None) on
+    // the latest gate run: a wake must not be lost to a transient failure, so Waking takes such a key back out of `seen`.
+    readonly HashSet<string> gateFailed = [];
     // Threads refused, with the updated_at they were refused at: asked again only once the thread moved. The gate refuses
     // (no person assigned them, or an intake author who is not the repository's), a TakeAgain whose look shows no new
     // question, and an intake issue this login could not be assigned to.
@@ -268,6 +274,10 @@ public sealed class ClaudeInbox : IDisposable
             .Select(ok =>
             {
                 assigners.Remove(thread.Link.Key);
+                // The gate's CALL failed (no answer, not a refusal): `seen` already holds the key, so without this the
+                // wake would be lost for good. Leaving the key out makes the next tick treat the thread as an arrival
+                // again and ask once more. Nothing is cached as refused for a failed call.
+                if (gateFailed.Remove(thread.Link.Key)) seen.Values.ToList().ForEach(keys => keys.Remove(thread.Link.Key));
                 if (ok) Wake(taskId, thread);
                 return Unit.Default;
             })
@@ -296,8 +306,10 @@ public sealed class ClaudeInbox : IDisposable
             });
 
     // Step 1: may this thread be taken at all.
-    IObservable<bool> Gate(InboxThread thread, string who) =>
-        refused.TryGetValue(thread.Link.Key, out var at) && at == thread.UpdatedAt
+    IObservable<bool> Gate(InboxThread thread, string who)
+    {
+        gateFailed.Remove(thread.Link.Key);
+        return refused.TryGetValue(thread.Link.Key, out var at) && at == thread.UpdatedAt
             ? Observable.Return(false)
             : thread.Intake
                 ? Observable.Return(Admitted(thread, AskedByTheRepositorysPeople(thread), $"its author {thread.Author} is not one of the repository's people"))
@@ -305,7 +317,8 @@ public sealed class ClaudeInbox : IDisposable
                     .ObserveOn(scheduler)
                     .Select(answer => answer.IsSuccess
                         ? Admitted(thread, answer.Value.Tap(actor => assigners[thread.Link.Key] = actor).HasValue, "no person assigned it to this login (a bot did, or the assignment is not in its events)")
-                        : Failed(thread.Link.Key, $"cannot tell who assigned {thread.Link.Key}: {answer.Error}"));
+                        : gateFailed.Add(thread.Link.Key) && Failed(thread.Link.Key, $"cannot tell who assigned {thread.Link.Key}: {answer.Error}"));
+    }
 
     // An intake issue's author asks for the team, so the author is held to the comment watch's rule (TaskIssues.Trusted):
     // OWNER, MEMBER or COLLABORATOR, and no bot. The thread is read as a comment by its author for that one check.
@@ -337,21 +350,28 @@ public sealed class ClaudeInbox : IDisposable
     IObservable<Unit> Refuse(InboxThread thread, string why)
     {
         Admitted(thread, false, why);
+        assigners.Remove(thread.Link.Key);
         return Observable.Empty<Unit>();
     }
 
     // An intake issue is assigned to this login before it is claimed (spec step 6), so the assignment shows the team who
-    // took it; an assigned thread needs nothing here. A failed assignment (a 403 for a login without triage access, or any
-    // other failure) is remembered as refused at the thread's updated_at (final branch review, finding 5): otherwise every
-    // minute paid a look and a POST that fail the same way.
+    // took it; an assigned thread needs nothing here. A REFUSAL (gh's "HTTP 403", "HTTP 404" or "HTTP 422": a login without
+    // triage access, a thread it cannot see, one it cannot be assigned to) is remembered as refused at the thread's
+    // updated_at (final branch review, finding 5): otherwise every minute paid a look and a POST that fail the same way.
+    // Any other failure (offline, a timeout, a 5xx) is transient and is tried again next tick.
     IObservable<bool> SelfAssigned(InboxThread thread, string who) =>
         thread.Intake
             ? Called($"assigning {thread.Link.Key} to this login", () => assignSelf(thread.Link, who))
                 .ObserveOn(scheduler)
                 .Select(answer => answer.IsSuccess
                     ? selfAssigned.Add(thread.Link.Key) || true
-                    : Admitted(thread, false, $"this login cannot be assigned to it, asked again once it moves: {answer.Error}"))
+                    : IsRefusal(answer.Error)
+                        ? Admitted(thread, false, $"this login cannot be assigned to it, asked again once it moves: {answer.Error}")
+                        : Failed(thread.Link.Key, $"cannot assign {thread.Link.Key} to this login, trying again next minute: {answer.Error}"))
             : Observable.Return(true);
+
+    // gh's error text for a refusal that repeats until the thread changes.
+    static bool IsRefusal(string error) => new[] { "HTTP 403", "HTTP 404", "HTTP 422" }.Any(code => error.Contains(code, StringComparison.Ordinal));
 
     // The claim posted, then the look that tells whether it is the earliest.
     IObservable<Unit> Posted(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>

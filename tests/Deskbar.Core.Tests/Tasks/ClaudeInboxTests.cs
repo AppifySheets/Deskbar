@@ -365,6 +365,44 @@ public sealed class ClaudeInboxTests
         Assert.Empty(inbox.Nudges);
     }
 
+    // The person gate's CALL failing (not a None answer) must not lose the wake: the key stays out of `seen`, so the next
+    // tick treats the thread as an arrival again, and nothing is cached as refused.
+    [Fact]
+    public void A_failed_gate_call_does_not_lose_the_wake()
+    {
+        using var inbox = new Inbox(Holding(Pull5, IssueSide.Author), h => h.Assigned = Threads(Thread(Pull5, Made)));
+        inbox.First();
+        inbox.GitHub.Assigned = Threads();
+        inbox.Next();
+        inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(2)));
+        inbox.GitHub.AssignedBy = Result.Failure<Maybe<string>>("offline");
+        inbox.Next();
+        Assert.Empty(inbox.Nudges);
+        inbox.GitHub.AssignedBy = Maybe.From(Hub.Assigner);
+        inbox.Next();
+        Assert.Single(inbox.Nudges);
+    }
+
+    // Only a refusal (HTTP 403, 404, 422) of the self-assignment is remembered; any other failure is tried again.
+    [Theory]
+    [InlineData("HTTP 403", 1)]
+    [InlineData("HTTP 404: Not Found", 1)]
+    [InlineData("HTTP 422", 1)]
+    [InlineData("HTTP 502 bad gateway", 2)]
+    [InlineData("timed out", 2)]
+    public void Only_a_refused_self_assignment_is_cached(string error, int expectedAttempts)
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Intake["octo-org/briefs"] = Threads(Thread(Issue3, Made, intake: true));
+            h.AssignSelfAnswer = Result.Failure(error);
+        });
+        inbox.IntakeRepos.Add("octo-org/briefs");
+        inbox.First();
+        inbox.Next();
+        Assert.Equal(expectedAttempts, inbox.GitHub.Calls.Count(c => c == $"assignSelf {Issue3.Key}"));
+    }
+
     // An intake issue this login cannot be assigned to (a 403) is remembered at its updated_at: no look and POST a minute.
     [Fact]
     public void Intake_issue_that_cannot_be_self_assigned_is_not_retried_until_it_moves()
