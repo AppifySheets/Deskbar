@@ -32,10 +32,19 @@ public static class GitOrigin
                     ? (seen.Section, seen.Urls.Append(value.Trim()).ToArray())
                     : seen)
             .Urls
-            .Select(url => GitHubUrl.Match(url))
-            .Where(match => match.Success)
-            .Select(match => $"{match.Groups["owner"].Value}/{match.Groups["repo"].Value}".ToLowerInvariant())
+            .Select(RepoOfUrl)
+            .Where(repo => repo.HasValue)
+            .Select(repo => repo.Value)
             .TryFirst();
+
+    /// <summary>
+    /// The "owner/repo" (lower case) of one remote URL in any of the forms above, or none when it is not on GitHub. Also
+    /// what a hosted start's origin is read with (remote sessions step 3), so the two PCs agree on what a repo is.
+    /// </summary>
+    public static Maybe<string> RepoOfUrl(string url) =>
+        GitHubUrl.Match(url.Trim()) is { Success: true } match
+            ? $"{match.Groups["owner"].Value}/{match.Groups["repo"].Value}".ToLowerInvariant()
+            : Maybe<string>.None;
 
     static readonly Regex OriginSection = new("^\\[remote\\s+\"origin\"\\]$", RegexOptions.CultureInvariant);
 

@@ -164,6 +164,10 @@ public sealed partial class ClaudeSessions : IDisposable
     // them attended; now a background session is adopted without the hooks' word, so the keeper has to ask itself.
     readonly Func<string, bool> throwaway;
 
+    // Whether this PC runs a listed session for a task on the paired PC (remote sessions step 3, RemoteHosting): such a
+    // session has no task here and is never adopted onto one. By its ids, never its folder (HostedBook.IsHosted).
+    readonly Func<ClaudeAgent, bool> hosted;
+
     // Tasks the keeper's resumes leave alone (the constructor's `leaveAlone`): a usage investigator resting after its stop.
     readonly Func<Guid, bool> leaveAlone;
     // Where a Closed task's repos are announced for the worktree sweep (ClaudeSessions.Worktrees.cs); left out, nothing is.
@@ -450,6 +454,10 @@ public sealed partial class ClaudeSessions : IDisposable
     /// Whether a session's folder is a throwaway's (ThrowawayFolder.Is, task 98a6378a); such a session is never adopted.
     /// Left out, no folder is.
     /// </param>
+    /// <param name="hosted">
+    /// Whether a listed session is one this PC runs for the paired PC (remote sessions step 3); never adopted. Left out,
+    /// none is.
+    /// </param>
     /// <param name="leaveAlone">
     /// Tasks whose missing session the keeper must not resume (usage watch step 2, UsageInvestigations.Resting): a usage
     /// investigator Deskbar stopped while its question is up waits for Petre's answer, which resumes it by the comment
@@ -460,7 +468,7 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<TaskItem, bool>? windowOpen = null, string? managerFolder = null, Func<string, string>? longPath = null,
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
-        Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null,
+        Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null, Func<ClaudeAgent, bool>? hosted = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
         Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null,
         string? waitingStartsFile = null, Func<Task>? settleAfterStop = null)
@@ -481,6 +489,7 @@ public sealed partial class ClaudeSessions : IDisposable
         this.inbox = inbox;
         if (keepWarm is not null) subscriptions.Add(keepWarm.Replied.ObserveOn(scheduler).Subscribe(KeepWarmReplied));
         this.throwaway = throwaway ?? (_ => false);
+        this.hosted = hosted ?? (_ => false);
         this.windowInFront = windowInFront ?? (_ => false);
         this.reopenWindow = reopenWindow ?? ((_, _) => { });
         this.retireWaiter = retireWaiter ?? (_ => { });
@@ -2258,6 +2267,7 @@ public sealed partial class ClaudeSessions : IDisposable
             // a session there may be the round's copy, which joins the round's task instead.
             case KeeperStep.Adopt adopt when ListedFor(adopt.Agent.SessionId) >= AdoptAfter
                 && !(keepWarm?.HoldsAdoptionIn(adopt.Agent.Folder, (a, b) => Deskbar.Core.Control.FolderPath.Same(a, b, longPath)) ?? false)
+                && !hosted(adopt.Agent)
                 && SessionKeeper.Adoptable(adopt.Agent, tasks.WasAttended(adopt.Agent.SessionId), throwaway(adopt.Agent.Folder), manager.State.ClaudeOwnSessionsOnlyInEffect):
                 tasks.Adopt(adopt.Agent, workspaceOfFolder(adopt.Agent.Folder))
                     .TapError(e => trace?.Invoke($"claude sessions: {adopt.Agent.SessionId} not adopted: {e}"));

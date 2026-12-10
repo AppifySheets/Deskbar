@@ -82,7 +82,16 @@ public sealed partial class RemoteControl
             // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
             // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
             // ended, a question settled, a nudge, a delivery, a blink).
-            .Match(found => KeptWarm(found.hook, found.request.From) ? Quiet : Heard(found.request, found.hook), ControlReply.Fail);
+            // A SESSION THIS PC RUNS FOR A TASK ON THE PAIRED PC (remote sessions step 3, plan PR B) is answered the same
+            // way: this PC has no task for it, so it must not be offered one, adopted, nudged, blinked for or counted. Step 4
+            // replaces this with the proxy that carries its hooks to the client.
+            .Match(found => KeptWarm(found.hook, found.request.From) || HostedFor(found.hook.SessionId).HasValue
+                ? Quiet
+                : Heard(found.request, found.hook), ControlReply.Fail);
+
+    // The paired PC a session runs for, when this PC hosts it (TaskSessionCommands.HostedFor); none for every other one.
+    Maybe<string> HostedFor(string? sessionId) =>
+        string.IsNullOrWhiteSpace(sessionId) ? Maybe<string>.None : taskSessions?.HostedFor(sessionId.Trim()) ?? Maybe<string>.None;
 
     // A NEW CLAUDE PROCESS FOR A SESSION ORPHANS ITS COMMENT WAITER (task 36c683c2). The waiter a turn's Stop starts
     // (claude-wait-hook.cmd) outlives the process that started it, and its generation stays in the gen file, so Deskbar

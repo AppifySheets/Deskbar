@@ -85,7 +85,8 @@ public sealed partial class ClaudeSessions
     }
 
     // The pace's Busy input (PaceInputNow).
-    Maybe<string> BusyHold() => MachineLoad.Hold(load);
+    // Also the hosted start's hold on a server (RemoteHosting): a busy server refuses a start and the client re-sends it.
+    internal Maybe<string> BusyHold() => MachineLoad.Hold(load);
 
     /// <summary>`machine-busy status` in words: the averages now, whether it holds, and what the last pause did.</summary>
     public Maybe<string> MachineBusyNow()

@@ -41,6 +41,9 @@ public partial class App : Application
     ControlPipeServer? controlServer;
     // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
     Remote.RemoteLinkHost? remoteLink;
+    // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
+    // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
+    Remote.RemoteHosting? remoteHosting;
     WindowMonitor? monitor;
     // Flashing taskbar buttons. Held for the process lifetime like `monitor`: it owns a real
     // hwnd registered with the shell, and letting it go would silently stop the notification
@@ -2425,6 +2428,9 @@ public partial class App : Application
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
+                // A session this PC runs for the paired client has no task here: its hooks are answered quietly and its
+                // task commands refused (remote sessions step 3, RemoteHosting.HostedFor).
+                HostedFor = id => remoteHosting?.HostedFor(id) ?? Maybe<string>.None,
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
                 Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
                 // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the
@@ -2665,6 +2671,8 @@ public partial class App : Application
             // its hooks' word, so the keeper asks the folder itself.
             throwaway: folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
+            // Nor a session this PC runs for the paired client (remote sessions step 3, RemoteHosting.IsHosted).
+            hosted: agent => remoteHosting?.IsHosted(agent) ?? false,
             // Every resume first retires the session's comment waiter, which can outlive the session's process and
             // swallow the next comment (task daeaa26c, CommentInbox.Retire).
             retireWaiter: commentInbox.Retire,
@@ -2712,6 +2720,12 @@ public partial class App : Application
             claudeSessions.TranscriptOf, () => claudeSessions.LiveAgents,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             claudeHome, ClickTrace.On ? ClickTrace.Write : null);
+
+        // THIS PC RUNS SESSIONS FOR THE PAIRED CLIENT when the client asks (remote sessions step 3, RemoteHosting): it
+        // takes the link's StartHosted, and after each poll of claudeSessions sends the client its records.
+        remoteHosting = new Remote.RemoteHosting(manager, remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
+            new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
+            claudeSessions.BusyHold, ClickTrace.Write);
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -4667,6 +4681,9 @@ public partial class App : Application
 
         // First, so no remote command can start moving windows while the rest is being taken down.
         controlServer?.Dispose();
+        // Hosting stops taking starts before the link goes (a start already running finishes on the pool, or dies with us).
+        remoteHosting?.Dispose();
+        remoteHosting = null;
         // The remote link next (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): its server frees its port and
         // its client closes the connection, so a restarting copy can bind the same port at once. ExitApp is synchronous on
         // the UI thread, so the async dispose runs on the pool and is waited for at most 6 seconds: the wait never needs the

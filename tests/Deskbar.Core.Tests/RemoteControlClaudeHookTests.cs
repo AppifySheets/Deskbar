@@ -1890,6 +1890,52 @@ public class RemoteControlClaudeHookTests
         Assert.True(tasks.WasAttended("real"));
     }
 
+    // --- a session this PC runs for the paired PC (remote sessions step 3, TaskSessionCommands.HostedFor) ---
+
+    const string HostedId = "abcd1234-1111-2222-3333-444444444444";
+
+    RemoteControl HostingControl(WorkspaceManager manager) =>
+        new(manager, tasks: tasks, longPath: LongPath,
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                HostedFor = id => id == HostedId ? "LAPTOP" : Maybe<string>.None,
+            });
+
+    string HostedHook(WorkspaceManager manager, string hookEvent, string session) =>
+        HostingControl(manager).Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo,
+            "--json", HookOf(hookEvent, session, "startup", "")]).Output;
+
+    // It has no task here: no offer to join or create one, no reminder, not marked attended, so never adopted either.
+    [Fact]
+    public void Hosted_session_gets_no_offer_and_is_not_attended()
+    {
+        var manager = Started();
+        tasks.AddNote("Fix the strip", IdOf(manager, "Deskbar"));
+
+        Assert.Equal("", HostedHook(manager, "SessionStart", HostedId));
+        Assert.Equal("", HostedHook(manager, "UserPromptSubmit", HostedId));
+        Assert.Equal("", HostedHook(manager, "Stop", HostedId));
+        Assert.False(tasks.WasAttended(HostedId));
+        // Any other session on the same control is offered tasks as always.
+        Assert.Contains("task new", HostedHook(manager, "SessionStart", "mine"));
+    }
+
+    // Nor can it make or join a task here: every session form is refused, naming the PC its task is on.
+    [Fact]
+    public void Hosted_session_task_commands_are_refused()
+    {
+        var manager = Started();
+        var control = HostingControl(manager);
+
+        var made = control.Execute(["task", "new", "Stray", "--session", HostedId, "--from", Repo]);
+        var line = control.Execute(["task", "status-line", "Busy", "--session", HostedId, "--from", Repo]);
+
+        Assert.Equal(ControlReply.Failed, made.ExitCode);
+        Assert.Contains("LAPTOP", made.Output);
+        Assert.Equal(ControlReply.Failed, line.ExitCode);
+        Assert.Empty(tasks.Board.Tasks.Where(t => t.Title == "Stray"));
+    }
+
     // --- only the sessions Deskbar started get a task (task 00cf2ab1, AppState.ClaudeOwnSessionsOnly) ---
 
     // A BACKGROUND session's hook: its CLAUDE_JOB_DIR names the session's own short id (ClaudeHookEvent.Background).
