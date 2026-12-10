@@ -70,7 +70,18 @@ task with one click.
 1. A task's repository is the `origin` (`GitOrigin.OfFolder`) of its sessions' folders, the newest session first, the
    same mapping the inbox's placement uses. A task with no session in a GitHub repository gets no issue (about 20 open
    tasks today); it gets one when a session joins it from a repository folder.
-2. Visibility is asked once per repository (`gh repo view --json visibility`) and remembered for the run. Private: the
+2. **Only repositories that are switched on** (Petre's pick, 2026-12-10: "Mine on, others when I switch them on"). Manage
+   lists the repositories the board's tasks use, each with a switch. A repository owned by the gh login itself, or by an
+   organisation where the login is an admin (AppifySheets), starts on; any other (gepha-geo's, EuroCredit's, clients')
+   starts off until he switches it on. On Petre's PC, gepha-geo and EuroCreditDigital start on as well (his list on
+   2026-12-10: "gepha, eurocredit, personalized health"; personalized-health is under AppifySheets, so already on): the
+   list is grouped by owner, and an owner's switch turns all of its repositories on or off, a repository's own switch
+   overriding it (my call: he named owners, not repositories). A **public** repository starts off whoever owns it, since
+   switching it on creates its private companion; AppifySheets/Deskbar in particular stays off ("maybe others too, not
+   deskbar", 2026-12-10), and he may switch on more repositories later. The backfill and new issues cover switched-on repositories only. The reason: an
+   issue notifies everyone watching a repository and carries his own words from the task's description, and a backfill
+   cannot be taken back. Switching a repository off later stops new issues and edits; issues already opened stay.
+3. Visibility is asked once per repository (`gh repo view --json visibility`) and remembered for the run. Private: the
    issue goes there. Public: it goes to `<owner>/<repo>-tasks`, created private (`gh repo create --private`) when missing.
    When the creation fails (no right to create repositories in that owner), the task gets no issue and one line on the
    task says why; it is not retried until the next start of Deskbar.
@@ -78,13 +89,13 @@ task with one click.
    each at read, so the same people can open and comment on the briefings. AppifySheets' base permission is "none" and
    AppifySheets/Deskbar has no teams (measured 2026-12-10), so today Deskbar-tasks is Petre's alone until he adds people;
    a grant that fails is logged on the task and does not block the issue.
-3. A task that already holds a thread as **Picked** (the inbox or the button made it from someone's issue or pull
+4. A task that already holds a thread as **Picked** (the inbox or the button made it from someone's issue or pull
    request) gets no issue of its own: the thread it came from is its place on GitHub, and Deskbar does not rewrite the
    body of someone else's issue. Every other task with a repository gets one.
-4. The issue is opened when the task first has a repository, or right away for an open task at the first start of the
-   release that has this: existing open tasks are backfilled one issue per minute, so the board's 70 or so tasks with a
+5. The issue is opened when the task first has a repository, or right away for an open task at the first start of the
+   release that has this: existing open tasks are backfilled one issue per minute, so the switched-on repositories' tasks do not hit
    repository do not hit GitHub's limits on creating content at once (my call).
-5. The issue is recorded on the task as a new side, **Briefing** (`IssueSide.Briefing`). See "With the comment watch and
+6. The issue is recorded on the task as a new side, **Briefing** (`IssueSide.Briefing`). See "With the comment watch and
    the inbox" for what that side means.
 
 ### What the issue says
@@ -187,7 +198,7 @@ The title is the task's title. The body belongs to Deskbar and is rewritten whol
   The asking task records that issue as **Asked**, which today exists only for pull requests and is extended to issues
   (my call): the PostToolUse hook gains `gh issue comment` next to `gh pr comment`, recording the issue as Asked only
   when it is not on the task in any role. Asked is never a holding side, so it does not stop the asking task from having
-  its own issue (rule 3), the inbox never wakes the asker for it, and a click opens only a Briefing or Picked holder.
+  its own issue (rule 4), the inbox never wakes the asker for it, and a click opens only a Briefing or Picked holder.
 - **A click-made task not yet started** (my call, after the builder check): while its thread is the inbox's to give and
   Start has not been pressed, the task is marked unclaimed, and `InboxRules.Decide` skips a thread whose only holder is
   unclaimed: no wake (which would start a session the link must not start) and no take (which would make a second
@@ -228,7 +239,7 @@ The title is the task's title. The body belongs to Deskbar and is rewritten whol
 
 Two pull requests here plus one in deskbar-site:
 
-1. The task's issue: repository choice and companion, `TaskIssueBody`, the writer and backfill, the Briefing side in the
+1. The task's issue: repository choice, the Manage list of repositories with their switches, the companion, `TaskIssueBody`, the writer and backfill, the Briefing side in the
    comment watch and the inbox, `task brief` and its briefing sentence.
 2. The button: the `deskbar://new/` verb and `task new-from`, the button atop issues and recorded pull requests, the
    skill line.
