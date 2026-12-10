@@ -137,19 +137,20 @@ you and nudges you when that happens, as long as your prompt line says it does; 
 `bash scripts/watch-pr.sh <pr number>`, is the fallback, run only when the prompt line does not say so. CI cancels the run on the replaced
 head by itself (the `concurrency` group in `.github/workflows/ci.yml`).
 
-If the run fails, read the failing step (`gh run view {id} --log-failed`). This is when the local
-tests come back, to reproduce the failure and check the fix:
+If the run fails, read the failing step (`gh run view {id} --log-failed`). Most failures say enough
+there. Only when the log cannot explain one, run that test here, and only that test (Petre,
+2026-12-10: "if any tests are running locally, they should move to ci"):
 
 ```bash
-pwsh scripts/test-hidden.ps1 -Arguments 'Deskbar.sln -c Release --no-build --filter "Category!=Integration&Category!=Screen"'
+pwsh scripts/test-hidden.ps1 -Arguments 'Deskbar.sln -c Release --no-build --filter "FullyQualifiedName~<FailingTest>"'
 ```
 
 The tests run on a hidden Win32 desktop, so none of their windows reach Petre's screen and his
 Deskbar cannot tile them (it did, and it rearranged his windows for the length of every run). The
 four `Category=Screen` tests need the visible desktop and are left to CI. Never run
 `Deskbar.Windows.Tests` on his own desktop: `StaThread.Run` refuses while a Deskbar runs there.
-Narrow the filter to the failing test where you can. Fix it on the branch, build, push, and watch
-again.
+Never run the whole suite here; CI runs it on the next push. Fix it on the branch, build, push, and
+watch again.
 
 ### 7. Report
 

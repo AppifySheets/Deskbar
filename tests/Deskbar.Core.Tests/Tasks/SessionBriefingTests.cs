@@ -296,7 +296,9 @@ public sealed class SessionBriefingTests
         Assert.Contains("push at once with --force-with-lease", text);
         // Task c121bab5: the tests are CI's job after the push. Its "a base move mid-run means rebasing again" went with
         // task cf33474c: a base move alone is no longer a reason to rebase.
-        Assert.Contains("a test run never: CI tests what you pushed; test locally only if CI fails", text);
+        // Task 455d6ae3: every push, not only the one after a rebase; the suites never run on the user's machine.
+        Assert.Contains("Tests run on CI, not this machine: build before a push; test here only what CI failed.", text);
+        Assert.DoesNotContain("a test run never", text);
         Assert.DoesNotContain("If the base moves again while CI runs", text);
     }
 

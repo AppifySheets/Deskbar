@@ -1138,7 +1138,12 @@ public static class SessionBriefing
         // only when GitHub cannot": it conflicts, or it is BEHIND where the repository requires it up to date (a repository
         // without that rule reports CLEAN however far behind, measured). "If the base moves again while CI runs" went with
         // it, and the state is checked right before the rebase and the push, since the user may merge in between.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. A quick build may come first, a test run never: CI tests what you pushed; test locally only if CI fails. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
+        // TESTS ON CI, BEFORE THE PULL REQUEST TOO (task 455d6ae3, Petre, 2026-12-10: "if any tests are running locally,
+        // they should move to ci"). The CI sentence used to speak only of the push after a rebase, so a session still ran
+        // whole suites before opening its pull request: that morning three sessions held about 15 GB of testhost on his PC
+        // between them and the rest waited for the machine to calm down. It now covers every push and is 18 characters
+        // shorter. A repository whose CLAUDE.md says it has no CI still wins, as the last sentence says.
+        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. Tests run on CI, not this machine: build before a push; test here only what CI failed. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
         $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
