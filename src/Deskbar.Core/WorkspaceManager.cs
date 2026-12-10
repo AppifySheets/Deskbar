@@ -4964,6 +4964,25 @@ public sealed partial class WorkspaceManager(
         FullPathOrNull(path).Bind(full =>
             State.RemoteWorkRoot == full ? Result.Success() : Result.Success().Tap(() => Persist(State with { RemoteWorkRoot = full })));
 
+    /// <summary>
+    /// `remote run-on <folder> here|server|busy` (remote sessions step 3, AppState.SessionHosts): where the task sessions
+    /// of the folder's repo run. "here" drops the entry, since this PC is the default.
+    /// </summary>
+    public Result SetSessionHost(string folder, string word) =>
+        Remote.SessionHosting.Parse(word)
+            .Bind(host => FullPathOrNull(folder)
+                .Ensure(full => full is not null, "Name the repo's folder with a full path.")
+                .Map(full => (Key: Remote.SessionHosting.KeyOf(full!), Host: host)))
+            .Tap(set => Persist(State with { SessionHosts = HostsWith(State.SessionHosts, set.Key, set.Host) }))
+            .Bind(_ => Result.Success());
+
+    // The hosts with the key set to host, or dropped for this PC (the default); null once none is left.
+    static IReadOnlyDictionary<string, string>? HostsWith(IReadOnlyDictionary<string, string>? hosts, string key, Remote.SessionHost host) =>
+        (hosts ?? new Dictionary<string, string>())
+            .Where(kv => kv.Key != key)
+            .Concat(host == Remote.SessionHost.ThisPc ? [] : [new KeyValuePair<string, string>(key, Remote.SessionHosting.Word(host))])
+            .ToDictionary() is { Count: > 0 } left ? left : null;
+
     public Result SetReposFolder(string? path) =>
         FullPathOrNull(path).Bind(full =>
             State.ReposFolder == full ? Result.Success() : Result.Success().Tap(() => Persist(State with { ReposFolder = full })));

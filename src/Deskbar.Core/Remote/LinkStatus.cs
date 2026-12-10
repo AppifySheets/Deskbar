@@ -15,6 +15,10 @@ public sealed record LinkStatus(
 {
     // The LinkFeatures the connected peer listed in its Hello or Welcome. Empty when not connected.
     public ValueList<string> PeerFeatures { get; init; } = [];
+
+    // The connected server's machine id, from its Welcome (client side only; null otherwise). A session started there is
+    // marked with it (TaskSession.Host, remote sessions step 3).
+    public Guid? PeerId { get; init; }
 }
 
 // The link's clocks in one place so tests can run them fast. Order: heartbeat every, silence before the

@@ -1249,4 +1249,32 @@ public class TaskBoardTests
 
         Assert.False(Get(reconciled, id1).Sessions.Single().IsLive);
     }
+
+    // remote sessions step 3
+    [Fact]
+    public void Reconcile_leaves_a_hosted_session_live_though_the_list_lacks_it()
+    {
+        var plain = Claudes(TaskBoard.Empty, id1, ws, "s1");
+        var hosted = new TaskBoard([Get(plain, id1) with { Sessions = [Get(plain, id1).Sessions.Single() with { Host = Guid.NewGuid() }] }]);
+        Later();
+
+        Assert.False(Get(plain.Reconcile([Agent("other")], clock), id1).Sessions.Single().IsLive);
+        Assert.True(Get(hosted.Reconcile([Agent("other")], clock), id1).Sessions.Single().IsLive);
+    }
+
+    // remote sessions step 3
+    [Fact]
+    public void Rejoining_keeps_the_host_of_the_session()
+    {
+        var host = Guid.NewGuid();
+        var board = Claudes(TaskBoard.Empty, id1, ws);
+        board = new TaskBoard([Get(board, id1) with { Sessions = [Get(board, id1).Sessions.Single() with { Host = host }] }])
+            .SessionEnded("s1", clock);
+        Later();
+
+        var session = Assert.Single(Get(board.Rejoin(id1, Session("s1"), clock).Value, id1).Sessions);
+
+        Assert.Equal(host, session.Host.Value);
+        Assert.True(session.Hosted);
+    }
 }

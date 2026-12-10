@@ -451,6 +451,13 @@ public sealed record AppState(
     // The server's port. Null means LinkEndpoint.DefaultPort.
     public int? RemotePort { get; init; }
 
+    // WHERE EACH REPO'S TASK SESSIONS RUN (remote sessions step 3, plan
+    // docs/superpowers/plans/2026-12-10-remote-sessions-step3.md, PR C; SessionHosting in Core): by repo folder key
+    // (SessionHosting.KeyOf, lower case), a word, "server" or "busy" (server while this PC is busy). A repo not named here
+    // runs on this PC. Set only by `remote run-on`, a preview until step 5 gives it a Manage control. Null in every
+    // state.json that predates it.
+    public IReadOnlyDictionary<string, string>? SessionHosts { get; init; }
+
     // This machine's id on the link, made on first use (WorkspaceManager.MachineId) and kept. It exists instead of using
     // the machine name because the id survives a rename of the PC, so a peer still recognises the same PC.
     public Guid? MachineId { get; init; }

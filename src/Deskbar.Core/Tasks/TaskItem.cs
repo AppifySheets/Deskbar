@@ -104,6 +104,18 @@ public sealed record TaskSession(string Id, string Folder, DateTimeOffset Joined
 
     /// <summary>Whether the session left this task for another one (<see cref="MovedAt"/>).</summary>
     public bool Moved => MovedAt.HasValue;
+
+    /// <summary>
+    /// The paired server's id when the session runs there, not on this PC (remote sessions step 3, plan
+    /// docs/superpowers/plans/2026-12-10-remote-sessions-step3.md, PR C; HostedStarts in the app). Such a session is never
+    /// in this PC's `claude agents` list, so every local sweep leaves it alone (<see cref="Hosted"/>): it is not ended for
+    /// being unlisted, resumed, woken, asked about, kept warm, ended, stopped or attached to here; only a row from the
+    /// server ends it. Absent in a file means this PC.
+    /// </summary>
+    public Maybe<Guid> Host { get; init; }
+
+    /// <summary>Whether the session runs on the paired server (<see cref="Host"/>).</summary>
+    public bool Hosted => Host.HasValue;
 }
 
 /// <summary>

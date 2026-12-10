@@ -57,6 +57,10 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public Task<Result<string>> EndSession(Guid taskId, TaskSession session)
     {
+        // A session on the paired server (remote sessions step 3) has no process here to stop or kill; ending it across the
+        // link is step 5's.
+        if (session.Hosted)
+            return Task.FromResult(Result.Failure<string>("This session runs on the other PC, and Deskbar cannot end it from here yet."));
         var row = lastLive.TryFirst(agent => agent.SessionId == session.Id);
         var shortId = row.Bind(agent => agent.ShortId).GetValueOrDefault(session.Id[..Math.Min(8, session.Id.Length)]);
         // An interactive session (VS Code, a terminal) is not the daemon's: `claude stop` cannot reach it, the kill does.

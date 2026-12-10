@@ -168,6 +168,10 @@ public sealed partial class ClaudeSessions : IDisposable
     // session has no task here and is never adopted onto one. By its ids, never its folder (HostedBook.IsHosted).
     readonly Func<ClaudeAgent, bool> hosted;
 
+    // Where a start goes when the task's repo runs its sessions on the paired server (remote sessions step 3,
+    // HostedStarts.Take): the start's own task, or none to start here. Its last argument starts it here after all.
+    readonly Func<TaskItem, string, Maybe<string>, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>> toServer;
+
     // Tasks the keeper's resumes leave alone (the constructor's `leaveAlone`): a usage investigator resting after its stop.
     readonly Func<Guid, bool> leaveAlone;
     // Where a Closed task's repos are announced for the worktree sweep (ClaudeSessions.Worktrees.cs); left out, nothing is.
@@ -454,6 +458,10 @@ public sealed partial class ClaudeSessions : IDisposable
     /// Whether a session's folder is a throwaway's (ThrowawayFolder.Is, task 98a6378a); such a session is never adopted.
     /// Left out, no folder is.
     /// </param>
+    /// <param name="toServer">
+    /// Sends a start to the paired server when the task's repo runs there (remote sessions step 3, HostedStarts.Take).
+    /// Left out, every start is this PC's.
+    /// </param>
     /// <param name="hosted">
     /// Whether a listed session is one this PC runs for the paired PC (remote sessions step 3); never adopted. Left out,
     /// none is.
@@ -469,6 +477,7 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null, Func<ClaudeAgent, bool>? hosted = null,
+        Func<TaskItem, string, Maybe<string>, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>>? toServer = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
         Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null,
         string? waitingStartsFile = null, Func<Task>? settleAfterStop = null)
@@ -490,6 +499,7 @@ public sealed partial class ClaudeSessions : IDisposable
         if (keepWarm is not null) subscriptions.Add(keepWarm.Replied.ObserveOn(scheduler).Subscribe(KeepWarmReplied));
         this.throwaway = throwaway ?? (_ => false);
         this.hosted = hosted ?? (_ => false);
+        this.toServer = toServer ?? ((_, _, _, _) => Maybe<Task<Result<string>>>.None);
         this.windowInFront = windowInFront ?? (_ => false);
         this.reopenWindow = reopenWindow ?? ((_, _) => { });
         this.retireWaiter = retireWaiter ?? (_ => { });
@@ -661,6 +671,17 @@ public sealed partial class ClaudeSessions : IDisposable
         // question about a run that only waits for him. His own click (uncapped) goes on: it is his act.
         if (capped && HeldByYou(task.Id))
             return HeldStartDropped(reason, ReserveStop.HeldStartRefusal(task.Id));
+        // A START FOR THE PAIRED SERVER (remote sessions step 3, HostedStarts): when the task's repo runs its sessions there,
+        // the start leaves this PC's path here, before the queue and the cap, which pace this PC's own sessions only. A
+        // folder the server cannot have starts here after all (StartHere).
+        if (toServer(task, folder, model, () => StartHere(task, folder, model, capped, reason)) is { HasValue: true } sent)
+            return sent.Value;
+        return StartHere(task, folder, model, capped, reason);
+    }
+
+    // The rest of Start, on this PC: his click taking a waiting start's place, then a free slot or the queue.
+    Task<Result<string>> StartHere(TaskItem task, string folder, Maybe<string> model, bool capped, WakeReason reason)
+    {
         // HIS CLICK TAKES A WAITING START'S PLACE (task baf83d68, item 8): with waiting starts now outliving a restart, his
         // own start on a task whose start waits would otherwise put a second session on it once the queue let the first
         // go. The waiting one leaves the queue and its line goes, and its caller, if any is still listening, hears how his

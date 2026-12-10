@@ -658,4 +658,19 @@ public sealed class StalledTasksTests
         Assert.Equal([id1], step.Nudge);
         Assert.Empty(step.OnOwnJob);
     }
+
+    // remote sessions step 3
+    [Fact]
+    public void A_task_whose_latest_session_runs_on_the_paired_server_is_neither_asked_nor_handed_back()
+    {
+        var plain = Claudes(TaskBoard.Empty, id1);
+        var hosted = new TaskBoard([Get(plain, id1) with { Sessions = [Get(plain, id1).Sessions.Single() with { Host = Guid.NewGuid() }] }]);
+
+        Assert.Equal([id1], StalledTasks.Step(plain, Nobody, Nobody, NoneBusy, At(30)).Nudge);
+
+        var step = StalledTasks.Step(hosted, Nobody, Nobody, NoneBusy, At(30));
+        Assert.Empty(step.Nudge);
+        Assert.Same(hosted, step.Board);
+        Assert.Empty(Unanswered(hosted, Nobody, Nobody, NoneBusy, At(15)).HandedBack);
+    }
 }

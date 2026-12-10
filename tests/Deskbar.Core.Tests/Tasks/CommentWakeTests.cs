@@ -560,4 +560,27 @@ public sealed class CommentWakeTests
         Assert.Equal("aaaaaaaa-2", CommentWake.Chosen([moved, other], Everyone).Value.Id);
         Assert.True(CommentWake.Chosen([moved], Everyone).HasNoValue);
     }
+
+    // remote sessions step 3
+    [Fact]
+    public void A_task_with_a_live_hosted_session_gets_the_hosted_note_instead_of_a_wake()
+    {
+        var plain = Session("aaaaaaaa-1", 0);
+        var hosted = plain with { Host = Guid.NewGuid() };
+
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.Plan(Task(TaskStatus.InProgress, plain), [Listed("aaaaaaaa-1")], Everyone, NeverLapsed));
+        Assert.Equal(new WakePlan.Nothing(CommentWake.HostedNote),
+            CommentWake.Plan(Task(TaskStatus.InProgress, hosted), [Listed("aaaaaaaa-1")], Everyone, NeverLapsed));
+    }
+
+    // remote sessions step 3
+    [Fact]
+    public void Chosen_skips_a_hosted_session()
+    {
+        var hosted = Session("aaaaaaaa-1", 20) with { Host = Guid.NewGuid() };
+        var other = Session("aaaaaaaa-2", 0, live: false);
+
+        Assert.Equal("aaaaaaaa-2", CommentWake.Chosen([hosted, other], Everyone).Value.Id);
+        Assert.True(CommentWake.Chosen([hosted], Everyone).HasNoValue);
+    }
 }

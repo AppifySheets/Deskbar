@@ -128,10 +128,20 @@ public static class CommentWake
     public const string EndedByUserNote =
         "You ended this task's Claude sessions, so the comment was not sent to Claude. Open one of them, or Start Claude on this, to pick the task up again.";
 
+    /// <summary>
+    /// What the thread says when the task's session runs on the paired server (TaskSession.Hosted, remote sessions step 3):
+    /// comments cross the link from step 5 on, so for now the comment waits here.
+    /// </summary>
+    public const string HostedNote =
+        "This task's Claude session runs on the other PC, and comments do not reach it there yet, so this one was not sent.";
+
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
         Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default) =>
-        task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
+        // A live session on the paired server holds the task (see HostedNote): nothing is resumed or started here beside it.
+        task.Sessions.Any(session => session is { Hosted: true, IsLive: true })
+            ? new WakePlan.Nothing(HostedNote)
+        : task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
             // A session waiting on a question at its start, and none running (see the header, Deskbar-reports #32).
             : unbegun is not null && WaitingAtStart.Of(task, listed, unbegun, now) is { HasValue: true } waiting
@@ -191,5 +201,5 @@ public static class CommentWake
     /// </summary>
     public static Maybe<TaskSession> Chosen(IReadOnlyList<TaskSession> sessions, Func<TaskSession, bool> hasTranscript,
         IReadOnlyList<TaskComment>? comments = null) =>
-        sessions.Where(s => !s.Replaced && !s.EndedByUser && !s.Moved && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
+        sessions.Where(s => !s.Replaced && !s.EndedByUser && !s.Moved && !s.Hosted && hasTranscript(s)).OrderByDescending(s => s.IsLive).ThenByLastWord(comments ?? []).TryFirst();
 }

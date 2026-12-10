@@ -905,4 +905,23 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Single(Directory.GetFiles(dir, "tasks.json").Select(File.ReadAllText),
             text => text.Split("movedAt").Length == 2);
     }
+
+    // remote sessions step 3
+    [Fact]
+    public void A_hosted_session_round_trips_its_host_and_others_write_nothing()
+    {
+        var store = new JsonTaskStore(dir);
+        var host = Guid.NewGuid();
+        var board = new TaskBoard(Sample().Tasks.Select((t, i) => i == 1
+            ? t with { Sessions = t.Sessions.Select(s => s.Id == "s1" ? s with { Host = host } : s).ToArray() }
+            : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value.Tasks[1].Sessions;
+
+        Assert.Equal(host, loaded.Single(s => s.Id == "s1").Host.Value);
+        Assert.False(loaded.Single(s => s.Id == "s2").Hosted);
+        Assert.Single(Directory.GetFiles(dir, "tasks.json").Select(File.ReadAllText),
+            text => text.Split("\"host\"").Length == 2);
+    }
 }

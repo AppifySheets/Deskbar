@@ -340,6 +340,13 @@ public sealed class ClaudeTaskActions : IDisposable
     void Open(TaskItem task, TaskSession session, WakeReason reason)
     {
         var tell = reason == WakeReason.UserOpen;
+        // A session on the paired server (remote sessions step 3, TaskSession.Hosted) is neither listed nor resumable here:
+        // a resume would start a copy of it on this PC. Opening it there over SSH is step 7's.
+        if (session.Hosted)
+        {
+            if (tell) Say(task.Id, "This task's Claude session runs on the other PC; Deskbar cannot open it from here yet.");
+            return;
+        }
         if (Latest is not { HasValue: true } listed)
         {
             // No list to go by, so no process to find a console from: the editor window only. Nothing is said in the
@@ -1565,7 +1572,8 @@ public sealed class ClaudeTaskActions : IDisposable
                         // A background start (task 7b17a573) is never attached: the terminal is what Petre asked not
                         // to get (an add box's task window opened in Offer, before the start). A quiet one gets neither; a
                         // clicked one gets its terminal.
-                        if (!background) Current(task.Id).Where(_ => !quiet).Tap(t =>
+                        // A start that went to the paired server (Remote.HostedStarts.Sent) has no session here to attach to.
+                        if (!background && sessionId != Remote.HostedStarts.Sent) Current(task.Id).Where(_ => !quiet).Tap(t =>
                             Attach(t, new ClaudeAgent(sessionId, Maybe<string>.None, folder, Background: true, Busy: false, Name: "")));
                     },
                     Failed),

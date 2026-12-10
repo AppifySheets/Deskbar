@@ -847,8 +847,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .GroupBy(x => x.Session.Id)
             .Select(g => (Task: g.OrderByDescending(x => x.Session.Joined).First().Task, Session: g.Key))
             .ToHashSet();
+        // A session on the paired server (TaskSession.Hosted, remote sessions step 3) is never in this PC's list: only the
+        // server's row ends it (HostedStarts), never its absence here, and never while the link is down.
         var reconciled = Tasks.Select(t => (Old: t, Sessions: t.Sessions.Select(s =>
-            listed.Contains(s.Id)
+            s.Hosted ? s
+            : listed.Contains(s.Id)
                 // Not one its session left for another task (TaskSession.Moved, Deskbar task 7aeaa377): after a HandOver the
                 // session has no entry on the task it works for, so the one it left would be its newest and come back live.
                 ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue && !s.EndedByUser && !s.Moved ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
@@ -2224,7 +2227,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     static TaskSession Rejoined(TaskSession had, TaskSession session) =>
         (had.FirstJoined.GetValueOrDefault(had.Joined) is var first && first < session.Joined
             ? session with { FirstJoined = first }
-            : session) with { StoppedTurn = session.StoppedTurn.Or(had.StoppedTurn) };
+            : session) with { StoppedTurn = session.StoppedTurn.Or(had.StoppedTurn), Host = session.Host.Or(had.Host) };
 
     /// <summary>
     /// Done, with Raised stamped and on top of the pinned block's Done tasks (task f41d7857) when it was not Done before;
