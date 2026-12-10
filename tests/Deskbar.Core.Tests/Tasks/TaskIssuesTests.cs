@@ -226,6 +226,55 @@ public sealed class TaskIssuesTests
         Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Picked));
     }
 
+    // Claude inbox (part 2): a pull request the inbox takes is on its task as Picked, and its session writes the AUTHOR
+    // marker there (it answers for the pull request's side); the asker's marker is the other side. An issue the inbox
+    // takes keeps the executor marker.
+    [Fact]
+    public void Picked_pull_request_uses_author_marker()
+    {
+        Assert.Equal(TaskIssues.AuthorMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.PullRequest));
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.Issue));
+
+        Assert.True(TaskIssues.FromOtherSide(Comment(1, "jane", TaskIssues.AskerMarker + "\nwhy?"), IssueSide.Picked, "jane", IssueKind.PullRequest));
+        Assert.False(TaskIssues.FromOtherSide(Comment(2, "jane", TaskIssues.AuthorMarker + "\nbecause"), IssueSide.Picked, "jane", IssueKind.PullRequest));
+
+        // Step reads the kind off the thread's own link.
+        var thread = new TaskIssue(new IssueLink("o", "r", 7, IssueKind.PullRequest), IssueSide.Picked, 0, false);
+        var step = TaskIssues.Step(thread, new IssueFacts(false, "", [
+            Comment(1, "jane", TaskIssues.AskerMarker + "\nwhy?"),
+            Comment(2, "jane", TaskIssues.AuthorMarker + "\nbecause"),
+        ]), "jane");
+        Assert.Equal([1L], step.NewComments.Select(c => c.Id));
+    }
+
+    // Claude inbox (spec "The flow" step 6): the PC that takes a thread posts a claim comment on it. On the asking task it
+    // is one line, never a wake: the claim is not an answer, and a session started for it would have nothing to do.
+    [Fact]
+    public void Claim_is_a_line_not_a_wake()
+    {
+        var claim = Comment(2, "bob", InboxRules.ClaimBody(Guid.NewGuid(), "bob", "PC1"));
+        var thread = new TaskIssue(Issue3, IssueSide.Asked, 1, false);
+
+        var step = TaskIssues.Step(thread, new IssueFacts(false, "", [claim]), "jane");
+
+        Assert.Equal([claim], step.Claims);
+        Assert.Empty(step.NewComments);
+        Assert.False(step.Tells);
+        Assert.Equal(2, step.Issue.LastComment);
+        Assert.False(TaskIssues.FromOtherSide(claim, IssueSide.Asked, "jane"));
+        Assert.Equal("Taken on GitHub: Taken by bob's Claude on PC1. ([briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-2))",
+            TaskIssues.ClaimNote(Issue3, claim));
+    }
+
+    // An untrusted claim is not news either: anyone can write the marker on a public repository.
+    [Fact]
+    public void Untrusted_claim_is_no_line()
+    {
+        var claim = Comment(2, "mallory", InboxRules.ClaimBody(Guid.NewGuid(), "mallory", "PC9"), "NONE");
+        var step = TaskIssues.Step(new TaskIssue(Issue3, IssueSide.Asked, 1, false), new IssueFacts(false, "", [claim]), "jane");
+        Assert.Empty(step.Claims);
+    }
+
     static readonly IssueLink Pr7 = new("o", "r", 7, IssueKind.PullRequest);
 
     // Two sessions of one person (one login) on one pull request: the author's session hears the asker's marked comment

@@ -1,0 +1,166 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+using Xunit;
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// The pure rules of the Claude inbox (part 2 of the PR comment watch, docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md,
+// "The flow" steps 6-9 and "Rules"): reading the assigned threads, the claim comment that settles which PC takes a
+// thread, whether a person (not a bot) made the assignment, and what the inbox does with each thread.
+public sealed class InboxRulesTests
+{
+    static readonly DateTimeOffset T = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+    static readonly IssueLink Issue3 = new("o", "r", 3);
+
+    static IssueComment Comment(long id, string login, string body, string association = "MEMBER", bool bot = false) =>
+        new(id, login, body, $"https://github.com/o/r/issues/3#issuecomment-{id}", null, association, bot);
+
+    static InboxThread Thread(DateTimeOffset updated, IssueLink? link = null) =>
+        new(link ?? Issue3, "Why this cache?", "Question", "asker", "MEMBER", updated, false);
+
+    static TaskItem Task(TaskStatus status, IssueSide side, IssueLink? link = null) =>
+        new TaskItem(Guid.NewGuid(), "a task", Maybe<Guid>.None, status, "", Maybe<string>.None, T, T, T, [], [])
+        {
+            Issues = [new TaskIssue(link ?? Issue3, side, null, false)],
+        };
+
+    [Fact]
+    public void Parse_reads_issue_and_pull_threads()
+    {
+        var threads = InboxRules.ParseThreads("""
+            {"url":"https://github.com/o/r/issues/3","title":"Issue title","body":"Issue body","author":"ann","association":"MEMBER","updated":"2026-12-10T12:00:00Z"}
+            {"url":"https://github.com/o/r/pull/7","title":"PR title","body":null,"author":"ben","association":"COLLABORATOR","updated":"2026-12-10T12:05:00Z"}
+            """, intake: true);
+
+        Assert.Equal(2, threads.Count);
+        Assert.Equal(new IssueLink("o", "r", 3, IssueKind.Issue), threads[0].Link);
+        Assert.Equal("Issue title", threads[0].Title);
+        Assert.Equal("Issue body", threads[0].Body);
+        Assert.Equal("ann", threads[0].Author);
+        Assert.Equal("MEMBER", threads[0].AuthorAssociation);
+        Assert.Equal(T, threads[0].UpdatedAt);
+        Assert.True(threads[0].Intake);
+        Assert.Equal(new IssueLink("o", "r", 7, IssueKind.PullRequest), threads[1].Link);
+        Assert.Equal("PR title", threads[1].Title);
+        Assert.Equal("", threads[1].Body);
+        Assert.Equal("ben", threads[1].Author);
+        Assert.Equal("COLLABORATOR", threads[1].AuthorAssociation);
+        Assert.Equal(T.AddMinutes(5), threads[1].UpdatedAt);
+    }
+
+    [Fact]
+    public void Claim_round_trips()
+    {
+        var g = Guid.NewGuid();
+        var body = InboxRules.ClaimBody(g, "p", "PC1");
+
+        Assert.Equal(g, InboxRules.ClaimOf(body).Value);
+        Assert.Equal("Taken by p's Claude on PC1.", body.Split('\n')[1]);
+        Assert.True(InboxRules.ClaimOf("just a comment").HasNoValue);
+        // The marker counts only on the first line: a comment quoting a claim further down is no claim.
+        Assert.True(InboxRules.ClaimOf("see this:\n" + body).HasNoValue);
+    }
+
+    // Review Focus 1: two PCs claim in the same minute; the lowest comment id wins on both, whatever order they look in.
+    [Fact]
+    public void Earliest_claim_wins_by_id()
+    {
+        var pcA = Guid.NewGuid();
+        var pcB = Guid.NewGuid();
+        var comments = new[]
+        {
+            Comment(30, "mallory", InboxRules.ClaimBody(Guid.NewGuid(), "mallory", "PCX"), "NONE"),
+            Comment(35, "p", "an ordinary comment"),
+            Comment(50, "p", InboxRules.ClaimBody(pcA, "p", "PC A")),
+            Comment(40, "p", InboxRules.ClaimBody(pcB, "p", "PC B")),
+        };
+
+        var earliest = InboxRules.EarliestClaim(comments);
+
+        Assert.Equal(40, earliest.Value.Id);
+        Assert.Equal(pcB, InboxRules.ClaimOf(earliest.Value.Body).Value);
+        Assert.True(InboxRules.EarliestClaim([Comment(35, "p", "nothing")]).HasNoValue);
+    }
+
+    // Review Focus 2: only the receiving side holds a thread. Asking one's own other Claude (Filed or Asked on this
+    // login's task) still takes it, so a receiving session starts rather than the asker waking.
+    [Fact]
+    public void Decide_wakes_the_task_holding_it()
+    {
+        var author = Task(TaskStatus.InProgress, IssueSide.Author);
+        var picked = Task(TaskStatus.WaitingOnYou, IssueSide.Picked);
+
+        Assert.Equal(new InboxStep.Wake(author.Id), InboxRules.Decide(Thread(T), new TaskBoard([author]), new HashSet<string>()));
+        Assert.Equal(new InboxStep.Wake(picked.Id), InboxRules.Decide(Thread(T), new TaskBoard([picked]), new HashSet<string>()));
+        Assert.IsType<InboxStep.Take>(InboxRules.Decide(Thread(T), new TaskBoard([Task(TaskStatus.InProgress, IssueSide.Filed)]), new HashSet<string>()));
+        Assert.IsType<InboxStep.Take>(InboxRules.Decide(Thread(T), new TaskBoard([Task(TaskStatus.InProgress, IssueSide.Asked)]), new HashSet<string>()));
+        Assert.IsType<InboxStep.Take>(InboxRules.Decide(Thread(T), new TaskBoard([]), new HashSet<string>()));
+        // Another thread on the task does not hold this one.
+        Assert.IsType<InboxStep.Take>(InboxRules.Decide(Thread(T),
+            new TaskBoard([Task(TaskStatus.InProgress, IssueSide.Picked, new IssueLink("o", "r", 4))]), new HashSet<string>()));
+    }
+
+    [Fact]
+    public void Left_alone_thread_is_skipped()
+    {
+        var picked = Task(TaskStatus.InProgress, IssueSide.Picked);
+        Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T), new TaskBoard([picked]), new HashSet<string> { Issue3.Key }));
+    }
+
+    // Review Focus 5: a closed holding task makes nothing until the thread moves after the close; then one new task.
+    [Fact]
+    public void Closed_holder_takes_again_only_after_new_activity()
+    {
+        var closed = Task(TaskStatus.Closed, IssueSide.Picked) with
+        {
+            StatusLog = [new StatusChange(T, TaskStatus.InProgress, TaskStatus.Closed)],
+            UpdatedAt = T.AddHours(2),
+        };
+        var board = new TaskBoard([closed]);
+
+        Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T.AddSeconds(-1)), board, new HashSet<string>()));
+        Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T), board, new HashSet<string>()));
+        Assert.Equal(new InboxStep.TakeAgain(closed.Id), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
+    }
+
+    // A closed task with no status log (closed before the log existed) falls back on UpdatedAt, which closing stamps.
+    [Fact]
+    public void Closed_holder_without_a_log_uses_its_updated_time()
+    {
+        var closed = Task(TaskStatus.Closed, IssueSide.Author);
+        var board = new TaskBoard([closed]);
+
+        Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T), board, new HashSet<string>()));
+        Assert.Equal(new InboxStep.TakeAgain(closed.Id), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
+    }
+
+    // An open holder wins over a closed one: the thread was taken again already, and that task hears it.
+    [Fact]
+    public void Open_holder_wins_over_a_closed_one()
+    {
+        var closed = Task(TaskStatus.Closed, IssueSide.Picked);
+        var open = Task(TaskStatus.InProgress, IssueSide.Picked);
+        Assert.Equal(new InboxStep.Wake(open.Id), InboxRules.Decide(Thread(T.AddDays(1)), new TaskBoard([closed, open]), new HashSet<string>()));
+    }
+
+    // Review Focus 3: only a person's assignment hands work to a Claude.
+    [Fact]
+    public void Bot_assignment_is_not_a_person()
+    {
+        Assert.False(InboxRules.AssignedByPerson("""{"assignee":"p","actor":"some-app","type":"Bot"}""", "p"));
+        Assert.False(InboxRules.AssignedByPerson("""{"assignee":"p","actor":"x[bot]","type":"User"}""", "p"));
+        Assert.True(InboxRules.AssignedByPerson("""{"assignee":"p","actor":"ann","type":"User"}""", "p"));
+        Assert.False(InboxRules.AssignedByPerson("""{"assignee":"someone-else","actor":"ann","type":"User"}""", "p"));
+        Assert.False(InboxRules.AssignedByPerson("", "p"));
+        // The newest assignment of the login decides: a bot re-assigning after a person does not count.
+        Assert.False(InboxRules.AssignedByPerson("""
+            {"assignee":"p","actor":"ann","type":"User"}
+            {"assignee":"P","actor":"x[bot]","type":"Bot"}
+            """, "p"));
+        Assert.True(InboxRules.AssignedByPerson("""
+            {"assignee":"p","actor":"x[bot]","type":"Bot"}
+            {"assignee":"p","actor":"ann","type":"User"}
+            """, "p"));
+    }
+}

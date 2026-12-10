@@ -302,6 +302,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
         var step = TaskIssues.Step(issue, facts, me);
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
+        // Claude inbox (spec "The flow" step 6): a claim comment, the line another PC (or this one's inbox) posts when it
+        // takes the thread, is one line on the asking task and never a nudge: it answers nothing, so a step whose only
+        // news is claims ends here, before any wake or start.
+        step.Claims.ToList().ForEach(c => Note(taskId, TaskIssues.ClaimNote(link, c)));
         if (!step.Tells) return;
         if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));

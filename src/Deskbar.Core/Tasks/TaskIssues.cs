@@ -123,12 +123,16 @@ public static class TaskIssues
                 .ToArray()
             : [];
 
-    /// <summary>The marker this task's own side writes.</summary>
-    public static string OwnMarker(IssueSide side) =>
+    /// <summary>
+    /// The marker this task's own side writes on a thread of the given kind. A pull request the Claude inbox took is on its
+    /// task as Picked, and there the session answers for the pull request's side, so it writes the AUTHOR marker (spec
+    /// "Rules", "Which side a comment is on"); its other side is the asker. A picked-up issue keeps the executor marker.
+    /// </summary>
+    public static string OwnMarker(IssueSide side, IssueKind kind = IssueKind.Issue) =>
         side switch
         {
             IssueSide.Filed => BusinessMarker,
-            IssueSide.Picked => ExecutorMarker,
+            IssueSide.Picked => kind == IssueKind.PullRequest ? AuthorMarker : ExecutorMarker,
             IssueSide.Author => AuthorMarker,
             IssueSide.Asked => AskerMarker,
             _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
@@ -136,13 +140,14 @@ public static class TaskIssues
 
     /// <summary>
     /// Whether a comment is the other side's: it carries a Deskbar marker that is not this side's, or it carries none and
-    /// a login other than this machine's own GitHub login wrote it.
+    /// a login other than this machine's own GitHub login wrote it. A claim comment (<see cref="InboxRules.ClaimOf"/>) is
+    /// never the other side: it says which PC took the thread, it answers nothing (<see cref="IssueStep.Claims"/>).
     /// </summary>
-    public static bool FromOtherSide(IssueComment comment, IssueSide side, string me) =>
+    public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue) =>
         // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
-        Trusted(comment) &&
+        Trusted(comment) && InboxRules.ClaimOf(comment.Body).HasNoValue &&
         (comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
-            ? !comment.Body.TrimStart().StartsWith(OwnMarker(side), StringComparison.Ordinal)
+            ? !comment.Body.TrimStart().StartsWith(OwnMarker(side, kind), StringComparison.Ordinal)
             : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
@@ -175,14 +180,25 @@ public static class TaskIssues
     // session may ask on a pull request that merged already ("why did you do it this way?"), and that first look must not
     // start or wake a session just to say it merged: the asker knew. Only the other side's comments written after the
     // ask (Since) are told; a close or a reopen after that first look is told as usual.
+    //
+    // Claude inbox (part 2, spec "The flow" step 6): the PC that takes a thread posts a claim comment on it, and on the
+    // ASKING task (Filed or Asked) that claim becomes one line, "Taken on GitHub: ...", so the person sees whose Claude
+    // took their question; it never wakes the session (the step's Claims, not its NewComments, so Tells stays false). A
+    // receiving task (Picked or Author) hears no claims: the claim on its thread is its own PC's, or a losing PC's that is
+    // about to be deleted, and neither is news to it. Claims count in the same window as comments (after LastComment, or
+    // after Since on a first look) and only from trusted commenters, as everything the watch tells.
     public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me)
     {
         var newest = facts.Comments.Count == 0 ? issue.LastComment ?? 0 : Math.Max(facts.Comments.Max(c => c.Id), issue.LastComment ?? 0);
-        var fresh = issue.LastComment is { } last
-            ? facts.Comments.Where(c => c.Id > last && FromOtherSide(c, issue.Side, me)).OrderBy(c => c.Id).ToArray()
+        var window = issue.LastComment is { } last
+            ? facts.Comments.Where(c => c.Id > last).OrderBy(c => c.Id).ToArray()
             : issue.Since is { } since
-                ? facts.Comments.Where(c => c.Created > since && FromOtherSide(c, issue.Side, me)).OrderBy(c => c.Id).ToArray()
+                ? facts.Comments.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
+        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind)).ToArray();
+        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked
+            ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
+            : [];
         var tellsState = issue.Side != IssueSide.Author && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
         var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
         var reopened = tellsState && !facts.Closed && issue.Closed;
@@ -190,6 +206,7 @@ public static class TaskIssues
         {
             Reopened = reopened,
             Merged = closed.HasValue && facts.Merged,
+            Claims = claims,
         };
     }
 
@@ -216,6 +233,14 @@ public static class TaskIssues
     public static string ReopenedNote(IssueLink link) => $"[{link.Label}]({link.Url}) was reopened.";
 
     /// <summary>
+    /// The thread line another PC's claim becomes on the asking task (<see cref="IssueStep.Claims"/>): "Taken on GitHub:"
+    /// and the claim's visible line ("Taken by {login}'s Claude on {machine}."), then the claim's link, so the person can
+    /// click through to the thread.
+    /// </summary>
+    public static string ClaimNote(IssueLink link, IssueComment comment) =>
+        $"Taken on GitHub: {Text(comment).Split('\n', 2)[0].Trim()} ([{link.Label}]({comment.Url}))";
+
+    /// <summary>
     /// What the task's session is woken with: the new comments of one issue or pull request, its closing or reopening, in
     /// one message. A pull request is called one (the kind decides the word), and on a pull request the session is told
     /// how to answer: `gh pr comment`, starting with its side's marker line, so the other side (perhaps another session
@@ -233,11 +258,12 @@ public static class TaskIssues
     // The word a thread goes by in what Deskbar writes: GitHub's issues API serves both, the link's kind tells them apart.
     static string Kind(IssueLink link) => link.Kind == IssueKind.PullRequest ? "pull request" : "issue";
 
-    // How a pull request side answers. Only the two pull request sides get it: the issue sides' instructions (the briefs
-    // repository's CLAUDE.md and the pick-up's) already say which marker to write, and their nudge stays as it was.
+    // How a pull request side answers. Only the pull request sides get it: the issue sides' instructions (the briefs
+    // repository's CLAUDE.md and the pick-up's) already say which marker to write, and their nudge stays as it was. A pull
+    // request the Claude inbox took (Picked) answers as its author side, with the author marker (OwnMarker).
     static string AnswerHint(IssueLink link, IssueSide side) =>
-        link.Kind == IssueKind.PullRequest && side is IssueSide.Author or IssueSide.Asked
-            ? $" Answer on the pull request with `gh pr comment`, starting with the line `{OwnMarker(side)}`; a question that needs your user goes to them with task ask first."
+        link.Kind == IssueKind.PullRequest && side is IssueSide.Author or IssueSide.Asked or IssueSide.Picked
+            ? $" Answer on the pull request with `gh pr comment`, starting with the line `{OwnMarker(side, link.Kind)}`; a question that needs your user goes to them with task ask first."
             : "";
 
     static string ClosedWords(string reason, bool merged) => merged ? "was merged" : $"was closed{ReasonWords(reason)}";
@@ -364,6 +390,13 @@ public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewC
     /// <summary>Whether the close this step tells (<see cref="ClosedReason"/>) was a pull request merging.</summary>
     public bool Merged { get; init; }
 
-    /// <summary>Whether the task's session has anything to hear.</summary>
+    /// <summary>
+    /// The claim comments seen this look (Claude inbox, <see cref="InboxRules.ClaimBody"/>): which PC took the thread the
+    /// task asked on, oldest first, on an asking task (Filed or Asked) only. Each becomes a line on the task (<see cref="TaskIssues.ClaimNote"/>) and never a wake, so they
+    /// are not part of <see cref="Tells"/>.
+    /// </summary>
+    public IReadOnlyList<IssueComment> Claims { get; init; } = [];
+
+    /// <summary>Whether the task's session has anything to hear. Claims are not: a claim answers nothing.</summary>
     public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened;
 }
