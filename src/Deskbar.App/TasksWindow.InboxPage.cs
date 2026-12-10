@@ -1018,7 +1018,9 @@ public partial class TasksWindow
     // template centres its content and ignores HorizontalContentAlignment, so each link sat in the middle of the shelf by
     // its own width, a short one far to the right. LinkButton is that template with the content stretched, as ParentBand
     // uses; its hover fills the button's background, transparent here, so the inner face needs no hover of its own.
-    Button OpenSubtaskLink(SubtaskView sub)
+    // The Inbox line's list (task acd0897e, SubtaskShelfOnLine) draws the same link and passes its own open: there is no
+    // page to stack on, so the click opens the subtask's page from the list, as its own line's click would.
+    Button OpenSubtaskLink(SubtaskView sub, Action? open = null)
     {
         var closed = sub.Status == TaskStatus.Closed;
         FrameworkElement lead = sub.Mark is { } mark
@@ -1035,7 +1037,7 @@ public partial class TasksWindow
         parts.Children.Add(lead);
         parts.Children.Add(title);
         // Named "Subtask <title>", as the thread's subtask entries and lines are, so it reads the same to a screen reader.
-        var link = InboxButton(parts, $"Subtask {sub.Title}", () => OpenSubtaskPage(sub.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+        var link = InboxButton(parts, $"Subtask {sub.Title}", open ?? (() => OpenSubtaskPage(sub.Id)), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
         link.Template = (ControlTemplate)FindResource("LinkButton");
         link.Tag = OpenSubtaskLinkTag;
         link.HorizontalAlignment = HorizontalAlignment.Stretch;

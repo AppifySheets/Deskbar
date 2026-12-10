@@ -1698,6 +1698,67 @@ public partial class TasksBoardTests
         Assert.Equal(8, Inside(scroller).OfType<Button>().Count(b => Equals(b.Tag, TasksWindow.OpenSubtaskLinkTag)));
     });
 
+    // Task acd0897e (Petre, on a finished parent under Finished that would not close, its open subtasks in other blocks:
+    // "parents should show me all children, in different statuses. i can't close this and there's no reason why"). The
+    // parent's own Inbox line lists every subtask with its mark, the one asking in Questions included, open ones first and
+    // the closed one last, and its text starts with why the close is held. A link opens the subtask's page.
+    [Fact]
+    public void A_finished_parents_line_lists_every_subtask_and_says_why_it_will_not_close() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Check the lab data", t.Gepha, Session("s1")).Value.Id;
+        // Done before the subtasks come: a parent with an unfinished subtask is refused its Done (task a23a93e4).
+        t.Tasks.MarkDone(parent);
+        var asking = t.Tasks.Create("Parse the new layouts", t.Gepha, Session("s2")).Value.Id;
+        var note = t.Tasks.AddNote("File papers with no lab", t.Gepha).Value.Id;
+        var gone = t.Tasks.AddNote("Old probe", t.Gepha).Value.Id;
+        new[] { asking, note, gone }.ToList().ForEach(c => Assert.True(t.Tasks.SetParent(c, Maybe.From(parent)).IsSuccess));
+        t.Tasks.Ask(asking, "Which reference range wins?");
+        Assert.True(t.Tasks.Close(gone).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        var line = LineOf(t.Window, parent);
+        var shelf = Inside(line).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.LineSubtasksTag));
+        Assert.Contains(Inside(shelf).OfType<TextBlock>(), b => b.Text == "3 SUBTASKS · 2 OPEN");
+        var links = Inside(shelf).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.LineSubtaskLinkTag)).ToList();
+        Assert.Equal(3, links.Count);
+        Assert.Equal(["Subtask File papers with no lab", "Subtask Parse the new layouts"], links.Take(2).Select(AutomationProperties.GetName).Order());
+        Assert.Equal("Subtask Old probe", AutomationProperties.GetName(links[2]));
+        Assert.Equal("Asks you", AutomationProperties.GetItemStatus(links.Single(l => AutomationProperties.GetName(l) == "Subtask Parse the new layouts")));
+        Assert.DoesNotContain(Inside(shelf).OfType<Button>(), b => Equals(b.Tag, TasksWindow.LineSubtasksMoreTag));
+        // Why it will not close, on the line itself and not only in the tile's tooltip.
+        Assert.Contains(Inside(line).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.InboxTextTag) && AutomationProperties.GetName(b) == "Close its 2 open subtasks first");
+
+        Click(links.Single(l => AutomationProperties.GetName(l) == "Subtask Parse the new layouts"));
+        Assert.Equal(asking, t.Window.InboxPageShown);
+    });
+
+    // Past five subtasks the line's list ends in "+N more", which opens the parent's page, where every one is listed.
+    // A line without subtasks has no list at all.
+    [Fact]
+    public void A_parents_line_lists_five_subtasks_then_more() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Many children", t.Gepha, Session("s1")).Value.Id;
+        var single = t.Tasks.AddNote("No children", t.Gepha).Value.Id;
+        Enumerable.Range(1, 7).ToList().ForEach(i =>
+            Assert.True(t.Tasks.SetParent(t.Tasks.AddNote($"Child {i}", t.Gepha).Value.Id, Maybe.From(parent)).IsSuccess));
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.All);
+
+        var shelf = Inside(LineOf(t.Window, parent)).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.LineSubtasksTag));
+        Assert.Contains(Inside(shelf).OfType<TextBlock>(), b => b.Text == "7 SUBTASKS");
+        Assert.Equal(TasksWindow.LineShelfCap, Inside(shelf).OfType<Button>().Count(b => Equals(b.Tag, TasksWindow.LineSubtaskLinkTag)));
+        var more = Inside(shelf).OfType<Button>().Single(b => Equals(b.Tag, TasksWindow.LineSubtasksMoreTag));
+        Assert.Contains(Inside(more).OfType<TextBlock>(), b => b.Text == "+2 more");
+        Assert.DoesNotContain(Inside(LineOf(t.Window, single)).OfType<StackPanel>(), p => Equals(p.Tag, TasksWindow.LineSubtasksTag));
+
+        Click(more);
+        Assert.Equal(parent, t.Window.InboxPageShown);
+    });
+
     // Criterion 11, and Stats: a task shown from outside (a click on the bar, a Stats line) lands on its page, in its tab.
     [Fact]
     public void A_task_shown_from_the_bar_or_stats_lands_on_its_page_in_its_tab() => StaThread.Run(() =>
