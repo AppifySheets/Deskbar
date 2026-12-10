@@ -74,8 +74,11 @@ sealed class CommentWaker : IDisposable
     readonly Func<Guid, bool, Result>? startRun;
     // A new session on a task whose sessions can no longer be resumed, for the user's own comment (WakePlan.StartNew,
     // Deskbar task b3da6664; ClaudeTaskActions.StartForComment in the App). None, such a comment says why in the thread,
-    // as before.
-    readonly Func<TaskItem, Result>? startNew;
+    // as before. The flag is the delivery's ByUser, as startRun's: true for his comment, which starts uncapped (his act);
+    // false for a watch nudge's reply on GitHub (PR comment watch, whole-branch review Important 2), which starts capped
+    // (ClaudeTaskActions.StartForReply), so a hold or a running session on the task stops it and the wake ledger records
+    // it as a start nobody clicked for (queued-start), not his click (user-start).
+    readonly Func<TaskItem, bool, Result>? startNew;
     // Whether a comment's opening skill is one the task's sessions have (task 29bdd158); none, no comment asks for a skill.
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
     // Whether such a skill is one Claude Code runs only when typed (ClaudeSkills.UserOnly; Deskbar-reports #13). None, never.
@@ -182,7 +185,7 @@ sealed class CommentWaker : IDisposable
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
         Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
         PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null,
-        Func<TaskItem, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
+        Func<TaskItem, bool, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null)
     {
         // Deskbar task c200edf4 (PastBusy above). None: the same slots as freeSlots, and no task is finished.
@@ -997,10 +1000,11 @@ sealed class CommentWaker : IDisposable
             // in the thread itself (ClaudeTaskActions.Start, quiet), and one refused here says why at once.
             // A watch nudge that may start one (MayStartNew, PR comment watch) takes the same road: the reply is in the
             // thread already (TaskService.IssueLooked wrote it there), so the new session reads it first; only the words
-            // of the thread's line say it was the reply on GitHub, not a comment of the user's.
+            // of the thread's line say it was the reply on GitHub, not a comment of the user's, and the start is capped
+            // (ByUser false: StartForReply in the App), since a colleague's reply is no click of the user's.
             case WakePlan.StartNew:
                 if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
-                (startNew?.Invoke(task) ?? Result.Failure("Deskbar cannot start sessions yet"))
+                (startNew?.Invoke(task, delivery.ByUser) ?? Result.Failure("Deskbar cannot start sessions yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
                     .Tap(() => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? StartedNewLineFor(tasks.Board.MovedOnTo(taskId))

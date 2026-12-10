@@ -290,8 +290,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         new(new IssueLink(link.Owner, link.Repo, link.Number, IssueKind.PullRequest), IssueSide.Author, null, false, since);
 
     /// <summary>
-    /// PR comment watch, run once at start: every open, not Done task's own pull requests that have no watched thread yet
-    /// (recorded before this version) get one, side Author, with neither LastComment nor Since, so the first look
+    /// PR comment watch, run at start and again on every IssueWatchPoll tick: every open, not Done task's own pull
+    /// requests that have no watched thread yet (recorded before this version, or a Done task reopened) get one, side Author, with neither LastComment nor Since, so the first look
     /// (TaskIssues.Step) only learns where their comments stand and wakes nobody with what was said long ago. Done and
     /// closed tasks are left alone: their pull requests are not watched for comments. Nothing to seed returns this same
     /// board, and UpdatedAt is left alone: seeding is not a change of the task's own.

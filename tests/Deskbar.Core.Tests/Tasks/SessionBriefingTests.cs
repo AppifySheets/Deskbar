@@ -600,4 +600,35 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("stand-in", SessionBriefing.Start(Start(), Maybe<TaskItem>.None, [own], Absolute));
         Assert.DoesNotContain("stand-in", SessionBriefing.Prompt(Sid, own with { Title = "Bar clips the clock" }, Maybe<TaskItem>.None, Absolute));
     }
+
+    // PR comment watch, whole-branch review Minor 3: Reevaluate's "issues" line leaves out the task's own pull requests'
+    // threads (each is on the "pull requests" line already) and keeps a pull request the session asked on.
+    [Fact]
+    public void Reevaluate_lists_own_pull_requests_once()
+    {
+        var task = Task("Tasks board") with
+        {
+            PullRequests = [new PullRequestLink("o", "r", 7)],
+            Issues =
+            [
+                new TaskIssue(new IssueLink("o", "r", 7, IssueKind.PullRequest), IssueSide.Author, 0, false),
+                new TaskIssue(new IssueLink("o", "r", 8, IssueKind.PullRequest), IssueSide.Asked, 0, false),
+            ],
+        };
+
+        var text = SessionBriefing.Reevaluate(task);
+
+        Assert.Contains("- pull requests: https://github.com/o/r/pull/7\n", text);
+        Assert.Contains("- issues: https://github.com/o/r/pull/8\n", text);
+    }
+
+    // Spec "Where it shows", whole-branch review Minor 5: the `gh pr create` hint tells the session that colleagues'
+    // comments now wake it, and which marker its answers start with.
+    [Fact]
+    public void Opened_pull_request_hint_names_the_author_marker()
+    {
+        var text = SessionBriefing.Opened([new PullRequestLink("o", "r", 7)], []);
+
+        Assert.Contains($"answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`", text);
+    }
 }

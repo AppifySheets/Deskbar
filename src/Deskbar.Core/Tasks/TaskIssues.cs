@@ -168,7 +168,8 @@ public static class TaskIssues
     // Review finding 3: an issue closed before and open now was REOPENED, told once like a close.
     // PR comment watch: a task's OWN pull request (side Author) is told neither its close nor a reopen: RepoWatch already
     // reports the merge to that task, and a second line about the same merge would be noise. Its Closed is still
-    // remembered, so the poll can ask about it less often. An ASKED pull request is told once when it closes, and the
+    // remembered like any thread's; the poll keeps a closed one on its list while the task is not Done, so comments
+    // after a reopen are heard (IssueWatchPoll). An ASKED pull request is told once when it closes, and the
     // step says whether that close was a merge (IssueFacts.Merged), so the line and the nudge can say "was merged".
     // Ruling 5 (PR comment watch): an ASKED thread's FIRST look (no LastComment yet) adopts its closed state silently. A
     // session may ask on a pull request that merged already ("why did you do it this way?"), and that first look must not

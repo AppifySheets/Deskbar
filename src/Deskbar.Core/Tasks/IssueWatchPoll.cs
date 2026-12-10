@@ -13,7 +13,9 @@ namespace Deskbar.Core.Tasks;
 // WHAT IS WATCHED (PR comment watch, docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "How long, and how
 // often"): the threads of open tasks, issues and pull requests alike, closed ones included (a reopen or a late comment
 // must still be heard). One exception: a task's OWN pull request (side Author) is watched only while the task is not
-// Done and the pull request is not closed; after that RepoWatch reports the merge and nobody needs its comments. Done can
+// Done; after that RepoWatch reports the merge and nobody needs its comments. A closed own pull request stays on the list
+// (whole-branch review, Minor 2): one closed and reopened must be heard again, and with the per-repository question
+// below a quiet closed one costs no look, only one GitHub names as changed does. Done can
 // arrive at any time, so this is decided per tick from the board. Each tick starts by seeding the own pull requests of
 // open tasks that have no thread yet (TaskService.SeedOwnPullThreads, which writes nothing when there is nothing to
 // seed), so a Done task reopened gets its thread back without a restart.
@@ -115,9 +117,9 @@ public sealed class IssueWatchPoll : IDisposable
     sealed record Repository(string Key, string Owner, string Repo, IReadOnlyList<Watch> Threads);
 
     // Whether a thread of this task is watched now (the rules at the top): an own pull request only while the task is
-    // not Done and the pull request is not closed, everything else while the task is open.
+    // not Done, closed or not (a reopen must be heard), everything else while the task is open.
     static bool Watched(TaskItem task, TaskIssue thread) =>
-        thread.Side != IssueSide.Author || (task.Status != TaskStatus.Done && !thread.Closed);
+        thread.Side != IssueSide.Author || task.Status != TaskStatus.Done;
 
     // The watched threads on the board as it stands now, grouped by repository.
     IReadOnlyList<Repository> Repositories() =>

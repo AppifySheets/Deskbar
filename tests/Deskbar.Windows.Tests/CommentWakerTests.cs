@@ -104,15 +104,19 @@ public sealed class CommentWakerTests : IDisposable
         paceStopped: () => paceStopped,
         freeSlotsBesideBusy: () => besideBusy ?? (atCap ? 0 : 1),
         finished: finishedTasks.Contains,
-        startNew: task =>
+        startNew: (task, byUser) =>
         {
             startedNew.Add(task.Id);
+            startedNewByUser.Add(byUser);
             return startNewAnswer;
         });
 
     // The new sessions a comment started on a task with none left to resume (CommentWaker's startNew, task b3da6664), and
     // what the start answers.
     readonly List<Guid> startedNew = [];
+    // For each start in startedNew, whether it was the user's own act (his comment: an uncapped start) or not (a reply on
+    // GitHub: a capped one, whole-branch review Important 2).
+    readonly List<bool> startedNewByUser = [];
     Result startNewAnswer = Result.Success();
 
     // The queue's file (Deskbar task 42d9a932, PendingComments): what a restart must not lose.
@@ -1870,6 +1874,8 @@ public sealed class CommentWakerTests : IDisposable
         tasks.Comment(id, Maybe<string>.None, "close this task if it is irrelevant");
 
         Assert.Equal([id], startedNew);
+        // His comment is his act: the start goes uncapped.
+        Assert.Equal([true], startedNewByUser);
         Assert.Empty(resumed);
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewLine);
     }
@@ -1889,6 +1895,9 @@ public sealed class CommentWakerTests : IDisposable
         tasks.SendWatchNudge(new WatchNudge(id, "New on the pull request [r#7], from the other side: because of the cache.") { StartsNew = true });
 
         Assert.Equal([id], startedNew);
+        // A colleague's reply is no act of the user's (whole-branch review, Important 2): the start is capped, so the
+        // held-start and running-holder guards apply and the wake ledger does not call it his click (user-start).
+        Assert.Equal([false], startedNewByUser);
         Assert.Empty(resumed);
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewForWatchLine);
     }

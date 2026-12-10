@@ -2099,7 +2099,8 @@ public partial class App : Application
             zone: TimeZoneInfo.Local);
         tasks.Load().TapError(err => ClickTrace.Write($"tasks.json not loaded: {err}"));
         // PR COMMENT WATCH: own pull requests recorded before this version become watched threads that only seed at their
-        // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Once, at start.
+        // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,
+        // and again on every IssueWatchPoll tick, which seeds a Done task reopened; nothing to seed writes nothing.
         tasks.SeedOwnPullThreads();
         // SNOOZED TASKS COME BACK BY THEMSELVES (task 6da8d7eb, TaskBoard.WakeDue): once now, for a snooze that ran out
         // while Deskbar was not running, then every SnoozeSweep on the UI thread, where every task change runs. A snooze
@@ -2805,8 +2806,11 @@ public partial class App : Application
                 ClickTrace.On ? ClickTrace.Write : null),
             // Deskbar task b3da6664 ("commenting should wake it up"): the user's comment on a task none of whose sessions can
             // be resumed starts a new session there (WakePlan.StartNew). The Claude actions are built just below; this is
-            // read when a comment arrives.
-            startNew: task => claudeActions?.StartForComment(task) ?? Result.Failure("Deskbar is still starting up"),
+            // read when a comment arrives. PR comment watch (whole-branch review, Important 2): a colleague's reply on
+            // GitHub (a watch nudge that may start one, byUser false) starts the session CAPPED through StartForReply, so
+            // a hold or a session already on the task stops it and the wake ledger does not record it as his click.
+            startNew: (task, byUser) => (byUser ? claudeActions?.StartForComment(task) : claudeActions?.StartForReply(task))
+                ?? Result.Failure("Deskbar is still starting up"),
             // A comment posted with "Stop Claude's turn and send now" ticked (task 060f6502) stops the turn this way: the
             // stopped turn is recorded and an attached window reopens, as after the Stop button.
             stopForComment: claudeSessions.StopForComment)

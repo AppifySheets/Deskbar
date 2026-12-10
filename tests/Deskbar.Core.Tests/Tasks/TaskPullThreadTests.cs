@@ -147,4 +147,30 @@ public sealed class TaskPullThreadTests
         Assert.Equal([true, false], nudges.Select(n => n.StartsNew));
         Assert.Equal([asking, owning], nudges.Select(n => n.TaskId));
     }
+
+    // Whole-branch review, Important 3: only a reply starts a session. News that tells only a state change ("was
+    // merged", "was closed", "was reopened") is heard when the session next runs, and starts nothing on its own; a
+    // reply on the same thread still does, on a Done task too (spec "The flow" step 7).
+    [Fact]
+    public void State_only_news_starts_no_session()
+    {
+        var tasks = new TaskService(new MemoryTaskStore(TaskBoard.Empty), () => Now);
+        Assert.True(tasks.Load().IsSuccess);
+        var asking = tasks.Create("Asking", Maybe<Guid>.None, Session("s1")).Value.Id;
+        Assert.True(tasks.AddIssue(asking, Thread7, IssueSide.Asked).IsSuccess);
+        var nudges = new List<WatchNudge>();
+        using var _ = tasks.WatchNudges.Subscribe(nudges.Add);
+
+        // The first look only learns where the thread stands (Ruling 5): nothing told.
+        tasks.IssueLooked(asking, Thread7, new IssueFacts(false, "", []), "p");
+        // Merged, no comment: told, but no start.
+        tasks.IssueLooked(asking, Thread7, new IssueFacts(true, "", [], Merged: true), "p");
+        // Reopened, no comment: told, but no start.
+        tasks.IssueLooked(asking, Thread7, new IssueFacts(false, "", []), "p");
+        // A reply on a Done task: told and started.
+        Assert.True(tasks.SetStatus(asking, TaskStatus.Done).IsSuccess);
+        tasks.IssueLooked(asking, Thread7, new IssueFacts(false, "", [Member(1, Now.AddMinutes(1))]), "p");
+
+        Assert.Equal([false, false, true], nudges.Select(n => n.StartsNew));
+    }
 }

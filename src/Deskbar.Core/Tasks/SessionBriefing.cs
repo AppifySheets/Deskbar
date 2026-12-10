@@ -454,8 +454,12 @@ public static class SessionBriefing
         // The deploy pull requests (another repository's change that ships this task's) are listed apart: the session
         // follows their merge for the deploy, it does not rebase them unless it opened them.
         + (task.DeployPullRequests.Count > 0 ? $"- deploy pull requests: {string.Join(", ", task.DeployPullRequests.Select(p => p.Url))}\n" : "")
-        // The GitHub issues Deskbar watches for the task (task 4c1efc97); a closed one is no longer watched.
-        + (task.Issues.Count > 0 ? $"- issues: {string.Join(", ", task.Issues.Select(i => i.Link.Url + (i.Closed ? " (closed)" : "")))}\n" : "")
+        // The GitHub issues Deskbar watches for the task (task 4c1efc97); a closed one is no longer watched. PR comment watch
+        // (whole-branch review, Minor 3): the threads of the task's own pull requests (side Author) are left out, since
+        // each is already on the "pull requests" line above; a pull request it asked on (Asked) stays.
+        + (task.Issues.Where(i => i.Side != IssueSide.Author).ToArray() is { Length: > 0 } threads
+            ? $"- issues: {string.Join(", ", threads.Select(i => i.Link.Url + (i.Closed ? " (closed)" : "")))}\n"
+            : "")
         + "\nCheck each against the facts (gh pr view, gh pr checks, gh run list, git log), not from memory.\n"
         + "\nFirst, each pull request of yours that is still open: look at what is in it and where it stands "
         + "(gh pr view <url> --json state,mergeable,mergeStateStatus,baseRefName,reviewDecision,statusCheckRollup, and its review comments), then do your part now:\n"
@@ -753,11 +757,13 @@ public static class SessionBriefing
     // asked half. The two sessions on a pull request may post as one GitHub login, so the asker's comments must carry
     // TaskIssues.AskerMarker for the author's side to tell them apart, and this is the moment to say so: right after its
     // first comment, before it writes the next one. It also ends its turn while it waits, as for an issue.
+    // The pull request half (spec "Where it shows", whole-branch review Minor 5) says too that colleagues' comments on it
+    // now wake the session, and that its answers carry TaskIssues.AuthorMarker, for the same reason as the asker's.
     public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues, IReadOnlyList<IssueLink>? asked = null) =>
         string.Join(" ", new[]
         {
             pullRequests.Count > 0
-                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when GitHub cannot rebase and merge it or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done."
+                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when GitHub cannot rebase and merge it or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`."
                 : "",
             issues.Count > 0
                 ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
