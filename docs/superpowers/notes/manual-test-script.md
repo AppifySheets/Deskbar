@@ -1772,8 +1772,8 @@ AS1. Type a note into the bar's box. After the important and urgent toggles ther
      Claude". Press it: the note is added, the box empties and the keyboard goes back to the window you were typing
      in. No Claude terminal opens and the desktop does not change (task 7b17a573). No window opens either (task
      bb7c200c; until then the task's own window opened, task 2d3ccb8d): keep typing and the keys go to the window you
-     were in. The kind row above the notes gets a blue chip, "1 pending" (or "N running · 1 pending" beside other
-     sessions), and within a few seconds the count moves from pending to running.
+     were in. The kind row above the notes gets a blue chip, "1 pending" (or "N working · 1 pending" beside other
+     sessions), and within a few seconds the count moves from pending to working (or idle).
 AS2. (Task 64c9eb8f.) Type another note and press Enter, Enter instead: the same, nothing opens and the chip counts it.
      Ctrl+Enter, Enter only adds (and selects the new note), and the chip does not count it. On a workspace with no
      folder (no repo, no VS Code window), Enter, Enter only adds too and no folder list opens; the play button there

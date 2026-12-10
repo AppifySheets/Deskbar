@@ -34,6 +34,14 @@ namespace Deskbar.Core.Tasks;
 //
 // ORDER: pending before running (the mockup: "pending first"), and in each the newest first: the start Petre just made is
 // at the top of the list.
+//
+// THE CHIP'S WORDS SAY WORKING AND IDLE APART (Deskbar task 2586d3a2). The chip once read "4 running · 2 pending", and
+// "running" meant "a session is alive on the task", at work on a turn or idle between turns. The Claude card in the tasks
+// panel counts only the tasks at work right now, so a chip reading "4 running" beside a card reading 0 looked like a bug
+// when all four sessions were idle, waiting for a pull request to merge. Now the running half is split by the very words
+// each list line already carries: "1 working · 3 idle · 2 pending", each part left out when its count is 0. Nothing else
+// moved: the same tasks count, in the same phases and order; only TextOf reads the two words (WorkingWords, IdleWords,
+// shared with WordsOf so they cannot drift apart).
 public enum RunPhase { Pending, Running }
 
 /// <summary>
@@ -44,6 +52,10 @@ public sealed record RunEntry(Guid Id, string Title, RunPhase Phase, string Word
 
 public static class ClaudeRuns
 {
+    // The two words of a running task's line: whether it has a turn in flight. The chip's text counts by them (TextOf).
+    const string WorkingWords = "working";
+    const string IdleWords = "idle";
+
     // The marks that mean the task waits on Petre: each has its kind button (BarKinds.KindOf), so this chip leaves it out.
     static readonly IReadOnlySet<InboxMark> WaitsOnYouMarks = new HashSet<InboxMark>
     {
@@ -84,7 +96,7 @@ public static class ClaudeRuns
         phase == RunPhase.Pending
             ? starting ? "starting" : mark == InboxMark.UsageLimit ? "usage limit" : mark == InboxMark.MachineBusy ? "machine busy"
                 : waitsForSlot || mark == InboxMark.WaitsForSlot ? "waiting for a slot" : "pending"
-            : busy || mark == InboxMark.Working ? "working" : "idle";
+            : busy || mark == InboxMark.Working ? WorkingWords : IdleWords;
 
     // The order's moment. Pending: the task's last change, which a start held back or just asked for has just made (a new
     // task's creation is its last change). Running: the newest session's join, so the session that started last is on top.
@@ -96,13 +108,15 @@ public static class ClaudeRuns
         entries.OrderBy(e => e.Phase).ThenByDescending(e => e.Since).ToArray();
 
     /// <summary>
-    /// The chip's words: "4 running · 2 pending", or only the half that is not zero ("2 pending"), or empty when there
-    /// is nothing to count (then the chip is not drawn).
+    /// The chip's words: "1 working · 3 idle · 2 pending", in that order, each part left out when its count is 0 ("4 idle",
+    /// "2 pending"), or empty when there is nothing to count (then the chip is not drawn). Working and idle are the running
+    /// tasks told apart by their words (<see cref="RunEntry.Words"/>).
     /// </summary>
     public static string TextOf(IReadOnlyCollection<RunEntry> entries) =>
         string.Join(" · ", new[]
             {
-                (Count: entries.Count(e => e.Phase == RunPhase.Running), Words: "running"),
+                (Count: entries.Count(e => e.Phase == RunPhase.Running && e.Words == WorkingWords), Words: WorkingWords),
+                (Count: entries.Count(e => e.Phase == RunPhase.Running && e.Words != WorkingWords), Words: IdleWords),
                 (Count: entries.Count(e => e.Phase == RunPhase.Pending), Words: "pending"),
             }
             .Where(part => part.Count > 0).Select(part => $"{part.Count} {part.Words}"));

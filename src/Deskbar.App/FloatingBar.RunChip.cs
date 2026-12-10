@@ -45,7 +45,7 @@ public partial class FloatingBar
     /// <summary>For the tests: the tasks the chip counts, in the list's order (none while it is hidden).</summary>
     internal IReadOnlyList<RunEntry> RunsShown => shownRuns;
 
-    /// <summary>For the tests: the chip's words ("4 running · 2 pending"), or "" while it is hidden.</summary>
+    /// <summary>For the tests: the chip's words ("1 working · 3 idle · 2 pending"), or "" while it is hidden.</summary>
     internal string RunChipText => ClaudeRuns.TextOf(shownRuns);
 
     // The tasks the chip counts now, in the list's order (ClaudeRuns). Only a task that could count is asked for its mark:
