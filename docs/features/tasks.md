@@ -338,7 +338,7 @@ A session that joins a subtask is told about its family in the reply to `task jo
 
 Before a session starts on a task, it looks through the open and closed tasks for the same or related work and reads what their sessions did. It links a related task with `task relate`, and when its task is work already done or under way elsewhere, it closes its task as a duplicate with `task duplicate-of` instead of doing the work again; reopen it if it got that wrong. The reply to `task join` lists the linked tasks (as `linked`) with their sessions and the files their conversations are kept in, the same way the family is listed.
 
-A task whose sessions have all ended stays open and says so. Sessions nobody is sitting at (`claude -p`, Agent SDK runs) make no tasks. The setting is **Claude Code sessions keep their tasks in the task list** in Manage; see [Claude Code sessions](claude-sessions.md).
+A task whose sessions have all ended stays open and says so. Sessions nobody is sitting at (`claude -p`, Agent SDK runs) make no tasks, and with **Only sessions started from Deskbar get a task** ticked neither do the ones you start yourself in VS Code or a terminal, unless you tell them to join one. The setting is **Claude Code sessions keep their tasks in the task list** in Manage; see [Claude Code sessions](claude-sessions.md).
 
 ### When you close a task
 

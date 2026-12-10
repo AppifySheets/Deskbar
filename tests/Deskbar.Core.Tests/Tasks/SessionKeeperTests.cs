@@ -698,7 +698,20 @@ public class SessionKeeperTests
     [InlineData(true, true, true, true, false)]     // ... even heard from
     public void Adoptable_takes_running_background_sessions_without_the_hooks_word(bool background, bool process, bool heard, bool throwaway, bool adoptable) =>
         Assert.Equal(adoptable, SessionKeeper.Adoptable(
-            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", background, false, "") { HasProcess = process }, heard, throwaway));
+            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", background, false, "") { HasProcess = process }, heard, throwaway, ownOnly: false));
+
+    // Task 00cf2ab1: with only Deskbar's own sessions on the tasks, the hooks' word counts for a background session alone, so
+    // a session opened by hand (listed as interactive) is not adopted though it was heard as attended just before the box was
+    // ticked; a background session a process runs still is (the rule of task a1ebbf15 is not touched).
+    [Theory]
+    [InlineData(false, false, true, false)]  // interactive, heard from: NOT adopted
+    [InlineData(false, true, true, false)]   // interactive with a process, heard from: NOT adopted
+    [InlineData(true, true, false, true)]    // running background job, unheard: adopted
+    [InlineData(true, false, true, true)]    // finished background job, heard from: adopted, as before
+    [InlineData(true, false, false, false)]  // finished background job, unheard: not
+    public void Adoptable_ignores_the_hooks_word_for_an_interactive_session_when_only_Deskbars_own_get_a_task(bool background, bool process, bool heard, bool adoptable) =>
+        Assert.Equal(adoptable, SessionKeeper.Adoptable(
+            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", background, false, "") { HasProcess = process }, heard, false, ownOnly: true));
 
     // A copy Deskbar's resume started is named after the message it was resumed with: unheard (a Deskbar restart in
     // between), it is not adopted as a new task; heard from, it is, as before (it joins its task through its hooks first).
@@ -707,7 +720,7 @@ public class SessionKeeperTests
     [InlineData(true, true)]
     public void Adoptable_leaves_out_an_unheard_copy_named_after_a_Deskbar_prompt(bool heard, bool adoptable) =>
         Assert.Equal(adoptable, SessionKeeper.Adoptable(
-            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", true, false, SessionKeeper.ResumeOpening), heard, false));
+            new ClaudeAgent("s1", Maybe<string>.None, @"E:\repos\X", true, false, SessionKeeper.ResumeOpening), heard, false, ownOnly: false));
 
     // Deskbar-reports #32: ending a session was the user's act, so the keeper never resumes it.
     [Fact]

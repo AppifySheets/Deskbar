@@ -668,13 +668,21 @@ static class ClaudeSkill
     // Deskbar's own bugs are reported unasked with `report --session` (Deskbar task 97354d8c; the reasoning is above the
     // `report` line in SessionBriefing.Commands and in Reporting.SessionReport). The bullet is the long form: what counts,
     // what to write, and what not to report.
+    // A session the hook told nothing (task 00cf2ab1: with AppState.ClaudeOwnSessionsOnly a session the user started by
+    // hand is left out, RemoteControl.IsLeftOut) never heard its session id, which every command below needs. The user
+    // may still ask it to join a task, so the skill says where the id is: CLAUDE_CODE_SESSION_ID, the variable the mail
+    // script already reads (MailScript). It also says when to use it: only when asked, so a left-out session makes no
+    // task unasked, while a session Deskbar started whose hook went unheard (Deskbar restarting, Deskbar-reports #23) is
+    // asked by its first message and still joins (review of the branch: the sentence reaches every session).
     const string YourTask = """
         ## Your task
 
         Deskbar keeps the user's task list at the bottom of its bar, and every session works on one task in it. When
         your session starts, Deskbar's hook tells you your session id, your task if you have one, and the open tasks
         you could join. Pass `--session <your session id>` to every command below, and run them from your working
-        folder.
+        folder. If the hook told you nothing, your session id is in the environment variable `CLAUDE_CODE_SESSION_ID`,
+        and Deskbar may have left the session off the tasks on purpose (a setting, for sessions the user starts by
+        hand): join or create a task only when the user or your first message asks you to.
 
         Free text (a title, a status line, a question, a comment) always goes on stdin: put `-` in its place and give
         the text as a heredoc in Git Bash,

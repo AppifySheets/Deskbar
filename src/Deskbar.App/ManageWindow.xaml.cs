@@ -407,6 +407,25 @@ public partial class ManageWindow : Window
         ShowKeepManagerRunning();
         ShowRemote();
         ShowClaudePlanChoice();
+        ShowClaudeOwnSessionsOnly();
+    }
+
+    // "Only sessions started from Deskbar get a task" (AppState.ClaudeOwnSessionsOnly, task 00cf2ab1) follows the tasks box as
+    // the resume box does: usable and showing the stored choice while sessions keep tasks, greyed and unticked while they do
+    // not (AppState.ClaudeOwnSessionsOnlyInEffect). Greyed first, so the untick is not taken as a choice.
+    void ShowClaudeOwnSessionsOnly()
+    {
+        ClaudeOwnSessionsOnly.IsEnabled = manager.State.ClaudeTasksInEffect;
+        ClaudeOwnSessionsOnly.IsChecked = manager.State.ClaudeOwnSessionsOnlyInEffect;
+    }
+
+    // The hooks and the keeper read the setting each time they decide (RemoteControl.IsLeftOut, ClaudeSessions' adopt step),
+    // so nothing else needs telling. SetClaudeOwnSessionsOnly ignores an unchanged value, so ShowClaudeOwnSessionsOnly
+    // ticking the box writes nothing.
+    void OnClaudeOwnSessionsOnlyToggled(object s, RoutedEventArgs e)
+    {
+        if (!ClaudeOwnSessionsOnly.IsEnabled) return;
+        manager.SetClaudeOwnSessionsOnly(ClaudeOwnSessionsOnly.IsChecked == true).TapError(Complain);
     }
 
     // "Keep the manager running for the phone app" (AppState.KeepManagerRunning, task 21fa2d8a) follows the tasks box as

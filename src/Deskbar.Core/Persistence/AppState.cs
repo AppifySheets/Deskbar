@@ -319,6 +319,22 @@ public sealed record AppState(
     // Deskbar" off turns them off too. The choice above is kept, so turning the teaching back on brings them back.
     [JsonIgnore] public bool ClaudeTasksInEffect => ClaudeSkill && ClaudeTasks;
 
+    // Whether only the sessions Deskbar started get a task (task 00cf2ab1; a user, 2026-12-08: "ignore session which are
+    // started in vs code, only show tasks which are started by deskbar"). A session the user opens by hand in VS Code or
+    // a terminal is then told nothing at its start and nothing with its prompts, is never marked attended, and is not
+    // adopted two minutes after the list shows it (RemoteControl.IsLeftOut, SessionKeeper.Adoptable), unless it joins a
+    // task itself (`task join`), which it still can. A task such a session already has stays until the user closes it.
+    // Deskbar's own sessions are unaffected: it starts and resumes them as background jobs (ClaudeHookEvent.Background),
+    // and the one it opens in a terminal is known by its first prompt. OFF by default, and stored as it reads: every
+    // existing state.json lacks the key, which is off. Off because the repo owner's rule of task a1ebbf15 ("every
+    // background claude goes on the tasks, whoever started it", SessionKeeper.Adoptable) stays the default; this is for a
+    // user who asks the opposite. Manage's box and `claude-own-sessions-only on|off`.
+    public bool ClaudeOwnSessionsOnly { get; init; }
+
+    // What actually happens: the setting only changes how Deskbar answers the task hooks, so it needs sessions to keep
+    // their tasks. The choice above is kept, so turning the tasks back on brings it back as it was.
+    [JsonIgnore] public bool ClaudeOwnSessionsOnlyInEffect => ClaudeTasksInEffect && ClaudeOwnSessionsOnly;
+
     // Whether Deskbar resumes the Claude Code sessions of open tasks that are no longer running (ClaudeSessions in the
     // app; design docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md, "Keeping open tasks running"
     // and "The setting"): after a reboot, a crash or a closed VS Code window, `claude --bg --resume` brings each back.

@@ -192,6 +192,15 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="When a session writes a plan, it decides itself whether to build it with a fresh helper per step or on its own, and tells you why, instead of asking you to pick. You still review the plan."/>
+                        <!-- Only the sessions Deskbar started get a task (AppState.ClaudeOwnSessionsOnly, task 00cf2ab1; a user,
+                             2026-12-08: "ignore session which are started in vs code, only show tasks which are started by
+                             deskbar"). OFF by default: the owner's rule of task a1ebbf15 stays what everyone gets. Under the
+                             tasks box, greyed and unticked while that box is, since it only changes how Deskbar answers the
+                             task hooks. Changes no hook entry. `claude-own-sessions-only on|off` is its twin. -->
+                        <CheckBox x:Name="ClaudeOwnSessionsOnly" Margin="40,6,0,0" Checked="OnClaudeOwnSessionsOnlyToggled" Unchecked="OnClaudeOwnSessionsOnlyToggled"
+                                  ToolTip="A session you start yourself, in VS Code or a terminal, gets no task unless you tell it to join one. A task it already has stays until you close it.">
+                            <TextBlock TextWrapping="Wrap" Text="Only sessions started from Deskbar get a task"/>
+                        </CheckBox>
                         <!-- The question chime (Deskbar-reports #12, AppState.QuestionSound, QuestionChime in Core,
                              QuestionChimes in the App): Windows' notification sound once when a task starts waiting on you
                              or a permission question comes up. Off by default. `question-sound on|off|status` is its twin. -->

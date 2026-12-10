@@ -2753,6 +2753,16 @@ PC3. Untick the box (or `claude-plan-choice off`) and repeat PC2 in a new sessio
 PC4. Untick "Claude Code sessions keep their tasks": the plan box greys and unticks, and the Skill entry leaves settings.json with the other task hooks. Tick it again: the plan box comes back as it was.
 PC5. In a new session type `/superpowers:writing-plans` followed by a small change: the plan ends the same way as in PC2, with the pick named and no question about the approach (the typed command loads the skill without the Skill tool, so the prompt hook says the line).
 
+## Only sessions started from Deskbar get a task
+
+(Deskbar task 00cf2ab1.) Sessions keep their tasks. Needs a folder you can open in VS Code and in a terminal, and a task Deskbar can start a session on.
+
+OS1. Manage → Settings shows "Only sessions started from Deskbar get a task" under the tasks box, unticked. `deskbar.cmd claude-own-sessions-only off` replies off. With it off, open `claude` by hand in the folder and send a prompt: the session joins or creates a task, as before.
+OS2. Tick the box (or `claude-own-sessions-only on`; the reply says on and in effect). Open a NEW `claude` by hand in VS Code and in a terminal and send a prompt in each: neither is told about a task, `deskbar.cmd task list` shows no task for it, and after three minutes still none appears. The orange blink still works when one of them asks for permission.
+OS3. In one of them run `deskbar.cmd task join <id> --session <its id>` (or ask it to join a task): it is on the task, and its prompts carry the task line. Close the task in the panel: the session gets no task line and no new task; close the window and resume it with `claude --resume`: the task stays closed.
+OS4. From the panel start a session on a task ("Start Claude on this"): it joins its task and works as before. Stop Deskbar's session and wake it with a comment: it comes back on its task. Do the same with a folder Claude Code does not trust yet, so Deskbar opens a terminal: the session there joins its task too.
+OS5. Untick "Claude Code sessions keep their tasks": the new box greys and unticks, and its choice is kept; tick it again and the box comes back ticked. settings.json did not change in any step.
+
 ## The tasks panel sorts by cost or age, and Stats shows the costliest tasks
 
 ([Deskbar task b6afd4f1](https://deskbar.app/task#b6afd4f1-1b41-4948-af50-c8b58d18054f).) Needs a few tasks with costs (any Claude task that has run), the panel at least 850 DIP wide for the full line.

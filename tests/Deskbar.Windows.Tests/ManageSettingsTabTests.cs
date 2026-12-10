@@ -535,6 +535,55 @@ public partial class ManageSettingsTabTests
         window.Close();
     });
 
+    // "Only sessions started from Deskbar get a task" (AppState.ClaudeOwnSessionsOnly, task 00cf2ab1) is OFF by default, sits
+    // under the tasks box and follows it as the resume box does: usable only while sessions keep tasks, unticked while they
+    // do not, the stored choice kept; a click sets the setting, and opening the window writes nothing.
+    [Fact]
+    public void The_own_sessions_only_box_is_off_by_default_and_follows_the_claude_tasks_box() => StaThread.Run(() =>
+    {
+        var manager = Built(AppState.Empty);
+        var pulses = 0;
+        using var _ = manager.StateChanged.Subscribe(_ => pulses++);
+
+        var window = new ManageWindow(manager, compatibilityMode: false);
+        Assert.Equal(0, pulses);
+        Assert.False(Box(window, "ClaudeOwnSessionsOnly").IsChecked);
+        Assert.True(Box(window, "ClaudeOwnSessionsOnly").IsEnabled);
+        Assert.False(manager.State.ClaudeOwnSessionsOnly);
+
+        Box(window, "ClaudeOwnSessionsOnly").IsChecked = true;
+        Assert.True(manager.State.ClaudeOwnSessionsOnly);
+        Box(window, "ClaudeOwnSessionsOnly").IsChecked = false;
+        Assert.False(manager.State.ClaudeOwnSessionsOnly);
+        Box(window, "ClaudeOwnSessionsOnly").IsChecked = true;
+
+        Box(window, "ClaudeTasks").IsChecked = false;
+        Assert.False(Box(window, "ClaudeOwnSessionsOnly").IsEnabled);
+        Assert.False(Box(window, "ClaudeOwnSessionsOnly").IsChecked);
+        Assert.True(manager.State.ClaudeOwnSessionsOnly);
+
+        Box(window, "ClaudeTasks").IsChecked = true;
+        Assert.True(Box(window, "ClaudeOwnSessionsOnly").IsEnabled);
+        Assert.True(Box(window, "ClaudeOwnSessionsOnly").IsChecked);
+        window.Close();
+    });
+
+    // Opened with the setting on: ticked, and opening writes nothing.
+    [Fact]
+    public void With_own_sessions_only_on_the_box_opens_ticked() => StaThread.Run(() =>
+    {
+        var manager = Built(AppState.Empty with { ClaudeOwnSessionsOnly = true });
+        var pulses = 0;
+        using var _ = manager.StateChanged.Subscribe(_ => pulses++);
+
+        var window = new ManageWindow(manager, compatibilityMode: false);
+
+        Assert.True(Box(window, "ClaudeOwnSessionsOnly").IsEnabled);
+        Assert.True(Box(window, "ClaudeOwnSessionsOnly").IsChecked);
+        Assert.Equal(0, pulses);
+        window.Close();
+    });
+
     // Opened with the resume off: unticked but usable, and opening writes nothing.
     [Fact]
     public void With_resume_off_the_claude_resume_box_opens_unticked() => StaThread.Run(() =>
