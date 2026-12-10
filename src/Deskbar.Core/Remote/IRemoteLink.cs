@@ -35,6 +35,18 @@ public interface IRemoteLink
 
     // Server side: forget the paired client, so it must pair again.
     Result Forget();
+
+    // Server side: app messages from the paired client (never Ping), and a send to it. The stream survives the server
+    // being rebuilt (a settings change, the Tailscale address moving): it is the host's, fed by whichever server runs.
+    // Like Changed, it fires on POOL threads from the link's receive loop: hop off at once (ObserveOn the dispatcher),
+    // never Invoke, never block, or the link stops reading and drops. A send fails with the reason when the role is
+    // off or no client is connected; nothing is queued.
+    IObservable<LinkMessage> FromClient { get; }
+    Task<Result> ToClient(LinkMessage message);
+
+    // Client side: the same, with the paired server.
+    IObservable<LinkMessage> FromServer { get; }
+    Task<Result> ToServer(LinkMessage message);
 }
 
 // The outcome of one pairing attempt: where it dialed, whether it worked, and the words for the person (the reason on a

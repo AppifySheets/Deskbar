@@ -1,13 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 
 namespace Deskbar.Core.Remote;
 
 // Constants both ends of the link agree on. A version mismatch refuses the link (see Refused).
 public static class LinkProtocol
 {
-    public const int Version = 1;
+    // 2 since step 3 of remote sessions: the link carries app messages after Welcome, a reader
+    // skips message types it does not know, and Hello/Welcome name the features each side has.
+    // Later steps add messages and features without another bump; 1 could only ping.
+    public const int Version = 2;
 
     // The only path the server upgrades; anything else is not a Deskbar client.
     public const string Path = "/deskbar-link";
@@ -36,10 +40,19 @@ public sealed record PairRequest(int Protocol, string Proof, string Nonce, strin
 public sealed record PairGranted(Guid ServerId, string Machine, string AppVersion, string ClientKey, string ServerProof) : LinkMessage;
 
 // Client to server on every later connection, authenticated by the key from PairGranted.
-public sealed record Hello(int Protocol, string ClientKey, string Machine, string AppVersion) : LinkMessage;
+// Features: what this client can do beyond the protocol (LinkFeatures), so a newer side can tell
+// what an older one understands without a protocol bump. An init property, not a constructor
+// parameter, so a message without it still reads (as none).
+public sealed record Hello(int Protocol, string ClientKey, string Machine, string AppVersion) : LinkMessage
+{
+    public ValueList<string> Features { get; init; } = [];
+}
 
-// Server to client, Hello accepted.
-public sealed record Welcome(Guid ServerId, string Machine, string AppVersion) : LinkMessage;
+// Server to client, Hello accepted. Features as in Hello, for the server.
+public sealed record Welcome(Guid ServerId, string Machine, string AppVersion) : LinkMessage
+{
+    public ValueList<string> Features { get; init; } = [];
+}
 
 // Either direction, the link is turned down. Reason is one of:
 // protocol, key, code, expired, locked, used, busy, message (the first message was unreadable or
@@ -48,6 +61,13 @@ public sealed record Refused(string Reason, int Protocol, string Machine) : Link
 
 // Heartbeat, sent every 20 s by both sides while connected.
 public sealed record Ping(DateTimeOffset At) : LinkMessage;
+
+// The names of optional abilities exchanged in Hello and Welcome. None yet: the hosted start of
+// step 3 adds the first. A side sends a message that depends on a feature only when the other side
+// listed it.
+public static class LinkFeatures
+{
+}
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.
 public static class LinkJson
@@ -78,6 +98,42 @@ public static class LinkJson
         catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentNullException)
         {
             return Result.Failure<LinkMessage>("unreadable message");
+        }
+    }
+
+    // Like Read, but a well-formed message of a type this build does not know is not a failure: it
+    // is None, and the conversation skips it. That is what lets a newer peer add messages without
+    // breaking an older one. Garbage, a known type with missing fields, and a frame that is not an
+    // object with a string "type" stay failures, which end the conversation as before.
+    public static Result<Maybe<LinkMessage>> ReadAny(string json) =>
+        TypeOf(json) is { HasValue: true } type && !Known.Contains(type.Value)
+            ? Result.Success(Maybe<LinkMessage>.None)
+            : Read(json).Map(Maybe.From);
+
+    // Every "type" this build can read, from the JsonDerivedType attributes on LinkMessage, so a
+    // message added there is known here without a second list to keep in step.
+    static readonly IReadOnlySet<string> Known = typeof(LinkMessage)
+        .GetCustomAttributes(typeof(JsonDerivedTypeAttribute), false)
+        .Cast<JsonDerivedTypeAttribute>()
+        .Select(a => a.TypeDiscriminator as string)
+        .OfType<string>()
+        .ToHashSet(StringComparer.Ordinal);
+
+    // The "type" of a JSON object, or None when the frame is not an object with a string "type".
+    static Maybe<string> TypeOf(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("type", out var t)
+                && t.ValueKind == JsonValueKind.String
+                ? Maybe.From(t.GetString()!)
+                : Maybe<string>.None;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentNullException)
+        {
+            return Maybe<string>.None;
         }
     }
 

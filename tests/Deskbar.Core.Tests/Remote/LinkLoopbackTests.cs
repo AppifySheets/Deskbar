@@ -279,7 +279,7 @@ public class LinkLoopbackTests
     [Fact]
     public void A_client_on_another_protocol_hears_which_one() =>
         Assert.Equal(
-            "BIGBOX speaks link protocol 99, this Deskbar speaks 1. Update the older Deskbar.",
+            $"BIGBOX speaks link protocol 99, this Deskbar speaks {LinkProtocol.Version}. Update the older Deskbar.",
             LinkClient.Explain(new Refused("protocol", 99, "BIGBOX")));
 
     [Fact]
@@ -301,7 +301,7 @@ public class LinkLoopbackTests
         using var ws = await RawSocket(server);
         using var timeout = new CancellationTokenSource(Ceiling);
 
-        await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"hello\",\"protocol\":1}"), WebSocketMessageType.Text, true, timeout.Token);
+        await ws.SendAsync(Encoding.UTF8.GetBytes($"{{\"type\":\"hello\",\"protocol\":{LinkProtocol.Version}}}"), WebSocketMessageType.Text, true, timeout.Token);
 
         Assert.Equal(new Refused("message", LinkProtocol.Version, ServerMe.Machine), await Receive(ws));
     }
@@ -514,6 +514,106 @@ public class LinkLoopbackTests
         Assert.True(Pairing.From(clientSecrets).HasNoValue);
         await Reach(client.Status, s => s.State == LinkState.NotPaired);
         await Reach(server.Status, s => s.State == LinkState.Listening);
+    }
+
+    // ---- app messages (remote sessions step 3, plan PR A) ----
+    //
+    // No app message exists yet, so these carry a Refused: any LinkMessage other than Ping counts as one after Welcome,
+    // and what is tested is the plumbing, not the meaning.
+
+    static Task<LinkMessage> Next(IObservable<LinkMessage> received) =>
+        received.FirstAsync().Timeout(Ceiling).ToTask();
+
+    [Fact]
+    public async Task App_messages_cross_in_both_directions()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+        await using var client = await PairedClient(server, new MemorySecretStore());
+
+        var atServer = Next(server.Received);
+        Assert.True((await client.Send(new Refused("to the server", 0, "X"))).IsSuccess);
+        Assert.Equal(new Refused("to the server", 0, "X"), await atServer);
+
+        var atClient = Next(client.Received);
+        Assert.True((await server.Send(new Refused("to the client", 0, "Y"))).IsSuccess);
+        Assert.Equal(new Refused("to the client", 0, "Y"), await atClient);
+    }
+
+    // The heartbeat and the app share one socket, which allows one send at a time: many sends at once must all
+    // arrive, whole, instead of one of them throwing.
+    [Fact]
+    public async Task Many_sends_at_once_all_arrive()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+        await using var client = await PairedClient(server, new MemorySecretStore());
+
+        var all = server.Received.Take(50).ToList().Timeout(Ceiling).ToTask();
+        var sends = await Task.WhenAll(Enumerable.Range(0, 50).Select(i => Task.Run(() => client.Send(new Refused($"m{i}", i, "X")))));
+
+        Assert.All(sends, s => Assert.True(s.IsSuccess, s.IsFailure ? s.Error : ""));
+        Assert.Equal(
+            Enumerable.Range(0, 50).Select(i => $"m{i}").Order(),
+            (await all).Cast<Refused>().Select(r => r.Reason).Order());
+    }
+
+    // After Welcome a frame may be far bigger than the 64 KB a first frame is allowed.
+    [Fact]
+    public async Task A_large_message_after_welcome_arrives()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+        await using var client = await PairedClient(server, new MemorySecretStore());
+        var big = new string('x', 300 * 1024);
+
+        var atServer = Next(server.Received);
+        Assert.True((await client.Send(new Refused(big, 0, "X"))).IsSuccess);
+
+        Assert.Equal(big, ((Refused)await atServer).Reason);
+    }
+
+    [Fact]
+    public async Task Send_without_a_connection_fails_plainly()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+        await using var client = new LinkClient(ClientMe, new MemorySecretStore(), Fast);
+
+        Assert.Equal("not connected", (await client.Send(new Refused("x", 0, "X"))).Error);
+        Assert.Equal("not connected", (await server.Send(new Refused("x", 0, "X"))).Error);
+    }
+
+    // A newer peer's message this build cannot read is skipped, and the link stays up: the message after it still
+    // arrives. Spoken by hand as the paired client, so the frame can be one no LinkMessage writes.
+    [Fact]
+    public async Task A_message_of_an_unknown_type_is_skipped_and_the_link_stays()
+    {
+        await using var server = StartServer(new MemorySecretStore());
+        var key = await PairOnly(server, new MemorySecretStore());
+        using var ws = await RawSocket(server);
+        await Send(ws, new Hello(LinkProtocol.Version, key, "LAPTOP", "2.6.201"));
+        Assert.IsType<Welcome>(await Receive(ws));
+
+        var atServer = Next(server.Received);
+        using var timeout = new CancellationTokenSource(Ceiling);
+        await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"from-the-future\",\"anything\":[1,2,3]}"), WebSocketMessageType.Text, true, timeout.Token);
+        await Send(ws, new Refused("after it", 0, "X"));
+
+        Assert.Equal(new Refused("after it", 0, "X"), await atServer);
+    }
+
+    [Fact]
+    public async Task Each_side_learns_the_features_the_other_has()
+    {
+        var serverMe = ServerMe with { Features = ["server-thing"] };
+        var clientMe = ClientMe with { Features = ["client-thing", "other"] };
+        await using var server = LinkServer.Start(IPAddress.Loopback, 0, serverMe, new MemorySecretStore(), Fast).Value;
+        await using var client = new LinkClient(clientMe, new MemorySecretStore(), Fast);
+        var (code, _) = server.NewPairingCode(DateTimeOffset.UtcNow);
+        Assert.True((await client.Pair(EndpointOf(server), code)).IsSuccess);
+
+        var onClient = await Reach(client.Status, s => s.State == LinkState.Connected);
+        var onServer = await Reach(server.Status, s => s.State == LinkState.Connected);
+
+        Assert.Equal(["server-thing"], onClient.PeerFeatures);
+        Assert.Equal(["client-thing", "other"], onServer.PeerFeatures);
     }
 
     // Pairs through a real client, then disposes it, so a test can speak as that client by hand.

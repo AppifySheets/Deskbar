@@ -30,6 +30,12 @@ public class ManageRemoteTests
         public Result BeginPair(string endpoint, string code) { Pairs.Add((endpoint, code)); return Result.Success(); }
         public Result Unpair() { Unpaired++; return Result.Success(); }
         public Result Forget() { Forgotten++; return Result.Success(); }
+
+        // Manage does not send app messages; these only satisfy the interface.
+        public IObservable<LinkMessage> FromClient { get; } = new Subject<LinkMessage>();
+        public Task<Result> ToClient(LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
+        public IObservable<LinkMessage> FromServer { get; } = new Subject<LinkMessage>();
+        public Task<Result> ToServer(LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
     }
 
     static WorkspaceManager Built()
