@@ -63,17 +63,19 @@ public class SessionHostingTests
         Assert.Equal(new HostedFolder("Deskbar", Origin, "feature/x"), folder);
     }
 
+    // Review of PR C, finding 4: the main checkout must be pushed too, and sends its branch like a worktree.
     [Fact]
-    public void The_main_checkout_sends_no_branch_and_may_have_no_upstream()
+    public void The_main_checkout_sends_its_branch_and_needs_an_upstream()
     {
-        Assert.Equal(new HostedFolder("Deskbar", Origin, null), SessionHosting.Folder(Repo, Repos, Facts(upstream: null)).Value);
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "main"), SessionHosting.Folder(Repo, Repos, Facts(upstream: "origin/main")).Value);
+        Assert.True(SessionHosting.Folder(Repo, Repos, Facts(upstream: null)).IsFailure);
     }
 
     [Fact]
     public void A_repo_outside_the_repos_folder_sends_no_relative_path()
     {
-        Assert.Null(SessionHosting.Folder(@"D:\elsewhere\Deskbar", Repos, Facts(upstream: null)).Value.Relative);
-        Assert.Null(SessionHosting.Folder(Repo, null, Facts(upstream: null)).Value.Relative);
+        Assert.Null(SessionHosting.Folder(@"D:\elsewhere\Deskbar", Repos, Facts()).Value.Relative);
+        Assert.Null(SessionHosting.Folder(Repo, null, Facts()).Value.Relative);
     }
 
     [Fact]

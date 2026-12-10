@@ -583,4 +583,17 @@ public sealed class CommentWakeTests
         Assert.Equal("aaaaaaaa-2", CommentWake.Chosen([hosted, other], Everyone).Value.Id);
         Assert.True(CommentWake.Chosen([hosted], Everyone).HasNoValue);
     }
+
+    // remote sessions step 3, review of PR C finding 6: after the newest session ran on the server and ended, an older
+    // session of this PC is not woken; a new start is planned where one may start, else nothing.
+    [Fact]
+    public void A_task_whose_newest_session_ended_on_the_server_starts_anew()
+    {
+        var older = Session("aaaaaaaa-1", 0, live: false);
+        var hosted = Session("aaaaaaaa-2", 20, live: false) with { Host = Guid.NewGuid() };
+        var task = Task(TaskStatus.InProgress, older, hosted);
+
+        Assert.Equal(new WakePlan.StartNew(), CommentWake.Plan(task, [], Everyone, NeverLapsed, startsNew: true));
+        Assert.Equal(new WakePlan.Nothing(CommentWake.HostedEndedNote), CommentWake.Plan(task, [], Everyone, NeverLapsed));
+    }
 }

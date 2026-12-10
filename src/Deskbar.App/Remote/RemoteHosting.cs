@@ -244,8 +244,19 @@ public sealed class RemoteHosting : IDisposable
         // A worktree folder deleted by hand is still registered until pruned, and `worktree add` refuses its path.
         await git.Run(clone, "worktree", "prune").ConfigureAwait(false);
 
-        // A branch of that name on this PC is reset to origin's only when that loses nothing: it must be behind or equal.
+        // A branch already checked out in another worktree of the clone, most often the default branch in its own main
+        // checkout, cannot be checked out twice: the worktree then stands detached at origin's copy of it, and the session
+        // makes its own branch to push, as task sessions do (remote sessions step 3, review of PR C, finding 4).
         var local = $"refs/heads/{branch}";
+        var list = await git.Run(clone, "worktree", "list", "--porcelain").ConfigureAwait(false);
+        if (list.IsSuccess && list.Value.Split('\n').Any(line => line.Trim() == $"branch {local}"))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
+            var detached = await git.Run(clone, FetchTimeout, "worktree", "add", "--detach", folder, remote).ConfigureAwait(false);
+            return detached.IsSuccess ? folder : Result.Failure<string>($"git worktree add at origin/{branch} failed: {detached.Error}");
+        }
+
+        // A branch of that name on this PC is reset to origin's only when that loses nothing: it must be behind or equal.
         if ((await git.Run(clone, "rev-parse", "--verify", "--quiet", local).ConfigureAwait(false)).IsSuccess
             && (await git.Run(clone, "merge-base", "--is-ancestor", local, remote).ConfigureAwait(false)).IsFailure)
             return Result.Failure<string>($"This PC's branch {branch} has commits origin lacks; push or drop them on this PC first.");
@@ -267,13 +278,20 @@ public sealed class RemoteHosting : IDisposable
         if (inUse) return Result.Failure<string>($"{folder} is in use by another hosted session.");
         if (!File.Exists(Path.Combine(folder, ".git")))
             return Result.Failure<string>($"{folder} is there but is not a git worktree; remove it on this PC first.");
+        // On the branch, or detached (the worktree Prepare makes for a branch checked out elsewhere in the clone).
         var head = await git.Run(folder, "symbolic-ref", "--short", "HEAD").ConfigureAwait(false);
-        if (head.IsFailure || head.Value.Trim() != branch)
+        var detached = head.IsFailure
+            && (await git.Run(folder, "rev-parse", "--abbrev-ref", "HEAD").ConfigureAwait(false)) is { IsSuccess: true } abbrev
+            && abbrev.Value.Trim() == "HEAD";
+        if (!detached && (head.IsFailure || head.Value.Trim() != branch))
             return Result.Failure<string>($"{folder} is not on branch {branch} any more; remove it on this PC first.");
         var status = await git.Run(folder, "status", "--porcelain").ConfigureAwait(false);
         if (status.IsFailure) return Result.Failure<string>($"git status in {folder} failed: {status.Error}");
         if (status.Value.Length > 0) return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
-        var forward = await git.Run(folder, "merge", "--ff-only", remote).ConfigureAwait(false);
+        // A detached worktree moves to origin's copy as it is now; one on the branch only fast-forwards, losing nothing.
+        var forward = detached
+            ? await git.Run(folder, "checkout", "--detach", remote).ConfigureAwait(false)
+            : await git.Run(folder, "merge", "--ff-only", remote).ConfigureAwait(false);
         return forward.IsSuccess ? folder : Result.Failure<string>($"{folder} cannot be brought up to origin/{branch}: {forward.Error}");
     }
 
