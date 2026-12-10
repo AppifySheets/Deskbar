@@ -225,4 +225,32 @@ public class TaskSearchTests
         Assert.Equal(ClaudeSessionFilter.Idle, (old with { ClaudeFilter = ClaudeSessionFilter.Idle, ClaudeWorking = false }).ClaudeSwitch);
         Assert.Equal(ClaudeSessionFilter.Off, (old with { ClaudeWorking = false }).ClaudeSwitch);
     }
+
+    // The "Waiting for merge" chip (Deskbar task 4d890f8c): on keeps the tasks the App's test says wait for a merge, and the
+    // selected one whatever it says; off returns the same board.
+    [Fact]
+    public void The_waiting_for_merge_chip_keeps_the_tasks_the_test_admits_and_the_selected_one()
+    {
+        var first = TaskBoard.Empty.Create("Waits", Maybe<Guid>.None, Session("s-waits"), clock, Guid.NewGuid()).Value.Board;
+        var second = first.Create("Does not wait", Maybe<Guid>.None, Session("s-other"), clock, Guid.NewGuid()).Value.Board;
+        var board = second.Create("Selected, does not wait", Maybe<Guid>.None, Session("s-selected"), clock, Guid.NewGuid()).Value.Board;
+        var selected = board.Tasks.Single(t => t.Title == "Selected, does not wait").Id;
+        bool Waits(TaskItem t) => t.Title == "Waits";
+        IReadOnlyList<string> Titles(Maybe<Guid> keep = default) =>
+            WaitingForMergeOnly.Narrow(board, on: true, Waits, keep).Tasks.Select(t => t.Title).ToList();
+
+        Assert.Equal(["Waits"], Titles());
+        Assert.Equal(["Waits", "Selected, does not wait"], Titles(selected));
+        Assert.Same(board, WaitingForMergeOnly.Narrow(board, on: false, Waits));
+    }
+
+    [Fact]
+    public void The_waiting_for_merge_chip_admits_every_task_while_off_and_only_the_waiting_ones_on()
+    {
+        var (_, task) = StoreTask();
+
+        Assert.True(WaitingForMergeOnly.Admits(false, task, _ => false));
+        Assert.True(WaitingForMergeOnly.Admits(true, task, _ => true));
+        Assert.False(WaitingForMergeOnly.Admits(true, task, _ => false));
+    }
 }

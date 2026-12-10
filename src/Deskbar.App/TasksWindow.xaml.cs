@@ -273,6 +273,9 @@ public partial class TasksWindow : Window
     // The Claude switch's three parts' words ("Claude 3", "working 1", "idle 2") and which part is on (task 10b49554).
     internal IReadOnlyList<string> ClaudeLabels { get; private set; } = [];
     internal ClaudeSessionFilter ClaudeFilterOn { get; private set; }
+    // The "Waiting for merge" chip's word ("Waiting for merge 2") and whether it is on, as last drawn (Deskbar task 4d890f8c).
+    internal string WaitingForMergeLabel { get; private set; } = "";
+    internal bool WaitingForMergeOn { get; private set; }
     // Whether the "Current workspace" checkbox is ticked, as last drawn (task ed1a01fc), for the tests.
     internal bool CurrentWorkspaceOn { get; private set; }
     // Whether the "Subtasks" checkbox is ticked, as last drawn (task 173ef268), for the tests.
@@ -734,6 +737,8 @@ public partial class TasksWindow : Window
             // NOT the search text: the box is not drawn from the view, and the lines it narrows are below, so a keystroke
             // that changes no line redraws nothing.
             $"{view.ClaudeFilter}{view.ClaudeCount}/{view.ClaudeWorkingCount}/{view.ClaudeIdleCount}",
+            // The "Waiting for merge" chip (Deskbar task 4d890f8c): on or off, and its count, which can change with no line moving.
+            $"{view.WaitingForMerge}{view.WaitingForMergeCount}",
             // The "Subtasks" checkbox (task 173ef268): a tick on a list with no subtasks changes no line, and the box must
             // still redraw ticked.
             $"{view.ShowsSubtasks}",
@@ -869,6 +874,22 @@ public partial class TasksWindow : Window
         Filters.Children.Add(claude);
         ClaudeLabels = parts.Select(p => p.Label).ToArray();
         ClaudeFilterOn = view.ClaudeFilter;
+        // "Waiting for merge", a chip of its own right after the switch (Deskbar task 4d890f8c): not a part of it, which means
+        // "Claude has a live session on it", so it has no orange edge. Picked is the status chips' look, so on and off read
+        // without colour, and the item status says it to a screen reader and the tests.
+        WaitingForMergeLabel = $"Waiting for merge {view.WaitingForMergeCount}";
+        WaitingForMergeOn = view.WaitingForMerge;
+        if (Actions?.FilterWaitingForMerge is { } filterMerge)
+        {
+            var mergeOn = view.WaitingForMerge;
+            var merge = Flat(new TextBlock { Text = WaitingForMergeLabel, Foreground = Ink, FontSize = 11 }, "Filter: Waiting for merge",
+                () => filterMerge(!mergeOn), new Thickness(8, 2, 8, 2));
+            Picked(merge, mergeOn);
+            merge.Margin = new Thickness(0, 0, 6, ChipRowGap);
+            merge.ToolTip = "Only the tasks whose pull request is open and waits for a merge, with nothing asked of you. Kept when the panel opens again";
+            AutomationProperties.SetItemStatus(merge, mergeOn ? "checked" : "unchecked");
+            Filters.Children.Add(merge);
+        }
         // The menu opens from Flat's own press, never from a Click handler added afterwards: Flat's handler marks the
         // click handled, and WPF does not call a later += handler on a handled event, so such a menu never opened
         // (2026-11-23, "dropdown doesn't work"; TasksBoardTests.The_add_rows_workspace_chip_opens_its_menu_and_a_pick_lands).

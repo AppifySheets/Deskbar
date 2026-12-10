@@ -1168,6 +1168,161 @@ public partial class TasksBoardTests
         Assert.Equal((InboxSection.Idle, InboxMark.Idle), (Line().Section, Line().Mark));
     });
 
+    // THE "WAITING FOR MERGE" CHIP (Deskbar task 4d890f8c). Two tasks whose pull request is open, one whose pull request
+    // merged, an idle one with none and a note: only the first two carry the mark, so only they are kept by the chip, and
+    // its number is the Claude tab's section's. Neither is pinned or nested, so the two counts are comparable.
+    static (Guid First, Guid Second, Guid Merged, Guid Idle, Guid Note) MergeTasks(Board t)
+    {
+        var first = t.Tasks.Create("Contributor change", t.Gepha, Session("s1")).Value.Id;
+        var second = t.Tasks.Create("Second change", t.Gepha, Session("s2")).Value.Id;
+        var merged = t.Tasks.Create("Landed change", t.Gepha, Session("s3")).Value.Id;
+        var idle = t.Tasks.Create("Read the extension", t.Gepha, Session("s4")).Value.Id;
+        var note = t.Tasks.AddNote("Book the dentist", Maybe<Guid>.None).Value.Id;
+        var open = new PullRequestLink("Example", "shop", 41);
+        var openToo = new PullRequestLink("Example", "shop", 42);
+        var landed = new PullRequestLink("Example", "shop", 43);
+        t.Tasks.AddPullRequest(first, open);
+        t.Tasks.AddPullRequest(second, openToo);
+        t.Tasks.AddPullRequest(merged, landed);
+        t.Tasks.Arrived(new RunningBuild("Example", "Deskbar", "2.6.23", new string('a', 40)), new Dictionary<string, PullRequestArrival>
+        {
+            [open.Key] = new(PullRequestState.Open, false),
+            [openToo.Key] = new(PullRequestState.Open, false),
+            [landed.Key] = new(PullRequestState.Merged, false),
+        });
+        return (first, second, merged, idle, note);
+    }
+
+    const string MergeChip = "Filter: Waiting for merge";
+
+    [Fact]
+    public void The_waiting_for_merge_chip_keeps_the_marked_tasks_counts_them_and_is_kept() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var k = MergeTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        var all = t.Window.InboxShown!.Lines.Select(l => l.Id).Order().ToArray();
+
+        // Off: nothing is hidden, the chip's number is the section's, and its state reads without colour.
+        var section = t.Window.InboxShown!.Lines.Count(l => l.Section == InboxSection.WaitingForMerge);
+        Assert.Equal(2, section);
+        Assert.Equal($"Waiting for merge {section}", t.Window.WaitingForMergeLabel);
+        Assert.False(t.Window.WaitingForMergeOn);
+        Assert.Equal("unchecked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, MergeChip)));
+        Assert.Equal("Only the tasks whose pull request is open and waits for a merge, with nothing asked of you. Kept when the panel opens again",
+            ButtonNamed(t.Window.InboxHeaderShown!, MergeChip).ToolTip);
+        Assert.Equal(all, t.Window.InboxShown!.Lines.Select(l => l.Id).Order().ToArray());
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, MergeChip));
+        Assert.True(t.Window.WaitingForMergeOn);
+        Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, MergeChip)));
+        Assert.Equal(new[] { k.First, k.Second }.Order().ToArray(), t.Window.InboxShown!.Lines.Select(l => l.Id).Order().ToArray());
+        Assert.All(t.Window.InboxShown!.Lines, l => Assert.Equal(InboxMark.WaitsForMerge, l.Mark));
+        Assert.Equal("Waiting for merge 2", t.Window.WaitingForMergeLabel);
+        Assert.True(t.Harness.Manager.State.TasksPanel!.WaitingForMergeOnly);
+        Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter · 1");
+
+        // Kept across a fresh open.
+        t.Controller.Hide();
+        t.Controller.Show();
+        Assert.True(t.Window.WaitingForMergeOn);
+        Assert.Equal(new[] { k.First, k.Second }.Order().ToArray(), t.Window.InboxShown!.Lines.Select(l => l.Id).Order().ToArray());
+
+        // It combines with the other filters: Done holds none of these, and the chip says so.
+        t.Controller.Filter(TaskFilter.Done);
+        Assert.Empty(t.Window.InboxShown!.Lines);
+        Assert.Equal("Waiting for merge 0", t.Window.WaitingForMergeLabel);
+        t.Controller.Filter(TaskFilter.Open);
+
+        // A click on it while it is on turns it off, and the saved copy follows.
+        if (!t.Window.InboxFilterSheetOpen) Click(ButtonNamed(t.Window.InboxHeaderShown!, "Filter"));
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, MergeChip));
+        Assert.False(t.Window.WaitingForMergeOn);
+        Assert.False(t.Harness.Manager.State.TasksPanel!.WaitingForMergeOnly);
+        Assert.Equal(all, t.Window.InboxShown!.Lines.Select(l => l.Id).Order().ToArray());
+    });
+
+    // The chip goes by the task's mark wherever the line is drawn: a pinned task, drawn under Pinned and not under the
+    // section, is still counted and shown.
+    [Fact]
+    public void The_waiting_for_merge_chip_shows_a_pinned_task_the_section_does_not_list() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var k = MergeTasks(t);
+        t.Tasks.PinOnTop(k.First, true);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.Equal(InboxSection.Pinned, t.Window.InboxShown!.Lines.Single(l => l.Id == k.First).Section);
+        Assert.Equal(1, t.Window.InboxShown!.Lines.Count(l => l.Section == InboxSection.WaitingForMerge));
+
+        t.Window.Actions!.FilterWaitingForMerge!(true);
+
+        Assert.Equal(new[] { k.First, k.Second }.Order().ToArray(), t.Window.InboxShown!.Lines.Select(l => l.Id).Order().ToArray());
+        Assert.Equal("Waiting for merge 2", t.Window.WaitingForMergeLabel);
+    });
+
+    // Folded, the sheet names the chip under the header ("Only tasks waiting for a merge"), the Filter button counts it,
+    // and the chip's × turns it off through the very action the sheet's chip calls.
+    [Fact]
+    public void A_folded_sheet_names_the_waiting_for_merge_chip_and_its_cross_turns_it_off() => StaThread.Run(() =>
+    {
+        const string chip = "Clear filter: tasks waiting for a merge";
+        using var t = Build(workingOf: _ => 0);
+        var k = MergeTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+
+        t.Window.Actions!.FilterWaitingForMerge!(true);
+
+        Assert.False(t.Window.InboxFilterSheetOpen);
+        Assert.True(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter · 1");
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, chip));
+
+        Assert.False(t.Window.WaitingForMergeOn);
+        Assert.False(t.Harness.Manager.State.TasksPanel!.WaitingForMergeOnly);
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.Contains(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.Contains(Inside(ButtonNamed(t.Window.InboxHeaderShown!, "Filter")).OfType<TextBlock>(), b => b.Text == "Filter");
+    });
+
+    // With the chip on and no task waiting, the list says so, rather than "Nothing open".
+    [Fact]
+    public void The_waiting_for_merge_chip_says_so_when_no_task_waits() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        t.Tasks.AddNote("Book the dentist", Maybe<Guid>.None);
+        t.Controller.Show();
+
+        t.Window.Actions!.FilterWaitingForMerge!(true);
+
+        Assert.Empty(t.Window.Keys);
+        Assert.Equal("No task waits for a merge.", t.Window.EmptyText.Text);
+    });
+
+    // Going to a task the chip hides turns it off, as the Claude switch does; a task it admits leaves it on.
+    [Fact]
+    public void Showing_a_task_the_waiting_for_merge_chip_hides_turns_it_off() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var k = MergeTasks(t);
+        t.Controller.Show();
+        t.Window.Actions!.FilterWaitingForMerge!(true);
+        Assert.DoesNotContain(k.Idle, t.Window.Keys);
+
+        t.Controller.ShowTask(k.Second);
+        Assert.True(t.Window.WaitingForMergeOn);
+
+        t.Controller.ShowTask(k.Idle);
+        Assert.False(t.Window.WaitingForMergeOn);
+        Assert.False(t.Harness.Manager.State.TasksPanel!.WaitingForMergeOnly);
+        Assert.Contains(k.Idle, t.Window.Keys);
+    });
+
     // The drag is the List's: in Notes a line dragged onto another quadrant's section takes that quadrant's flags.
     [Fact]
     public void A_drag_in_notes_moves_a_line_between_quadrants() => StaThread.Run(() =>

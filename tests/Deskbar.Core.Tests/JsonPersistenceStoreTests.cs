@@ -479,6 +479,23 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.Equal(500, loaded.Value.TasksPanel.Width);
     }
 
+    // The "Waiting for merge" chip is kept across opens (Deskbar task 4d890f8c): a file written before it has no key and
+    // loads as off, and one that has it loads as written.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(",\"WaitingForMergeOnly\":true", true)]
+    public void The_waiting_for_merge_chip_loads_off_from_an_older_file(string key, bool on)
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "state.json"),
+            $$$"""{"Workspaces":[],"WorkspaceRules":[],"RenameRules":[],"Inventory":{},"TasksPanel":{"Open":true,"Width":500{{{key}}}}}""");
+
+        var loaded = new JsonPersistenceStore(dir).Load();
+
+        Assert.True(loaded.IsSuccess);
+        Assert.Equal(on, loaded.Value.TasksPanel!.WaitingForMergeOnly);
+    }
+
     // The old opt-in key is not read (task 43a11881): every save wrote "Inbox": false for a profile that never picked the
     // Inbox, so honouring it would keep those profiles on the List, which is what the task asked to end. Both of its values
     // load as the Inbox; only the new key, set by picking List or Matrix, leaves it.

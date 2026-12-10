@@ -167,3 +167,19 @@ public static class ClaudeWorking
         _ => true,
     };
 }
+
+// The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): only the tasks whose Inbox mark is
+// InboxMark.WaitsForMerge, the ones the Claude tab lists under "Waiting for merge". `waits` is the App's own test of that
+// mark (TasksBoard.MarkWaitsForMerge), so the chip, its count and the section never keep two definitions of it. It goes
+// by the task's mark wherever its line is drawn: a pinned task, which the Inbox draws under Pinned, is counted and shown.
+// Off returns the same board, as ClaudeWorking.Narrow does.
+public static class WaitingForMergeOnly
+{
+    /// <param name="keep">A task shown whatever the chip says: the selected one, so it does not vanish from under the user.</param>
+    public static TaskBoard Narrow(TaskBoard board, bool on, Func<TaskItem, bool> waits, Maybe<Guid> keep = default) =>
+        !on ? board
+        : new TaskBoard(board.Tasks.Where(t => waits(t) || keep.Map(id => id == t.Id).GetValueOrDefault(false)).ToArray());
+
+    /// <summary>Whether the chip shows the task (every task while it is off).</summary>
+    public static bool Admits(bool on, TaskItem task, Func<TaskItem, bool> waits) => !on || waits(task);
+}
