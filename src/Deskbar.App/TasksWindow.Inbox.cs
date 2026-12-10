@@ -249,23 +249,32 @@ public partial class TasksWindow
         var lines = (inbox.Tabbed ? inbox.In(inboxTab) : inbox.Lines).Where(l => rows.ContainsKey(l.Id)).ToArray();
         var captions = new List<string>();
         var folded = FoldedNow(view);
-        InboxSection? above = null;
+        // WORKSPACE FIRST, THEN THE SECTIONS (task f99d70e7; InboxWorkspaceGroups has the why). Grouped under "Everywhere",
+        // each workspace's lines come as one block: the workspace's caption (WorkspaceCaption), then its sections, each
+        // under a smaller caption indented beneath it (SectionCaption, underWorkspace), counting that workspace's lines
+        // only. Ungrouped (one workspace on show, "By workspace" unticked), or with every line of one workspace, no
+        // workspace caption is drawn and the sections are the top-level captions, as before. Pinned lines carry no
+        // workspace, so their caption stays a top-level one above the first workspace.
+        var underWorkspace = false;
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
-            if (inbox.Tabbed && line.Section != above)
-            {
-                captions.Add(InboxTabs.CaptionOf(line.Section).Caption);
-                Rows.Children.Add(SectionCaption(line.Section, lines.Count(l => l.Section == line.Section && !l.Nested), above is not null));
-                above = line.Section;
-            }
-            // Under "Everywhere", a workspace's run inside a section that holds more than one (task 5fbb78ea,
-            // InboxWorkspaceGroups.CaptionAt says where): its own small caption over the run. A folded workspace's run
-            // keeps its caption even alone in its section (task 3bec9b6d), since the caption is the way back to its lines.
             if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index, folded) is { HasValue: true, Value: var run })
-                Rows.Children.Add(WorkspaceCaption(view, run.Workspace, run.Count, folded.Contains(InboxWorkspaceGroups.FoldKey(run.Workspace))));
-            // A folded workspace's lines are not drawn at all (task 3bec9b6d): only the caption above stands for them. The
-            // Recent tab's copies have no workspace run (InboxView.Recent), so a fold never hides a task just added there.
+            {
+                var foldedRun = folded.Contains(InboxWorkspaceGroups.FoldKey(run.Workspace));
+                Rows.Children.Add(WorkspaceCaption(view, run, foldedRun, Rows.Children.Count > 0));
+                underWorkspace = true;
+            }
+            // A line outside every workspace block (pinned, or the lines not grouped) is drawn at the top level again.
+            else if (line.Group is null) underWorkspace = false;
+            // A folded workspace's lines and their section captions are not drawn at all (task 3bec9b6d): only the
+            // workspace's caption above stands for them, with its summary. The Recent tab's copies have no workspace
+            // (InboxView.Recent), so a fold never hides a task just added there.
             if (InboxWorkspaceGroups.Folded(line, folded)) continue;
+            if (inbox.Tabbed && InboxWorkspaceGroups.SectionAt(lines, index) is { HasValue: true, Value: var section })
+            {
+                captions.Add(InboxTabs.CaptionOf(section.Section).Caption);
+                Rows.Children.Add(SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace));
+            }
             // The Recent tab (task 21476d41) draws no nesting: its parent may not be in the tab, so a subtask is its own
             // line with the parent named in front of its title ("↳ Parent › title", which ParentTitle gives every subtask).
             var row = inbox.Tabbed && inboxTab == InboxTab.Recent && rows[line.Id].Nested ? rows[line.Id] with { Nested = false } : rows[line.Id];
@@ -702,15 +711,25 @@ public partial class TasksWindow
 
     // A section's caption: the words in capitals, how many lines it has, and the plain words after it (spec, "The three
     // tabs"). The idle part of the Claude tab sits under a dashed line, as the List's idle divider does.
-    static UIElement SectionCaption(InboxSection section, int count, bool afterAnother)
+    //
+    // UNDER A WORKSPACE (task f99d70e7, underWorkspace): when the lines are grouped workspace first, the section divides a
+    // workspace's block rather than the tab, so it is indented to sit under the workspace's name, a size smaller, and
+    // without the plain words: "a pull request waits for you" repeated in every workspace would only add noise, and the
+    // top-level caption of an ungrouped list still carries them.
+    static UIElement SectionCaption(InboxSection section, int count, bool afterAnother, bool underWorkspace = false)
     {
         var (caption, words) = InboxTabs.CaptionOf(section);
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, afterAnother ? 13 : 10, 10, 5), Tag = "task-group" };
+        var left = underWorkspace ? 24 : 10;
+        var top = underWorkspace ? (afterAnother ? 8 : 6) : (afterAnother ? 13 : 10);
+        var bottom = underWorkspace ? 4 : 5;
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(left, top, 10, bottom), Tag = "task-group" };
         // Found by its section when a kind button on the bar opens the panel there (ShowInboxSection, task a0dabf4c).
+        // Grouped, several workspaces carry the same id, and the first one drawn is where the panel scrolls to.
         AutomationProperties.SetAutomationId(line, SectionId(section));
-        line.Children.Add(Text(caption.ToUpperInvariant(), 11, InboxLook.Ink3, FontWeights.SemiBold));
-        line.Children.Add(Text($"{count}", 11, InboxLook.Ink2, FontWeights.SemiBold, new Thickness(7, 0, 0, 0)));
-        if (words.Length > 0) line.Children.Add(Text(words, 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(7, 0, 0, 0)));
+        var size = underWorkspace ? 10.5 : 11;
+        line.Children.Add(Text(caption.ToUpperInvariant(), size, InboxLook.Ink3, FontWeights.SemiBold));
+        line.Children.Add(Text($"{count}", size, InboxLook.Ink2, FontWeights.SemiBold, new Thickness(underWorkspace ? 5 : 7, 0, 0, 0)));
+        if (words.Length > 0 && !underWorkspace) line.Children.Add(Text(words, 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(7, 0, 0, 0)));
         if (section != InboxSection.Idle) return line;
         var dashed = new StackPanel { Tag = "task-group" };
         // The outer element is the one in Rows, so it carries the id the kind buttons look for (ShowInboxSection).
@@ -719,46 +738,69 @@ public partial class TasksWindow
         dashed.Children.Add(new System.Windows.Shapes.Rectangle
         {
             Height = 1, Stroke = InboxLook.StrongLine, StrokeThickness = 1, StrokeDashArray = [3, 3], SnapsToDevicePixels = true,
-            Margin = new Thickness(10, 8, 10, 0),
+            Margin = new Thickness(left, 8, 10, 0),
         });
-        line.Margin = new Thickness(10, 6, 10, 5);
+        line.Margin = new Thickness(left, 6, 10, bottom);
         dashed.Children.Add(line);
         return dashed;
     }
 
-    // A workspace's caption inside a section (task 5fbb78ea): the workspace's dot in its colour, its name and how many of
-    // the section's lines are its, as the line's chip names it, so the caption and the chips below read as one thing. It
-    // is indented under the section's caption and quieter than it (no capitals), since it divides a section rather than
-    // the tab. Tagged as a caption, so the keys and clicks that skip captions skip it too.
+    // A workspace's caption over its block (task 5fbb78ea, made the top level by task f99d70e7): a chevron, the workspace's
+    // dot in its colour, its name and how many lines the block holds, as the line's chip names it, so the caption and the
+    // chips below read as one thing. It heads the block, so it is now the larger caption, in a title's ink, with a hairline
+    // above that parts it from the workspace before. Tagged as a caption, so the keys and clicks that skip captions skip it.
     //
-    // A CLICK FOLDS IT (task 3bec9b6d, "ability to collapse workspaces"): the caption is a button, a chevron in front of
-    // the dot says which way it stands (down: its lines show; right: folded), and a click hides or shows the workspace's
-    // lines in every section and tab at once (TasksBoard.FoldWorkspace). The count stays the run's full count while
-    // folded, so the caption still says how much is behind it. Named after the workspace, with "expanded" or "collapsed"
-    // as its item status, the way the Filter button reports its sheet.
-    UIElement WorkspaceCaption(TasksView view, Maybe<Guid> workspace, int count, bool folded)
+    // A CLICK FOLDS IT (task 3bec9b6d, "ability to collapse workspaces"): the caption is a button, the chevron says which way
+    // it stands (down: its lines show; right: folded), and a click hides or shows the workspace's lines in every tab at
+    // once (TasksBoard.FoldWorkspace). The count stays the block's full count while folded, and the caption then also says
+    // what is behind it, section by section ("Questions 2, To merge 1", from task f99d70e7's mockup), so a busy workspace
+    // can be folded without losing sight of a question in it. Named after the workspace, with "expanded" or "collapsed" as
+    // its item status, the way the Filter button reports its sheet.
+    UIElement WorkspaceCaption(TasksView view, InboxWorkspaceRun run, bool folded, bool afterAnother)
     {
-        var place = workspace.Bind(id => view.Places.TryFirst(p => !p.IsGroup && p.Workspace == id));
+        var place = run.Workspace.Bind(id => view.Places.TryFirst(p => !p.IsGroup && p.Workspace == id));
         var name = place.Map(p => p.Name).GetValueOrDefault("No workspace");
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
-        // The chevron sits in the room the caption's left margin had, so the dot and the name stay where they were.
-        line.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
+        var head = new StackPanel { Orientation = Orientation.Horizontal };
+        // The chevron sits in the room the caption's left margin had, so the dot lines up with the lines' marks below.
+        head.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
         if (place.HasValue)
-            line.Children.Add(new System.Windows.Shapes.Ellipse
+            head.Children.Add(new System.Windows.Shapes.Ellipse
             {
-                Width = 7, Height = 7, Fill = place.Value.Colour ?? InboxLook.Ink3, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                Width = 8, Height = 8, Fill = place.Value.Colour ?? InboxLook.Ink3, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
             });
-        line.Children.Add(Text(name, 12, InboxLook.Ink2, FontWeights.SemiBold));
-        line.Children.Add(Text($"{count}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(6, 0, 0, 0)));
-        var key = InboxWorkspaceGroups.FoldKey(workspace);
-        var button = InboxButton(line, name, () => Actions?.FoldWorkspace?.Invoke(key, !folded), new Thickness(0, 1, 6, 1), Brushes.Transparent, 5);
-        button.Margin = new Thickness(4, 6, 10, 2);
-        button.HorizontalAlignment = HorizontalAlignment.Left;
+        head.Children.Add(Text(name, 13.5, InboxLook.Ink, FontWeights.SemiBold));
+        head.Children.Add(Text($"{run.Count}", 12.5, InboxLook.Ink3, FontWeights.Normal, new Thickness(7, 0, 0, 0)));
+        var line = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(head, Dock.Left);
+        line.Children.Add(head);
+        // A folded workspace's summary after the count, cut with an ellipsis on a narrow panel (its tooltip has it whole).
+        if (folded && run.Sections.Count > 0)
+            line.Children.Add(new TextBlock
+            {
+                Text = FoldedSummary(run), FontSize = 11.5, Foreground = InboxLook.Ink3, Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+        var key = InboxWorkspaceGroups.FoldKey(run.Workspace);
+        var button = InboxButton(line, name, () => Actions?.FoldWorkspace?.Invoke(key, !folded), new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        // Stretched to the panel's width, so the summary has a width to be cut against; the content stays at the left.
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Tag = "task-group";
-        button.ToolTip = folded ? $"Show {name}'s lines" : $"Fold {name}'s lines away, in every section";
+        button.ToolTip = folded ? $"Show {name}'s lines: {FoldedSummary(run)}" : $"Fold {name}'s lines away, in every tab";
         AutomationProperties.SetItemStatus(button, folded ? "collapsed" : "expanded");
-        return button;
+        // The hairline above parts this workspace from what is drawn before it; the first caption in the list has none.
+        return new Border
+        {
+            BorderBrush = InboxLook.Hairline, BorderThickness = new Thickness(0, afterAnother ? 1 : 0, 0, 0),
+            Margin = new Thickness(4, afterAnother ? 10 : 6, 10, 0), Padding = new Thickness(0, afterAnother ? 8 : 0, 0, 0),
+            Child = button, Tag = "task-group",
+        };
     }
+
+    // What a folded workspace's caption says is behind it: each section's caption and count, in the sections' order,
+    // "Questions 2, To merge 1".
+    internal static string FoldedSummary(InboxWorkspaceRun run) =>
+        string.Join(", ", run.Sections.Select(s => $"{InboxTabs.CaptionOf(s.Section).Caption} {s.Count}"));
 
     // THE WORKSPACES FOLDED FOR THIS DRAW (task 3bec9b6d): the saved ones, less any whose line the panel is about to point
     // at. A task just added (the glow) or the task whose page is open must not be hidden behind a fold, so its workspace

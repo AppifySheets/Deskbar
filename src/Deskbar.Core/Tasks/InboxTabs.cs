@@ -154,8 +154,9 @@ public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, 
 public sealed record InboxLine(Guid Id, InboxTab Tab, InboxSection Section, InboxMark Mark, DateTimeOffset Since, bool Nested, bool Linked)
 {
     /// <summary>
-    /// The workspace run the line is drawn in while the Inbox groups by workspace (InboxWorkspaceGroups, task 5fbb78ea):
-    /// its block's workspace, none for a free task. Null while the lines are not grouped (one workspace on show, a search).
+    /// The workspace block the line is drawn in while the Inbox groups by workspace (InboxWorkspaceGroups, tasks 5fbb78ea
+    /// and f99d70e7): its block's workspace, none for a free task. Null while the lines are not grouped (one workspace on
+    /// show, a search), and on a pinned line, which stays above every workspace.
     /// </summary>
     public Maybe<Guid>? Group { get; init; }
 }

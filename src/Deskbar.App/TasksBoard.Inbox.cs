@@ -182,7 +182,8 @@ public sealed partial class TasksBoard
                 var held => new TasksWindow.HeldCounts(held.Count(l => l.Mark == InboxMark.UsageLimit), held.Count(l => l.Mark == InboxMark.MachineBusy),
                     held.Count(l => l.Mark == InboxMark.WaitsForSlot)),
             };
-        // EVERYWHERE GROUPS EACH SECTION BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups): only while every workspace is
+        // EVERYWHERE GROUPS THE LINES BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups), each workspace one block with its
+        // sections inside it (task f99d70e7): only while every workspace is
         // on show and the tabs apply; one workspace on show, or a search, keeps the lines as Split left them. And only
         // while the Filter sheet's "By workspace" box is ticked (task 522f234d, "make grouping by workspace in the tasks
         // optional"): unticked, the lines keep the List's order inside each section and no workspace caption is drawn,
