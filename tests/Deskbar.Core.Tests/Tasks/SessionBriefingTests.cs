@@ -394,6 +394,44 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("Deskbar watches", closed);
     }
 
+    // PR comment watch (Task 5): each watched thread is named with the marker its side starts comments with. A task's own
+    // pull request (side Author) is named only once it had a comment, so every task with a pull request does not carry
+    // the extra words on every prompt line.
+    [Fact]
+    public void PromptNamesEachWatchedThreadWithItsMarker()
+    {
+        var task = Task("Shop task") with
+        {
+            Issues =
+            [
+                new TaskIssue(new IssueLink("o", "stock", 724, IssueKind.PullRequest), IssueSide.Asked, null, false, DateTimeOffset.UnixEpoch),
+                new TaskIssue(new IssueLink("o", "shop", 9, IssueKind.PullRequest), IssueSide.Author, null, false, DateTimeOffset.UnixEpoch),
+                new TaskIssue(new IssueLink("o", "shop", 10, IssueKind.PullRequest), IssueSide.Author, 0, false, DateTimeOffset.UnixEpoch),
+                new TaskIssue(new IssueLink("o", "shop", 11, IssueKind.PullRequest), IssueSide.Author, 12, false),
+            ],
+        };
+
+        var text = SessionBriefing.Prompt(Sid, task, Maybe<TaskItem>.None);
+
+        Assert.Single(text.Trim().Split('\n'));
+        Assert.Contains("Deskbar watches stock#724 (start your comments with `<!-- deskbar:asker -->`)", text);
+        Assert.Contains("shop#11 (start your comments with `<!-- deskbar:author -->`)", text);
+        Assert.DoesNotContain("shop#9", text);
+        Assert.DoesNotContain("shop#10", text);
+    }
+
+    // A task whose only thread is its own pull request with no comment yet hears nothing about the comment watch.
+    [Fact]
+    public void PromptSaysNothingOfAnOwnPullRequestWithoutComments()
+    {
+        var task = Task("Shop task") with
+        {
+            Issues = [new TaskIssue(new IssueLink("o", "shop", 9, IssueKind.PullRequest), IssueSide.Author, 0, false)],
+        };
+
+        Assert.DoesNotContain("wakes you with", SessionBriefing.Prompt(Sid, task, Maybe<TaskItem>.None));
+    }
+
     // Deskbar task c8e6967d (spec 2026-11-27-repo-watcher-design.md): the prompt line says Deskbar watches the pull request,
     // so the session drops its own loop; when the watch lapses (gh down) the line stays silent and the briefing's fallback applies.
     [Fact]

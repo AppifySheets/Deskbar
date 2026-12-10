@@ -135,6 +135,21 @@ public sealed class TaskIssuesTests
         Assert.Empty(TaskIssues.Created(Maybe<string>.None, output));
     }
 
+    // `gh pr comment` prints the comment's link (.../pull/N#issuecomment-M): the pull request it names, kind PullRequest,
+    // only when the command runs `gh pr comment` as a command of its own.
+    [Fact]
+    public void Only_gh_pr_comment_comments_on_a_pull_request()
+    {
+        const string output = "https://github.com/o/r/pull/7#issuecomment-99\n";
+        Assert.Equal([Pr7], TaskIssues.Commented("gh pr comment 7 --repo o/r --body-file f", output));
+        Assert.Equal([Pr7], TaskIssues.Commented("cd x && gh pr comment 7 -b hi", output));
+        Assert.Empty(TaskIssues.Commented("echo gh pr comment 7", output));
+        Assert.Empty(TaskIssues.Commented("gh pr view 7 --comments", output));
+        Assert.Empty(TaskIssues.Commented(Maybe<string>.None, output));
+        // An issue link in the output is no pull request.
+        Assert.Empty(TaskIssues.Commented("gh pr comment 7", "https://github.com/o/r/issues/7#issuecomment-99"));
+    }
+
     [Fact]
     public void A_marker_decides_the_side_even_under_one_login()
     {
@@ -251,6 +266,28 @@ public sealed class TaskIssuesTests
         // Closed without a merge it says closed.
         var closed = TaskIssues.Step(asked, new IssueFacts(true, "", []), "p");
         Assert.Contains("was closed", TaskIssues.ClosedNote(Pr7, closed.ClosedReason.Value, closed.Merged));
+    }
+
+    // Ruling 5 (PR comment watch): asking on a pull request that has already merged must not start a session to say it
+    // merged. An asked thread's FIRST look (no LastComment yet, Since set) adopts the state silently; only the other side's
+    // comments written after Since are told.
+    [Fact]
+    public void Asked_first_look_on_a_merged_pull_request_tells_no_merge()
+    {
+        var asked = new TaskIssue(Pr7, IssueSide.Asked, null, false, PickedAt);
+        var before = Comment(3, "q", "Merged, thanks.") with { Created = PickedAt.AddMinutes(-5) };
+
+        var step = TaskIssues.Step(asked, new IssueFacts(true, "", [before], Merged: true), "p");
+
+        Assert.False(step.Tells);
+        Assert.False(step.Merged);
+        Assert.True(step.Issue.Closed);
+        Assert.Equal(3, step.Issue.LastComment);
+        // A reply written after the ask is still told, without the merge.
+        var after = Comment(4, "q", "Because of the cache.") with { Created = PickedAt.AddSeconds(30) };
+        var replied = TaskIssues.Step(asked, new IssueFacts(true, "", [before, after], Merged: true), "p");
+        Assert.Equal([after], replied.NewComments);
+        Assert.False(replied.ClosedReason.HasValue);
     }
 
     // The nudge names a pull request as one, and tells each side which marker to start its answer with.

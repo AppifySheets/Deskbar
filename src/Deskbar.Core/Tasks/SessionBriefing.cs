@@ -745,10 +745,15 @@ public static class SessionBriefing
     // session on this machine, and the poll asks within a minute. If gh breaks later, the prompt line drops WatchedHint
     // and the briefing's fallback applies, as before. The issues half carries IssuesHint's words for `gh issue create`.
     /// <summary>
-    /// What a session hears right after its `gh pr create` or `gh issue create` put links on its own task in flight: that
-    /// Deskbar watches them, so it runs no loop of its own. Empty when neither list has a link.
+    /// What a session hears right after its `gh pr create`, `gh issue create` or `gh pr comment` put links on its own task
+    /// in flight: that Deskbar watches them, so it runs no loop of its own, and for a pull request it asked on, which
+    /// marker its comments there start with. Empty when no list has a link.
     /// </summary>
-    public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues) =>
+    // PR COMMENT WATCH (spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "The flow" steps 3 and 5): the
+    // asked half. The two sessions on a pull request may post as one GitHub login, so the asker's comments must carry
+    // TaskIssues.AskerMarker for the author's side to tell them apart, and this is the moment to say so: right after its
+    // first comment, before it writes the next one. It also ends its turn while it waits, as for an issue.
+    public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues, IReadOnlyList<IssueLink>? asked = null) =>
         string.Join(" ", new[]
         {
             pullRequests.Count > 0
@@ -757,14 +762,23 @@ public static class SessionBriefing
             issues.Count > 0
                 ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
                 : "",
+            asked is { Count: > 0 }
+                ? $"Deskbar watches {string.Join(", ", asked.Select(i => i.Label))} and wakes you with replies. Start every comment you write on it with the line `{TaskIssues.AskerMarker}`, and end your turn while you wait."
+                : "",
         }.Where(s => s != ""));
 
     // DESKBAR WATCHES THE ISSUE (task 4c1efc97, IssueWatchPoll): appended to the prompt line of a task with an open GitHub
     // issue on it, filed by its `gh issue create` or picked up with `task issue`. Deskbar asks gh about it every minute and
     // wakes the session with the other side's new comments, so a session that ran a polling loop for its issue drops it.
     // Nothing for a task without one, so other sessions read no extra words.
+    // PR COMMENT WATCH: each thread is named with the marker its side starts comments with (TaskIssues.OwnMarker), since
+    // two sessions of one login can tell their comments apart only by it, and a session resumed or started for a reply
+    // reads it here first. A task's OWN pull request (side Author) is named only once it had a comment (LastComment above
+    // 0): nearly every task has one, and a thread nobody wrote on would lengthen every prompt line for nothing.
     static string IssuesHint(TaskItem task) =>
-        task.Issues.Where(i => !i.Closed).Select(i => i.Link.Label).ToArray() is { Length: > 0 } open
+        task.Issues.Where(i => !i.Closed && (i.Side != IssueSide.Author || i.LastComment is > 0))
+            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i.Side)}`)")
+            .ToArray() is { Length: > 0 } open
             ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
             : "";
 

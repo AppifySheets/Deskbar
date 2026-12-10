@@ -47,7 +47,8 @@ namespace Deskbar.Core.Control;
 //                        ClaudeHooks): the pull request it opened goes on the session's own task (task e7aa49b1,
 //                        TaskPullRequests). When that task is in flight, the hook's JSON additionalContext tells the
 //                        session Deskbar watches it (task 17239085, SessionBriefing.Opened); otherwise nothing to
-//                        read. `gh issue create` the same way. A command matching `*task ask*` that left the session's
+//                        read. `gh issue create` the same way, and `gh pr comment` puts the pull request on as asked
+//                        (PR comment watch, PullRequestsOpened). A command matching `*task ask*` that left the session's
 //                        task waiting on the user hears EndTurnText (task 283c3505, AskEndsTurn). Also for
 //                        AskUserQuestion (DialogAnswered, below), and for the Skill tool (no `if`, matched to the tool):
 //                        loading writing-plans while AppState.ClaudePlanChoiceInEffect hears PlanExecution.Text, so the
@@ -401,20 +402,47 @@ public sealed partial class RemoteControl
     // on (LastTaskOf, never the session's own live task), is not said to be watched, so the session hears nothing, as
     // before. A subagent's `gh pr create` carries its parent's session id, so the note reaches the subagent, not the
     // parent; the parent still gets WatchedHint on its next prompt line.
+    //
+    // AND `gh pr comment` (PR comment watch, spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "The flow"
+    // step 3 and "Rules"): a session that comments on a pull request asked something there, so the pull request goes on
+    // its task as ASKED (TaskBoard.AddIssue gives it Since = now), and the comment watch wakes the session with the reply.
+    // Only when the task has no thread and no pull request under that key already: a session answering on its OWN pull
+    // request (side Author, added with it by AddPullRequest) or on one it picked up must not gain an asked entry beside
+    // it, and an own pull request's thread may have been dropped while the pull request stays (Done, deploy), which still
+    // is no question asked. The answer then names it with the marker its comments start with (SessionBriefing.Opened).
     static Maybe<string> PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
     {
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
         var issues = TaskIssues.Created(hook.ToolCommand, hook.ToolOutput);
-        if (links.Count == 0 && issues.Count == 0) return Maybe<string>.None;
+        var commented = TaskIssues.Commented(hook.ToolCommand, hook.ToolOutput);
+        if (links.Count == 0 && issues.Count == 0 && commented.Count == 0) return Maybe<string>.None;
         var own = service.Board.TaskOf(hook.SessionId);
-        own.Or(() => service.Board.LastTaskOf(hook.SessionId))
-            .Tap(task =>
+        var target = own.Or(() => service.Board.LastTaskOf(hook.SessionId));
+        // Decided against the task as it was BEFORE this command's own links went on, and before any of them: a comment's
+        // pull request already there in any role is not asked, nor one the same command just opened (`gh pr create` and
+        // `gh pr comment` in one line), which is the task's own.
+        var asked = target
+            .Map(task => commented.Where(link => !Known(task, link) && links.All(opened => opened.Key != link.Key)).ToArray())
+            .GetValueOrDefault([]);
+        target.Tap(task =>
             {
                 links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
                 issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
+                asked.ToList().ForEach(link => service.AddIssue(task.Id, link, IssueSide.Asked));
             });
-        return own.Where(RepoWatch.Flying).Map(_ => SessionBriefing.Opened(links, issues));
+        // Nothing to say when the only thing seen was a comment on a pull request already on the task (its own, or one
+        // asked before): the prompt line names it already.
+        return links.Count == 0 && issues.Count == 0 && asked.Length == 0
+            ? Maybe<string>.None
+            : own.Where(RepoWatch.Flying).Map(_ => SessionBriefing.Opened(links, issues, asked));
     }
+
+    // Whether a pull request is on a task already in any role: a watched thread (own, asked or picked up) or one of its
+    // pull requests or deploy pull requests. Keys are the lower-cased owner/repo#n on every side.
+    static bool Known(TaskItem task, IssueLink link) =>
+        task.Issues.Any(i => i.Link.Key == link.Key)
+        || task.PullRequests.Any(p => p.Key == link.Key)
+        || task.DeployPullRequests.Any(p => p.Key == link.Key);
 
     // POSTTOOLUSE FOR A SHELL COMMAND OR A SKILL (the entries' `if` filters and the Skill matcher, ClaudeHooks): what a
     // `gh pr create` or `gh issue create` opened (PullRequestsOpened), whether the command asked the user (AskEndsTurn),
@@ -1068,7 +1096,8 @@ public sealed partial class RemoteControl
 //   task issue <url> --session <sid>        a GitHub issue the session picked up, on its own task: Deskbar watches it and
 //                                           wakes the session on the other side's comments (task 4c1efc97; the hook
 //                                           records `gh issue create` by itself, as the filing side; `--filed` adds one
-//                                           the session filed that the hook missed, task cee0092e)
+//                                           the session filed that the hook missed, task cee0092e). A pull request link
+//                                           goes on as ASKED (PR comment watch; the hook records `gh pr comment` itself)
     //   task deployed <note> --session <sid>    the session's own task's change was seen running where its app is deployed,
     //                                           the note the evidence (task 8470d176, phase 2; TaskBoard.MarkDeployed)
     //   task deployed <reason> --unknown --session <sid>
@@ -1230,9 +1259,11 @@ public sealed partial class RemoteControl
             // An issue the session PICKED UP (task 4c1efc97): one another side filed, which its task now works on. Deskbar
             // watches it from here on and wakes the session when the other side comments (IssueWatchPoll); the comments
             // already on it count as read. One the session filed itself with `gh issue create` is recorded by the hook.
-            ["issue", var url] => TaskIssues.In(url) is [var issue]
-                ? Changed(Own().Bind(t => service.AddIssue(t.Id, issue, IssueSide.Picked).Map(() => t)))
-                : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
+            // A PULL REQUEST link (PR comment watch, spec "Rules") goes on as ASKED: a thread the session joined some other
+            // way than its own `gh pr comment` (which the hook records), so the reply wakes it (ThreadSide).
+            ["issue", var url] => TaskIssues.Thread(url) is [var thread]
+                ? Changed(Own().Bind(t => service.AddIssue(t.Id, thread, ThreadSide(thread)).Map(() => t)))
+                : ControlReply.Fail(NotAThread(url)),
             // An issue the session FILED that the hook did not record (task cee0092e): filed before its Deskbar recorded
             // `gh issue create`, by another command, or in an earlier session. It goes on as the filing side, from comment
             // 0, so the other side's comments already on it are delivered as news, the way the hook's record would have.

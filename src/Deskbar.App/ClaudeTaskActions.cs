@@ -246,6 +246,10 @@ public sealed class ClaudeTaskActions : IDisposable
     /// opens, and a start that fails says so in the thread. Uncapped (`clicked`), as his comment's resume is: his comment
     /// is his act. Its first message tells it to read the thread first (ClaudeStart.CarryOn), where the comment is.
     /// </summary>
+    // PR COMMENT WATCH: the reply on a GitHub thread the task waits on (a watch nudge with CommentWaker's MayStartNew)
+    // starts its session here too. That is no act of his, so the cap is not skipped: CommentWaker holds such a delivery
+    // for a free slot before its plan reaches StartNew (StartsTurn counts StartNew), as it holds every message of
+    // Deskbar's, and only then calls this.
     // Only where there is one folder, as Start anyway (review): a task whose sessions all recorded a folder has exactly
     // one (its latest session's repo), but one whose sessions recorded none falls through to the workspace's guesses, and
     // taking the first of several silently could start in the wrong repo. A pick list cannot be shown from a comment box,

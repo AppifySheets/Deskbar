@@ -249,12 +249,15 @@ public static class ControlUsage
                 + "      closed, and its merge settles no question, since the deploy still follows"),
             // Task 4c1efc97: a picked-up issue, watched for the other side's comments (TaskItem.Issues, IssueWatchPoll).
             // Task cee0092e: --filed, for one the session filed that the hook did not record.
+            // PR comment watch: a pull request link goes on as asked (a thread the session asked on some other way than its
+            // own `gh pr comment`, which the hook records by itself).
             new("task", "issue <url> [--filed] --session <session>",
-                "a GitHub issue the session picked up (another side filed it), on its own task: Deskbar asks gh about\n"
-                + "      it every minute, writes the other side's new comments onto the task and wakes the session, so it\n"
-                + "      needs no polling loop. A `gh issue create` is recorded by itself, as the side that filed it;\n"
-                + "      --filed adds one the session filed that was not recorded (filed earlier or another way), and the\n"
-                + "      other side's comments already on it reach the session as news"),
+                "an issue or a pull request, on the session's own task: a GitHub issue the session picked up (another\n"
+                + "      side filed it), or a pull request it asked a question on. Deskbar asks gh about it every minute,\n"
+                + "      writes the other side's new comments onto the task and wakes the session, so it needs no polling\n"
+                + "      loop. A `gh issue create` is recorded by itself, as the side that filed it, and a `gh pr comment`\n"
+                + "      as asked; --filed adds an issue the session filed that was not recorded (filed earlier or another\n"
+                + "      way), and the other side's comments already on it reach the session as news"),
             // Task 8470d176, phase 2: a session reports the deploy it checked (RunningChanges, TaskBoard.MarkDeployed).
             new("task", "deployed <note>|- --session <session>",
                 "the session's own task's change runs where its app is deployed: the note is the evidence (the version\n"
@@ -355,8 +358,10 @@ public static class ControlUsage
                 + "      or ended session as a comment does; a task no session worked on is refused"),
             new("task", "pr <id> <url>", "put a GitHub pull request on a task, so the tasks panel's search finds the task by its number"),
             new("task", "pr <id> <url> --deploy", "put a deploy pull request on a task: its Claude session is told once when it is merged or closed"),
-            new("task", "issue <id> <url> [--filed]", "put a GitHub issue someone else filed on a task: Deskbar watches it and wakes the task's session on their comments.\n"
-                + "      --filed: the task's own side filed it (before Deskbar recorded `gh issue create`); comments already on it count as news"),
+            // PR comment watch: a pull request link goes on as asked (RemoteControl.ThreadSide).
+            new("task", "issue <id> <url> [--filed]", "put a GitHub issue someone else filed, or a pull request the task asked on, on a task: Deskbar watches\n"
+                + "      it and wakes the task's session on the other side's comments.\n"
+                + "      --filed: the task's own side filed the issue (before Deskbar recorded `gh issue create`); comments already on it count as news"),
             new("task", "deployed <id> <note>|-",
                 "record that a task's change runs where its app is deployed, as \"Mark deployed\" on a line's menu does;\n"
                 + "      the note says how you know. Needs a pull request recorded on the task (task pr)"),

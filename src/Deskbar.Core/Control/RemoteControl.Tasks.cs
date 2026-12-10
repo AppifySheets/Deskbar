@@ -259,10 +259,11 @@ public sealed partial class RemoteControl
                 ? TaskChange(service, id, t => service.AddDeployPullRequest(t.Id, link))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
             // A picked-up GitHub issue on a task by hand (task 4c1efc97, TaskIssues): the user's or the manager's way to have
-            // Deskbar watch it for that task, the link read before the task is looked up.
-            ["issue", var id, var url] => TaskIssues.In(url) is [var issue]
-                ? TaskChange(service, id, t => service.AddIssue(t.Id, issue, IssueSide.Picked))
-                : ControlReply.Fail($"'{url}' is not a GitHub issue link (https://github.com/<owner>/<repo>/issues/<n>)"),
+            // Deskbar watch it for that task, the link read before the task is looked up. A pull request link goes on as
+            // asked (PR comment watch, ThreadSide).
+            ["issue", var id, var url] => TaskIssues.Thread(url) is [var thread]
+                ? TaskChange(service, id, t => service.AddIssue(t.Id, thread, ThreadSide(thread)))
+                : ControlReply.Fail(NotAThread(url)),
             // The same for an issue the task's side FILED (task cee0092e): one filed before Deskbar knew to record it (a
             // Deskbar older than 2.6.142, or a `gh issue create` its hook did not see). It starts at comment 0 like one the
             // hook recorded, so the other side's comments already on it reach the session as news.
@@ -567,6 +568,27 @@ public sealed partial class RemoteControl
 
     static string StatusName(TaskStatus status) => StatusNames.First(n => n.Status == status).Name;
 
+    // `task issue <url>` without --filed (PR comment watch, spec "Rules"): an issue goes on as picked up, as before; a
+    // pull request as ASKED, a thread the session (or the user for the task) joined some other way than the hook saw, so
+    // the reply on it wakes the task's session. A pull request is never "picked up" by hand: the inbox does that.
+    static IssueSide ThreadSide(IssueLink thread) => thread.Kind == IssueKind.PullRequest ? IssueSide.Asked : IssueSide.Picked;
+
+    // The refusal for a `task issue` argument that is not one issue or pull request link.
+    static string NotAThread(string url) =>
+        $"'{url}' is not a GitHub issue or pull request link (https://github.com/<owner>/<repo>/issues/<n> or .../pull/<n>)";
+
+    // A watched thread's side as `task list` names it: each side its own word, so a caller tells an asked pull request
+    // from the task's own one.
+    static string SideWord(IssueSide side) =>
+        side switch
+        {
+            IssueSide.Filed => "filed",
+            IssueSide.Picked => "picked",
+            IssueSide.Author => "author",
+            IssueSide.Asked => "asked",
+            _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
+        };
+
     // The forms that finish a task, which the manager may not run. `status ... closed` is refused by ParseStatus for
     // everyone; for the manager it gets the manager's refusal too, so the answer is the same however it is spelled.
     // The plain `close <id>` is not here (task a2e7022d): the manager may close a task that is already Done, which only
@@ -734,9 +756,11 @@ public sealed partial class RemoteControl
         // Its deploy pull requests (task 1565789d), as URLs, oldest first, and the keys of those whose end the session was told.
         deployPullRequests = task.DeployPullRequests.Select(p => p.Url).ToArray(),
         deployPullRequestsEnded = task.DeployPullRequestsEnded,
-        // The GitHub issues Deskbar watches for it (task 4c1efc97, TaskItem.Issues), oldest first, each as {url, side,
-        // closed}: side is "filed" (this end opened it) or "picked" (this end works on one another side filed).
-        issues = task.Issues.Select(i => new { url = i.Link.Url, side = i.Side == IssueSide.Picked ? "picked" : "filed", closed = i.Closed }).ToArray(),
+        // The GitHub issues and pull requests Deskbar watches for it (task 4c1efc97, TaskItem.Issues; PR comment watch),
+        // oldest first, each as {url, side, closed}: side is "filed" (this end opened the issue), "picked" (this end works
+        // on one another side filed), "author" (the task's own pull request, or one handed to it) or "asked" (a pull
+        // request this end asked a question on).
+        issues = task.Issues.Select(i => new { url = i.Link.Url, side = SideWord(i.Side), closed = i.Closed }).ToArray(),
         // The deploys reported running (task 8470d176, phase 2; `task deployed`), each as {key, at, note}, oldest first;
         // key is the pull request's owner/repo#number in lower case.
         deployed = task.Deployed.Select(d => new { key = d.Key, at = d.At, note = d.Note }).ToArray(),

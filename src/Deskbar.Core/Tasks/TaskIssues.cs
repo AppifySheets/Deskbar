@@ -95,6 +95,20 @@ public static class TaskIssues
     public static IReadOnlyList<IssueLink> Created(Maybe<string> command, string output) =>
         command.HasValue && CreateCommand.IsMatch(command.Value) ? In(output) : [];
 
+    // `gh pr comment` as a command of its own anywhere in the line (PR comment watch, spec "The flow" step 3), the same rule
+    // as CreateCommand: `echo gh pr comment` or a word inside another command's argument is no comment.
+    static readonly Regex CommentCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The pull requests a session's command commented on: when the command runs `gh pr comment` (which prints the new
+    /// comment's link, <c>.../pull/N#issuecomment-M</c>), the pull request links in the tool's output, kind PullRequest;
+    /// none otherwise. An issue link in the output is no pull request and is left out.
+    /// </summary>
+    public static IReadOnlyList<IssueLink> Commented(Maybe<string> command, string output) =>
+        command.HasValue && CommentCommand.IsMatch(command.Value)
+            ? Thread(output).Where(link => link.Kind == IssueKind.PullRequest).ToArray()
+            : [];
+
     /// <summary>The marker this task's own side writes.</summary>
     public static string OwnMarker(IssueSide side) =>
         side switch
@@ -142,6 +156,10 @@ public static class TaskIssues
     // reports the merge to that task, and a second line about the same merge would be noise. Its Closed is still
     // remembered, so the poll can ask about it less often. An ASKED pull request is told once when it closes, and the
     // step says whether that close was a merge (IssueFacts.Merged), so the line and the nudge can say "was merged".
+    // Ruling 5 (PR comment watch): an ASKED thread's FIRST look (no LastComment yet) adopts its closed state silently. A
+    // session may ask on a pull request that merged already ("why did you do it this way?"), and that first look must not
+    // start or wake a session just to say it merged: the asker knew. Only the other side's comments written after the
+    // ask (Since) are told; a close or a reopen after that first look is told as usual.
     public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me)
     {
         var newest = facts.Comments.Count == 0 ? issue.LastComment ?? 0 : Math.Max(facts.Comments.Max(c => c.Id), issue.LastComment ?? 0);
@@ -150,7 +168,7 @@ public static class TaskIssues
             : issue.Since is { } since
                 ? facts.Comments.Where(c => c.Created > since && FromOtherSide(c, issue.Side, me)).OrderBy(c => c.Id).ToArray()
                 : [];
-        var tellsState = issue.Side != IssueSide.Author;
+        var tellsState = issue.Side != IssueSide.Author && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
         var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
         var reopened = tellsState && !facts.Closed && issue.Closed;
         return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed)

@@ -24,7 +24,9 @@ namespace Deskbar.App;
 //      FreshRun: a recurring task between runs with no session listed starts a run now (startRun, RecurringRunner.RunNow;
 //      task 0b78269e, spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md), even one that never had a session.
 //      StartNew: the user's own comment on a task none of whose sessions can be resumed starts a new session in the task's
-//      folder (startNew, ClaudeTaskActions.StartForComment; Deskbar task b3da6664), which reads the thread first.
+//      folder (startNew, ClaudeTaskActions.StartForComment; Deskbar task b3da6664), which reads the thread first. So
+//      does the reply on a GitHub thread the task asked on, picked up or filed (a watch nudge with MayStartNew, PR comment
+//      watch), after it waited for a slot like Deskbar's other messages.
 //
 // HELD FOR A SLOT (usage pacing step 3, section 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md). A message
 // Deskbar wrote (anything not ByUser: a watch nudge, deploy check or notice, the manager's comment, a set-aside question to
@@ -287,6 +289,11 @@ sealed class CommentWaker : IDisposable
             Quiet = true,
             // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
             Reason = nudge.Reason,
+            // PR COMMENT WATCH: the issue watch's news on an asked, picked-up or filed thread (WatchNudge.StartsNew) starts a
+            // new session when none is left to resume, instead of being just missed (DeliverOnce's startsNew). Like every
+            // message of Deskbar's it is held for a slot first (StartsTurn counts StartNew), so that start is capped as a
+            // queued one is.
+            MayStartNew = nudge.StartsNew,
             // The same news held twice for one task is delivered once. A rebase nudge (WatchNudge.Rebase) is only held
             // behind the user's hold, and there one per task is enough: a later block at a new base head asks for the same
             // rebase, onto whatever the base is by the time it goes.
@@ -658,6 +665,11 @@ sealed class CommentWaker : IDisposable
         // MidTurnOnly: only into a running turn's mid-turn file (WatchNudge.MidTurnOnly, the machine-busy pause); dropped
         // when the session is not in a turn, since it asks a working session to stop working and must not start a turn.
         public bool MidTurnOnly { get; init; }
+        // MayStartNew: besides the user's own comment, this delivery may start a new session when none of the task's is
+        // left to resume (WakePlan.StartNew). Only a watch nudge carrying WatchNudge.StartsNew (PR comment watch, spec
+        // docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "The flow" steps 7 and 11): the reply on a thread
+        // the session asked on, picked up or filed is what it ended its turn to wait for, often after it ended.
+        public bool MayStartNew { get; init; }
         // Reason: what the wake ledger records when this is handed to a session (WakeLedger, Deskbar task ec5efb52).
         // Required, so a new kind of delivery cannot forget to say why it wakes a session.
         public required WakeReason Reason { get; init; }
@@ -748,7 +760,9 @@ sealed class CommentWaker : IDisposable
         // new session's transcript may not be written yet (ClaudeSessions.TranscriptOf caches no miss) and the list it is
         // judged by is up to a poll old, so a second comment in that gap would start a second session. Such a comment then
         // gets the old line instead, and the session that just joined reads the thread anyway.
-        var startsNew = startNew is not null && delivery.Reason == WakeReason.UserComment
+        // PR COMMENT WATCH: a watch nudge with MayStartNew (the reply on a thread the session asked on, picked up or filed)
+        // may start one too, through the same start and under the same two guards.
+        var startsNew = startNew is not null && (delivery.Reason == WakeReason.UserComment || delivery.MayStartNew)
             // Not one that moved on to another task (Deskbar task 3dba7cb0, review finding 2): it will never read this thread.
             && !task.Sessions.Any(session => !session.Moved && tasks.Now - session.Joined < JustJoined);
         // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
@@ -981,12 +995,19 @@ sealed class CommentWaker : IDisposable
             // the thread first (ClaudeStart.CarryOn), so nothing is carried here either. A typed skill goes as words in
             // the thread then: no resume is there to type it. The start answers at once; a start that then fails says so
             // in the thread itself (ClaudeTaskActions.Start, quiet), and one refused here says why at once.
+            // A watch nudge that may start one (MayStartNew, PR comment watch) takes the same road: the reply is in the
+            // thread already (TaskService.IssueLooked wrote it there), so the new session reads it first; only the words
+            // of the thread's line say it was the reply on GitHub, not a comment of the user's.
             case WakePlan.StartNew:
                 if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
                 (startNew?.Invoke(task) ?? Result.Failure("Deskbar cannot start sessions yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
-                    .Tap(() => tasks.Note(taskId, StartedNewLineFor(tasks.Board.MovedOnTo(taskId))))
-                    .TapError(e => tasks.Note(taskId, $"No session of this task can be resumed, and no new one could be started for the comment: {e}"));
+                    .Tap(() => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
+                        ? StartedNewLineFor(tasks.Board.MovedOnTo(taskId))
+                        : StartedNewForWatchLine))
+                    .TapError(e => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
+                        ? $"No session of this task can be resumed, and no new one could be started for the comment: {e}"
+                        : $"No session of this task can be resumed, and no new one could be started for the reply on GitHub: {e}"));
                 break;
         }
         return System.Reactive.Unit.Default;
@@ -1103,6 +1124,10 @@ sealed class CommentWaker : IDisposable
     // A Reevaluate press on such a task still starts nothing (WakePlan.StartNew is the user's comment's alone, task
     // b3da6664): the button means "have this task's session look again" and there is no such session. The line says so
     // and points at Start Claude, one click, instead.
+    // The same line for a watch nudge that started one (Delivery.MayStartNew, PR comment watch): the news is the reply on
+    // a GitHub thread the task waits on, already written in the thread above this line.
+    internal const string StartedNewForWatchLine = "No session of this task could be resumed, so a new one is starting for the reply on GitHub. It reads the thread first.";
+
     internal static string StartedNewLineFor(Maybe<TaskItem> movedTo) =>
         movedTo.Map(to => $"This task's session moved on to {TaskService.LinkTo(to)}, so a new session is starting here for your comment. It reads the thread first.")
             .GetValueOrDefault(StartedNewLine);
