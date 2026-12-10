@@ -66,8 +66,10 @@ static class LinkWire
 
     // Reads one whole text frame of at most limit bytes. A close, a binary frame, a frame over the
     // limit, a broken socket and a cancellation are all failures: the caller drops the connection on
-    // any of them.
-    public static async Task<Result<string>> ReceiveText(WebSocket ws, int limit, CancellationToken ct)
+    // any of them. arrived, when given, is called after every chunk: a big frame on a slow link
+    // comes in many chunks, and Converse uses it to restart its silence clock, so a frame that is
+    // still flowing is never taken for a peer that went quiet.
+    public static async Task<Result<string>> ReceiveText(WebSocket ws, int limit, CancellationToken ct, Action? arrived = null)
     {
         // One byte over the limit so "exactly limit" and "more than limit" can be told apart.
         var cap = limit + 1;
@@ -93,6 +95,7 @@ static class LinkWire
                 if (r.MessageType == WebSocketMessageType.Close) return Result.Failure<string>("closed");
                 if (r.MessageType != WebSocketMessageType.Text) return Result.Failure<string>("not a text frame");
                 count += r.Count;
+                arrived?.Invoke();
                 if (r.EndOfMessage)
                     return count > limit
                         ? Result.Failure<string>("frame too large")
@@ -160,10 +163,13 @@ static class LinkWire
         {
             while (true)
             {
-                // A fresh deadline per message: SilenceLimit is "nothing heard for", not "in total".
+                // A fresh deadline per message, and again per chunk of it: SilenceLimit is "nothing
+                // heard for", not "in total", and a 1 MB frame on a slow link may take longer than
+                // that to arrive whole.
                 using var silence = CancellationTokenSource.CreateLinkedTokenSource(over.Token);
                 silence.CancelAfter(timings.SilenceLimit);
-                var text = await ReceiveText(channel.Socket, MaxFrame, silence.Token).ConfigureAwait(false);
+                var text = await ReceiveText(channel.Socket, MaxFrame, silence.Token, () => silence.CancelAfter(timings.SilenceLimit))
+                    .ConfigureAwait(false);
                 if (text.IsFailure) return;
                 heard();
                 var message = LinkJson.ReadAny(text.Value);
