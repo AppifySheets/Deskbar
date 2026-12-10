@@ -74,13 +74,15 @@ public sealed class LinkServer : IAsyncDisposable
     {
         // What the client listed in its Hello (LinkFeatures).
         public ValueList<string> Features { get; init; } = [];
-    }
 
-    // The current client's channel, once its Welcome has gone out (guarded by gate). Set only after
-    // Welcome, so an app send can never race the Welcome on the socket or reach the client before
-    // it, which would read as an unexpected first answer and make it redial. Null while no client
-    // is past Welcome; Send then fails with "not connected".
-    LinkChannel? talking;
+        // The connection's channel, set once its Welcome has gone out. Until then the peer is
+        // current (it owns the key check and the replacement) but not yet Connected: Status shows
+        // Connected and Send works only with a channel, so an app send can never race the Welcome
+        // on the socket or reach the client before it (which would read as an unexpected first
+        // answer and make it redial). Kept on the peer, not beside it, so whatever clears current
+        // (a replacement, Forget, a new pairing) clears the channel with it.
+        public LinkChannel? Channel { get; init; }
+    }
 
     // App messages from the client (everything but Ping). Synchronized: during a replacement the old
     // and the new connection's receive loops may both deliver for a moment, and Rx subscribers must
@@ -175,7 +177,7 @@ public sealed class LinkServer : IAsyncDisposable
     public Task<Result> Send(LinkMessage m)
     {
         LinkChannel? channel;
-        lock (gate) channel = talking;
+        lock (gate) channel = current?.Channel;
         return channel is null
             ? Task.FromResult(Result.Failure("not connected"))
             : channel.Send(m, stopping.Token);
@@ -223,7 +225,7 @@ public sealed class LinkServer : IAsyncDisposable
     LinkStatus Snapshot()
     {
         lock (gate)
-            return current is { } c
+            return current is { Channel: not null } c
                 ? new LinkStatus(LinkState.Connected, endpoint, c.Machine, c.Version, c.LastSeen) { PeerFeatures = c.Features }
                 : new LinkStatus(LinkState.Listening, endpoint, pairedMachine, null, pairedMachine is null ? null : lastSeen);
     }
@@ -469,7 +471,8 @@ public sealed class LinkServer : IAsyncDisposable
             {
                 peer = new Peer(Interlocked.Increment(ref nextConnection), ws, hello.Machine, hello.AppVersion, DateTimeOffset.UtcNow, known.KeyHash)
                 {
-                    Features = hello.Features,
+                    // A JSON null inside the list would read as a null element; none reach the app.
+                    Features = hello.Features.OfType<string>().ToValueList(),
                 };
                 replaced = current;
                 current = peer;
@@ -488,14 +491,14 @@ public sealed class LinkServer : IAsyncDisposable
         var channel = new LinkChannel(ws);
         try
         {
-            // Welcome first, through the channel, and only then is the channel the one app sends
-            // use (see talking): nothing may reach the client before its Welcome. Connected is
-            // published after that, so whoever reacts to Connected by sending finds the channel.
+            // Welcome first, through the channel, and only then does the peer get its channel (see
+            // Peer.Channel): nothing may reach the client before its Welcome. Connected is published
+            // after that, so whoever reacts to Connected by sending finds the channel.
             var welcome = new Welcome(me.MachineId, me.Machine, me.AppVersion) { Features = me.Features };
             if ((await channel.Send(welcome, stopping.Token).ConfigureAwait(false)).IsSuccess)
             {
                 lock (gate)
-                    if (current?.Id == peer.Id) talking = channel;
+                    if (current?.Id == peer.Id) current = current with { Channel = channel };
                 // Inside the try: if a subscriber throws here, the finally below still clears
                 // current, so Status cannot be left showing a Connected client that is gone.
                 status.Publish();
@@ -509,14 +512,11 @@ public sealed class LinkServer : IAsyncDisposable
             // channel is closed either way, so a send that picked it up a moment ago fails at once.
             channel.Close();
             lock (gate)
-            {
-                if (talking == channel) talking = null;
                 if (current?.Id == peer.Id)
                 {
                     lastSeen = current.LastSeen;
                     current = null;
                 }
-            }
             status.Publish();
         }
     }

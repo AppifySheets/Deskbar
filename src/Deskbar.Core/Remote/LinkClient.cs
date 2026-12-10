@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Security.Cryptography;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 
 namespace Deskbar.Core.Remote;
 
@@ -184,6 +185,10 @@ public sealed class LinkClient : IAsyncDisposable
             if (Volatile.Read(ref disposed) == 1) return;
             old = dialing;
             var gen = ++generation;
+            // The old generation's channel stops taking sends now, not when its loop has wound down:
+            // after Pair or Unpair nothing may still go to the server that was being talked to.
+            talking?.Close();
+            talking = null;
             if (pairing.TryGetValue(out var p))
             {
                 state = new LinkStatus(LinkState.Connecting, p.Endpoint);
@@ -302,7 +307,8 @@ public sealed class LinkClient : IAsyncDisposable
                 {
                     Set(gen, _ => new LinkStatus(LinkState.Connected, p.Endpoint, w.Machine, w.AppVersion, DateTimeOffset.UtcNow)
                     {
-                        PeerFeatures = w.Features,
+                        // A JSON null inside the list would read as a null element; none reach the app.
+                        PeerFeatures = w.Features.OfType<string>().ToValueList(),
                     });
                     await LinkWire.Converse(channel, timings,
                         () => Set(gen, s => s.State == LinkState.Connected ? s with { LastSeen = DateTimeOffset.UtcNow } : s),
