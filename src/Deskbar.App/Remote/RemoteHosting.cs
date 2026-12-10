@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.IO;
+using System.Reactive;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Text.Json;
@@ -104,7 +105,29 @@ public sealed class RemoteHosting : IDisposable
             outbox.Acknowledged(from.AfterSeq);
             SendOutbox(from.AfterSeq);
         }));
+        // Whether the client keeps the outbox, remembered across its absence (review of PR B, finding 4): while the link is
+        // down there are no peer features to read, and a client known not to keep one gets PR A's answers, not "queued".
+        // Read at each connection; until the first, assumed (both ends update together, from the same releases).
+        subscriptions.Add(link.Changed.StartWith(Unit.Default)
+            .Where(_ => link.Server.State == LinkState.Connected)
+            .Subscribe(_ =>
+            {
+                clientKeepsOutbox = link.Server.PeerFeatures.Contains(LinkFeatures.HostedOutbox);
+                // Whatever waits goes at once on a new connection (finding 2): the client's own ask may have come before
+                // this subscription, or been lost.
+                SendOutbox(0);
+            }));
+        // And again every half minute while entries wait (findings 1 and 2, and a send that failed with the link up): the
+        // outbox must never wait on one message getting through. The client skips what it has already applied, by seq.
+        subscriptions.Add(Observable.Interval(OutboxResend).Subscribe(_ =>
+        {
+            if (outbox.Any) SendOutbox(0);
+        }));
     }
+
+    static readonly TimeSpan OutboxResend = TimeSpan.FromSeconds(30);
+    // Whether the client keeps the outbox, as it said at its last connection (finding 4).
+    volatile bool clientKeepsOutbox = true;
 
     /// <summary>
     /// A call that may be a hosted session's (TaskSessionCommands.Hosted, remote sessions step 4). None when this PC does
@@ -151,7 +174,7 @@ public sealed class RemoteHosting : IDisposable
         // acknowledged (review V4): a live `task answered` must not run before a queued `task ask` from the outage. A client
         // without the outbox (an older build) gets part A's answers: no live call queues behind entries it will never take.
         var connected = link.Server.State == LinkState.Connected;
-        var keepsOutbox = !connected || link.Server.PeerFeatures.Contains(LinkFeatures.HostedOutbox);
+        var keepsOutbox = connected ? link.Server.PeerFeatures.Contains(LinkFeatures.HostedOutbox) : clientKeepsOutbox;
         var live = connected && link.Server.PeerFeatures.Contains(LinkFeatures.HostedProxy) && !(keepsOutbox && outbox.Any);
         if (!live)
             return held is not null ? notSent : keepsOutbox ? Away(sized.Value, caller.Hook, machine) : notSent;
@@ -197,20 +220,18 @@ public sealed class RemoteHosting : IDisposable
                 return HostedAway.Read(call.Args, call.TaskId, record, machine);
             case HostedAway.Road.Briefing:
                 return HostedAway.Briefing(record, machine);
-            case HostedAway.Road.Queue or HostedAway.Road.StopCheck:
-                var wasEmpty = !outbox.Any;
-                var kind = road == HostedAway.Road.StopCheck ? OutboxKind.StopCheck : OutboxKind.Call;
-                var queued = outbox.Append(kind, call);
+            case HostedAway.Road.Queue:
+                var queued = outbox.Append(OutboxKind.Call, call);
                 if (queued.IsFailure)
                 {
                     trace($"remote hosting: {call.Id:N} of {call.SessionId} not queued: {queued.Error}");
                     return HostedCallFallback.NotSent(hook, machine);
                 }
-                trace($"remote hosting: {call.Id:N} of {call.SessionId} queued as {queued.Value} ({kind})");
-                // The first entry of an outage that is not one (a call that timed out with the link up) goes at once; later
-                // ones follow the client's acknowledgement of the batch before (OutboxFrom).
-                if (wasEmpty) SendOutbox(0);
-                return road == HostedAway.Road.StopCheck ? HostedCallFallback.Quiet : HostedAway.Queued(hook, machine);
+                trace($"remote hosting: {call.Id:N} of {call.SessionId} queued as {queued.Value.Seq}");
+                // The first entry (an outage that is not one: a call that timed out with the link up) goes at once; later
+                // ones follow the client's acknowledgement of the batch before (OutboxFrom), or the half-minute resend.
+                if (queued.Value.First) SendOutbox(0);
+                return HostedAway.Queued(hook, machine);
             default:
                 return HostedCallFallback.Quiet;
         }

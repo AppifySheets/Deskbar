@@ -149,6 +149,13 @@ empty: the mirror is fresher and needs no second copy of the briefing logic. Onl
 launching folder; a task command from that folder belongs to the person's own session and runs on the
 server. And the outbox keeps one file for the one paired client, as pairing allows only one.
 
+The review of PR B changed four more. A Stop while the PC is away is answered quietly and not queued:
+the Stop hook's checks read the session's transcript, which stays on the server, and its blink and
+turn's end would land hours late. Reads other than `task show` and `task link` say the PC is away rather
+than queue. Entries older than three days are dropped unapplied, so a client that never takes the outbox
+does not get week-old reports the day it updates. And the server sends what waits on every connection
+and every half minute, so the outbox never depends on one acknowledgement getting through.
+
 1. Mirror. The client sends `HostedTask(Guid TaskId, string Record)` (the `task show` text) for every
    task with a live hosted session or a waiting start: whenever that text changes (compared with
    the last sent), and all of them after each reconnect. `StartHosted` carries the record and the

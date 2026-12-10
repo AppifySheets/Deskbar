@@ -124,13 +124,13 @@ public sealed record HostedTask(Guid TaskId, string Record) : LinkMessage;
 public sealed record OutboxFrom(long AfterSeq) : LinkMessage;
 
 // One call a hosted session made while this PC could not take it, kept by the server in order. Kind is one of
-// OutboxKind: a call to run as it is, or a Stop hook whose checks run here and whose nudge becomes a comment.
+// OutboxKind (only a call to run as it is, so far).
 public sealed record OutboxEntry(long Seq, string Kind, ProxyCall Call, DateTimeOffset At);
 
+// One kind so far; the field is on the wire so a later kind (a dialog's answer, say) needs no new message.
 public static class OutboxKind
 {
     public const string Call = "call";
-    public const string StopCheck = "stop-check";
 }
 
 // Server to client: outbox entries in seq order, a batch at a time (HostedOutbox.Batch keeps a message well under the
