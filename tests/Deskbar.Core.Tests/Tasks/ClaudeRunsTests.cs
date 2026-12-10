@@ -113,14 +113,19 @@ public class ClaudeRunsTests
     }
 
     [Fact]
-    public void The_chip_says_both_counts_or_only_the_one_that_is_not_zero()
+    public void The_chip_says_working_idle_and_pending_apart_and_leaves_out_a_part_that_is_zero()
     {
-        var running = Entry(Task("Runs"), InboxMark.Working, busy: true).Value;
+        var working = Entry(Task("Works"), InboxMark.Working, busy: true).Value;
+        var idle = Entry(Task("Sits"), InboxMark.Idle).Value;
         var pending = Entry(Task("Waits", TaskStatus.Backlog, live: false), InboxMark.Note, slot: true).Value;
 
-        Assert.Equal("2 running · 1 pending", ClaudeRuns.TextOf([running, running, pending]));
-        Assert.Equal("1 running", ClaudeRuns.TextOf([running]));
+        // The mix: all three parts, in that order.
+        Assert.Equal("1 working · 3 idle · 2 pending", ClaudeRuns.TextOf([idle, pending, idle, working, idle, pending]));
+        // The reported case (task 2586d3a2): four sessions alive, none at work, so no "working" part to disagree with the card.
+        Assert.Equal("4 idle", ClaudeRuns.TextOf([idle, idle, idle, idle]));
+        Assert.Equal("1 working", ClaudeRuns.TextOf([working]));
         Assert.Equal("2 pending", ClaudeRuns.TextOf([pending, pending]));
+        Assert.Equal("2 working · 1 pending", ClaudeRuns.TextOf([working, working, pending]));
         Assert.Equal("", ClaudeRuns.TextOf([]));
     }
 }

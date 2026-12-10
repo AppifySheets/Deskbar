@@ -32,7 +32,7 @@ public partial class FloatingBarTaskListTests
         t.Tasks.AddNote("Fix the login redirect", t.Gepha);
         t.Bar.UpdateLayout();
 
-        Assert.Equal("2 running · 1 pending", t.Bar.RunChipText);
+        Assert.Equal("1 working · 1 idle · 1 pending", t.Bar.RunChipText);
         Assert.Equal(["Fix the login redirect", "Cache the icon lookups", "Quick find typing lag"], t.Bar.RunsShown.Select(r => r.Title));
         Assert.Equal(["starting", "working", "idle"], t.Bar.RunsShown.Select(r => r.Words));
         Assert.Single(RunChips(t));
@@ -43,7 +43,7 @@ public partial class FloatingBarTaskListTests
         starting.Clear();
         t.Tasks.SetStatusLine(busy, "still at it");
         t.Bar.UpdateLayout();
-        Assert.Equal("2 running", t.Bar.RunChipText);
+        Assert.Equal("1 working · 1 idle", t.Bar.RunChipText);
     });
 
     // The busy machine's hold is pending with its reason (task e543e92e): a session paused for the load, its process alive,
@@ -63,7 +63,7 @@ public partial class FloatingBarTaskListTests
         t.Tasks.SetStatusLine(carryOn, BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy");
         t.Bar.UpdateLayout();
 
-        Assert.Equal("1 running · 2 pending", t.Bar.RunChipText);
+        Assert.Equal("1 working · 2 pending", t.Bar.RunChipText);
         Assert.Equal(["machine busy", "machine busy", "working"], t.Bar.RunsShown.Select(r => r.Words));
         Assert.Equal(["Cache the icon lookups"], t.Bar.RunsShown.Where(r => r.Phase == RunPhase.Running).Select(r => r.Title));
     });
@@ -91,7 +91,7 @@ public partial class FloatingBarTaskListTests
         t.Tasks.SetStatus(id, Deskbar.Core.Tasks.TaskStatus.InProgress);
         t.Bar.UpdateLayout();
 
-        Assert.Equal("1 running", t.Bar.RunChipText);
+        Assert.Equal("1 working", t.Bar.RunChipText);
         Assert.Single(RunChips(t));
     });
 
