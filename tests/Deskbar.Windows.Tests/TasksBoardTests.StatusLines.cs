@@ -23,7 +23,8 @@ public partial class TasksBoardTests
         var row = t.Controller.Row(t.Tasks.Board.Tasks.Single(x => x.Id == id));
         var lines = row.Comments.Where(c => c.IsStatus).ToArray();
         Assert.Equal(["Closed by Claude (session s1)", "Reopened"], lines.Select(c => c.Markdown));
-        Assert.All(lines, c => Assert.Equal(Guid.Empty, c.Id));
+        // Each with its own id, so the session stream, which keys comments by id, keeps them apart.
+        Assert.Equal(2, lines.Select(c => c.Id).Distinct().Count(c => c != Guid.Empty));
         Assert.All(lines, c => Assert.Equal(CommentAuthor.Deskbar, c.Who));
         // After the comment written before them: the thread reads in time order.
         Assert.Equal("first look", row.Comments.First().Markdown);

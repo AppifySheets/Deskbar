@@ -479,8 +479,9 @@ public partial class TaskDetailWindow : Window
         // its tooltip says where the change stands (task 8470d176, TaskDelivery).
         var status = Chip(row.Closing ? "Closed" : DeliveryWord(row), StatusFill, StatusInk);
         // Who last moved the status, and why, on hover (Deskbar task 7cbffc3d, TaskRowView.StatusTip).
-        if (!row.Closing && row.StatusTip is { } statusTip) status.ToolTip = statusTip;
+        // Under the delivery note when there is one, as the panel's chip (TasksWindow.Tipped).
         if (!row.Closing && row.Delivery.Note.Length > 0) status.ToolTip = row.Delivery.Note;
+        if (!row.Closing && row.StatusTip is { } statusTip) TasksWindow.Tipped(status, statusTip);
         Meta.Children.Add(status);
         if (row.Closing && Actions is { } undoing)
             Meta.Children.Add(MetaButton(Flat("Undo", "Undo", () => undoing.Undo(row.Id), tip: "Undo the close")));
@@ -664,11 +665,13 @@ public partial class TaskDetailWindow : Window
     {
         ThreadHost.Children.Clear();
         questionBubble = null;
+        // The status lines (Deskbar task 7cbffc3d, IsStatus) are drawn among the comments but not counted as comments.
         var shown = row.Comments.Where(c => !c.Settled).ToArray();
+        var counted = shown.Count(c => !c.IsStatus);
         var settled = row.Comments.Count(c => c.Settled);
         ThreadHost.Children.Add(new TextBlock
         {
-            Text = shown.Length == 0 ? "No comments yet" : shown.Length == 1 ? "1 comment" : $"{shown.Length} comments",
+            Text = counted == 0 ? "No comments yet" : counted == 1 ? "1 comment" : $"{counted} comments",
             Foreground = HeaderInk,
             FontSize = 11,
             Margin = new Thickness(0, 0, 0, 10),
@@ -709,6 +712,8 @@ public partial class TaskDetailWindow : Window
         var actions = new List<Button>();
         if (comment.Editable)
             actions.Add(Flat(SmallText("Edit"), "Edit comment", () => BeginEditComment(comment), new Thickness(5, 0, 5, 1), tip: "Edit your comment"));
+        // None on a status line (Deskbar task 7cbffc3d, TaskCommentView.IsStatus): drawn from the status log, no comment.
+        if (!comment.IsStatus)
         actions.Add(Flat(SmallText(comment.Settled ? "Unsettle" : "Settle"), comment.Settled ? "Unsettle comment" : "Settle comment",
             () => Actions?.SettleComment(comment.Id, !comment.Settled), new Thickness(5, 0, 5, 1),
             tip: comment.Settled ? "Show it with the thread again" : "Fold this comment away, keeping it"));

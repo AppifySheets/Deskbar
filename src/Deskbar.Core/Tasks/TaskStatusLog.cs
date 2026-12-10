@@ -49,6 +49,23 @@ public static class TaskStatusLog
     public static bool Shown(StatusChange change) =>
         Finished(change.To) || Finished(change.From) || change.To == TaskStatus.Backlog;
 
+    /// <summary>
+    /// The changes the chat draws, in order: those <see cref="Shown"/> picks, less a close undone within its undo window.
+    /// The panel's Undo (Ruling 31: an undo is exactly undo) reopens the task to the status it had, a few seconds after
+    /// closing it; the log keeps both, since they happened, but two lines saying "Closed" and "Reopened" for a slip the
+    /// user took back at once would be noise in the conversation.
+    /// </summary>
+    public static IReadOnlyList<StatusChange> ShownOf(IReadOnlyList<StatusChange> log) =>
+        log.Where((change, i) => Shown(change) && !Undone(log, i) && !(i > 0 && Undone(log, i - 1))).ToArray();
+
+    // The close at `i`, taken back by the next change: back to the status it left, within UndoGrace.
+    static bool Undone(IReadOnlyList<StatusChange> log, int i) =>
+        i + 1 < log.Count && log[i].To == TaskStatus.Closed && log[i + 1].From == TaskStatus.Closed
+        && log[i + 1].To == log[i].From && log[i + 1].At - log[i].At <= UndoGrace;
+
+    // The panel's undo window is six seconds (TasksBoard's pending closes); a little more covers a slow click.
+    static readonly TimeSpan UndoGrace = TimeSpan.FromSeconds(15);
+
     /// <summary>What happened, in a few words: "Closed", "Done", "Reopened", "Moved to Backlog".</summary>
     public static string What(StatusChange change) => change.To switch
     {
@@ -68,7 +85,7 @@ public static class TaskStatusLog
             StatusActor.You => "by you",
             StatusActor.Claude => change.Session.Map(s => $"by Claude (session {Short(s)})").GetValueOrDefault("by Claude"),
             StatusActor.Manager => "by the manager",
-            StatusActor.Command => "by a deskbar command",
+            StatusActor.Command => "by a Deskbar command",
             _ => "by Deskbar",
         }).GetValueOrDefault("");
 

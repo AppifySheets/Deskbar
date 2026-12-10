@@ -712,11 +712,31 @@ public sealed partial class RemoteControl
 
     // `task show` alone carries the status log (Deskbar task 7cbffc3d): `task join` and the session forms print the task
     // on every call, and a long-lived task's history would cost tokens there for nothing.
-    object Listed(TaskItem task) => Describe(task, withText: _ => true, withLog: true);
+    // So it is added here, after the rest, rather than printed as null everywhere else.
+    object Listed(TaskItem task)
+    {
+        var shown = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task, withText: _ => true), Json)!.AsObject();
+        shown["statusLog"] = System.Text.Json.JsonSerializer.SerializeToNode(StatusLogOf(task), Json);
+        return shown;
+    }
+
+    // Every status change with who did it and why (Deskbar task 7cbffc3d, StatusChange): by is you, claude, manager,
+    // command or deskbar, null when nobody was named (every change logged before this existed); session is the Claude
+    // session's id; why is markdown, its image paths made absolute like a comment's.
+    object[] StatusLogOf(TaskItem task) =>
+        task.StatusLog.Select(c => (object)new
+        {
+            at = c.At,
+            from = StatusName(c.From),
+            to = StatusName(c.To),
+            by = c.By.Map(b => b.ToString().ToLowerInvariant()).GetValueOrDefault(),
+            session = c.Session.GetValueOrDefault(),
+            why = c.Why.Map(Expanded).GetValueOrDefault(),
+        }).ToArray();
 
     object Joined(TaskItem task) => Describe(task, withText: c => c.Settled.HasNoValue);
 
-    object Describe(TaskItem task, Func<TaskComment, bool> withText, bool withLog = false) => new
+    object Describe(TaskItem task, Func<TaskComment, bool> withText) => new
     {
         id = task.Id,
         title = task.Title,
@@ -743,20 +763,6 @@ public sealed partial class RemoteControl
         // "claude" covers a session's `task comment` by id too (TaskComment.ByClaude, Deskbar task 3615a3f9): it is stored with
         // no session id, and listed as "you" it read to the task's own session as Petre's words.
         description = Expanded(task.Description),
-        // Every status change with who did it and why (Deskbar task 7cbffc3d, StatusChange): by is you, claude, manager,
-        // command or deskbar, null when nobody was named (every change logged before this existed); session is the Claude
-        // session's id; why is markdown. Only on `task show` (Listed); null elsewhere.
-        statusLog = withLog
-            ? task.StatusLog.Select(c => new
-            {
-                at = c.At,
-                from = StatusName(c.From),
-                to = StatusName(c.To),
-                by = c.By.Map(b => b.ToString().ToLowerInvariant()).GetValueOrDefault(),
-                session = c.Session.GetValueOrDefault(),
-                why = c.Why.Map(Expanded).GetValueOrDefault(),
-            }).ToArray()
-            : null,
         thread = task.Comments.Select(c => withText(c)
             ? (object)new
             {

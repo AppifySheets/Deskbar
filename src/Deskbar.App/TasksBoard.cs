@@ -2617,7 +2617,7 @@ public sealed partial class TasksBoard : IDisposable
         open ? ThreadOf(task, liveQuestion) : [])
     {
         // The latest status change with who and why, the status chip's tooltip (Deskbar task 7cbffc3d); null for none.
-        StatusTip = TaskStatusLog.Tip(task, at => WhenOf(at)).GetValueOrDefault(),
+        StatusTip = TaskStatusLog.Tip(task, TipWhen).GetValueOrDefault(),
         // The line's detail while its open thread shows the question (task 968c2216): the same detail with the question
         // left out, since the chat under it carries it. TasksWindow picks it only when that comment is on show.
         DetailInThread = liveQuestion.HasValue ? LineDetail(task, withQuestion: false) : null,
@@ -2810,17 +2810,21 @@ public sealed partial class TasksBoard : IDisposable
     IReadOnlyList<TaskCommentView> ThreadOf(TaskItem task, Maybe<Guid> liveQuestion)
     {
         var comments = task.Comments.Select(c => CommentView(c, liveQuestion)).ToArray();
-        var slots = task.StatusLog.Where(TaskStatusLog.Shown).Select(StatusView)
+        var slots = TaskStatusLog.ShownOf(task.StatusLog).Select(change => StatusView(task.Id, change))
             .ToLookup(line => Array.FindIndex(comments, c => c.At > line.At) is var i and >= 0 ? i : comments.Length);
         return comments.SelectMany((comment, i) => slots[i].Append(comment)).Concat(slots[comments.Length]).ToArray();
     }
 
-    // One status change as the chat's centred Deskbar line ("Closed by you · 14:02"). Guid.Empty, like the page's other
-    // drawn-only bubbles, so it has no Settle or Edit button; IsStatus keeps it out of the List thread's fold count.
-    TaskCommentView StatusView(StatusChange change)
+    // One status change as the chat's centred Deskbar line ("Closed by you · 14:02"). IsStatus gives it no Settle or Edit
+    // button and keeps it out of the List thread's fold count. Its id is its own and stable across redraws (the task's id
+    // and the change's moment, hashed): the session stream keys every comment by id (ChatStreamPanel), so lines sharing
+    // one id would collide there.
+    TaskCommentView StatusView(Guid taskId, StatusChange change)
     {
         var at = change.At.ToLocalTime();
-        return new TaskCommentView(Guid.Empty, "Deskbar", false, WhenOf(change.At), TaskStatusLog.Line(change))
+        var id = new Guid(System.Security.Cryptography.MD5.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"status:{taskId}:{change.At.UtcTicks}:{change.From}:{change.To}")));
+        return new TaskCommentView(id, "Deskbar", false, WhenOf(change.At), TaskStatusLog.Line(change))
         {
             Who = CommentAuthor.Deskbar,
             Time = at.ToString("HH:mm"),
@@ -2830,6 +2834,10 @@ public sealed partial class TasksBoard : IDisposable
             IsStatus = true,
         };
     }
+
+    // A moment as the chip's tooltip says it after "at": "14:02" today, "14:02 on 4 Dec" another day.
+    string TipWhen(DateTimeOffset moment) =>
+        moment.ToLocalTime() is var at && now().ToLocalTime().Date == at.Date ? at.ToString("HH:mm") : at.ToString("HH:mm 'on' d MMM");
 
     // A moment as a comment's time reads: the clock alone today, with the day before it otherwise.
     string WhenOf(DateTimeOffset moment) =>

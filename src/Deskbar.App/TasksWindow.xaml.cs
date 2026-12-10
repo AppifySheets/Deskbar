@@ -1556,9 +1556,11 @@ public partial class TasksWindow : Window
     static readonly Brush Halo = Frozen(0x66, 0x3B, 0x82, 0xF6);
 
     // The status chip with who last moved the status, and why, on hover (Deskbar task 7cbffc3d, TaskRowView.StatusTip).
+    // A chip that already has a tooltip (a Done task's delivery note) keeps it, with the change under it.
     internal static FrameworkElement? Tipped(FrameworkElement? chip, string? tip)
     {
-        if (chip is not null && tip is not null) chip.ToolTip = tip;
+        if (chip is not null && tip is not null)
+            chip.ToolTip = chip.ToolTip is string note && note.Length > 0 ? $"{note}\n{tip}" : tip;
         return chip;
     }
 
@@ -3062,7 +3064,8 @@ public partial class TasksWindow : Window
         // comment stays either way.
         // Not on the manager's page (task 6c4c067f): its bubbles are the user's messages to the manager, no task's comments.
         // Nor on the page's first bubble (task e487e2e6, FirstWordsBubble): it is the task's title as it was, no comment of the board's.
-        if (taskId != Deskbar.Core.Tasks.ManagerSession.PageId && comment.Id != Guid.Empty)
+        // Nor on a status line (Deskbar task 7cbffc3d, TaskCommentView.IsStatus): drawn from the status log, no comment.
+        if (taskId != Deskbar.Core.Tasks.ManagerSession.PageId && comment.Id != Guid.Empty && !comment.IsStatus)
         actions.Add(Small(new TextBlock { Text = comment.Settled ? "Unsettle" : "Settle", Foreground = DimInk, FontSize = 10 },
             comment.Settled ? "Unsettle comment" : "Settle comment",
             () => Actions?.SettleComment(comment.Id, !comment.Settled),
@@ -4074,7 +4077,7 @@ public partial class TasksWindow : Window
         var menu = OwnMenus.AtPointer(this); // this window as its target, for its screen's scaling
         menu.Items.Add(new MenuItem { Header = new TextBlock { Text = "Claude is still working on this task." }, IsEnabled = false });
         // Run once this menu has closed, so the redraw the close causes is not held back by it (MustWait).
-        menu.Items.Add(Item(TaskViews.StopClaudeAndClose, () => Dispatcher.BeginInvoke(() => Actions?.StopClaudeAndClose?.Invoke(id),
+        menu.Items.Add(Item(TaskViews.StopClaudeAndClose, () => Dispatcher.BeginInvoke(TaskInputCause.Carried(() => Actions?.StopClaudeAndClose?.Invoke(id)),
             System.Windows.Threading.DispatcherPriority.Input)));
         OpenMenu(menu);
         return menu;
@@ -4092,7 +4095,7 @@ public partial class TasksWindow : Window
         var menu = OwnMenus.AtPointer(this); // this window as its target, for its screen's scaling
         menu.Items.Add(new MenuItem { Header = new TextBlock { Text = header }, IsEnabled = false });
         // Run once this menu has closed, so the redraw the close causes is not held back by it (MustWait).
-        menu.Items.Add(Item(TaskViews.CloseAnyway, () => Dispatcher.BeginInvoke(() => Actions?.CloseAnyway?.Invoke(id),
+        menu.Items.Add(Item(TaskViews.CloseAnyway, () => Dispatcher.BeginInvoke(TaskInputCause.Carried(() => Actions?.CloseAnyway?.Invoke(id)),
             System.Windows.Threading.DispatcherPriority.Input)));
         OpenMenu(menu);
         return menu;

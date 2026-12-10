@@ -126,10 +126,23 @@ public sealed class TaskStatusCauseTests
     {
         StatusChange By(StatusActor by) => new(At, TaskStatus.InProgress, TaskStatus.Closed) { By = by };
         Assert.Equal("Closed by the manager", TaskStatusLog.Line(By(StatusActor.Manager)));
-        Assert.Equal("Closed by a deskbar command", TaskStatusLog.Line(By(StatusActor.Command)));
+        Assert.Equal("Closed by a Deskbar command", TaskStatusLog.Line(By(StatusActor.Command)));
         Assert.Equal("Closed by Deskbar when its session ended",
             TaskStatusLog.Line(By(StatusActor.Deskbar) with { Why = "when its session ended" }));
         Assert.Equal("Closed by Claude", TaskStatusLog.Line(By(StatusActor.Claude)));
+    }
+
+    [Fact]
+    public void A_close_undone_at_once_draws_no_lines_but_stays_in_the_log()
+    {
+        var closed = new StatusChange(At, TaskStatus.InProgress, TaskStatus.Closed);
+        var undone = new StatusChange(At.AddSeconds(4), TaskStatus.Closed, TaskStatus.InProgress);
+        var later = new StatusChange(At.AddMinutes(5), TaskStatus.InProgress, TaskStatus.Done);
+        Assert.Equal([later], TaskStatusLog.ShownOf([closed, undone, later]));
+
+        // Reopened a while later, it was no slip: both lines show.
+        var reopened = undone with { At = At.AddMinutes(10) };
+        Assert.Equal([closed, reopened], TaskStatusLog.ShownOf([closed, reopened]));
     }
 
     // --- the file ---
