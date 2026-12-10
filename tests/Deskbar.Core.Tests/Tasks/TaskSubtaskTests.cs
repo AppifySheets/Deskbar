@@ -252,6 +252,31 @@ public class TaskSubtaskTests
         Assert.Equal(Maybe.From(parent), task.ParentId);
     }
 
+    // Deskbar task 06900d4a: a sibling's parent line names the shared parent, not the task the session was on, so
+    // nothing tied the new task to the one it was split from. It is related to that task, and both list it.
+    [Fact]
+    public void A_sibling_is_related_to_the_subtask_it_was_split_from()
+    {
+        var board = Family().Join(child, Session("s1"), clock).Value;
+
+        var (after, task) = board.AddSubtask("s1", "Another piece", clock, fresh).Value;
+
+        Assert.Equal([child], after.RelatedOf(task.Id).Select(t => t.Id));
+        Assert.Equal([task.Id], after.RelatedOf(child).Select(t => t.Id));
+        Assert.Empty(after.RelatedOf(parent));
+    }
+
+    // A child of the session's own task is not related as well: its "Subtask of" line already links the two both ways.
+    [Fact]
+    public void A_child_of_the_sessions_task_gets_no_related_link()
+    {
+        var board = TaskBoard.Empty.Create("Parent", ws, Session("s1"), clock, parent).Value.Item1;
+
+        var (after, task) = board.AddSubtask("s1", "Next piece", clock, fresh).Value;
+
+        Assert.Empty(after.RelatedOf(task.Id));
+    }
+
     [Fact]
     public void A_session_with_no_task_cannot_make_a_subtask() =>
         Assert.True(Family().AddSubtask("nobody", "Piece", clock, fresh).IsFailure);

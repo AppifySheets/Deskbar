@@ -98,16 +98,27 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// parent, so the new one is a SIBLING (one level is the limit, and splitting your own piece is exactly when this is
     /// wanted). It takes the parent's workspace. The session does not join it and its own task is untouched. A session
     /// with no open task is refused.
+    ///
+    /// A SIBLING IS RELATED TO THE TASK IT WAS SPLIT FROM (Deskbar task 06900d4a, Petre: "starting a fresh task should
+    /// always be linked with the current so i can see the link from both tasks"). A sibling's parent line names the shared
+    /// parent, so without the link nothing on either task said one came out of the other. The link is stored on the new
+    /// task and read both ways (RelatedOf), as AddNoteFrom's is. A child of the session's own task gets no link: its
+    /// "Subtask of" line already ties the two together.
     /// </summary>
     public Result<(TaskBoard Board, TaskItem Task)> AddSubtask(string sessionId, string title, DateTimeOffset now, Guid newId) =>
         TaskOf(sessionId).ToResult($"Session {sessionId} has no open task")
             // The parent as "Add subtask…" finds it (resolved on the board, so a link naming nothing is no parent), and
             // the new task goes on that parent's workspace.
-            .Map(own => SubtaskParentFor(own.Id).GetValueOrDefault(own))
-            .Bind(up => AddNote(title, up.WorkspaceId, now, newId, Quadrant.IV, up.Id))
-            .Map(added => (added.Task with { Assignee = Assignee.Claude }) is var claudes
-                ? (added.Board.Replaced(claudes), claudes)
-                : added);
+            .Map(own => (Own: own, Up: SubtaskParentFor(own.Id).GetValueOrDefault(own)))
+            .Bind(from => AddNote(title, from.Up.WorkspaceId, now, newId, Quadrant.IV, from.Up.Id)
+                .Map(added => (added.Task with { Assignee = Assignee.Claude }) is var claudes
+                    ? (Board: added.Board.Replaced(claudes), Task: claudes)
+                    : added)
+                // Made under another task than the session's own, so a sibling: related to the session's task (above).
+                .Bind(added => from.Up.Id == from.Own.Id
+                    ? Result.Success(added)
+                    : added.Board.Relate(added.Task.Id, from.Own.Id, now)
+                        .Map(board => (board, board.Tasks.Single(t => t.Id == added.Task.Id)))));
 
     /// <summary>
     /// A task a session makes for its own work: In progress, with that session on it. The session leaves whatever

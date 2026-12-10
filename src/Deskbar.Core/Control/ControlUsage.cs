@@ -232,7 +232,8 @@ public static class ControlUsage
                 + "      session starts on it at once in the caller's repo, with no window (--model picks its model);\n"
                 + "      --no-start leaves it in the backlog for a start by hand, and Deskbar's pickup leaves it too.\n"
                 + "      When its own task is already a\n"
-                + "      subtask, a sibling under the same parent. Under a batch (task batch) none starts: you build it"),
+                + "      subtask, a sibling under the same parent, linked as related to the task it was split from.\n"
+                + "      Under a batch (task batch) none starts: you build it"),
             // Deskbar task efab8102: a batch's own session builds its subtasks (TaskItem.Batch).
             new("task", "batch [--off] --session <session>",
                 "make the session's own task a batch: its subtasks (gathered with task parent <id> <your task>, or added\n"
