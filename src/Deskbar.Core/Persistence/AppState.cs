@@ -785,6 +785,15 @@ public sealed record AppState(
     // TasksPanel.Open reopens the tasks panel. False in every state.json written before this key: closed.
     public bool ManagerDockOpen { get; init; }
 
+    // The workspaces folded in the tasks panel's Inbox (task 3bec9b6d, "ability to collapse workspaces"): a click on a
+    // workspace's caption hides that workspace's lines in every section and every tab (Petre picked "everywhere" over
+    // "this section only"), until a click on any of its captions shows them again. Free tasks and those whose workspace is
+    // gone are one run with no workspace; they fold under Guid.Empty (InboxWorkspaceGroups.FoldKey). Kept across opens and
+    // restarts like the Filter sheet's boxes. Here and not in TasksPanelState because that record is compared by value
+    // (WorkspaceManager.SaveTasksPanel, and a loaded one against the one saved), and a list inside it compares by reference,
+    // so a reload would never equal what was saved. An empty default, so an older file loads with nothing folded.
+    public IReadOnlyList<Guid> InboxFoldedWorkspaces { get; init; } = [];
+
     // Whether the manager's docked panel makes room (task 4c4a78ce, the owner: "manager should have a checkbox for whether
     // it's on top of other windows or has other windows readjust their sizes; it should be off by default, meaning it should
     // cover the windows, not have them resize"). Off, the panel sits over the windows on the edge, topmost, and reserves

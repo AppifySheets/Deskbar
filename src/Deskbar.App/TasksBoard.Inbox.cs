@@ -218,6 +218,8 @@ public sealed partial class TasksBoard
             FoldedHeld = foldedHeld,
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
+            // The workspaces whose lines are folded behind their captions (task 3bec9b6d, TasksWindow.DrawInbox).
+            FoldedWorkspaces = manager.State.InboxFoldedWorkspaces.ToHashSet(),
             // The "Open in windows" checkbox beside it (task 2d8215a1), and what a line's click does (OpenInboxPage). Not
             // in FiltersOn: it changes where a task opens, not which lines show, so the Filter button does not count it.
             OpensTasksInWindows = PanelState.TasksInWindows,

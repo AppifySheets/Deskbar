@@ -396,6 +396,14 @@ public sealed class JsonPersistenceStoreTests : IDisposable
 
         Assert.True(manager.SaveTasksPanel(panel).IsSuccess);
         Assert.Equal(1, pulses);
+
+        // The Inbox's folded workspaces (task 3bec9b6d) make the round trip too, and the same set in another order is a
+        // no-op that sends no pulse.
+        Guid[] folded = [Guid.NewGuid(), Guid.Empty];
+        Assert.True(manager.SaveInboxFoldedWorkspaces(folded).IsSuccess);
+        Assert.Equal(folded, store.Load().Value.InboxFoldedWorkspaces);
+        Assert.True(manager.SaveInboxFoldedWorkspaces([folded[1], folded[0]]).IsSuccess);
+        Assert.Equal(2, pulses);
     }
 
     // The task windows left open (AppState.OpenTaskWindows, Deskbar task de17bc89) make the round trip, each with its

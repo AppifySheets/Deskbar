@@ -106,4 +106,35 @@ public class InboxWorkspaceGroupsTests
 
         Assert.All(lines.Select((_, i) => InboxWorkspaceGroups.CaptionAt(lines, i)), c => Assert.True(c.HasNoValue));
     }
+
+    // Folding a workspace (task 3bec9b6d): its lines are folded in every section, its subtasks with them, and a folded
+    // workspace alone in its section keeps its caption, the only way back to its lines. The count stays the full count.
+    [Fact]
+    public void A_folded_workspace_hides_its_lines_everywhere_and_keeps_its_caption_even_alone()
+    {
+        var question = Line(InboxSection.Questions, Iam);
+        var idleParent = Line(InboxSection.Idle, Iam);
+        var idleChild = Line(InboxSection.Idle, Deskbar, nested: true);
+        var idleIam = Line(InboxSection.Idle, Iam);
+        var idleDeskbar = Line(InboxSection.Idle, Deskbar);
+        var free = Line(InboxSection.Idle, Maybe<Guid>.None);
+        var arranged = Arrange(question, idleParent, idleChild, idleIam, idleDeskbar, free);
+        var folded = new HashSet<Guid> { Iam, InboxWorkspaceGroups.FoldKey(Maybe<Guid>.None) };
+
+        Assert.Equal([question.Id, idleParent.Id, idleChild.Id, idleIam.Id, free.Id],
+            arranged.Where(l => InboxWorkspaceGroups.Folded(l, folded)).Select(l => l.Id));
+        // Questions holds iam.ge only: no caption unfolded, a caption with its count once folded.
+        Assert.True(InboxWorkspaceGroups.CaptionAt(arranged, 0).HasNoValue);
+        Assert.Equal((Maybe.From(Iam), 1), InboxWorkspaceGroups.CaptionAt(arranged, 0, folded).Value);
+        var idleIamAt = arranged.ToList().FindIndex(l => l.Id == idleParent.Id);
+        Assert.Equal((Maybe.From(Iam), 2), InboxWorkspaceGroups.CaptionAt(arranged, idleIamAt, folded).Value);
+    }
+
+    [Fact]
+    public void Lines_not_grouped_are_never_folded()
+    {
+        InboxLine[] lines = [Line(InboxSection.Idle, Iam), Line(InboxSection.Idle, Maybe<Guid>.None)];
+
+        Assert.All(lines, l => Assert.False(InboxWorkspaceGroups.Folded(l, new HashSet<Guid> { Iam, Guid.Empty })));
+    }
 }

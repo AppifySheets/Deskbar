@@ -2848,3 +2848,13 @@ IN3. From another login, file an issue in a team intake repository (Manage, Team
 IN4. Assign a thread from a repository with no clone on this PC. A task appears assigned to you, on the board, and no session starts.
 IN5. Close the task IN1 made, then have the other login write on the thread again: a new task, related to the closed one, appears and starts, and no second claim comment is posted. A bot comment or a label edit after the close makes nothing.
 IN6. Let a bot account assign something to your login with the label: nothing is taken.
+
+## Folding a workspace in the Inbox
+
+([Deskbar task 3bec9b6d](https://deskbar.app/task#3bec9b6d-7673-435f-9b79-109c8fabdd32).) Needs the Inbox under Everywhere with "By workspace" ticked, and questions from at least two workspaces.
+
+FW1. Each workspace caption under a caption such as QUESTIONS starts with a down chevron. Click Deskbar's: its lines go, in Questions and in every other caption and tab, and each Deskbar caption now shows a right chevron with its full count. The arrow keys step over the folded lines.
+FW2. Pick a tab where Deskbar is the only workspace in a caption: the Deskbar caption is still there, folded, with its count.
+FW3. Restart Deskbar: Deskbar is still folded. Click any of its captions: its lines come back everywhere.
+FW4. Fold Deskbar, stay on the All tab, then add a note to the Deskbar workspace from the panel's "+ New": Deskbar unfolds and the new line glows.
+FW5. Fold Deskbar, then click a Deskbar task's line on the bar: its page opens, and when you go back to the list Deskbar is unfolded.

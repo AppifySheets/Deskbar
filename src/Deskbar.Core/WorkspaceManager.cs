@@ -4855,6 +4855,13 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { TasksPanel = state }));
 
+    // The workspaces folded in the Inbox (AppState.InboxFoldedWorkspaces, task 3bec9b6d), saved at a caption's click. A
+    // no-op when the same workspaces are folded already, in any order.
+    public Result SaveInboxFoldedWorkspaces(IReadOnlyList<Guid> folded) =>
+        State.InboxFoldedWorkspaces.ToHashSet().SetEquals(folded)
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { InboxFoldedWorkspaces = folded.Distinct().ToArray() }));
+
     // The manager dock's width (AppState.ManagerDockWidth, task f171bca6), saved at the end of a drag of its inner edge. A
     // no-op when unchanged. Only the record: the app's ManagerDock re-docks at the new width itself.
     public Result SaveManagerDockWidth(double widthDips) =>

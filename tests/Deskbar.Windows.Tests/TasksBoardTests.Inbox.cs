@@ -1004,6 +1004,46 @@ public partial class TasksBoardTests
         Assert.False(SparrowsApart());
     });
 
+    // Folding a workspace (task 3bec9b6d, "ability to collapse workspaces"): a click on a workspace's caption hides its
+    // lines (not drawn, not keys) and leaves the caption with its full count and a "collapsed" status; the fold is saved,
+    // so a fresh open keeps it, and a second click shows the lines again.
+    [Fact]
+    public void A_workspace_caption_folds_its_lines_and_the_fold_is_kept() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var first = t.Tasks.AddNote("Sparrow one", t.Sparrow).Value.Id;
+        var gepha = t.Tasks.AddNote("GEPHA one", t.Gepha).Value.Id;
+        var last = t.Tasks.AddNote("Sparrow two", t.Sparrow).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        Button Caption(string name) =>
+            Inside(t.Window).OfType<Button>().Single(b => Equals(b.Tag, "task-group") && AutomationProperties.GetName(b) == name);
+        bool Drawn(Guid id) => Inside(t.Window).OfType<Button>().Any(b => b.Tag is Guid tag && tag == id);
+
+        Assert.Equal("expanded", AutomationProperties.GetItemStatus(Caption("Sparrow")));
+        Assert.True(Drawn(first) && Drawn(last));
+
+        Click(Caption("Sparrow"));
+        Assert.Equal("collapsed", AutomationProperties.GetItemStatus(Caption("Sparrow")));
+        Assert.False(Drawn(first) || Drawn(last));
+        Assert.True(Drawn(gepha));
+        Assert.DoesNotContain(first, t.Window.Keys);
+        Assert.Contains(gepha, t.Window.Keys);
+        Assert.Contains(Inside(Caption("Sparrow")).OfType<TextBlock>(), b => b.Text == "2");
+        Assert.Equal([t.Sparrow], t.Harness.Manager.State.InboxFoldedWorkspaces);
+
+        t.Controller.Hide();
+        t.Controller.Show();
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        Assert.Equal("collapsed", AutomationProperties.GetItemStatus(Caption("Sparrow")));
+        Assert.False(Drawn(first));
+
+        Click(Caption("Sparrow"));
+        Assert.True(Drawn(first) && Drawn(last));
+        Assert.Empty(t.Harness.Manager.State.InboxFoldedWorkspaces);
+    });
+
     // "Open in windows" in the Filter sheet (task 2d8215a1, Petre: "open tasks separately from the inbox, not inside it;
     // as an option, unchecked by default"). Unticked by default, and a line's click opens the page as before. Ticked, a
     // line's click opens the task's own window and the panel stays on its list with the line picked; the bar's click
