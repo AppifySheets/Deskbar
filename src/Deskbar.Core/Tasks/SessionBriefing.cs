@@ -379,6 +379,18 @@ public static class SessionBriefing
         + "Read it before anything else and let it decide what you do next. "
         + "A background command you had left running (a watch, a monitor) ended with the restart.\n";
 
+    /// <summary>
+    /// The same last line when the session was waiting on a question dialog or a permission prompt in the background
+    /// (Deskbar task 6dd2fd82): nobody can answer that dialog there, and a comment put in its inbox only queues behind it,
+    /// so the user's comment stopped the turn instead. The dialog was dismissed unanswered, so the session is told to take
+    /// the message as its answer where it is one. Also after the comments, for the same reason.
+    /// </summary>
+    public const string DialogStoppedForComment =
+        "Deskbar: your turn was waiting on a question dialog or a permission prompt in the background, where nobody can "
+        + "answer it, so the user's message above stopped that turn and the dialog closed unanswered. Read the message "
+        + "before anything else: if it answers your question, go on with that answer; if it does not, ask again on the task "
+        + "(task ask) rather than in a dialog. A background command you had running ended with the turn.\n";
+
     public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false,
         Maybe<string> skillFile = default) =>
         (byManager
