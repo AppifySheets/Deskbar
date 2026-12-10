@@ -266,6 +266,31 @@ public class TaskSubtaskTests
         Assert.Empty(after.RelatedOf(parent));
     }
 
+    // The briefing lists that link once: the origin is already in the family block as a sibling, so the links block,
+    // which held nothing else, is left out on both tasks (TaskLinks.Beside).
+    [Fact]
+    public void The_briefing_lists_a_sibling_once()
+    {
+        var board = Family().Join(child, Session("s1"), clock).Value;
+
+        var (after, task) = board.AddSubtask("s1", "Another piece", clock, fresh).Value;
+
+        Assert.True(after.Links(task.Id).Bind(l => l.Beside(after.Family(task.Id))).HasNoValue);
+        Assert.True(after.Links(child).Bind(l => l.Beside(after.Family(child))).HasNoValue);
+    }
+
+    // A related task outside the family stays in the briefing's links.
+    [Fact]
+    public void The_briefing_keeps_a_related_task_outside_the_family()
+    {
+        var board = Family().Join(child, Session("s1"), clock).Value;
+        var (made, task) = board.AddSubtask("s1", "Another piece", clock, fresh).Value;
+
+        var after = made.Relate(task.Id, loner, clock).Value;
+
+        Assert.Equal([loner], after.Links(task.Id).Bind(l => l.Beside(after.Family(task.Id))).Value.Related.Select(t => t.Id));
+    }
+
     // A child of the session's own task is not related as well: its "Subtask of" line already links the two both ways.
     [Fact]
     public void A_child_of_the_sessions_task_gets_no_related_link()

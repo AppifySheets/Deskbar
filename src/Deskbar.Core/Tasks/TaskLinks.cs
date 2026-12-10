@@ -17,6 +17,21 @@ public sealed record TaskLinks(TaskItem Task, Maybe<TaskItem> DuplicateOf, IRead
     /// <summary>The tasks this one's work fixes (TaskBoard.FixesOf), open ones first.</summary>
     public IReadOnlyList<TaskItem> Fixes { get; init; } = [];
 
+    /// <summary>
+    /// The links a session's briefing lists beside the task's family (RemoteControl.AroundOf): the related tasks without
+    /// the parent, siblings and subtasks the family block already lists. A sibling split off by `task subtask` is related
+    /// to the task it came from (TaskBoard.AddSubtask, Deskbar task 06900d4a), and without this the briefing printed that
+    /// task twice, with its brief and transcript lines each time, in a budget cut to whole lines. Only the briefing drops
+    /// them; the board and the tasks panel keep the link. None when nothing is left.
+    /// </summary>
+    public Maybe<TaskLinks> Beside(Maybe<TaskFamily> family) =>
+        family.Map(f => f.Parent.Map(p => new[] { p }).GetValueOrDefault([]).Concat(f.Siblings).Concat(f.Subtasks).Select(t => t.Id).ToHashSet())
+            .GetValueOrDefault([]) is var listed
+        && (this with { Related = Related.Where(t => !listed.Contains(t.Id)).ToArray() }) is var kept
+        && !kept.IsEmpty
+            ? kept
+            : Maybe<TaskLinks>.None;
+
     /// <summary>No link at all: callers print nothing for such a task.</summary>
     public bool IsEmpty => DuplicateOf.HasNoValue && Duplicates.Count == 0 && Related.Count == 0 && FixedBy.HasNoValue && Fixes.Count == 0;
 }
