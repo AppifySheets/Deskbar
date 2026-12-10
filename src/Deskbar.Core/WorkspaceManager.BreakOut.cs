@@ -142,7 +142,9 @@ public sealed partial class WorkspaceManager
     //   - the window list must be complete: while a listed window is not in it yet (its show event dropped under load,
     //     or the closing window's successor not seen yet), nothing is decided, and the sweep that adopts it decides;
     //   - the workspace must have held a window during this run (heldAWindow). After a reboot the desktops are made
-    //     again empty, and a break-out must wait for its windows to come back, not go at the first close anywhere;
+    //     again empty, and a break-out must wait for its windows to come back, not go at the first close anywhere.
+    //     One made for a task's page (WorkspaceManager.TaskWorkspace.cs) also may go once its grace period is over,
+    //     so a page that never arrived does not leave it behind (MayRemoveEmptied);
     //   - nothing is decided while an app restart is under way (RestartApp, HoldBreakOuts): its windows close and come
     //     back as new ones, and the folder tier puts them back into this workspace only while it exists.
     //
@@ -170,7 +172,7 @@ public sealed partial class WorkspaceManager
                 .ToList();
             rows.Where(g => g.Running.Count > 0).ToList().ForEach(g => heldAWindow.Add(g.Workspace.Id));
             var empty = rows
-                .Where(g => g.Running.Count == 0 && heldAWindow.Contains(g.Workspace.Id))
+                .Where(g => g.Running.Count == 0 && MayRemoveEmptied(g.Workspace.Id))
                 .Select(g => g.Workspace)
                 .ToList();
             if (empty.Count == 0) return;
@@ -184,8 +186,9 @@ public sealed partial class WorkspaceManager
             empty.ForEach(w =>
             {
                 trace?.Invoke($"break-out emptied: removing workspace '{w.Name}'");
-                RemoveWorkspace(w.Id).TapError(e => trace?.Invoke($"break-out emptied: could not remove '{w.Name}': {e}"));
+                RemoveThrowaway(w.Id).TapError(e => trace?.Invoke($"break-out emptied: could not remove '{w.Name}': {e}"));
                 heldAWindow.Remove(w.Id);
+                throwawayGraceUntil.Remove(w.Id);
             });
         }
         catch (Exception ex)

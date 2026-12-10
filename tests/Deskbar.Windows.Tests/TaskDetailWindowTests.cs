@@ -48,7 +48,8 @@ public class TaskDetailWindowTests
         }
     }
 
-    static Rig Build()
+    // `newThrowaway` stands in for the App's WorkspaceManager.NewThrowawayBesideCurrent (Deskbar task fdbc8832).
+    static Rig Build(Func<string, Result<Guid>>? newThrowaway = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -77,6 +78,7 @@ public class TaskDetailWindowTests
             },
             // The same for an add box's start, which shows the window without activating it (task 2d3ccb8d).
             ShowTaskWindowHere = (window, workspace) => shownQuietly.Add((window, workspace)),
+            NewThrowawayWorkspace = newThrowaway,
             // A link's final open (task 26f15d70) recorded, never a real browser.
             OpenUri = opened.Add,
         };
@@ -114,6 +116,49 @@ public class TaskDetailWindowTests
     // separately, even if it's going to hold due to limits"): an add box's start opens the task window with activate:
     // false. It is shown, never activated: it goes through ShowTaskWindowHere, not BringTaskWindowForward, and its first
     // Show does not take the foreground. A second quiet open of the same task reuses the one window.
+    // Task fdbc8832: "Open in a new workspace" asks for the workspace by the task's title, then sends the task's window
+    // there rather than to the task's own workspace, opening it when it has none and taking the open one when it has.
+    [Fact]
+    public void Open_in_a_new_workspace_sends_the_window_to_the_new_workspace() => StaThread.Run(() =>
+    {
+        var asked = new List<string>();
+        var made = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        using var t = Build(newThrowaway: title =>
+        {
+            asked.Add(title);
+            return Result.Success(made[asked.Count - 1]);
+        });
+        var id = t.Tasks.AddNote("Store listing refresh", Maybe<Guid>.None).Value.Id;
+
+        Assert.True(t.Board.OpenInNewWorkspace(id).IsSuccess);
+
+        Assert.Equal(["Store listing refresh"], asked);
+        var window = t.Board.WindowOf(id);
+        Assert.NotNull(window);
+        var (first, into) = Assert.Single(t.Brought);
+        Assert.Equal(made[0], into.Value);
+
+        // Open already: the same window goes to the second new workspace.
+        Assert.True(t.Board.OpenInNewWorkspace(id).IsSuccess);
+        Assert.Same(window, t.Board.WindowOf(id));
+        Assert.Equal((first, Maybe.From(made[1])), t.Brought[1]);
+    });
+
+    // A workspace that cannot be made opens nothing, and says so.
+    [Fact]
+    public void Open_in_a_new_workspace_opens_nothing_when_the_workspace_cannot_be_made() => StaThread.Run(() =>
+    {
+        using var t = Build(newThrowaway: _ => Result.Failure<Guid>("no desktop"));
+        var id = t.Tasks.AddNote("Store listing refresh", Maybe<Guid>.None).Value.Id;
+
+        var opened = t.Board.OpenInNewWorkspace(id);
+
+        Assert.True(opened.IsFailure);
+        Assert.Equal("no desktop", opened.Error);
+        Assert.Null(t.Board.WindowOf(id));
+        Assert.Empty(t.Brought);
+    });
+
     [Fact]
     public void A_quiet_open_shows_the_window_without_activating_it() => StaThread.Run(() =>
     {

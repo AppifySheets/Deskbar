@@ -40,8 +40,8 @@ public partial class TasksBoardTests
         var shown = PageStripShown(t);
         Console.WriteLine($"MEASURED: {string.Join(", ", shown)}");
 
-        Assert.Equal([TasksWindow.CloseTaskText, "Snooze", TasksWindow.PinToTopText, "Add subtask", TasksWindow.OpenInWindowText, "Edit",
-            TaskLinkClipboard.CopyLinkText], shown);
+        Assert.Equal([TasksWindow.CloseTaskText, "Snooze", TasksWindow.PinToTopText, "Add subtask", TasksWindow.OpenInWindowText,
+            TasksWindow.OpenInNewWorkspaceText, "Edit", TaskLinkClipboard.CopyLinkText], shown);
         // "⋯" then the panel's × end the strip, at its right end (task 180e68c0), and the first button stands right before "⋯".
         var strip = PageStrip(t);
         var more = (Button)strip.Children[^2];

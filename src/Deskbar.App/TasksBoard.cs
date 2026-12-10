@@ -322,6 +322,13 @@ public sealed partial class TasksBoard : IDisposable
     internal Func<string, Maybe<WindowHandle>, Uri, Result>? OpenInOwnWorkspace { get; init; }
 
     /// <summary>
+    /// What makes the workspace of "Open in a new workspace" (Deskbar task fdbc8832, OpenInNewWorkspace): given the task's
+    /// title, the App's WorkspaceManager.NewThrowawayBesideCurrent, answering the new workspace's id. None (the tests that
+    /// do not ask about it, a mode without workspaces): the button reports that it cannot.
+    /// </summary>
+    internal Func<string, Result<Guid>>? NewThrowawayWorkspace { get; init; }
+
+    /// <summary>
     /// What a command's Run button does (Deskbar task 5b367f87): given the task's id and the command, the App's
     /// ClaudeTaskActions.RunCommand opens the terminal and answers with the run's end, the reply its output makes. None
     /// (the tests that do not ask about it): commands have no button.
@@ -576,6 +583,8 @@ public sealed partial class TasksBoard : IDisposable
             ClaudeLinesOnBar = ShowClaudeLinesOnBar,
             // "Open in window" (task dca4ebeb): the task in a window of its own (OpenWindow).
             OpenWindow = id => OpenWindow(id),
+            // "Open in a new workspace" (Deskbar task fdbc8832): the task's page in a new throwaway workspace (OpenInNewWorkspace).
+            OpenInNewWorkspace = id => OpenInNewWorkspace(id),
             ShowStats = ShowStats,
             OpenFromStats = OpenFromStats,
             // "Subtask of" in a subtask's thread and "Open parent" in its line's menu (task 54b39c4c).
@@ -1015,7 +1024,9 @@ public sealed partial class TasksBoard : IDisposable
     // its own place instead of the shared one, never cascaded, minimized again when it was, on the workspace it was on
     // (the task's own when that workspace is gone or was never known), and put there without a switch, an activation
     // or a raise (PutTaskWindowBack).
-    Result OpenWindow(Guid id, bool activate, OpenTaskWindow? restore)
+    //
+    // With `into` (OpenInNewWorkspace, Deskbar task fdbc8832) the window goes to that workspace instead of the task's own.
+    Result OpenWindow(Guid id, bool activate, OpenTaskWindow? restore, Maybe<Guid> into = default)
     {
         if (shutDown) return Result.Failure("Deskbar is closing");
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
@@ -1023,9 +1034,10 @@ public sealed partial class TasksBoard : IDisposable
         // Where the window belongs: the task's workspace (task 6fd73502, see WHERE THEY OPEN above), read from the board
         // now, so a task moved to another workspace since its window opened brings the window along on the next open. A
         // reopened window goes back to the workspace it was left on, while that workspace still exists.
-        var home = restore is { Workspace: { } left } && manager.State.Workspaces.Any(w => w.Id == left)
-            ? Maybe<Guid>.From(left)
-            : task.Value.WorkspaceId;
+        var home = into.HasValue ? into
+            : restore is { Workspace: { } left } && manager.State.Workspaces.Any(w => w.Id == left)
+                ? Maybe<Guid>.From(left)
+                : task.Value.WorkspaceId;
         if (!taskWindows.TryGetValue(id, out var shown))
         {
             shown = NewTaskWindow();
@@ -1099,6 +1111,36 @@ public sealed partial class TasksBoard : IDisposable
         if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle(), home);
         else shown.ActivateHere();
         return Result.Success();
+    }
+
+    // OPEN IN A NEW WORKSPACE (Deskbar task fdbc8832; Petre: "add a button that will open that task in a new, throwaway
+    // workspace that doesn't disrupt my current workspace; as a sibling workspace, in the group with the current. if
+    // current isn't grouped, group it"). The button is on every line's "⋯" menu (panel and bar), on a List line's strip
+    // and an Inbox line's hover strip right after Open in window, and in the task page's header, where it takes that page.
+    //
+    // The App makes the workspace (WorkspaceManager.NewThrowawayBesideCurrent: right below the one in front, in its group,
+    // a group made for it when it had none, its settings copied, marked as a throwaway), then the task's page opens, or the
+    // one already open is taken, and goes there through the path every task window takes to its workspace
+    // (BringTaskWindowForward: placed by the shell, moved, and Petre switched into it). Nothing else moves, so the
+    // workspace he was on keeps its windows. Closing the page empties the new workspace, and it goes (task 8299224a);
+    // renaming it keeps it.
+
+    /// <summary>
+    /// "Open in a new workspace": the task's page, opened or taken from where it is, in a new throwaway workspace right
+    /// below the one in front, and Petre with it (see the header above). Fails for an unknown task or when the workspace
+    /// cannot be made; the refusal shows on the task's line.
+    /// </summary>
+    public Result OpenInNewWorkspace(Guid id)
+    {
+        if (shutDown) return Result.Failure("Deskbar is closing");
+        var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
+        if (task.HasNoValue) return Report(Result.Failure($"No task with id {id}"));
+        ClickTrace.Write($"task in new workspace: task {id.ToString()[..8]}, {(taskWindows.ContainsKey(id) ? "its window open" : "no window yet")}");
+        return Report(
+            (NewThrowawayWorkspace is { } make
+                ? make(task.Value.Title)
+                : Result.Failure<Guid>("Opening a task in a new workspace is not available here."))
+            .Bind(workspace => OpenWindow(id, activate: true, restore: null, into: Maybe.From(workspace))), id);
     }
 
     // REOPENED AT START (Deskbar task de17bc89, Petre: "open tasks should return to their places after deskbar is
@@ -3569,6 +3611,12 @@ internal sealed partial record TasksWindowActions(
     /// thread's button do not show.
     /// </summary>
     public Action<Guid>? OpenWindow { get; init; }
+
+    /// <summary>
+    /// "Open in a new workspace" (Deskbar task fdbc8832): the task's page in a new throwaway workspace right below the one
+    /// in front (TasksBoard.OpenInNewWorkspace). None, the menu item and the buttons do not show.
+    /// </summary>
+    public Action<Guid>? OpenInNewWorkspace { get; init; }
     /// <summary>The toolbar's Stats switch (task 521d2b07): the Stats view in place of the List or the Matrix (TasksBoard.ShowStats).</summary>
     public Action? ShowStats { get; init; }
 

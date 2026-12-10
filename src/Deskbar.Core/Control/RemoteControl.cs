@@ -141,7 +141,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     WorkspaceFolderCommands? workspaceFolders = null,
     // `remote ...` (RemoteControl.Remote.cs, remote sessions link plan task 6): the running link between two PCs, which is
     // the app's object. Left null, the commands that need it refuse; the three that only change a setting still work.
-    IRemoteLink? remote = null)
+    IRemoteLink? remote = null,
+    // `task open <id> --new-workspace` (Deskbar task fdbc8832): the twin of "Open in a new workspace" on a line's menu, the
+    // task's page in a new throwaway workspace below the one in front (TasksBoard.OpenInNewWorkspace in the app). Windows
+    // are the app's business; left null, it refuses as `task open` does.
+    Func<TaskItem, Result>? openTaskInNewWorkspace = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.

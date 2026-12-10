@@ -672,6 +672,14 @@ the task, not the window. A script opens one with `deskbar.cmd task open <id>`. 
 instead of as a page in the Inbox, tick "Open in windows" in the Inbox's Filter sheet (off until you tick it): a click
 on an Inbox line or a bar line, the "Claude started" notice, a Stats line and "Open parent" then open the task's window.
 
+To look at a task without touching the workspace you are on, pick "Open in a new workspace", right after "Open in
+window" on a task's menu (panel and bar), on its line and in its page's header. The task's window goes to a new
+workspace right below the one you are on, named after the task, with that workspace's tiling and folder, and you go
+with it; the workspace you left keeps every window and tile. The new workspace joins your workspace's group, and when
+your workspace is in no group, a group named after it is made for the two. The new workspace is a throwaway: close the
+task's window and it goes, and a group made only for it goes too. Rename it to keep it. A script does the same with
+`deskbar.cmd task open <id> --new-workspace`.
+
 "Copy link" on a task's menu copies a link to the task, ready to paste into a pull request, an issue or a message.
 Clicked, it opens the task in its own window on the PC where Deskbar runs; the link goes through deskbar.app, which
 hands it to Deskbar, so the browser asks once whether to open Deskbar. Claude sessions put their task's link at the top

@@ -305,6 +305,7 @@ The full set:
 - `task comment-settle <comment-id> --session <id>`, a session settling one of its own comments (another's is refused); `task list`'s `thread` shows each comment's `settled` time, or null
 - `task describe <id> <markdown>|-`, the description Edit sets (empty clears it), and `task comment-edit <comment-id> <markdown>|-`, which rewrites one of your own comments and refuses a session's; `task list` gives each task's `description` and its `thread`, each comment's id, `you` or `claude` for who wrote it, and its `markdown`, the comment's text; in both, a pasted picture's line carries its full path, ready for a session to read
 - `task open <id>`, the menus' **Open in window**: the task in a window of its own, or its window brought forward onto the desktop you are on
+- `task open <id> --new-workspace`, the menus' **Open in a new workspace**: the task's window in a new throwaway workspace right below the one you are on, in its group (a group is made for it when it has none), and you with it; closing the window removes the workspace unless you renamed it
 - `task link <id>`, the menus' **Copy link**: the markdown link that opens the task in Deskbar when clicked (see [Links to a task](#links-to-a-task))
 - `task goal <id> <goal-id>|none`, the **Goal** menu's twin; `task list` gives each task's `goal` (see [Goals](goals.md))
 - `task add <title> --parent <id>` adds a subtask; without `--workspace` it goes on the parent's workspace

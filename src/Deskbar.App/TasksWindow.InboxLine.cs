@@ -454,6 +454,9 @@ public partial class TasksWindow
         if (ReevaluatesOnLine(row)) Add("refresh", ReevaluateText, _ => Actions?.Reevaluate?.Invoke(row.Id), ReevaluateTip);
         if (open && Actions?.OpenWindow is { } openWindow)
             Add("open", OpenInWindowText, _ => openWindow(row.Id), "Read and edit the whole task in a window of its own");
+        // Open in a new workspace (Deskbar task fdbc8832) right after its sibling, as on a List line's strip.
+        if (open && Actions?.OpenInNewWorkspace is { } inNewWorkspace)
+            Add("newWorkspace", OpenInNewWorkspaceText, _ => inNewWorkspace(row.Id), OpenInNewWorkspaceTip);
         if (open && Actions?.Snooze is not null) Add("snooze", "Snooze", b => OpenSnoozeMenu(row.Id, b), "Hide it for a while");
         // No Close while a subtask is open (task d73038e1): the board would refuse it, so the button is not offered.
         if (open && row.CloseHeldBy == 0) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));

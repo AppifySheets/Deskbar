@@ -16,7 +16,12 @@ namespace Deskbar.App;
 // tile left empty after it at the default 460 DIP panel. The menu's actions now fill that room as icon buttons, in a
 // fixed order, between Open Claude and "⋯":
 //
-//   Edit (E70F)  Open in window (E737)  Add subtask (E710)  Assign to (E77B)  Related to (E71B)  Move to (E8DE)  Delete (E74D)
+//   Edit (E70F)  Open in window (E737)  Open in a new workspace (E7C4)  Add subtask (E710)  Assign to (E77B)
+//   Related to (E71B)  Move to (E8DE)  Delete (E74D)
+//
+// Open in a new workspace (Deskbar task fdbc8832, TasksBoard.OpenInNewWorkspace) joined on 2026-12-10, right after Open in
+// window, its sibling: Petre picked it "on the line's strip right after Open in window". Seven became eight, so a line
+// gives up one more button at a given width than it did before.
 //
 // The order is the order they are given up in. Measured on a Claude task's line with a comment count: at 360 DIP (the
 // narrowest panel) Edit alone, at 460 (the default) six, and all seven a little wider. FitStrip (below) does the fitting from the width it is given, so a line never decides it from numbers
@@ -42,8 +47,19 @@ public partial class TasksWindow
     // The slots, in the order they are given up in. The thread's row (FollowLine) reads two of them.
     const int EditSlot = 0;
     const int OpenInWindowSlot = 1;
-    const int AddSubtaskSlot = 2;
-    const int LineButtonSlots = 7;
+    const int AddSubtaskSlot = 3;
+
+    /// <summary>How many slots a line's strip has, "⋯" not counted. Internal for the tests.</summary>
+    internal const int LineButtonSlots = 8;
+
+    /// <summary>
+    /// The words of "Open in a new workspace" on a task (Deskbar task fdbc8832, TasksBoard.OpenInNewWorkspace): the line
+    /// menus' item, the line's and the Inbox line's buttons, and the page header's button.
+    /// </summary>
+    internal const string OpenInNewWorkspaceText = "Open in a new workspace";
+
+    internal const string OpenInNewWorkspaceTip =
+        "Open in a new workspace: this task's page in a new workspace right below this one, in its group. It goes away when you close the page, unless you rename it";
 
     // REEVALUATE IS AN ICON ON THE LINE, RIGHT AFTER THE CLAUDE ICON (task 3dd07539). Petre first said, of the "⋯" menu's
     // item, "move it as a button at the top"; put in the open thread's row of buttons, it stood alone on a row of its own
@@ -180,7 +196,7 @@ public partial class TasksWindow
     // Per line, rebuilt with the rows: its strip of buttons, which the thread's row under it follows.
     readonly Dictionary<Guid, FitStrip> lineButtons = [];
 
-    // A line's strip: the seven slots, each its button or an empty slot where the action does not apply, then "⋯".
+    // A line's strip: the eight slots, each its button or an empty slot where the action does not apply, then "⋯".
     // Matrix lines have none (Line calls this for List lines only).
     FitStrip LineButtons(TaskRowView row, Button more)
     {
@@ -193,6 +209,8 @@ public partial class TasksWindow
             IconButton(open, TaskMenuIcons.Edit, "Edit", "Edit the title and the description (F2)", _ => BeginRename(row.Id)),
             IconButton(open && Actions?.OpenWindow is not null, TaskMenuIcons.OpenInWindow, OpenInWindowText, "Read and edit the whole task in a window of its own",
                 _ => Actions?.OpenWindow?.Invoke(row.Id)),
+            IconButton(open && Actions?.OpenInNewWorkspace is not null, TaskMenuIcons.NewWorkspace, OpenInNewWorkspaceText, OpenInNewWorkspaceTip,
+                _ => Actions?.OpenInNewWorkspace?.Invoke(row.Id)),
             // A press while this line's box or picker is already open leaves it alone: starting it again would clear what
             // was typed and the pictures pasted into it (review of this change). The thread's own Add subtask leaves its
             // row while the box is open for the same reason.

@@ -102,6 +102,12 @@ public partial class FloatingBar
     internal Action<Guid>? OpenTaskWindow { get; init; }
 
     /// <summary>
+    /// "Open in a new workspace" (Deskbar task fdbc8832): the App's TasksBoard.OpenInNewWorkspace, the task's page in a new
+    /// throwaway workspace below the one in front. Unset, the item is not shown.
+    /// </summary>
+    internal Action<Guid>? OpenTaskInNewWorkspace { get; init; }
+
+    /// <summary>
     /// "Open parent" on a subtask's line (task 54b39c4c): the App's TasksBoard.OpenParent, given the parent's id, which
     /// shows the parent in the tasks panel. Unset, the item is not shown.
     /// </summary>
@@ -136,6 +142,11 @@ public partial class FloatingBar
         if (OpenTaskWindow is { } openWindow)
             menu.Items.Add(TaskMenuItem(TasksWindow.OpenInWindowText, () => Dispatcher.BeginInvoke(() => openWindow(id),
                 System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.OpenInWindow));
+        // OPEN IN A NEW WORKSPACE (Deskbar task fdbc8832) right after its sibling, as in the panel's menu, and run once this
+        // menu has closed for the same reason.
+        if (OpenTaskInNewWorkspace is { } inNewWorkspace)
+            menu.Items.Add(TaskMenuItem(TasksWindow.OpenInNewWorkspaceText, () => Dispatcher.BeginInvoke(() => inNewWorkspace(id),
+                System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.NewWorkspace));
         // OPEN CLAUDE (task 7f61af2e; Petre: "make it possible to open claude without opening the task first"). A line's
         // single click opens the task in the tasks panel (Ruling 54), so the double-click that reaches the session opened
         // the panel on its first press, and the panel's strip moved every window on the screen on the way. This item is

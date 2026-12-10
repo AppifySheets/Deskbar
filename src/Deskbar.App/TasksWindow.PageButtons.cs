@@ -117,6 +117,10 @@ public partial class TasksWindow
         // Open in window, not on a task window's own page, which is that window (its menu has no item either).
         if (open && !pageInWindow && Actions?.OpenWindow is { } openWindow)
             buttons.Add(Make("open", OpenInWindowText, "Open in window: read and edit the whole task in a window of its own", _ => openWindow(row.Id)));
+        // Open in a new workspace (Deskbar task fdbc8832, Petre's pick "in the task page's header"), on a task window's own
+        // page too, where it takes this very window into the new workspace (TasksBoard.OpenInNewWorkspace).
+        if (open && Actions?.OpenInNewWorkspace is { } inNewWorkspace)
+            buttons.Add(Make("newWorkspace", OpenInNewWorkspaceText, OpenInNewWorkspaceTip, _ => inNewWorkspace(row.Id)));
         // Edit: the title's editor in its place, as F2 opens it. A press while the editor is already open leaves it alone:
         // starting it again would redraw it from the saved title and drop what was typed and pasted (the review of this
         // change; F2 has the same guard).
