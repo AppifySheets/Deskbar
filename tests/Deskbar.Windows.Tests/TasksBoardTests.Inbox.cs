@@ -482,9 +482,11 @@ public partial class TasksBoardTests
 
         Click(all);
         Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
-        Assert.Equal([k.Asking, k.Done, k.Working, k.Idle, k.Note], DrawnInboxLines(t));
-        Assert.Equal(["Questions", "Finished", "Working now", "Idle", "Someday"], t.Window.Headers);
-        Assert.Equal([k.Asking, k.Done, k.Working, k.Idle, k.Note], t.Window.Keys);
+        // Workspace first, then the sections inside each (task f99d70e7): GEPHA's question, working and idle tasks, then
+        // Sparrow's finished one, then the note on no workspace, each workspace's sections under captions of their own.
+        Assert.Equal([k.Asking, k.Working, k.Idle, k.Done, k.Note], DrawnInboxLines(t));
+        Assert.Equal(["Questions", "Working now", "Idle", "Finished", "Someday"], t.Window.Headers);
+        Assert.Equal([k.Asking, k.Working, k.Idle, k.Done, k.Note], t.Window.Keys);
 
         selection.Select(k.Note);
         Assert.True(t.Window.Press(Key.F2, ModifierKeys.None));
@@ -1084,6 +1086,8 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(first, t.Window.Keys);
         Assert.Contains(gepha, t.Window.Keys);
         Assert.Contains(Inside(Caption("Sparrow")).OfType<TextBlock>(), b => b.Text == "2");
+        // Folded, the caption says what is behind it, section by section (task f99d70e7).
+        Assert.Contains(Inside(Caption("Sparrow")).OfType<TextBlock>(), b => b.Text == "Someday 2");
         Assert.Equal([t.Sparrow], t.Harness.Manager.State.InboxFoldedWorkspaces);
 
         t.Controller.Hide();

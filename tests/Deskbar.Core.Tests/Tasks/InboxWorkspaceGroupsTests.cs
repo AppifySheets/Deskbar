@@ -3,8 +3,9 @@ using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Tests.Tasks;
 
-// The Inbox's lines grouped by workspace under "Everywhere" (InboxWorkspaceGroups; Deskbar task 5fbb78ea). The lines are
-// built the way InboxTabs.Split leaves them: sections together, the List's order inside each.
+// The Inbox's lines grouped by workspace under "Everywhere" (InboxWorkspaceGroups; Deskbar tasks 5fbb78ea and f99d70e7):
+// workspace first, in the bar's order, then the sections inside each workspace. The lines are built the way
+// InboxTabs.Split leaves them: sections together, the List's order inside each.
 public class InboxWorkspaceGroupsTests
 {
     static readonly Guid Iam = Guid.NewGuid(), Deskbar = Guid.NewGuid(), Gone = Guid.NewGuid();
@@ -23,8 +24,11 @@ public class InboxWorkspaceGroupsTests
     IReadOnlyList<InboxLine> Arrange(params InboxLine[] lines) =>
         InboxWorkspaceGroups.Arrange(lines, id => workspaces.GetValueOrDefault(id), BarOrder);
 
+    static Maybe<InboxWorkspaceRun>[] Captions(IReadOnlyList<InboxLine> lines, IReadOnlySet<Guid>? folded = null) =>
+        lines.Select((_, i) => InboxWorkspaceGroups.CaptionAt(lines, i, folded)).ToArray();
+
     [Fact]
-    public void Runs_follow_the_bar_order_inside_a_section_and_keep_the_list_order_inside_a_run()
+    public void Workspaces_follow_the_bar_order_and_keep_the_list_order_inside_a_section()
     {
         var i1 = Line(InboxSection.UsageLimit, Iam);
         var d1 = Line(InboxSection.UsageLimit, Deskbar);
@@ -37,22 +41,41 @@ public class InboxWorkspaceGroupsTests
         Assert.Equal([Deskbar, Deskbar, Iam, Iam], arranged.Select(l => l.Group!.Value.Value));
     }
 
+    // Task f99d70e7: a workspace's lines are one block, whatever their sections, and inside the block the sections keep
+    // their order, so Deskbar's question comes before Deskbar's stopped session, both before any of iam.ge's lines.
     [Fact]
-    public void A_workspace_never_pulls_a_line_out_of_its_section()
+    public void A_workspace_is_one_block_with_its_sections_in_order_inside_it()
     {
-        var question = Line(InboxSection.Questions, Iam);
-        var limit = Line(InboxSection.UsageLimit, Deskbar);
-        var working = Line(InboxSection.WorkingNow, Deskbar);
+        var iamQuestion = Line(InboxSection.Questions, Iam);
+        var deskbarQuestion = Line(InboxSection.Questions, Deskbar);
+        var iamMerge = Line(InboxSection.Merges, Iam);
+        var deskbarWorking = Line(InboxSection.WorkingNow, Deskbar);
+        var iamLimit = Line(InboxSection.UsageLimit, Iam);
 
-        var arranged = Arrange(question, working, limit);
+        var arranged = Arrange(iamQuestion, deskbarQuestion, iamMerge, deskbarWorking, iamLimit);
 
-        Assert.Equal([question.Id, working.Id, limit.Id], arranged.Select(l => l.Id));
+        Assert.Equal([deskbarQuestion.Id, deskbarWorking.Id, iamQuestion.Id, iamMerge.Id, iamLimit.Id], arranged.Select(l => l.Id));
     }
 
     [Fact]
-    public void Free_tasks_and_gone_workspaces_come_last_as_none()
+    public void Pinned_lines_stay_on_top_of_every_workspace_and_are_not_grouped()
     {
-        var free = Line(InboxSection.Idle, Maybe<Guid>.None);
+        var pinnedIam = Line(InboxSection.Pinned, Iam);
+        var pinnedChild = Line(InboxSection.Pinned, Deskbar, nested: true);
+        var question = Line(InboxSection.Questions, Deskbar);
+
+        var arranged = Arrange(pinnedIam, pinnedChild, question);
+
+        Assert.Equal([pinnedIam.Id, pinnedChild.Id, question.Id], arranged.Select(l => l.Id));
+        Assert.Null(arranged[0].Group);
+        Assert.Null(arranged[1].Group);
+        Assert.False(InboxWorkspaceGroups.Folded(arranged[0], new HashSet<Guid> { Iam }));
+    }
+
+    [Fact]
+    public void Free_tasks_and_gone_workspaces_come_last_as_one_block()
+    {
+        var free = Line(InboxSection.Questions, Maybe<Guid>.None);
         var gone = Line(InboxSection.Idle, Gone);
         var iam = Line(InboxSection.Idle, Iam);
 
@@ -63,7 +86,7 @@ public class InboxWorkspaceGroupsTests
     }
 
     [Fact]
-    public void A_subtask_drawn_under_its_parent_moves_with_it_into_the_parents_run()
+    public void A_subtask_drawn_under_its_parent_moves_with_it_into_the_parents_workspace()
     {
         var parent = Line(InboxSection.UsageLimit, Iam);
         var child = Line(InboxSection.UsageLimit, Deskbar, nested: true);
@@ -76,27 +99,62 @@ public class InboxWorkspaceGroupsTests
     }
 
     [Fact]
-    public void Captions_open_each_run_of_a_mixed_section_and_count_its_lines_without_nested_ones()
+    public void A_caption_opens_each_workspace_and_counts_its_lines_by_section_without_nested_ones()
     {
+        var question = Line(InboxSection.Questions, Iam);
         var parent = Line(InboxSection.UsageLimit, Iam);
         var child = Line(InboxSection.UsageLimit, Iam, nested: true);
         var iam = Line(InboxSection.UsageLimit, Iam);
         var deskbar = Line(InboxSection.UsageLimit, Deskbar);
 
-        var arranged = Arrange(parent, child, iam, deskbar);
-        var captions = arranged.Select((_, i) => InboxWorkspaceGroups.CaptionAt(arranged, i)).ToArray();
+        var arranged = Arrange(question, parent, child, iam, deskbar);
+        var captions = Captions(arranged);
 
-        Assert.Equal((Maybe.From(Deskbar), 1), captions[0].Value);
-        Assert.Equal((Maybe.From(Iam), 2), captions[1].Value);
+        Assert.Equal(Maybe.From(Deskbar), captions[0].Value.Workspace);
+        Assert.Equal(1, captions[0].Value.Count);
+        Assert.Equal(Maybe.From(Iam), captions[1].Value.Workspace);
+        Assert.Equal(3, captions[1].Value.Count);
+        Assert.Equal([new InboxSectionCount(InboxSection.Questions, 1), new InboxSectionCount(InboxSection.UsageLimit, 2)], captions[1].Value.Sections);
         Assert.All(captions.Skip(2), c => Assert.True(c.HasNoValue));
     }
 
+    // A section starts again in every workspace, counting only that workspace's lines; inside one workspace it starts once.
     [Fact]
-    public void A_section_of_one_workspace_gets_no_captions()
+    public void Section_captions_start_again_in_each_workspace_and_count_its_lines_only()
     {
-        var arranged = Arrange(Line(InboxSection.Idle, Iam), Line(InboxSection.Idle, Iam), Line(InboxSection.Questions, Deskbar));
+        var d1 = Line(InboxSection.Questions, Deskbar);
+        var d2 = Line(InboxSection.Questions, Deskbar);
+        var dChild = Line(InboxSection.Questions, Deskbar, nested: true);
+        var i1 = Line(InboxSection.Questions, Iam);
+        var iMerge = Line(InboxSection.Merges, Iam);
 
-        Assert.All(arranged.Select((_, i) => InboxWorkspaceGroups.CaptionAt(arranged, i)), c => Assert.True(c.HasNoValue));
+        var arranged = Arrange(d1, d2, dChild, i1, iMerge);
+        var sections = arranged.Select((_, i) => InboxWorkspaceGroups.SectionAt(arranged, i)).ToArray();
+
+        Assert.Equal(new InboxSectionCount(InboxSection.Questions, 2), sections[0].Value);
+        Assert.True(sections[1].HasNoValue && sections[2].HasNoValue);
+        Assert.Equal(new InboxSectionCount(InboxSection.Questions, 1), sections[3].Value);
+        Assert.Equal(new InboxSectionCount(InboxSection.Merges, 1), sections[4].Value);
+    }
+
+    [Fact]
+    public void Ungrouped_section_captions_count_the_whole_section()
+    {
+        InboxLine[] lines = [Line(InboxSection.Idle, Iam), Line(InboxSection.Idle, Deskbar), Line(InboxSection.Someday, Iam)];
+
+        var sections = lines.Select((_, i) => InboxWorkspaceGroups.SectionAt(lines, i)).ToArray();
+
+        Assert.Equal(new InboxSectionCount(InboxSection.Idle, 2), sections[0].Value);
+        Assert.True(sections[1].HasNoValue);
+        Assert.Equal(new InboxSectionCount(InboxSection.Someday, 1), sections[2].Value);
+    }
+
+    [Fact]
+    public void Lines_of_one_workspace_get_no_workspace_caption()
+    {
+        var arranged = Arrange(Line(InboxSection.Questions, Iam), Line(InboxSection.Idle, Iam), Line(InboxSection.Idle, Iam));
+
+        Assert.All(Captions(arranged), c => Assert.True(c.HasNoValue));
     }
 
     [Fact]
@@ -104,13 +162,14 @@ public class InboxWorkspaceGroupsTests
     {
         InboxLine[] lines = [Line(InboxSection.Idle, Iam), Line(InboxSection.Idle, Deskbar)];
 
-        Assert.All(lines.Select((_, i) => InboxWorkspaceGroups.CaptionAt(lines, i)), c => Assert.True(c.HasNoValue));
+        Assert.All(Captions(lines), c => Assert.True(c.HasNoValue));
     }
 
     // Folding a workspace (task 3bec9b6d): its lines are folded in every section, its subtasks with them, and a folded
-    // workspace alone in its section keeps its caption, the only way back to its lines. The count stays the full count.
+    // workspace that is the only one on show keeps its caption, the only way back to its lines. The count stays the full
+    // count, and the sections say what is behind it.
     [Fact]
-    public void A_folded_workspace_hides_its_lines_everywhere_and_keeps_its_caption_even_alone()
+    public void A_folded_workspace_hides_its_lines_and_keeps_its_caption_even_alone()
     {
         var question = Line(InboxSection.Questions, Iam);
         var idleParent = Line(InboxSection.Idle, Iam);
@@ -123,11 +182,15 @@ public class InboxWorkspaceGroupsTests
 
         Assert.Equal([question.Id, idleParent.Id, idleChild.Id, idleIam.Id, free.Id],
             arranged.Where(l => InboxWorkspaceGroups.Folded(l, folded)).Select(l => l.Id));
-        // Questions holds iam.ge only: no caption unfolded, a caption with its count once folded.
-        Assert.True(InboxWorkspaceGroups.CaptionAt(arranged, 0).HasNoValue);
-        Assert.Equal((Maybe.From(Iam), 1), InboxWorkspaceGroups.CaptionAt(arranged, 0, folded).Value);
-        var idleIamAt = arranged.ToList().FindIndex(l => l.Id == idleParent.Id);
-        Assert.Equal((Maybe.From(Iam), 2), InboxWorkspaceGroups.CaptionAt(arranged, idleIamAt, folded).Value);
+        var iamAt = arranged.ToList().FindIndex(l => l.Id == question.Id);
+        var iamCaption = InboxWorkspaceGroups.CaptionAt(arranged, iamAt, folded).Value;
+        Assert.Equal(3, iamCaption.Count);
+        Assert.Equal([new InboxSectionCount(InboxSection.Questions, 1), new InboxSectionCount(InboxSection.Idle, 2)], iamCaption.Sections);
+
+        // iam.ge alone: no caption unfolded, a caption with its count once folded.
+        var alone = Arrange(Line(InboxSection.Questions, Iam), Line(InboxSection.Idle, Iam));
+        Assert.True(InboxWorkspaceGroups.CaptionAt(alone, 0).HasNoValue);
+        Assert.Equal(2, InboxWorkspaceGroups.CaptionAt(alone, 0, new HashSet<Guid> { Iam }).Value.Count);
     }
 
     [Fact]
