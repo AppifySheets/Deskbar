@@ -247,6 +247,13 @@ public static class UsageEvents
     public static string MessageHeld(string what, string title, int waiting) =>
         $"{Capital(what)} to {title} waits for a free slot under the usage pace ({waiting} {(waiting == 1 ? "message waits" : "messages wait")})";
 
+    /// <summary>
+    /// "A watch nudge to Search number lookup waits: the five-hour window is at 88% and a cold session's wake costs about
+    /// 1.2 points, so it waits for the reset below 85%" (task 7b445bda, UsagePace.ColdWakeHeld).
+    /// </summary>
+    public static string MessageHeldCold(string what, string title, string why) =>
+        $"{Capital(what)} to {title} waits: {why}";
+
     /// <summary>"The manager's comment to Search number lookup goes after 12 min, a slot is free".</summary>
     public static string MessageGoes(string what, string title, TimeSpan waited) =>
         $"{Capital(what)} to {title} goes after {Minutes(waited)}, a slot is free";

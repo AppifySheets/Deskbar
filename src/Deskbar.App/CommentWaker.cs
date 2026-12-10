@@ -119,6 +119,36 @@ sealed class CommentWaker : IDisposable
     readonly Func<Guid, bool> finished;
     bool PastBusy(Delivery delivery) => delivery.PastBusy || finished(delivery.TaskId);
     bool AtCapFor(Delivery delivery) => PastBusy(delivery) ? freeSlotsBesideBusy() <= 0 : AtCap();
+
+    // A COLD SESSION'S WAKE WAITS PAST THE SETTING'S LINE (Deskbar task 7b445bda, Petre's pick "A: hold cold wakes past 85%",
+    // 2026-12-11; UsagePace.ColdWakeHeld has the why and the measurements). ClaudeSessions.ColdWakeHeld in the app: why a
+    // wake that would reload this session cold waits now, none when it may go. Asked only for Deskbar's own messages that
+    // would start a turn (Deliver, Released): his comments, his Reevaluate presses and the manager's relay of his words
+    // (PastPace) go as before, and a message into a turn already running wakes nothing, so it is not held either. None,
+    // never.
+    readonly Func<string, Maybe<string>> coldWakeHeld;
+
+    // Why Deskbar's own delivery waits for being cold past the line, for the session its plan wakes; none when it goes.
+    Maybe<string> HeldCold(Delivery delivery, Maybe<string> sessionId) =>
+        // A priority task's (Deskbar task 861bbb5a, priorityRuns) is not held either: its mark says it runs to the last 5%.
+        delivery.ByUser || delivery.PastPace || priorityRuns(delivery.TaskId) ? Maybe<string>.None : sessionId.Bind(coldWakeHeld);
+
+    // The session a plan would wake (a resume, a stop and resume, or a live waiter's inbox); none for a new session, a
+    // fresh run or nothing, which reload no conversation.
+    static Maybe<string> WokenBy(WakePlan plan) =>
+        plan switch
+        {
+            WakePlan.Resume(var session) => session.Id,
+            WakePlan.StopThenResume(var session, _) => session.Id,
+            WakePlan.Inbox(var sessionId) => sessionId,
+            _ => Maybe<string>.None,
+        };
+
+    // The session a held message for this task would reach (CommentWake.Chosen), for Released, which has no plan yet.
+    Maybe<string> ChosenSession(Guid taskId) =>
+        tasks.Board.Tasks.TryFirst(t => t.Id == taskId)
+            .Bind(task => CommentWake.Chosen(task.Sessions, hasTranscript, task.Comments))
+            .Map(session => session.Id);
     // Whether Petre held the task by hand (ClaudeSessions.HeldByYou, `task hold`; task baf83d68). Deskbar's own messages
     // for such a task are held here whatever the slots say, and released only once the hold is gone; his own comment, and
     // the manager's relay of his words, still go and end the hold. None, no task is held.
@@ -305,11 +335,13 @@ sealed class CommentWaker : IDisposable
         Func<TaskItem, bool, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null,
         Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
-        Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null)
+        Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null, Func<string, Maybe<string>>? coldWakeHeld = null)
     {
         this.inReserve = inReserve ?? (() => false);
         // Deskbar task 861bbb5a (SkipsPace). None: no task is a priority task, and every message waits its turn.
         this.priorityRuns = priorityRuns ?? (_ => false);
+        // Deskbar task 7b445bda (HeldCold). None: no wake is ever held for being cold.
+        this.coldWakeHeld = coldWakeHeld ?? (_ => Maybe<string>.None);
         // Deskbar task 6dd2fd82 (AnswersDialog). None: no card is ever held or answered, so his comment always stops a dialog.
         this.cardHeld = cardHeld ?? (_ => false);
         this.answeredOnCardSince = answeredOnCardSince ?? ((_, _) => false);
@@ -985,6 +1017,14 @@ sealed class CommentWaker : IDisposable
         if (!delivery.ByUser && !SkipsPace(delivery) && !delivery.SlotTaken && AtCapFor(delivery) && StartsTurn(plan, listed, Lapsed))
         {
             Hold(delivery);
+            return System.Reactive.Unit.Default;
+        }
+        // A COLD SESSION'S WAKE WAITS PAST THE SETTING'S LINE (task 7b445bda, coldWakeHeld above), free slot or not, even one
+        // whose sender counted its slot (SlotTaken): a slot says nothing about what the wake costs. Held like one waiting for
+        // a slot; Released lets it go once the window has reset below the line, or the session was woken warm meanwhile.
+        if (StartsTurn(plan, listed, Lapsed) && HeldCold(delivery, WokenBy(plan)) is { HasValue: true } cold)
+        {
+            Hold(delivery, cold);
             return System.Reactive.Unit.Default;
         }
         // TYPED, AND THE ROAD IS THE INBOX (Deskbar-reports #13). A background session that is busy (or was handed something a
@@ -1770,7 +1810,8 @@ sealed class CommentWaker : IDisposable
     // messages waiting for a slot, and the reserve's end, not a slot, lets it go.
     public int HeldCount => held.Count(h => !heldByYou(h.TaskId) && !h.WaitsForLimits);
 
-    void Hold(Delivery delivery)
+    // `cold`: why it waits when the setting's line holds it (HeldCold) rather than a slot, for the usage log and the trace.
+    void Hold(Delivery delivery, Maybe<string> cold = default)
     {
         if (delivery.HeldOnce is { } key && held.Any(h => h.TaskId == delivery.TaskId && h.HeldOnce == key))
         {
@@ -1800,6 +1841,7 @@ sealed class CommentWaker : IDisposable
             if (!delivery.WaitsForLimits)
                 LogMessage(delivery.TaskId, heldByYou(delivery.TaskId)
                     ? UsageEvents.MessageHeldByYou(delivery.What, LogTitleOf(delivery.TaskId))
+                    : cold.HasValue ? UsageEvents.MessageHeldCold(delivery.What, LogTitleOf(delivery.TaskId), cold.Value)
                     : UsageEvents.MessageHeld(delivery.What, LogTitleOf(delivery.TaskId), HeldCount));
         }
         else if (!delivery.WaitsForLimits) LogMessage(delivery.TaskId, UsageEvents.MessageHeldAgain(delivery.What, LogTitleOf(delivery.TaskId)));
@@ -1892,7 +1934,11 @@ sealed class CommentWaker : IDisposable
         // A manager's relay of his words (PastPace) held only by his hold (task 7b445bda) goes as soon as the hold is gone,
         // free slot or not: it skips the pace, as it would have had the task not been held.
         // A rebase nudge held while the pace was 0 goes the same way once the pace is above 0 again (SkipsPace).
-        var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId)).ToList();
+        // Not one the setting's line holds cold (task 7b445bda, HeldCold): it stays held, rather than going only to be held
+        // again by Deliver, a "held again" line in the usage log on every list until the reset.
+        var coldHeld = held.Where(h => HeldCold(h, ChosenSession(h.TaskId)).HasValue).ToList();
+        // A rebase nudge (PastFullPace) skips the pace but not the line: one held cold goes with intoTurn below, or waits.
+        var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId) && !coldHeld.Contains(h)).ToList();
         // INTO A TURN ALREADY RUNNING (Deskbar-reports #20, 2026-12-03). A message held while its session was idle stayed
         // held after the user's comments woke that session: two watch nudges waited behind a pace of 0 while the very
         // session they were for worked. A session in a turn reads its inbox at that turn's Stop, inside a turn the cap

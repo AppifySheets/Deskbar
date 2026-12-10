@@ -323,6 +323,35 @@ public static class UsagePace
     public static int BesideBusy(PaceDecision current, PaceInput input) =>
         current.Mode == PaceMode.Busy ? Target(input with { Busy = Maybe<string>.None }).Pace : current.Pace;
 
+    /// <summary>
+    /// Why a wake of Deskbar's own that reloads a cold session must wait, none when it may go: the five-hour window, with
+    /// the wake's <paramref name="points"/> added, would reach the SETTING's line (100 less the reserve setting, 85% by
+    /// default), whatever the shrinking reserve allows (ReserveAt) and whatever the pacing switch says.
+    /// </summary>
+    /// <remarks>
+    /// WHY (task 7b445bda, Petre's pick "A: hold cold wakes past 85%" on 2026-12-11). The reserve shrinks to 5% in the last
+    /// two hours before the reset (ReserveAt), so the line Deskbar's own work stops at climbs from 85% to 95%, and the pace
+    /// gives at least one slot below it. Each of Deskbar's own wakes of a session whose cache had expired (a stall ask, a
+    /// watch nudge, a reserve or machine-busy carry-on, a deploy check) then reloaded or compacted 150K to 230K tokens, about
+    /// a point each. Measured on 2026-12-08: the window went from 87% to 100% between 15:24 and 16:53, and from 86% to 100%
+    /// between 20:20 and 22:13, every task session idle, on those wakes. A warm session's wake costs a fraction of that and
+    /// still goes under the shrinking line; a cold one waits until the window resets below the setting's line.
+    ///
+    /// The wake's own cost is added to `used` so that a wake at 84.5% that costs two points does not carry the window past
+    /// 85%: the dead reckoning also ran about a point under the meter in those spells, and this margin covers that too.
+    /// Like Reserve, the usage watch's hold and the busy machine are left out: this asks only about the window.
+    /// </remarks>
+    /// <param name="input">The pace's input now (ClaudeSessions.PaceInputNow).</param>
+    /// <param name="points">What the wake is estimated to cost (ReloadSpread.Of), 0 when unknown.</param>
+    public static Maybe<string> ColdWakeHeld(PaceInput input, double points)
+    {
+        var line = 100 - input.Settings.Reserve;
+        var window = Target(input with { Hold = Maybe<string>.None, Busy = Maybe<string>.None, Settings = input.Settings with { On = true } });
+        return window.Used is { } used && used + Math.Max(0, points) >= line
+            ? Maybe.From(Inv($"the five-hour window is at {used:0}% and a cold session's wake costs about {Math.Max(0, points):0.#} points, so it waits for the reset below {line}%"))
+            : Maybe<string>.None;
+    }
+
     /// <summary>What the sum says, before the guards (see the header). ChangedAt is <c>At</c>.</summary>
     public static PaceDecision Target(PaceInput input)
     {

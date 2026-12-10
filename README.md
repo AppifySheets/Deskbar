@@ -1131,7 +1131,10 @@ pace". The last 15% of the five-hour window and 10% of the week are kept for you
 them it stops, and the manager is not woken for events either. That holds with pacing off too: off only drops the even
 spread, so a pull request's "merged" or "runs finished" nudge, a deploy check or a queued start waits for the reset
 like everything else of Deskbar's, and goes once usage is out of the reserve. The five-hour one shrinks over the last two hours
-before the reset, down to 5% in the last hour, since what is left at the reset is lost anyway. Set them beside the pace box, or with
+before the reset, down to 5% in the last hour, since what is left at the reset is lost anyway. That room is for
+sessions whose cache is still warm: a session gone cold costs about a point to wake, so past the setting itself (85% by
+default) Deskbar's own wakes of a cold session (a stalled task's ask, a watch nudge, a carry-on, a resume) wait for the
+reset, and the usage log says so. Set them beside the pace box, or with
 `deskbar.cmd usage-reserve <percent>` and `usage-reserve-week <percent>`. Your own clicks, comments, Reevaluate
 presses and messages to the manager are never held, even inside the reserve. While no slot is free, a message Deskbar
 writes to a session (a watch nudge, a deploy check, the manager's comment) waits in Deskbar and goes when one frees, a

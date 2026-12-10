@@ -19,6 +19,9 @@ namespace Deskbar.App;
 //     once and the queue drains.
 //     The cold tasks' "Waits to resume: " lines say why (NoteQueuedResumes, SpreadReason), and the trace says so once per
 //     held session (Hold).
+//   * THE SETTING'S LINE (task 7b445bda, ColdWakeHeld). Past the reserve setting's own line (85% by default, not the
+//     shrinking one the pace stops at), a cold resume waits for the reset whatever the spread says, and a warm one behind
+//     it passes as it does the spread. CommentWaker asks the same of Deskbar's messages.
 //   * THE COUNT. Wake admits the resume it issues (Admit): its estimated points count in the spread for Span, and come off
 //     the pace's even sum (PaceInputNow, ReloadsUnread) until the reckoning has seen a call of that task's sessions after it
 //     (a copy the resume started included, ReloadSpread's header). A wake that turns out not to reload after all (its last
@@ -87,24 +90,44 @@ public sealed partial class ClaudeSessions
             ? ReloadSpread.WaitsUntil(reloads, ReloadOf(resume.Session.Id), scheduler.Now)
             : Maybe<DateTimeOffset>.None;
 
-    // The words after "Waits to resume: " while the spread holds the head of the queue, and the tasks they belong on: the
-    // queued cold ones, which wait for the spread; a warm one is never held by it. None while it does not hold.
+    /// <summary>
+    /// Why a wake of Deskbar's own that would reload this session cold waits now, none when it may go or the session is
+    /// warm (UsagePace.ColdWakeHeld, task 7b445bda: past the reserve SETTING's line, 85% by default, a cold wake waits for
+    /// the reset however far the shrinking reserve has moved the pace's own line). Asked by the keeper's queue
+    /// (NextAdmitted) and by CommentWaker for every message of Deskbar's that would start a turn. Reads no transcript: the
+    /// session's last call as the reckonings saw it (ReloadOf), so a session this run never saw counts as cold.
+    /// Called on the UI thread.
+    /// </summary>
+    public Maybe<string> ColdWakeHeld(string sessionId) =>
+        ReloadOf(sessionId) is { Cold: true } cost ? UsagePace.ColdWakeHeld(PaceInputNow(), cost.Points) : Maybe<string>.None;
+
+    // Why the queued resume waits: past the setting's line for a cold one (ColdWakeHeld), else for the spread (SpreadHolds,
+    // in its own words). None when it may go.
+    Maybe<string> ResumeHeld(KeeperStep.Resume resume) =>
+        ColdWakeHeld(resume.Session.Id)
+            .Or(() => SpreadHolds(resume).Map(until => ReloadSpread.Reason(reloads, until, scheduler.Now, TimeZoneInfo.Local)));
+
+    // The words after "Waits to resume: " while the spread or the setting's line (ResumeHeld) holds the head of the queue,
+    // and the tasks they belong on: the queued cold ones, which wait for either; a warm one is held by neither. None while
+    // nothing holds it.
     Maybe<(string Reason, IReadOnlySet<Guid> Tasks)> SpreadReason() =>
         queue.IsEmpty
             ? Maybe<(string, IReadOnlySet<Guid>)>.None
-            : SpreadHolds(queue.Peek()).Map(until => (
-                ReloadSpread.Reason(reloads, until, scheduler.Now, TimeZoneInfo.Local),
+            : ResumeHeld(queue.Peek()).Map(reason => (
+                reason,
                 (IReadOnlySet<Guid>)queue.Where(resume => ReloadOf(resume.Session.Id).Cold).Select(resume => resume.TaskId).ToHashSet()));
 
-    // The next resume that is still wanted and that the spread lets go (see the header); none when the queue is empty or
-    // its head waits for the spread and no warm resume behind it can pass. A held head goes back to the front.
+    // The next resume that is still wanted and that neither the spread nor the setting's line holds (see the header and
+    // ResumeHeld); none when the queue is empty or its head waits and no warm resume behind it can pass. A held head goes
+    // back to the front.
     Maybe<KeeperStep.Resume> NextAdmitted()
     {
         var next = NextWanted();
         if (next.HasNoValue) return next;
         // A priority task's resume (Deskbar task 861bbb5a) is not held by the spread either: the spread paces usage, and the
-        // mark says its session does not wait for usage short of the last 5% (PriorityRuns).
-        var held = PriorityRuns(next.Value.TaskId) ? Maybe<DateTimeOffset>.None : SpreadHolds(next.Value);
+        // mark says its session does not wait for usage short of the last 5% (PriorityRuns). Nor by the setting's line
+        // (ResumeHeld, task 7b445bda), for the same reason.
+        var held = PriorityRuns(next.Value.TaskId) ? Maybe<string>.None : ResumeHeld(next.Value);
         if (held.HasNoValue) return next;
 
         var behind = queue.ToList();
@@ -112,7 +135,7 @@ public sealed partial class ClaudeSessions
         var warm = behind.FindIndex(resume => !ReloadOf(resume.Session.Id).Cold && !InKeepWarm(resume.Session.Id) && StillWanted(resume));
         queue = ImmutableQueue.CreateRange(behind.Where((_, at) => at != warm).Prepend(next.Value));
         Hold($"reload:spread:{next.Value.Session.Id}", $"claude sessions: the queued resume of {next.Value.Session.Id} ({ReloadOf(next.Value.Session.Id).Words}) waits, "
-            + ReloadSpread.Reason(reloads, held.Value, scheduler.Now, TimeZoneInfo.Local)
+            + held.Value
             + (warm >= 0 ? "; a warm one behind it goes meanwhile" : ""));
         return warm >= 0 ? Maybe.From(behind[warm]) : Maybe<KeeperStep.Resume>.None;
     }

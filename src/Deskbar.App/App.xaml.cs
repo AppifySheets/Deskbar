@@ -2893,7 +2893,11 @@ public partial class App : Application
             // Deskbar task 3fa342e8: a comment he posted with No to the reserve question waits while usage is inside the
             // reserve, and goes once it is not (the same reserve the question asked about, ReserveAsk). Passed here, not in
             // the initializer, because a restart's replay of a held comment runs inside the constructor.
-            inReserve: () => claudeSessions.InReserve().HasValue)
+            inReserve: () => claudeSessions.InReserve().HasValue,
+            // Deskbar task 7b445bda (Petre's "A: hold cold wakes past 85%"): past the reserve setting's own line, a message
+            // of Deskbar's that would wake a session gone cold waits for the reset, however far the shrinking reserve has
+            // moved the pace's line.
+            coldWakeHeld: claudeSessions.ColdWakeHeld)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).
