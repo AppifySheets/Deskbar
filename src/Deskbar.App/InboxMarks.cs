@@ -138,6 +138,10 @@ internal static class InboxMarks
         // behind it. New here, the mockup has no All tab; drawn on the same grid and strokes as the rest, and unlike every
         // state mark (no state is "all"), so it never reads as a line's state.
         ["all"] = [Box(2.25, 6.25, 11.5, 7.5, 2), S("M3.75 3.9h8.5"), S("M5.25 1.75h5.5")],
+        // The Inbox's Recent tab (Deskbar task 21476d41, the tasks added lately): a clock face, its hands at a little past
+        // the hour. Like "all" it is no state, so it never reads as a line's state; the ring alone would be the issue mark,
+        // so the hands are what tell it apart.
+        ["recent"] = [Ring(8, 8, 6), S("M8 4.6V8l2.4 1.5")],
         // The step kinds of a session's steps (ChatSteps, TasksWindow.Transcript.cs), and the marks a step row wears. Drawn on
         // the same grid and with the same strokes as the mockup's table above; the mockup has no step icons of its own, so
         // these are new: a page of text (read), a pencil (edit), a pencil on a line (write), a globe (web), three nodes joined

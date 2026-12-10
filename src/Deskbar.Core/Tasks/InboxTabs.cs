@@ -55,7 +55,15 @@ namespace Deskbar.Core.Tasks;
 // search by id, Closed or Snoozed list the matches as before. And the filters still decide what is listed: a pinned task
 // in another workspace shows under "Everywhere", not under "This workspace", since the Inbox only places what the List
 // lists (see THE INPUT above).
-public enum InboxTab { NeedsYou, Claude, Notes, All }
+//
+// A FIFTH TAB, RECENT (Deskbar task 21476d41, Petre: "let's have a recent tab where i see things i added recently, i often
+// want to open the task i just added and i want to see them easily"), is another way of looking, like All: the lines of
+// the tasks he added in the last week, newest first, whichever tab each one's state puts it in (InboxRecent has the
+// rules). Its lines are copies kept apart in InboxView.Recent, so a line's own Tab is still one of the first three, and
+// All and the other counts are untouched. The Pinned section does not come with it: the point of the tab is that the
+// line at its top is the task just added, and a pin above it would take that place. Declared last, so it is the row's
+// last card and no other tab's place on the row (or in the Left / Right keys' walk) changes.
+public enum InboxTab { NeedsYou, Claude, Notes, All, Recent }
 
 /// <summary>A filter that hides tasks, as a chip under the Inbox's header while the Filter sheet is folded (task e11a8854).</summary>
 public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForMerge }
@@ -113,7 +121,10 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // PC was the reason. It sits beside the usage limit, the other hold, and above it: it carries on by itself as soon as the
 // load drops, while the limit waits for a reset. Placed by the mark (ForMachine), so the section never disagrees with the
 // line's chip.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, MachineBusy, UsageLimit, NotStarted, DoFirst, Plan, QuickOnes, Someday, Matches }
+// AddedToday, AddedYesterday, AddedEarlier (Deskbar task 21476d41): the Recent tab's three parts, by the local day the
+// task was added (InboxRecent). They hold only the Recent tab's copies, never a line of the other tabs, so where they sit
+// in the order matters only among themselves: after Someday, before Matches, which stays last.
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, MachineBusy, UsageLimit, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -158,10 +169,18 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     public static readonly InboxView Empty = new(true, []);
 
     /// <summary>
+    /// The Recent tab's lines in the order they are drawn, newest first (Deskbar task 21476d41, InboxRecent.With): copies
+    /// of lines in <see cref="Lines"/>, with the Recent tab, a day section, no workspace run and no nesting. Kept apart
+    /// from <see cref="Lines"/> so that nothing counting or sorting those (All's count, the sort, the workspace runs, the
+    /// held counts) sees a line twice. Empty while the tabs do not apply.
+    /// </summary>
+    public IReadOnlyList<InboxLine> Recent { get; init; } = [];
+
+    /// <summary>
     /// A tab's count on its button: the lines whose own tab it is. All counts every line, each once. A pinned line is
     /// shown in every tab (<see cref="In"/>) but counted only in its own, so a pinned note does not make Needs you say 1.
     /// </summary>
-    public int Count(InboxTab tab) => Lines.Count(l => tab == InboxTab.All || l.Tab == tab);
+    public int Count(InboxTab tab) => tab == InboxTab.Recent ? Recent.Count : Lines.Count(l => tab == InboxTab.All || l.Tab == tab);
 
     /// <summary>
     /// How many of a tab's lines carry the working mark (<see cref="InboxMark.Working"/>), the lines whose icon spins: the
@@ -176,13 +195,14 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// line). The Claude card asks it for the two holds (task 635f96d2): <see cref="InboxMark.UsageLimit"/> and
     /// <see cref="InboxMark.MachineBusy"/>, and for the queued lines (task 0a64f87a, <see cref="InboxMark.WaitsForSlot"/>).
     /// </summary>
-    public int Marked(InboxTab tab, InboxMark mark) => Lines.Count(l => l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
+    public int Marked(InboxTab tab, InboxMark mark) =>
+        tab == InboxTab.Recent ? Recent.Count(l => l.Mark == mark) : Lines.Count(l => l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
 
     /// <summary>
     /// A tab's lines, in the order they are drawn. All's are every line in the order Split left them: by tab, then by
     /// section, then the List's order (see the header).
     /// </summary>
-    public IReadOnlyList<InboxLine> In(InboxTab tab) => Lines.Where(l => Holds(tab, l)).ToArray();
+    public IReadOnlyList<InboxLine> In(InboxTab tab) => tab == InboxTab.Recent ? Recent : Lines.Where(l => Holds(tab, l)).ToArray();
 
     /// <summary>The tab that holds a task's line, none when the Inbox has no line for it. Never All: a line's own tab.</summary>
     public Maybe<InboxTab> TabOf(Guid id) => Lines.TryFirst(l => l.Id == id).Map(l => l.Tab);
@@ -196,8 +216,11 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     public Maybe<InboxTab> TabToShow(Guid id, InboxTab onShow) =>
         Lines.TryFirst(l => l.Id == id).Map(l => Holds(onShow, l) ? onShow : l.Tab);
 
-    // A pinned line (task be98c892) is held by every tab, on top; any other by its own tab and by All.
-    static bool Holds(InboxTab tab, InboxLine line) => tab == InboxTab.All || line.Tab == tab || line.Section == InboxSection.Pinned;
+    // A pinned line (task be98c892) is held by every tab, on top; any other by its own tab and by All. Recent (task
+    // 21476d41) holds the lines it has a copy of, so a task just added and shown while Recent is on show keeps Recent on
+    // show, and one added more than a week ago takes the user to its own tab.
+    bool Holds(InboxTab tab, InboxLine line) =>
+        tab == InboxTab.Recent ? Recent.Any(r => r.Id == line.Id) : tab == InboxTab.All || line.Tab == tab || line.Section == InboxSection.Pinned;
 }
 
 public static class InboxTabs
@@ -208,6 +231,7 @@ public static class InboxTabs
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Merges or InboxSection.Deploys
             or InboxSection.Finished => InboxTab.NeedsYou,
         InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.NotStarted => InboxTab.Claude,
+        InboxSection.AddedToday or InboxSection.AddedYesterday or InboxSection.AddedEarlier => InboxTab.Recent,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
@@ -241,6 +265,10 @@ public static class InboxTabs
         InboxSection.Plan => ("Plan", "important, not urgent"),
         InboxSection.QuickOnes => ("Quick ones", "urgent, not important"),
         InboxSection.Someday => ("Someday", "neither"),
+        // The Recent tab's days (task 21476d41): by when the task was added, on the local clock.
+        InboxSection.AddedToday => ("Added today", ""),
+        InboxSection.AddedYesterday => ("Yesterday", ""),
+        InboxSection.AddedEarlier => ("Earlier", $"the last {InboxRecent.Days} days"),
         _ => ("Matches", ""),
     };
 

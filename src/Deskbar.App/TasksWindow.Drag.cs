@@ -121,7 +121,10 @@ public partial class TasksWindow
         // another cell stays, and neither is the slim List (TasksBoard.View), so its drags stay too. A subtask's entry
         // dragged out of its parent's thread is not stopped (review of this change): freeing it is no reorder, and it
         // only lands where the sort puts it.
-        var sorted = latest is { Matrix: false, Slim: false, Sort: not TaskSort.Own };
+        // The Inbox's Recent tab (task 21476d41) is always sorted, newest added first, so a drop there would come back
+        // the same way; its lines are dragged on the tabs that keep their order.
+        var sorted = latest is { Matrix: false, Slim: false, Sort: not TaskSort.Own }
+            || latest is { Inbox.Tabbed: true } && inboxTab == InboxTab.Recent;
         if (fromThread)
         {
             // Only an entry inside the drag surface: the surface is what sees the release and lets the press go, and a

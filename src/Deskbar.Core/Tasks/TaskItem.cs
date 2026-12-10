@@ -492,6 +492,17 @@ public sealed record TaskItem(
     /// </summary>
     public bool PinnedOnTop { get; init; }
 
+    /// <summary>
+    /// Whether a Claude session filed this task from its own work: `task later`, `task add --session` or `task subtask`
+    /// (TaskBoard.AddNoteFrom and AddSubtask). Every other task counts as one Petre added: the add boxes, `task add` from
+    /// his scripts or the manager session (which has no task and so no --session), and a session's `task new` for the
+    /// request he typed into its terminal. What it is for: the Inbox's Recent tab (Deskbar task 21476d41, InboxRecent)
+    /// lists the tasks HE added lately, and without this every subtask and follow-up a session files would push his own
+    /// notes down that list. Set once, when the task is made, and never changed. An init property like the flags,
+    /// stored as an optional `filedBySession` written only when true; a task saved before it existed reads as his.
+    /// </summary>
+    public bool FiledBySession { get; init; }
+
     /// <summary>Whether the task is snoozed (<see cref="SnoozedUntil"/>): hidden from the bar and the panel's usual views.</summary>
     public bool IsSnoozed => SnoozedUntil.HasValue;
 

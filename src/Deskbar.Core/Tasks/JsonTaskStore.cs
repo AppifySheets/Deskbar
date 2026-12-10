@@ -292,7 +292,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // TaskItem.FixedBy (Deskbar task 29187cc1): the id of the task whose work fixed this one, or null. Written only
         // when set. Still version 2: an older build drops it on its next save, which costs the link and never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        Guid? FixedBy = null);
+        Guid? FixedBy = null,
+        // TaskItem.FiledBySession (Deskbar task 21476d41): a Claude session filed the task from its own work. Written only
+        // when true and read tolerantly like the other flags. Still version 2: an older build drops it on its next save,
+        // which only lets that task into the Inbox's Recent tab, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? FiledBySession = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -459,7 +464,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 : null,
             t.Batch ? true : null,
             t.MoveOffered ? true : null,
-            t.FixedBy.HasValue ? t.FixedBy.Value : null);
+            t.FixedBy.HasValue ? t.FixedBy.Value : null,
+            t.FiledBySession ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -596,6 +602,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             // Deskbar task 29187cc1: absent means fixed by nothing. A link naming a task no longer on the board reads as
             // none (TaskBoard.FixedByTarget), as a stale duplicateOf does.
             FixedBy = d.FixedBy is { } fixer ? fixer : Maybe<Guid>.None,
+            // Deskbar task 21476d41: absent, or anything but true, reads as a task Petre added.
+            FiledBySession = d.FiledBySession == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

@@ -222,6 +222,9 @@ public partial class TasksWindow
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
           + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
+          // The Recent tab's lines (task 21476d41): midnight moves a line from "Added today" to "Yesterday" with no other
+          // line changing, so their sections are part of the signature too.
+          + "|" + string.Join(',', inbox.Recent.Select(l => $"{l.Id}{l.Section}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}{r.Cost?.Dollars}"))
           + InboxPageSignature(view) + ManagerPageSignature();
 
@@ -255,7 +258,9 @@ public partial class TasksWindow
             // InboxWorkspaceGroups.CaptionAt says where): its own small caption over the run.
             if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index) is { HasValue: true, Value: var run })
                 Rows.Children.Add(WorkspaceCaption(view, run.Workspace, run.Count));
-            var row = rows[line.Id];
+            // The Recent tab (task 21476d41) draws no nesting: its parent may not be in the tab, so a subtask is its own
+            // line with the parent named in front of its title ("↳ Parent › title", which ParentTitle gives every subtask).
+            var row = inbox.Tabbed && inboxTab == InboxTab.Recent && rows[line.Id].Nested ? rows[line.Id] with { Nested = false } : rows[line.Id];
             closing[row.Id] = row.Closing;
             Rows.Children.Add(InboxLineOf(row, line));
         }
@@ -286,6 +291,8 @@ public partial class TasksWindow
         InboxTab.Notes => "No notes here. \"+ New\" writes one.",
         // All is empty only when the other three are, which the view's own empty text says first (DrawInbox reads it when
         // no group has a row); this is for a filter that leaves the groups but none of their lines on show.
+        // Recent (task 21476d41) lists only what he added in the last week, so an empty one says that, not "nothing here".
+        InboxTab.Recent => $"Nothing you added in the last {InboxRecent.Days} days. \"+ New\" writes a note.",
         _ => "Nothing here. \"+ New\" writes a note.",
     };
 
@@ -314,7 +321,9 @@ public partial class TasksWindow
         // 2. The tabs, equal widths, 6 DIP apart: Needs you, Claude, Notes, then All, the one that holds the other three's
         //    lines together (the owner: "let's add all tasks here as well"). All is last: the first three are where a line
         //    is sorted to, read left to right by urgency, and All is the sum of them, so it stands at the row's end as a
-        //    total does. Four cards still fit the panel's narrowest width (360 DIP: about 80 DIP a card).
+        //    total does. Then Recent (task 21476d41, InboxRecent), the tasks he added lately, newest first: another way of
+        //    looking at the same lines, like All, so it stands beside All at the end. Five cards share the panel's
+        //    narrowest width (360 DIP: about 65 DIP a card), so a card's number row shrinks to fit there (TabButton).
         var tabs = new Grid { Margin = new Thickness(0, 10, 0, 0) };
         var order = Enum.GetValues<InboxTab>();
         order.Select((tab, i) => (tab, i)).ToList().ForEach(x =>
@@ -448,15 +457,14 @@ public partial class TasksWindow
             numbers.Children.Add(of);
         }
         var content = new StackPanel();
-        // A horizontal row neither wraps nor trims, so at the narrowest panel (360 DIP, about 65 DIP inside a card) a card
-        // with "of 112" (task e11a8854) is wider than its face. Its row therefore shrinks to fit when, and only when, it
-        // does not: a Viewbox that scales down, never up, so at every usual width it is drawn exactly as the other cards'
-        // rows are.
-        content.Children.Add(hidden || holds.Any
-            ? new Viewbox { Child = numbers, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }
-            : numbers);
+        // A horizontal row neither wraps nor trims, so at the narrowest panel a card with "of 112" (task e11a8854) was
+        // wider than its face. Its row therefore shrinks to fit when, and only when, it does not: a Viewbox that scales
+        // down, never up, so at every usual width it is drawn exactly as before. Since the fifth card (Recent, task
+        // 21476d41) every card's row goes in one: at 360 DIP a card is about 50 DIP inside, and a mark beside a
+        // three-digit count is wider than that.
+        content.Children.Add(new Viewbox { Child = numbers, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left });
         var caption = Text(name, 12, chosen ? InboxLook.Ink : InboxLook.Ink2, chosen ? FontWeights.SemiBold : FontWeights.Normal, new Thickness(0, 3, 0, 0));
-        // Four cards share the row now, so at the narrowest panel a long name ends in "…" rather than spilling out of its card.
+        // Five cards share the row now, so at the narrowest panel a long name ends in "…" rather than spilling out of its card.
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
         content.Children.Add(caption);
         var face = new Grid();
@@ -547,6 +555,8 @@ public partial class TasksWindow
         InboxTab.NeedsYou => ("Needs you", "ask", InboxLook.Amber),
         InboxTab.Claude => ("Claude", "working", InboxLook.Blue),
         InboxTab.Notes => ("Notes", "note", InboxLook.Ink2),
+        // Recent (task 21476d41) holds every state too, so like All it wears a mark of its own, a clock, in the quiet ink.
+        InboxTab.Recent => ("Recent", "recent", InboxLook.Ink2),
         _ => ("All", "all", InboxLook.Ink2),
     };
 
@@ -622,7 +632,7 @@ public partial class TasksWindow
         var views = new StackPanel { Orientation = Orientation.Horizontal };
         var inbox = ViewButton("inbox", "Inbox", shown == "Inbox", () => Actions?.ShowInbox?.Invoke(true));
         // The toolbar's Inbox chip used to carry this; the foot is now the Inbox's one entry, so it says what it opens.
-        inbox.ToolTip = "The tasks in tabs: what needs you, what Claude has, your notes, and all of them";
+        inbox.ToolTip = "The tasks in tabs: what needs you, what Claude has, your notes, all of them, and the ones you added lately";
         views.Children.Add(inbox);
         views.Children.Add(ViewButton("list", "List", shown == "List", () => Actions?.ShowMatrix(false)));
         if (view.MatrixAllowed) views.Children.Add(ViewButton("grid", "Matrix", shown == "Matrix", () => Actions?.ShowMatrix(true)));

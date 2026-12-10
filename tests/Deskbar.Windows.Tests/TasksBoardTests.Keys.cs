@@ -153,10 +153,13 @@ public partial class TasksBoardTests
         PressKey(t, Key.Right);
         PressKey(t, Key.Right);
         Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
+        // Recent (Deskbar task 21476d41) is the last card, so the walk stops there.
         PressKey(t, Key.Right);
-        Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
+        Assert.Equal(InboxTab.Recent, t.Window.InboxTabShown);
+        PressKey(t, Key.Right);
+        Assert.Equal(InboxTab.Recent, t.Window.InboxTabShown);
         PressKey(t, Key.Left);
-        Assert.Equal(InboxTab.Notes, t.Window.InboxTabShown);
+        Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
     });
 
     [Fact]
