@@ -364,6 +364,8 @@ public partial class FloatingBar
         var room = docked ? LineRoom() : null;
         var roomMoved = room is { } r && (taskLineRoom is not { } was || Math.Abs(r - was) > 0.5);
         if ((slots == taskListSlots && !roomMoved) || TaskListMustWait) return;
+        // Deskbar task b9c159ef: a list that keeps changing size shows here, one line per repaint the pass asks for.
+        if (ClickTrace.On) ClickTrace.Write($"task list: fit slots {taskListSlots} -> {slots} room {taskLineRoom:F1} -> {room:F1}");
         taskListSlots = slots;
         if (room is not null) taskLineRoom = room;
         PaintTaskList();
@@ -375,6 +377,10 @@ public partial class FloatingBar
     // Whether the last paint folded any kind into its button (KindsToFoldNow), its buttons on show or not: a selected line it
     // kept leaves no button, and the selection moving off it must still fold it (PaintTaskSelection).
     bool kindsFolded;
+
+    // The kinds the last paint folded, for the trace's line when they change (Deskbar task b9c159ef, PaintTaskList).
+    IReadOnlySet<BarKind> lastKindsFolded = NoKindsFolded;
+    static string KindsText(IReadOnlySet<BarKind> kinds) => kinds.Count == 0 ? "none" : string.Join(",", kinds.Order());
 
     // WHICH KINDS FOLD (task 700c05fa; BarKinds.FoldOrder, FloatingBar.KindButtons.cs): none while every line fits, else
     // the fewest, least urgent first, after which the lines left fit. "Fit" is the list as it would be drawn, the Waiting on
@@ -388,20 +394,31 @@ public partial class FloatingBar
     // The room does not depend on which lines are drawn (LineRoom), only on the kind buttons' row above them: folding
     // shows that row, which leaves less room, which can only fold more; unfolding hides it, which leaves more, which can
     // only keep the lines. And a folded line's height is not forgotten (foldHeightKeys): were it forgotten, a guess
-    // lower than its real height could unfold it, its real height fold it again, and so on.
+    // lower than its real height could unfold it, its real height fold it again, and so on. That needs each line weighed
+    // under the key it has in the list weighed (HeightKeyOf's `lines`), the one it is drawn and measured under, never the
+    // key the last paint's list gave it: in the Inbox look the first waiting line's key says it carries the caption, and
+    // weighed against the last paint's lists, the folded questions' first line lost the caption from its key, was unknown,
+    // counted short, unfolded, and folded again on every paint (Deskbar task b9c159ef, a user's report of a list that
+    // "could not figure out its size").
     // The list weighed is the one the paint draws: the lines in their undo window among them (WithPendingCloses), so
     // closing a line on a full bar does not unfold a kind above it while its Undo is under the pointer (Ruling 10); and
     // the selected line never folds into a button (FoldedKindLines' `keep`), as FoldSubtasks and FoldWaiting keep it too.
     IReadOnlySet<BarKind> KindsToFoldNow(IReadOnlyList<TaskLine> mine, IReadOnlyList<KindTaken> taken, IReadOnlySet<Guid> underOpenParent)
     {
-        // Each line's height key worked out once for the whole decision: the same line comes up in up to six lists.
-        var keyOf = new Dictionary<TaskLine, string>();
+        // Each line's height key worked out once for the whole decision: the same line comes up in up to six lists. Once
+        // per caption or none, since the key says whether the line carries the Inbox caption in the list weighed.
+        var keyOf = new Dictionary<(TaskLine, bool), string>();
+        string KeyOf(TaskLine line, IReadOnlyList<TaskLine> list)
+        {
+            var at = (line, CarriesCaption(line, list));
+            return keyOf.TryGetValue(at, out var key) ? key : keyOf[at] = HeightKeyOf(line, list);
+        }
         return BarKinds.KindsToFold(kinds =>
         {
             var off = FoldedKindLines(taken, kinds, selection.Current).OffTheList;
             var flat = mine.Where(l => !off.Contains(l.Id)).ToArray();
             var lines = FoldSubtasks(WithPendingCloses(flat, pendingCloses), Subtasks, underOpenParent, selection.Current);
-            return LinesFit(FoldWaiting(lines, WaitingKept, selection.Current), line => keyOf.TryGetValue(line, out var key) ? key : keyOf[line] = HeightKeyOf(line));
+            return LinesFit(FoldWaiting(lines, WaitingKept, selection.Current), KeyOf);
         });
     }
 
@@ -411,14 +428,15 @@ public partial class FloatingBar
     // folded, so it is never drawn and its height is never learnt: counted at the tallest (a note wrapped onto two
     // lines), a kind could stay folded for good with room for all its lines. Counted short, the kind unfolds, its lines
     // are drawn and measured (foldHeightKeys keeps them), and if they do not fit after all it folds again: one flip.
-    bool LinesFit(WaitingFold fold, Func<TaskLine, string> keyOf)
+    bool LinesFit(WaitingFold fold, Func<TaskLine, IReadOnlyList<TaskLine>, string> keyOf)
     {
         var lines = WithGroupStarts(fold.Lines);
         var count = lines.Count + (fold.Any ? 1 : 0);
         var docked = SizeToContent == SizeToContent.Manual;
         if (count <= TaskListSlots) return true;
         if (!docked || taskLineRoom is not { } room) return count <= TaskSlotsNow;
-        var keys = lines.Select(keyOf).ToArray();
+        // Each line under the key it has in THESE lines, as the paint would draw them (HeightKeyOf).
+        var keys = lines.Select(line => keyOf(line, lines)).ToArray();
         foldHeightKeys.UnionWith(keys);
         var known = keys.Select(key => taskLineHeights.TryGetValue(key, out var h) ? h : (double?)null).ToList();
         if (fold.Any) known.Insert(Math.Min(fold.At, known.Count), waitingGroupHeight);
@@ -438,7 +456,7 @@ public partial class FloatingBar
     {
         if (taskListExpanded || LineRoom() is not { } room) return Maybe<int>.None;
         RememberLineHeights();
-        var known = allTaskLines.Select(line => taskLineHeights.TryGetValue(HeightKeyOf(line), out var h) ? h : (double?)null).ToList();
+        var known = allTaskLines.Select(line => taskLineHeights.TryGetValue(HeightKeyOf(line, allTaskLines), out var h) ? h : (double?)null).ToList();
         // The Waiting on you group line (FoldWaiting) takes a place among the lines, at its own height once laid out.
         if (waitingFold.Any) known.Insert(Math.Min(waitingFold.At, known.Count), waitingGroupHeight);
         var tallest = known.OfType<double>().DefaultIfEmpty(0).Max();
@@ -481,9 +499,9 @@ public partial class FloatingBar
     void RememberLineHeights()
     {
         (taskLinesPanel?.Children.OfType<Button>() ?? []).Where(b => b.Tag is TaskLine && b.ActualHeight > 0).ToList()
-            .ForEach(b => taskLineHeights[HeightKeyOf((TaskLine)b.Tag)] = b.ActualHeight + b.Margin.Top + b.Margin.Bottom);
+            .ForEach(b => taskLineHeights[HeightKeyOf((TaskLine)b.Tag, shownTaskLines)] = b.ActualHeight + b.Margin.Top + b.Margin.Bottom);
         // The lines drawn, and the ones a folded kind took off (task 700c05fa, foldHeightKeys).
-        var current = allTaskLines.Select(HeightKeyOf).Concat(foldHeightKeys).ToHashSet();
+        var current = allTaskLines.Select(line => HeightKeyOf(line, allTaskLines)).Concat(foldHeightKeys).ToHashSet();
         taskLineHeights.Keys.Where(key => !current.Contains(key)).ToList().ForEach(key => taskLineHeights.Remove(key));
         // The group line's height (one line of text, so its words never change it; the text size does, and the next
         // layout reads it again).
@@ -498,7 +516,10 @@ public partial class FloatingBar
     // What a line's height follows: everything it shows, and the text size.
     // Since Ruling 41 a line's text can wrap to two lines, so the width it is laid out at is part of the key as well:
     // the same line is one line on a wide list and two on a narrow one.
-    string HeightKeyOf(TaskLine line) => $"{TextOffset}|{Math.Round(taskLinesPanel?.ActualWidth ?? 0)}|{ShapeOf(line)}{InboxBarHeightKey(line)}";
+    // `lines` is the list the line is weighed or drawn in: in the Inbox look its key says whether it carries the caption
+    // there (InboxBarHeightKey).
+    string HeightKeyOf(TaskLine line, IReadOnlyList<TaskLine> lines) =>
+        $"{TextOffset}|{Math.Round(taskLinesPanel?.ActualWidth ?? 0)}|{ShapeOf(line)}{InboxBarHeightKey(line, lines)}";
 
     // Expanded in place, at most this many lines show and the rest scroll (PR A review, Important 3): dozens of
     // migrated notes must not push the workspace rows off a docked bar.
@@ -1292,6 +1313,10 @@ public partial class FloatingBar
         var fold = taskListExpanded ? WaitingFold.None(unfolded) : FoldWaiting(unfolded, WaitingKept, selection.Current);
         var all = WithGroupStarts(fold.Lines);
         allTaskLines = all;
+        // Deskbar task b9c159ef: a fold that flips from paint to paint shows here, one line per change of the kinds folded.
+        if (ClickTrace.On && !folded.SetEquals(lastKindsFolded))
+            ClickTrace.Write($"task list: kinds folded {KindsText(lastKindsFolded)} -> {KindsText(folded)} room={taskLineRoom:F1} slots={slots} lines={all.Count}");
+        lastKindsFolded = folded;
         var problem = taskService.LoadProblem;
         // The manager's question is part of the shape (task 61e4d143), so asking, replacing or clearing it repaints.
         var managerAsk = ManagerAsks?.Invoke();

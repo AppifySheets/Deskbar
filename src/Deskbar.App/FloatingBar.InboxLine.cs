@@ -52,8 +52,11 @@ public partial class FloatingBar
     internal const string InboxBarCaptionTag = "inbox-bar-caption";
     internal const string InboxBarMarkTag = "inbox-bar-mark";
 
-    // What a line's height follows in the Inbox look, beyond today's key (HeightKeyOf): the look itself, and the caption.
-    string InboxBarHeightKey(TaskLine line) => InboxBarOn ? $"|inbox|{CaptionCount(line)}" : "";
+    // What a line's height follows in the Inbox look, beyond today's key (HeightKeyOf): the look itself, and whether it
+    // carries the caption among `lines`, the list it is weighed or drawn in. Only whether: the caption is one row whatever
+    // its number. The list is the caller's, never the last paint's, or the fold decision would weigh a list under the keys
+    // another list gave its lines (Deskbar task b9c159ef, see KindsToFoldNow's WHY IT SETTLES).
+    string InboxBarHeightKey(TaskLine line, IReadOnlyList<TaskLine> lines) => InboxBarOn ? $"|inbox|{CarriesCaption(line, lines)}" : "";
 
     /// <summary>
     /// Whether Deskbar reads Claude's activity now (the App's ClaudeTaskActions.KnowsActivity, task ff885580): only then is
@@ -115,9 +118,11 @@ public partial class FloatingBar
     // own (the questions and the Done tasks, TaskBoard.Pinned); its size is taken before the fold, so the lines folded
     // into "+N more waiting on you" count too.
     int? CaptionCount(TaskLine line) =>
-        line.GroupKey == "waiting" && shownTaskLines.FirstOrDefault(l => l.GroupKey == "waiting")?.Id == line.Id
-            ? unfoldedTaskLines.Count(l => l.GroupKey == "waiting")
-            : null;
+        CarriesCaption(line, shownTaskLines) ? unfoldedTaskLines.Count(l => l.GroupKey == "waiting") : null;
+
+    // Whether the line heads the Waiting on you block among these lines, and so carries the caption there.
+    static bool CarriesCaption(TaskLine line, IReadOnlyList<TaskLine> lines) =>
+        line.GroupKey == "waiting" && lines.FirstOrDefault(l => l.GroupKey == "waiting")?.Id == line.Id;
 
     double InboxBarMarkSize => Math.Round(Text(9.5) * 1.5);
 
