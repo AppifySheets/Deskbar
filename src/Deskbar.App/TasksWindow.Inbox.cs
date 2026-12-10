@@ -221,6 +221,8 @@ public partial class TasksWindow
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
           + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued}|"
+          // The folded workspaces (task 3bec9b6d): a caption's click moves no line in the view, only what is drawn.
+          + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           // The Recent tab's lines (task 21476d41): midnight moves a line from "Added today" to "Yesterday" with no other
           // line changing, so their sections are part of the signature too.
@@ -245,6 +247,7 @@ public partial class TasksWindow
         var rows = view.Groups.SelectMany(g => g.Rows).ToDictionary(r => r.Id);
         var lines = (inbox.Tabbed ? inbox.In(inboxTab) : inbox.Lines).Where(l => rows.ContainsKey(l.Id)).ToArray();
         var captions = new List<string>();
+        var folded = FoldedNow(view);
         InboxSection? above = null;
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
@@ -255,9 +258,13 @@ public partial class TasksWindow
                 above = line.Section;
             }
             // Under "Everywhere", a workspace's run inside a section that holds more than one (task 5fbb78ea,
-            // InboxWorkspaceGroups.CaptionAt says where): its own small caption over the run.
-            if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index) is { HasValue: true, Value: var run })
-                Rows.Children.Add(WorkspaceCaption(view, run.Workspace, run.Count));
+            // InboxWorkspaceGroups.CaptionAt says where): its own small caption over the run. A folded workspace's run
+            // keeps its caption even alone in its section (task 3bec9b6d), since the caption is the way back to its lines.
+            if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index, folded) is { HasValue: true, Value: var run })
+                Rows.Children.Add(WorkspaceCaption(view, run.Workspace, run.Count, folded.Contains(InboxWorkspaceGroups.FoldKey(run.Workspace))));
+            // A folded workspace's lines are not drawn at all (task 3bec9b6d): only the caption above stands for them. The
+            // Recent tab's copies have no workspace run (InboxView.Recent), so a fold never hides a task just added there.
+            if (InboxWorkspaceGroups.Folded(line, folded)) continue;
             // The Recent tab (task 21476d41) draws no nesting: its parent may not be in the tab, so a subtask is its own
             // line with the parent named in front of its title ("↳ Parent › title", which ParentTitle gives every subtask).
             var row = inbox.Tabbed && inboxTab == InboxTab.Recent && rows[line.Id].Nested ? rows[line.Id] with { Nested = false } : rows[line.Id];
@@ -267,8 +274,9 @@ public partial class TasksWindow
         Headers = captions;
         // THE LINES DRAWN, IN THEIR ORDER, as the List's Keys are (the tester's M1): F2 edits the selected line only when
         // it is on show (EditSelected reads Keys), so a selection in another tab is no longer renamed with no editor
-        // drawn, which held every redraw (MustWait) until Esc.
-        Keys = lines.Select(l => l.Id).ToArray();
+        // drawn, which held every redraw (MustWait) until Esc. A folded workspace's lines are not drawn, so they are not
+        // keys either, and the arrow keys step over them (task 3bec9b6d).
+        Keys = lines.Where(l => !InboxWorkspaceGroups.Folded(l, folded)).Select(l => l.Id).ToArray();
         EmptyText.Text = !inbox.Tabbed || view.Groups.All(g => g.Rows.Count == 0) ? view.EmptyText : EmptyTabText(inboxTab);
         EmptyText.Foreground = InboxLook.Ink3;
         EmptyText.Visibility = lines.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -690,18 +698,61 @@ public partial class TasksWindow
     // the section's lines are its, as the line's chip names it, so the caption and the chips below read as one thing. It
     // is indented under the section's caption and quieter than it (no capitals), since it divides a section rather than
     // the tab. Tagged as a caption, so the keys and clicks that skip captions skip it too.
-    static UIElement WorkspaceCaption(TasksView view, Maybe<Guid> workspace, int count)
+    //
+    // A CLICK FOLDS IT (task 3bec9b6d, "ability to collapse workspaces"): the caption is a button, a chevron in front of
+    // the dot says which way it stands (down: its lines show; right: folded), and a click hides or shows the workspace's
+    // lines in every section and tab at once (TasksBoard.FoldWorkspace). The count stays the run's full count while
+    // folded, so the caption still says how much is behind it. Named after the workspace, with "expanded" or "collapsed"
+    // as its item status, the way the Filter button reports its sheet.
+    UIElement WorkspaceCaption(TasksView view, Maybe<Guid> workspace, int count, bool folded)
     {
         var place = workspace.Bind(id => view.Places.TryFirst(p => !p.IsGroup && p.Workspace == id));
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 6, 10, 2), Tag = "task-group" };
+        var name = place.Map(p => p.Name).GetValueOrDefault("No workspace");
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        // The chevron sits in the room the caption's left margin had, so the dot and the name stay where they were.
+        line.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
         if (place.HasValue)
             line.Children.Add(new System.Windows.Shapes.Ellipse
             {
                 Width = 7, Height = 7, Fill = place.Value.Colour ?? InboxLook.Ink3, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
             });
-        line.Children.Add(Text(place.Map(p => p.Name).GetValueOrDefault("No workspace"), 12, InboxLook.Ink2, FontWeights.SemiBold));
+        line.Children.Add(Text(name, 12, InboxLook.Ink2, FontWeights.SemiBold));
         line.Children.Add(Text($"{count}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(6, 0, 0, 0)));
-        return line;
+        var key = InboxWorkspaceGroups.FoldKey(workspace);
+        var button = InboxButton(line, name, () => Actions?.FoldWorkspace?.Invoke(key, !folded), new Thickness(0, 1, 6, 1), Brushes.Transparent, 5);
+        button.Margin = new Thickness(4, 6, 10, 2);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Tag = "task-group";
+        button.ToolTip = folded ? $"Show {name}'s lines" : $"Fold {name}'s lines away, in every section";
+        AutomationProperties.SetItemStatus(button, folded ? "collapsed" : "expanded");
+        return button;
+    }
+
+    // THE WORKSPACES FOLDED FOR THIS DRAW (task 3bec9b6d): the saved ones, less any whose line the panel is about to point
+    // at. A task just added (the glow) or the task whose page is open must not be hidden behind a fold, so its workspace
+    // is unfolded, for good, as a click on its caption would. The save runs after this draw (BeginInvoke), since it
+    // redraws the panel, and a redraw inside a draw doubles rows.
+    // NOT a terminal brought to the front (inboxRevealPending): alt-tabbing to a folded workspace's terminal is an
+    // everyday thing, and each one would undo the fold (review finding). The selection and the tab still follow it; the
+    // folded caption says where its line is.
+    IReadOnlySet<Guid> FoldedNow(TasksView view)
+    {
+        var (folded, unfold) = FoldedFor(view);
+        if (unfold.Count > 0 && Actions?.FoldWorkspace is { } fold) Dispatcher.BeginInvoke(() => unfold.ToList().ForEach(key => fold(key, false)));
+        return folded;
+    }
+
+    // What FoldedNow draws with, and the workspaces it unfolds, without unfolding anything: InboxSignature reads it too, so
+    // a glow set after the line's first draw (TasksBoard.ShowAdded refreshes, then glows) changes the signature and the
+    // redraw it asks for is not skipped as already drawn (review finding). Every line of the Inbox, not only the tab's,
+    // so the two agree.
+    (IReadOnlySet<Guid> Folded, IReadOnlyList<Guid> Unfold) FoldedFor(TasksView view)
+    {
+        if (view.FoldedWorkspaces.Count == 0 || view.Inbox is not { } inbox) return (view.FoldedWorkspaces, []);
+        var wanted = new[] { inboxGlowPending, inboxPage }.OfType<Guid>().ToHashSet();
+        var unfold = inbox.Lines.Where(l => wanted.Contains(l.Id) && InboxWorkspaceGroups.Folded(l, view.FoldedWorkspaces))
+            .Select(l => InboxWorkspaceGroups.FoldKey(l.Group!.Value)).Distinct().ToArray();
+        return unfold.Length == 0 ? (view.FoldedWorkspaces, []) : (view.FoldedWorkspaces.Except(unfold).ToHashSet(), unfold);
     }
 
     static TextBlock Text(string text, double size, Brush ink, FontWeight? weight = null, Thickness? margin = null) => new()

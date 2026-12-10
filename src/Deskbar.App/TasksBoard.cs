@@ -577,6 +577,8 @@ public sealed partial class TasksBoard : IDisposable
             FilterWaitingForMerge = FilterWaitingForMerge,
             // The Inbox's "By workspace" checkbox (task 522f234d; GroupByWorkspace).
             GroupByWorkspace = GroupByWorkspace,
+            // A workspace caption's click in the Inbox (task 3bec9b6d; FoldWorkspace).
+            FoldWorkspace = FoldWorkspace,
             // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
             OpenTasksInWindows = OpenTasksInWindows,
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
@@ -1467,6 +1469,20 @@ public sealed partial class TasksBoard : IDisposable
     {
         // A no-op write when it is already so (SaveTasksPanel compares); the redraw below then still runs, harmlessly.
         _ = manager.SaveTasksPanel(PanelState with { UngroupWorkspaces = !on });
+        Refresh();
+    }
+
+    /// <summary>
+    /// A click on a workspace's caption in the Inbox (task 3bec9b6d): folds the workspace, so its lines are hidden in every
+    /// section and every tab, or shows them again. <paramref name="key"/> is InboxWorkspaceGroups.FoldKey of the run (its
+    /// workspace's id, Guid.Empty for the run with no workspace). Saved at once and kept across opens and restarts
+    /// (AppState.InboxFoldedWorkspaces), as the Filter sheet's boxes are, so the redraw reads it back from the state.
+    /// </summary>
+    public void FoldWorkspace(Guid key, bool fold)
+    {
+        var folded = manager.State.InboxFoldedWorkspaces;
+        if (folded.Contains(key) == fold) return;
+        _ = manager.SaveInboxFoldedWorkspaces(fold ? [.. folded, key] : folded.Where(k => k != key).ToArray());
         Refresh();
     }
 
@@ -3381,6 +3397,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     public bool GroupsByWorkspace { get; init; } = true;
 
     /// <summary>
+    /// The workspaces folded in the Inbox (task 3bec9b6d), by InboxWorkspaceGroups.FoldKey: their lines are not drawn, only
+    /// their captions. Set by the Inbox's half of the board (TasksBoard.WithInbox); empty wherever the Inbox is not drawn.
+    /// </summary>
+    public IReadOnlySet<Guid> FoldedWorkspaces { get; init; } = new HashSet<Guid>();
+
+    /// <summary>
     /// Whether the Inbox's "Open in windows" checkbox is ticked (task 2d8215a1): a line's click or Enter opens the task in
     /// a window of its own instead of as a page in the panel. Set by the Inbox's half of the board (TasksBoard.WithInbox),
     /// so it is false wherever the Inbox is not drawn, and a click there does what it always did.
@@ -3618,6 +3640,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The Inbox's "By workspace" checkbox (task 522f234d): true groups each section by workspace under "Everywhere", false keeps the List's order. None, no checkbox.</summary>
     public Action<bool>? GroupByWorkspace { get; init; }
+
+    /// <summary>A workspace caption's click in the Inbox (task 3bec9b6d): the run's fold key, then true to fold it, false to show its lines. None, captions do not fold.</summary>
+    public Action<Guid, bool>? FoldWorkspace { get; init; }
 
     /// <summary>The Inbox's "Open in windows" checkbox (task 2d8215a1): true opens tasks in windows of their own, false as pages in the panel. None, no checkbox.</summary>
     public Action<bool>? OpenTasksInWindows { get; init; }

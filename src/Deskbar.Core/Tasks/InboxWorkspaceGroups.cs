@@ -60,19 +60,39 @@ public static class InboxWorkspaceGroups
             return blocks;
         });
 
+    // FOLDING A WORKSPACE (task 3bec9b6d, "ability to collapse workspaces"): a click on a workspace's caption hides its
+    // lines, in every section and every tab at once (Petre's pick, B of the mockup, over folding one section's run only).
+    // The caption stays, with its full count, so the folded lines are one click away and the counts never lie. The set of
+    // folded workspaces is the panel's (TasksPanelState.FoldedWorkspaces); these two read it the same way for the drawing
+    // and the tests.
+
+    /// <summary>
+    /// The key a run folds under: its workspace's id, or <see cref="Guid.Empty"/> for the run of free tasks and tasks whose
+    /// workspace is gone, which has no id of its own.
+    /// </summary>
+    public static Guid FoldKey(Maybe<Guid> workspace) => workspace.GetValueOrDefault(Guid.Empty);
+
+    /// <summary>
+    /// Whether the line is hidden because its run's workspace is folded. A line with no run (the Inbox not grouped by
+    /// workspace: one workspace on show, a search, or "By workspace" unticked) never is, so nothing stays hidden where
+    /// there is no caption to unfold it from.
+    /// </summary>
+    public static bool Folded(InboxLine line, IReadOnlySet<Guid> folded) => line.Group is { } group && folded.Contains(FoldKey(group));
+
     /// <summary>
     /// The workspace caption to draw over the line at <paramref name="index"/>, none when it continues a run, is not
-    /// grouped, or its section holds one workspace only (see the header). The count is the run's lines, subtasks drawn
-    /// under a parent not counted, as the section's own caption counts them.
+    /// grouped, or its section holds one workspace only (see the header). A folded workspace keeps its caption even alone
+    /// in its section, since its lines are not drawn and the caption is the only way back to them. The count is the run's
+    /// lines, subtasks drawn under a parent not counted, as the section's own caption counts them, folded or not.
     /// </summary>
-    public static Maybe<(Maybe<Guid> Workspace, int Count)> CaptionAt(IReadOnlyList<InboxLine> lines, int index)
+    public static Maybe<(Maybe<Guid> Workspace, int Count)> CaptionAt(IReadOnlyList<InboxLine> lines, int index, IReadOnlySet<Guid>? folded = null)
     {
         var line = lines[index];
         if (line.Group is not { } group) return Maybe.None;
         var above = index > 0 ? lines[index - 1] : null;
         if (above is not null && above.Section == line.Section && above.Group == group) return Maybe.None;
         var section = lines.Where(l => l.Section == line.Section).ToArray();
-        if (section.Select(l => l.Group).Distinct().Count() < 2) return Maybe.None;
+        if (section.Select(l => l.Group).Distinct().Count() < 2 && !(folded?.Contains(FoldKey(group)) ?? false)) return Maybe.None;
         return (group, section.Count(l => l.Group == group && !l.Nested));
     }
 }
