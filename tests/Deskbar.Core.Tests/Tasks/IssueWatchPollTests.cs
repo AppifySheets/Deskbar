@@ -66,7 +66,7 @@ public sealed class IssueWatchPollTests
 
     static IssueFacts Said(params IssueComment[] comments) => new(false, "", comments);
 
-    static IssueComment Executor(long id, string text) => new(id, "jane", TaskIssues.ExecutorMarker + "\n" + text, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}");
+    static IssueComment Executor(long id, string text) => new(id, "jane", TaskIssues.ExecutorMarker + "\n" + text, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}", null, "MEMBER");
 
     [Fact]
     public void It_looks_at_once_and_then_every_minute()

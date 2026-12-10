@@ -10,7 +10,57 @@ public sealed class TaskIssuesTests
 {
     static readonly IssueLink Issue3 = new("octo-org", "briefs", 3);
 
-    static IssueComment Comment(long id, string login, string body) => new(id, login, body, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}");
+    // Comments wake a session only from a trusted association, so the fixtures are members unless a test says otherwise.
+    static IssueComment Comment(long id, string login, string body, string association = "MEMBER", bool bot = false) =>
+        new(id, login, body, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}", null, association, bot);
+
+    [Fact]
+    public void Stranger_comment_is_not_the_other_side()
+    {
+        Assert.False(TaskIssues.FromOtherSide(Comment(1, "bob", "hi", "NONE"), IssueSide.Filed, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(Comment(2, "bob", "hi", "CONTRIBUTOR"), IssueSide.Filed, "jane"));
+        // Even a Deskbar marker does not vouch for a stranger.
+        Assert.False(TaskIssues.FromOtherSide(Comment(3, "bob", TaskIssues.ExecutorMarker + "\nhi", "NONE"), IssueSide.Filed, "jane"));
+    }
+
+    [Fact]
+    public void Bot_comment_is_not_the_other_side()
+    {
+        Assert.False(TaskIssues.FromOtherSide(Comment(1, "someone", "hi", "MEMBER", bot: true), IssueSide.Filed, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(Comment(2, "github-actions[bot]", "hi"), IssueSide.Filed, "jane"));
+    }
+
+    [Fact]
+    public void Member_comment_is_the_other_side()
+    {
+        Assert.True(TaskIssues.FromOtherSide(Comment(1, "bob", "hi", "MEMBER"), IssueSide.Filed, "jane"));
+        Assert.True(TaskIssues.FromOtherSide(Comment(2, "bob", "hi", "collaborator"), IssueSide.Filed, "jane"));
+        Assert.True(TaskIssues.FromOtherSide(Comment(3, "bob", "hi", "OWNER"), IssueSide.Filed, "jane"));
+    }
+
+    [Fact]
+    public void Parse_reads_association_and_bot()
+    {
+        var facts = TaskIssues.Parse("""{"state":"open"}""",
+            """
+            {"id":1,"login":"a","body":"x","url":"u","association":"COLLABORATOR","bot":true}
+            {"id":2,"login":"b","body":"x","url":"u"}
+            """).Value;
+        Assert.Equal("COLLABORATOR", facts.Comments[0].Association);
+        Assert.True(facts.Comments[0].Bot);
+        Assert.Equal("", facts.Comments[1].Association);
+        Assert.False(facts.Comments[1].Bot);
+    }
+
+    [Fact]
+    public void Step_tells_nothing_from_strangers()
+    {
+        var issue = new TaskIssue(Issue3, IssueSide.Filed, 1, false);
+        var facts = new IssueFacts(false, "", [Comment(2, "bob", "hi", "NONE"), Comment(3, "ci[bot]", "built", "MEMBER", true)]);
+        var step = TaskIssues.Step(issue, facts, "jane");
+        Assert.Empty(step.NewComments);
+        Assert.Equal(3, step.Issue.LastComment);
+    }
 
     static readonly DateTimeOffset PickedAt = new(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
 

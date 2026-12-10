@@ -64,7 +64,7 @@ public sealed class TaskIssueStoreTests : IDisposable
     {
         var (board, task) = Made();
         var (service, id, nudges) = Service(board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value, task.Id);
-        var comment = new IssueComment(41, "jane", TaskIssues.ExecutorMarker + "\nWhich shop?", "https://github.com/octo-org/briefs/issues/3#issuecomment-41");
+        var comment = new IssueComment(41, "jane", TaskIssues.ExecutorMarker + "\nWhich shop?", "https://github.com/octo-org/briefs/issues/3#issuecomment-41", null, "MEMBER");
 
         service.IssueLooked(id, Issue3, new IssueFacts(false, "", [comment]), "jane");
 

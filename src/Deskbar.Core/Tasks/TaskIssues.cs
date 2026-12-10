@@ -92,9 +92,21 @@ public static class TaskIssues
     /// a login other than this machine's own GitHub login wrote it.
     /// </summary>
     public static bool FromOtherSide(IssueComment comment, IssueSide side, string me) =>
-        comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
+        // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
+        Trusted(comment) &&
+        (comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
             ? !comment.Body.TrimStart().StartsWith(OwnMarker(side), StringComparison.Ordinal)
-            : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase);
+            : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether a comment may wake a session at all. Anyone can comment on a public repository, and what a comment says
+    /// reaches a session that acts on it, so only the repository's own people count: author_association OWNER, MEMBER or
+    /// COLLABORATOR. A bot never counts (GitHub's user type Bot, or a login ending "[bot]"), whatever its association.
+    /// </summary>
+    public static bool Trusted(IssueComment comment) =>
+        !comment.Bot
+        && !comment.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
+        && comment.Association.ToUpperInvariant() is "OWNER" or "MEMBER" or "COLLABORATOR";
 
     /// <summary>
     /// One look at an issue against what the task remembers: the issue as it is to be remembered now, the other side's new
@@ -178,7 +190,9 @@ public static class TaskIssues
                         e.TryGetProperty("created", out var t) && t.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(t.GetString(),
                             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
                             ? at
-                            : null);
+                            : null,
+                        e.TryGetProperty("association", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString()! : "",
+                        e.TryGetProperty("bot", out var bt) && bt.ValueKind == JsonValueKind.True);
                 })
                 .ToArray();
             return new IssueFacts(closed, reason, comments);
@@ -190,7 +204,7 @@ public static class TaskIssues
     }
 
     /// <summary>The --jq that turns the comments list into one JSON line per comment, as <see cref="Parse"/> reads it.</summary>
-    public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at}";
+    public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at, association: .author_association, bot: (.user.type == \"Bot\")}";
 }
 
 /// <summary>Whether a watched thread is an issue or a pull request (PR comment watch).</summary>
@@ -224,7 +238,7 @@ public enum IssueSide { Filed, Picked, Author, Asked }
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null);
 
 /// <summary>One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written.</summary>
-public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null);
+public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null, string Association = "", bool Bot = false);
 
 /// <summary>What GitHub says about one issue now: closed or not, why (completed, not_planned, or ""), and every comment.</summary>
 public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments);
