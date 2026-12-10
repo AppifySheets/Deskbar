@@ -2348,4 +2348,27 @@ public class RemoteControlTaskTests
     [Fact]
     public void Usage_lists_task_repeat() =>
         Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments.StartsWith("repeat <id>"));
+
+    // Deskbar task 861bbb5a: the twin of the page's "Priority" checkbox. `on` sets it, `off` clears it, anything else is
+    // refused with the board unchanged, and `list` says whether a task is a priority task.
+    [Fact]
+    public void Priority_on_and_off_set_and_clear_the_mark_and_anything_else_is_refused()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+
+        var on = Run(manager, "task", "priority", id, "on");
+        Assert.Equal(ControlReply.Ok, on.ExitCode);
+        Assert.True(Only.Priority);
+        Assert.True(Json(on).GetProperty("priority").GetBoolean());
+        Assert.True(Json(Run(manager, "task", "list"))[0].GetProperty("priority").GetBoolean());
+
+        var before = tasks.Board;
+        AssertRefusedAndUnchanged(Run(manager, "task", "priority", id, "maybe"), before);
+
+        var off = Run(manager, "task", "priority", id, "off");
+        Assert.Equal(ControlReply.Ok, off.ExitCode);
+        Assert.False(Only.Priority);
+        Assert.False(Json(Run(manager, "task", "list"))[0].GetProperty("priority").GetBoolean());
+    }
 }
