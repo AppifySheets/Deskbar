@@ -116,7 +116,8 @@ public sealed class PinnedOnTopTests : IDisposable
 
         var view = Inbox();
 
-        Assert.All(Enum.GetValues<InboxTab>(), tab =>
+        // Every tab but Recent (Deskbar task 21476d41), which shows no Pinned section: its top line is the task just added.
+        Assert.All(Enum.GetValues<InboxTab>().Where(tab => tab != InboxTab.Recent), tab =>
         {
             var first = view.In(tab)[0];
             Assert.Equal(pinned, first.Id);
@@ -180,7 +181,7 @@ public sealed class PinnedOnTopTests : IDisposable
 
         var view = Inbox();
 
-        Assert.All(Enum.GetValues<InboxTab>(), tab =>
+        Assert.All(Enum.GetValues<InboxTab>().Where(tab => tab != InboxTab.Recent), tab =>
             Assert.Equal([(parent, InboxSection.Pinned), (working, InboxSection.Pinned)], view.In(tab).Take(2).Select(l => (l.Id, l.Section))));
         var line = view.Lines.Single(l => l.Id == working);
         Assert.True(line.Nested);

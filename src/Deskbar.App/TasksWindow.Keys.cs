@@ -165,7 +165,7 @@ public partial class TasksWindow
         return true;
     }
 
-    // Left / Right: the Inbox's tab before or after the one shown, stopping at the ends (Needs you, Claude, Notes, All).
+    // Left / Right: the Inbox's tab before or after the one shown, stopping at the ends (Needs you, Claude, Notes, All, Recent).
     bool StepTab(int by)
     {
         if (PlaceShown != PanelPlace.InboxList || InboxShown is not { Tabbed: true }) return false;

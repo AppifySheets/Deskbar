@@ -83,7 +83,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<(TaskBoard Board, TaskItem Task)> AddNoteFrom(string sessionId, string title, Maybe<Guid> workspace,
         DateTimeOffset now, Guid newId, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default) =>
         AddNote(title, workspace, now, newId, quadrant, parent)
-            .Map(added => (added.Task with { Assignee = Assignee.Claude }) is var claudes ? (Board: added.Board.Replaced(claudes), Task: claudes) : added)
+            // Claude's, and filed by a session (TaskItem.FiledBySession): kept off the Inbox's Recent tab, which lists the
+            // tasks Petre added himself (Deskbar task 21476d41).
+            .Map(added => (added.Task with { Assignee = Assignee.Claude, FiledBySession = true }) is var claudes ? (Board: added.Board.Replaced(claudes), Task: claudes) : added)
             .Bind(added => TaskOf(sessionId)
             .Where(source => !(added.Task.ParentId.HasValue && added.Task.ParentId.Value == source.Id))
             .Match(
@@ -111,7 +113,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // the new task goes on that parent's workspace.
             .Map(own => (Own: own, Up: SubtaskParentFor(own.Id).GetValueOrDefault(own)))
             .Bind(from => AddNote(title, from.Up.WorkspaceId, now, newId, Quadrant.IV, from.Up.Id)
-                .Map(added => (added.Task with { Assignee = Assignee.Claude }) is var claudes
+                // Filed by a session, as AddNoteFrom's is (TaskItem.FiledBySession, the Inbox's Recent tab).
+                .Map(added => (added.Task with { Assignee = Assignee.Claude, FiledBySession = true }) is var claudes
                     ? (Board: added.Board.Replaced(claudes), Task: claudes)
                     : added)
                 // Made under another task than the session's own, so a sibling: related to the session's task (above).

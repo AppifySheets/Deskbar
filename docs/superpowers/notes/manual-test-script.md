@@ -2322,7 +2322,7 @@ The tasks panel works without the mouse ([Deskbar task b61f79de](https://deskbar
 
 KB1. Open the panel on the Inbox and press Down a few times, without clicking first: the selection walks the lines in order and the list scrolls to keep it in view. Home and End go to the first and the last line.
 KB2. Press Enter: the selected task's page opens with the keyboard in its comment box. Press Esc with the box empty: back on the list, and Down goes on from the same line straight away.
-KB3. Left and Right walk the tabs (Needs you, Claude, Notes, All) and stop at the ends. Ctrl+2 shows the List, Ctrl+3 the Matrix (on a wide panel), Ctrl+4 Stats, Ctrl+1 the Inbox again.
+KB3. Left and Right walk the tabs (Needs you, Claude, Notes, All, Recent) and stop at the ends. Ctrl+2 shows the List, Ctrl+3 the Matrix (on a wide panel), Ctrl+4 Stats, Ctrl+1 the Inbox again.
 KB4. Select a line and press the menu key (or Shift+F10): its ... menu opens under its line, and the arrows and Enter pick an item. W opens the workspace menu, P opens the pull request (a menu when there are several), R rechecks a Claude task.
 KB5. On a page, Alt+P, Alt+W and Alt+R do the same while the keyboard is in the comment box, and plain letters are typed into the box. Page Up and Page Down scroll the page.
 KB6. Press ? (or F1): a card lists the keys of the view you are in; on a page it lists the page's keys. ?, F1, Esc or a click elsewhere closes it; so does Ctrl+2. The "? keys" button at the panel's foot opens it too.
@@ -2819,3 +2819,12 @@ PC2. Let a bot comment on that pull request (a CI bot, or any account whose logi
 PC3. From the session, run `gh pr comment` on another person's pull request. A chip with the pull request icon appears beside the task's own; hovering says "Asked on from this task, watched for replies". Have the owner of that pull request reply: the session wakes with the reply.
 PC4. Repeat PC3, but end the session (close its window) before the reply comes. When the reply arrives, a new session starts on the task and its first message carries the reply.
 PC5. Run two of your own sessions on one GitHub login that comment on each other's pull requests. Each comment carries its marker (`<!-- deskbar:author -->` or `<!-- deskbar:asker -->`), so each session hears the other and neither wakes on its own comment.
+
+## The Inbox's Recent tab ([Deskbar task 21476d41](https://deskbar.app/task#21476d41-445a-4962-85d3-c03c85b52414))
+
+RT1. Open the Inbox. A fifth card, **Recent**, with a clock mark, sits after All. Add a note with **+ New**, then click Recent: the note is the top line, under **Added today**, and the card's count includes it.
+RT2. Have a Claude session run `task later` and `task subtask`: neither task appears on Recent, though both are on the Claude tab. A task the manager adds for you does appear.
+RT3. With tasks added yesterday and earlier in the week, Recent shows them under **Yesterday** and **Earlier** below today's, newest first in each. A task added more than 7 days ago is not there.
+RT4. Pin a task you added last month: it is on top of every tab but Recent. Add a subtask by hand to an older task: on Recent it is a line of its own reading "↳ parent › title", not indented.
+RT5. On Recent, press on a line and drag: no drag starts. Pick Sort > Longest first: Recent's order does not change, the other tabs' does.
+RT6. Narrow the panel to its least width: the five cards fit the row, each count shrinking rather than spilling out of its card.

@@ -127,7 +127,13 @@ public sealed partial class TasksBoard
         var tabbed = InboxTabs.TabsApply(filter, search.IsBlank, foundById);
         // One split for the lines and, while a filter hides tasks, one more for the totals: the same tests both times, so a
         // line counts in the same tab whether a filter is on or not.
+        // THE RECENT TAB'S LINES (Deskbar task 21476d41, InboxRecent): picked from each split's own lines, so the totals'
+        // split gets its own Recent count for the card's "of N" too. The local calendar decides today and yesterday.
+        var byId = tasks.Board.Tasks.ToDictionary(t => t.Id);
+        var at = now();
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
+            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local);
+        InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxTabs.Split(groups, moved, tasks.Board, InboxMarks.WaitsForLimit(knowsActivity()),
                 busy: knowsActivity() ? Busy : null,
                 hollow: t => tasks.DeliveryOf(t).Shipping,
@@ -171,7 +177,7 @@ public sealed partial class TasksBoard
         var foldedHeld = unlined.Count == 0 ? TasksWindow.HeldCounts.None
             // Every tab, not only Claude's: a nested subtask's line goes to its parent's tab, so one held under a parent in
             // Notes or Needs you would be missed (TasksWindow.ClaudeHeld counts the lines on show the same way).
-            : SplitOf(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList() switch
+            : SplitOnly(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList() switch
             {
                 var held => new TasksWindow.HeldCounts(held.Count(l => l.Mark == InboxMark.UsageLimit), held.Count(l => l.Mark == InboxMark.MachineBusy),
                     held.Count(l => l.Mark == InboxMark.WaitsForSlot)),

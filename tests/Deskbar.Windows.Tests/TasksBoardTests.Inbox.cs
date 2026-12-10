@@ -475,9 +475,9 @@ public partial class TasksBoardTests
 
         var all = ButtonNamed(t.Window.InboxHeaderShown!, "All");
         Assert.Equal("All: 5", all.ToolTip);
-        // The last of the four cards in the row.
+        // The fourth of the five cards in the row, Recent after it (Deskbar task 21476d41).
         var row = (Grid)all.Parent;
-        Assert.Equal(4, row.ColumnDefinitions.Count);
+        Assert.Equal(5, row.ColumnDefinitions.Count);
         Assert.Equal(3, Grid.GetColumn(all));
 
         Click(all);
@@ -489,6 +489,28 @@ public partial class TasksBoardTests
         selection.Select(k.Note);
         Assert.True(t.Window.Press(Key.F2, ModifierKeys.None));
         Assert.NotNull(t.Window.Editor);
+    });
+
+    // The Recent tab (Deskbar task 21476d41), the row's last card: every task added in the last week, whichever tab its
+    // state puts it in, newest first under the day's caption, so the task just added is the top line.
+    [Fact]
+    public void The_recent_tab_lists_the_tasks_added_lately_newest_first() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        var recent = ButtonNamed(t.Window.InboxHeaderShown!, "Recent");
+        Assert.Equal("Recent: 5", recent.ToolTip);
+        Assert.Equal(4, Grid.GetColumn(recent));
+
+        Click(recent);
+        Assert.Equal(InboxTab.Recent, t.Window.InboxTabShown);
+        // InboxTasks made them in this order, a minute apart: the note, working, idle, asking, done.
+        Assert.Equal([k.Done, k.Asking, k.Idle, k.Working, k.Note], DrawnInboxLines(t));
+        Assert.Equal(["Added today"], t.Window.Headers);
+        Assert.Equal([k.Done, k.Asking, k.Idle, k.Working, k.Note], t.Window.Keys);
     });
 
     // On All every line is on show, so a task shown from outside opens its page without leaving All, and a note added
