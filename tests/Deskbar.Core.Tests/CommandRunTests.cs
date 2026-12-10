@@ -32,6 +32,44 @@ public class CommandRunTests
     public void A_fence_in_any_other_language_is_not(string opening) =>
         Assert.True(CommandRun.OfFence(opening, ["{ \"a\": 1 }"]).HasNoValue);
 
+    // Deskbar task 27797551: a bare fence holding a message to paste elsewhere got a Run button. Its first word tells.
+    [Theory]
+    [InlineData("Thank you, that helps. A few follow-ups:")]
+    [InlineData("Thanks,")]
+    [InlineData("Hi team")]
+    [InlineData("1. Please confirm the address")]
+    [InlineData("2) Second point")]
+    [InlineData("1.\tPlease confirm")]
+    [InlineData("გამარჯობა, რამდენიმე კითხვა")]
+    [InlineData("I confirm the address")]
+    [InlineData("A few follow-ups:")]
+    [InlineData("Here's the reply")]
+    [InlineData("Don’t forget")]
+    [InlineData("OK, done")]
+    [InlineData("Hello... again")]
+    [InlineData("- Please confirm")]
+    [InlineData("**Update** below")]
+    public void A_bare_fence_that_opens_as_prose_is_not_a_command(string first) =>
+        Assert.True(CommandRun.OfFence("```", ["", first, "", "git status"]).HasNoValue);
+
+    [Theory]
+    [InlineData("git status")]
+    [InlineData("Get-ChildItem -Recurse")]
+    [InlineData("# Build first")]
+    [InlineData("C:\\tools\\x.exe --help")]
+    [InlineData("$env:X = 1")]
+    [InlineData("./build.sh")]
+    [InlineData("MSBuild Deskbar.sln")]
+    [InlineData("FOO=1 npm test")]
+    [InlineData("~/bin/x")]
+    [InlineData("\"C:\\Program Files\\x.exe\" /q")]
+    public void A_bare_fence_that_opens_as_a_command_still_is(string first) =>
+        Assert.True(CommandRun.OfFence("```", [first]).HasValue);
+
+    [Fact]
+    public void A_shell_word_keeps_the_button_whatever_the_first_word() =>
+        Assert.True(CommandRun.OfFence("```bash", ["Thanks,"]).HasValue);
+
     [Fact]
     public void An_empty_fence_is_not_a_command() =>
         Assert.True(CommandRun.OfFence("```bash", ["", "  "]).HasNoValue);
