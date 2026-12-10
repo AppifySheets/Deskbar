@@ -32,6 +32,17 @@ public static class TaskIssues
     /// <summary>The marker line the executor side's Claude starts every issue comment with.</summary>
     public const string ExecutorMarker = "<!-- deskbar:executor -->";
 
+    // PR COMMENT WATCH (docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "Rules"): a pull request has two
+    // sides of its own. The author side is the session whose own pull request it is (or one handed over to it); the asker
+    // side is a session that asked a question on it. Both may post as one GitHub login (two of one person's sessions), so
+    // each starts its comments with its marker, as the issue sides do; the watch's nudge tells each which one to use.
+
+    /// <summary>The marker line a pull request's own session (its author, or the one it was handed to) starts comments with.</summary>
+    public const string AuthorMarker = "<!-- deskbar:author -->";
+
+    /// <summary>The marker line a session that asked a question on a pull request starts its comments with.</summary>
+    public const string AskerMarker = "<!-- deskbar:asker -->";
+
     const string MarkerStart = "<!-- deskbar:";
 
     // A GitHub issue link anywhere in a text. Only /issues/<n>: a pull request's /pull/<n> is AskedPullRequests' business.
@@ -85,7 +96,15 @@ public static class TaskIssues
         command.HasValue && CreateCommand.IsMatch(command.Value) ? In(output) : [];
 
     /// <summary>The marker this task's own side writes.</summary>
-    public static string OwnMarker(IssueSide side) => side == IssueSide.Filed ? BusinessMarker : ExecutorMarker;
+    public static string OwnMarker(IssueSide side) =>
+        side switch
+        {
+            IssueSide.Filed => BusinessMarker,
+            IssueSide.Picked => ExecutorMarker,
+            IssueSide.Author => AuthorMarker,
+            IssueSide.Asked => AskerMarker,
+            _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
+        };
 
     /// <summary>
     /// Whether a comment is the other side's: it carries a Deskbar marker that is not this side's, or it carries none and
@@ -119,6 +138,10 @@ public static class TaskIssues
     // other side's comments written after that moment, so an answer that lands before the first look (up to a minute,
     // longer while gh fails) is told, not swallowed. One from before this existed (no Since) still only seeds.
     // Review finding 3: an issue closed before and open now was REOPENED, told once like a close.
+    // PR comment watch: a task's OWN pull request (side Author) is told neither its close nor a reopen: RepoWatch already
+    // reports the merge to that task, and a second line about the same merge would be noise. Its Closed is still
+    // remembered, so the poll can ask about it less often. An ASKED pull request is told once when it closes, and the
+    // step says whether that close was a merge (IssueFacts.Merged), so the line and the nudge can say "was merged".
     public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me)
     {
         var newest = facts.Comments.Count == 0 ? issue.LastComment ?? 0 : Math.Max(facts.Comments.Max(c => c.Id), issue.LastComment ?? 0);
@@ -127,9 +150,14 @@ public static class TaskIssues
             : issue.Since is { } since
                 ? facts.Comments.Where(c => c.Created > since && FromOtherSide(c, issue.Side, me)).OrderBy(c => c.Id).ToArray()
                 : [];
-        var closed = facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
-        var reopened = !facts.Closed && issue.Closed;
-        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed) { Reopened = reopened };
+        var tellsState = issue.Side != IssueSide.Author;
+        var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
+        var reopened = tellsState && !facts.Closed && issue.Closed;
+        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed)
+        {
+            Reopened = reopened,
+            Merged = closed.HasValue && facts.Merged,
+        };
     }
 
     /// <summary>A comment's text as Deskbar shows and sends it: the marker line, if any, taken off.</summary>
@@ -144,19 +172,42 @@ public static class TaskIssues
     public static string Note(IssueLink link, IssueComment comment) =>
         $"On [{link.Label}]({comment.Url}), {comment.Login} wrote:\n\n{Text(comment)}";
 
-    /// <summary>The thread line the issue closing becomes on the task.</summary>
-    public static string ClosedNote(IssueLink link, string reason) =>
-        $"[{link.Label}]({link.Url}) was closed{ReasonWords(reason)}.";
+    /// <summary>
+    /// The thread line the issue or pull request closing becomes on the task: "was merged" for a pull request that
+    /// merged (<see cref="IssueStep.Merged"/>), "was closed" with GitHub's reason otherwise.
+    /// </summary>
+    public static string ClosedNote(IssueLink link, string reason, bool merged = false) =>
+        $"[{link.Label}]({link.Url}) {ClosedWords(reason, merged)}.";
 
     /// <summary>The thread line the issue being opened again becomes on the task.</summary>
     public static string ReopenedNote(IssueLink link) => $"[{link.Label}]({link.Url}) was reopened.";
 
-    /// <summary>What the task's session is woken with: the new comments of one issue, its closing or reopening, in one message.</summary>
-    public static string Nudge(IssueLink link, IssueStep step) =>
-        string.Join("\n\n", (step.Reopened ? [$"The issue [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
-            .Concat(step.NewComments.Select(c => $"New on the issue [{link.Label}]({c.Url}), from the other side ({c.Login}):\n\n{Text(c)}"))
-            .Concat(step.ClosedReason.HasValue ? [$"The issue [{link.Label}]({link.Url}) was closed{ReasonWords(step.ClosedReason.Value)}."] : []))
-        + "\n\nDeskbar watches this issue for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again.";
+    /// <summary>
+    /// What the task's session is woken with: the new comments of one issue or pull request, its closing or reopening, in
+    /// one message. A pull request is called one (the kind decides the word), and on a pull request the session is told
+    /// how to answer: `gh pr comment`, starting with its side's marker line, so the other side (perhaps another session
+    /// under the same login) can tell the answer apart; anything that needs its user goes to them first.
+    /// </summary>
+    public static string Nudge(IssueLink link, IssueStep step) => Nudge(link, step, Kind(link));
+
+    static string Nudge(IssueLink link, IssueStep step, string kind) =>
+        string.Join("\n\n", (step.Reopened ? [$"The {kind} [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
+            .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}):\n\n{Text(c)}"))
+            .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : []))
+        + $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again."
+        + AnswerHint(link, step.Issue.Side);
+
+    // The word a thread goes by in what Deskbar writes: GitHub's issues API serves both, the link's kind tells them apart.
+    static string Kind(IssueLink link) => link.Kind == IssueKind.PullRequest ? "pull request" : "issue";
+
+    // How a pull request side answers. Only the two pull request sides get it: the issue sides' instructions (the briefs
+    // repository's CLAUDE.md and the pick-up's) already say which marker to write, and their nudge stays as it was.
+    static string AnswerHint(IssueLink link, IssueSide side) =>
+        link.Kind == IssueKind.PullRequest && side is IssueSide.Author or IssueSide.Asked
+            ? $" Answer on the pull request with `gh pr comment`, starting with the line `{OwnMarker(side)}`; a question that needs your user goes to them with task ask first."
+            : "";
+
+    static string ClosedWords(string reason, bool merged) => merged ? "was merged" : $"was closed{ReasonWords(reason)}";
 
     static string ReasonWords(string reason) =>
         reason switch
@@ -179,6 +230,10 @@ public static class TaskIssues
             var root = issue.RootElement;
             var closed = root.TryGetProperty("state", out var state) && state.GetString() == "closed";
             var reason = root.TryGetProperty("state_reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString()! : "";
+            // The issues API serves a pull request too, with a pull_request object whose merged_at is set once it merged
+            // (null while open or closed unmerged). An issue has no such object: never merged.
+            var merged = root.TryGetProperty("pull_request", out var pr) && pr.ValueKind == JsonValueKind.Object
+                && pr.TryGetProperty("merged_at", out var at) && at.ValueKind == JsonValueKind.String;
             var comments = commentLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(line =>
                 {
@@ -195,7 +250,7 @@ public static class TaskIssues
                         e.TryGetProperty("bot", out var bt) && bt.ValueKind == JsonValueKind.True);
                 })
                 .ToArray();
-            return new IssueFacts(closed, reason, comments);
+            return new IssueFacts(closed, reason, comments, merged);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -233,21 +288,29 @@ public enum IssueSide { Filed, Picked, Author, Asked }
 /// <summary>
 /// An issue on a task and what the watch remembers about it: the newest comment id seen (null until the first look),
 /// whether it is closed (a closed issue is asked about less often, IssueWatchPoll), and for a picked-up one when it was
-/// picked up (<see cref="Since"/>: its first look tells the other side's comments written after that).
+/// picked up (<see cref="Since"/>: its first look tells the other side's comments written after that). A pull request
+/// recorded as asked, or as the task's own when it was opened, starts with Since too; an own pull request recorded before
+/// the PR comment watch existed has neither, so its first look only seeds (TaskBoard.SeedOwnPullThreads).
 /// </summary>
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null);
 
 /// <summary>One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written.</summary>
 public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null, string Association = "", bool Bot = false);
 
-/// <summary>What GitHub says about one issue now: closed or not, why (completed, not_planned, or ""), and every comment.</summary>
-public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments);
+/// <summary>
+/// What GitHub says about one issue or pull request now: closed or not, why (completed, not_planned, or ""), every
+/// comment, and for a pull request whether it merged (false for an issue, and by default, so older callers read on).
+/// </summary>
+public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments, bool Merged = false);
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
 public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewComments, Maybe<string> ClosedReason)
 {
     /// <summary>Whether the issue was closed at the last look and is open now.</summary>
     public bool Reopened { get; init; }
+
+    /// <summary>Whether the close this step tells (<see cref="ClosedReason"/>) was a pull request merging.</summary>
+    public bool Merged { get; init; }
 
     /// <summary>Whether the task's session has anything to hear.</summary>
     public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened;

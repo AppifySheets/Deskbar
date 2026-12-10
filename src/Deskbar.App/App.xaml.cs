@@ -2098,6 +2098,9 @@ public partial class App : Application
             // rather than left to the default so the choice is visible where the board is made.
             zone: TimeZoneInfo.Local);
         tasks.Load().TapError(err => ClickTrace.Write($"tasks.json not loaded: {err}"));
+        // PR COMMENT WATCH: own pull requests recorded before this version become watched threads that only seed at their
+        // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Once, at start.
+        tasks.SeedOwnPullThreads();
         // SNOOZED TASKS COME BACK BY THEMSELVES (task 6da8d7eb, TaskBoard.WakeDue): once now, for a snooze that ran out
         // while Deskbar was not running, then every SnoozeSweep on the UI thread, where every task change runs. A snooze
         // ends up to that much late, which nobody snoozing for an hour notices; a sweep that finds nothing due saves and

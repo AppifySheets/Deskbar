@@ -264,6 +264,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // An issue on the task (Deskbar task 4c1efc97, TaskIssues): filed by its session or picked up; one it already lists
     // saves and pulses nothing.
+    /// <summary>
+    /// PR comment watch, called once at start right after <see cref="Load"/>: the own pull requests recorded before this
+    /// version become watched threads that only seed at their first look (TaskBoard.SeedOwnPullThreads). Nothing to seed
+    /// saves nothing.
+    /// </summary>
+    public void SeedOwnPullThreads() => CommitIfChanged(Board.SeedOwnPullThreads());
+
     public Result AddIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.AddIssue(id, link, side, now()));
 
     // ONE LOOK AT AN ISSUE, APPLIED (IssueWatchPoll calls it with gh's answer; TaskIssues.Step holds the rules). The issue
@@ -280,9 +287,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (!step.Tells) return;
         if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));
-        if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value));
+        if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value, step.Merged));
         // ReachesDone (review finding 1): a Done task still hears its issue, since the comment is remembered as seen now.
-        SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step)) { ReachesDone = true });
+        // StartsNew (PR comment watch, spec "The flow" step 7): an asked, picked-up or filed thread's reply often comes
+        // after its session ended, and a quiet nudge to a session that is not running is just missed, so the nudge asks
+        // for a capped start of the session instead (read where nudges are delivered). A task's own pull request (Author)
+        // does not: its comments are review remarks the session hears when it next runs, not a conversation it waits on.
+        SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step))
+        {
+            ReachesDone = true,
+            StartsNew = step.Issue.Side != IssueSide.Author,
+        });
     }
 
     // A deploy pull request for the task (task 1565789d, `task pr <url> --deploy`); one it already lists saves nothing.

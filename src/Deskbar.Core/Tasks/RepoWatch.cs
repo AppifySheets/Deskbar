@@ -673,6 +673,14 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// not in a turn by the time it is delivered. It never starts a turn of its own, so it is never held for a slot.
     /// </summary>
     public bool MidTurnOnly { get; init; }
+
+    /// <summary>
+    /// PR comment watch (docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "The flow", step 7): a session that
+    /// is not running when this nudge arrives is started again (a capped carry-on start) rather than just missing it.
+    /// TaskService.IssueLooked sets it for asked, picked-up and filed threads, where the other side's reply is what the
+    /// session was waiting for, often after it ended; not for a task's own pull request (side Author).
+    /// </summary>
+    public bool StartsNew { get; init; }
 }
 
 /// <summary>
