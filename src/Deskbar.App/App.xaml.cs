@@ -2762,7 +2762,7 @@ public partial class App : Application
             ClickTrace.Write);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
-        hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl,
+        hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
 

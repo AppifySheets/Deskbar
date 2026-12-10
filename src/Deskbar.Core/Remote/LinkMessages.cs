@@ -30,6 +30,9 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(HostedRows), "hosted-rows")]
 [JsonDerivedType(typeof(ProxyCall), "proxy-call")]
 [JsonDerivedType(typeof(ProxyReply), "proxy-reply")]
+[JsonDerivedType(typeof(HostedTask), "hosted-task")]
+[JsonDerivedType(typeof(OutboxFrom), "outbox-from")]
+[JsonDerivedType(typeof(OutboxEntries), "outbox-entries")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -109,6 +112,31 @@ public sealed record ProxyCall(Guid Id, Guid TaskId, string SessionId, ValueList
 // Client to server: what running a ProxyCall answered, exit code and output as the pipe would have returned them.
 public sealed record ProxyReply(Guid Id, int ExitCode, string Output) : LinkMessage;
 
+// ---- the PC asleep (remote sessions step 4, plan PR B) ----
+
+// Client to server: the task a hosted session works for, as `task show` prints it here, sent whenever it changes and
+// again after every reconnect. The server keeps the last one, and answers the session's reads from it while this PC is
+// away (HostedAway).
+public sealed record HostedTask(Guid TaskId, string Record) : LinkMessage;
+
+// Client to server: "I have applied every outbox entry up to AfterSeq; send me the ones after it." Sent after each
+// Welcome and after each batch it applied. The server drops the acknowledged entries and sends the rest.
+public sealed record OutboxFrom(long AfterSeq) : LinkMessage;
+
+// One call a hosted session made while this PC could not take it, kept by the server in order. Kind is one of
+// OutboxKind: a call to run as it is, or a Stop hook whose checks run here and whose nudge becomes a comment.
+public sealed record OutboxEntry(long Seq, string Kind, ProxyCall Call, DateTimeOffset At);
+
+public static class OutboxKind
+{
+    public const string Call = "call";
+    public const string StopCheck = "stop-check";
+}
+
+// Server to client: outbox entries in seq order, a batch at a time (HostedOutbox.Batch keeps a message well under the
+// link's frame limit).
+public sealed record OutboxEntries(ValueList<OutboxEntry> Entries) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -127,6 +155,10 @@ public static class LinkFeatures
     // The client runs ProxyCall and answers ProxyReply (step 4). Listed by the client; the server proxies a hosted
     // session's calls only to a client that listed it, and answers them itself otherwise.
     public const string HostedProxy = "hosted-proxy";
+
+    // The client keeps the server's outbox: it sends HostedTask and OutboxFrom and applies OutboxEntries (step 4, PR B).
+    // Without it the server answers a hosted session's calls that cannot go as PR A did, queueing nothing.
+    public const string HostedOutbox = "hosted-outbox";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.
