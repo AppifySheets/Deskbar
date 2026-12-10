@@ -22,7 +22,8 @@ namespace Deskbar.Core.Tasks;
 //     waiting for longer than 24 hours or so lapse", then, the same day, "48 hours instead of 24? maybe over the
 //     weekends?" (LapseOf: AskLapse after the ask, a lapse on a weekend moved to Monday noon), whichever comes first.
 //   * HELD: Deskbar holds work for it behind the cap on running sessions (a queued resume, a queued wake, a message held
-//     in its inbox).
+//     in its inbox, one of Deskbar's messages held in CommentWaker for a slot under the pace (task 7338026e), a stop at
+//     the usage reserve or a machine-busy pause). ClaudeSessions.ScanKeepWarmIfDue gathers them.
 //
 // WHEN A SESSION IS WARM (Judge). Its last billed call is under WarmFor old and its cache is the 1-hour kind
 // (ResumeCompaction.CacheLifeOf reads which kind its newest writing call wrote). The round is due RoundAfter its last

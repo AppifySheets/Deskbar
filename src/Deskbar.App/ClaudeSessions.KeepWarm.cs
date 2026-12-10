@@ -133,13 +133,25 @@ public sealed partial class ClaudeSessions
         keepWarmScanning = true;
         lastKeepWarmScan = now;
         var listedIds = lastLive.Select(agent => agent.SessionId).ToHashSet();
-        // Held now: a queued resume, a wake the cap held back, or a message in the inbox of a session that does not run.
+        // Held now: a queued resume, a wake the cap held back, a message in the inbox of a session that does not run, a
+        // session stopped at the reserve or paused for the machine, or a message of Deskbar's waiting for a slot.
         // Each keeps the moment it was first seen held, so its rounds count from the start of the hold.
         var latest = tasks.Board.Tasks.Where(t => t.IsOpen && t.IsClaudes).Select(t => SessionToStop(t, lastLive)).Where(s => s.HasValue).Select(s => s.Value.Id);
         // Task 543e147b: a session stopped at the usage reserve waits for its carry-on, so it is held work too.
+        // Task 7338026e: so does a task with one of Deskbar's own messages held in CommentWaker for a slot under the pace
+        // (TaskService.WaitsForSlot; CommentWaker leaves a task Petre held by hand out of that set, apart from a message it
+        // was already releasing when he held it). Measured on
+        // 2026-12-10: iam.ge task f7aedb74 had a watch nudge held for a slot from 02:00 (the week at 97%, the cap at 0) and
+        // was kept warm only through its low-memory line (BusyPause.Marked, in ReserveStoppedSessions). That line lapses
+        // MemoryReap.MaxWait (4 h) after the stop; it went at 06:10, the session left the candidates without a trace line,
+        // its cache went cold at about 07:05, and the user's Reevaluate at 09:51 met a 301K context that had to be
+        // compacted first. The held nudge was the work the session waited for the whole time.
+        var slotted = tasks.Board.Tasks.Where(t => t.IsOpen && t.IsClaudes && tasks.WaitsForSlot(t.Id))
+            .Select(t => SessionToStop(t, lastLive)).Where(s => s.HasValue).Select(s => s.Value.Id);
         var held = queue.Select(r => r.Session.Id).Concat(wakesHeld)
             .Concat(latest.Where(id => !listedIds.Contains(id) && (inbox?.Waiting(id) ?? false)))
             .Concat(ReserveStoppedSessions())
+            .Concat(slotted)
             .ToHashSet();
         heldSince = held.ToImmutableDictionary(id => id, id => heldSince.TryGetValue(id, out var since) ? since : now);
         // With the list, so the session kept warm is the one the reserve stop and the hold act on (task 7b445bda).
